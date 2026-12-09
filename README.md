@@ -94,7 +94,7 @@ See [Rules, timers and alarms](docs/rules-and-timers.md).
 
 ## Measuring
 
-Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. `sonostune measure` (or the measure part of the window) plays steady noise, switches Trueplay on and off under it, and listens with your computer's microphone. The difference per frequency is the curve, and the chart shows which parts are real and which are noise. The same works for loudness, night sound, the sub and other settings. It also has a sub helper, a seat map, a blind listening test and suggestions. See [Measuring](docs/measuring.md).
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. `sonostune measure` (or the measure part of the window) plays steady noise, switches Trueplay on and off under it, and listens with your computer's microphone. The difference per frequency is the curve, and the chart shows which parts are real and which are noise. The same works for loudness, night sound, the sub and other settings. It also has a sub helper, a seat map, a blind listening test and suggestions, in the window too. See [Measuring](docs/measuring.md).
 
 ## What sonostune puts back
 

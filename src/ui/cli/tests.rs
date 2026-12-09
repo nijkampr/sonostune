@@ -16,8 +16,11 @@ fn get_prints_the_fixed_key_in_every_language() {
 #[test]
 fn the_sub_helper_has_its_own_command_with_a_range_and_a_step() {
     let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
-    let Ok(Some(Cmd::Measure(MeasureCmd::SubHelper { range, step, apply, yes, .. }))) = parse(&["sub-helper"]) else { panic!("should parse") };
+    let Ok(Some(Cmd::Measure(MeasureCmd::SubHelper { secs, pairs, range, step, apply, yes, .. }))) = parse(&["sub-helper"]) else { panic!("should parse") };
     assert_eq!((range, step, apply, yes), (4, 2, false, false), "nothing is set unless asked");
+    // the window's helper measures the same way, from the same numbers
+    use crate::app::subfit::{DEFAULT_PAIRS, DEFAULT_RANGE, DEFAULT_SECS, DEFAULT_STEP};
+    assert_eq!((secs, pairs, range, step), (DEFAULT_SECS, DEFAULT_PAIRS, DEFAULT_RANGE, DEFAULT_STEP));
     let Ok(Some(Cmd::Measure(MeasureCmd::SubHelper { range, step, apply, .. }))) = parse(&["sub-helper", "--range", "6", "--step", "3", "--apply"]) else { panic!("should parse") };
     assert_eq!((range, step, apply), (6, 3, true));
     assert!(parse(&["sub-helper", "--range", "x"]).is_err());
@@ -73,6 +76,10 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["suggest"],
         #[cfg(feature = "measure")]
         &["suggest", "--try"],
+        #[cfg(feature = "measure")]
+        &["seats"],
+        #[cfg(feature = "measure")]
+        &["seats", "--room-only"],
     ];
     let refused: &[(&[&str], &str)] = &[
         (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),

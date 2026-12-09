@@ -1215,6 +1215,94 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
 
 #[cfg(feature = "measure")]
 #[derive(Serialize)]
+struct SeatItem {
+    name: String,
+    volume: i64,
+    /// The measurement file's name; null when it has none.
+    file: Option<String>,
+    measured_at: u64,
+}
+
+#[cfg(feature = "measure")]
+#[derive(Serialize)]
+struct SeatRow {
+    hz: f64,
+    /// The level of each seat, in the order of `seats`, all on the first seat's scale (dB).
+    levels_db: Vec<f64>,
+    /// Some pair of seats differs here by more than the measurements' own wobble.
+    differs: bool,
+}
+
+#[cfg(feature = "measure")]
+#[derive(Serialize)]
+struct SeatWidest {
+    from_hz: f64,
+    to_hz: f64,
+    db: f64,
+    louder: String,
+    quieter: String,
+}
+
+#[cfg(feature = "measure")]
+#[derive(Serialize)]
+struct SeatsOut {
+    compared: &'static str,
+    seats: Vec<SeatItem>,
+    /// A fixed word: differ, none_differ, cannot_judge or nothing_in_common.
+    result: &'static str,
+    /// The sentence a person reads; follows the language.
+    summary: String,
+    notes: Vec<String>,
+    widest: Option<SeatWidest>,
+    bands_too_quiet: usize,
+    different_microphones: bool,
+    different_software: bool,
+    /// Seats left out because they were measured in another room.
+    seats_in_other_room: usize,
+    bands: Vec<SeatRow>,
+    skipped_files: Vec<String>,
+}
+
+/// `seats`: the newest measurement of every seat, side by side. `widest` is null when no pair of seats differs by more
+/// than the measurements' own wobble. `result` is the fixed word for the verdict; `summary` and `notes` are for a person.
+#[cfg(feature = "measure")]
+pub fn seats(found: &crate::app::seats::Seats) -> String {
+    use crate::domain::compare::Which;
+    let map = &found.map;
+    let said = crate::app::seats::said(map);
+    line(SeatsOut {
+        compared: match map.which {
+            Which::TrueplayOn => "trueplay_on",
+            Which::RoomOnly => "room_only",
+        },
+        seats: map
+            .seats
+            .iter()
+            .map(|c| SeatItem { name: text(&c.seat), volume: c.vol, file: c.file.as_ref().and_then(|p| p.file_name()).map(|n| text(&n.to_string_lossy())), measured_at: c.when })
+            .collect(),
+        result: if map.nothing_in_common {
+            "nothing_in_common"
+        } else if map.cannot_judge {
+            "cannot_judge"
+        } else if map.widest.is_some() {
+            "differ"
+        } else {
+            "none_differ"
+        },
+        summary: said.verdict,
+        notes: said.notes,
+        widest: map.widest.as_ref().map(|w| SeatWidest { from_hz: r2(w.from_hz), to_hz: r2(w.to_hz), db: r2(w.db), louder: text(&w.louder), quieter: text(&w.quieter) }),
+        bands_too_quiet: map.too_quiet,
+        different_microphones: map.mixed_mics,
+        different_software: map.mixed_software,
+        seats_in_other_room: found.other_room,
+        bands: map.rows.iter().map(|r| SeatRow { hz: r2(r.hz), levels_db: r.levels.iter().map(|l| r2(*l)).collect(), differs: r.differs }).collect(),
+        skipped_files: found.skipped.iter().map(|s| text(s)).collect(),
+    })
+}
+
+#[cfg(feature = "measure")]
+#[derive(Serialize)]
 struct Suggest {
     /// A fixed word: try, flat, noisy, no_setting, at_limit, changed, old_file, room_dip, room_peak, rolloff or low_rolloff.
     result: &'static str,
@@ -1287,6 +1375,45 @@ mod tests {
     use crate::app::{alarms, auto, connect, control, favourites, grouping, playback, sleep};
     use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
     use crate::domain::library::Kind;
+
+    #[cfg(feature = "measure")]
+    fn seat_curve(name: &str, when: u64, bump_db: f64) -> crate::domain::measurement::Curve {
+        use crate::domain::measurement::{Band, Curve};
+        let band = |hz: f64, level: f64| {
+            let raw = level - 10.0 * (hz / 1000.0).log10();
+            Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.4, snr_db: 20.0 }
+        };
+        let bands = [(63.0, 0.0), (100.0, 0.0), (200.0, bump_db), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
+        Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), software: String::new(), room: "R".into(), seat: name.into(), dials: Vec::new(), file: None }
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_seats_have_their_fixed_words_and_numbers() {
+        use crate::app::ports::CurveStore;
+        use crate::domain::compare::Which;
+        let store = MemStore::default();
+        store.save_curve(&seat_curve("Desk", 1, 0.0)).unwrap();
+        store.save_curve(&seat_curve("Sofa", 2, 6.0)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&seats(&crate::app::seats::seats(&store, Which::TrueplayOn).unwrap())).unwrap();
+        assert_eq!(v["version"], 1);
+        assert_eq!((v["compared"].as_str(), v["result"].as_str()), (Some("trueplay_on"), Some("differ")));
+        assert_eq!(v["seats"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Desk", "Sofa"]);
+        assert_eq!(v["seats"][1]["volume"], 12);
+        assert_eq!((v["widest"]["louder"].as_str(), v["widest"]["quieter"].as_str()), (Some("Sofa"), Some("Desk")));
+        assert!(v["widest"]["db"].as_f64().unwrap() > 1.0);
+        assert_eq!(v["bands"].as_array().unwrap().len(), 6);
+        assert_eq!(v["bands"][0]["levels_db"].as_array().unwrap().len(), 2);
+        assert!(v["bands"].as_array().unwrap().iter().any(|b| b["differs"] == true));
+        assert_eq!((v["different_microphones"].as_bool(), v["seats_in_other_room"].as_u64()), (Some(false), Some(0)));
+        // seats that match say so, with no widest gap
+        let same = MemStore::default();
+        same.save_curve(&seat_curve("Desk", 1, 0.0)).unwrap();
+        same.save_curve(&seat_curve("Sofa", 2, 0.0)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&seats(&crate::app::seats::seats(&same, Which::RoomOnly).unwrap())).unwrap();
+        assert_eq!((v["compared"].as_str(), v["result"].as_str()), (Some("room_only"), Some("none_differ")));
+        assert!(v["widest"].is_null());
+    }
 
     #[cfg(feature = "measure")]
     #[test]

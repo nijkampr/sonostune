@@ -51,6 +51,13 @@ fn failed(o: &Output, code: i32) -> serde_json::Value {
     v
 }
 
+#[cfg(feature = "measure")]
+#[test]
+fn seats_with_nothing_measured_is_an_error_object_that_says_how_to_measure() {
+    let v = failed(&Home::new("seats").run(&["--json", "seats"]), 1);
+    assert!(v["error"]["what_to_do"].as_str().unwrap().contains("sonostune measure --seat"), "{v}");
+}
+
 #[test]
 fn a_command_that_keeps_running_is_refused_as_json() {
     let home = Home::new("refused");

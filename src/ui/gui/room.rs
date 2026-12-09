@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 
 use super::plot;
-use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, PAPER};
+use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::mic::CpalMic;
 use crate::app::measure::{measure_staged, preflight, Stage};
+use crate::app::subfit::{self, Plan};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
 use crate::domain::compare::{wobble_lines, Comparison, Which};
@@ -28,14 +29,82 @@ use crate::domain::{Change, Kind, Player, Setting, State, Value};
 use crate::i18n::msg;
 use crate::R;
 
+/// A hover text on a button that is off, only when the blind test is the reason: a button off for another reason says nothing.
+trait BlindHint {
+    fn pipe_hint(self, blind: bool, why: &str) -> Self;
+}
+
+impl BlindHint for egui::Response {
+    fn pipe_hint(self, blind: bool, why: &str) -> Self {
+        if blind {
+            self.on_disabled_hover_text(why)
+        } else {
+            self
+        }
+    }
+}
+
+/// What the box measures: the room with one change, or the sub at several levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Job {
+    #[default]
+    Measure,
+    SubHelper,
+}
+
+/// What the sub helper found, ready to show. Made once when the run ends, so drawing it costs nothing.
+#[derive(Debug, PartialEq)]
+struct FitView {
+    /// The sub's level when the helper started.
+    was: i64,
+    /// The bands of the zone, and for each level tried its name, its shape in those bands, and whether it is where the sub was.
+    hz: Vec<f64>,
+    lines: Vec<(String, Vec<f64>, bool)>,
+    verdict: String,
+    /// The level to offer, only when one is clearly the flattest and the sub is not at it already.
+    offer: Option<i64>,
+}
+
+fn fit_view(o: &subfit::Outcome) -> FitView {
+    let level = |l: i64| Setting::Sub.shown(Value::Level(l));
+    FitView {
+        was: o.was,
+        hz: o.report.hz.clone(),
+        lines: o.report.rows.iter().map(|r| (if r.now { msg!("subfit-column-now", level = level(r.level)) } else { msg!("subfit-column", level = level(r.level)) }, r.shape_db.clone(), r.now)).collect(),
+        verdict: o.window_verdict(),
+        offer: o.better_level(),
+    }
+}
+
+/// The seat name as it will be kept: empty for none, cleaned for one, and the reason in the window's words when it won't do.
+fn seat_name(raw: &str) -> Result<String, String> {
+    if raw.trim().is_empty() {
+        return Ok(String::new());
+    }
+    crate::domain::seats::clean_name(raw).map_err(|_| msg!("window-measure-seat-bad", max = (crate::domain::seats::MAX_SEAT_CHARS as i64)))
+}
+
+/// The levels the sub helper would try, when the room has a sub (and a microphone to hear it with: the demo has none). None: the
+/// window offers no helper. An error says why the sub can't be stepped from where it is.
+fn sub_levels(st: &State, demo: bool) -> Option<Result<Vec<i64>, String>> {
+    (st.supports(Setting::Sub) && !demo).then(|| subfit::levels(st.sub, subfit::DEFAULT_RANGE, subfit::DEFAULT_STEP))
+}
+
+/// How the sub helper measures: the same as `sonostune sub-helper` with nothing added.
+fn helper_opts(force: bool, ungroup: bool, anyway: bool) -> Opts {
+    Opts { secs: subfit::DEFAULT_SECS, pairs: subfit::DEFAULT_PAIRS, force, ungroup, anyway, ..Opts::default() }
+}
+
 // one of these is sent per measurement, so the size of the curve in the last variant costs nothing
 #[allow(clippy::large_enum_variant)]
 enum Progress {
     Log(String),
     /// What a test without a change found, sent just before it ends.
     Report(String),
+    /// What the sub helper found, sent just before it ends.
+    Fitted(Box<subfit::Outcome>),
     /// How it ended, and whether the speaker is not back the way it was (the window then stays open to say so).
-    Done(Result<Curve, String>, bool),
+    Done(Result<(), String>, bool),
     /// Nothing was changed: what plays can't be put back. The box asks, and nothing else says it.
     Asked(crate::app::session::CantPutBack),
 }
@@ -49,6 +118,11 @@ fn closes_after(asked: bool, not_back: bool) -> bool {
 /// The measuring thread ended without a word: it crashed. The speaker may be changed.
 fn lost() -> String {
     msg!("window-lost-measurement")
+}
+
+/// The thread that sets the sub ended without a word.
+fn lost_sub() -> String {
+    msg!("window-subfit-lost")
 }
 
 #[derive(Default)]
@@ -84,6 +158,16 @@ pub struct Room {
     mic_cache: Option<(Instant, crate::app::phone_mic::Access, String)>,
     /// "test without a change" was pressed instead of "play the noise".
     null_run: bool,
+    /// What the box measures when "play the noise" or "find the best sub level" is pressed.
+    job: Job,
+    /// The name of the seat being measured, as typed. Empty: an ordinary measurement.
+    seat: String,
+    /// How many levels the sub helper will try, worked out from the sub's level when its button was pressed.
+    steps: usize,
+    /// What the last sub helper found, until it is used or left. It stays after the run, with its buttons.
+    fitted: Option<FitView>,
+    /// "use this level" was pressed: the answer of the thread that sets the sub.
+    set_rx: Option<Receiver<Result<String, String>>>,
     /// What the test without a change found, until the run is over.
     report: Option<String>,
     /// What saving the picture said (where it went, or why it did not), until another run is picked.
@@ -212,6 +296,11 @@ impl Room {
         self.running.is_some()
     }
 
+    /// Is the sub being written ("use this level")? The blind test waits for that too, so the two never write at once.
+    pub fn setting_sub(&self) -> bool {
+        self.set_rx.is_some()
+    }
+
     /// Stop early; everything is still put back. With `close`, the window
     /// closes once that's done.
     pub fn stop(&mut self, close: bool) {
@@ -238,7 +327,7 @@ impl Room {
         loop {
             match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
                 Ok(Progress::Done(..) | Progress::Asked(_)) | Err(_) => break,
-                Ok(Progress::Log(_) | Progress::Report(_)) => {}
+                Ok(Progress::Log(_) | Progress::Report(_) | Progress::Fitted(_)) => {}
             }
         }
     }
@@ -250,6 +339,21 @@ impl Room {
 
     /// `drain`, with the way to start over once a run has ended.
     fn drain_with(&mut self, ctx: &egui::Context, fresh: impl FnOnce() -> Room) -> Option<Result<String, String>> {
+        // "use this level" was answered: the sub is set, or the reason it is not
+        if let Some(rx) = &self.set_rx {
+            match rx.try_recv() {
+                Ok(said) => {
+                    self.set_rx = None;
+                    self.fitted = None;
+                    return Some(said);
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.set_rx = None;
+                    return Some(Err(lost_sub()));
+                }
+            }
+        }
         let rx = self.rx.as_ref()?;
         let mut done = None;
         let mut asked = None;
@@ -258,6 +362,7 @@ impl Room {
                 Ok(Progress::Asked(c)) => asked = Some(c),
                 Ok(Progress::Log(l)) => self.log = l,
                 Ok(Progress::Report(r)) => self.report = Some(r),
+                Ok(Progress::Fitted(o)) => self.fitted = Some(fit_view(&o)),
                 Ok(Progress::Done(r, not_back)) => done = Some((r, not_back)),
                 Err(TryRecvError::Empty) => break,
                 // the thread ended without saying how: it crashed. Without this the window could never be closed.
@@ -281,12 +386,19 @@ impl Room {
         // a speaker that is not back the way it was keeps the window open, so the person reads what to do
         let close = closes_after(self.close_after, not_back);
         let report = self.report.take();
-        *self = Room { tz: self.tz, ..fresh() };
+        // what the sub helper found stays on screen, with its buttons
+        // a run that ended in an error (a stop is one) leaves no result to use
+        let (fitted, job) = (self.fitted.take().filter(|_| r.is_ok()), self.job);
+        *self = Room { tz: self.tz, fitted, ..fresh() };
         if close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         Some(match r {
-            Ok(_) => Ok(match report {
+            Ok(()) if job == Job::SubHelper => Ok(match &self.fitted {
+                Some(f) => msg!("window-subfit-done", was = Setting::Sub.shown(Value::Level(f.was))),
+                None => msg!("window-measure-done"),
+            }),
+            Ok(()) => Ok(match report {
                 Some(found) => format!("{} {found}", msg!("window-measure-done")),
                 None => msg!("window-measure-done"),
             }),
@@ -419,14 +531,24 @@ impl Room {
     /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
     /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
     pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, loop_end: Option<Receiver<()>>) {
-        let o = Opts { force: self.force, ungroup: self.ungroup, anyway: self.anyway, null: self.null_run, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
+        let job = self.job;
+        let change = self.chosen.unwrap_or_else(Change::trueplay);
+        // the name of a seat is kept only with a Trueplay measurement that makes a result
+        let seat = if change.is_trueplay() && !self.null_run && job == Job::Measure { seat_name(&self.seat).unwrap_or_default() } else { String::new() };
+        let o = match job {
+            Job::Measure => Opts { force: self.force, ungroup: self.ungroup, anyway: self.anyway, null: self.null_run, change, seat, ..Opts::default() },
+            Job::SubHelper => helper_opts(self.force, self.ungroup, self.anyway),
+        };
+        // the sub helper measures once for every level it tries (counted when the button was pressed: reading the speaker here would wait on the network)
+        let steps = if job == Job::SubHelper { self.steps.max(1) } else { 1 };
+        self.fitted = None;
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.rx = Some(rx);
         self.cancel = Some(cancel.clone());
         // a person leaving the screen on a phone stops it from outside the window (see app::leave); registered before the thread starts
         let running = crate::app::leave::global().register(&cancel);
-        self.running = Some((Instant::now(), o.secs + noise_seconds(&o) + 4.0));
+        self.running = Some((Instant::now(), steps as f64 * (o.secs + noise_seconds(&o) + 4.0)));
         self.confirm = false;
         self.log = if loop_end.is_some() { msg!("window-putting-back-before-measuring") } else { msg!("window-measure-starting") };
         let (sp, ctx) = (sp.clone(), ctx.clone());
@@ -445,10 +567,10 @@ impl Room {
                 let _ = tx2.send(Progress::Log(m.to_string()));
                 c2.request_repaint();
             };
-            let r = if crate::adapters::demo::active() && o.null {
-                Err(msg!("demo-no-null-test").into())
+            let r: R<Option<Curve>> = if crate::adapters::demo::active() && (o.null || job == Job::SubHelper) {
+                Err(if job == Job::SubHelper { msg!("window-subfit-demo") } else { msg!("demo-no-null-test") }.into())
             } else if crate::adapters::demo::active() {
-                made_up(&*sp, o.change, &cancel, &mut log)
+                made_up(&*sp, o.change, &cancel, &mut log).map(Some)
             } else {
                 // on a phone the microphone has the name the phone gives it now (a headset may have been plugged in)
                 let mut open = || -> R<Box<dyn Microphone>> {
@@ -457,11 +579,28 @@ impl Room {
                 };
                 // the window shows where the run is in plain words; the numbers stay in the command line
                 let (tx3, c3) = (tx.clone(), ctx.clone());
-                let mut stage = move |s: Stage| {
-                    let _ = tx3.send(Progress::Log(stage_words(s)));
+                let stage = move |s: Stage, before: &str| {
+                    let _ = tx3.send(Progress::Log(if before.is_empty() { stage_words(s) } else { format!("{before} {}", stage_words(s)) }));
                     c3.request_repaint();
                 };
-                measure_staged(&*sp, &LocalServer, &store_with_curves(), &mut open, &o, &cancel, &mut |_| {}, &mut stage)
+                if job == Job::SubHelper {
+                    // each step says where it is in plain words, after the line that says which level it is at
+                    let round = std::cell::RefCell::new(String::new());
+                    let plan = Plan { opts: o.clone(), range: subfit::DEFAULT_RANGE, step: subfit::DEFAULT_STEP };
+                    let (tx4, c4) = (tx.clone(), ctx.clone());
+                    let mut said_round = |m: &str| {
+                        *round.borrow_mut() = m.to_string();
+                        let _ = tx4.send(Progress::Log(m.to_string()));
+                        c4.request_repaint();
+                    };
+                    let mut stage = |s: Stage| stage(s, &round.borrow());
+                    subfit::fit_staged(&*sp, &LocalServer, &store_with_curves(), &mut open, &plan, &cancel, &mut said_round, &mut stage).map(|out| {
+                        let _ = tx.send(Progress::Fitted(Box::new(out)));
+                        None
+                    })
+                } else {
+                    measure_staged(&*sp, &LocalServer, &store_with_curves(), &mut open, &o, &cancel, &mut |_| {}, &mut |s| stage(s, "")).map(Some)
+                }
             };
             // what plays can't be put back, and the person has not said to go on: nothing changed, so the box asks (never the
             // command line's words)
@@ -474,7 +613,7 @@ impl Room {
             }
             // the speaker is back (or as back as it gets) by now: a window that is waiting to leave may go
             drop(running);
-            if let (true, Ok(c)) = (o.null, &r) {
+            if let (true, Ok(Some(c))) = (o.null, &r) {
                 let _ = tx.send(Progress::Report(crate::app::measure::null_verdict(c)));
             }
             // the room is free again before the window hears we are done, so its loop can start
@@ -486,18 +625,20 @@ impl Room {
                 Some(_) => msg!("window-measure-grouped-now", room = room.as_str()),
                 None => e.to_string(),
             });
-            let _ = tx.send(Progress::Done(said, not_back));
+            let _ = tx.send(Progress::Done(said.map(|_| ()), not_back));
             ctx.request_repaint();
         });
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
+    /// `blind`: a blind test has the room. Nothing that measures or sets the sub can start then, and each button says why.
+    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool) {
         let ctx = ui.ctx().clone();
         section(ui, &msg!("window-section-measure"), Some(mono(msg!("window-measure-what-changed"))));
         self.chart(ui);
         self.suggestion(ui, st, sp.player());
         ui.add_space(6.0);
         self.update_line(ui, sp, st);
+        self.fit_panel(ui, sp, st, blind);
 
         if let Some((t0, total)) = self.running {
             let el = t0.elapsed().as_secs_f64();
@@ -529,6 +670,7 @@ impl Room {
         }
 
         let o = Opts::default();
+        let helper = helper_opts(self.force, self.ungroup, self.anyway);
         let options = picks(st);
         let setting = chosen_setting(self.pick, &options);
         if self.seeded != Some(setting) {
@@ -543,6 +685,9 @@ impl Room {
             _ => Change::parse(setting, None),
         };
         self.chosen = change.as_ref().ok().copied();
+        let seat = seat_name(&self.seat);
+        // the sub helper: which levels, if the sub can be stepped at all (the demo has no microphone, so it has no helper)
+        let sub_tried = sub_levels(st, crate::adapters::demo::active());
         let blocked = match &change {
             Ok(c) => preflight(st, &sp.player().room, self.force, self.ungroup, c).err(),
             Err(why) => Some(crate::app::measure::Blocked { why: why.clone(), can_force: false, can_ungroup: false }),
@@ -555,6 +700,12 @@ impl Room {
         let mic_step = phone.map(|_| crate::app::phone_mic::next(access));
         // nothing is switched in a test without a change, so a room that was never tuned may run it
         let blocked_null = crate::app::measure::preflight_null(st, &sp.player().room, self.force, self.ungroup).err();
+        // the same checks as a measurement of the sub, so a refusal is said before any noise
+        let blocked_sub = match &sub_tried {
+            Some(Ok(tried)) => preflight(st, &sp.player().room, self.force, self.ungroup, &Change { setting: Setting::Sub, first: Value::Level(st.sub), second: Value::Level(tried[0]) }).err().map(|b| b.why),
+            Some(Err(why)) => Some(why.clone()),
+            None => None,
+        };
         let mic_ready = mic_step.as_ref().is_none_or(|n| *n == crate::app::phone_mic::Next::Ready);
         if !mic_ready {
             // the answer comes from the phone's own screen: look again soon
@@ -602,6 +753,16 @@ impl Room {
                         });
                     }
                 }
+                // a seat is a place you measure at with Trueplay: its name is kept with the result, to compare the seats later
+                if setting == Setting::Trueplay {
+                    ui.horizontal(|ui| {
+                        ui.label(mono(msg!("window-measure-seat")));
+                        ui.add(egui::TextEdit::singleline(&mut self.seat).hint_text(msg!("window-measure-seat-hint")).desired_width(140.0)).on_hover_text(msg!("window-measure-seat-tip"));
+                    });
+                    if let Err(why) = &seat {
+                        ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
+                    }
+                }
                 if !st.grouped_with.is_empty() {
                     ui.add_space(4.0);
                     ui.add(
@@ -644,23 +805,100 @@ impl Room {
                     }
                     _ => {}
                 }
+                let why_blind = msg!("window-measure-blind-busy");
                 ui.horizontal_wrapped(|ui| {
-                    let go = blocked.is_none() && mic_ready && session_ok;
-                    if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.clicked() {
+                    let go = blocked.is_none() && mic_ready && session_ok && (seat.is_ok() || setting != Setting::Trueplay) && !blind;
+                    if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.pipe_hint(blind, &why_blind).clicked() {
                         self.null_run = false;
+                        self.job = Job::Measure;
                         self.wanted = true;
                     }
                     // the demo plays and listens to nothing, so there is nothing to compare with itself
-                    let go_null = blocked_null.is_none() && mic_ready && session_ok && !crate::adapters::demo::active();
-                    if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.clicked() {
+                    let go_null = blocked_null.is_none() && mic_ready && session_ok && !crate::adapters::demo::active() && !blind;
+                    if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.pipe_hint(blind, &why_blind).clicked() {
                         self.null_run = true;
+                        self.job = Job::Measure;
                         self.wanted = true;
                     }
                     if toggle(ui, &msg!("window-cancel"), false).clicked() {
                         self.confirm = false;
                     }
                 });
+                // the sub helper: it plays the same noise at each of a few sub levels, so it says what it will do before the button
+                if let Some(tried) = &sub_tried {
+                    ui.add_space(8.0);
+                    let tried_levels = tried.as_ref().ok();
+                    let words = match tried {
+                        Ok(levels) => subfit::intro(&clean_text(&sp.player().room), st.sub, levels, levels.len() as f64 * noise_seconds(&helper), vol),
+                        Err(why) => why.clone(),
+                    };
+                    ui.add(egui::Label::new(RichText::new(words).color(PAPER)).wrap());
+                    if let Some(why) = blocked_sub.as_ref().filter(|w| tried.is_ok() && blocked.as_ref().is_none_or(|b| b.why != **w)) {
+                        ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
+                    }
+                    let go_sub = blocked_sub.is_none() && mic_ready && session_ok && !blind;
+                    if ui.add_enabled_ui(go_sub, |ui| primary(ui, &msg!("window-subfit-button"), true).on_hover_text(msg!("window-subfit-tip"))).inner.pipe_hint(blind, &why_blind).clicked() {
+                        self.null_run = false;
+                        self.job = Job::SubHelper;
+                        self.steps = tried_levels.map_or(1, |l| l.len());
+                        self.wanted = true;
+                    }
+                }
             });
+    }
+
+    /// What the sub helper found: the levels it tried as lines, what they say, and the buttons to use the best one or leave
+    /// the sub as it is. Nothing here changes the speaker until "use this level" is pressed.
+    fn fit_panel(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool) {
+        let Some(f) = &self.fitted else { return };
+        if self.running.is_some() {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(mono(msg!("window-subfit-title")));
+        let lines: Vec<plot::Line> = f.lines.iter().map(|(name, db, now)| plot::Line { name: name.clone(), db, bold: *now }).collect();
+        if !f.hz.is_empty() && !lines.is_empty() {
+            plot::lines(ui, &f.hz, &lines, 130.0);
+            plot::legend_for(ui, &lines);
+            ui.add(egui::Label::new(mono(msg!("window-subfit-chart", from = format!("{:.0}", crate::domain::subfit::FROM_HZ), to = format!("{:.0}", crate::domain::subfit::TO_HZ))).color(MUTED)).wrap());
+        }
+        ui.add(egui::Label::new(RichText::new(&f.verdict).color(PAPER)).wrap());
+        // the result is about the sub as it was: if it was moved since, it no longer fits
+        let moved = st.sub != f.was;
+        if moved {
+            ui.add(egui::Label::new(RichText::new(msg!("window-subfit-moved", was = Setting::Sub.shown(Value::Level(f.was)), now = Setting::Sub.shown(Value::Level(st.sub)))).color(PAPER)).wrap());
+        }
+        let setting = self.set_rx.is_some();
+        let mut leave = false;
+        let mut set = None;
+        ui.horizontal_wrapped(|ui| {
+            if let (Some(level), false) = (f.offer, moved) {
+                if ui.add_enabled_ui(!setting && !blind, |ui| primary(ui, &msg!("window-subfit-use", level = Setting::Sub.shown(Value::Level(level))), false)).inner.pipe_hint(blind, &msg!("window-measure-blind-busy")).clicked() {
+                    set = Some(level);
+                }
+            }
+            if ui.add_enabled_ui(!setting, |ui| toggle(ui, &msg!("window-subfit-leave"), false)).inner.clicked() {
+                leave = true;
+            }
+        });
+        if leave {
+            self.fitted = None;
+        }
+        if let Some(level) = set {
+            self.set_level(ui.ctx(), sp, store(), level);
+        }
+    }
+
+    /// "use this level": set the sub on a thread of its own (it is a call to the speaker), and say how it went through `drain`.
+    /// The answer is in the window's words: it names no command.
+    fn set_level(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, notes: Arc<dyn crate::app::ports::Store>, level: i64) {
+        let (tx, rx) = channel();
+        self.set_rx = Some(rx);
+        let (sp, ctx) = (sp.clone(), ctx.clone());
+        thread::spawn(move || {
+            let _ = tx.send(subfit::set(&*sp, &*notes, level).map_err(|why| msg!("window-subfit-set-failed", level = Setting::Sub.shown(Value::Level(level)), why = why)));
+            ctx.request_repaint();
+        });
     }
 
     /// One line after a software update, with a way to measure again. Reading the version is a network call, so it
@@ -824,7 +1062,7 @@ impl Room {
 
 /// What the picker offers: any setting a measurement can switch that this speaker has and tells us the value of.
 /// New settings with a level or a switch show up here without a change.
-fn picks(st: &State) -> Vec<Setting> {
+pub(super) fn picks(st: &State) -> Vec<Setting> {
     // Trueplay first: it is the default
     let mut all: Vec<Setting> = measurable_settings().into_iter().filter(|&s| st.supports(s) && st.value(s).is_some()).collect();
     all.sort_by_key(|&s| s != Setting::Trueplay);
@@ -832,12 +1070,12 @@ fn picks(st: &State) -> Vec<Setting> {
 }
 
 /// The picked setting if the speaker still offers it; else Trueplay when the room has it, else the first one.
-fn chosen_setting(pick: Option<Setting>, options: &[Setting]) -> Setting {
+pub(super) fn chosen_setting(pick: Option<Setting>, options: &[Setting]) -> Setting {
     pick.filter(|s| options.contains(s)).or_else(|| options.contains(&Setting::Trueplay).then_some(Setting::Trueplay)).or_else(|| options.first().copied()).unwrap_or(Setting::Trueplay)
 }
 
 /// Two values to start from for a level: where it is now, and four steps up (down when that is past the top).
-fn default_pair(was: i64, min: i64, max: i64) -> (i64, i64) {
+pub(super) fn default_pair(was: i64, min: i64, max: i64) -> (i64, i64) {
     let other = if was + 4 <= max { was + 4 } else { (was - 4).max(min) };
     (was, other)
 }
@@ -918,6 +1156,7 @@ mod tests {
         u.dismissed(None);
         assert!(u.update.is_none() && u.failed.is_none());
     }
+    use crate::app::fakes::MemStore;
     use crate::i18n::tests::in_language;
 
     fn running_room(rx: Receiver<Progress>, cancel: Arc<AtomicBool>) -> Room {
@@ -1183,5 +1422,190 @@ mod tests {
             let (a, b) = default_pair(was, -10, 10);
             assert!(Change::levels(Setting::Bass, a, b).is_ok(), "{was}");
         }
+    }
+
+    use crate::domain::subfit::{Report, Row as FitRow, Verdict as FitVerdict};
+
+    fn fit_row(level: i64, now: bool, shape: &[f64]) -> FitRow {
+        FitRow { level, now, shape_db: shape.to_vec(), wobble_db: vec![0.3; shape.len()], uneven_db: 1.0, wobble: 0.3 }
+    }
+
+    fn found(verdict: FitVerdict) -> subfit::Outcome {
+        subfit::Outcome { was: 3, report: Report { hz: vec![60.0, 80.0, 100.0], rows: vec![fit_row(1, false, &[2.0, -1.0, 0.0]), fit_row(3, true, &[1.0, 0.0, -1.0]), fit_row(5, false, &[0.1, 0.0, -0.1])], verdict } }
+    }
+
+    #[test]
+    fn a_seat_name_is_cleaned_or_refused_in_the_windows_words() {
+        assert_eq!(seat_name(""), Ok(String::new()));
+        assert_eq!(seat_name("   "), Ok(String::new()), "blank is no seat");
+        assert_eq!(seat_name("  Left   sofa "), Ok("Left sofa".to_string()));
+        let too_long = seat_name(&"x".repeat(crate::domain::seats::MAX_SEAT_CHARS + 1)).unwrap_err();
+        assert!(too_long.contains("sofa") && !too_long.contains("sonostune") && !too_long.contains("--"), "{too_long}");
+        assert!(seat_name(&"x".repeat(crate::domain::seats::MAX_SEAT_CHARS)).is_ok(), "the longest name that fits");
+    }
+
+    #[test]
+    fn the_sub_helper_is_offered_only_for_a_room_with_a_sub_and_a_microphone() {
+        use crate::domain::Capabilities;
+        let with_sub = State { sub: 3, ..State::default() };
+        assert_eq!(sub_levels(&with_sub, false), Some(Ok(vec![-1, 1, 5, 7])));
+        let without = State { caps: Capabilities { sub: false, ..State::default().caps }, ..State::default() };
+        assert_eq!(sub_levels(&without, false), None, "no sub, no helper");
+        assert_eq!(sub_levels(&with_sub, true), None, "the demo has no microphone");
+        // a sub at the top steps down only
+        assert_eq!(sub_levels(&State { sub: 15, ..State::default() }, false), Some(Ok(vec![11, 13])));
+    }
+
+    #[test]
+    fn what_the_helper_found_is_a_line_per_level_and_the_flattest_is_offered_only_when_clear() {
+        let clear = fit_view(&found(FitVerdict::Clear { index: 2, better_db: 1.5 }));
+        assert_eq!((clear.was, clear.offer), (3, Some(5)));
+        assert_eq!(clear.lines.len(), 3);
+        assert_eq!(clear.lines.iter().map(|l| l.2).collect::<Vec<_>>(), [false, true, false], "the level the sub is at is the thick line");
+        assert!(clear.lines[1].0.contains("now") && clear.lines.iter().all(|l| l.1.len() == clear.hz.len()));
+        assert!(clear.verdict.contains("+5") && clear.verdict.contains("flattest"), "{}", clear.verdict);
+        // the best level is where the sub is already: nothing to offer
+        let same = fit_view(&found(FitVerdict::Clear { index: 1, better_db: 1.5 }));
+        assert_eq!(same.offer, None);
+        assert!(same.verdict.contains("already"), "{}", same.verdict);
+        // no clear winner, or too little heard: nothing to offer, and the words name no option to type
+        for v in [FitVerdict::NoClear, FitVerdict::TooFew] {
+            let view = fit_view(&found(v));
+            assert_eq!(view.offer, None);
+            assert!(!view.verdict.contains("--") && !view.verdict.contains("sonostune"), "{}", view.verdict);
+        }
+        // the command line still names its options
+        assert!(found(FitVerdict::NoClear).verdict_text().contains("--pairs") && found(FitVerdict::TooFew).verdict_text().contains("--volume"));
+    }
+
+    #[test]
+    fn the_window_and_the_command_give_the_same_answer_when_a_level_wins() {
+        let o = found(FitVerdict::Clear { index: 2, better_db: 1.5 });
+        assert_eq!(o.window_verdict(), o.verdict_text());
+    }
+
+    #[test]
+    fn the_result_of_a_helper_run_stays_on_screen_after_the_run_ends_and_a_new_run_clears_it() {
+        let (tx, rx) = channel();
+        tx.send(Progress::Fitted(Box::new(found(FitVerdict::Clear { index: 2, better_db: 1.5 })))).unwrap();
+        tx.send(Progress::Done(Ok(()), false)).unwrap();
+        let mut room = running_room(rx, Arc::default());
+        room.job = Job::SubHelper;
+        let said = room.drain_with(&egui::Context::default(), Room::default).expect("it ended").unwrap();
+        assert!(said.contains("+3") && said.contains("Nothing is changed until"), "{said}");
+        assert!(!room.running());
+        assert_eq!(room.fitted.as_ref().and_then(|f| f.offer), Some(5), "the result and its button survive the reset");
+        // a helper that failed leaves no result behind
+        let (tx, rx) = channel();
+        tx.send(Progress::Done(Err("The microphone is busy.".into()), false)).unwrap();
+        let mut room = running_room(rx, Arc::default());
+        room.job = Job::SubHelper;
+        assert_eq!(room.drain_with(&egui::Context::default(), Room::default), Some(Err("The microphone is busy.".into())));
+        assert!(room.fitted.is_none());
+    }
+
+    /// Run the thread that sets the sub to its end and say what the window would show.
+    fn set_and_wait(sp: &Arc<dyn Device>, notes: Arc<MemStore>, level: i64) -> (Room, Result<String, String>) {
+        let mut room = Room { fitted: Some(fit_view(&found(FitVerdict::Clear { index: 2, better_db: 1.5 }))), ..Default::default() };
+        let ctx = egui::Context::default();
+        room.set_level(&ctx, sp, notes, level);
+        let t0 = Instant::now();
+        loop {
+            if let Some(said) = room.drain_with(&ctx, Room::default) {
+                return (room, said);
+            }
+            assert!(t0.elapsed() < Duration::from_secs(10), "the sub was never set");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn use_this_level_sets_the_sub_keeps_an_undo_step_and_clears_the_result() {
+        let fake = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        fake.edit(|s| s.sub = 3);
+        let sp: Arc<dyn Device> = fake.clone();
+        let notes = Arc::new(MemStore::default());
+        let (room, said) = set_and_wait(&sp, notes.clone(), 5);
+        assert_eq!(said, Ok("The sub is now at +5.".to_string()));
+        assert_eq!(fake.state().sub, 5);
+        assert!(room.fitted.is_none() && room.set_rx.is_none());
+        assert!(crate::app::ports::Store::load_undo(&*notes, &fake.player().uuid).unwrap().is_some(), "the undo button brings the old level back");
+    }
+
+    #[test]
+    fn a_sub_that_will_not_be_set_says_what_to_do_in_the_windows_words() {
+        let fake = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        fake.edit(|s| s.sub = 3);
+        fake.fail_writes_of(Setting::Sub);
+        let sp: Arc<dyn Device> = fake.clone();
+        let (_, said) = set_and_wait(&sp, Arc::new(MemStore::default()), 5);
+        let said = said.unwrap_err();
+        assert!(said.contains("+5") && said.contains("slider") && said.contains("The reason:"), "{said}");
+        assert!(!said.contains("sonostune sub"), "no command: {said}");
+        assert_eq!(fake.state().sub, 3, "nothing changed");
+    }
+
+    #[test]
+    fn a_sub_write_in_flight_counts_as_busy_for_the_blind_test_until_it_answers() {
+        let (tx, rx) = channel::<Result<String, String>>();
+        let mut room = Room { set_rx: Some(rx), ..Default::default() };
+        assert!(room.setting_sub() && !room.running());
+        assert_eq!(room.drain_with(&egui::Context::default(), Room::default), None);
+        assert!(room.setting_sub(), "still waiting for the answer");
+        tx.send(Ok("The sub is now at +5.".into())).unwrap();
+        assert!(room.drain_with(&egui::Context::default(), Room::default).is_some());
+        assert!(!room.setting_sub());
+    }
+
+    #[test]
+    fn a_setting_thread_that_died_is_said_not_waited_for() {
+        let (tx, rx) = channel::<Result<String, String>>();
+        drop(tx);
+        let mut room = Room { set_rx: Some(rx), fitted: Some(fit_view(&found(FitVerdict::NoClear))), ..Default::default() };
+        assert_eq!(room.drain_with(&egui::Context::default(), Room::default), Some(Err(lost_sub())));
+        assert!(room.set_rx.is_none());
+        assert!(lost_sub().contains("by hand"));
+    }
+
+    #[test]
+    fn a_helper_run_stopped_in_the_window_leaves_no_result_and_says_it_stopped() {
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut room = running_room(rx, cancel.clone());
+        room.job = Job::SubHelper;
+        room.fitted = Some(fit_view(&found(FitVerdict::NoClear)));
+        room.stop(false);
+        assert!(cancel.load(Ordering::SeqCst) && room.stopping());
+        tx.send(Progress::Done(Err(crate::app::measure::stopped_text()), false)).unwrap();
+        let said = room.drain_with(&egui::Context::default(), Room::default);
+        assert_eq!(said, Some(Err(crate::app::measure::stopped_text())));
+        assert!(room.fitted.is_none() && !room.running(), "a stopped run has no result to use");
+    }
+
+    #[test]
+    fn the_result_panel_draws_with_and_without_an_offer_and_when_the_sub_moved() {
+        let sp: Arc<dyn Device> = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        let ctx = egui::Context::default();
+        for (verdict, sub_now) in [(FitVerdict::Clear { index: 2, better_db: 1.5 }, 3), (FitVerdict::Clear { index: 2, better_db: 1.5 }, 7), (FitVerdict::NoClear, 3), (FitVerdict::TooFew, 3)] {
+            let mut room = Room { fitted: Some(fit_view(&found(verdict))), ..Default::default() };
+            let st = State { sub: sub_now, ..State::default() };
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| room.fit_panel(ui, &sp, &st, false));
+            out.textures_delta.clear();
+            assert!(room.fitted.is_some() && room.set_rx.is_none(), "drawing changes nothing and sets nothing");
+        }
+        // while a run is going the old result is not drawn over it
+        let mut room = Room { fitted: Some(fit_view(&found(FitVerdict::NoClear))), running: Some((Instant::now(), 10.0)), ..Default::default() };
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| room.fit_panel(ui, &sp, &State::default(), false));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_helper_and_seat_words_come_out_in_the_chosen_language() {
+        in_language("xx", || {
+            assert!(found(FitVerdict::NoClear).window_verdict().starts_with("xx"));
+            assert!(seat_name(&"x".repeat(99)).unwrap_err().starts_with("xx"));
+            assert!(lost_sub().starts_with("xx"));
+            assert!(fit_view(&found(FitVerdict::NoClear)).lines[1].0.starts_with("xx"));
+        });
     }
 }
