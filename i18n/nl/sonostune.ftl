@@ -4499,6 +4499,8 @@ window-alarm-with-none = Alleen deze kamer
 window-alarm-with-picked = Met { $rooms }
 # The hover text of the room menu in the add row.
 window-alarm-with-tip = Kies andere kamers die met de nieuwe wekker afgaan. Ze voegen zich een paar minuten ervoor bij deze kamer en gaan daarna terug naar hun eigen groepen. Dat gebeurt alleen zolang sonostune de regels uitvoert.
+# Said in the add row when a soft start and other rooms are both asked for, and as the hover text of the one that is switched off while the other is on.
+window-alarm-soft-or-rooms = Een zachte start en andere kamers kunnen nog niet samen worden gebruikt. Zet een van de twee uit.
 # { $rooms } is a list of room names. { $room } is a room name. { $minutes } is a number of minutes.
 alarm-with-added = { $minutes ->
     [one] Hij gaat ook af in { $rooms }. { $minutes } minuut voordat hij begint voegen ze zich bij { $room } en daarna gaan ze terug naar hun eigen groepen.

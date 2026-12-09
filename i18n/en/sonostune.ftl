@@ -4452,6 +4452,8 @@ window-alarm-with-none = Only this room
 window-alarm-with-picked = With { $rooms }
 # The hover text of the room menu in the add row.
 window-alarm-with-tip = Pick other rooms that ring with the new alarm. They join this room a few minutes before it and go back to their own groups afterwards. That only happens while sonostune runs the rules.
+# Said in the add row when a soft start and other rooms are both asked for, and as the hover text of the one that is switched off while the other is on.
+window-alarm-soft-or-rooms = A soft start and other rooms can't be used together yet. Untick one of them.
 # { $rooms } is a list of room names. { $room } is a room name. { $minutes } is a number of minutes.
 alarm-with-added = { $minutes ->
     [one] It also rings in { $rooms }. { $minutes } minute before it starts, they join { $room }, and afterwards they go back to their own groups.

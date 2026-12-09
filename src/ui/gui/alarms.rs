@@ -153,7 +153,7 @@ fn climb(sp: &dyn Device, store: &dyn Store, pace: &dyn Pace, every: Duration, s
 fn make(sp: &dyn Device, store: &dyn Store, me: &Player, time: TimeOfDay, days: &Recurrence, program: Option<&Program>, soft: Option<Duration>, with: &[String]) -> crate::R<String> {
     match soft {
         None => alarms::add_under(sp, store, me, time, days, DEFAULT_VOLUME, program, with),
-        Some(_) if !with.is_empty() => Err(msg!("alarm-with-soft").into()),
+        Some(_) if !with.is_empty() => Err(msg!("window-alarm-soft-or-rooms").into()),
         Some(length) => {
             // a fixed volume ignores the climb: said before an alarm is made that nothing could bring up
             if sp.has_fixed_volume() == Some(true) {
@@ -334,6 +334,8 @@ impl Alarms {
             }
             // another room can only ring with an alarm that repeats, so the choice is not there for "once"
             if !listing.rooms.is_empty() && presets[self.days] != Recurrence::Once {
+              // a soft start and other rooms don't go together yet: one is off while the other is on
+              let rooms_menu = ui.add_enabled_ui(!self.soft, |ui| {
                 let shown = if self.with.is_empty() { msg!("window-alarm-with-none") } else { msg!("window-alarm-with-picked", rooms = list_comma(&self.with.iter().map(|w| clean_text(w)).collect::<Vec<_>>())) };
                 let picked = egui::ComboBox::from_id_salt("alarm_with").width(150.0).selected_text(mono_sized(shown, 11.0)).show_ui(ui, |ui| {
                     for room in &listing.rooms {
@@ -348,6 +350,8 @@ impl Alarms {
                     }
                 });
                 picked.response.on_hover_text(msg!("window-alarm-with-tip"));
+              });
+              rooms_menu.response.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
             }
             if primary(ui, &msg!("window-alarm-add"), false).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
                 match (TimeOfDay::parse_typed(&self.time), alarms::pick_to_add(&self.favourites, self.music.checked_sub(1))) {
@@ -361,7 +365,8 @@ impl Alarms {
                 }
             }
         });
-        ui.checkbox(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 11.0));
+        let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
+        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 11.0))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
         if self.soft {
             ui.label(mono_sized(msg!("window-alarm-soft-note"), 10.0).color(MUTED));
         }
@@ -438,7 +443,8 @@ mod tests {
         let (sp, store) = (crate::app::fakes::FakeSpeaker::new(), crate::app::fakes::MemStore::default());
         let at = TimeOfDay { hour: 7, minute: 0 };
         let e = make(&sp, &store, sp.player(), at, &Recurrence::Daily, None, Some(SOFT_LENGTH), &["Kitchen".to_string()]).unwrap_err().to_string();
-        assert!(e.contains("--with and --soft can't be used together"), "{e}");
+        assert_eq!(e, "A soft start and other rooms can't be used together yet. Untick one of them.");
+        assert!(!e.contains("--"), "the window does not show command line flags");
         assert!(sp.stored_alarms().is_empty());
     }
 
