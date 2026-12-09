@@ -25,6 +25,10 @@ pub(super) fn alarm_soft_run(room: Option<&str>, store: &FileStore) -> R<()> {
     use crate::app::soft;
     let sp = speaker(room)?;
     let room_name = clean_text(&sp.player().room);
+    // the background service brings soft alarms up already: two climbs would only get in each other's way
+    if crate::app::service::running(store) {
+        return Err(crate::app::service::keeps_room(&room_name).into());
+    }
     // alarms that were removed in the Sonos app are forgotten first; a failure here costs nothing
     let _ = soft::prune(&sp, store, &sp.player().uuid);
     if !store.load_soft()?.iter().any(|s| s.room == sp.player().uuid) {

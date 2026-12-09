@@ -7,6 +7,7 @@ pub mod console;
 pub mod demo;
 pub mod fileserver;
 pub mod lock;
+pub mod login_item;
 pub mod releases;
 #[cfg(feature = "measure")]
 pub mod mic;

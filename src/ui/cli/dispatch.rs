@@ -4,6 +4,8 @@ use super::*;
 
 pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
     let store = FileStore::open();
+    // a job that waits for the background service to let go of a room says so
+    crate::app::service::print_when_asking();
     let paint = Paint::stdout();
     match cmd {
         Cmd::Room(RoomCmd::Rooms) => {
@@ -229,8 +231,11 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(AutoCmd::Add { rule }) => println!("{}", auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
             Some(AutoCmd::Remove { number }) => println!("{}", auto::remove(&store, &number)?),
             Some(AutoCmd::List) => auto_list(room, &store)?,
+            Some(AutoCmd::On) => println!("{}", auto::set_switch(&store, true)?),
+            Some(AutoCmd::Off) => println!("{}", auto::set_switch(&store, false)?),
             None => auto_run(room, &store)?,
         },
+        Cmd::More(MoreCmd::Service { cmd }) => service_cmd(cmd.unwrap_or(ServiceCmd::Status), &store)?,
         Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }) => alarm_soft_run(room, &store)?,
         Cmd::More(MoreCmd::Alarm { action }) => {
             let sp = speaker(room)?;

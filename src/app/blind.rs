@@ -143,7 +143,7 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
     let uuid = sp.player().uuid.clone();
     let room = clean_text(&sp.player().room);
     // one thing at a time in a room: a measurement or automatic profiles would move the same settings
-    let _lock = match store.lock_auto(&uuid)? {
+    let _lock = match super::service::lock_for_job(store, &uuid)? {
         LockOutcome::Got(l) => l,
         LockOutcome::HeldHere => return Err(msg!("blind-busy-here").into()),
         LockOutcome::HeldElsewhere => return Err(msg!("blind-busy-elsewhere", room = room.as_str()).into()),
@@ -793,6 +793,16 @@ mod tests {
         let mut j = script(&sp, c, 1, 3);
         assert!(run(&sp, &store, &opts(c, 3, 1), &mut j).is_ok());
         assert!(store.lock_auto(&sp.player().uuid).unwrap().got().is_some());
+    }
+
+    #[test]
+    fn the_background_service_is_asked_for_the_room_and_gets_it_back() {
+        let (sp, store) = (playing(), MemStore::default());
+        let c = loudness();
+        let uuid = sp.player().uuid.clone();
+        let (done, seen) = crate::app::service::with_service_standing_in(&store, &[uuid.as_str()], || run(&sp, &store, &opts(c, 3, 1), &mut script(&sp, c, 1, 3)));
+        assert!(done.is_ok(), "{:?}", done.err().map(|e| e.to_string()));
+        assert!(seen.asked && seen.took_back, "asked: {}, took the room back: {}", seen.asked, seen.took_back);
     }
 
     #[test]

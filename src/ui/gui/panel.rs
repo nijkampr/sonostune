@@ -667,6 +667,10 @@ pub struct Session {
     /// The earliest the ceilings' loop is started again after it was turned away (something else in this sonostune
     /// had the room for a moment, or another sonostune keeps the ceilings).
     ceiling_retry: Instant,
+    /// Does the background service run? Looked at every few seconds, not every frame: it is a look at a lock file.
+    service_on: bool,
+    service_room: Option<String>,
+    service_seen: Instant,
     /// The earliest the rules' loop is started again after it was turned away by something in this sonostune.
     rules_retry: Instant,
     /// A profile held for a while: its run is the `autopilot` handle, so closing the window, measuring and the
@@ -777,6 +781,30 @@ impl Drop for Session {
             *last = Some(rx);
         }
     }
+}
+
+/// Draw a part greyed out, with the hint under it, while an announcement holds the room (#223).
+fn while_held(ui: &mut egui::Ui, held: bool, part: impl FnOnce(&mut egui::Ui)) {
+    ui.add_enabled_ui(!held, part);
+    if held {
+        ui.label(mono_sized(msg!("window-announcing-hold"), 10.0).color(MUTED));
+    }
+}
+
+/// What a volume change may do: None while an announcement holds the room (the speaker is not asked at all), else
+/// what the thread that sends volume changes says.
+fn volume_gate(held: bool, ready: impl FnOnce() -> Ready) -> Option<Ready> {
+    if held {
+        None
+    } else {
+        Some(ready())
+    }
+}
+
+/// Are the phone's volume keys ours? While a speaker is shown and nothing else is changing its volume: not during a
+/// measurement, the window closing or an announcement.
+fn keys_ours(has_speaker: bool, closing: bool, measuring: bool, announcing: bool) -> bool {
+    has_speaker && !closing && !measuring && !announcing
 }
 
 impl Session {
@@ -1198,6 +1226,9 @@ impl Session {
             autopilot,
             ceiling_loop: None,
             ceiling_retry: Instant::now(),
+            service_on: false,
+            service_room: None,
+            service_seen: Instant::now() - Duration::from_secs(60),
             rules_retry: Instant::now(),
             auto_refused: false,
             held: None,
@@ -1312,7 +1343,7 @@ impl Session {
         }
         // The phone's volume keys are ours while a speaker is shown and nothing else is changing its volume
         // (a measurement, or the window closing); they move the speaker, and not the phone.
-        keys::set_ours(self.state.is_some() && !self.closing && !self.measuring(), Some(ctx));
+        keys::set_ours(keys_ours(self.state.is_some(), self.closing, self.measuring(), self.announcer.holds_room()), Some(ctx));
         // Back on the sound screen goes to the room
         back::set_on_sound(self.nav.screen() == phone::Screen::Sound, Some(ctx));
         if back::take() {
@@ -1400,10 +1431,15 @@ impl Session {
     /// reads the speaker again; if it dies a second time nothing is sent any more. Either way this change is not
     /// sent and the sliders go back to what the speaker said last, so they never show a level that was not set.
     fn volume_ready(&mut self) -> bool {
-        let said = match self.volume.ready() {
-            Ready::Go => return true,
-            Ready::Restarted => msg!("volume-restarted"),
-            Ready::Dead => msg!("volume-stopped"),
+        // an announcement puts the volume back when it ends: a change now would fight it (#223)
+        let said = match volume_gate(self.announcer.holds_room(), || self.volume.ready()) {
+            Some(Ready::Go) => return true,
+            Some(Ready::Restarted) => msg!("volume-restarted"),
+            Some(Ready::Dead) => msg!("volume-stopped"),
+            None => {
+                self.resync_volume();
+                return false;
+            }
         };
         self.status = Some(Status::action(Err(said)));
         self.resync_volume();
@@ -1571,6 +1607,10 @@ impl Session {
             self.levels_seen = true;
             levels_fresh = true;
         }
+        // a job (a measurement, a restore, a move) is waiting for the background service to let go of a room
+        if let Some(line) = crate::app::service::take_asking() {
+            self.status = Some(Status::action(Ok(line)));
+        }
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
@@ -1651,6 +1691,8 @@ impl Session {
         }
         let restoring = self.restoring();
         let busy = self.measuring() || restoring;
+        // an announcement puts the volume back when it ends: no fade starts meanwhile (#223)
+        self.strip.set_announcing(self.announcer.holds_room());
         // only a measurement counts here: the restore's own stopper reads this flag, and must not block itself
         self.busy.frame(self.measuring());
         self.restore_dialog(&ctx, self.measuring() || self.closing || restoring || self.rules_busy());
@@ -1740,10 +1782,10 @@ impl Session {
             ui.add_enabled_ui(!busy, |ui| self.grouping(ui));
             self.hud(ui);
             ui.add_enabled_ui(!busy, |ui| {
-                self.volume(ui);
+                self.held_while_announcing(ui, |p, ui| p.volume(ui));
                 self.eq(ui);
                 self.modes(ui);
-                self.profiles(ui);
+                self.held_while_announcing(ui, |p, ui| p.profiles(ui));
                 self.automatic(ui);
                 // the demo has no favourites and no music servers to show
                 if crate::adapters::demo::active() {
@@ -1779,12 +1821,19 @@ impl Session {
 
     /// The bottom of the window, outside the scroll: what the last action did, and the undo next to it.
     fn pinned(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        // an undo would change the volume the put-back is about to restore
+        let held = self.announcer.holds_room();
+        let enabled = enabled && !held;
         egui::Panel::bottom("pinned-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
             hairline(ui);
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(enabled, |ui| {
-                    if toggle(ui, &msg!("window-undo"), false).on_hover_text(msg!("window-undo-tip")).clicked() {
+                    let undo = toggle(ui, &msg!("window-undo"), false).on_hover_text(msg!("window-undo-tip"));
+                    if held {
+                        undo.clone().on_disabled_hover_text(msg!("window-announcing-hold"));
+                    }
+                    if undo.clicked() {
                         self.send(Cmd::Undo);
                     }
                 });
@@ -1881,7 +1930,7 @@ impl Session {
                     self.hud(ui);
                     ui.response()
                 }
-                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.volume(ui)).response,
+                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume(ui))).response,
                 Part::SoundButton => {
                     ui.add_space(14.0);
                     if phone::wide_button(ui, &msg!("window-phone-sound")).on_hover_text(msg!("window-phone-sound-tip")).clicked() {
@@ -1909,12 +1958,17 @@ impl Session {
                     })
                     .response,
                 Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_ui(ui)).response,
-                Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.profiles(ui)).response,
+                Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.profiles(ui))).response,
                 Part::Automatic => ui.add_enabled_ui(!busy, |ui| self.phone_automatic(ui)).response,
                 Part::Clock => ui.add_enabled_ui(!busy, |ui| self.phone_clock(ui)).response,
                 Part::Undo => {
                     ui.add_space(10.0);
-                    if phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip")).clicked() {
+                    let held = self.announcer.holds_room();
+                    let undo = ui.add_enabled_ui(!held, |ui| phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip"))).inner;
+                    if held {
+                        undo.clone().on_disabled_hover_text(msg!("window-announcing-hold"));
+                    }
+                    if undo.clicked() {
                         self.send(Cmd::Undo);
                     }
                     ui.response()
@@ -2215,6 +2269,13 @@ impl Session {
                     });
                 }
             });
+    }
+
+    /// Draw a part that changes the volume or the sound, greyed out with a hint while an announcement runs: its put-back
+    /// would fight the change (#223). The fade buttons do the same through the strip.
+    fn held_while_announcing(&mut self, ui: &mut egui::Ui, part: impl FnOnce(&mut Self, &mut egui::Ui)) {
+        let held = self.announcer.holds_room();
+        while_held(ui, held, |ui| part(self, ui));
     }
 
     fn volume(&mut self, ui: &mut egui::Ui) {
@@ -2539,7 +2600,8 @@ impl Session {
                 }
             });
         }
-        if let Some(n) = apply {
+        // greyed out while an announcement holds the room, and refused here too (#223)
+        if let Some(n) = apply.filter(|_| !self.announcer.holds_room()) {
             self.send(Cmd::Profile(n));
         }
         // wraps, so the button drops under the box when the screen is narrow
@@ -2947,9 +3009,17 @@ impl Session {
     }
 
     fn automatic(&mut self, ui: &mut egui::Ui) {
-        if !folded(ui, "automatic", &msg!("window-section-auto"), Some(mono(msg!("window-auto-only-open")))) {
+        if self.service_seen.elapsed() >= Duration::from_secs(5) {
+            self.service_seen = Instant::now();
+            self.service_on = crate::app::service::running(&*self.auto_store);
+            self.service_room = crate::app::service::rules_room(&*self.auto_store);
+        }
+        let kept = if self.service_on { msg!("window-auto-by-service") } else { msg!("window-auto-only-open") };
+        if !folded(ui, "automatic", &msg!("window-section-auto"), Some(mono(kept))) {
             return;
         }
+        // one line: does the background service run, so the rules, ceilings and soft alarms outlive this window
+        ui.label(mono(crate::app::service::window_line(self.service_on, self.service_room.as_deref())));
         let caps = self.mirror.caps;
         let mut result: Option<crate::R<String>> = None;
         let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
@@ -3622,6 +3692,73 @@ mod tests {
 
     use super::*;
     use crate::i18n::tests::in_language;
+
+    #[test]
+    fn a_volume_change_is_refused_while_an_announcement_holds_the_room_and_goes_after() {
+        let asked = std::cell::Cell::new(0);
+        let ready = || {
+            asked.set(asked.get() + 1);
+            Ready::Go
+        };
+        assert_eq!(volume_gate(true, ready), None, "refused");
+        assert_eq!(asked.get(), 0, "and the sender is not even started again");
+        assert_eq!(volume_gate(false, ready), Some(Ready::Go), "allowed once the room is back");
+        assert_eq!(volume_gate(false, || Ready::Dead), Some(Ready::Dead), "the sender's own answer still counts");
+    }
+
+    #[test]
+    fn the_phones_volume_keys_are_not_ours_while_an_announcement_plays() {
+        assert!(keys_ours(true, false, false, false));
+        assert!(!keys_ours(true, false, false, true), "a key would change the volume the put-back restores");
+        assert!(!keys_ours(false, false, false, false), "no speaker shown");
+        assert!(!keys_ours(true, true, false, false), "the window closes");
+        assert!(!keys_ours(true, false, true, false), "a measurement plays");
+    }
+
+    /// A slider, two step buttons and a profile button, as the volume and profile sections draw them: what a tap
+    /// on each did.
+    fn tap_parts(held: bool) -> (i64, usize, usize, String) {
+        use super::super::phone::narrow;
+        let (mut volume, mut steps, mut profiles) = (50i64, 0usize, 0usize);
+        let window = narrow::Window::new();
+        let mut draw = |ui: &mut egui::Ui| {
+            while_held(ui, held, |ui| {
+                ui.add(egui::Slider::new(&mut volume, 0..=100));
+                if ui.button("-").clicked() {
+                    steps += 1;
+                }
+                if ui.button("Evening").clicked() {
+                    profiles += 1;
+                }
+            });
+        };
+        // where the slider, the minus and the profile button sit when nothing holds them
+        let spots = {
+            let (mut v, free) = (50i64, narrow::Window::new());
+            free.frame(vec![], &mut |ui| while_held(ui, false, |ui| {
+                ui.add(egui::Slider::new(&mut v, 0..=100));
+                let _ = (ui.button("-"), ui.button("Evening"));
+            }))
+            .pressable
+        };
+        for (i, r) in spots.iter().enumerate() {
+            // the slider is tapped near its left end: the middle would be the 50 it starts at
+            let at = if i == 0 { egui::pos2(r.min.x + 8.0, r.center().y) } else { r.center() };
+            window.tap(at, &mut draw);
+        }
+        let text = window.frame(vec![], &mut draw).text;
+        (volume, steps, profiles, text)
+    }
+
+    #[test]
+    fn while_an_announcement_plays_the_slider_the_step_buttons_and_the_profiles_do_not_react_and_say_why() {
+        let (volume, steps, profiles, text) = tap_parts(true);
+        assert_eq!((volume, steps, profiles), (50, 0, 0), "nothing changed");
+        assert!(text.to_lowercase().contains("locked while the announcement plays"), "{text}");
+        let (volume, steps, profiles, text) = tap_parts(false);
+        assert!(volume != 50 && steps == 1 && profiles == 1, "free again: {volume} {steps} {profiles}");
+        assert!(!text.to_lowercase().contains("announcement"), "no hint when free: {text}");
+    }
 
     #[cfg(not(target_os = "android"))]
     #[test]

@@ -86,7 +86,13 @@ fn open_ask(path: &Path) -> R<File> {
 /// system lock on a file, so a job that crashes withdraws it, and a loop in another sonostune sees it too.
 /// None when someone else is asking right now.
 pub fn ask(dir: &Path, uuid: &str) -> R<Option<Box<dyn Send>>> {
-    let file = open_ask(&marker_path(dir, uuid, "ask")?)?;
+    ask_kind(dir, uuid, "ask")
+}
+
+/// The same ask under another name: the background service is asked to stand down (put its sound back and let go of
+/// the room), which is not what a loop is asked when it lends the room.
+pub fn ask_kind(dir: &Path, uuid: &str, kind: &str) -> R<Option<Box<dyn Send>>> {
+    let file = open_ask(&marker_path(dir, uuid, kind)?)?;
     Ok(match file.try_lock() {
         Ok(()) => Some(Box::new(file) as Box<dyn Send>),
         Err(_) => None,
@@ -96,7 +102,12 @@ pub fn ask(dir: &Path, uuid: &str) -> R<Option<Box<dyn Send>>> {
 /// Is somebody asking for room `uuid`? A look only: it briefly takes the ask lock itself, and a job that asks in
 /// that moment finds it busy and asks again a moment later.
 pub fn asked(dir: &Path, uuid: &str) -> bool {
-    let Ok(path) = marker_path(dir, uuid, "ask") else { return false };
+    asked_kind(dir, uuid, "ask")
+}
+
+/// Is somebody asking under this name?
+pub fn asked_kind(dir: &Path, uuid: &str, kind: &str) -> bool {
+    let Ok(path) = marker_path(dir, uuid, kind) else { return false };
     let Ok(file) = open_ask(&path) else { return false };
     matches!(file.try_lock(), Err(TryLockError::WouldBlock))
 }

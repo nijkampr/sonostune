@@ -1148,7 +1148,8 @@ const LOOP_END_WAIT: Duration = Duration::from_secs(10);
 /// Before a measurement: take the room's lock, so no automatic loop runs during it, and hold it
 /// until the guard is dropped.
 pub fn measure_guard(store: &dyn Store, uuid: &str, room: &str) -> R<Box<dyn Send>> {
-    match store.lock_auto(uuid)? {
+    // the background service, when it has the room, puts its sound back and lets go for the measurement
+    match super::service::lock_for_job(store, uuid)? {
         LockOutcome::Got(guard) => Ok(guard),
         LockOutcome::HeldHere => Err(busy_here().into()),
         LockOutcome::HeldElsewhere => Err(cant_measure(room).into()),
@@ -1232,12 +1233,22 @@ impl Handle {
     pub fn start(
         sp: Arc<dyn Speaker>,
         store: Arc<dyn Store>,
-        mut wake: Box<dyn Wake + Send>,
+        wake: Box<dyn Wake + Send>,
         wall: Arc<dyn Wall>,
         say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
     ) -> Handle {
-        Handle::spawn(sp, store, say, after, Quiet::Here, move |sp, store, stop, on_air, say, lease| {
+        Handle::start_quiet(sp, store, wake, wall, say, after, Quiet::Here)
+    }
+
+    /// The same for the background service: a refusal is never said (the service asks again by itself, and it must not
+    /// tell itself that the service has the room).
+    pub fn start_silent(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, wake: Box<dyn Wake + Send>, wall: Arc<dyn Wall>, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>) -> Handle {
+        Handle::start_quiet(sp, store, wake, wall, say, after, Quiet::All)
+    }
+
+    fn start_quiet(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, mut wake: Box<dyn Wake + Send>, wall: Arc<dyn Wall>, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>, quiet: Quiet) -> Handle {
+        Handle::spawn(sp, store, say, after, quiet, move |sp, store, stop, on_air, say, lease| {
             let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, switched: Some(on_air), lease: Some(lease) };
             if let Err(e) = run(&env, &mut *wake, say) {
                 say(Told::News(e.to_string()));
@@ -1287,6 +1298,7 @@ impl Handle {
                         say(Told::News(match other {
                             Err(e) => e.to_string(),
                             Ok(LockOutcome::HeldHere) => busy_here(),
+                            _ if super::service::running(&*store) => super::service::keeps_room_for_window(&room),
                             _ => already_running(&room),
                         }));
                     }
@@ -1963,7 +1975,22 @@ mod tests {
         let h = loop_for(&sp, &store, None, said.clone());
         wait_until(|| !said.lock().unwrap().is_empty());
         assert!(h.refused());
-        assert_eq!(*said.lock().unwrap(), ["Another sonostune is already looking after Fake Room: it runs automatic profiles, or its window keeps a volume ceiling. Close it, then try again."]);
+        assert_eq!(*said.lock().unwrap(), [already_running("Fake Room")]);
+        assert!(said.lock().unwrap()[0].contains("Close it, then try again.") && !said.lock().unwrap()[0].contains("service"));
+    }
+
+    #[test]
+    fn a_loop_turned_away_while_the_background_service_runs_says_the_service_has_the_room() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        let uuid = sp.player().uuid.clone();
+        with_rules(&store, &[]);
+        store.foreign.lock().unwrap().push(uuid.clone());
+        let _service = crate::app::service::take_lock(&*store).unwrap();
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let h = loop_for(&sp, &store, None, said.clone());
+        wait_until(|| !said.lock().unwrap().is_empty());
+        assert!(h.refused());
+        assert_eq!(*said.lock().unwrap(), [crate::app::service::keeps_room_for_window("Fake Room")]);
     }
 
     #[test]

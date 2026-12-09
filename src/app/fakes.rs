@@ -1489,6 +1489,10 @@ pub struct MemStore {
     pub fail_clock_saves: AtomicBool,
     pins: Mutex<Vec<String>>,
     history_on: AtomicBool,
+    service_pause: Mutex<Option<u64>>,
+    service_stop: Mutex<Option<u64>>,
+    service_asks: Arc<Mutex<Vec<String>>>,
+    service_serving: Arc<Mutex<Vec<String>>>,
     history: Mutex<Vec<crate::domain::history::Entry>>,
     /// Reading the history fails while this is set.
     pub fail_history_loads: AtomicBool,
@@ -1829,6 +1833,54 @@ impl Store for MemStore {
             return Err("can't save the setup".into());
         }
         *self.setup.lock().unwrap() = Some(saved.clone());
+        Ok(())
+    }
+    fn ask_service_for_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        let mut asks = self.service_asks.lock().unwrap();
+        if asks.iter().any(|r| r == room) {
+            return Ok(None);
+        }
+        asks.push(room.to_string());
+        struct Marker(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(Some(Box::new(Marker(self.service_asks.clone(), room.to_string()))))
+    }
+    fn mark_service_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        let mut serving = self.service_serving.lock().unwrap();
+        if serving.iter().any(|r| r == room) {
+            return Ok(None);
+        }
+        serving.push(room.to_string());
+        struct Marker(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(Some(Box::new(Marker(self.service_serving.clone(), room.to_string()))))
+    }
+    fn service_holds(&self, room: &str) -> bool {
+        self.service_serving.lock().unwrap().iter().any(|r| r == room)
+    }
+    fn service_asked(&self, room: &str) -> bool {
+        self.service_asks.lock().unwrap().iter().any(|r| r == room)
+    }
+    fn service_stop_request(&self) -> Option<u64> {
+        *self.service_stop.lock().unwrap()
+    }
+    fn set_service_stop_request(&self, at: Option<u64>) -> R<()> {
+        *self.service_stop.lock().unwrap() = at;
+        Ok(())
+    }
+    fn service_pause_until(&self) -> Option<u64> {
+        *self.service_pause.lock().unwrap()
+    }
+    fn set_service_pause(&self, until: Option<u64>) -> R<()> {
+        *self.service_pause.lock().unwrap() = until;
         Ok(())
     }
     fn history_enabled(&self) -> bool {

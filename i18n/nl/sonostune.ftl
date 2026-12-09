@@ -301,6 +301,8 @@ window-profiles-save = bewaren
 
 window-section-auto = automatische profielen
 window-auto-only-open = alleen terwijl sonostune open is
+# Shown beside the title of the automatic profiles when the background service runs.
+window-auto-by-service = blijft draaien door de achtergronddienst
 window-switch-on = aan
 window-switch-off = uit
 window-auto-switch-tip = Wissel zelf van profiel volgens de regels hieronder. Het geluid van daarvoor komt terug als geen regel past.
@@ -4401,6 +4403,9 @@ window-announce-wait-held = Een profiel wordt een tijdje vastgehouden en verande
 # Said under the greyed out "say it" buttons, when a fade changes the volume.
 window-announce-wait-fade = Een fade verandert het volume. Probeer het opnieuw als de fade klaar is.
 
+# Said next to the volume, the fade and the profile buttons while an announcement plays and the room is put back afterwards.
+window-announcing-hold = Het volume en de profielen zitten op slot zolang de mededeling speelt. Ze komen terug als die klaar is.
+
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.
 rule-play-name = { $word } heeft de naam van een favoriet nodig, zoals: any 07:00-09:00 { $word } "Morning radio". De naam mag geen aanhalingsteken bevatten en niet met een plusteken beginnen. Zet { $word } na het profiel of +lead, en zet +volume, +light, +lock of +ceiling na de naam.
@@ -4720,3 +4725,125 @@ version-github-wait = GitHub vraagt om even te wachten voordat je opnieuw vraagt
 
 # Said when GitHub did not answer in time.
 version-timeout = GitHub antwoordde niet op tijd. Controleer of deze computer online is en probeer het opnieuw.
+
+# The background service (#199). { $command } is a command to type: keep it exactly as it is.
+service-install-done = De achtergronddienst is geïnstalleerd en draait. Hij start bij elke aanmelding en houdt je regels, volumegrenzen en zachte wekkers draaiend als sonostune dicht is, en de geschiedenis als die aan staat. Typ dit om hem weg te halen: { $command }
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-already = De achtergronddienst is al geïnstalleerd, dus er is niets veranderd. Typ dit om hem weg te halen: { $command }
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-moved = De achtergronddienst was ingesteld voor een andere kopie van sonostune. Hij start nu deze, en hij draait. Typ dit om hem weg te halen: { $command }
+
+service-remove-none = De achtergronddienst is niet geïnstalleerd, dus er valt niets weg te halen.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-remove-done = De achtergronddienst is gestopt en weggehaald. Regels, grenzen en zachte wekkers werken weer alleen als sonostune open is. Typ dit om hem opnieuw te installeren: { $command }
+
+service-status-running = De achtergronddienst draait. Hij houdt je regels, volumegrenzen en zachte wekkers draaiend, en de geschiedenis als die aan staat.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-status-by-hand = De achtergronddienst draait, maar is met de hand gestart en stopt als die terminal dichtgaat. Typ dit om hem bij elke aanmelding te starten: { $command }
+
+# { $command } is a command to type: keep it exactly as it is.
+service-status-running-moved = De achtergronddienst draait, maar die van de aanmelding wijst naar een andere kopie van sonostune. Typ dit om hem hierheen te laten wijzen: { $command }
+
+service-status-off = De achtergronddienst is geïnstalleerd, maar draait nu niet. Hij start bij je volgende aanmelding.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-status-moved = De achtergronddienst is geïnstalleerd, maar wijst naar een andere kopie van sonostune (misschien is de app verplaatst). Typ dit om hem hierheen te laten wijzen: { $command }
+
+# { $command } is a command to type: keep it exactly as it is.
+service-status-none = De achtergronddienst is niet geïnstalleerd, dus regels, grenzen en zachte wekkers stoppen als sonostune dichtgaat. Typ dit om hem te installeren: { $command }
+
+# { $minutes } is how many minutes of the pause are left. { $command } is a command to type: keep it exactly as it is.
+service-status-paused = { $minutes ->
+    [one] Hij staat nog één minuut op pauze. Typ dit om de pauze nu te beëindigen: { $command }
+   *[other] Hij staat nog { $minutes } minuten op pauze. Typ dit om de pauze nu te beëindigen: { $command }
+  }
+
+# One line in the window, shown while a background service runs.
+service-window-running = De achtergronddienst draait: regels, grenzen en zachte wekkers blijven werken als dit venster dicht is.
+
+# One line in the window, shown while no background service runs. { $command } is a command to type: keep it exactly as it is.
+service-window-off = De achtergronddienst is uit: regels, grenzen en zachte wekkers stoppen als dit venster dichtgaat. Typ dit om ze draaiend te houden: { $command }
+
+# { $most } is the longest pause in minutes.
+service-pause-length = Een pauze duurt 1 tot { $most } minuten. Probeer een aantal minuten daarbinnen.
+
+# { $minutes } is the length of the pause in minutes. { $command } is a command to type: keep it exactly as it is.
+service-pause-done = { $minutes ->
+    [one] De achtergronddienst staat één minuut op pauze. Hij laat de kamers los en zet het geluid terug. Typ dit om de pauze eerder te beëindigen: { $command }
+   *[other] De achtergronddienst staat { $minutes } minuten op pauze. Hij laat de kamers los en zet het geluid terug. Typ dit om de pauze eerder te beëindigen: { $command }
+  }
+
+service-resume-done = De pauze is voorbij. De achtergronddienst neemt de kamers weer over.
+
+service-resume-none = De achtergronddienst stond niet op pauze, dus er is niets veranderd.
+
+# { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
+service-keeps-room = De achtergronddienst zorgt al voor { $room }, dus hier is niets gestart. Hij houdt de regels en grenzen draaiend en leest ze opnieuw als ze veranderen. Typ dit om de kamer zelf even te gebruiken: { $command }
+
+service-already-running = De achtergronddienst draait al op deze computer. Er draait er maar één tegelijk.
+
+service-no-rooms = De achtergronddienst kent je speakers nog niet. Open één keer het venster, of typ een willekeurig sonostune-commando, zodat hij je kamers leert kennen. Hij kijkt om de paar seconden opnieuw.
+
+# { $room } is a room name. { $said } is what happened there, as a sentence.
+service-room-said = { $room }: { $said }
+
+# { $room } is a room name. { $remove } and { $install } are commands to type: keep them exactly as they are.
+service-worker-fell = Er ging iets mis met de zachte wekkers of de geschiedenis in { $room }, en ze zijn gestopt. De regels en grenzen blijven draaien. Typ { $remove } en daarna { $install } om ze opnieuw te starten.
+
+service-run-header = De achtergronddienst draait. Hij houdt regels, volumegrenzen, zachte wekkers en de geschiedenis voor je kamers draaiend. Druk op Ctrl-C om hem te stoppen.
+
+service-run-stopping = De achtergronddienst wordt gestopt en het geluid wordt teruggezet.
+
+service-cant-find-program = Ik kon niet vinden waar sonostune staat. Start het met het volledige pad en probeer het opnieuw.
+
+# { $file } is a file. { $why } is the reason from the computer, for example "disk full".
+service-cant-write = Ik kon { $file } niet schrijven ({ $why }). Controleer of je daar mag schrijven en probeer het opnieuw.
+
+# { $file } is a file. { $why } is the reason from the computer.
+service-cant-remove = Ik kon { $file } niet weghalen ({ $why }). Controleer of je het mag wijzigen en probeer het opnieuw.
+
+# { $program } is the name of a program of the system. { $why } is the reason from the computer.
+service-cant-run = Ik kon { $program } niet starten ({ $why }). Controleer of het op deze computer werkt en probeer het opnieuw.
+
+# { $program } is the name of a program of the system. { $said } is what it said. { $command } is a command to type: keep it exactly as it is.
+service-system-said = { $program } accepteerde het niet: { $said } Probeer het opnieuw, of typ { $command } om te zien hoe het ervoor staat.
+
+service-no-home = Ik kon je thuismap niet vinden, dus de achtergronddienst kan niet worden geïnstalleerd. Controleer of je als gewone gebruiker bent aangemeld en probeer het opnieuw.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-unsupported = De achtergronddienst kan op dit systeem niet worden geïnstalleerd. Laat sonostune open staan, of draai hem met de hand: { $command }
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-repaired = De achtergronddienst was geïnstalleerd maar niet geladen, dus hij draaide niet. Nu is hij geladen. Typ dit om hem weg te halen: { $command }
+
+service-remove-killed = Hij stopte niet op tijd, dus is hij met geweld beëindigd.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-status-unloaded = De achtergronddienst is geïnstalleerd, maar niet geladen, dus hij draait niet. Typ dit om hem te laden: { $command }
+
+# { $room } is the name of the room the rules follow (the one used last).
+service-status-room = De regels volgen { $room }.
+
+# One line in the window, shown while a background service runs. { $room } is the room the rules follow.
+service-window-running-room = De achtergronddienst draait: regels, grenzen en zachte wekkers blijven werken als dit venster dicht is. De regels volgen { $room }.
+
+# Said in the window when the background service has the room. { $room } is a room name.
+service-keeps-room-window = De achtergronddienst zorgt voor { $room }, dus de regels en grenzen blijven draaien en dit venster laat ze aan hem over.
+
+# Said after service-remove-killed when every room was fine.
+service-remove-killed-clean = Er hoefde niets teruggezet te worden.
+
+service-bad-path = De plek waar sonostune staat heeft een regeleinde of een ander besturingsteken in de naam, dus het kan niet worden ingesteld om bij het aanmelden te starten. Zet sonostune in een map met een gewone naam en probeer het opnieuw.
+
+service-install-unsteady-volume = Let op: sonostune staat op een schijfkopie of een externe schijf. Als die wordt uitgeworpen, werkt de dienst niet meer. Zet sonostune ergens vast neer (bijvoorbeeld in de map Programma's) en typ dan nogmaals { $command }.
+
+service-install-unsteady-downloads = Let op: sonostune staat in de map Downloads. Als het wordt verplaatst of opgeruimd, werkt de dienst niet meer. Zet sonostune ergens vast neer (bijvoorbeeld in de map Programma's) en typ dan nogmaals { $command }.
+
+service-install-unsteady-build = Let op: sonostune staat in een bouwmap. Een nieuwe bouw vervangt het, en dan werkt de dienst niet meer. Kopieer sonostune naar een vaste plek en typ dan nogmaals { $command }.
+
+# Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
+service-asking = De achtergronddienst wordt gevraagd ruimte te maken. Een moment.
