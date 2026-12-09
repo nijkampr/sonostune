@@ -3406,6 +3406,24 @@ announce-internal = Er ging iets mis binnen sonostune tijdens het aankondigen in
 # { $room } is a room name.
 announce-volume-unread = Kon het volume van { $room } niet lezen, dus er is niets afgespeeld. We kunnen niet beloven dat het niet harder is dan je vroeg. Controleer de kamer in de Sonos-app en probeer het opnieuw.
 
+# { $room } is a room name.
+fade-volume-fixed = Het volume van { $room } staat vast, dus een fade kan het niet veranderen. Er is niets veranderd. Open in de Sonos-app de instellingen van { $room }, zet het volume op variabel en probeer het opnieuw.
+# { $room } is a room name.
+ceiling-volume-fixed = Het volume van { $room } staat vast, dus een grens kan het niet laag houden. Er is niets veranderd. Open in de Sonos-app de instellingen van { $room }, zet het volume op variabel en probeer het opnieuw.
+# { $room } is a room name. { $flag } is a command line flag: keep it exactly as it is.
+announce-volume-fixed = Het volume van { $room } staat vast, dus de aankondiging kan niet op het volume worden afgespeeld dat je vroeg. Er is niets afgespeeld. Open in de Sonos-app de instellingen van { $room } en zet het volume op variabel, of laat { $flag } weg, en probeer het opnieuw.
+# Said in the window instead of the volume slider, when the volume of the room is fixed.
+window-volume-fixed = Het volume van deze kamer staat vast, dus er is geen schuif. Wil je dat veranderen, open dan de Sonos-app en kijk in de instellingen van deze kamer.
+
+# Said when a change of the volume is asked for and the volume of the room is fixed.
+volume-fixed = Het volume van deze kamer staat vast, dus het kan niet worden veranderd. Open in de Sonos-app de instellingen van deze kamer, zet het volume op variabel en probeer het opnieuw.
+# Said once when a profile or a rule has a volume and the volume of the room is fixed. The rest of the profile is still set.
+auto-volume-fixed = Het volume van deze kamer staat vast, dus het volume van het profiel is weggelaten. Wil je het gebruiken, zet het volume dan op variabel in de Sonos-app.
+# Said in the window instead of the sliders of a group when the volume of every room in it is fixed.
+window-volume-fixed-group = Het volume van elke kamer in deze groep staat vast, dus er zijn geen schuiven. Wil je dat veranderen, open dan de Sonos-app en kijk in de instellingen van de kamers.
+# Said in the window next to a room of a group whose volume is fixed, in place of its slider.
+window-volume-room-fixed = volume staat vast
+
 # { $why } is the reason from the computer.
 announce-note-stays = Alles is terug, maar de notitie over de aankondiging kon niet worden verwijderd ({ $why }). Dat is onschuldig: het volgende commando ruimt hem op.
 

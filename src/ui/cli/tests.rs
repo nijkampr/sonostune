@@ -282,7 +282,7 @@ fn the_home_theatre_commands_read_their_values() {
 
 #[test]
 fn status_hides_hardware_the_speaker_lacks() {
-    let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false, line_in: false }, ..Default::default() };
+    let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false, line_in: false, fixed_volume: false }, ..Default::default() };
     let names: Vec<String> = status_lines(&st).into_iter().map(|(n, _)| n).collect();
     assert!(names.iter().any(|n| n == "sub"));
     assert!(!names.iter().any(|n| n == "surround" || n == "height"));

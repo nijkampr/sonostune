@@ -146,6 +146,8 @@ pub struct FakeSpeaker {
     group_log: Mutex<Vec<String>>,
     /// Setting the volume of these rooms (unit ids) fails.
     fail_room_volume: Mutex<Vec<String>>,
+    /// The other rooms whose volume is set to fixed (uuids). This room's own is in its `caps`.
+    fixed_rooms: Mutex<Vec<String>>,
     /// The volume the room has right after the next read of it (someone changed it in between).
     after_read: Mutex<Option<i64>>,
     fail_group_volume: AtomicBool,
@@ -188,6 +190,15 @@ impl FakeSpeaker {
             (s.surrounds_on, s.music_mode, s.music_surround) = (None, None, None);
         });
         self
+    }
+    /// A speaker whose volume is set to fixed, like a Port or an Amp can be: it ignores every volume command.
+    pub fn with_fixed_volume(self) -> Self {
+        self.edit(|s| s.caps.fixed_volume = true);
+        self
+    }
+    /// Another room of the house whose volume is set to fixed.
+    pub fn fix_volume_of(&self, uuid: &str) {
+        self.fixed_rooms.lock().unwrap().push(uuid.into());
     }
     /// A bar with no up-firing drivers and no height answer, a Ray: it does not play Atmos.
     pub fn without_height(self) -> Self {
@@ -323,6 +334,7 @@ impl FakeSpeaker {
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
             fail_room_volume: Mutex::new(Vec::new()),
+            fixed_rooms: Mutex::new(Vec::new()),
             after_read: Mutex::new(None),
             fail_group_volume: AtomicBool::new(false),
             volume_delay: Mutex::new(Duration::ZERO),
@@ -824,6 +836,10 @@ impl FakeSpeaker {
 }
 
 impl Speaker for FakeSpeaker {
+    // the kept answer, with no read (a test that counts reads must not see this one)
+    fn last_known_fixed(&self) -> Option<bool> {
+        Some(self.state.lock().unwrap().caps.fixed_volume)
+    }
     fn software(&self) -> Option<String> {
         self.software.lock().unwrap().clone()
     }
@@ -866,6 +882,8 @@ impl Speaker for FakeSpeaker {
         }
         let mut st = self.state.lock().unwrap();
         match (setting, value) {
+            // a fixed volume takes the command and stays where it is
+            (Setting::Volume, Value::Level(_)) if st.caps.fixed_volume => {}
             (Setting::Volume, Value::Level(v)) => st.volume = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max)),
             (Setting::Bass, Value::Level(v)) => st.bass = v,
             (Setting::Treble, Value::Level(v)) => st.treble = v,
@@ -1134,6 +1152,10 @@ impl Speaker for FakeSpeaker {
         }
         Ok(seen)
     }
+    fn room_has_fixed_volume(&self, room: &Player) -> Option<bool> {
+        self.check_upnp().ok()?;
+        Some(if room.uuid == self.player.uuid { self.state.lock().unwrap().caps.fixed_volume } else { self.fixed_rooms.lock().unwrap().contains(&room.uuid) })
+    }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
         let _running = self.running();
         self.check_upnp()?;
@@ -1146,7 +1168,10 @@ impl Speaker for FakeSpeaker {
         if room.uuid == self.player.uuid {
             self.writes.lock().unwrap().push((Setting::Volume, Value::Level(volume)));
         }
-        self.put_volume(&room.uuid, volume);
+        // a fixed volume takes the command and stays where it is
+        if self.room_has_fixed_volume(room) != Some(true) {
+            self.put_volume(&room.uuid, volume);
+        }
         let broken = { let mut b = self.break_volume.lock().unwrap(); if b.as_ref().is_some_and(|(u, _)| *u == room.uuid) { b.take() } else { None } };
         if let Some((_, panic)) = broken {
             assert!(!panic, "the fake speaker was told to panic");
@@ -2131,6 +2156,8 @@ impl Speaker for Arc<FakeSpeaker> {
     fn media(&self) -> R<Media> { (**self).media() }
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
     fn has_line_in(&self) -> Option<bool> { (**self).has_line_in() }
+    fn has_fixed_volume(&self) -> Option<bool> { (**self).has_fixed_volume() }
+    fn last_known_fixed(&self) -> Option<bool> { (**self).last_known_fixed() }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
     fn play_web(&self, u: &str, t: &str, live: bool) -> R<()> { (**self).play_web(u, t, live) }
     fn play(&self) -> R<()> { (**self).play() }
@@ -2152,6 +2179,8 @@ impl Speaker for Arc<FakeSpeaker> {
     fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }
     fn hand_over(&self, l: &Player, n: &str) -> R<()> { (**self).hand_over(l, n) }
     fn room_volume(&self, r: &Player) -> R<i64> { (**self).room_volume(r) }
+    fn room_has_fixed_volume(&self, r: &Player) -> Option<bool> { (**self).room_has_fixed_volume(r) }
+    fn room_last_known_fixed(&self, r: &Player) -> Option<bool> { (**self).room_last_known_fixed(r) }
     fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { (**self).set_room_volume(r, v) }
     fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }
     fn snapshot_group_volume(&self, l: &Player) -> R<()> { (**self).snapshot_group_volume(l) }

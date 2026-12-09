@@ -88,7 +88,7 @@ fn start_state() -> State {
         audio_delay: Some(0),
         crossover: None,
         format: AudioFormat::default(),
-        caps: Capabilities { sub: true, surrounds: false, height: true, tv: true, line_in: false },
+        caps: Capabilities { sub: true, surrounds: false, height: true, tv: true, line_in: false, fixed_volume: false },
         ..State::default()
     }
 }
