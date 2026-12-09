@@ -1204,10 +1204,10 @@ impl Session {
             retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             nav: {
-                // SONOSTUNE_SCREEN=sound with SONOSTUNE_SHOT: a picture of the second screen
+                // SONOSTUNE_SCREEN=sound (or favourites, sleep, alarms, queue) with SONOSTUNE_SHOT: a picture of that screen
                 let mut nav = phone::Nav::default();
-                if shot && std::env::var("SONOSTUNE_SCREEN").is_ok_and(|v| v == "sound") {
-                    nav.open_sound();
+                if let Some(screen) = shot.then(|| std::env::var("SONOSTUNE_SCREEN").ok()).flatten().and_then(|v| phone::screen_named(&v)) {
+                    nav.open(screen);
                 }
                 nav
             },
@@ -1882,6 +1882,26 @@ impl Session {
                     }
                     ui.response()
                 }
+                Part::Lists => {
+                    let offer = phone::Offer { favourites: !crate::adapters::demo::active(), sleep: self.strip.can_sleep() };
+                    for screen in phone::lists(offer) {
+                        let (label, tip) = phone::list_labels(screen);
+                        if phone::wide_button(ui, &label).on_hover_text(tip).clicked() {
+                            self.nav.open(screen);
+                        }
+                    }
+                    ui.response()
+                }
+                Part::FavouritesList => ui.add_enabled_ui(!busy, |ui| self.favourites.phone_ui(ui)).response,
+                Part::SleepTimer => ui.add_enabled_ui(!busy, |ui| self.strip.phone_sleep(ui)).response,
+                Part::AlarmList => ui
+                    .add_enabled_ui(!busy, |ui| {
+                        if let Some(m) = self.alarms.phone_ui(ui) {
+                            self.status = Some(Status::action(m));
+                        }
+                    })
+                    .response,
+                Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_ui(ui)).response,
                 Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.profiles(ui)).response,
                 Part::Automatic => ui.add_enabled_ui(!busy, |ui| self.phone_automatic(ui)).response,
                 Part::Clock => ui.add_enabled_ui(!busy, |ui| self.phone_clock(ui)).response,
