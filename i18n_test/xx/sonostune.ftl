@@ -2122,7 +2122,7 @@ tuning-part-none = xx: none of the ID, coefficients or mode
 tuning-warn-incomplete = xx: The speaker reported { $has }, but not { $lacks }. A copy without all three is incomplete.
 
 # { $names } is a list of names from the speaker.
-tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list, and the notice itself is saved whole.
+tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list. Only the calibration values and the names of the other parts are saved.
 
 # { $why } is the reason from the computer.
 tuning-warn-no-status = xx: Couldn't ask the speaker for its tuning status ({ $why }). The rest is saved.
@@ -3666,6 +3666,14 @@ window-put-back = xx: restore a backup
 window-put-back-tip = xx: Put a backup file back. You see what would change first, and nothing changes until you say yes.
 window-backup-title = xx: Pick the folder for the backup
 window-put-back-title = xx: Pick a backup file
+
+# Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
+window-language = xx: language
+window-language-auto = xx: this computer's language
+window-language-auto-tip = xx: Use the language this computer is set to. If you picked a language before, this goes back to following the computer.
+# { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
+window-language-restart = xx: Saved. Close sonostune and open it again to read it in { $language }.
+window-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this computer.
 window-restore-title = xx: Put this back?
 window-restore-yes = xx: put back
 window-restore-no = xx: cancel
