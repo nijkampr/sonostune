@@ -28,7 +28,7 @@ use super::history::History;
 use super::music::Music;
 use super::queue::QueuePanel;
 use super::phone::{self, Part, Shell};
-use super::strip::Strip;
+use super::strip::{Chip, Strip};
 use super::keys;
 use super::theme::{big, folded, folded_line, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
@@ -601,7 +601,7 @@ pub struct Session {
 /// Below this width the minus and plus buttons go on a row of their own, under the slider, so nothing clips on a narrow screen.
 const BUTTONS_BESIDE: f32 = 300.0;
 /// What the two buttons and the space between them take.
-const BUTTONS_WIDTH: f32 = 76.0;
+const BUTTONS_WIDTH: f32 = 112.0;
 /// The least a slider shrinks to. Below this a row would be useless, and the screen is too small for it anyway.
 const SLIDER_MIN: f32 = 40.0;
 /// What the big number beside the main slider takes, with the space around it.
@@ -2003,17 +2003,12 @@ impl Session {
     /// What the one card shows besides the track: the speaker's status, and the TV's format while the TV plays.
     fn card(&self) -> super::strip::Card {
         let Some(st) = &self.state else { return Default::default() };
-        let tv = (st.caps.tv && self.strip.on_tv()).then(|| {
-            let (word, colour, line) = tv_words(st);
-            let why = crate::app::atmos::why(st).map(|w| (w.summary, w.causes));
-            super::strip::TvCard { word, colour, line, live: st.format.family() == Family::Atmos, why }
-        });
-        super::strip::Card { status: status_words(st), tv }
+        build_card(st, self.strip.on_tv())
     }
 
     fn hud(&mut self, ui: &mut egui::Ui) {
         // what plays is on the card above; this one is for a speaker that plays nothing
-        if self.strip.shows() {
+        if !hud_wanted(self.strip.shows()) {
             return;
         }
         let Some(st) = &self.state else { return };
@@ -2029,9 +2024,7 @@ impl Session {
                 ui.horizontal(|ui| {
                     ui.label(mono(if on_tv_input(st) { msg!("window-hud-tv-input") } else { msg!("window-hud-now") }));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        for (text, colour) in status_words(st).into_iter().rev() {
-                            ui.label(mono(text).color(colour));
-                        }
+                        super::strip::chips(ui, &status_words(st), true, 13.0);
                     });
                 });
                 ui.add_space(2.0);
@@ -3114,22 +3107,38 @@ fn starts_burst(last_sent: Option<Instant>, now: Instant) -> bool {
 }
 
 
+/// The box for a speaker that plays nothing is drawn only while the card is not.
+fn hud_wanted(card_shows: bool) -> bool {
+    !card_shows
+}
+
 /// Is the TV input what the speaker is on? Having a TV input is not enough: a soundbar playing music is not on it.
 fn on_tv_input(st: &State) -> bool {
     st.caps.tv && st.now_is_tv
 }
 
 /// The labels on the card: whether Trueplay is on, and whether the speaker is muted.
-fn status_words(st: &State) -> Vec<(String, egui::Color32)> {
-    let mut out = vec![match st.trueplay {
+fn status_words(st: &State) -> Vec<Chip> {
+    let (text, colour) = match st.trueplay {
         Trueplay::On => (msg!("window-trueplay-on"), ACCENT),
         Trueplay::Off => (msg!("window-trueplay-off"), MUTED),
         Trueplay::NotTuned => (msg!("window-trueplay-not-tuned"), MUTED),
-    }];
+    };
+    let mut out = vec![Chip { text, colour, tip: None }];
     if st.mute {
-        out.push((msg!("window-muted"), PAPER));
+        out.push(Chip { text: msg!("window-muted"), colour: PAPER, tip: Some(msg!("window-muted-tip")) });
     }
     out
+}
+
+/// The one card for what plays: the speaker's status, and the TV's format while the TV input is the source.
+fn build_card(st: &State, source_is_tv: bool) -> super::strip::Card {
+    let tv = (st.caps.tv && source_is_tv).then(|| {
+        let (word, colour, line) = tv_words(st);
+        let why = crate::app::atmos::why(st).map(|w| (w.summary, w.causes));
+        super::strip::TvCard { word, colour, line, live: st.format.family() == Family::Atmos, why }
+    });
+    super::strip::Card { status: status_words(st), tv }
 }
 
 /// The big word of the box at the top and the line under it, with the colour of the word.
@@ -3619,12 +3628,39 @@ mod tests {
     #[test]
     fn the_card_status_is_trueplay_and_mute_and_nothing_else() {
         let mut st = State { trueplay: Trueplay::On, ..Default::default() };
-        assert_eq!(status_words(&st), vec![("trueplay on".to_string(), ACCENT)]);
+        assert_eq!(status_words(&st), vec![Chip { text: "trueplay on".into(), colour: ACCENT, tip: None }]);
         st.trueplay = Trueplay::NotTuned;
         st.mute = true;
-        assert_eq!(status_words(&st), vec![("room not tuned".to_string(), MUTED), ("muted".to_string(), PAPER)]);
+        // Trueplay first, then muted, and only the muted label has a tip
+        let words = status_words(&st);
+        assert_eq!(words.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["room not tuned", "muted"]);
+        assert_eq!((words[0].tip.clone(), words[1].tip.clone()), (None, Some(msg!("window-muted-tip"))));
         crate::i18n::tests::in_language("xx", || {
-            assert!(status_words(&st).iter().all(|(t, _)| t.starts_with("xx: ")));
+            assert!(status_words(&st).iter().all(|c| c.text.starts_with("xx: ")));
         });
+    }
+
+    #[test]
+    fn the_card_shows_the_tv_format_only_while_the_tv_is_the_source() {
+        let mut st = State { transport: "PLAYING".into(), now: "Band - Song".into(), trueplay: Trueplay::On, ..Default::default() };
+        st.caps.tv = true;
+        // music on a soundbar: a track card, no TV format, the same status
+        let music = build_card(&st, false);
+        assert!(music.tv.is_none());
+        assert_eq!(music.status, status_words(&st));
+        // the TV as the source: the format and the same status in the same order
+        st.now_is_tv = true;
+        let tv = build_card(&st, true);
+        assert_eq!(tv.tv.as_ref().map(|t| t.word.as_str()), Some("idle"));
+        assert_eq!(tv.status, music.status);
+        // a speaker with no TV input never gets a TV card
+        st.caps.tv = false;
+        assert!(build_card(&st, true).tv.is_none());
+    }
+
+    #[test]
+    fn the_box_draws_only_when_the_card_does_not() {
+        assert!(!hud_wanted(true), "the card shows what plays");
+        assert!(hud_wanted(false), "a speaker that plays nothing keeps its box");
     }
 }

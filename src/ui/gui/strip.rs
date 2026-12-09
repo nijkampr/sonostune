@@ -92,10 +92,19 @@ impl Strip {
     }
 }
 
-/// The card's status labels, one after another.
-fn status_labels(ui: &mut egui::Ui, card: &Card) {
-    for (text, colour) in &card.status {
-        ui.label(mono_sized(text, 10.5).color(*colour));
+/// Status labels in reading order. In a right-to-left row (a group pushed to the right edge) they are added
+/// backwards, so the order on the screen is the same everywhere.
+pub fn chips(ui: &mut egui::Ui, chips: &[Chip], right_to_left: bool, size: f32) {
+    let one = |ui: &mut egui::Ui, c: &Chip| {
+        let r = ui.label(mono_sized(&c.text, size).color(c.colour));
+        if let Some(tip) = &c.tip {
+            r.on_hover_text(tip);
+        }
+    };
+    if right_to_left {
+        chips.iter().rev().for_each(|c| one(ui, c));
+    } else {
+        chips.iter().for_each(|c| one(ui, c));
     }
 }
 
@@ -109,10 +118,19 @@ impl Drop for Strip {
 /// The panel builds it from the speaker's state, so the strip never reads that state.
 #[derive(Default)]
 pub struct Card {
-    /// Short labels for the top of the card, such as "trueplay on" or "muted", with their colours.
-    pub status: Vec<(String, egui::Color32)>,
+    /// Short labels for the card, such as "trueplay on" or "muted", in the order they are read.
+    pub status: Vec<Chip>,
     /// Set while the TV input plays: the card then shows the format instead of a track.
     pub tv: Option<TvCard>,
+}
+
+/// One short status label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub text: String,
+    pub colour: egui::Color32,
+    /// What to say when the pointer rests on it.
+    pub tip: Option<String>,
 }
 
 /// The TV input's format, as the one card shows it.
@@ -389,7 +407,7 @@ impl Strip {
                 Some(tv) => {
                     ui.horizontal(|ui| {
                         ui.label(mono(msg!("window-hud-tv-input")));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| status_labels(ui, card));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chips(ui, &card.status, true, 10.5));
                     });
                     ui.add_space(2.0);
                     ui.label(big(&tv.word, 54.0).color(tv.colour));
@@ -416,9 +434,13 @@ impl Strip {
                             if !by.is_empty() {
                                 ui.label(RichText::new(by).size(12.5).color(MUTED));
                             }
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(mono_sized(n.source.word(), 10.5));
-                                status_labels(ui, card);
+                            // a row is as tall as a button by default: this one holds only small text, so no blank line under it
+                            ui.scope(|ui| {
+                                ui.spacing_mut().interact_size.y = 0.0;
+                                ui.horizontal(|ui| {
+                                    ui.label(mono_sized(n.source.word(), 10.5));
+                                    chips(ui, &card.status, false, 10.5);
+                                });
                             });
                             // only what the track's details say: nothing is guessed
                             if let Some(q) = n.quality.as_ref().and_then(|q| q.text()) {
@@ -434,7 +456,8 @@ impl Strip {
                 None => self.drag = None,
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            // a narrow screen wraps the buttons to a second row
+            ui.horizontal_wrapped(|ui| {
                     if b.previous && toggle(ui, &msg!("window-strip-previous"), false).clicked() {
                         press = Some(Action::Previous);
                     }
