@@ -3263,14 +3263,24 @@ share-imported-unchecked = Saved '{ $name }'. It sets { $sets }. The room couldn
 # { $room } is the room that was typed.
 share-imported-no-room = Saved '{ $name }'. It sets { $sets }. No room called { $room } was found, so nothing was checked. Check the name with: sonostune rooms. Apply it with: sonostune profile { $name }
 share-imported-nothing = Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
+qr-too-long = That profile is too long to fit in a code. Send its text instead.
 
-window-share-title = share a profile (copies its text)
+window-share-title = share a profile (copies its text and shows a code)
 window-share-tip = Copy this profile as a text you can send to someone
 # { $name } is the name of a profile.
 window-share-copied = Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.
 window-share-paste-hint = paste a shared profile
 window-share-name-hint = name (if you want another)
 window-share-import = import
+# { $name } is the name of a profile.
+cli-share-qr = Scan this with the phone's camera. On a phone with the sonostune Android test build, it opens sonostune and asks before it saves '{ $name }'. Nothing changes on a speaker.
+# Said when the terminal has no colours, so the code is drawn light on dark.
+cli-share-qr-dark = The code is drawn for a terminal with a dark background. If yours is light, it may not scan: use a dark one, or send the text.
+# { $name } is the name of a profile.
+window-share-code = Scan this code with the phone's camera to save '{ $name }'. It needs the sonostune Android test build on the phone, which asks before it saves.
+window-share-code-small = There is no room here to draw the code big enough for a phone to read. Make the window wider, or send the text.
+# What a screen reader says for the picture of the code.
+window-share-code-label = code of the shared profile, for a phone to scan
 
 ## Pausing every room, and starting them again
 
@@ -3771,6 +3781,13 @@ incoming-play = play here
 incoming-other-room = choose another room
 # { $what } is the name of a file, or the website of a link.
 incoming-pick = You shared { $what }. Pick the room to play it in.
+incoming-profile-title = Save this profile?
+# { $name } is the name of a profile. { $room } is the name of a room.
+incoming-profile-question = Save the profile { $name }? It is only saved. Nothing changes on { $room }.
+incoming-profile-save = save it
+# { $name } is the name of a profile.
+incoming-profile-pick = You scanned the profile { $name }. Open a room to save it. Nothing changes on the speaker.
+incoming-profile-name = a shared profile
 
 ## Fading the volume (src/domain/fade.rs, src/app/fade.rs)
 
