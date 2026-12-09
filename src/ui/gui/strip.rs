@@ -509,6 +509,11 @@ impl Strip {
     /// The phone's sleep screen: the time left, the same lengths as the computer's menu and off, each a full-width button.
     pub fn phone_sleep(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-sleep"), None);
+        // the speaker has not been read yet: not the same as nothing playing
+        if self.now.is_none() {
+            ui.label(mono(msg!("window-reading-speaker")));
+            return;
+        }
         let Some(n) = self.now.clone().filter(strip::visible) else {
             ui.label(mono(msg!("window-phone-sleep-nothing")));
             return;
@@ -808,6 +813,24 @@ mod tests {
         window.tap(shown.pressable.last().unwrap().center(), &mut |ui| s.phone_sleep(ui));
         wait_for(&mut s, |s| s.sleep.is_none());
         assert_eq!(sp.sleep_timer().unwrap(), None);
+    }
+
+    #[test]
+    fn before_the_speaker_is_read_the_sleep_screen_says_it_is_reading_not_that_nothing_plays() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let mut s = strip_of(&sp);
+        let read = s.now.take().unwrap();
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert!(frame.pressable.is_empty());
+        // the mono face draws capitals
+        let seen = frame.text.to_lowercase();
+        assert!(seen.contains(&msg!("window-reading-speaker")), "{seen}");
+        assert!(!seen.contains(&msg!("window-phone-sleep-nothing").to_lowercase()));
+        // once it is read and quiet, it says so
+        s.now = Some(NowPlaying { source: Source::Nothing, state: crate::domain::Play::Stopped, ..read });
+        let quiet = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert!(quiet.text.to_lowercase().contains(&msg!("window-phone-sleep-nothing").to_lowercase()), "{}", quiet.text);
     }
 
     #[test]

@@ -296,6 +296,8 @@ pub(super) mod narrow {
         pub pressable: Vec<egui::Rect>,
         /// How far the contents reach.
         pub used: egui::Rect,
+        /// All the text drawn, one piece after the other.
+        pub text: String,
     }
 
     pub struct Window {
@@ -319,10 +321,11 @@ pub(super) mod narrow {
                 add(ui);
                 let layer = ui.layer_id();
                 let pressable = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive()).map(|w| w.rect).collect::<Vec<_>>());
-                seen = Some(Frame { pressable, used: ui.min_rect() });
+                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new() });
             });
             out.textures_delta.clear();
-            seen.expect("the frame was drawn")
+            let text: String = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
+            seen.map(|f| Frame { text, ..f }).expect("the frame was drawn")
         }
 
         /// Press and let go at a point, drawing a frame for each step as a finger does.
@@ -488,9 +491,9 @@ mod tests {
         assert_eq!(narrow::problem(&frame), None);
         assert!(frame.pressable.iter().all(|r| r.height() >= TOUCH));
         // a screen that is too wide is noticed
-        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)) };
+        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new() };
         assert!(narrow::problem(&wide).is_some());
-        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING };
+        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new() };
         assert!(narrow::problem(&small).is_some());
     }
 

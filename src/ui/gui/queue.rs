@@ -61,6 +61,8 @@ pub struct QueuePanel {
     busy: bool,
     /// Emptying was pressed once: waiting for the second press.
     confirm_clear: bool,
+    /// The phone: the track whose remove button was pressed once, waiting for the second press.
+    confirm_remove: Option<usize>,
     /// The name typed for a playlist. It stays until saving works.
     name: String,
     /// A save is out: the name is cleared when it worked.
@@ -132,7 +134,7 @@ impl QueuePanel {
                 ctx.request_repaint();
             }
         });
-        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, name: String::new(), saving: false, taken: None, ended: false }
+        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, confirm_remove: None, name: String::new(), saving: false, taken: None, ended: false }
     }
 
     /// Take what the worker found. Returns what each change said, for the status line.
@@ -173,6 +175,7 @@ impl QueuePanel {
     fn send(&mut self, job: Job) {
         self.busy = true;
         self.confirm_clear = false;
+        self.confirm_remove = None;
         self.taken = None;
         self.saving = matches!(job, Job::Save(..));
         let _ = self.job_tx.send(job);
@@ -215,11 +218,20 @@ impl QueuePanel {
                     if super::phone::button_of_width(ui, &text, width, playing).on_hover_text(msg!("window-queue-play-tip")).clicked() {
                         job = Some(Job::Play(snap.clone(), n));
                     }
-                    if super::phone::button_of_width(ui, &msg!("window-queue-remove"), remove, false).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
-                        job = Some(Job::Remove(snap.clone(), n));
+                    // a finger lands on this one by accident: the first press asks
+                    if super::phone::button_of_width(ui, &msg!("window-queue-remove"), remove, self.confirm_remove == Some(n)).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
+                        self.confirm_remove = Some(n);
                     }
                 });
                 ui.label(mono_sized(pq::length(t), 10.0).color(MUTED));
+                if self.confirm_remove == Some(n) {
+                    if super::phone::wide_button(ui, &msg!("window-phone-queue-yes-remove")).clicked() {
+                        job = Some(Job::Remove(snap.clone(), n));
+                    }
+                    if super::phone::wide_button(ui, &msg!("window-queue-keep-it")).clicked() {
+                        self.confirm_remove = None;
+                    }
+                }
             }
             ui.add_space(6.0);
             if super::phone::wide_button(ui, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
@@ -380,12 +392,27 @@ mod tests {
     }
 
     #[test]
-    fn the_remove_button_takes_out_that_track_only() {
+    fn the_remove_button_takes_out_that_track_only_after_a_second_press() {
         let (sp, mut q) = read(3);
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        // the remove button of the second track
+        // the remove button of the second track asks first: nothing is removed
         window.tap(frame.pressable[3].center(), &mut |ui| q.phone_ui(ui));
+        settle(&mut q);
+        assert_eq!(sp.queue().len(), 3);
+        let asked = window.frame(vec![], &mut |ui| q.phone_ui(ui));
+        assert_eq!(asked.pressable.len(), frame.pressable.len() + 2, "yes and keep");
+        assert_eq!(narrow::problem(&asked), None);
+        // keep: back as it was, still nothing removed
+        window.tap(asked.pressable[5].center(), &mut |ui| q.phone_ui(ui));
+        assert_eq!(q.confirm_remove, None);
+        assert_eq!(sp.queue().len(), 3);
+        let again = window.frame(vec![], &mut |ui| q.phone_ui(ui));
+        assert_eq!(again.pressable.len(), frame.pressable.len());
+        // ask again, then yes (the button right under the second track's row)
+        window.tap(again.pressable[3].center(), &mut |ui| q.phone_ui(ui));
+        let asked = window.frame(vec![], &mut |ui| q.phone_ui(ui));
+        window.tap(asked.pressable[4].center(), &mut |ui| q.phone_ui(ui));
         settle(&mut q);
         let left: Vec<_> = sp.queue().into_iter().map(|e| e.info.title).collect();
         assert_eq!(left, ["Old 0", "Old 2"]);

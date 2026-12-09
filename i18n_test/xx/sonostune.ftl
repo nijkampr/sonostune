@@ -470,6 +470,8 @@ window-queue-down = xx: down
 window-queue-down-tip = xx: Moves this track down one place.
 window-queue-remove = xx: remove
 window-queue-remove-tip = xx: Takes this track out of the queue.
+# The phone's second press for taking a track out of the queue. Short: it is a label.
+window-phone-queue-yes-remove = xx: yes, remove this track
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = xx: { $place }  { $track }
 window-queue-reload-tip = xx: Reads the queue from the speaker again.
