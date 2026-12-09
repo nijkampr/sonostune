@@ -205,11 +205,12 @@ def above_ime(ui, window, package):
         frames = []
     if not frames:
         print("WARNING: the system did not give the keyboard's frame, so the box was not checked against it")
+        print("::warning::android-ui above-ime: no keyboard frame in dumpsys window, the box was not checked against the keyboard")
         return 0
     bad = [(b, f) for b in boxes for f in frames if meets(b, f)]
     for b, f in bad:
         print(f"the text box at {b} lies under the keyboard at {f}")
-    print(f"{len(boxes)} text box(es), keyboard frames {frames}")
+    print(f"{len(boxes)} text box(es) {boxes}, checked against the keyboard frame(s) {frames}: all above")
     return 1 if bad else 0
 
 

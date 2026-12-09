@@ -373,11 +373,17 @@ box_above_keyboard() {
   adb shell dumpsys window > "$OUT/window-keyboard.txt" 2>&1
   $UI above-ime "$OUT/ui-keyboard.xml" "$OUT/window-keyboard.txt" "$PKG" > "$OUT/above-ime.txt" 2>&1
   code=$?
-  cat "$OUT/above-ime.txt"
-  [ "$code" -ne 1 ] || fail "the address box lies under the keyboard (see keyboard.png and above-ime.txt)"
   return "$code"
 }
-wait_for 30 "the address box sits above the keyboard" box_above_keyboard
+# Exit 1 can be a layout that is still moving as the keyboard slides up, so it is retried for 30 seconds like "not ready".
+ime_ok=no
+for _ in $(seq 1 30); do
+  if box_above_keyboard; then ime_ok=yes; break; fi
+  sleep 1
+done
+cat "$OUT/above-ime.txt"
+[ "$ime_ok" = yes ] || fail "the address box does not sit above the keyboard (last answer above, see keyboard.png and above-ime.txt)"
+echo "ok: the address box sits above the keyboard"
 adb shell input text "10.0.2.2:14009"
 typed_is() { [ "$(box_text | tr -d '\r\n')" = "$1" ]; }
 sleep 3
