@@ -15,6 +15,12 @@ To check the fingerprint yourself, run this in the folder with the download, and
 
 What changed in each version is in [CHANGELOG.md](../CHANGELOG.md), and the release page shows the same notes for that version.
 
+## Is there a newer version?
+
+In the window, press **check for a new version** at the bottom. On the command line, run `sonostune version --check`. Either one asks GitHub once, at that moment, and says whether a newer version is out. If there is one, you see what is new in it and the address of its download page, and the window has a button that opens the page. sonostune never asks by itself: not at start, not in the background. It also never downloads or installs anything. You download the file from the page and put it where the old one was. `sonostune version` alone only says which version you have.
+
+If the computer is offline, or GitHub does not answer, the message says so and what to try. With `SONOSTUNE_NO_NETWORK=1`, and in the demo, the question is refused at once.
+
 ## Building it yourself
 
 If you'd rather build it, or your computer isn't covered above, you need a terminal and about ten minutes for the first build.

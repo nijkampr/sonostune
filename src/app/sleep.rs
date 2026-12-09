@@ -56,6 +56,8 @@ pub struct Faded {
     pub said: String,
     /// The volume or the music is not as it should be: `said` says what to do.
     pub trouble: bool,
+    /// The wait for the fade was stopped, so nothing was faded. `said` is worded for the command line; a window says its own.
+    pub stopped_waiting: bool,
 }
 
 /// A sleep timer that fades the volume down over its last `length`. The speaker's own timer is set for the whole time
@@ -72,12 +74,20 @@ pub fn set_fading(sp: &dyn Speaker, store: &dyn Store, after: Duration, length: 
     if length >= after {
         return Err(msg!("sleep-fade-too-long", length = sleep::left(length), time = sleep::left(after)).into());
     }
+    // a fixed volume ignores the fade: said before the timer is set, not after a wait of most of the time
+    if sp.has_fixed_volume() == Some(true) {
+        return Err(msg!("fade-volume-fixed", room = room.as_str()).into());
+    }
     log(&set(sp, Some(after))?);
     log(&msg!("sleep-fade-plan", room = room.as_str(), length = sleep::left(length), start = sleep::left(after - length)));
-    let said = |s: String| Ok(Faded { said: s, trouble: false });
+    let said = |s: String| Ok(Faded { said: s, trouble: false, stopped_waiting: false });
     let began = std::time::SystemTime::now();
     if !pace.wait(after - length) {
-        return said(msg!("sleep-fade-stopped-waiting", room = room.as_str(), command = format!("sonostune sleep off --room {}", super::regroup::shell_word(&room))));
+        return Ok(Faded {
+            said: msg!("sleep-fade-stopped-waiting", room = room.as_str(), command = format!("sonostune sleep off --room {}", super::regroup::shell_word(&room))),
+            trouble: false,
+            stopped_waiting: true,
+        });
     }
     // a timer that no longer matches: either this computer slept while it waited (the wait is timed by a clock that stops
     // then, so it took much longer by the wall clock), or the timer was cancelled or changed in the Sonos app and is theirs.
@@ -109,7 +119,7 @@ pub fn set_fading(sp: &dyn Speaker, store: &dyn Store, after: Duration, length: 
             if done.ended != Ended::Finished {
                 said = format!("{said} {}", msg!("sleep-fade-timer-still", room = room.as_str()));
             }
-            Ok(Faded { said, trouble: done.trouble })
+            Ok(Faded { said, trouble: done.trouble, stopped_waiting: false })
         }
         // nothing was changed by the fade
         Err(e) => said(msg!("sleep-fade-not-run", room = room.as_str(), why = e.to_string())),
@@ -286,6 +296,18 @@ mod tests {
         assert!(sp.volumes_written().iter().any(|v| *v < 30), "the volume went down");
         assert_eq!(store.note_count(), 0);
         assert!(f.said.contains("30"), "{}", f.said);
+    }
+
+    #[test]
+    fn a_sleep_fade_on_a_fixed_volume_is_refused_before_the_timer_is_set() {
+        let (sp, store) = room(30, Play::Playing);
+        sp.edit(|s| s.caps.fixed_volume = true);
+        let e = set_fading(&sp, &store, mins_d(30), mins_d(5), &script(&|_| true, &quiet), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("volume of Fake Room is fixed") && e.contains("Nothing was changed"), "{e}");
+        assert!(sp.actions().is_empty() && sp.volumes_written().is_empty() && store.note_count() == 0, "no timer, no volume: {:?}", sp.actions());
+        // a speaker that does not say it is fixed goes on as before
+        let (sp, store) = room(30, Play::Playing);
+        assert!(set_fading(&sp, &store, mins_d(30), mins_d(5), &script(&|n| n != 1, &quiet), &mut |_| {}).unwrap().stopped_waiting);
     }
 
     #[test]

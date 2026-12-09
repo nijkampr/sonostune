@@ -167,6 +167,8 @@ sonostune completions zsh     a script that completes commands, room names and p
 
 ```text
 sonostune paths               where sonostune keeps its files
+sonostune version             which version you have
+sonostune version --check     ask GitHub once if a newer version is out, and show what is new and where to get it
 ```
 
 ## Tab completion
@@ -187,10 +189,6 @@ The script only asks the program what to offer, so a new version of sonostune co
 ## Only on the command line
 
 The window does not have these yet. They work in a terminal, and `--json` works with the ones that answer once.
-
-- **`blind`:** a blind listening test of a setting ([more](measuring.md#a-blind-listening-test)).
-- **`sub-helper`:** finds the flattest sub level ([more](measuring.md#what-did-trueplay-change)).
-- **`seats`:** the measured seats side by side ([more](measuring.md#measure-more-than-one-seat)).
 - **`say` and `announce`:** speak or play a sound through the speaker and put the music back.
 - **`alarm soft`:** the soft start of an alarm, which only works while sonostune is open.
 - **`sleep 45m --fade 5m`:** the fade before the sleep timer ends. The window's **Fade...** button has `fade`, not this.

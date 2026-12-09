@@ -466,7 +466,7 @@ pub(super) fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: b
     let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
     let found = crate::app::seats::seats(store, which)?;
     let map = &found.map;
-    let hz = |hz: f64| if hz >= 1000.0 { format!("{:.1}k", hz / 1000.0) } else { format!("{hz:.0}") };
+    let hz = crate::app::seats::hz_text;
     let mut s = format!("\n  {}   {}\n\n", paint.bold(&msg!("cli-seats-title")), paint.dim(&which.describe()));
     for skip in &found.skipped {
         s += &format!("  {skip}\n");
@@ -479,30 +479,10 @@ pub(super) fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: b
         s += &format!("  {}\n", msg!("seats-other-room", count = (found.other_room as i64)));
     }
     s += "\n";
-    let sentence = if map.nothing_in_common {
-        msg!("seats-no-bands")
-    } else if map.cannot_judge {
-        msg!("seats-cant-judge")
-    } else if let Some(w) = &map.widest {
-        let db = format!("{:.0}", w.db.max(1.0));
-        if (w.to_hz - w.from_hz).abs() < 1.0 {
-            msg!("seats-widest-one", hz = hz(w.from_hz), louder = w.louder.as_str(), quieter = w.quieter.as_str(), db = db)
-        } else {
-            msg!("seats-widest", from = hz(w.from_hz), to = hz(w.to_hz), louder = w.louder.as_str(), quieter = w.quieter.as_str(), db = db)
-        }
-    } else {
-        msg!("seats-none-differ")
-    };
-    s += &format!("  {sentence}\n");
-    if map.too_quiet > 0 {
-        s += &format!("  {}\n", msg!("seats-too-quiet", count = (map.too_quiet as i64)));
-    }
-    // a difference between seats may be the microphone or an update: said plainly, whatever was found
-    if map.mixed_mics {
-        s += &format!("  {}\n", msg!("seats-different-mic"));
-    }
-    if map.mixed_software {
-        s += &format!("  {}\n", msg!("seats-different-software"));
+    let said = crate::app::seats::said(map);
+    s += &format!("  {}\n", said.verdict);
+    for note in &said.notes {
+        s += &format!("  {note}\n");
     }
     let differing: Vec<_> = map.rows.iter().filter(|r| r.differs).collect();
     if !differing.is_empty() {
