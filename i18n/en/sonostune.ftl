@@ -4318,7 +4318,7 @@ auto-play-paused = The rule is over: the music it started is paused.
 # Said when a rule ends and what plays is not what the rule started.
 auto-play-theirs = The music was left alone, because it changed since the rule started it.
 # { $why } is a whole sentence with the reason.
-auto-play-pause-failed = The rule is over, but the music it started could not be paused. { $why } We try again.
+auto-play-pause-failed = The rule is over, but the music it started could not be paused. { $why } We try again in a few seconds.
 # { $command } is a command to type.
 auto-play-final-left = The rule is over, but the music it started is still playing. Pause it in the window or the Sonos app, or run { $command }.
 # Part of what a note says the speaker had, joined by the list-comma message.

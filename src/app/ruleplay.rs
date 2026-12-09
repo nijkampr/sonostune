@@ -369,7 +369,8 @@ mod tests {
         assert!(auto.switched());
         // the final try can't either: the note keeps it
         let said = auto.finish(&sp, &store).unwrap();
-        assert!(said.contains("still playing") && said.contains("sonostune recover"), "{said}");
+        assert!(said.contains("still playing") && said.contains("sonostune recover") && said.contains("volume stays"), "{said}");
+        assert_eq!(sp.state().volume, 15, "the volume is not raised under music that keeps playing");
         assert_eq!(digest_in_note(&store, &sp), Some(music_digest(RADIO)));
         // the next start: the speaker is back and the music is still ours
         sp.cut_buttons(false);
@@ -477,5 +478,24 @@ mod tests {
         sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() }.with_source(Source::Spotify));
         let said = Auto::default().tick(&sp, &store, &rules(&["any 07:00-09:00 +lead Kitchen +play \"Morning radio\""]), SEVEN, at(0)).unwrap().unwrap();
         assert!(said.contains("Grouped") && said.contains("already playing") && !said.contains("Nothing was changed"), "{said}");
+    }
+    #[test]
+    fn a_panic_with_a_pause_that_fails_leaves_the_volume_down_and_recover_puts_it_back() {
+        let (sp, store) = rig();
+        store.save_auto(&AutoFile { on: true, rules: rules(&[LINE]), unread: vec![] }).unwrap();
+        let (wall, clock, stop) = (FixedWall::at(SEVEN), FakeClock::default(), AtomicBool::new(false));
+        let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, switched: None, lease: None };
+        let res = run(&env, &mut FakeWake::default(), &mut |m| {
+            if m.text().starts_with("Started Morning radio") {
+                sp.cut_buttons(true);
+                panic!("a bug in the code that says things");
+            }
+        });
+        assert!(res.is_err());
+        assert_eq!((pauses(&sp), sp.state().volume), (0, 15), "no pause got through, so the volume stays down");
+        assert_eq!(digest_in_note(&store, &sp), Some(music_digest(RADIO)));
+        sp.cut_buttons(false);
+        let Recovery::Done(Some(_)) = recover::recover_locked(&sp, &store) else { panic!("there is a note") };
+        assert_eq!((pauses(&sp), sp.state().volume, store.note_count()), (1, 33, 0));
     }
 }

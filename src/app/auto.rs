@@ -164,6 +164,8 @@ pub struct Auto {
     holding: bool,
     /// A final put back left something on the speaker (kept in the note).
     not_back: bool,
+    /// The music could not be paused on the way out: the volume is not raised under it, but kept in the note.
+    hold_volume: bool,
     /// The digest of the music a rule started (`note::music_digest`). It is paused when the rule ends, if it is still that.
     played: Option<String>,
     /// A final try could not pause it: the note keeps it.
@@ -633,7 +635,9 @@ impl Auto {
             // it could not be paused yet: nothing else is touched until it can
             return music;
         }
+        self.hold_volume = way == Way::Final && self.leftover_played.is_some();
         let sound = self.put_back_sound(sp, store, undo, seen, way, now);
+        self.hold_volume = false;
         let group = self.put_back_group(sp, way, now);
         [music, sound, group].into_iter().flatten().reduce(|a, b| format!("{a} {b}"))
     }
@@ -662,7 +666,7 @@ impl Auto {
                 if way == Way::Final {
                     self.leftover_played = Some(digest);
                     self.not_back = true;
-                    return said(Some(msg!("auto-play-final-left", command = "sonostune recover")));
+                    return said(Some(format!("{} {}", msg!("auto-play-final-left", command = "sonostune recover"), msg!("auto-play-volume-stays"))));
                 }
                 self.played = Some(digest);
                 self.retry_at = Some(now + RETRY);
@@ -827,6 +831,14 @@ impl Auto {
                 }
             }
         }
+        // music that could not be paused keeps playing: the volume stays where it is, and stays in the note for recover
+        let held: Sound = if self.hold_volume {
+            let held = left.iter().filter(|(s, _)| *s == Setting::Volume).copied().collect();
+            left.retain(|(s, _)| *s != Setting::Volume);
+            held
+        } else {
+            Vec::new()
+        };
         // one dropped packet shouldn't leave someone's speaker on the wrong sound
         let waits: &[u64] = if way == Way::Final { &[0, 300, 1000] } else { &[0] };
         for wait in waits {
@@ -836,6 +848,7 @@ impl Auto {
                 break;
             }
         }
+        left.extend(held);
         let keys: Vec<Setting> = left.iter().map(|(s, _)| *s).collect();
         if way == Way::Final && !left.is_empty() {
             self.leftover = Some((left.clone(), before.wrote.iter().filter(|(s, _)| keys.contains(s)).copied().collect()));
