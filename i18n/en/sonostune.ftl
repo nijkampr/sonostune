@@ -4427,6 +4427,74 @@ auto-play-volume-stays = The volume stays where it is, so it does not get louder
 # In the list of what was left alone because it changed since: the music a rule started.
 recover-item-music = the music
 
+# { $word } is +days, keep it exactly as it is.
+rule-days-value = { $word } needs days after it, like: any 06:57-08:00 +lead Kitchen { $word } weekdays, or { $word } mon,wed,fri
+# { $rule } is the rule in a sentence, made by the rule-says messages. { $days } says which days, like "Mon to Fri".
+rule-says-days = { $rule }, but only on { $days }
+# { $room } is a room name.
+alarm-with-itself = { $room } is the room the alarm is in. Name the other rooms that should ring with it.
+# { $room } is a room name.
+alarm-with-comma = The room '{ $room }' has a comma in its name, so it can't be used here. Rename it in the Sonos app, then try again.
+# --with is a flag: keep it exactly as it is.
+alarm-with-none = --with needs the names of other rooms, like: --with Kitchen, Bathroom
+# --days is a flag: keep it exactly as it is.
+alarm-with-once = An alarm that rings once can't bring other rooms in, because the grouping repeats every week. Add --days daily, --days weekdays or --days mon,wed,fri.
+# --with and --soft are flags: keep them exactly as they are.
+alarm-with-soft = --with and --soft can't be used together yet. Pick one for this alarm.
+# { $why } is the reason from the computer.
+alarm-with-not-kept = The alarm was not made, because sonostune couldn't keep the grouping ({ $why }). Make sure sonostune may write to its settings folder, then try again.
+# { $why } is the reason from the computer. { $command } is a command, shown as it is.
+alarm-with-not-kept-alarm-stays = Sonostune couldn't keep the grouping ({ $why }), and the alarm it made could not be taken away again. It rings in its own room only. To see it, run: { $command }
+# { $command } is a command, shown as it is.
+alarm-with-runs = The rooms only join while sonostune runs the rules, so keep { $command } running on a computer that stays on. If it isn't running, the alarm only rings in the rooms that happen to be grouped with it then.
+# { $command } is a command, shown as it is.
+alarm-with-hidden = Another rule covers the same time, and the first rule that fits wins, so the rooms may not join. See the order with: { $command }
+# { $command } is a command, shown as it is.
+alarm-with-rule-stays = The grouping could not be removed. It is a rule: see your rules with { $command } and remove it there.
+# Said after an alarm is removed.
+alarm-with-rule-removed = The grouping is removed too.
+# { $rooms } is a list of room names. It follows an alarm in the list.
+cli-alarm-also = also in { $rooms }
+# It follows an alarm in the list: the alarm rings in whichever rooms are grouped with its room.
+cli-alarm-also-grouped = also in the rooms grouped with it
+# { $rooms } is a list of room names. It sits under an alarm in the window.
+window-alarm-also = Also rings in { $rooms }
+# Under an alarm in the window: the speaker's switch is on, so it rings in whichever rooms are grouped with its room.
+window-alarm-also-grouped = Also rings in the rooms grouped with it
+# The menu in the add row, when no other room is picked: the alarm rings in this room only.
+window-alarm-with-none = Only this room
+# { $rooms } is a list of room names. It is the menu in the add row, with the rooms that were picked.
+window-alarm-with-picked = With { $rooms }
+# The hover text of the room menu in the add row.
+window-alarm-with-tip = Pick other rooms that ring with the new alarm. They join this room a few minutes before it and go back to their own groups afterwards. That only happens while sonostune runs the rules.
+# Said in the add row when a soft start and other rooms are both asked for, and as the hover text of the one that is switched off while the other is on.
+window-alarm-soft-or-rooms = A soft start and other rooms can't be used together yet. Untick one of them.
+# { $rooms } is a list of room names. { $room } is a room name. { $minutes } is a number of minutes.
+alarm-with-added = { $minutes ->
+    [one] It also rings in { $rooms }. { $minutes } minute before it starts, they join { $room }, and afterwards they go back to their own groups.
+   *[other] It also rings in { $rooms }. { $minutes } minutes before it starts, they join { $room }, and afterwards they go back to their own groups.
+  }
+
+# { $rule } is the rule in a sentence, made by the rule-says messages. It is a rule that is switched off.
+rule-says-off = { $rule } (switched off)
+# { $on } is a key the program picks: is-on or is-off. Keep the keys.
+alarm-with-rule-switched = { $on ->
+    [is-on] The grouping is switched on again.
+   *[is-off] The grouping is switched off too, so the rooms won't join.
+  }
+# { $on } is a key the program picks: is-on or is-off. Keep the keys. { $command } is a command, shown as it is.
+alarm-with-rule-not-switched = { $on ->
+    [is-on] The grouping could not be switched on, so the rooms won't join. See your rules with: { $command }
+   *[is-off] The grouping could not be switched off, so the rooms still join at that time. See your rules with { $command } and remove or change it there.
+  }
+
+# { $word } is +alarm, keep it exactly as it is.
+rule-alarm-value = { $word } needs the number of an alarm after it, like: { $word } 12. Only the command alarm add --with writes it, so you rarely need it.
+# Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms. { $command } is a command, shown as it is.
+alarm-with-no-id = The speaker did not say which number the alarm got, so sonostune did not add the rule that groups the other rooms. The alarm rings in this room. Remove it with { $command } and try again, or group the rooms yourself with a rule (see sonostune auto add).
+# Said under a command line that has --with before the time. --with and the example are commands: keep them exactly as they are.
+cli-with-last = --with takes every word after it as a room, so put it last, after the time and the other options, like: sonostune alarm add 07:00 --days weekdays --with Kitchen, Bathroom
+
 ## Window: blind test, sub helper and seats (#203)
 window-section-seats = seats
 window-seats-what = the same room at different seats

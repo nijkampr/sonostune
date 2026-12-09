@@ -256,10 +256,15 @@ fn split_advice(text: &str) -> (String, String) {
 
 /// What clap says when it can't read the command line: its first line is the problem.
 pub fn usage_error(clap_message: &str) -> String {
+    usage_error_with(clap_message, msg!("json-see-help"))
+}
+
+/// `usage_error` with its own advice for what to do next.
+pub fn usage_error_with(clap_message: &str, advice: String) -> String {
     let first = clap_message.lines().next().unwrap_or("").trim();
     let first = first.strip_prefix("error:").unwrap_or(first).trim();
     let message = if first.is_empty() { msg!("json-cant-read-command") } else { first.to_string() };
-    error(Code::Usage, &message, &msg!("json-see-help"))
+    error(Code::Usage, &message, &advice)
 }
 
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
@@ -938,6 +943,10 @@ struct AlarmItem {
     source: &'static str,
     room: String,
     this_room: bool,
+    /// The speaker's switch "include grouped rooms": the alarm rings in the rooms grouped with its room when it starts.
+    include_grouped: bool,
+    /// The rooms that sonostune's rules group with this alarm's room for it, by name. Empty when there are none.
+    also_in: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -964,6 +973,8 @@ pub fn alarms(l: &Listing, me: &Player) -> String {
             source: r.alarm.source_key(),
             room: r.room.clone().unwrap_or_else(|| text(&me.room)),
             this_room: r.room.is_none(),
+            include_grouped: r.alarm.linked(),
+            also_in: r.with.iter().map(|n| text(n)).collect(),
         })
         .collect();
     line(Alarms { alarms, unreadable: l.unreadable })
@@ -1979,6 +1990,16 @@ mod tests {
     }
 
     #[test]
+    fn an_alarm_that_rings_in_other_rooms_says_so_in_two_fields() {
+        let sp = FakeSpeaker::new();
+        let mut l = alarms::list(&sp, sp.player()).unwrap();
+        let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Weekdays, &sp.player().uuid, 20).with_linked(true);
+        l.rows.push(alarms::Row { alarm: a, room: None, with: vec!["Kitchen".into(), "Office".into()] });
+        let out = alarms(&l, sp.player());
+        assert!(out.contains(r#""include_grouped":true,"also_in":["Kitchen","Office"]"#), "{out}");
+    }
+
+    #[test]
     fn alarms_name_the_room_and_the_time_is_the_speakers_own_clock() {
         let sp = FakeSpeaker::new();
         assert_eq!(alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player()), r#"{"version":1,"alarms":[],"unreadable":0}"#);
@@ -1990,8 +2011,8 @@ mod tests {
             alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player()),
             concat!(
                 r#"{"version":1,"alarms":["#,
-                r#"{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","recurrence":"weekdays","on_days":["mon","tue","wed","thu","fri"],"volume":20,"plays":"the Sonos chime","source":"chime","room":"Fake Room","this_room":true},"#,
-                r#"{"id":"5","enabled":false,"time":"06:00","days":"Every day","recurrence":"daily","on_days":["mon","tue","wed","thu","fri","sat","sun"],"volume":30,"plays":"the Sonos chime","source":"chime","room":"Kitchen","this_room":false}"#,
+                r#"{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","recurrence":"weekdays","on_days":["mon","tue","wed","thu","fri"],"volume":20,"plays":"the Sonos chime","source":"chime","room":"Fake Room","this_room":true,"include_grouped":false,"also_in":[]},"#,
+                r#"{"id":"5","enabled":false,"time":"06:00","days":"Every day","recurrence":"daily","on_days":["mon","tue","wed","thu","fri","sat","sun"],"volume":30,"plays":"the Sonos chime","source":"chime","room":"Kitchen","this_room":false,"include_grouped":false,"also_in":[]}"#,
                 r#"],"unreadable":2}"#
             )
         );
