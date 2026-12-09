@@ -3850,7 +3850,7 @@ dependencies = [
 
 [[package]]
 name = "sonostune"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ab_glyph",
  "android-activity",
@@ -3880,7 +3880,7 @@ dependencies = [
 
 [[package]]
 name = "sonostune-android"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "accesskit_winit",
  "android-activity",
