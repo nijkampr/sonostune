@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use super::http::{endpoint, SoapError};
 use crate::app::ports::SaidNo;
-use super::xml::tag;
+use super::xml::{attr, elements, tag};
+use crate::domain::now::Quality;
 use crate::domain::now::{art_from_speaker, art_url, parse_clock};
 use crate::domain::{NowPlaying, Play, Source};
 use crate::i18n::msg;
@@ -53,9 +54,21 @@ pub fn now_playing(position: &str, transport: &str, media: &str, base: &str) -> 
         state: Play::from_transport(transport),
         position: tag(position, "RelTime").and_then(|v| parse_clock(&v)),
         duration: length("TrackDuration"),
+        quality: quality(&meta),
         ..Default::default()
     }
     .with_source(source)
+}
+
+/// The sound quality in the first <res> of a track, from its file type and its numbers only.
+/// The rest of the tag (the address and what the speaker keeps in protocolInfo for a music service) is not read or kept.
+fn quality(meta: &str) -> Option<Quality> {
+    let res = *elements(meta, "res").first()?;
+    let number = |name: &str| attr(res, name).and_then(|v| v.trim().parse::<u32>().ok());
+    // protocolInfo is "protocol:network:file type:extras"
+    let info = attr(res, "protocolInfo").unwrap_or_default();
+    let mime = info.split(':').nth(2).unwrap_or_default();
+    Quality::from_parts(mime, number("bitsPerSample"), number("sampleFrequency"), number("bitrate"))
 }
 
 /// An answer from the speaker becomes `SaidNo`; anything else (it couldn't be
@@ -157,6 +170,21 @@ mod tests {
         let n = now_playing(&p, "PLAYING", &media(uri, ""), BASE);
         assert_eq!(n.source, Source::Spotify);
         assert!(n.art.as_deref().is_some_and(|a| a.starts_with("http://192.0.2.49:1400/getaa?s=1&u=x-sonosapi-hls-static%3A")));
+    }
+
+    #[test]
+    fn a_tracks_quality_is_read_from_its_numbers_and_file_type() {
+        let didl = item("<dc:title>T</dc:title><res protocolInfo=\"http-get:*:audio/flac:*\" bitsPerSample=\"24\" sampleFrequency=\"96000\" nrAudioChannels=\"2\">x-file-cifs://nas/a.flac</res>");
+        let p = position("x-file-cifs://nas/a.flac", &didl, "0:00:01", "0:03:00");
+        let n = now_playing(&p, "PLAYING", &media("x-rincon-queue:RINCON_X#0", ""), BASE);
+        assert_eq!(n.quality.and_then(|q| q.text()).as_deref(), Some("FLAC, 24-bit, 96 kHz"));
+        // a stream or a service track that gives no numbers and no file type says nothing
+        let didl = item("<dc:title>T</dc:title><res protocolInfo=\"sonos.com-http:*:*:*\">x-sonos-http:secret</res>");
+        let p = position("x-sonos-http:secret", &didl, "0:00:01", "0:03:00");
+        assert_eq!(now_playing(&p, "PLAYING", &media("x-rincon-queue:RINCON_X#0", ""), BASE).quality, None);
+        // no res at all
+        let p = position("x-rincon-queue:RINCON_X#0", &item("<dc:title>T</dc:title>"), "0:00:01", "0:03:00");
+        assert_eq!(now_playing(&p, "PLAYING", &media("x-rincon-queue:RINCON_X#0", ""), BASE).quality, None);
     }
 
     #[test]

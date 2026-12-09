@@ -165,6 +165,66 @@ pub struct NowPlaying {
     pub position: Option<Duration>,
     pub duration: Option<Duration>,
     pub controls: Controls,
+    /// How good what plays is, when the speaker's track details say. None when they don't: it is never guessed.
+    pub quality: Option<Quality>,
+}
+
+/// What a track's details say about its sound: the kind of file, and how finely it is stored.
+/// Each part is None when it was not given or looked wrong.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Quality {
+    /// FLAC, MP3, AAC and so on. A fixed name, the same in every language.
+    pub codec: Option<&'static str>,
+    pub bits: Option<u32>,
+    /// Samples per second.
+    pub hz: Option<u32>,
+    /// Thousands of bits per second.
+    pub kbps: Option<u32>,
+}
+
+impl Quality {
+    /// From the pieces of a track's `<res>`: the file type (the third field of protocolInfo), the bit depth, the
+    /// sample rate and the bitrate in bytes per second, as the UPnP standard counts it. Numbers outside what audio
+    /// can be are dropped. None when nothing is left.
+    pub fn from_parts(mime: &str, bits: Option<u32>, hz: Option<u32>, bytes_per_second: Option<u32>) -> Option<Quality> {
+        let q = Quality {
+            codec: codec_of(mime),
+            bits: bits.filter(|b| (8..=32).contains(b)),
+            hz: hz.filter(|h| (8_000..=384_000).contains(h)),
+            kbps: bytes_per_second.map(|b| b.saturating_mul(8) / 1000).filter(|k| (8..=3_200).contains(k)),
+        };
+        (q != Quality::default()).then_some(q)
+    }
+
+    /// "FLAC, 16-bit, 44.1 kHz": the parts that are known, and None when none are.
+    pub fn text(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        parts.extend(self.codec.map(str::to_string));
+        parts.extend(self.bits.map(|b| msg!("quality-bits", bits = b)));
+        parts.extend(self.hz.map(|h| msg!("quality-khz", khz = khz(h))));
+        parts.extend(self.kbps.map(|k| msg!("quality-kbps", kbps = k)));
+        (!parts.is_empty()).then(|| crate::i18n::list_comma(&parts))
+    }
+}
+
+/// The name of a file type, for the types a person would know.
+fn codec_of(mime: &str) -> Option<&'static str> {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "audio/flac" | "audio/x-flac" => Some("FLAC"),
+        "audio/mpeg" | "audio/mp3" | "audio/x-mpeg" => Some("MP3"),
+        "audio/mp4" | "audio/aac" | "audio/x-aac" | "audio/aacp" | "audio/x-m4a" => Some("AAC"),
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => Some("WAV"),
+        "audio/aiff" | "audio/x-aiff" => Some("AIFF"),
+        "audio/ogg" | "application/ogg" => Some("Ogg"),
+        "audio/alac" | "audio/x-alac" => Some("ALAC"),
+        _ => None,
+    }
+}
+
+/// 44100 is "44.1", 48000 is "48", 22050 is "22.05".
+fn khz(hz: u32) -> String {
+    let s = format!("{:.2}", f64::from(hz) / 1000.0);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 impl NowPlaying {
@@ -551,6 +611,26 @@ mod tests {
         let ask = art_from_speaker(&Source::Spotify, None, "x-sonos-spotify:spotify%3atrack%3a1?sid=9&sn=SECRET1", "http://h:1400").unwrap();
         assert!(ask.contains("sn%3DSECRET1"), "{ask}");
         assert_eq!(art_for_show(&ask), "http://h:1400/getaa");
+    }
+
+    #[test]
+    fn quality_says_what_is_known_and_nothing_more() {
+        let q = Quality::from_parts("audio/flac", Some(16), Some(44100), None).unwrap();
+        assert_eq!(q.text().as_deref(), Some("FLAC, 16-bit, 44.1 kHz"));
+        let q = Quality::from_parts("AUDIO/MPEG", None, Some(48000), Some(40000)).unwrap();
+        assert_eq!(q.text().as_deref(), Some("MP3, 48 kHz, 320 kbps"));
+        assert_eq!(Quality::from_parts("audio/flac", None, None, None).unwrap().text().as_deref(), Some("FLAC"));
+        assert_eq!(Quality::from_parts("*", None, Some(22050), None).unwrap().text().as_deref(), Some("22.05 kHz"));
+        // nothing known, or only nonsense: nothing is said
+        assert_eq!(Quality::from_parts("*", None, None, None), None);
+        assert_eq!(Quality::from_parts("application/x-secret", Some(0), Some(5), Some(1)), None);
+        assert_eq!(Quality::from_parts("", Some(64), Some(9_999_999), Some(u32::MAX)), None);
+        crate::i18n::tests::in_language("xx", || {
+            let q = Quality::from_parts("audio/flac", Some(16), Some(44100), None).unwrap();
+            assert_eq!(q.text().as_deref(), Some("xx: xx: FLAC, xx: 16-bit, xx: 44.1 kHz"));
+        });
+        // one part out of range is dropped, the rest stays
+        assert_eq!(Quality::from_parts("audio/flac", Some(99), Some(96000), None).unwrap().text().as_deref(), Some("FLAC, 96 kHz"));
     }
 
     #[test]
