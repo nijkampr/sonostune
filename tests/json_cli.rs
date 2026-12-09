@@ -16,7 +16,7 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_sonostune")).args(args).env("SONOSTUNE_NO_NETWORK", "1").env("SONOSTUNE_CONFIG", &self.0).env_remove("NO_COLOR").output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en").args(args).env("SONOSTUNE_NO_NETWORK", "1").env("SONOSTUNE_CONFIG", &self.0).env_remove("NO_COLOR").output().unwrap()
     }
 }
 
@@ -89,7 +89,7 @@ fn a_reader_that_went_away_does_not_make_a_panic() {
     use std::process::Stdio;
     let home = Home::new("pipe");
     for _ in 0..5 {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).args(["--json", "profiles"]).env("SONOSTUNE_NO_NETWORK", "1").env("SONOSTUNE_CONFIG", &home.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en").args(["--json", "profiles"]).env("SONOSTUNE_NO_NETWORK", "1").env("SONOSTUNE_CONFIG", &home.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         drop(child.stdout.take());
         let o = child.wait_with_output().unwrap();
         assert_eq!(o.status.code(), Some(0));
@@ -234,7 +234,7 @@ fn compare_with_one_file_is_an_error_object_and_reads_no_speaker() {
 /// No home folder and no SONOSTUNE_CONFIG: `paths` says there is no settings folder, names the variable, and shows no made-up folder.
 #[test]
 fn paths_without_a_home_folder_says_so() {
-    let o = Command::new(env!("CARGO_BIN_EXE_sonostune")).arg("paths").env_clear().env("SONOSTUNE_NO_NETWORK", "1").output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en").arg("paths").env_clear().env("SONOSTUNE_LANGUAGE", "en").env("SONOSTUNE_NO_NETWORK", "1").output().unwrap();
     let text = stdout(&o);
     assert!(text.contains("no settings folder") || text.contains("There is no settings folder"), "{text}");
     assert!(text.contains("SONOSTUNE_CONFIG"), "{text}");

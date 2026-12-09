@@ -2122,7 +2122,7 @@ tuning-part-none = xx: none of the ID, coefficients or mode
 tuning-warn-incomplete = xx: The speaker reported { $has }, but not { $lacks }. A copy without all three is incomplete.
 
 # { $names } is a list of names from the speaker.
-tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list, and the notice itself is saved whole.
+tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list. Only the calibration values and the names of the other parts are saved.
 
 # { $why } is the reason from the computer.
 tuning-warn-no-status = xx: Couldn't ask the speaker for its tuning status ({ $why }). The rest is saved.
@@ -3415,6 +3415,12 @@ announce-too-long = xx: The announcement in { $room } ran longer than { $seconds
 # { $room } is a room name.
 announce-internal = xx: Something went wrong inside sonostune while announcing in { $room }. We put the speaker back as well as we could. Check it in the Sonos app.
 
+# { $room } is a room name and { $level } the volume the announcement plays at.
+announce-capped = xx: { $room } has a volume limit, so the announcement played at { $level }.
+
+# { $room } is a room name and { $why } the reason from the computer.
+announce-ceiling-unread = xx: Couldn't read the volume limit of { $room } ({ $why }), so nothing was played. Check the settings folder, then try again.
+
 # { $room } is a room name.
 announce-volume-unread = xx: Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
 
@@ -3660,6 +3666,14 @@ window-put-back = xx: restore a backup
 window-put-back-tip = xx: Put a backup file back. You see what would change first, and nothing changes until you say yes.
 window-backup-title = xx: Pick the folder for the backup
 window-put-back-title = xx: Pick a backup file
+
+# Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
+window-language = xx: language
+window-language-auto = xx: this computer's language
+window-language-auto-tip = xx: Use the language this computer is set to. If you picked a language before, this goes back to following the computer.
+# { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
+window-language-restart = xx: Saved. Close sonostune and open it again to read it in { $language }.
+window-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this computer.
 window-restore-title = xx: Put this back?
 window-restore-yes = xx: put back
 window-restore-no = xx: cancel
@@ -4319,6 +4333,33 @@ soft-log-no-clock = xx: The speaker did not say what time it is, so sonostune ca
 sleep-fade-computer-slept = xx: This computer went to sleep while sonostune waited, so the fade did not start on time and there is no fade. The volume on { $room } was not changed. The sleep timer on the speaker is not affected by this.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
 soft-log-interrupted = xx: An alarm started in { $room } while music was playing at the alarm's own volume, so sonostune could not tell that it rang and left the volume alone.
+
+# --- say something or play a sound in the rooms
+
+window-section-announce = xx: say something
+window-announce-hint = xx: Type what the speaker should say, or play a sound file. The music comes back afterwards.
+window-announce-text-hint = xx: What should it say?
+window-announce-say = xx: say it
+window-announce-sound = xx: play a sound
+window-announce-sound-tip = xx: Pick a sound file from this computer, like a doorbell.
+window-announce-here = xx: this room
+window-announce-everywhere = xx: every room
+window-announce-own-volume = xx: own volume
+window-announce-volume-tip = xx: Play the announcement at its own volume. A room with a volume limit stays under it.
+window-announce-room-volume = xx: plays at the room's volume
+window-announce-stop = xx: stop
+window-announce-working = xx: Playing. The music comes back when it is done.
+window-announce-stopping = xx: Stopping and putting the music back.
+window-announce-stopped = xx: Stopped.
+window-announce-declined = xx: Nothing was changed.
+window-announce-crashed = xx: Something went wrong inside sonostune while announcing. Check the volume and the music in the Sonos app.
+
+# Said under the greyed out "say it" buttons, when a restore is open or running.
+window-announce-wait-restore = xx: Waiting for the restore to finish.
+# Said under the greyed out "say it" buttons, when a profile is held for a while.
+window-announce-wait-held = xx: A profile is held for a while and changes the sound. Try again when that ends.
+# Said under the greyed out "say it" buttons, when a fade changes the volume.
+window-announce-wait-fade = xx: A fade is changing the volume. Try again when the fade ends.
 
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.

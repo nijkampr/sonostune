@@ -2,9 +2,9 @@
 //! being the one every message must exist in. The files are embedded in the program, in debug builds too
 //! (the phone test build is one), so nothing is read from disk at run time.
 //!
-//! One language per process, chosen once at start: [init_from_env] reads `SONOSTUNE_LANGUAGE` (on
-//! Android the app passes the phone's language to [choose] instead). A language we have no file for
-//! stays English. Asking for a message is `msg!("message-id", name = value)`: the id and the names are
+//! One language per process, chosen once at start by [init]: `SONOSTUNE_LANGUAGE` wins, then the choice kept in
+//! the settings folder (made in the window), then the computer's own language (on Android the app passes the
+//! phone's language to [choose] instead). A language we have no file for stays English. Asking for a message is `msg!("message-id", name = value)`: the id and the names are
 //! checked when the program is built, against the English file.
 
 use std::sync::{Arc, OnceLock};
@@ -37,18 +37,63 @@ fn build(assets: &dyn I18nAssets, language: &str) -> FluentLanguageLoader {
     loader
 }
 
+/// Every language that has a file, sorted: `en`, `nl`.
+pub fn shipped() -> Vec<String> {
+    let mut languages: Vec<String> = Words::iter().filter_map(|f| f.split_once('/').map(|(l, _)| l.to_string())).collect();
+    languages.sort();
+    languages.dedup();
+    languages
+}
+
+/// What a language calls itself. Fixed text, not a message: a person who can't read the current language must
+/// still be able to find their own.
+pub fn name_of(language: &str) -> &str {
+    match language {
+        "en" => "English",
+        "nl" => "Nederlands",
+        other => other,
+    }
+}
+
+/// The shipped language a tag from the computer stands for: `nl`, `nl-NL`, `nl_NL.UTF-8` and `NL` are all Dutch.
+/// `None` for a tag we have no file for (or one that is no language at all, like `C`).
+pub fn match_shipped(tag: &str, shipped: &[String]) -> Option<String> {
+    let tag = tag.split(['.', '@']).next().unwrap_or("").trim().replace('_', "-").to_lowercase();
+    let primary = tag.split('-').next().unwrap_or("");
+    let found = [tag.as_str(), primary].into_iter().find(|t| !t.is_empty() && shipped.iter().any(|s| s == t)).map(str::to_string);
+    found
+}
+
+/// Which language to use. `from_env` is `SONOSTUNE_LANGUAGE` and always wins, even when we have no file for it (that is
+/// English, as asked). Then `saved`, the choice kept in the settings folder, when it is a language we have. Then the
+/// computer's own. English when none of them is.
+pub fn pick(from_env: Option<&str>, saved: Option<&str>, computer: Option<&str>, shipped: &[String]) -> String {
+    let found = |tag: Option<&str>| tag.and_then(|t| match_shipped(t, shipped));
+    match from_env.map(str::trim).filter(|l| !l.is_empty()) {
+        Some(asked) => found(Some(asked)),
+        None => found(saved).or_else(|| found(computer)),
+    }
+    .unwrap_or_else(|| "en".to_string())
+}
+
 /// Choose the language for this whole run. Only the first choice counts, and it must come before the first
 /// message is made. Says which language is used: the one asked for, or English when there is no file for it.
 pub fn choose(language: &str) -> String {
-    let loader = LOADER.get_or_init(|| Arc::new(build(&Words, language)));
+    let language = match_shipped(language, &shipped()).unwrap_or_else(|| "en".to_string());
+    let loader = LOADER.get_or_init(|| Arc::new(build(&Words, &language)));
     loader.current_language().to_string()
 }
 
-/// [choose] with the language from the environment, when it is set.
-pub fn init_from_env() {
-    if let Some(language) = std::env::var(LANGUAGE_VAR).ok().filter(|l| !l.trim().is_empty()) {
-        choose(language.trim());
-    }
+/// Choose the language for this run from `SONOSTUNE_LANGUAGE`, the `saved` choice and the computer's language (see [pick]).
+pub fn init(saved: Option<&str>) {
+    let from_env = std::env::var(LANGUAGE_VAR).ok();
+    let computer = sys_locale::get_locale();
+    choose(&pick(from_env.as_deref(), saved, computer.as_deref(), &shipped()));
+}
+
+/// The language this run uses, for example `nl`.
+pub fn current() -> String {
+    loader().current_language().to_string()
 }
 
 /// The loader the messages are made with.
@@ -181,10 +226,57 @@ pub mod tests {
 
     #[test]
     fn a_language_without_a_file_stays_english() {
-        let loader = build(&Words, "nl");
+        let loader = build(&Words, "fr");
         assert_eq!(loader.current_language().to_string(), "en");
         // and a language that isn't even a language
         assert_eq!(build(&Words, "not a language").current_language().to_string(), "en");
+    }
+
+    fn shipped_now() -> Vec<String> {
+        vec!["en".to_string(), "nl".to_string()]
+    }
+
+    #[test]
+    fn every_language_with_a_file_is_known_and_has_its_own_name() {
+        let shipped = shipped();
+        assert!(shipped.contains(&"en".to_string()) && shipped.contains(&"nl".to_string()), "{shipped:?}");
+        assert_eq!(name_of("nl"), "Nederlands");
+        assert_eq!(name_of("en"), "English");
+        assert!(shipped.iter().all(|l| name_of(l) != l.as_str() || l == "xx"), "a shipped language needs a name in name_of: {shipped:?}");
+    }
+
+    #[test]
+    fn the_computers_way_of_writing_a_language_is_matched() {
+        for tag in ["nl", "nl-NL", "nl_NL", "nl_NL.UTF-8", "NL", "nl-BE", "nl_BE@euro", " nl "] {
+            assert_eq!(match_shipped(tag, &shipped_now()).as_deref(), Some("nl"), "{tag}");
+        }
+        assert_eq!(match_shipped("en-GB", &shipped_now()).as_deref(), Some("en"));
+        for tag in ["", "C", "POSIX", "fr-FR", "de", "-", "nlx", "not a language"] {
+            assert_eq!(match_shipped(tag, &shipped_now()), None, "{tag}");
+        }
+    }
+
+    #[test]
+    fn the_environment_wins_then_the_saved_choice_then_the_computer() {
+        let s = shipped_now();
+        // nothing says anything: English
+        assert_eq!(pick(None, None, None, &s), "en");
+        // the computer is Dutch
+        assert_eq!(pick(None, None, Some("nl-NL"), &s), "nl");
+        // a language we have no file for on the computer is English
+        assert_eq!(pick(None, None, Some("fr-FR"), &s), "en");
+        // the saved choice beats the computer, both ways
+        assert_eq!(pick(None, Some("en"), Some("nl-NL"), &s), "en");
+        assert_eq!(pick(None, Some("nl"), Some("en-US"), &s), "nl");
+        // a saved choice that is no language we have is ignored, the computer decides
+        assert_eq!(pick(None, Some("klingon"), Some("nl-NL"), &s), "nl");
+        // the variable beats everything
+        assert_eq!(pick(Some("en"), Some("nl"), Some("nl-NL"), &s), "en");
+        assert_eq!(pick(Some("nl"), Some("en"), Some("en-US"), &s), "nl");
+        // a variable for a language we have no file for means English, and the saved choice does not step in
+        assert_eq!(pick(Some("fr"), Some("nl"), Some("nl-NL"), &s), "en");
+        // an empty variable counts as not set
+        assert_eq!(pick(Some("  "), Some("nl"), None, &s), "nl");
     }
 
     #[test]
@@ -229,6 +321,125 @@ pub mod tests {
         for language in languages {
             check(&Words, &language);
         }
+    }
+
+    fn dutch() -> String {
+        String::from_utf8(Words::get("nl/sonostune.ftl").expect("the Dutch file is embedded").data.to_vec()).unwrap().replace("\r\n", "\n")
+    }
+
+    /// Every message as (id, whole text after the id): the first line and the lines that go on under it.
+    fn messages(text: &str) -> Vec<(String, String)> {
+        let mut found: Vec<(String, String)> = Vec::new();
+        let mut open = false;
+        for line in text.lines() {
+            if !line.starts_with([' ', '#']) && line.contains(" =") {
+                let (id, body) = line.split_once('=').unwrap();
+                found.push((id.trim().to_string(), body.to_string()));
+                open = true;
+            } else if line.starts_with(' ') && open {
+                let last = found.last_mut().unwrap();
+                last.1.push('\n');
+                last.1.push_str(line);
+            } else {
+                open = false;
+            }
+        }
+        found
+    }
+
+    /// The names a message fills in (`{ $room }`), the keys it selects on (`[one]`) and the messages it points at
+    /// (`{ list-comma }`), each once and sorted: a translation may move them and may use a key's branch in a different
+    /// shape, but may not lose or invent one.
+    fn parts(body: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let mut names = Vec::new();
+        let mut keys = Vec::new();
+        let mut refs = Vec::new();
+        let mut rest = body;
+        while let Some(at) = rest.find('{') {
+            let inner = rest[at + 1..].trim_start();
+            if let Some(name) = inner.strip_prefix('$') {
+                names.push(name.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-').collect::<String>());
+            } else if inner.starts_with(|c: char| c.is_ascii_lowercase()) {
+                let id: String = inner.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').collect();
+                if inner[id.len()..].trim_start().starts_with('}') {
+                    refs.push(id);
+                }
+            }
+            rest = &rest[at + 1..];
+        }
+        for line in body.lines() {
+            let line = line.trim_start().trim_start_matches('*');
+            if let Some(key) = line.strip_prefix('[').and_then(|l| l.split_once(']')) {
+                keys.push(key.0.to_string());
+            }
+        }
+        for list in [&mut names, &mut keys, &mut refs] {
+            list.sort();
+            list.dedup();
+        }
+        (names, keys, refs)
+    }
+
+    #[test]
+    fn dutch_has_the_same_messages_in_the_same_order_as_english() {
+        let (en, nl) = (ids(&english()), ids(&dutch()));
+        assert!(en.len() > 1000, "the id reader found {} messages", en.len());
+        let missing: Vec<&String> = en.iter().filter(|i| !nl.contains(i)).collect();
+        let extra: Vec<&String> = nl.iter().filter(|i| !en.contains(i)).collect();
+        assert!(missing.is_empty(), "English has these and Dutch does not (add them to i18n/nl/sonostune.ftl): {missing:?}");
+        assert!(extra.is_empty(), "Dutch has these and English does not: {extra:?}");
+        assert_eq!(en, nl, "same messages, same order");
+    }
+
+    #[test]
+    fn every_dutch_message_fills_in_the_same_values_and_selects_on_the_same_keys() {
+        let english = english().replace("\r\n", "\n");
+        let nl: std::collections::HashMap<_, _> = messages(&dutch()).into_iter().collect();
+        let en = messages(&english);
+        assert!(en.len() > 1000 && en.len() == nl.len(), "{} English and {} Dutch messages", en.len(), nl.len());
+        let mut wrong = Vec::new();
+        for (id, body) in &en {
+            if parts(body) != parts(&nl[id]) {
+                wrong.push(format!("{id}: English {:?}, Dutch {:?}", parts(body), parts(&nl[id])));
+            }
+        }
+        assert!(wrong.is_empty(), "values or keys changed in the translation:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn the_parts_reader_sees_names_keys_and_references() {
+        let (names, keys, refs) = parts(" { $count ->\n    [one] { $count } day\n   *[other] { $count } days { list-comma }\n  } { $room }");
+        assert_eq!(names, ["count", "room"]);
+        assert_eq!(keys, ["one", "other"]);
+        assert_eq!(refs, ["list-comma"]);
+        // a literal in quotes is no name, and a message that is only text has no parts
+        assert_eq!(parts(" { \"  * \" }Plain text"), (vec![], vec![], vec![]));
+    }
+
+    #[test]
+    fn the_dutch_file_follows_the_writing_rules() {
+        let text = dutch();
+        for bad in ['\u{2014}', '\u{2013}', '\u{2068}', '\u{2069}'] {
+            assert!(!text.contains(bad), "{bad:?} in the Dutch file");
+        }
+        // the commands people type are not translated
+        for command in ["sonostune recover --forget", "sonostune undo", "sonostune queue move 5 to 2", "mon,wed,fri", "--room"] {
+            assert!(text.contains(command), "the Dutch file lost the command {command}");
+        }
+    }
+
+    #[test]
+    fn dutch_is_used_when_asked_for_and_reads_as_dutch() {
+        in_language("nl", || {
+            assert_eq!(loader().current_language().to_string(), "nl");
+            assert_eq!(msg!("recover-stuck"), "De speaker is nog niet terug.");
+            // values come out whole, with no invisible marks
+            let said = msg!("recover-forget-none", room = "Den");
+            assert_eq!(said, "Er is geen notitie voor Den. Er valt niets te vergeten.");
+            assert!(!said.contains(['\u{2068}', '\u{2069}']));
+        });
+        // other threads keep English
+        assert_eq!(msg!("recover-stuck"), "The speaker is not back yet.");
     }
 
     #[test]
