@@ -5,8 +5,8 @@ store. It runs the same window as the computer, with a layout for a phone. It fi
 speakers, shows a media notification and lock screen player, uses the phone's volume
 keys, has a widget and a quick settings tile, runs clock rules with the app closed,
 applies profiles from the app icon and from NFC tags, takes audio shared from other
-apps, and measures with the phone's microphone. The README in the main folder has a
-part for each. The sections below were written during the first spike and say how
+apps, and measures with the phone's microphone. The user guide for these is
+[docs/phone.md](../docs/phone.md). The sections below were written during the first spike and say how
 the pieces are put together and what to check on a phone.
 
 ## What is here
