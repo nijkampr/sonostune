@@ -150,7 +150,24 @@ pub enum Job {
     /// Automatic profiles: the settings they touched with the value before the first switch,
     /// and the value they left in each.
     /// A rule that groups rooms adds what it did to the group.
-    Auto { before: Sound, wrote: Sound, group: Option<GroupJob> },
+    /// A clock rule that started music adds the digest of what it started (see `music_digest`).
+    Auto { before: Sound, wrote: Sound, group: Option<GroupJob>, played: Option<String> },
+}
+
+/// What a note keeps to know the music a rule started when it sees it again: sixteen letters and digits made from the
+/// address before its "?", never the address, and never anything a favourite carries (the part after the "?" holds the
+/// service and the account). Made the same way when the note is written and when it is read, in every version.
+pub fn music_digest(uri: &str) -> String {
+    let base = uri.split('?').next().unwrap_or_default().trim().to_ascii_lowercase();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in base.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+fn is_digest(s: &str) -> bool {
+    s.len() == 16 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +262,9 @@ enum WireJob {
         // left out when there is none, so a note without a group reads the same as before
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<WireGroupJob>,
+        /// The music a rule started, as a digest. Left out when there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        played: Option<String>,
     },
 }
 
@@ -369,7 +389,8 @@ impl Note {
                 },
                 playing: a.playing,
             },
-            Job::Auto { before, wrote, group } => WireJob::Auto {
+            Job::Auto { before, wrote, group, played } => WireJob::Auto {
+                played: played.clone(),
                 before: wire_sound(before),
                 wrote: wire_sound(wrote),
                 group: group.as_ref().map(|g| WireGroupJob {
@@ -435,7 +456,9 @@ impl Note {
                 },
                 playing,
             })),
-            WireJob::Auto { before, wrote, group } => Job::Auto {
+            WireJob::Auto { played: Some(p), .. } if !is_digest(&p) => return Err(msg!("note-bad-music")),
+            WireJob::Auto { before, wrote, group, played } => Job::Auto {
+                played,
                 before: sound(before)?,
                 wrote: sound(wrote)?,
                 group: group.map(|g| GroupJob {
@@ -489,8 +512,11 @@ impl Note {
                 }
                 list_comma(&parts)
             }
-            Job::Auto { before, group, .. } => {
+            Job::Auto { before, group, played, .. } => {
                 let mut parts: Vec<String> = before.iter().map(|&(s, v)| msg!("note-held-setting", name = s.name(), value = v.shown())).collect();
+                if played.is_some() {
+                    parts.push(msg!("note-held-music"));
+                }
                 if let Some(g) = group {
                     match &g.was {
                         Some(Layout::Follows(p)) => parts.push(msg!("note-held-follows", room = p.room.as_str())),
@@ -775,7 +801,7 @@ mod tests {
     fn a_note_survives_the_text_it_is_kept_in() {
         let measure = Note { room: "RINCON_A".into(), name: "Living Room".into(), since: 1_700_000_000, job: Job::Measure(Box::new(measure())) };
         assert_eq!(Note::from_text(&measure.to_text()), Ok(measure));
-        let auto = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } };
+        let auto = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None, played: None } };
         assert_eq!(Note::from_text(&auto.to_text()), Ok(auto));
     }
 
@@ -810,7 +836,7 @@ mod tests {
 
     #[test]
     fn a_broken_note_is_refused_whole() {
-        let good = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }.to_text();
+        let good = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None, played: None } }.to_text();
         for bad in [
             "".to_string(),
             "not a note".to_string(),
@@ -929,7 +955,7 @@ mod tests {
 
     #[test]
     fn age_is_counted_and_a_note_from_the_future_is_not_believed() {
-        let n = Note { room: "R".into(), name: "Den".into(), since: 1_000, job: Job::Auto { before: vec![], wrote: vec![], group: None } };
+        let n = Note { room: "R".into(), name: "Den".into(), since: 1_000, job: Job::Auto { before: vec![], wrote: vec![], group: None, played: None } };
         assert_eq!(n.age(1_600), Ok(600));
         assert_eq!(n.age(1_000 - CLOCK_SLACK), Ok(0), "a clock a little behind is fine");
         assert!(n.age(1_000 - CLOCK_SLACK - 1).is_err());
@@ -939,7 +965,7 @@ mod tests {
     fn what_the_note_held_is_said_in_words() {
         let n = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(measure())) };
         assert_eq!(n.held(), "the volume was 33, Trueplay was on, it was playing TV, Kitchen played with it");
-        let a = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![], group: None } };
+        let a = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![], group: None, played: None } };
         assert_eq!(a.held(), "sub was 4");
     }
 
@@ -1042,9 +1068,9 @@ mod tests {
 
     #[test]
     fn a_note_with_a_group_is_written_and_read_back_the_same() {
-        let note = Note { room: "RINCON_B".into(), name: "Bar".into(), since: 1000, job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(group_job()) } };
+        let note = Note { room: "RINCON_B".into(), name: "Bar".into(), since: 1000, job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(group_job()), played: None } };
         assert_eq!(Note::from_text(&note.to_text()).unwrap(), note);
-        let alone = Note { job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(GroupJob { was: None, joined: false, moved: Vec::new(), ours: mates(&["Office"]) }) }, ..note };
+        let alone = Note { job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(GroupJob { was: None, joined: false, moved: Vec::new(), ours: mates(&["Office"]) }), played: None }, ..note };
         assert_eq!(Note::from_text(&alone.to_text()).unwrap(), alone, "a room that was alone");
     }
 
@@ -1052,7 +1078,7 @@ mod tests {
     fn a_note_without_a_group_reads_and_writes_as_before() {
         let old = r#"{"version":1,"room":"RINCON_B","name":"Bar","since":5,"job":{"kind":"auto","before":[["vol","10"]],"wrote":[["vol","20"]]}}"#;
         let note = Note::from_text(old).unwrap();
-        assert_eq!(note.job, Job::Auto { before: vec![(Setting::Volume, Value::Level(10))], wrote: vec![(Setting::Volume, Value::Level(20))], group: None });
+        assert_eq!(note.job, Job::Auto { before: vec![(Setting::Volume, Value::Level(10))], wrote: vec![(Setting::Volume, Value::Level(20))], group: None, played: None });
         assert!(!note.to_text().contains("group"), "nothing new in a note that has no group: {}", note.to_text());
     }
 
@@ -1083,7 +1109,24 @@ mod tests {
 
     #[test]
     fn a_group_is_told_in_words_when_a_note_is_only_reported() {
-        let note = Note { room: "R".into(), name: "Bar".into(), since: 1, job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(group_job()) } };
+        let note = Note { room: "R".into(), name: "Bar".into(), since: 1, job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(group_job()), played: None } };
         assert_eq!(note.held(), "it played with Kitchen, a rule had grouped it with Living Room and Office");
+    }
+    #[test]
+    fn a_note_keeps_the_music_as_a_digest_and_old_notes_still_read() {
+        let note = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: None, played: Some(music_digest("x-sonosapi-stream:s1?sid=9&sn=2")) } };
+        let text = note.to_text();
+        assert!(!text.contains("sonosapi") && !text.contains("sn=2"), "{text}");
+        assert_eq!(Note::from_text(&text).unwrap(), note);
+        assert!(note.held().contains("music"), "{}", note.held());
+        // a note from before this existed has no such field
+        let old = Note { job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: None, played: None }, ..note.clone() }.to_text();
+        assert!(!old.contains("played"));
+        assert!(matches!(Note::from_text(&old).unwrap().job, Job::Auto { played: None, .. }));
+        // something that is not a digest we write is refused
+        for bad in ["x-sonosapi-stream:s1", "", "ABCDEF0123456789", "0123456789abcde"] {
+            let t = text.replace(&music_digest("x-sonosapi-stream:s1?sid=9&sn=2"), bad);
+            assert!(Note::from_text(&t).is_err(), "{bad:?}");
+        }
     }
 }

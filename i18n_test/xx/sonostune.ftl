@@ -2122,7 +2122,7 @@ tuning-part-none = xx: none of the ID, coefficients or mode
 tuning-warn-incomplete = xx: The speaker reported { $has }, but not { $lacks }. A copy without all three is incomplete.
 
 # { $names } is a list of names from the speaker.
-tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list, and the notice itself is saved whole.
+tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list. Only the calibration values and the names of the other parts are saved.
 
 # { $why } is the reason from the computer.
 tuning-warn-no-status = xx: Couldn't ask the speaker for its tuning status ({ $why }). The rest is saved.
@@ -3263,14 +3263,24 @@ share-imported-unchecked = xx: Saved '{ $name }'. It sets { $sets }. The room co
 # { $room } is the room that was typed.
 share-imported-no-room = xx: Saved '{ $name }'. It sets { $sets }. No room called { $room } was found, so nothing was checked. Check the name with: sonostune rooms. Apply it with: sonostune profile { $name }
 share-imported-nothing = xx: Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
+qr-too-long = xx: That profile is too long to fit in a code. Send its text instead.
 
-window-share-title = xx: share a profile (copies its text)
+window-share-title = xx: share a profile (copies its text and shows a code)
 window-share-tip = xx: Copy this profile as a text you can send to someone
 # { $name } is the name of a profile.
 window-share-copied = xx: Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.
 window-share-paste-hint = xx: paste a shared profile
 window-share-name-hint = xx: name (if you want another)
 window-share-import = xx: import
+# { $name } is the name of a profile.
+cli-share-qr = xx: Scan this with the phone's camera. On a phone with the sonostune Android test build, it opens sonostune and asks before it saves '{ $name }'. Nothing changes on a speaker.
+# Said when the terminal has no colours, so the code is drawn light on dark.
+cli-share-qr-dark = xx: The code is drawn for a terminal with a dark background. If yours is light, it may not scan: use a dark one, or send the text.
+# { $name } is the name of a profile.
+window-share-code = xx: Scan this code with the phone's camera to save '{ $name }'. It needs the sonostune Android test build on the phone, which asks before it saves.
+window-share-code-small = xx: There is no room here to draw the code big enough for a phone to read. Make the window wider, or send the text.
+# What a screen reader says for the picture of the code.
+window-share-code-label = xx: code of the shared profile, for a phone to scan
 
 ## Pausing every room, and starting them again
 
@@ -3405,8 +3415,32 @@ announce-too-long = xx: The announcement in { $room } ran longer than { $seconds
 # { $room } is a room name.
 announce-internal = xx: Something went wrong inside sonostune while announcing in { $room }. We put the speaker back as well as we could. Check it in the Sonos app.
 
+# { $room } is a room name and { $level } the volume the announcement plays at.
+announce-capped = xx: { $room } has a volume limit, so the announcement played at { $level }.
+
+# { $room } is a room name and { $why } the reason from the computer.
+announce-ceiling-unread = xx: Couldn't read the volume limit of { $room } ({ $why }), so nothing was played. Check the settings folder, then try again.
+
 # { $room } is a room name.
 announce-volume-unread = xx: Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
+
+# { $room } is a room name.
+fade-volume-fixed = xx: The volume of { $room } is fixed, so a fade can't change it. Nothing was changed. In the Sonos app, open the settings of { $room } and set its volume to variable, then try again.
+# { $room } is a room name.
+ceiling-volume-fixed = xx: The volume of { $room } is fixed, so a ceiling can't keep it down. Nothing was changed. In the Sonos app, open the settings of { $room } and set its volume to variable, then try again.
+# { $room } is a room name. { $flag } is a command line flag: keep it exactly as it is.
+announce-volume-fixed = xx: The volume of { $room } is fixed, so the announcement can't be played at the volume you asked for. Nothing was played. In the Sonos app, open the settings of { $room } and set its volume to variable, or leave out { $flag }, then try again.
+# Said in the window instead of the volume slider, when the volume of the room is fixed.
+window-volume-fixed = xx: The volume of this room is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of this room.
+
+# Said when a change of the volume is asked for and the volume of the room is fixed.
+volume-fixed = xx: The volume of this room is fixed, so it can't be changed. In the Sonos app, open the settings of this room and set its volume to variable, then try again.
+# Said once when a profile or a rule has a volume and the volume of the room is fixed. The rest of the profile is still set.
+auto-volume-fixed = xx: The volume of this room is fixed, so the volume of the profile was left out. To use it, set the volume to variable in the Sonos app.
+# Said in the window instead of the sliders of a group when the volume of every room in it is fixed.
+window-volume-fixed-group = xx: The volume of every room in this group is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of the rooms.
+# Said in the window next to a room of a group whose volume is fixed, in place of its slider.
+window-volume-room-fixed = xx: volume fixed
 
 # { $why } is the reason from the computer.
 announce-note-stays = xx: Everything is back, but the note about the announcement could not be removed ({ $why }). It is harmless: the next command clears it.
@@ -3632,6 +3666,14 @@ window-put-back = xx: restore a backup
 window-put-back-tip = xx: Put a backup file back. You see what would change first, and nothing changes until you say yes.
 window-backup-title = xx: Pick the folder for the backup
 window-put-back-title = xx: Pick a backup file
+
+# Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
+window-language = xx: language
+window-language-auto = xx: this computer's language
+window-language-auto-tip = xx: Use the language this computer is set to. If you picked a language before, this goes back to following the computer.
+# { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
+window-language-restart = xx: Saved. Close sonostune and open it again to read it in { $language }.
+window-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this computer.
 window-restore-title = xx: Put this back?
 window-restore-yes = xx: put back
 window-restore-no = xx: cancel
@@ -3752,6 +3794,13 @@ incoming-play = xx: play here
 incoming-other-room = xx: choose another room
 # { $what } is the name of a file, or the website of a link.
 incoming-pick = xx: You shared { $what }. Pick the room to play it in.
+incoming-profile-title = xx: Save this profile?
+# { $name } is the name of a profile. { $room } is the name of a room.
+incoming-profile-question = xx: Save the profile { $name }? It is only saved. Nothing changes on { $room }.
+incoming-profile-save = xx: save it
+# { $name } is the name of a profile.
+incoming-profile-pick = xx: You scanned the profile { $name }. Open a room to save it. Nothing changes on the speaker.
+incoming-profile-name = xx: a shared profile
 
 ## Fading the volume (src/domain/fade.rs, src/app/fade.rs)
 
@@ -4284,3 +4333,80 @@ soft-log-no-clock = xx: The speaker did not say what time it is, so sonostune ca
 sleep-fade-computer-slept = xx: This computer went to sleep while sonostune waited, so the fade did not start on time and there is no fade. The volume on { $room } was not changed. The sleep timer on the speaker is not affected by this.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
 soft-log-interrupted = xx: An alarm started in { $room } while music was playing at the alarm's own volume, so sonostune could not tell that it rang and left the volume alone.
+
+# --- say something or play a sound in the rooms
+
+window-section-announce = xx: say something
+window-announce-hint = xx: Type what the speaker should say, or play a sound file. The music comes back afterwards.
+window-announce-text-hint = xx: What should it say?
+window-announce-say = xx: say it
+window-announce-sound = xx: play a sound
+window-announce-sound-tip = xx: Pick a sound file from this computer, like a doorbell.
+window-announce-here = xx: this room
+window-announce-everywhere = xx: every room
+window-announce-own-volume = xx: own volume
+window-announce-volume-tip = xx: Play the announcement at its own volume. A room with a volume limit stays under it.
+window-announce-room-volume = xx: plays at the room's volume
+window-announce-stop = xx: stop
+window-announce-working = xx: Playing. The music comes back when it is done.
+window-announce-stopping = xx: Stopping and putting the music back.
+window-announce-stopped = xx: Stopped.
+window-announce-declined = xx: Nothing was changed.
+window-announce-crashed = xx: Something went wrong inside sonostune while announcing. Check the volume and the music in the Sonos app.
+
+# Said under the greyed out "say it" buttons, when a restore is open or running.
+window-announce-wait-restore = xx: Waiting for the restore to finish.
+# Said under the greyed out "say it" buttons, when a profile is held for a while.
+window-announce-wait-held = xx: A profile is held for a while and changes the sound. Try again when that ends.
+# Said under the greyed out "say it" buttons, when a fade changes the volume.
+window-announce-wait-fade = xx: A fade is changing the volume. Try again when the fade ends.
+
+# A clock rule that starts a favourite (#207).
+# { $word } is +play, keep it exactly as it is.
+rule-play-name = xx: { $word } needs the name of a favourite after it, like: any 07:00-09:00 { $word } "Morning radio". The name can't have a quote mark in it or start with a plus sign. Put { $word } after the profile or +lead, and put +volume, +light, +lock or +ceiling after the name.
+# { $word } is +volume and { $play } is +play, keep them exactly as they are.
+rule-volume-needs-play = xx: { $word } only goes with { $play }, like: any 07:00-09:00 { $play } "Morning radio" { $word } 15
+# { $word } is +play, keep it exactly as it is.
+rule-play-clock-only = xx: { $word } only works in a rule that has a time and no source, like: any 07:00-09:00 { $word } "Morning radio". A rule that follows the TV or the music can't start other music.
+# { $word } is +play, keep it exactly as it is.
+rule-play-join = xx: { $word } can't go in the same rule as +join. Use +lead, so this room plays the music and the other rooms join it, like: any 07:00-09:00 +lead Kitchen { $word } "Morning radio"
+# { $name } is the name of a Sonos favourite. Follows "when ..., " in a rule.
+rule-action-play = xx: start { $name }
+# { $name } is the name of a Sonos favourite and { $level } a volume from 1 to 100.
+rule-action-play-volume = xx: start { $name } at volume { $level }
+# { $name } is the name of a favourite, { $room } a room, { $because } is why the rule is in charge.
+auto-play-started = xx: Started { $name } in { $room } ({ $because }). It is paused when the rule ends, if it is still playing.
+# { $volume } is the volume the music started at, never above the room's ceiling.
+auto-play-started-volume = xx: Started { $name } in { $room } at volume { $volume } ({ $because }). It is paused when the rule ends, if it is still playing.
+# { $room } is a room name and { $name } the name of a favourite.
+auto-play-busy = xx: { $room } is already playing, so { $name } was not started.
+# { $name } is the name the rule asks for and { $command } is a command to type.
+auto-play-missing = xx: There is no favourite called { $name }, so nothing was started. See the names with { $command }, or fix the rule.
+# { $name } is the name of a favourite.
+auto-play-queue = xx: { $name } is a playlist or an album. A rule can only start a station or a single song, because a playlist would replace what is in the queue. Nothing was started. Pick another favourite, or play this one by hand.
+# { $why } is a whole sentence with the reason.
+auto-play-list-failed = xx: Couldn't read the favourites, so nothing was started. { $why } Check that the speaker is on.
+# { $name } is the name of a favourite, { $room } a room, { $why } a whole sentence with the reason.
+auto-play-failed = xx: { $name } would not start in { $room }. { $why } Check that the speaker is on.
+# Said when a rule ends and the music it started is paused.
+auto-play-paused = xx: The rule is over: the music it started is paused.
+# Said when a rule ends and what plays is not what the rule started.
+auto-play-theirs = xx: The music was left alone, because it changed since the rule started it.
+# { $why } is a whole sentence with the reason.
+auto-play-pause-failed = xx: The rule is over, but the music it started could not be paused. { $why } We try again in a few seconds.
+# { $command } is a command to type.
+auto-play-final-left = xx: The rule is over, but the music it started is still playing. Pause it in the window or the Sonos app, or run { $command }.
+# Part of what a note says the speaker had, joined by the list-comma message.
+note-held-music = xx: music a rule started was playing
+# The note holds a digest that is not one we write, so it is not used.
+note-bad-music = xx: the note holds music we would not have kept, so it is not used
+# The label before the name of a favourite that a rule with a time starts.
+window-auto-play = xx: start the favourite
+# Hint in the box for the name of a favourite. Leave it empty for no music.
+window-auto-play-hint = xx: Morning radio
+# Hint in the box for the volume the music starts at, 1 to 100. Leave it empty to keep the volume.
+window-auto-play-volume-hint = xx: volume
+# Said when the music at the end of a rule is not what the rule started, so the volume is not raised.
+auto-play-volume-stays = xx: The volume stays where it is, so it does not get louder under music you chose.
+# In the list of what was left alone because it changed since: the music a rule started.
+recover-item-music = xx: the music

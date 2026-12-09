@@ -63,7 +63,7 @@ If nothing is found, check these:
 
 The pictures are from the demo, a made-up speaker.
 
-The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. A window narrower than 600 points shows one screen at a time, which is what the phone layout uses. [The window](docs/window.md) goes through each part.
+The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. A window narrower than 600 points shows one screen at a time, which is what the phone layout uses. [The window](docs/window.md) goes through each part. sonostune speaks English and Dutch and starts in your computer's language: [Language](docs/window.md#language).
 
 ## The command line
 
@@ -85,7 +85,7 @@ sonostune --room Kitchen ...  one command for another room
 
 ## Rules and timers
 
-- **Profiles by themselves.** `sonostune auto` (or the window) switches profiles by source and time of day, following your rules.
+- **Profiles by themselves.** `sonostune auto` (or the window) switches profiles by source and time of day, following your rules. A rule with a time can also start a favourite, like `+play "Morning radio" +volume 15`.
 - **A profile for a while.** `sonostune late --for 2h` switches, and puts the sound from before back when the time is up.
 - **Sleep timer, fades and alarms.** `sleep 45m --fade 5m`, `fade out 20m`, `alarm add 07:00 --soft 10m`.
 - **A volume ceiling.** `sonostune ceiling 40` turns any louder volume down while sonostune runs.

@@ -143,6 +143,26 @@ impl FileStore {
         }
     }
 
+    /// The language the person chose in the window, `None` when they never did (or the file is unreadable): then the
+    /// computer's language decides. Whether it is a language we have is for `i18n::pick` to tell. Read once at start.
+    pub fn saved_language(&self) -> Option<String> {
+        let path = self.file("language.txt").ok()?;
+        read_capped(&path, MAX_SMALL_FILE).ok().flatten().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    }
+
+    /// Keep the language chosen in the window. `None` goes back to following the computer's language.
+    pub fn save_language(&self, language: Option<&str>) -> R<()> {
+        let path = self.file("language.txt")?;
+        match language {
+            Some(code) => self.write(path, &format!("{code}\n")),
+            None => match fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            },
+        }
+    }
+
     /// Make the settings folder, with our marker, when it is not there yet (see `make_root`).
     fn mark_root(&self) {
         if let Some(d) = &self.dir {
@@ -2358,7 +2378,7 @@ mod tests {
     }
 
     fn a_note(room: &str) -> Note {
-        Note { room: room.into(), name: "Den".into(), since: 1_700_000_000, job: crate::domain::note::Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }
+        Note { room: room.into(), name: "Den".into(), since: 1_700_000_000, job: crate::domain::note::Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None, played: None } }
     }
 
     #[test]

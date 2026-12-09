@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use super::connect::confirm_kept;
 use super::ports::{Network, Speaker, Store};
+use crate::domain::qr::Code;
 use crate::domain::share::{self, is_shared};
 use crate::domain::{Player, Sound, State};
 use crate::i18n::msg;
@@ -17,6 +18,35 @@ pub fn export(store: &dyn Store, name: &str) -> R<String> {
         return Err(msg!("share-nothing-to-share", name = name).into());
     }
     Ok(share::encode(name, &sound))
+}
+
+/// What the link in a code starts with. The scheme and the host are ours: the phone hands such a link to sonostune, which asks before it saves.
+pub const LINK_PREFIX: &str = "sonostune://import?p=";
+
+/// The link a code holds: the shared text after [LINK_PREFIX]. The text only has letters, digits and `:`, `.`, `-`, `_`, so it needs no escaping.
+pub fn link(text: &str) -> String {
+    format!("{LINK_PREFIX}{text}")
+}
+
+/// The shared text inside a link made by [link], or None when it is not one. Strict: the one part, nothing but the characters
+/// a shared text is made of (so no second part, no fragment, no escapes), and not longer than a shared text may be. Whether the text
+/// itself is a good profile is [share::decode]'s to say.
+pub fn text_of_link(link: &str) -> Option<&str> {
+    let text = link.trim().strip_prefix(LINK_PREFIX)?;
+    let ok = !text.is_empty() && text.len() <= share::MAX_LEN && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'.' | b'-' | b'_'));
+    ok.then_some(text)
+}
+
+/// A profile as text and as a code a phone can scan (#213). The code holds a link that opens sonostune on the phone. It needs no speaker.
+pub struct Shared {
+    pub text: String,
+    pub code: Code,
+}
+
+pub fn export_code(store: &dyn Store, name: &str) -> R<Shared> {
+    let text = export(store, name)?;
+    let code = Code::of(&link(&text))?;
+    Ok(Shared { text, code })
 }
 
 /// How long an import waits for the room it compares with, the read included.
@@ -87,7 +117,8 @@ pub struct Ready {
 /// Read a shared text and settle its name, before anything asks the network about a room. A damaged text, a bad
 /// name or a name you already have stops here. Never replaces a profile you already have.
 pub fn prepare(store: &dyn Store, text: &str, name: Option<&str>) -> R<Ready> {
-    let shared = share::decode(text)?;
+    // a link from a code works as well as the text in it
+    let shared = share::decode(text_of_link(text).unwrap_or(text))?;
     let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) => {
             crate::domain::profile::check_name(n)?;
@@ -303,6 +334,93 @@ mod tests {
         let store = MemStore::default();
         store.save_profile("quiet", &vec![(Setting::Volume, Value::Level(10))]).unwrap();
         assert!(export(&store, "quiet").unwrap_err().to_string().contains("nothing"));
+    }
+
+    /// The most a shared profile can hold: a name of the longest allowed size and every shared setting with its longest value.
+    fn longest() -> (String, Sound) {
+        let name = "n".repeat(40);
+        let sound = Setting::ALL.into_iter().filter(|s| is_shared(*s)).map(|s| {
+            let value = ["-10", "-12", "100", "on", "high", "full", "25"].iter().filter_map(|raw| s.parse(raw).ok()).max_by_key(|v| v.text().len());
+            (s, value.expect("every setting takes one of the tries"))
+        }).collect();
+        (name, sound)
+    }
+
+    #[test]
+    fn a_profile_goes_from_text_to_a_code_and_back() {
+        let (a, b) = (MemStore::default(), MemStore::default());
+        mine(&a);
+        let shared = export_code(&a, "evening").unwrap();
+        assert_eq!(shared.text, export(&a, "evening").unwrap());
+        // the code is made of the link, and the link is read back to the text
+        assert_eq!(Code::of(&link(&shared.text)).unwrap(), shared.code);
+        assert_eq!(text_of_link(&link(&shared.text)), Some(shared.text.as_str()));
+        // what the phone opens saves the same profile as the text does
+        import(None, &b, &link(&shared.text), None).unwrap();
+        assert_eq!(b.load_profile("evening").unwrap(), Some(vec![(Setting::Sub, Value::Level(4)), (Setting::Bass, Value::Level(2))]));
+    }
+
+    #[test]
+    fn the_longest_profile_still_fits_a_code_a_phone_can_read() {
+        let (name, sound) = longest();
+        let store = MemStore::default();
+        store.save_profile(&name, &sound).unwrap();
+        let shared = export_code(&store, &name).unwrap();
+        let link = link(&shared.text);
+        // a share from another app is cut at this length (incoming::MAX_TEXT): the link must come through whole
+        assert!(link.len() < crate::app::incoming::MAX_TEXT, "{}", link.len());
+        // version 15 is 77 modules across: a phone reads it from a screen. A bigger one asks for a steadier hand.
+        assert!(shared.code.version() <= 15, "version {}", shared.code.version());
+        // and the whole of it survives the way back
+        let back = share::decode(text_of_link(&link).unwrap()).unwrap();
+        assert_eq!(back.name.as_deref(), Some(name.as_str()));
+        assert_eq!(back.sound.len(), sound.len());
+    }
+
+    #[test]
+    fn only_a_link_made_by_link_is_taken_for_one() {
+        let text = "sonostune1:AbC-_9.0123abcd";
+        assert_eq!(text_of_link(&format!("  {LINK_PREFIX}{text}\n")), Some(text));
+        for bad in [
+            "", "sonostune1:AbC.01234567", LINK_PREFIX, "sonostune://profile?p=sonostune1:AbC.01234567", "https://example.com/?p=sonostune1:AbC.01234567",
+            "sonostune://import?p=sonostune1:AbC.01234567&p=x", "sonostune://import?p=sonostune1:AbC.01234567#x", "sonostune://import?p=sonostune1%3AAbC", "sonostune://import?p=a b",
+            "SONOSTUNE://import?p=sonostune1:AbC.01234567", "sonostune://import?q=sonostune1:AbC.01234567",
+        ] {
+            assert_eq!(text_of_link(bad), None, "{bad}");
+        }
+        let long = format!("{LINK_PREFIX}{}", "a".repeat(share::MAX_LEN + 1));
+        assert_eq!(text_of_link(&long), None);
+    }
+
+    #[test]
+    fn a_damaged_link_saves_nothing_and_says_what_to_do() {
+        let (a, b) = (MemStore::default(), MemStore::default());
+        mine(&a);
+        let link = link(&export(&a, "evening").unwrap());
+        for bad in [&link[..link.len() - 3], &format!("{LINK_PREFIX}sonostune1:garbage.00000000")[..]] {
+            let e = import(None, &b, bad, None).unwrap_err().to_string();
+            assert!(e.contains("again"), "{e}");
+        }
+        assert!(b.saved_profiles().is_empty());
+    }
+
+    #[test]
+    fn a_code_for_nothing_to_share_is_an_error_and_makes_no_code() {
+        let store = MemStore::default();
+        store.save_profile("quiet", &vec![(Setting::Volume, Value::Level(10))]).unwrap();
+        assert!(export_code(&store, "quiet").is_err());
+        assert!(export_code(&store, "nope").is_err());
+    }
+
+    #[test]
+    fn making_a_code_never_touches_the_speaker() {
+        let a = MemStore::default();
+        mine(&a);
+        let sp = FakeSpeaker::new();
+        let before = format!("{:?}", sp.state());
+        export_code(&a, "evening").unwrap();
+        assert_eq!(format!("{:?}", sp.state()), before);
+        assert!(sp.actions().is_empty());
     }
 
     #[test]

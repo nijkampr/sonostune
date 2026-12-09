@@ -211,7 +211,7 @@ mod tests {
     fn a_speaker_without_a_tv_input_says_so_in_its_own_words() {
         // an Era 300 plays Atmos, but without a TV input there is no TV to explain
         let mut st = read(33554434);
-        st.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
+        st.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true, fixed_volume: false };
         st.model = "Sonos Era 300".into();
         assert_eq!(explain(&st), Outcome::NoTvInput);
         assert!(why(&st).is_none());

@@ -1072,7 +1072,7 @@ mod tests {
     #[test]
     fn the_picker_offers_what_the_speaker_has_and_a_new_level_or_switch_without_a_change() {
         use crate::domain::{Capabilities, Trueplay};
-        let bar = State { caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true }, trueplay: Trueplay::NotTuned, ..State::default() };
+        let bar = State { caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true, fixed_volume: false }, trueplay: Trueplay::NotTuned, ..State::default() };
         let keys = |st: &State| picks(st).iter().map(|s| s.key()).collect::<Vec<_>>();
         assert_eq!(keys(&bar), ["bass", "treble", "loudness", "night"], "no sub, no height, and a room never tuned has no Trueplay to pick");
         let full = State { trueplay: Trueplay::On, ..State::default() };

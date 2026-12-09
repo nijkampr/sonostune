@@ -43,6 +43,9 @@ pub enum Thing {
     File { uri: String, name: String },
     /// A web link, as it was found in the text, and the site it is on.
     Link { text: String, site: String },
+    /// A profile from a code on a computer (#213): the shared text inside the link, and the name it was shared under. It is only saved,
+    /// after a yes, and never plays anything.
+    Profile { text: String, name: String },
 }
 
 /// The address is private: debug output says what kind of thing it is and nothing more.
@@ -51,6 +54,7 @@ impl std::fmt::Debug for Thing {
         f.write_str(match self {
             Thing::File { .. } => "Thing::File(..)",
             Thing::Link { .. } => "Thing::Link(..)",
+            Thing::Profile { .. } => "Thing::Profile(..)",
         })
     }
 }
@@ -61,6 +65,7 @@ impl Thing {
         match self {
             Thing::File { name, .. } => name,
             Thing::Link { site, .. } => site,
+            Thing::Profile { name, .. } => name,
         }
     }
 }
@@ -124,6 +129,11 @@ const SERVICES: [&str; 14] = ["spotify.com", "youtube.com", "youtu.be", "music.a
 const PAGES: [&str; 6] = ["html", "htm", "php", "asp", "aspx", "jsp"];
 
 fn text(text: &str) -> R<Thing> {
+    // a link from the code of a shared profile: checked as an import checks it, saved only after a yes
+    if let Some(shared) = super::share::text_of_link(text) {
+        let read = crate::domain::share::decode(shared)?;
+        return Ok(Thing::Profile { text: shared.to_string(), name: read.name.unwrap_or_else(|| msg!("incoming-profile-name")) });
+    }
     let found = first_link(text).ok_or_else(|| msg!("incoming-no-link"))?;
     let parsed = link::parse(&found)?;
     let host = parsed.host.to_ascii_lowercase();
@@ -198,6 +208,11 @@ impl Inbox {
     /// another room keeps it waiting; no forgets it. While a measurement runs there is no yes: the share waits.
     pub fn answer(&mut self, tap: Option<Tap>, busy: bool) -> Answer {
         match (tap, self.pending.clone()) {
+            // a profile is only saved: no room has to be quiet for it, and it is never played
+            (Some(Tap::Play), Some(Thing::Profile { text, .. })) => {
+                self.pending = None;
+                Answer::Save(text)
+            }
             (Some(Tap::Play), Some(thing)) if !busy => {
                 self.pending = None;
                 Answer::Play(thing)
@@ -227,6 +242,8 @@ pub enum Answer {
     Wait,
     /// Yes: play it in the open room.
     Play(Thing),
+    /// Yes to a profile: save this shared text, like an import.
+    Save(String),
     /// Pick another room first: the share stays waiting.
     OtherRoom,
 }
@@ -384,6 +401,8 @@ pub fn play(sp: &dyn Speaker, host: &dyn MediaHost, web_checks: &dyn Web, files:
             web::start(sp, &ready).map_err(retry)?;
             Ok(Played::Link { title: ready.title })
         }
+        // only ever saved, by an import: it has no sound to play, and a refusal here would leave it waiting
+        Thing::Profile { .. } => Err(final_(msg!("incoming-nothing"))),
         Thing::File { uri, name } => {
             let files = files.ok_or_else(|| final_(msg!("incoming-file-gone")))?;
             let (reader, size) = open_checked(files, uri, MAX_FILE_BYTES).map_err(final_)?;
@@ -437,6 +456,57 @@ mod tests {
             Thing::Link { text, .. } => text,
             other => panic!("not a link: {other:?}"),
         }
+    }
+
+    fn a_scanned_link() -> (String, String) {
+        use crate::app::ports::Store;
+        let store = crate::app::fakes::MemStore::default();
+        store.save_profile("evening", &vec![(crate::domain::Setting::Sub, crate::domain::Value::Level(4))]).unwrap();
+        let text = crate::app::share::export(&store, "evening").unwrap();
+        (crate::app::share::link(&text), text)
+    }
+
+    #[test]
+    fn a_scanned_profile_waits_for_a_yes_and_is_only_saved() {
+        let (link, text) = a_scanned_link();
+        let mut inbox = Inbox::default();
+        inbox.receive("text", &format!("{link}\n"), "", "text/plain");
+        assert_eq!(inbox.pending(), Some(Thing::Profile { text: text.clone(), name: "evening".into() }));
+        assert_eq!(inbox.pending().unwrap().label(), "evening");
+        assert_eq!(inbox.take_notice(), None);
+        // no, or another room, saves nothing; yes hands over the text for an import, even while a measurement runs (nothing sounds)
+        assert_eq!(inbox.answer(Some(Tap::OtherRoom), false), Answer::OtherRoom);
+        assert!(inbox.pending().is_some());
+        assert_eq!(inbox.answer(None, false), Answer::Wait);
+        assert_eq!(inbox.answer(Some(Tap::Play), true), Answer::Save(text));
+        assert_eq!(inbox.pending(), None, "asked once");
+        inbox.receive("text", &link, "", "");
+        assert_eq!(inbox.answer(Some(Tap::No), false), Answer::Wait);
+        assert_eq!(inbox.pending(), None);
+    }
+
+    #[test]
+    fn a_link_that_is_not_a_whole_profile_is_refused_with_a_message_and_nothing_waits() {
+        let (link, _) = a_scanned_link();
+        for bad in [link[..link.len() - 3].to_string(), format!("{}x", link), format!("{} and more", link).replace(' ', "%20"), "sonostune://import?p=sonostune1:garbage.00000000".to_string()] {
+            let mut inbox = Inbox::default();
+            inbox.receive("text", &bad, "", "");
+            assert_eq!(inbox.pending(), None, "{bad}");
+            assert!(inbox.take_notice().is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_scanned_profile_never_plays_and_is_never_shown_in_debug_output() {
+        let (link, text) = a_scanned_link();
+        let thing = text_of(&link);
+        assert_eq!(format!("{thing:?}"), "Thing::Profile(..)");
+        let sp = FakeSpeaker::new();
+        let before = sp.actions();
+        let refused = play(&sp, &FakeHost::default(), &FakeWeb::default(), None, &thing, &mut || panic!("nothing was playing")).err().expect("not a sound");
+        assert!(!refused.retry, "it would wait forever");
+        assert_eq!(sp.actions(), before);
+        assert!(!format!("{thing:?}{refused:?}").contains(&text));
     }
 
     fn text_of(text: &str) -> Thing {

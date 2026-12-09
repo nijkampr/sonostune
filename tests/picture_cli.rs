@@ -21,7 +21,7 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_sonostune")).args(args).env("SONOSTUNE_CONFIG", &self.0).env_remove("NO_COLOR").env_remove("SONOSTUNE_LANGUAGE").output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en").args(args).env("SONOSTUNE_CONFIG", &self.0).env_remove("NO_COLOR").output().unwrap()
     }
 
     /// A saved measurement the command can read, named like the real ones.
