@@ -2,6 +2,7 @@
 //! 22:00 and 07:00, use Late". Pure: the rule text, the time windows and the
 //! choice of which rule fits. What to do about it lives in app/auto.rs.
 
+use super::alarm::Recurrence;
 use super::format::Layout;
 use super::now::Source;
 use crate::i18n::{list_and, msg};
@@ -90,6 +91,11 @@ impl Window {
         Ok(Window { from, to })
     }
 
+    /// Do the two windows share a minute?
+    pub fn overlaps(self, other: Window) -> bool {
+        self.contains(other.from) || other.contains(self.from)
+    }
+
     pub fn contains(self, minute: u16) -> bool {
         if self.from < self.to {
             (self.from..self.to).contains(&minute)
@@ -124,6 +130,12 @@ pub fn minute_of_day(unix_secs: u64, utc_offset_secs: i64) -> u16 {
     ((unix_secs as i64 + utc_offset_secs).rem_euclid(86_400) / 60) as u16
 }
 
+/// The day of the week (0 is Sunday), local time, from the Unix time and the offset of the time zone.
+pub fn weekday_of_day(unix_secs: u64, utc_offset_secs: i64) -> u8 {
+    // 1 January 1970 was a Thursday
+    ((unix_secs as i64 + utc_offset_secs).div_euclid(86_400) + 4).rem_euclid(7) as u8
+}
+
 /// What a rule does when it is in charge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -150,6 +162,8 @@ const CEILING: &str = "+ceiling";
 /// "+play Morning radio" ends a clock rule too: a favourite that starts when the rule begins. "+volume 15" sets the volume for it.
 const PLAY: &str = "+play";
 const VOLUME: &str = "+volume";
+/// "+days weekdays" or "+days mon,wed,fri" ends a rule too: it only fits on those days (the computer's local day).
+const DAYS: &str = "+days";
 
 /// The music a clock rule starts when its time begins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +191,9 @@ pub struct Rule {
     pub ceiling: Option<i64>,
     /// Music that starts once, when the rule's time begins. A clock rule only (trigger "any" with a time window).
     pub play: Option<Start>,
+    /// The days the rule fits on, one bit each (Sunday is bit 0). None fits every day. A rule with a time window that
+    /// crosses midnight counts the day it starts on.
+    pub days: Option<u8>,
 }
 
 /// What a rule looks at: what the speaker is doing, and the time.
@@ -191,6 +208,8 @@ pub struct Input<'a> {
     pub active: bool,
     /// Local time, minutes after midnight.
     pub minute: u16,
+    /// Local day of the week, 0 is Sunday.
+    pub weekday: u8,
 }
 
 impl Rule {
@@ -208,9 +227,10 @@ impl Rule {
         // +regroup, +light on|off and +lock on|off end the rule, in any order
         let (mut regroup, mut light, mut lock, mut ceiling) = (false, None, None, None::<i64>);
         // +play takes every word up to the next ending word, so its name can hold spaces
-        let is_end = |w: &str| [REGROUP, LIGHT, LOCK, CEILING, VOLUME].iter().any(|k| w.eq_ignore_ascii_case(k));
+        let is_end = |w: &str| [REGROUP, LIGHT, LOCK, CEILING, VOLUME, DAYS].iter().any(|k| w.eq_ignore_ascii_case(k));
         let mut play: Option<String> = None;
         let mut volume: Option<i64> = None;
+        let mut days: Option<u8> = None;
         let mut rebuilt: Vec<&str> = Vec::new();
         if let Some(at) = name.iter().rposition(|w| w.eq_ignore_ascii_case(PLAY)) {
             let tail = &name[at + 1..];
@@ -253,6 +273,14 @@ impl Rule {
                     name = before;
                 }
                 [.., last] if is(last, VOLUME) => return Err(msg!("rule-ceiling-value", word = VOLUME)),
+                [before @ .., key, value] if is(key, DAYS) => {
+                    let mask = Recurrence::parse_typed(value).ok().map(|r| r.mask()).filter(|m| *m != 0).ok_or_else(|| msg!("rule-days-value", word = DAYS))?;
+                    if days.replace(mask).is_some() {
+                        return Err(msg!("rule-extras-twice", word = DAYS));
+                    }
+                    name = before;
+                }
+                [.., last] if is(last, DAYS) => return Err(msg!("rule-days-value", word = DAYS)),
                 [before @ .., key, value] if is(key, LIGHT) || is(key, LOCK) => {
                     let (slot, word) = if is(key, LIGHT) { (&mut light, LIGHT) } else { (&mut lock, LOCK) };
                     let on = match value.to_lowercase().as_str() {
@@ -276,7 +304,7 @@ impl Rule {
         if name.iter().any(|w| w.eq_ignore_ascii_case(REGROUP)) {
             return Err(msg!("rule-regroup-last"));
         }
-        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING) || w.eq_ignore_ascii_case(VOLUME)) {
+        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING) || w.eq_ignore_ascii_case(VOLUME) || w.eq_ignore_ascii_case(DAYS)) {
             return Err(msg!("rule-extras-last"));
         }
         let sets = light.is_some() || lock.is_some();
@@ -321,7 +349,7 @@ impl Rule {
             return Err(msg!("rule-play-join", word = PLAY));
         }
         let play = play.map(|favourite| Start { favourite, volume });
-        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling, play })
+        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling, play, days })
     }
 
     /// What was done, in the past tense, for the light or the lock set to `v`: "turned the status light off".
@@ -380,6 +408,9 @@ impl Rule {
                 words.push(format!("{VOLUME} {level}"));
             }
         }
+        if let Some(mask) = self.days {
+            words.push(format!("{DAYS} {}", Recurrence::of_mask(mask).typed()));
+        }
         if self.regroup {
             words.push(REGROUP.to_string());
         }
@@ -414,7 +445,18 @@ impl Rule {
             Trigger::Music => i.active && matches!(i.source, Source::Queue | Source::Spotify | Source::Radio | Source::File | Source::Stream),
             Trigger::Any => true,
         };
-        source && self.window.is_none_or(|w| w.contains(i.minute))
+        source && self.window.is_none_or(|w| w.contains(i.minute)) && self.on_day(i)
+    }
+
+    /// Does the rule fit on this day? A window that crosses midnight counts the day it started on, so the part after
+    /// midnight belongs to the day before.
+    fn on_day(&self, i: &Input) -> bool {
+        let Some(mask) = self.days else { return true };
+        let day = match self.window {
+            Some(w) if w.from > w.to && i.minute < w.to => (i.weekday + 6) % 7,
+            _ => i.weekday,
+        };
+        mask & (1 << (day % 7)) != 0
     }
 
     /// What the rule does, in words that follow "when ..., ".
@@ -454,9 +496,13 @@ impl Rule {
     /// The rule in a sentence.
     pub fn says(&self) -> String {
         let trigger = self.trigger.word();
-        match self.window.map(Window::ends) {
+        let said = match self.window.map(Window::ends) {
             Some((from, to)) => msg!("rule-says-window", trigger = trigger, from = from, to = to, action = self.does()),
             None => msg!("rule-says", trigger = trigger, action = self.does()),
+        };
+        match self.days {
+            Some(mask) => msg!("rule-says-days", rule = said, days = Recurrence::of_mask(mask).words()),
+            None => said,
         }
     }
 
@@ -539,7 +585,7 @@ mod tests {
     }
 
     fn input(source: &Source, minute: u16) -> Input<'_> {
-        Input { source, tv_sound: true, layout: Some(Layout::Atmos), active: true, minute }
+        Input { source, tv_sound: true, layout: Some(Layout::Atmos), active: true, minute, weekday: 1 }
     }
 
     #[test]
@@ -584,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_rule_is_read_from_words_and_written_back_the_same() {
-        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None, play: None });
+        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: None });
         assert_eq!(rule("music film").window, None);
         assert_eq!(rule("LINE-IN music").trigger, Trigger::LineIn);
         assert_eq!(rule("tv   22:00-07:00   Movie  night").profile(), Some("Movie night"), "names can have spaces");
@@ -733,7 +779,7 @@ mod tests {
             assert_eq!(rule(line).to_line(), line);
             assert_eq!(AutoFile::from_text(&AutoFile { on: true, rules: vec![rule(line)], unread: vec![] }.to_text()).rules, vec![rule(line)]);
         }
-        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None, play: None });
+        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None, play: None, days: None });
     }
 
     #[test]
@@ -903,5 +949,85 @@ mod tests {
         }
         assert!(Rule::parse_line("any 07:00-09:00 +play Radio +volume 100").is_ok());
         assert!(Rule::parse_line("any 07:00-09:00 +play Radio +volume 1").is_ok());
+    }
+
+    fn on_day(r: &Rule, weekday: u8, minute: u16) -> bool {
+        r.matches(&Input { weekday, ..input(&Source::Nothing, minute) })
+    }
+
+    #[test]
+    fn a_rule_with_days_only_fits_on_those_days() {
+        let r = rule("any 07:00-09:00 Morning +days mon,wed");
+        assert_eq!(r.days, Some(0b0000_1010));
+        assert!(on_day(&r, 1, at(8, 0)) && on_day(&r, 3, at(8, 0)));
+        for day in [0, 2, 4, 5, 6] {
+            assert!(!on_day(&r, day, at(8, 0)), "day {day}");
+        }
+        assert!(!on_day(&r, 1, at(9, 30)), "the time still counts");
+        let every = rule("any 07:00-09:00 Morning");
+        assert!((0..7).all(|d| on_day(&every, d, at(8, 0))), "no days is every day");
+    }
+
+    #[test]
+    fn a_window_across_midnight_belongs_to_the_day_it_starts_on() {
+        let r = rule("any 23:30-01:00 +lead Kitchen +days fri");
+        assert!(on_day(&r, 5, at(23, 45)));
+        assert!(on_day(&r, 6, at(0, 30)), "Saturday just after midnight is still Friday's window");
+        assert!(!on_day(&r, 5, at(0, 30)), "Friday just after midnight is Thursday's");
+        assert!(!on_day(&r, 6, at(23, 45)));
+        let sunday = rule("any 23:30-01:00 +lead Kitchen +days sat");
+        assert!(on_day(&sunday, 0, at(0, 30)), "Sunday after Saturday's window, the week wraps");
+    }
+
+    #[test]
+    fn days_are_written_and_read_back_the_same_and_said_in_words() {
+        for (line, words) in [
+            ("any 06:57-08:00 +lead Kitchen +days weekdays", "Mon to Fri"),
+            ("any 06:57-08:00 +lead Kitchen +days weekends", "Sat and Sun"),
+            ("any 06:57-08:00 +lead Kitchen +days mon,wed,fri", "Mon, Wed and Fri"),
+            ("any 06:57-08:00 +lead Kitchen +days daily", "Every day"),
+        ] {
+            let r = rule(line);
+            assert_eq!(r.to_line(), line);
+            assert!(r.says().ends_with(&format!(", but only on {words}")), "{}", r.says());
+        }
+        // in any order with the other endings
+        assert_eq!(rule("any 07:00-09:00 Late +days sat +ceiling 30").to_line(), "any 07:00-09:00 Late +ceiling 30 +days sat");
+        assert_eq!(rule("any 07:00-09:00 Late +ceiling 30 +days sat").days, Some(1 << 6));
+        assert!(rule("any 07:00-09:00 Late").says().find("only on").is_none());
+    }
+
+    #[test]
+    fn days_that_cannot_be_read_are_said_and_a_rule_with_days_is_not_a_phone_clock_rule() {
+        for bad in ["any 07:00-09:00 Late +days", "any 07:00-09:00 Late +days once", "any 07:00-09:00 Late +days funday", "any 07:00-09:00 Late +days mon +days tue", "any 07:00-09:00 +days mon Late"] {
+            assert!(Rule::parse_line(bad).is_err(), "{bad}");
+        }
+        let e = Rule::parse_line("any 07:00-09:00 Late +days").unwrap_err();
+        assert!(e.contains("+days needs days after it"), "{e}");
+        assert!(crate::domain::clock::is_clock(&rule("any 07:00-09:00 Late")));
+        assert!(!crate::domain::clock::is_clock(&rule("any 07:00-09:00 Late +days mon")), "the phone does not know days yet");
+    }
+
+    #[test]
+    fn the_day_of_the_week_comes_from_the_unix_time_and_the_zone() {
+        // 1 January 1970 was a Thursday
+        assert_eq!(weekday_of_day(0, 0), 4);
+        // 2026-12-09 is a Wednesday (20_796 days after the start)
+        assert_eq!(weekday_of_day(20_796 * 86_400 + 3_600, 0), 3);
+        // one hour before midnight UTC is already the next day in Amsterdam
+        assert_eq!(weekday_of_day(20_796 * 86_400 + 23 * 3_600 + 1_800, 0), 3);
+        assert_eq!(weekday_of_day(20_796 * 86_400 + 23 * 3_600 + 1_800, 3_600), 4);
+        // before 1970 and west of Greenwich still count right
+        assert_eq!(weekday_of_day(0, -3_600), 3);
+    }
+
+    #[test]
+    fn windows_that_share_a_minute_overlap() {
+        let w = |s: &str| Window::parse(s).unwrap();
+        assert!(w("06:00-09:00").overlaps(w("08:00-10:00")) && w("08:00-10:00").overlaps(w("06:00-09:00")));
+        assert!(!w("06:00-08:00").overlaps(w("08:00-10:00")), "the end does not count");
+        assert!(w("22:00-07:00").overlaps(w("06:00-08:00")));
+        assert!(w("22:00-07:00").overlaps(w("23:00-23:30")));
+        assert!(!w("22:00-07:00").overlaps(w("12:00-13:00")));
     }
 }

@@ -19,7 +19,7 @@ use crate::app::favourites;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
 use crate::domain::alarm::{Recurrence, TimeOfDay, DEFAULT_VOLUME};
-use crate::i18n::msg;
+use crate::i18n::{list_comma, msg};
 
 const EVERY: Duration = Duration::from_secs(15);
 
@@ -37,7 +37,7 @@ enum Job {
     Set(String, bool),
     Remove(String),
     /// The favourite to play, by its place in the list that was shown and the title shown there, or the chime.
-    Add(TimeOfDay, Recurrence, Option<(usize, String)>),
+    Add(TimeOfDay, Recurrence, Option<(usize, String)>, Vec<String>),
     /// The part is on the screen again: read now.
     Look,
 }
@@ -59,6 +59,8 @@ pub struct Alarms {
     time: String,
     /// Which of the menu's choices is picked.
     days: usize,
+    /// The other rooms that ring with the new alarm, by name.
+    with: Vec<String>,
     /// The alarm whose remove button was pressed once.
     confirm: Option<String>,
 }
@@ -79,7 +81,7 @@ impl Alarms {
                 if let Some(j) = job.take() {
                     // the speaker's list as it is now, not as it was a few seconds ago
                     let fresh = match &j {
-                        Job::Add(_, _, Some(_)) => read_favourites(&*sp, &mut entries, &fav_tx),
+                        Job::Add(_, _, Some(_), _) => read_favourites(&*sp, &mut entries, &fav_tx),
                         _ => Ok(()),
                     };
                     let look = matches!(j, Job::Look);
@@ -87,9 +89,9 @@ impl Alarms {
                         _ if fresh.is_err() => Err(fresh.unwrap_err()),
                         Job::Look => Ok(String::new()),
                         Job::Set(id, on) => alarms::set_enabled(&*sp, &id, on),
-                        Job::Remove(id) => alarms::remove(&*sp, &id),
-                        Job::Add(time, days, None) => alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, None),
-                        Job::Add(time, days, Some((index, title))) => alarms::program_at(&entries, index, &title).and_then(|p| alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, Some(&p))),
+                        Job::Remove(id) => alarms::remove_under(&*sp, &*super::store(), &me, &id),
+                        Job::Add(time, days, None, with) => alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, None, &with),
+                        Job::Add(time, days, Some((index, title)), with) => alarms::program_at(&entries, index, &title).and_then(|p| alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, Some(&p), &with)),
                     };
                     if !look {
                         let _ = msg_tx.send(said.map_err(|e| e.to_string()));
@@ -98,7 +100,7 @@ impl Alarms {
                 // read again every round, so a favourite added or removed in the Sonos app shows up; the
                 // speaker's descriptions stay here, the window gets the titles
                 let _ = read_favourites(&*sp, &mut entries, &fav_tx);
-                if list_tx.send(alarms::list(&*sp, &me).map_err(|e| e.to_string())).is_err() {
+                if list_tx.send(alarms::list_with(&*sp, &*super::store(), &me).map_err(|e| e.to_string())).is_err() {
                     break;
                 }
                 ctx.request_repaint();
@@ -109,7 +111,7 @@ impl Alarms {
                 }
             }
         });
-        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, confirm: None }
+        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), confirm: None }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
@@ -120,6 +122,8 @@ impl Alarms {
         for r in self.list_rx.try_iter() {
             match r {
                 Ok(l) => {
+                    // a room that is gone from the house is not asked for
+                    self.with.retain(|w| l.rooms.contains(w));
                     self.listing = Some(l);
                     self.problem = None;
                 }
@@ -187,6 +191,9 @@ impl Alarms {
                 });
             });
             ui.label(mono_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 10.0).color(MUTED));
+            if let Some(also) = also_in(r) {
+                ui.label(mono_sized(also, 10.0).color(MUTED));
+            }
             ui.add_space(4.0);
         }
         if listing.unreadable > 0 {
@@ -213,11 +220,30 @@ impl Alarms {
                 // the box is narrow: the whole title is on hover
                 picked.response.on_hover_text(shown(self.music));
             }
+            // another room can only ring with an alarm that repeats, so the choice is not there for "once"
+            if !listing.rooms.is_empty() && presets[self.days] != Recurrence::Once {
+                let shown = if self.with.is_empty() { msg!("window-alarm-with-none") } else { msg!("window-alarm-with-picked", rooms = list_comma(&self.with.iter().map(|w| clean_text(w)).collect::<Vec<_>>())) };
+                let picked = egui::ComboBox::from_id_salt("alarm_with").width(150.0).selected_text(mono_sized(shown, 11.0)).show_ui(ui, |ui| {
+                    for room in &listing.rooms {
+                        let mut on = self.with.contains(room);
+                        if ui.checkbox(&mut on, clean_text(room)).changed() {
+                            if on {
+                                self.with.push(room.clone());
+                            } else {
+                                self.with.retain(|w| w != room);
+                            }
+                        }
+                    }
+                });
+                picked.response.on_hover_text(msg!("window-alarm-with-tip"));
+            }
             if primary(ui, &msg!("window-alarm-add"), false).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
                 match (TimeOfDay::parse_typed(&self.time), alarms::pick_to_add(&self.favourites, self.music.checked_sub(1))) {
                     (Ok(t), Ok(pick)) => {
-                        job = Some(Job::Add(t, presets[self.days].clone(), pick));
+                        let with = if presets[self.days] == Recurrence::Once { Vec::new() } else { self.with.clone() };
+                        job = Some(Job::Add(t, presets[self.days].clone(), pick, with));
                         self.time.clear();
+                        self.with.clear();
                     }
                     (Err(e), _) | (_, Err(e)) => said = Some(Err(e)),
                 }
@@ -228,6 +254,15 @@ impl Alarms {
             let _ = self.job_tx.send(j);
         }
         said
+    }
+}
+
+/// The line under an alarm that rings in other rooms too, or nothing.
+fn also_in(r: &alarms::Row) -> Option<String> {
+    match (r.with.is_empty(), r.alarm.linked()) {
+        (false, _) => Some(msg!("window-alarm-also", rooms = list_comma(&r.with.iter().map(|w| clean_text(w)).collect::<Vec<_>>()))),
+        (true, true) => Some(msg!("window-alarm-also-grouped")),
+        (true, false) => None,
     }
 }
 

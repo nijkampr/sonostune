@@ -794,8 +794,18 @@ fn the_volume_ceiling_says_everything_in_the_language() {
         }
         let window = ceiling::set(&sp, &store, Some(40), ceiling::Via::Window).unwrap();
         assert!(marked(&window), "{window}");
-        let alarm = crate::app::alarms::add_under(&sp, &store, sp.player(), crate::domain::alarm::TimeOfDay { hour: 7, minute: 0 }, &crate::domain::alarm::Recurrence::Daily, 60, None).unwrap();
+        let alarm = crate::app::alarms::add_under(&sp, &store, sp.player(), crate::domain::alarm::TimeOfDay { hour: 7, minute: 0 }, &crate::domain::alarm::Recurrence::Daily, 60, None, &[]).unwrap();
         assert!(alarm.contains("xx: The alarm was asked for"), "{alarm}");
+        // an alarm that rings in other rooms says it in the language, and so does every way it can be refused
+        sp.set_rooms(&[("RINCON_K", "Kitchen")]);
+        let at = crate::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
+        let with = |days: &crate::domain::alarm::Recurrence, rooms: &[&str]| crate::app::alarms::add_under(&sp, &store, sp.player(), at, days, 20, None, &rooms.iter().map(|r| r.to_string()).collect::<Vec<_>>());
+        let said = with(&crate::domain::alarm::Recurrence::Weekdays, &["Kitchen"]).unwrap();
+        assert!(said.contains("xx: It also rings in Kitchen. 3 minutes before it starts") && said.contains("xx: The rooms only join while sonostune runs the rules"), "{said}");
+        for e in [with(&crate::domain::alarm::Recurrence::Once, &["Kitchen"]), with(&crate::domain::alarm::Recurrence::Daily, &[" "]), with(&crate::domain::alarm::Recurrence::Daily, &["Garage"])] {
+            let e = e.unwrap_err().to_string();
+            assert!(marked(&e), "not in the language: {e}");
+        }
     });
 }
 

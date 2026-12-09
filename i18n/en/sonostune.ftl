@@ -4353,3 +4353,46 @@ window-auto-play-volume-hint = volume
 auto-play-volume-stays = The volume stays where it is, so it does not get louder under music you chose.
 # In the list of what was left alone because it changed since: the music a rule started.
 recover-item-music = the music
+
+# { $word } is +days, keep it exactly as it is.
+rule-days-value = { $word } needs days after it, like: any 06:57-08:00 +lead Kitchen { $word } weekdays, or { $word } mon,wed,fri
+# { $rule } is the rule in a sentence, made by the rule-says messages. { $days } says which days, like "Mon to Fri".
+rule-says-days = { $rule }, but only on { $days }
+# { $room } is a room name.
+alarm-with-itself = { $room } is the room the alarm is in. Name the other rooms that should ring with it.
+# { $room } is a room name.
+alarm-with-comma = The room '{ $room }' has a comma in its name, so it can't be used here. Rename it in the Sonos app, then try again.
+# --with is a flag: keep it exactly as it is.
+alarm-with-none = --with needs the names of other rooms, like: --with Kitchen, Bathroom
+# --days is a flag: keep it exactly as it is.
+alarm-with-once = An alarm that rings once can't bring other rooms in, because the grouping repeats every week. Add --days daily, --days weekdays or --days mon,wed,fri.
+# --with and --soft are flags: keep them exactly as they are.
+alarm-with-soft = --with and --soft can't be used together yet. Pick one for this alarm.
+# { $why } is the reason from the computer.
+alarm-with-not-kept = The alarm was not made, because sonostune couldn't keep the rule that groups the rooms ({ $why }). Make sure sonostune may write to its settings folder, then try again.
+# { $why } is the reason from the computer. { $command } is a command, shown as it is.
+alarm-with-not-kept-alarm-stays = Sonostune couldn't keep the rule that groups the rooms ({ $why }), and the alarm it made could not be taken away again. It rings in its own room only. To see it, run: { $command }
+# { $command } is a command, shown as it is.
+alarm-with-runs = The rooms only join while sonostune runs the rules, so keep this running on a computer that stays on: { $command } If it isn't running, the alarm only rings in the rooms that happen to be grouped with it then.
+# { $command } is a command, shown as it is.
+alarm-with-hidden = Another rule covers the same time, and the first rule that fits wins, so the rooms may not join. See the order with: { $command }
+# { $command } is a command, shown as it is.
+alarm-with-rule-stays = The rule that groups its rooms could not be removed. See your rules with { $command } and remove it there.
+# Said after an alarm is removed.
+alarm-with-rule-removed = The rule that grouped its rooms is removed too.
+# { $rooms } is a list of room names. It follows an alarm in the list.
+cli-alarm-also = also in { $rooms }
+# It follows an alarm in the list: the alarm rings in whichever rooms are grouped with its room.
+cli-alarm-also-grouped = also in the rooms grouped with it
+# { $rooms } is a list of room names. It sits under an alarm in the window.
+window-alarm-also = Also rings in { $rooms }
+window-alarm-also-grouped = Also rings in the rooms grouped with it
+window-alarm-with-none = Only this room
+# { $rooms } is a list of room names. It is the menu in the add row, with the rooms that were picked.
+window-alarm-with-picked = With { $rooms }
+window-alarm-with-tip = Pick other rooms that ring with the new alarm. They join this room a few minutes before it and go back to their own groups afterwards. That only happens while sonostune runs the rules.
+# { $rooms } is a list of room names. { $room } is a room name. { $minutes } is a number of minutes.
+alarm-with-added = { $minutes ->
+    [one] It also rings in { $rooms }. { $minutes } minute before it starts, they join { $room }, and afterwards they go back to their own groups.
+   *[other] It also rings in { $rooms }. { $minutes } minutes before it starts, they join { $room }, and afterwards they go back to their own groups.
+  }

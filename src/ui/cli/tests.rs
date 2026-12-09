@@ -910,10 +910,12 @@ fn the_alarm_list_reads_as_a_table() {
     let mk = |id: &str, h, on: bool, days: Recurrence, room: Option<&str>| alarms::Row {
         alarm: Alarm { id: id.into(), ..Alarm::new(TimeOfDay { hour: h, minute: 30 }, &days, "RINCON_A", 25).with_enabled(on) },
         room: room.map(Into::into),
+        with: Vec::new(),
     };
     let l = alarms::Listing {
         rows: vec![mk("4", 7, true, Recurrence::Weekdays, None), mk("12", 9, false, Recurrence::Once, Some("Kitchen"))],
         unreadable: 0,
+        rooms: Vec::new(),
     };
     let want = [
         "   4  on   07:30  Mon to Fri  the Sonos chime, volume 25",
@@ -926,12 +928,25 @@ fn the_alarm_list_reads_as_a_table() {
 }
 
 #[test]
+fn the_alarm_list_says_which_other_rooms_an_alarm_rings_in() {
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    let base = Alarm { id: "4".into(), ..Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Weekdays, "RINCON_A", 25) };
+    let named = alarms::Row { alarm: base.with_linked(true), room: None, with: vec!["Kitchen".into(), "Office".into()] };
+    let app = alarms::Row { alarm: base.with_linked(true), room: None, with: Vec::new() };
+    let plain = alarms::Row { alarm: base.clone(), room: None, with: Vec::new() };
+    let table = |row: alarms::Row| alarm_table(&alarms::Listing { rows: vec![row], unreadable: 0, rooms: vec![] });
+    assert!(table(named).contains("the Sonos chime, volume 25   also in Kitchen and Office\n"), "named rooms");
+    assert!(table(app).contains("the Sonos chime, volume 25   also in the rooms grouped with it\n"), "the switch alone");
+    assert!(table(plain).contains("the Sonos chime, volume 25\n"), "nothing said when it rings in its own room");
+}
+
+#[test]
 fn an_empty_list_says_how_to_add_one_and_unreadable_ones_are_counted() {
     let t = alarm_table(&alarms::Listing::default());
     assert_eq!(t, "No alarms.\nAdd one with: sonostune alarm add 07:30 --days weekdays\n");
-    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 2 });
+    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 2, rooms: vec![] });
     assert!(t.contains("2 alarms couldn't be read here. Use the Sonos app to see them."), "{t}");
-    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1 });
+    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1, rooms: vec![] });
     assert!(t.contains("1 alarm couldn't be read here. Use the Sonos app to see it."), "{t}");
 }
 

@@ -210,7 +210,7 @@ impl Step {
         match self {
             Step::Set { name, setting, from, to, .. } => msg!("backup-line-set", room = name.as_str(), name = setting.name(), from = setting.shown(*from), to = setting.shown(*to)),
             Step::Alarm { name, alarm, plays } => {
-                let summary = Row { alarm: alarm.clone(), room: Some(name.clone()) }.summary();
+                let summary = Row { alarm: alarm.clone(), room: Some(name.clone()), with: Vec::new() }.summary();
                 if plays.is_empty() {
                     msg!("backup-line-alarm", summary = summary)
                 } else {

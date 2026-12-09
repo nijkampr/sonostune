@@ -124,6 +124,7 @@ pub struct FakeSpeaker {
     next_alarm: Mutex<u64>,
     refuse_alarms: AtomicBool,
     refuse_alarm_changes: AtomicBool,
+    refuse_alarm_destroy: AtomicBool,
     cut_alarms: AtomicBool,
     fail_alarm_rooms: AtomicBool,
     /// What the speaker lists under each id ("FV:2", "SQ:").
@@ -321,6 +322,7 @@ impl FakeSpeaker {
             next_alarm: Mutex::new(1),
             refuse_alarms: AtomicBool::new(false),
             refuse_alarm_changes: AtomicBool::new(false),
+            refuse_alarm_destroy: AtomicBool::new(false),
             cut_alarms: AtomicBool::new(false),
             fail_alarm_rooms: AtomicBool::new(false),
             library: Mutex::new(BTreeMap::new()),
@@ -692,6 +694,10 @@ impl FakeSpeaker {
         self.refuse_alarms.store(on, Ordering::SeqCst)
     }
     /// The speaker lists alarms but answers no to making, changing or removing one.
+    /// Only taking an alarm away is refused (making one still works).
+    pub fn refuse_alarm_destroy(&self, on: bool) {
+        self.refuse_alarm_destroy.store(on, Ordering::SeqCst)
+    }
     pub fn refuse_alarm_changes(&self, on: bool) {
         self.refuse_alarm_changes.store(on, Ordering::SeqCst)
     }
@@ -1417,6 +1423,9 @@ impl AlarmClock for FakeSpeaker {
     }
     fn destroy(&self, id: &str) -> R<()> {
         self.alarm_change_allowed()?;
+        if self.refuse_alarm_destroy.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(super::alarms::cant_change())));
+        }
         let mut all = self.alarms.lock().unwrap();
         let before = all.len();
         all.retain(|a| a.id != id);
@@ -1526,6 +1535,8 @@ pub struct MemStore {
     pub auto_loads: std::sync::atomic::AtomicU64,
     /// Reading the rules fails while this is set.
     pub fail_auto_loads: AtomicBool,
+    /// Keeping the rules fails while this is set.
+    pub fail_auto_saves: AtomicBool,
     locks: Arc<Mutex<Vec<String>>>,
     /// Rooms a job is asking for, one asker per room, like the real folder.
     asks: Arc<Mutex<Vec<String>>>,
@@ -1883,6 +1894,9 @@ impl Store for MemStore {
         Ok(self.auto.lock().unwrap().clone())
     }
     fn save_auto(&self, file: &AutoFile) -> R<()> {
+        if self.fail_auto_saves.load(Ordering::SeqCst) {
+            return Err("can't write auto.txt".into());
+        }
         self.auto_saves.fetch_add(1, Ordering::SeqCst);
         *self.auto.lock().unwrap() = file.clone();
         Ok(())
@@ -2347,17 +2361,28 @@ impl super::ports::CurveStore for MemStore {
 }
 
 /// The time of day, fixed by a test.
-pub struct FixedWall(std::sync::atomic::AtomicU16);
+pub struct FixedWall(std::sync::atomic::AtomicU16, std::sync::atomic::AtomicU8);
 
 impl FixedWall {
+    /// A Monday at this minute.
     pub fn at(minute: u16) -> Self {
-        FixedWall(std::sync::atomic::AtomicU16::new(minute))
+        FixedWall(std::sync::atomic::AtomicU16::new(minute), std::sync::atomic::AtomicU8::new(1))
     }
+
+    /// The same minute on this day of the week (0 is Sunday).
+    pub fn on(self, weekday: u8) -> Self {
+        self.1.store(weekday, Ordering::SeqCst);
+        self
+    }
+
 }
 
 impl super::auto::Wall for FixedWall {
     fn minute(&self) -> u16 {
         self.0.load(Ordering::SeqCst)
+    }
+    fn weekday(&self) -> u8 {
+        self.1.load(Ordering::SeqCst)
     }
 }
 

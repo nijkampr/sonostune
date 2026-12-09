@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::auto::Wall;
-use crate::domain::auto::minute_of_day;
+use crate::domain::auto::{minute_of_day, weekday_of_day};
 use crate::i18n::msg;
 
 /// The local UTC offset in seconds, read in the program itself (no helper
@@ -107,6 +107,10 @@ impl Wall for LocalWall {
     fn minute(&self) -> u16 {
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         minute_of_day(secs, self.offset())
+    }
+    fn weekday(&self) -> u8 {
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        weekday_of_day(secs, self.offset())
     }
 }
 
