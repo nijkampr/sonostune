@@ -2763,7 +2763,7 @@ impl Session {
         if let Some(st) = &self.state {
             self.room.ui(ui, &self.sp, st, self.blind.running());
             self.seats.ui(ui);
-            self.blind.ui(ui, &self.sp, st, self.room.running());
+            self.blind.ui(ui, &self.sp, st, self.room.running() || self.room.setting_sub());
         }
         if let Some(s) = self.room.take_try() {
             self.send(Cmd::TrySuggestion(s));
@@ -2781,7 +2781,7 @@ impl Session {
             Wanted::Measure { blind_dropped } => {
                 self.start_measuring(ctx);
                 // never dropped without a word: the measurement has the room, so the test says why it did not start
-                if blind_dropped {
+                if blind_dropped && self.status.is_none() {
                     self.status = Some(Status::action(Err(msg!("window-blind-busy"))));
                 }
             }

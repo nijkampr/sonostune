@@ -29,6 +29,21 @@ use crate::domain::{Change, Kind, Player, Setting, State, Value};
 use crate::i18n::msg;
 use crate::R;
 
+/// A hover text on a button that is off, only when the blind test is the reason: a button off for another reason says nothing.
+trait BlindHint {
+    fn pipe_hint(self, blind: bool, why: &str) -> Self;
+}
+
+impl BlindHint for egui::Response {
+    fn pipe_hint(self, blind: bool, why: &str) -> Self {
+        if blind {
+            self.on_disabled_hover_text(why)
+        } else {
+            self
+        }
+    }
+}
+
 /// What the box measures: the room with one change, or the sub at several levels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Job {
@@ -279,6 +294,11 @@ impl Room {
 
     pub fn running(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// Is the sub being written ("use this level")? The blind test waits for that too, so the two never write at once.
+    pub fn setting_sub(&self) -> bool {
+        self.set_rx.is_some()
     }
 
     /// Stop early; everything is still put back. With `close`, the window
@@ -788,14 +808,14 @@ impl Room {
                 let why_blind = msg!("window-measure-blind-busy");
                 ui.horizontal_wrapped(|ui| {
                     let go = blocked.is_none() && mic_ready && session_ok && (seat.is_ok() || setting != Setting::Trueplay) && !blind;
-                    if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.on_disabled_hover_text(if blind { why_blind.as_str() } else { "" }).clicked() {
+                    if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.pipe_hint(blind, &why_blind).clicked() {
                         self.null_run = false;
                         self.job = Job::Measure;
                         self.wanted = true;
                     }
                     // the demo plays and listens to nothing, so there is nothing to compare with itself
                     let go_null = blocked_null.is_none() && mic_ready && session_ok && !crate::adapters::demo::active() && !blind;
-                    if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.on_disabled_hover_text(if blind { why_blind.as_str() } else { "" }).clicked() {
+                    if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.pipe_hint(blind, &why_blind).clicked() {
                         self.null_run = true;
                         self.job = Job::Measure;
                         self.wanted = true;
@@ -817,7 +837,7 @@ impl Room {
                         ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
                     }
                     let go_sub = blocked_sub.is_none() && mic_ready && session_ok && !blind;
-                    if ui.add_enabled_ui(go_sub, |ui| primary(ui, &msg!("window-subfit-button"), true).on_hover_text(msg!("window-subfit-tip"))).inner.on_disabled_hover_text(if blind { why_blind.as_str() } else { "" }).clicked() {
+                    if ui.add_enabled_ui(go_sub, |ui| primary(ui, &msg!("window-subfit-button"), true).on_hover_text(msg!("window-subfit-tip"))).inner.pipe_hint(blind, &why_blind).clicked() {
                         self.null_run = false;
                         self.job = Job::SubHelper;
                         self.steps = tried_levels.map_or(1, |l| l.len());
@@ -853,7 +873,7 @@ impl Room {
         let mut set = None;
         ui.horizontal_wrapped(|ui| {
             if let (Some(level), false) = (f.offer, moved) {
-                if ui.add_enabled_ui(!setting && !blind, |ui| primary(ui, &msg!("window-subfit-use", level = Setting::Sub.shown(Value::Level(level))), false)).inner.on_disabled_hover_text(if blind { msg!("window-measure-blind-busy") } else { String::new() }).clicked() {
+                if ui.add_enabled_ui(!setting && !blind, |ui| primary(ui, &msg!("window-subfit-use", level = Setting::Sub.shown(Value::Level(level))), false)).inner.pipe_hint(blind, &msg!("window-measure-blind-busy")).clicked() {
                     set = Some(level);
                 }
             }
@@ -1523,6 +1543,18 @@ mod tests {
         assert!(said.contains("+5") && said.contains("slider") && said.contains("The reason:"), "{said}");
         assert!(!said.contains("sonostune sub"), "no command: {said}");
         assert_eq!(fake.state().sub, 3, "nothing changed");
+    }
+
+    #[test]
+    fn a_sub_write_in_flight_counts_as_busy_for_the_blind_test_until_it_answers() {
+        let (tx, rx) = channel::<Result<String, String>>();
+        let mut room = Room { set_rx: Some(rx), ..Default::default() };
+        assert!(room.setting_sub() && !room.running());
+        assert_eq!(room.drain_with(&egui::Context::default(), Room::default), None);
+        assert!(room.setting_sub(), "still waiting for the answer");
+        tx.send(Ok("The sub is now at +5.".into())).unwrap();
+        assert!(room.drain_with(&egui::Context::default(), Room::default).is_some());
+        assert!(!room.setting_sub());
     }
 
     #[test]
