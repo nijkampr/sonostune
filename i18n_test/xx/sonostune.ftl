@@ -4499,3 +4499,74 @@ window-blind-kept = xx: { $name } stays at { $value }. To go back to { $was }, p
 window-blind-lost = xx: The listening test stopped without an answer. Your setting may still be switched. Look at it in the window and set it back by hand, then try again.
 # Said on a button that is off because a blind listening test has the room.
 window-measure-blind-busy = xx: A blind test is using this room. Finish or stop it first, then try again.
+
+# { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. Said in the window after a soft alarm is made.
+soft-added-window = xx: It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is open. If it is closed, the alarm still rings, but only at volume { $start }, softer than you asked for.
+# The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
+window-alarm-soft = xx: start soft, over { $time }
+# Shown under the alarm row while the soft choice is on.
+window-alarm-soft-note = xx: A soft alarm starts quiet and climbs to its volume, but only while sonostune is open. If it is closed, the alarm still rings, but quietly.
+# The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
+window-sleep-fade = xx: fade out over the last { $time }
+# Shown when the pointer rests on the sleep fade choice.
+window-sleep-fade-tip = xx: The fade only runs while sonostune is open. If you close it, the sleep timer still stops the music, but without the fade.
+# Shown beside the stop button while a sleep timer with a fade waits for its fade.
+window-sleep-fade-waiting = xx: fades out at the end
+# Shown when the pointer rests on the stop button of a sleep timer with a fade.
+window-sleep-fade-stop-hover = xx: Stopping this, or closing the window, ends the fade. The sleep timer on the speaker stays and still stops the music.
+# The label of the box for a rule's volume ceiling, in the rule form.
+window-auto-ceiling = xx: volume ceiling
+# Hint in the ceiling box. Leave it empty for no ceiling.
+window-auto-ceiling-hint = xx: none
+# Shown when the pointer rests on the ceiling box.
+window-auto-ceiling-tip = xx: While this rule fits, a volume above this number, 1 to 100, is turned down. This only happens while sonostune runs. Leave it empty for no ceiling.
+# Said in the window when a sleep timer with a fade is stopped while it waits for the fade.
+window-sleep-fade-stopped = xx: The fade was stopped. The sleep timer on the speaker stays and still stops the music, without the fade.
+# Said in the window when a time is picked with the fade choice on while a fade by hand runs.
+window-sleep-fade-skipped = xx: A fade is running, so the sleep timer was set without its fade. Stop the fade, then pick the time again to get both.
+# Shown when the pointer rests on the sleep fade choice while it is greyed out.
+window-sleep-fade-busy = xx: A fade is already running or waiting. Stop it first, then try again.
+# Shown beside the stop button while the volume of a sleep timer with a fade is going down, in the last part of the timer.
+window-sleep-fade-now = xx: fading out now
+# Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
+window-soft-climb-stopped = xx: A soft alarm stopped climbing because of a problem inside sonostune. Close and open the window again to start it. Until then a soft alarm rings at its quiet start volume.
+
+
+# The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
+version-newer = xx: A newer version of sonostune is out: { $latest }. You have { $current }.
+# Said when this is the newest version. { $current } is the version, like 0.4.0.
+version-same = xx: You have the newest version of sonostune, { $current }.
+# Said when the person runs a version that is newer than the newest published one, for example a test build.
+version-ahead = xx: You have version { $current }. The newest published version is { $latest }, so yours is a newer test build and there is nothing to update.
+# The title above what is new in a version. { $latest } is the version, like 0.5.0.
+version-notes-title = xx: What is new in { $latest }:
+# Where to download. { $url } is a web address, kept as it is.
+version-page = xx: You can download it from { $url }.
+# Said with the download page: the program only shows the page and changes nothing on this computer.
+version-do-it-yourself = xx: sonostune does not download or install anything. Open the page, download the file for your computer and put it where the old one was.
+# Said when the published version could not be read as a version number. { $tag } is what GitHub sent, { $url } is the page to look at.
+version-unreadable = xx: GitHub sent the version "{ $tag }", which sonostune can't compare with yours. Open { $url } to see the newest version yourself.
+# Said when GitHub could not be reached.
+version-offline = xx: sonostune could not reach GitHub to look for a new version. Check that this computer is online, then try again.
+# Said when GitHub answered with an error. { $code } is the number it sent, like 503.
+version-github-busy = xx: GitHub is not answering right now (it said { $code }). Wait a few minutes, then try again.
+# Said when GitHub's answer was not what the program expected. { $url } is the page to look at.
+version-github-odd = xx: GitHub's answer was not what sonostune expected. Try again later, or open { $url } to look yourself.
+# Said by "sonostune version". { $version } is the version, like 0.4.0.
+version-line = xx: sonostune { $version }
+# A hint under the version. { $command } is the command to type, kept as it is.
+version-check-hint = xx: To see if a newer version is out, run { $command }.
+# The window's footer: the button that asks GitHub for the newest version, and its hover text.
+window-check-version = xx: check for a new version
+window-check-version-tip = xx: Asks GitHub once, only when you press it. Nothing is downloaded or installed.
+window-version-asking = xx: Asking GitHub, one moment.
+# Opens the web page where the newest version is downloaded.
+window-version-open = xx: open the download page
+# Said in the window when the question could not be finished, so the button works again.
+window-version-failed = xx: Something went wrong while asking GitHub. Press the button to try again.
+# Said when GitHub has no release to show (answer 404). { $url } is the page to look at.
+version-no-release = xx: GitHub says there is no release to show yet. Try again later, or open { $url } to look yourself.
+# Said when GitHub asks to be asked less often (answer 403 or 429).
+version-github-wait = xx: GitHub asks to wait a while before asking again. Try again in about an hour.
+# Said when GitHub did not answer in time.
+version-timeout = xx: GitHub did not answer in time. Check that this computer is online, then try again.

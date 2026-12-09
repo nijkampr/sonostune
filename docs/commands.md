@@ -167,6 +167,8 @@ sonostune completions zsh     a script that completes commands, room names and p
 
 ```text
 sonostune paths               where sonostune keeps its files
+sonostune version             which version you have
+sonostune version --check     ask GitHub once if a newer version is out, and show what is new and where to get it
 ```
 
 ## Tab completion

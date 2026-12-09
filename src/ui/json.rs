@@ -169,6 +169,31 @@ pub fn check(r: &crate::domain::check::Report) -> String {
     line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, text: r.text() })
 }
 
+#[derive(Serialize)]
+struct Version {
+    /// The version of this program.
+    sonostune: String,
+    /// Whether GitHub was asked (`version --check`). The fields below are null when it was not.
+    checked: bool,
+    latest: Option<String>,
+    /// "newer", "same" or "ahead".
+    standing: Option<&'static str>,
+    newer: Option<bool>,
+    /// The page to download from.
+    page: Option<String>,
+    /// The notes of the newest release, tidied; null when it has none or was not asked.
+    notes: Option<String>,
+    text: String,
+}
+
+/// `version` and `version --check`.
+pub fn version(current: &str, found: Option<&crate::app::version::Found>) -> String {
+    match found {
+        None => line(Version { sonostune: current.into(), checked: false, latest: None, standing: None, newer: None, page: None, notes: None, text: crate::app::version::current_text(current) }),
+        Some(f) => line(Version { sonostune: f.current.clone(), checked: true, latest: Some(f.latest.clone()), standing: Some(f.standing.word()), newer: Some(f.is_newer()), page: Some(f.page.clone()), notes: some(&f.notes), text: f.text() }),
+    }
+}
+
 fn known_link(link: Link) -> Option<&'static str> {
     (link != Link::Unknown).then(|| link.key())
 }

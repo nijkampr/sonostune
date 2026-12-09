@@ -1438,6 +1438,8 @@ pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &
 pub struct Music<'a> {
     pub favourite: &'a str,
     pub volume: &'a str,
+    /// The volume ceiling the rule sets (`+ceiling`, 1 to 100). Empty is none. A bad number is told by the rule's own check.
+    pub ceiling: &'a str,
 }
 
 /// The same, with the music a clock rule starts.
@@ -1455,7 +1457,7 @@ pub fn add_rule_from_form_with_music(store: &dyn Store, trigger: Trigger, from: 
     match what {
         Choice::Profile(p) if p.trim().is_empty() => return Err(msg!("auto-pick-profile").into()),
         Choice::Join(r) | Choice::Lead(r) if r.trim().is_empty() => return Err(msg!("auto-pick-room").into()),
-        Choice::Nothing if !regroup && switches == Switches::default() && music.favourite.trim().is_empty() => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
+        Choice::Nothing if !regroup && switches == Switches::default() && music.favourite.trim().is_empty() && music.ceiling.trim().is_empty() => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
         Choice::Nothing => {}
         Choice::Profile(p) => words.push(p.trim()),
         Choice::Join(r) => words.extend(["+join", r.trim()]),
@@ -1473,6 +1475,9 @@ pub fn add_rule_from_form_with_music(store: &dyn Store, trigger: Trigger, from: 
     }
     if !music.volume.trim().is_empty() {
         words.extend(["+volume", music.volume.trim()]);
+    }
+    if !music.ceiling.trim().is_empty() {
+        words.extend(["+ceiling", music.ceiling.trim()]);
     }
     if regroup {
         words.push("+regroup");
