@@ -27,12 +27,36 @@ def rect(text):
     return tuple(int(g) for g in m.groups()) if m else None
 
 
-def nodes(path, package):
+def load(path):
     try:
-        tree = ET.parse(path)
+        return ET.parse(path)
     except (ET.ParseError, OSError):
         return None
+
+
+def nodes(path, package):
+    tree = load(path)
+    if tree is None:
+        return None
     return [n.attrib for n in tree.iter("node") if n.get("package") == package]
+
+
+def drawing_area(path, package):
+    """The place the window draws in: the first view with a size above the first control with a name."""
+    tree = load(path)
+    if tree is None:
+        return None
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    for n in tree.iter("node"):
+        if n.get("package") == package and name_of(n.attrib):
+            # the screen reader's own root view has no size of its own: the first ancestor that has one is the place
+            up = parents.get(n)
+            while up is not None:
+                r = rect(up.get("bounds"))
+                if r and r[2] > r[0] and r[3] > r[1]:
+                    return r
+                up = parents.get(up)
+    return None
 
 
 def name_of(n):
@@ -122,8 +146,14 @@ def edges(ui, window, package, orientation, density):
     if not frames:
         print("could not read the size of the bars from the system, so nothing was checked")
         return 1
-    # what the person reads or taps; the big containers that fill the screen are not content
-    content = [(n, r) for n, r in rects if name_of(n) and (r[2] - r[0]) * (r[3] - r[1]) < 0.9 * width * height]
+    # What the person reads or taps. The tree also lists what is scrolled out of sight, so each control is cut to the place the
+    # window draws in first: only what is drawn can lie under a bar.
+    area = drawing_area(ui, package) or (0, 0, width, height)
+    content = []
+    for n, r in rects:
+        r = (max(r[0], area[0]), max(r[1], area[1]), min(r[2], area[2]), min(r[3], area[3]))
+        if name_of(n) and r[2] > r[0] and r[3] > r[1] and (r[2] - r[0]) * (r[3] - r[1]) < 0.9 * width * height:
+            content.append((n, r))
     if len(content) < 3:
         print(f"not ready: only {len(content)} named controls in the tree")
         return 2
@@ -131,7 +161,7 @@ def edges(ui, window, package, orientation, density):
     for label, r, bar in bad:
         print(f"'{label}' at {r} is drawn under {bar}")
     seen = ", ".join(f"{b} {fs}" for b, fs in frames.items())
-    print(f"{len(content)} controls on a {width}x{height} screen, bars: {seen}")
+    print(f"{len(content)} controls in {area} on a {width}x{height} screen, bars: {seen}")
     return 1 if bad else 0
 
 
