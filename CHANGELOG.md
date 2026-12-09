@@ -4,6 +4,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### New
+
+- **A rule can start music.** `sonostune auto add any 07:00-09:00 +play "Morning radio" +volume 15` starts that Sonos favourite when the time begins, and pauses it when the time ends, but only if it is still that music. A room that already plays is left alone, and the volume never goes above its ceiling. It works with `+lead`, so one rule can group rooms and start the radio. Only stations and single songs start, not playlists. The window's rule form has boxes for it. Not tried on a real speaker yet.
+
 ### Better
 
 - **The README is shorter and has pictures.** It now covers installing (including how to open the Mac app the first time), the first run, the window with screenshots, the command line, rules and timers, measuring, what sonostune puts back and troubleshooting. The long parts moved to their own pages in the `docs` folder, and every one of them is linked from the README. The commands are listed by task.

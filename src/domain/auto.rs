@@ -147,6 +147,18 @@ const LIGHT: &str = "+light";
 const LOCK: &str = "+lock";
 /// "+ceiling 30" ends a rule too: the room's volume may not stay above that while the rule is in charge.
 const CEILING: &str = "+ceiling";
+/// "+play Morning radio" ends a clock rule too: a favourite that starts when the rule begins. "+volume 15" sets the volume for it.
+const PLAY: &str = "+play";
+const VOLUME: &str = "+volume";
+
+/// The music a clock rule starts when its time begins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    /// The name of a Sonos favourite, as the speaker lists it (capitals don't matter).
+    pub favourite: String,
+    /// The volume to start at, 1 to 100. It never goes above the room's ceiling. None leaves the volume alone.
+    pub volume: Option<i64>,
+}
 
 /// One rule: when this is so, do that.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,6 +175,8 @@ pub struct Rule {
     pub lock: Option<bool>,
     /// The volume this room may not stay above while this rule is in charge: 1 to 100. It only ever lowers a volume.
     pub ceiling: Option<i64>,
+    /// Music that starts once, when the rule's time begins. A clock rule only (trigger "any" with a time window).
+    pub play: Option<Start>,
 }
 
 /// What a rule looks at: what the speaker is doing, and the time.
@@ -182,16 +196,38 @@ pub struct Input<'a> {
 impl Rule {
     /// "tv 22:00-07:00 Late", or "any Film": what the rules file and the command line both use.
     pub fn parse(words: &[&str]) -> Result<Rule, String> {
-        let (first, rest) = words.split_first().ok_or_else(|| msg!("rule-needs-source"))?;
+        // a word from the command line may hold spaces ("Morning radio"): the rules file has them apart
+        let flat: Vec<&str> = words.iter().flat_map(|w| w.split_whitespace()).collect();
+        let (first, rest) = flat.split_first().ok_or_else(|| msg!("rule-needs-source"))?;
         let trigger = Trigger::parse(first)?;
-        let (window, name) = match rest.split_first() {
+        let (window, mut name) = match rest.split_first() {
             // a profile name never holds a colon, so a word with one is the time window
             Some((w, name)) if w.contains(':') => (Some(Window::parse(w)?), name),
             _ => (None, rest),
         };
         // +regroup, +light on|off and +lock on|off end the rule, in any order
         let (mut regroup, mut light, mut lock, mut ceiling) = (false, None, None, None::<i64>);
-        let mut name = name;
+        // +play takes every word up to the next ending word, so its name can hold spaces
+        let is_end = |w: &str| [REGROUP, LIGHT, LOCK, CEILING, VOLUME].iter().any(|k| w.eq_ignore_ascii_case(k));
+        let mut play: Option<String> = None;
+        let mut volume: Option<i64> = None;
+        let mut rebuilt: Vec<&str> = Vec::new();
+        if let Some(at) = name.iter().rposition(|w| w.eq_ignore_ascii_case(PLAY)) {
+            let tail = &name[at + 1..];
+            let stop = tail.iter().position(|w| is_end(w)).unwrap_or(tail.len());
+            let fav = tail[..stop].join(" ");
+            let fav = fav.strip_prefix('"').and_then(|f| f.strip_suffix('"')).unwrap_or(&fav).trim().to_string();
+            if fav.is_empty() || fav.contains('"') || fav.split(' ').any(|w| w.starts_with('+')) || fav.chars().count() > 100 {
+                return Err(msg!("rule-play-name", word = PLAY));
+            }
+            if name[..at].iter().any(|w| w.eq_ignore_ascii_case(PLAY)) {
+                return Err(msg!("rule-extras-twice", word = PLAY));
+            }
+            play = Some(fav);
+            rebuilt.extend_from_slice(&name[..at]);
+            rebuilt.extend_from_slice(&tail[stop..]);
+            name = &rebuilt;
+        }
         loop {
             let is = |w: &str, key: &str| w.eq_ignore_ascii_case(key);
             match name {
@@ -209,6 +245,14 @@ impl Rule {
                     name = before;
                 }
                 [.., last] if is(last, CEILING) => return Err(msg!("rule-ceiling-value", word = CEILING)),
+                [before @ .., key, value] if is(key, VOLUME) => {
+                    let level = value.parse::<i64>().ok().filter(|n| (1..=100).contains(n)).ok_or_else(|| msg!("rule-ceiling-value", word = VOLUME))?;
+                    if volume.replace(level).is_some() {
+                        return Err(msg!("rule-extras-twice", word = VOLUME));
+                    }
+                    name = before;
+                }
+                [.., last] if is(last, VOLUME) => return Err(msg!("rule-ceiling-value", word = VOLUME)),
                 [before @ .., key, value] if is(key, LIGHT) || is(key, LOCK) => {
                     let (slot, word) = if is(key, LIGHT) { (&mut light, LIGHT) } else { (&mut lock, LOCK) };
                     let on = match value.to_lowercase().as_str() {
@@ -232,12 +276,12 @@ impl Rule {
         if name.iter().any(|w| w.eq_ignore_ascii_case(REGROUP)) {
             return Err(msg!("rule-regroup-last"));
         }
-        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING)) {
+        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING) || w.eq_ignore_ascii_case(VOLUME)) {
             return Err(msg!("rule-extras-last"));
         }
         let sets = light.is_some() || lock.is_some();
         let action = match name.split_first() {
-            None if regroup || sets || ceiling.is_some() => Action::Nothing,
+            None if regroup || sets || ceiling.is_some() || play.is_some() => Action::Nothing,
             None => return Err(msg!("rule-needs-profile")),
             Some((w, room)) if w.eq_ignore_ascii_case(JOIN) => {
                 let room = room.join(" ");
@@ -267,7 +311,17 @@ impl Rule {
         if sets && matches!(action, Action::Join(_) | Action::Lead(_)) {
             return Err(msg!("rule-extras-no-group"));
         }
-        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling })
+        if volume.is_some() && play.is_none() {
+            return Err(msg!("rule-volume-needs-play", word = VOLUME, play = PLAY));
+        }
+        if play.is_some() && (trigger != Trigger::Any || window.is_none()) {
+            return Err(msg!("rule-play-clock-only", word = PLAY));
+        }
+        if play.is_some() && matches!(action, Action::Join(_)) {
+            return Err(msg!("rule-play-join", word = PLAY));
+        }
+        let play = play.map(|favourite| Start { favourite, volume });
+        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling, play })
     }
 
     /// What was done, in the past tense, for the light or the lock set to `v`: "turned the status light off".
@@ -319,6 +373,12 @@ impl Rule {
         }
         if let Some(level) = self.ceiling {
             words.push(format!("{CEILING} {level}"));
+        }
+        if let Some(p) = &self.play {
+            words.push(format!("{PLAY} \"{}\"", p.favourite));
+            if let Some(level) = p.volume {
+                words.push(format!("{VOLUME} {level}"));
+            }
         }
         if self.regroup {
             words.push(REGROUP.to_string());
@@ -377,6 +437,12 @@ impl Rule {
         }
         if let Some(level) = self.ceiling {
             parts.push(msg!("rule-action-ceiling", level = level));
+        }
+        if let Some(p) = &self.play {
+            match p.volume {
+                Some(level) => parts.push(msg!("rule-action-play-volume", name = p.favourite.as_str(), level = level)),
+                None => parts.push(msg!("rule-action-play", name = p.favourite.as_str())),
+            }
         }
         match (parts.is_empty(), self.regroup) {
             (true, _) => msg!("rule-action-regroup"),
@@ -518,7 +584,7 @@ mod tests {
 
     #[test]
     fn a_rule_is_read_from_words_and_written_back_the_same() {
-        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None });
+        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None, play: None });
         assert_eq!(rule("music film").window, None);
         assert_eq!(rule("LINE-IN music").trigger, Trigger::LineIn);
         assert_eq!(rule("tv   22:00-07:00   Movie  night").profile(), Some("Movie night"), "names can have spaces");
@@ -667,7 +733,7 @@ mod tests {
             assert_eq!(rule(line).to_line(), line);
             assert_eq!(AutoFile::from_text(&AutoFile { on: true, rules: vec![rule(line)], unread: vec![] }.to_text()).rules, vec![rule(line)]);
         }
-        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None });
+        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None, play: None });
     }
 
     #[test]
@@ -793,5 +859,49 @@ mod tests {
         let said = rule("any 22:00-07:00 +ceiling 30").says();
         assert!(said.contains("22:00") && said.contains("30") && said.contains("volume"), "{said}");
         assert!(rule("tv Late +ceiling 30").says().contains("Late"));
+    }
+    #[test]
+    fn a_clock_rule_can_start_a_favourite_and_the_line_reads_back() {
+        let r = rule("any 07:00-09:00 +play \"Morning radio\" +volume 15");
+        assert_eq!(r.play, Some(Start { favourite: "Morning radio".into(), volume: Some(15) }));
+        assert_eq!(r.action, Action::Nothing);
+        assert_eq!(rule(&r.to_line()), r);
+        // the shell hands a quoted name over as one word, the file has the words apart, and the order of the endings is free
+        assert_eq!(Rule::parse(&["any", "07:00-09:00", "+play", "Morning radio", "+volume", "15"]).unwrap(), r);
+        assert_eq!(rule("any 07:00-09:00 +volume 15 +play Morning radio"), r);
+        let all = rule("any 07:00-09:00 +lead Kitchen, Bathroom +play Morning radio +volume 15 +ceiling 30");
+        assert_eq!(all.action, Action::Lead(vec!["Kitchen".into(), "Bathroom".into()]));
+        assert_eq!(all.ceiling, Some(30));
+        assert_eq!(rule(&all.to_line()), all);
+        let quiet = rule("any 07:00-09:00 Morning +play Jazz");
+        assert_eq!((quiet.profile(), quiet.play.as_ref().map(|p| (p.favourite.as_str(), p.volume))), (Some("Morning"), Some(("Jazz", None))));
+        assert_eq!(rule(&quiet.to_line()), quiet);
+        assert!(r.says().contains("Morning radio") && r.says().contains("15"), "{}", r.says());
+    }
+
+    #[test]
+    fn play_is_for_clock_rules_only_and_each_part_is_checked() {
+        for bad in [
+            "tv 07:00-09:00 +play Radio",
+            "music 07:00-09:00 +play Radio",
+            "any +play Radio",
+            "any 07:00-09:00 +join Kitchen +play Radio",
+            "any 07:00-09:00 +play",
+            "any 07:00-09:00 +play \"\"",
+            "any 07:00-09:00 +play Radio +play Jazz",
+            "any 07:00-09:00 +volume 15",
+            "any 07:00-09:00 +play Radio +volume",
+            "any 07:00-09:00 +play Radio +volume 0",
+            "any 07:00-09:00 +play Radio +volume 101",
+            "any 07:00-09:00 +play Radio +volume x",
+            "any 07:00-09:00 +play Radio +volume 5 +volume 6",
+            "any 07:00-09:00 +play +lead Kitchen",
+            "any 07:00-09:00 +play Radio +volume 15 Late",
+        ] {
+            let e = Rule::parse_line(bad).unwrap_err();
+            assert!(!e.is_empty(), "{bad}");
+        }
+        assert!(Rule::parse_line("any 07:00-09:00 +play Radio +volume 100").is_ok());
+        assert!(Rule::parse_line("any 07:00-09:00 +play Radio +volume 1").is_ok());
     }
 }

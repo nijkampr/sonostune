@@ -563,6 +563,9 @@ pub struct Session {
     /// The status light and the button lock the new rule sets (None leaves them alone).
     auto_light: Option<bool>,
     auto_lock: Option<bool>,
+    /// The favourite a clock rule starts, and the volume to start it at (both as typed).
+    auto_play: String,
+    auto_volume: String,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
     /// Another sonostune runs the loop for this room: this window shows its switch as off and
@@ -1085,6 +1088,8 @@ impl Session {
             auto_regroup: false,
             auto_light: None,
             auto_lock: None,
+            auto_play: String::new(),
+            auto_volume: String::new(),
             autopilot,
             ceiling_loop: None,
             ceiling_retry: Instant::now(),
@@ -2828,6 +2833,17 @@ impl Session {
                 }
             });
         }
+        // music for a clock rule: a time and no source, and not in the demo, which has no favourites
+        if self.auto_trigger == Trigger::Any && !self.auto_from.trim().is_empty() && self.auto_what != AutoWhat::Join && !crate::adapters::demo::active() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono(msg!("window-auto-play")));
+                ui.add(egui::TextEdit::singleline(&mut self.auto_play).hint_text(msg!("window-auto-play-hint")).desired_width(180.0));
+                ui.add(egui::TextEdit::singleline(&mut self.auto_volume).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0));
+            });
+        } else {
+            self.auto_play.clear();
+            self.auto_volume.clear();
+        }
         if self.auto_trigger == Trigger::Tv {
             ui.checkbox(&mut self.auto_regroup, msg!("window-auto-regroup")).on_hover_text(msg!("window-auto-regroup-tip"));
         }
@@ -2839,13 +2855,16 @@ impl Session {
                 AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
-            result = Some(auto::add_rule_from_form(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }));
+            let music = auto::Music { favourite: &self.auto_play, volume: &self.auto_volume };
+            result = Some(auto::add_rule_from_form_with_music(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }, music));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
                 self.auto_to.clear();
                 self.auto_rooms.clear();
                 self.auto_light = None;
                 self.auto_lock = None;
+                self.auto_play.clear();
+                self.auto_volume.clear();
             }
         }
         if let Some(r) = result {

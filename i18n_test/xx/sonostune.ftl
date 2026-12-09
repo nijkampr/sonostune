@@ -4227,3 +4227,49 @@ soft-log-no-clock = xx: The speaker did not say what time it is, so sonostune ca
 sleep-fade-computer-slept = xx: This computer went to sleep while sonostune waited, so the fade did not start on time and there is no fade. The volume on { $room } was not changed. The sleep timer on the speaker is not affected by this.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
 soft-log-interrupted = xx: An alarm started in { $room } while music was playing at the alarm's own volume, so sonostune could not tell that it rang and left the volume alone.
+
+# A clock rule that starts a favourite (#207).
+# { $word } is +play, keep it exactly as it is.
+rule-play-name = xx: { $word } needs the name of a favourite after it, like: any 07:00-09:00 { $word } "Morning radio". The name can't have a quote mark in it or start with a plus sign.
+# { $word } is +volume and { $play } is +play, keep them exactly as they are.
+rule-volume-needs-play = xx: { $word } only goes with { $play }, like: any 07:00-09:00 { $play } "Morning radio" { $word } 15
+# { $word } is +play, keep it exactly as it is.
+rule-play-clock-only = xx: { $word } only works in a rule that has a time and no source, like: any 07:00-09:00 { $word } "Morning radio". A rule that follows the TV or the music can't start other music.
+# { $word } is +play, keep it exactly as it is.
+rule-play-join = xx: { $word } can't go in the same rule as +join. Use +lead, so this room plays the music and the other rooms join it, like: any 07:00-09:00 +lead Kitchen { $word } "Morning radio"
+# { $name } is the name of a Sonos favourite. Follows "when ..., " in a rule.
+rule-action-play = xx: start { $name }
+# { $name } is the name of a Sonos favourite and { $level } a volume from 1 to 100.
+rule-action-play-volume = xx: start { $name } at volume { $level }
+# { $name } is the name of a favourite, { $room } a room, { $because } is why the rule is in charge.
+auto-play-started = xx: Started { $name } in { $room } ({ $because }). It is paused when the rule ends, if it is still playing.
+# { $volume } is the volume the music started at, never above the room's ceiling.
+auto-play-started-volume = xx: Started { $name } in { $room } at volume { $volume } ({ $because }). It is paused when the rule ends, if it is still playing.
+# { $room } is a room name and { $name } the name of a favourite.
+auto-play-busy = xx: { $room } is already playing, so { $name } was not started. Nothing was changed.
+# { $name } is the name the rule asks for and { $command } is a command to type.
+auto-play-missing = xx: There is no favourite called { $name }, so nothing was started. See the names with { $command }, or fix the rule.
+# { $name } is the name of a favourite.
+auto-play-queue = xx: { $name } is a playlist or an album. A rule can only start a station or a single song, because a playlist would replace what is in the queue. Nothing was started. Pick another favourite, or play this one by hand.
+# { $why } is a whole sentence with the reason.
+auto-play-list-failed = xx: Couldn't read the favourites, so nothing was started. { $why } Check that the speaker is on.
+# { $name } is the name of a favourite, { $room } a room, { $why } a whole sentence with the reason.
+auto-play-failed = xx: { $name } would not start in { $room }. { $why } Check that the speaker is on.
+# Said when a rule ends and the music it started is paused.
+auto-play-paused = xx: The rule is over: the music it started is paused.
+# Said when a rule ends and what plays is not what the rule started.
+auto-play-theirs = xx: The music was left alone, because it changed since the rule started it.
+# { $why } is a whole sentence with the reason.
+auto-play-pause-failed = xx: The rule is over, but the music it started could not be paused. { $why } We try again.
+# { $command } is a command to type.
+auto-play-final-left = xx: The rule is over, but the music it started is still playing. Pause it in the window or the Sonos app, or run { $command }.
+# Part of what a note says the speaker had, joined by the list-comma message.
+note-held-music = xx: music a rule started was playing
+# The note holds a digest that is not one we write, so it is not used.
+note-bad-music = xx: the note holds music we would not have kept, so it is not used
+# The label before the name of a favourite that a rule with a time starts.
+window-auto-play = xx: start the favourite
+# Hint in the box for the name of a favourite. Leave it empty for no music.
+window-auto-play-hint = xx: Morning radio
+# Hint in the box for the volume the music starts at, 1 to 100. Leave it empty to keep the volume.
+window-auto-play-volume-hint = xx: volume

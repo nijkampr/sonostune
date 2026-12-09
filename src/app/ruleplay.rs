@@ -1,0 +1,458 @@
+//! A clock rule that starts music (#207): the checks and the small steps. When it starts and ends lives in app/auto.rs.
+//!
+//! * A room that already plays is left alone. That is decided by what the speaker reports (its state and its source),
+//!   never by words.
+//! * Only a station or a single song starts: a playlist or an album would replace the queue, and nobody is there to say yes.
+//! * What the speaker keeps with a favourite (its web address and description) goes back to the speaker as it came and is
+//!   never shown or saved. The note keeps a digest of the address, enough to know it again (`note::music_digest`).
+//! * When the rule ends it pauses only what is still the music it started.
+
+use super::favourites;
+use super::ports::Speaker;
+use crate::domain::library::{Entry, How};
+use crate::domain::note::music_digest;
+use crate::domain::now::{clean_text, Play};
+use crate::domain::{NowPlaying, Source};
+use crate::R;
+
+/// Does the room play something already (or take part in a group that does)? Paused and stopped rooms are free.
+pub fn busy(np: &NowPlaying) -> bool {
+    matches!(np.state, Play::Playing | Play::Busy) || matches!(np.source, Source::Following(_))
+}
+
+/// What the name of a favourite found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Found {
+    /// A station or a single song: it can be started without touching the queue.
+    Station(Entry),
+    /// A playlist or an album: it would replace the queue.
+    Queue,
+    Missing,
+}
+
+/// The same name for the speaker and for the rule: no matter the capitals or the spaces.
+fn same(a: &str, b: &str) -> bool {
+    let words = |s: &str| clean_text(s).split_whitespace().map(str::to_lowercase).collect::<Vec<_>>();
+    words(a) == words(b)
+}
+
+/// The favourite with this name. When several have it, a station wins over a playlist.
+pub fn find(sp: &dyn Speaker, name: &str) -> R<Found> {
+    let all = favourites::favourites(sp)?;
+    let mut named = all.into_iter().filter(|e| same(&e.title, name));
+    let first = named.next();
+    let pick = match first {
+        Some(e) if e.how() == How::Direct => Some(e),
+        Some(e) => named.find(|o| o.how() == How::Direct).or(Some(e)),
+        None => None,
+    };
+    Ok(match pick {
+        None => Found::Missing,
+        Some(e) if e.how() == How::Direct => Found::Station(e),
+        Some(_) => Found::Queue,
+    })
+}
+
+/// What the end of a rule did about its music.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Paused {
+    /// It was still ours and playing: paused.
+    Done,
+    /// Nothing of ours plays any more (someone paused it or stopped it): nothing was sent.
+    Nothing,
+    /// Something else plays now: left alone.
+    Theirs,
+}
+
+/// Pause the music if it is still what the rule started: the same address, and playing. Never anything else.
+pub fn pause_if_ours(sp: &dyn Speaker, digest: &str) -> R<Paused> {
+    let (np, media) = (sp.now_playing()?, sp.media()?);
+    if music_digest(&media.uri) != digest {
+        return Ok(if busy(&np) { Paused::Theirs } else { Paused::Nothing });
+    }
+    if !matches!(np.state, Play::Playing | Play::Busy) {
+        return Ok(Paused::Nothing);
+    }
+    sp.pause()?;
+    Ok(Paused::Done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::auto::{run, Auto, Env, GRACE};
+    use crate::app::fakes::{FakeClock, FakeSpeaker, FakeWake, FixedWall, MemStore};
+    use crate::app::favourites::FAVOURITES;
+    use crate::app::ports::Store;
+    use crate::app::recover::{self, Recovery};
+    use crate::domain::auto::AutoFile;
+    use crate::domain::library::Kind;
+    use crate::domain::note::Job;
+    use crate::domain::auto::Rule;
+    use crate::domain::{Media, Setting};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    const SEVEN: u16 = 7 * 60;
+    const RADIO: &str = "x-sonosapi-stream:s12345?sid=254&flags=8224&sn=3";
+    const LINE: &str = "any 07:00-09:00 +play \"Morning radio\" +volume 15";
+
+    fn station(title: &str, uri: &str) -> Entry {
+        Entry { id: "FV:2/1".into(), title: title.into(), uri: uri.into(), meta: "<DIDL-Lite><item id=\"R:1\"/></DIDL-Lite>".into(), kind: Kind::Radio, ..Default::default() }
+    }
+    fn rig() -> (FakeSpeaker, MemStore) {
+        let sp = FakeSpeaker::new();
+        let playlist = Entry { id: "FV:2/2".into(), title: "Focus".into(), uri: "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a1?sid=9".into(), meta: "<DIDL-Lite><container id=\"p\"/></DIDL-Lite>".into(), kind: Kind::Playlist, ..Default::default() };
+        sp.put_library(FAVOURITES, vec![station("Morning radio", RADIO), playlist]);
+        sp.edit(|s| s.volume = 33);
+        sp.set_now(NowPlaying::default());
+        (sp, MemStore::default())
+    }
+    fn rules(lines: &[&str]) -> Vec<Rule> {
+        lines.iter().map(|l| Rule::parse_line(l).unwrap()).collect()
+    }
+    fn at(secs: u64) -> Duration {
+        Duration::from_secs(secs)
+    }
+    fn playing(sp: &FakeSpeaker, uri: &str) {
+        sp.set_media(&Media { uri: uri.into(), meta: String::new() }).unwrap();
+        sp.play().unwrap();
+    }
+    fn pauses(sp: &FakeSpeaker) -> usize {
+        sp.actions().iter().filter(|a| *a == "pause").count()
+    }
+    fn digest_in_note(store: &MemStore, sp: &FakeSpeaker) -> Option<String> {
+        match store.load_note(&sp.player().uuid).unwrap()?.job {
+            Job::Auto { played, .. } => played,
+            _ => None,
+        }
+    }
+    /// The rule has begun and its music plays at 15; returns the loop's state.
+    fn started(sp: &FakeSpeaker, store: &MemStore, rule: &str) -> Auto {
+        let mut auto = Auto::default();
+        let said = auto.tick(sp, store, &rules(&[rule]), SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.contains("Started Morning radio"), "{said}");
+        auto
+    }
+
+    #[test]
+    fn busy_is_decided_by_the_state_and_the_source() {
+        let np = |state, source| NowPlaying { state, ..Default::default() }.with_source(source);
+        assert!(busy(&np(Play::Playing, Source::Spotify)));
+        assert!(busy(&np(Play::Busy, Source::Nothing)));
+        assert!(busy(&np(Play::Stopped, Source::Following("RINCON_X".into()))), "a room that follows another plays with it");
+        assert!(!busy(&np(Play::Paused, Source::Spotify)));
+        assert!(!busy(&np(Play::Stopped, Source::Nothing)));
+    }
+
+    #[test]
+    fn the_digest_keeps_neither_the_address_nor_the_account() {
+        let d = music_digest(RADIO);
+        assert_eq!(d.len(), 16);
+        assert!(!d.contains("12345") && d.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(d, music_digest("  X-SONOSAPI-STREAM:s12345?sid=1&sn=99 "), "only the part before the question mark counts, in any case");
+        assert_ne!(d, music_digest("x-sonosapi-stream:s999?sid=254&flags=8224&sn=3"));
+    }
+
+    #[test]
+    fn a_clock_rule_starts_its_favourite_at_the_volume_when_it_begins_and_pauses_it_when_it_ends() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&[LINE]);
+        let said = auto.tick(&sp, &store, &r, SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Started Morning radio in ") && said.contains("at volume 15") && said.contains("between 07:00 and 09:00"), "{said}");
+        assert_eq!(sp.media().unwrap().uri, RADIO);
+        assert_eq!(sp.media().unwrap().meta, station("", "").meta, "the speaker's own description goes back as it came");
+        assert_eq!((sp.state().volume, sp.now_playing().unwrap().state), (15, Play::Playing));
+        // the note comes with it, and holds a digest of the address and nothing of the favourite
+        let text = store.note_text(&sp.player().uuid).unwrap();
+        assert_eq!(digest_in_note(&store, &sp), Some(music_digest(RADIO)));
+        assert!(!text.contains("12345") && !text.contains("sonosapi") && !text.contains("DIDL") && !text.contains("sn=3"), "{text}");
+        // it starts once: the rest of the time nothing happens
+        for (s, m) in [(1, SEVEN), (60, SEVEN + 1), (4000, 8 * 60)] {
+            assert_eq!(auto.tick(&sp, &store, &r, m, at(s)).unwrap(), None);
+        }
+        assert_eq!(sp.actions().iter().filter(|a| *a == "play").count(), 1);
+        // the time ends: after the wait, the music is paused and the volume comes back
+        assert_eq!(auto.tick(&sp, &store, &r, 9 * 60, at(5000)).unwrap(), None, "the usual wait first");
+        let said = auto.tick(&sp, &store, &r, 9 * 60, at(5000) + GRACE).unwrap().unwrap();
+        assert!(said.contains("music it started is paused"), "{said}");
+        assert_eq!((pauses(&sp), sp.state().volume), (1, 33));
+        assert!(!auto.switched());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn starting_the_loop_inside_the_time_makes_no_noise() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        for m in [SEVEN + 1, 8 * 60, 9 * 60 - 1] {
+            assert_eq!(auto.tick(&sp, &store, &rules(&[LINE]), m, at(0)).unwrap(), None, "minute {m}");
+        }
+        assert!(sp.actions().is_empty() && sp.media().unwrap().uri != RADIO && sp.state().volume == 33);
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_room_that_plays_is_left_alone_and_the_answer_says_so() {
+        for np in [
+            NowPlaying { state: Play::Playing, ..Default::default() }.with_source(Source::Spotify),
+            NowPlaying { state: Play::Busy, ..Default::default() },
+            NowPlaying { state: Play::Stopped, ..Default::default() }.with_source(Source::Following("RINCON_KITCHEN".into())),
+        ] {
+            let (sp, store) = rig();
+            sp.set_now(np);
+            let mut auto = Auto::default();
+            let said = auto.tick(&sp, &store, &rules(&[LINE]), SEVEN, at(0)).unwrap().unwrap();
+            assert!(said.contains("already playing") && said.contains("Morning radio") && said.contains("Nothing was changed"), "{said}");
+            assert!(sp.actions().is_empty() && sp.state().volume == 33 && sp.media().unwrap().uri != RADIO);
+            assert_eq!(store.note_count(), 0);
+            // and when the rule ends, it pauses nothing: the music was never ours
+            assert_eq!(auto.tick(&sp, &store, &rules(&[LINE]), 9 * 60, at(100)).unwrap(), None);
+            assert_eq!(auto.tick(&sp, &store, &rules(&[LINE]), 9 * 60, at(100) + GRACE).unwrap(), None);
+            assert_eq!(pauses(&sp), 0);
+        }
+    }
+
+    #[test]
+    fn a_room_that_is_paused_is_free() {
+        let (sp, store) = rig();
+        sp.set_now(NowPlaying { state: Play::Paused, ..Default::default() }.with_source(Source::Spotify));
+        started(&sp, &store, LINE);
+        assert_eq!(sp.media().unwrap().uri, RADIO);
+    }
+
+    #[test]
+    fn the_volume_never_goes_above_a_ceiling() {
+        // the room's own ceiling
+        let (sp, store) = rig();
+        let me = sp.player().clone();
+        store.save_ceilings(&crate::domain::ceiling::with(&[], &me.uuid, &me.room, Some(10))).unwrap();
+        let said = Auto::default().tick(&sp, &store, &rules(&[LINE]), SEVEN, at(0)).unwrap().unwrap();
+        assert_eq!(sp.state().volume, 10);
+        assert!(said.contains("at volume 10"), "{said}");
+        // the rule's own ceiling
+        let (sp, store) = rig();
+        Auto::default().tick(&sp, &store, &rules(&["any 07:00-09:00 +play \"Morning radio\" +volume 50 +ceiling 20"]), SEVEN, at(0)).unwrap();
+        assert_eq!(sp.state().volume, 20);
+        // a volume above the one the room has is raised only up to a ceiling, and a lower one is not raised
+        let (sp, store) = rig();
+        sp.edit(|s| s.volume = 5);
+        Auto::default().tick(&sp, &store, &rules(&["any 07:00-09:00 +play \"Morning radio\" +volume 30 +ceiling 20"]), SEVEN, at(0)).unwrap();
+        assert_eq!(sp.state().volume, 20);
+    }
+
+    #[test]
+    fn without_a_volume_the_volume_is_left_alone() {
+        let (sp, store) = rig();
+        let said = Auto::default().tick(&sp, &store, &rules(&["any 07:00-09:00 +play morning radio"]), SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Started Morning radio") && !said.contains("at volume"), "{said}");
+        assert!(!sp.writes().contains(&Setting::Volume));
+        assert_eq!(sp.state().volume, 33);
+    }
+
+    #[test]
+    fn a_favourite_that_is_missing_or_would_replace_the_queue_starts_nothing() {
+        for (line, expect) in [
+            ("any 07:00-09:00 +play \"Evening jazz\" +volume 15", "no favourite called Evening jazz"),
+            ("any 07:00-09:00 +play Focus +volume 15", "playlist or an album"),
+        ] {
+            let (sp, store) = rig();
+            let said = Auto::default().tick(&sp, &store, &rules(&[line]), SEVEN, at(0)).unwrap().unwrap();
+            assert!(said.contains(expect), "{said}");
+            assert!(sp.actions().is_empty() && sp.media().unwrap().uri != RADIO && sp.state().volume == 33, "{line}");
+            assert_eq!(store.note_count(), 0);
+        }
+        let (sp, store) = rig();
+        sp.refuse_library(true);
+        let said = Auto::default().tick(&sp, &store, &rules(&[LINE]), SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.contains("Couldn't read the favourites"), "{said}");
+        assert!(sp.actions().is_empty() && sp.state().volume == 33);
+    }
+
+    #[test]
+    fn a_favourite_the_speaker_refuses_is_said_and_the_volume_still_goes_back() {
+        let (sp, store) = rig();
+        sp.refuse_queue(true);
+        let mut auto = Auto::default();
+        let r = rules(&[LINE]);
+        let said = auto.tick(&sp, &store, &r, SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.contains("would not start"), "{said}");
+        assert_eq!(digest_in_note(&store, &sp), None, "nothing of ours plays, so the note keeps no music");
+        assert_eq!(sp.state().volume, 15);
+        assert_eq!(auto.tick(&sp, &store, &r, 9 * 60, at(10)).unwrap(), None);
+        auto.tick(&sp, &store, &r, 9 * 60, at(10) + GRACE).unwrap();
+        assert_eq!((sp.state().volume, pauses(&sp)), (33, 0));
+    }
+
+    #[test]
+    fn the_end_pauses_only_music_that_is_still_the_one_it_started() {
+        // someone chose another station
+        let (sp, store) = rig();
+        let mut auto = started(&sp, &store, LINE);
+        playing(&sp, "x-sonosapi-stream:s999?sid=254");
+        let r = rules(&[LINE]);
+        auto.tick(&sp, &store, &r, 9 * 60, at(10)).unwrap();
+        let said = auto.tick(&sp, &store, &r, 9 * 60, at(10) + GRACE).unwrap().unwrap();
+        assert!(said.contains("left alone"), "{said}");
+        assert_eq!(pauses(&sp), 0);
+        // someone paused it
+        let (sp, store) = rig();
+        let mut auto = started(&sp, &store, LINE);
+        sp.pause().unwrap();
+        auto.tick(&sp, &store, &r, 9 * 60, at(10)).unwrap();
+        auto.tick(&sp, &store, &r, 9 * 60, at(10) + GRACE).unwrap();
+        assert_eq!(pauses(&sp), 1, "only their own press");
+        assert_eq!(sp.state().volume, 33);
+    }
+
+    #[test]
+    fn every_way_out_pauses_its_own_music_and_puts_the_volume_back() {
+        type Out = Box<dyn Fn(&mut Auto, &FakeSpeaker, &MemStore)>;
+        // the volume comes back with the end of the rules; another rule that takes over keeps the sound until it ends too
+        let way: [(&str, i64, Out); 4] = [
+            ("the rule is taken out", 33, Box::new(|a, sp, st| { a.tick(sp, st, &[], 8 * 60, at(100)).unwrap().unwrap(); })),
+            ("the switch is turned off", 33, Box::new(|a, sp, st| { a.stand_down(sp, st, at(100)).unwrap(); })),
+            ("the loop is stopped", 33, Box::new(|a, sp, st| { a.finish(sp, st).unwrap(); })),
+            ("another rule takes over", 15, Box::new(|a, sp, st| { a.tick(sp, st, &rules(&["any 07:30-09:00 +ceiling 80", LINE]), SEVEN + 30, at(100)).unwrap(); })),
+        ];
+        for (name, volume, out) in way {
+            let (sp, store) = rig();
+            let mut auto = started(&sp, &store, LINE);
+            out(&mut auto, &sp, &store);
+            assert_eq!((pauses(&sp), sp.state().volume), (1, volume), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_new_rule_that_takes_charge_pauses_the_old_ones_music_first() {
+        let (sp, store) = rig();
+        let mut auto = started(&sp, &store, LINE);
+        let two = rules(&["any 08:00-09:00 +light on", LINE]);
+        auto.tick(&sp, &store, &two, 8 * 60, at(100)).unwrap();
+        assert_eq!(pauses(&sp), 1);
+        assert_eq!(digest_in_note(&store, &sp), None);
+    }
+
+    #[test]
+    fn ctrl_c_and_a_panic_pause_the_music_too() {
+        for panic in [false, true] {
+            let (sp, store) = rig();
+            store.save_auto(&AutoFile { on: true, rules: rules(&[LINE]), unread: vec![] }).unwrap();
+            let (wall, clock, stop) = (FixedWall::at(SEVEN), FakeClock::default(), AtomicBool::new(false));
+            let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, switched: None, lease: None };
+            let res = run(&env, &mut FakeWake::default(), &mut |m| {
+                if m.text().starts_with("Started Morning radio") {
+                    assert_eq!(sp.now_playing().unwrap().state, Play::Playing);
+                    if panic {
+                        panic!("a bug in the code that says things");
+                    }
+                    stop.store(true, Ordering::SeqCst);
+                }
+            });
+            assert_eq!(res.is_err(), panic);
+            assert_eq!((pauses(&sp), sp.state().volume, store.note_count()), (1, 33, 0), "panic: {panic}");
+        }
+    }
+
+    #[test]
+    fn a_pause_that_fails_is_tried_again_and_then_left_to_recover_without_raising_the_volume() {
+        let (sp, store) = rig();
+        let mut auto = started(&sp, &store, LINE);
+        let r = rules(&[LINE]);
+        sp.cut_buttons(true);
+        auto.tick(&sp, &store, &r, 9 * 60, at(10)).unwrap();
+        let said = auto.tick(&sp, &store, &r, 9 * 60, at(10) + GRACE).unwrap().unwrap();
+        assert!(said.contains("could not be paused"), "{said}");
+        assert_eq!(sp.state().volume, 15, "the volume stays down while the music plays");
+        assert!(auto.switched());
+        // the final try can't either: the note keeps it
+        let said = auto.finish(&sp, &store).unwrap();
+        assert!(said.contains("still playing") && said.contains("sonostune recover"), "{said}");
+        assert_eq!(digest_in_note(&store, &sp), Some(music_digest(RADIO)));
+        // the next start: the speaker is back and the music is still ours
+        sp.cut_buttons(false);
+        let Recovery::Done(Some(said)) = recover::recover_locked(&sp, &store) else { panic!("there is a note") };
+        assert!(said.contains("pausing the music"), "{said}");
+        assert_eq!((pauses(&sp), sp.state().volume, store.note_count()), (1, 33, 0));
+    }
+
+    #[test]
+    fn a_loop_that_was_killed_leaves_a_note_and_recover_pauses_only_what_is_still_ours() {
+        let (sp, store) = rig();
+        let auto = started(&sp, &store, LINE);
+        drop(auto); // killed: nothing runs
+        assert_eq!(pauses(&sp), 0);
+        let Recovery::Done(Some(said)) = recover::recover_locked(&sp, &store) else { panic!("there is a note") };
+        assert!(said.contains("pausing the music") && said.contains("volume"), "{said}");
+        assert_eq!((pauses(&sp), sp.state().volume, store.note_count()), (1, 33, 0));
+        // someone changed the station before the next start: left alone, and said
+        let (sp, store) = rig();
+        drop(started(&sp, &store, LINE));
+        playing(&sp, "x-sonosapi-stream:s999?sid=254");
+        let Recovery::Done(Some(said)) = recover::recover_locked(&sp, &store) else { panic!("there is a note") };
+        assert!(said.contains("changed since"), "{said}");
+        assert_eq!((pauses(&sp), sp.state().volume), (0, 33));
+        // someone paused it: nothing is sent
+        let (sp, store) = rig();
+        drop(started(&sp, &store, LINE));
+        sp.pause().unwrap();
+        recover::recover_locked(&sp, &store);
+        assert_eq!(pauses(&sp), 1, "only their own press");
+    }
+
+    #[test]
+    fn a_rule_that_loses_the_race_for_a_group_starts_no_music() {
+        let (sp, store) = rig();
+        // the room named in the rule can't be found: the group fails, and so does the rule
+        let r = rules(&["any 07:00-09:00 +lead Nowhere +play \"Morning radio\""]);
+        let _ = Auto::default().tick(&sp, &store, &r, SEVEN, at(0));
+        assert!(sp.media().unwrap().uri != RADIO && !sp.actions().contains(&"play".to_string()));
+    }
+
+    #[test]
+    fn the_phone_leaves_these_rules_to_the_window() {
+        assert!(!crate::domain::clock::is_clock(&rules(&["any 07:00-09:00 Late +play Radio"])[0]));
+    }
+    #[test]
+    fn the_window_form_and_the_command_line_write_the_same_rule() {
+        use crate::app::auto::{add, add_rule_from_form_with_music, Choice, Music, Switches};
+        use crate::domain::auto::Trigger;
+        let store = MemStore::default();
+        add_rule_from_form_with_music(&store, Trigger::Any, "07:00", "09:00", Choice::Lead("Kitchen, Bathroom"), false, Switches::default(), Music { favourite: " Morning radio ", volume: "15" }).unwrap();
+        assert!(add(&store, &["any", "07:00-09:00", "+lead", "Kitchen, Bathroom", "+play", "Morning radio", "+volume", "15"]).is_err(), "the same rule twice");
+        // music alone is a rule, and a volume without music is told
+        add_rule_from_form_with_music(&store, Trigger::Any, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "Jazz", volume: "" }).unwrap();
+        assert!(add_rule_from_form_with_music(&store, Trigger::Any, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "", volume: "15" }).is_err());
+        assert!(add_rule_from_form_with_music(&store, Trigger::Tv, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "Jazz", volume: "" }).is_err());
+        assert_eq!(store.load_auto().unwrap().rules.len(), 2);
+    }
+
+    #[test]
+    fn what_a_rule_starts_speaks_the_language() {
+        crate::i18n::tests::in_language("xx", || {
+            let marked = |s: &str| s.starts_with("xx: ");
+            let (sp, store) = rig();
+            sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+            let said = Auto::default().tick(&sp, &store, &rules(&[LINE]), SEVEN, at(0)).unwrap().unwrap();
+            assert!(marked(&said), "{said}");
+            for (line, setup) in [(LINE, 0), ("any 07:00-09:00 +play Nothing", 1), ("any 07:00-09:00 +play Focus", 1), (LINE, 2)] {
+                let (sp, store) = rig();
+                if setup == 2 {
+                    sp.refuse_queue(true);
+                }
+                let said = Auto::default().tick(&sp, &store, &rules(&[line]), SEVEN, at(0)).unwrap().unwrap();
+                assert!(marked(&said), "{said}");
+            }
+            let (sp, store) = rig();
+            let mut auto = started(&sp, &store, LINE);
+            sp.cut_buttons(true);
+            auto.tick(&sp, &store, &rules(&[LINE]), 9 * 60, at(10)).unwrap();
+            let said = auto.tick(&sp, &store, &rules(&[LINE]), 9 * 60, at(10) + GRACE).unwrap().unwrap();
+            assert!(marked(&said), "{said}");
+            sp.cut_buttons(false);
+            let said = auto.tick(&sp, &store, &rules(&[LINE]), 9 * 60, at(30) + GRACE).unwrap().unwrap();
+            assert!(marked(&said), "{said}");
+        });
+    }
+}

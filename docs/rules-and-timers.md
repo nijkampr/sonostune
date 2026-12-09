@@ -52,6 +52,19 @@ sonostune auto add tv 22:00-07:00 Late +ceiling 25     a profile and a ceiling t
 
 It only turns a volume down, and only while sonostune runs it: the window (the automatic profiles switch can be on or off), `sonostune auto` or `sonostune ceiling watch`. A ceiling is not tied to the first rule that fits, which is the rule that picks the profile: the lowest `+ceiling` of every rule that fits right now (and applies to the speaker) holds, whichever rule is in charge of the profile. So a `+ceiling` rule written after a `tv` rule still caps the room while the `tv` rule is in charge. When no rule with a ceiling fits any more, the cap is gone and nothing is put back: the volume stays where it is. The room's own ceiling (see Volume ceiling) holds the whole time, and the lowest counts. A rule that only sets a ceiling changes nothing on the speaker. The phone's clock rules don't enforce it.
 
+**Start music.** A rule with a time and no source (a clock rule, `any 07:00-09:00 ...`) can start a Sonos favourite when its time begins. Write `+play "Morning radio"` after the profile or the group, and `+volume 15` if the music should start at that volume. "At 07:00 on weekdays, group the kitchen and the bathroom and start the morning radio at volume 15" is one rule:
+
+```bash
+sonostune auto add any 07:00-09:00 +lead Kitchen, Bathroom +play "Morning radio" +volume 15
+sonostune auto add any 07:00-09:00 +play "Morning radio"       no volume: the volume stays as it is
+```
+
+The music starts once, in the minute the rule begins. Starting sonostune later inside the time, or turning the rules on then, starts nothing. The name is the name of the favourite on the speaker (see `sonostune favourites`), capitals don't matter. Only a station or a single song can start: a playlist or an album would replace the queue, and nobody is there to say yes, so sonostune says so and starts nothing. A rule that follows the TV or the music can't use `+play`, and neither can `+join` (use `+lead`).
+
+A room that is already playing (or plays with another room) is left alone, and the answer says so. A room that is paused or stopped is free. The volume never goes above the room's ceiling or the rule's own `+ceiling`.
+
+When the rule ends, the music is paused, but only if it is still the favourite the rule started and it is playing. If you picked something else, or paused it yourself, nothing is sent. The volume goes back after the pause. The note for a kill or a power cut holds a short code for the music, never its address or anything the speaker keeps with the favourite, so the next start pauses it the same way, and only while it is still that music. The phone's clock rules leave `+play` to the window and `sonostune auto`. In the window, the rule form has a box for the favourite and one for the volume once you fill in a time with the source "any".
+
 Rules that group run on a computer or in the window. The phone's clock rules (below) switch profiles, the status light and the button lock, and don't group.
 
 **What it does.** It looks when the speaker says the source changed (see [Live updates](window.md#live-updates)) and once a minute for the time windows. When the rule in charge changes, it applies that profile and keeps the sound from before the first switch. The switch can be undone with the normal undo. When the source goes away (the TV turns off, the music stops) and no rule fits for 90 seconds, it puts back what the switches changed. The wait is so a paused film doesn't flip the sound back and forth. If you turn the switch off or remove the rule that is on, the sound goes back at once. It leaves the rest alone: a volume you set with the remote stays, and so does any setting you changed by hand while a rule was on.
