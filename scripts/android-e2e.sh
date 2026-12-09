@@ -316,6 +316,143 @@ grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashe
 [ "$(window_events "$LOOP_LINE")" -le "$LOOP_LIMIT" ] || fail "the Rust side called a closed window after the app opened again"
 echo "PASSED: the app stayed quiet when its window closed and opened again"
 
+# 6b. What the phone checklist (#33) leaves to a person, lines 2 to 4 (#205): the keyboard, the screen edges, and Back. The
+# window is open again with no speaker yet, so it shows the address box. A person types the fake's address there, and the
+# window then shows the room screen, which has the sound screen one tap away.
+# android-ui.py reads the window's tree (uiautomator, which sees the controls through the screen reader bridge). Exit 2 from it
+# means "not ready yet" (no tree, not turned yet) and is tried again; exit 1 is a real answer and fails at once.
+UI="python3 -I scripts/android-ui.py"
+ui_dump() {
+  for _ in 1 2 3; do
+    if adb shell uiautomator dump /sdcard/e2e-ui.xml > /dev/null 2>&1 && adb pull /sdcard/e2e-ui.xml "$1" > /dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+# has_control <word>...: the window shows a control with one of these names (the dump is kept as $OUT/ui.xml)
+has_control() { ui_dump "$OUT/ui.xml" && $UI find "$OUT/ui.xml" "$PKG" "$@" > /dev/null; }
+# tap_control <word>...: tap the middle of that control
+tap_control() {
+  ui_dump "$OUT/ui.xml" || return 1
+  spot=$($UI find "$OUT/ui.xml" "$PKG" "$@") || return 1
+  set -- $spot
+  adb shell input tap "$1" "$2"
+}
+box_text() { ui_dump "$OUT/ui.xml" && $UI text "$OUT/ui.xml" "$PKG"; }
+ime_shown() { adb shell dumpsys input_method | tr -d '\r' | grep -q 'mInputShown=true\|isInputViewShown=true'; }
+# tap_box: tap the middle of the text box, as a finger does
+tap_box() {
+  ui_dump "$OUT/ui.xml" || return 1
+  b=$(grep -o '<node [^>]*class="android.widget.EditText"[^>]*>' "$OUT/ui.xml" | head -n 1 | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | grep -o '[0-9][0-9]*' | tr '\n' ' ')
+  set -- $b
+  [ -n "${1:-}" ] || return 1
+  adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+}
+# upright, and the phone does not turn by itself while the test runs
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 0
+# an emulator with a hardware keyboard hides the on-screen one; a phone has none
+adb shell settings put secure show_ime_with_hard_keyboard 1
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard > /dev/null 2>&1
+
+# the window after the search: the box for the address is there
+wait_for 150 "the window shows the address screen" has_control connect
+adb exec-out screencap -p > "$OUT/address-screen.png" 2>/dev/null || true
+cp "$OUT/ui.xml" "$OUT/ui-address-screen.xml"
+
+# Keyboard: tap the box, the keyboard comes up, digits, a dot and a colon arrive, backspace takes one away
+wait_for 30 "the address box is tapped" tap_box
+wait_for 30 "the keyboard came up after tapping the address box" ime_shown
+adb exec-out screencap -p > "$OUT/keyboard.png" 2>/dev/null || true
+adb shell input text "10.0.2.2:14009"
+typed_is() { [ "$(box_text | tr -d '\r\n')" = "$1" ]; }
+sleep 3
+adb exec-out screencap -p > "$OUT/typed.png" 2>/dev/null || true
+ui_dump "$OUT/ui-typed.xml" || true
+adb logcat -d | grep -i 'key\|ime\|text' | tail -n 40 > "$OUT/typed-logcat.txt" 2>&1 || true
+# The box's text shows in the window's tree on some Android versions only. Where it does, it is compared here. Either way the
+# address is proved below: the extra "9" is taken off by backspace, so only the right address reaches the fake, and only then does
+# the room screen come up.
+box_text_seen=no
+for _ in $(seq 1 15); do typed_is "10.0.2.2:14009" && { box_text_seen=yes; break; }; sleep 1; done
+adb shell input keyevent KEYCODE_DEL
+if [ "$box_text_seen" = yes ]; then
+  wait_for 30 "the text typed in the address box arrived, and backspace took one character away" typed_is "10.0.2.2:1400"
+else
+  echo "note: the window's tree does not show the box's text; the address is checked by connecting to the fake below"
+  sleep 3
+fi
+adb exec-out screencap -p > "$OUT/typed-after-backspace.png" 2>/dev/null || true
+# a hint that is still showing means nothing arrived: the box fills with text, the hint goes
+echo "the address box was typed into (see typed.png and typed-after-backspace.png)"
+
+# Connect, the way a person does, with the connect button. The fake answers and the room screen comes up.
+wait_for 30 "the connect button is tapped" tap_control connect
+wait_for 90 "the room screen is up, so the address that was typed (digits, dots, a colon, one backspace) reached the fake (it has a sound button)" has_control sound
+echo "PASSED: the keyboard opened and the address box got what was typed"
+adb exec-out screencap -p > "$OUT/room-screen.png" 2>/dev/null || true
+cp "$OUT/ui.xml" "$OUT/ui-room-screen.xml"
+
+# Screen edges: nothing a person reads or taps lies under the status bar or the navigation bar, upright and sideways.
+# The frames of the bars come from dumpsys window; the controls and their places from the tree.
+density=$(adb shell wm density | tr -d '\r' | grep -o '[0-9][0-9]*' | tail -n 1)
+edges_check() {
+  label=$1
+  orientation=$2
+  for _ in $(seq 1 30); do
+    ui_dump "$OUT/ui-edges-$label.xml" || { sleep 2; continue; }
+    adb shell dumpsys window > "$OUT/window-$label.txt" 2>&1
+    $UI edges "$OUT/ui-edges-$label.xml" "$OUT/window-$label.txt" "$PKG" "$orientation" "$density" > "$OUT/edges-$label.txt" 2>&1
+    code=$?
+    cat "$OUT/edges-$label.txt"
+    if [ "$code" -eq 0 ]; then
+      adb exec-out screencap -p > "$OUT/edges-$label.png" 2>/dev/null || true
+      echo "ok: nothing is drawn under the system bars, $label"
+      return 0
+    fi
+    [ "$code" -eq 2 ] || { adb exec-out screencap -p > "$OUT/edges-$label.png" 2>/dev/null || true; fail "something is drawn under the system bars, $label (see $OUT/edges-$label.png and edges-$label.txt)"; }
+    sleep 2
+  done
+  adb exec-out screencap -p > "$OUT/edges-$label.png" 2>/dev/null || true
+  fail "could not check the screen edges, $label: the window's controls never showed (see $OUT/edges-$label.txt)"
+}
+edges_check upright portrait
+adb shell settings put system user_rotation 1
+edges_check sideways landscape
+# the other way up: the bars and the camera hole swap sides
+adb shell settings put system user_rotation 3
+edges_check sideways-the-other-way landscape
+adb shell settings put system user_rotation 0
+edges_check upright-again portrait
+echo "PASSED: nothing is drawn under the status bar or the navigation bar, upright and sideways"
+
+# Back: from the sound screen to the room screen, then out of the app. The log lines are the app's own (MainActivity.onBackPressed).
+back_lines() { adb logcat -d -s sonostune | grep -c "$1"; }
+ours_on_top() { top_activity | grep -q "$PKG"; }
+wait_for 30 "the sound button is tapped" tap_control sound
+wait_for 30 "the sound screen is up (it has a back button)" has_control back
+adb exec-out screencap -p > "$OUT/sound-screen.png" 2>/dev/null || true
+back_before=$(back_lines 'back: one screen back')
+adb shell input keyevent KEYCODE_BACK || fail "could not press Back"
+wait_for 30 "Back on the sound screen went to the room screen" has_control sound
+[ "$(back_lines 'back: one screen back')" -gt "$back_before" ] || fail "the room screen came up, but the app did not log that it took Back"
+ours_on_top || fail "Back on the sound screen left the app"
+echo "ok: Back stayed in the app"
+leave_before=$(back_lines 'back: nothing to go back to')
+adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the room screen"
+wait_for 30 "the app took Back on the room screen as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
+gone() { ! ours_on_top; }
+wait_for 30 "the app is not on top any more" gone
+echo "PASSED: Back went from the sound screen to the room screen, and from there out of the app"
+# the app left with Back: open it again, so step 7 starts with the window open as it did before step 6b
+mark_logcat
+adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start again after Back"
+wait_for 60 "the window is open again after Back" ours_on_top
+sleep 5
+
 # 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
 # folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the
 # window writes when a room is picked: address, id and room name, tab separated. Then press the widget's buttons the way

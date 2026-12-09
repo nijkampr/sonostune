@@ -16,9 +16,14 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.View;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -73,6 +78,11 @@ public class MainActivity extends GameActivity {
         // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
         current = this;
         super.onCreate(savedInstanceState);
+        keepClearOfTheBars();
+        // Android 16 and newer ignore the opt-out in the manifest for an app built for them and send Back here instead of to onBackPressed
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
+        }
         askForLocalNetwork();
         askMicWhenToldTo(getIntent());
         Shortcuts.publishAsync(this);
@@ -197,6 +207,14 @@ public class MainActivity extends GameActivity {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // Back as a key, when the manifest's opt-out is honoured. The window's text input takes it before the activity's onBackPressed
+        // would (the emulator test saw Back vanish on Android 16, #205), so it is answered here, on key up as the system does.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                onBackPressed();
+            }
+            return true;
+        }
         int direction = VolumeKeys.direction(event.getKeyCode());
         if (direction != 0) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -217,6 +235,44 @@ public class MainActivity extends GameActivity {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /**
+     * Android 15 and newer draw every app edge to edge: under the status bar, the gesture bar and the camera hole, and under the keyboard
+     * (the manifest's resize is gone). The window library draws where it is given and knows nothing of those, so its title and buttons
+     * landed under the clock (found by the emulator test on Android 16, #205). The view that holds the window gets the space as padding.
+     * Older Androids already keep the window clear of the bars: the padding is then nothing.
+     */
+    private void keepClearOfTheBars() {
+        // the strips the window does not draw on show the window's own colour, the app's dark one
+        getWindow().getDecorView().setBackgroundColor(0xFF0A0B0D);
+        View content = findViewById(android.R.id.content);
+        ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
+            Insets space = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(space.left, space.top, space.right, space.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+    }
+
+    /**
+     * Back (#205). On the sound screen it goes one screen back to the room; anywhere else it does what Back does for any app. Both
+     * ways in end here: the system's Back callback (Android 13 and newer, when it is on) and onBackPressed (when the manifest turns it off).
+     */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        boolean took;
+        try {
+            took = Bridge.backPressed();
+        } catch (RuntimeException e) {
+            // a panic in the Rust side arrives as an exception: Back leaves, as it would without it
+            Log.w("sonostune", "back failed", e);
+            took = false;
+        }
+        Log.i("sonostune", took ? "back: one screen back" : "back: nothing to go back to, leaving");
+        if (!took) {
+            super.onBackPressed();
+        }
     }
 
     /** The text size was changed in the phone's settings. The activity is kept (the manifest lists fontScale), so the window follows it from here. */

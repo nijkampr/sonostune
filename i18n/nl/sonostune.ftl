@@ -181,6 +181,19 @@ window-phone-sound = geluid
 window-phone-sound-tip = Bas, hoge tonen en de andere geluidsinstellingen van deze kamer.
 # The phone's button from the sound settings back to the room. Short: it is a label.
 window-phone-back = terug
+# The phone's buttons from the room screen to the screens for favourites, the sleep timer, alarms and the queue. Short: they are labels.
+window-phone-favourites = favorieten
+window-phone-favourites-tip = Speel een van de favorieten af die je in de Sonos-app hebt bewaard.
+window-phone-sleep = slaaptimer
+window-phone-sleep-tip = Zet de muziek na een tijdje uit.
+window-phone-alarms = wekkers
+window-phone-alarms-tip = Bekijk wekkers, zet ze aan of uit en voeg er een toe.
+window-phone-queue = wachtrij
+window-phone-queue-tip = Bekijk de nummers die klaarstaan, speel er een af of haal er een weg.
+# Said on the sleep timer screen when nothing plays any more.
+window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Start eerst wat muziek en zet dan de timer.
+# Said on the sleep timer screen while no timer is set.
+window-phone-sleep-none = Er is geen slaaptimer ingesteld. Kies hoe lang de muziek moet spelen.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
@@ -458,6 +471,8 @@ window-queue-down = omlaag
 window-queue-down-tip = Zet dit nummer een plek lager.
 window-queue-remove = verwijderen
 window-queue-remove-tip = Haalt dit nummer uit de wachtrij.
+# The phone's second press for taking a track out of the queue. Short: it is a label.
+window-phone-queue-yes-remove = ja, haal dit nummer weg
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.
