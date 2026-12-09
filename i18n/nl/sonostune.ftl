@@ -4458,6 +4458,37 @@ auto-play-volume-stays = Het volume blijft waar het is, zodat het niet luider wo
 
 # In the list of what was left alone because it changed since: the music a rule started.
 recover-item-music = de muziek
+# { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. Said in the window after a soft alarm is made.
+soft-added-window = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
+# The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
+window-alarm-soft = zacht beginnen, over { $time }
+# Shown under the alarm row while the soft choice is on.
+window-alarm-soft-note = Een zachte wekker begint stil en stijgt naar zijn volume, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar zacht.
+# The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
+window-sleep-fade = uitfaden over de laatste { $time }
+# Shown when the pointer rests on the sleep fade choice.
+window-sleep-fade-tip = De fade werkt alleen zolang sonostune open is. Als je het sluit, stopt de slaaptimer de muziek nog steeds, maar zonder fade.
+# Shown beside the stop button while a sleep timer with a fade waits for its fade.
+window-sleep-fade-waiting = fade aan het eind
+# Shown when the pointer rests on the stop button of a sleep timer with a fade.
+window-sleep-fade-stop-hover = Als je dit stopt of het venster sluit, stopt de fade. De slaaptimer op de speaker blijft staan en stopt de muziek nog steeds.
+# The label of the box for a rule's volume ceiling, in the rule form.
+window-auto-ceiling = volumegrens
+# Hint in the ceiling box. Leave it empty for no ceiling.
+window-auto-ceiling-hint = geen
+# Shown when the pointer rests on the ceiling box.
+window-auto-ceiling-tip = Zolang deze regel past, wordt een volume boven dit getal, van 1 tot 100, omlaag gezet. Dit gebeurt alleen zolang sonostune draait. Laat het leeg voor geen grens.
+# Said in the window when a sleep timer with a fade is stopped while it waits for the fade.
+window-sleep-fade-stopped = De fade is gestopt. De slaaptimer op de speaker blijft staan en stopt de muziek nog steeds, zonder fade.
+# Said in the window when a time is picked with the fade choice on while a fade by hand runs.
+window-sleep-fade-skipped = Er loopt een fade, dus de slaaptimer is ingesteld zonder fade. Stop de fade en kies de tijd opnieuw om allebei te krijgen.
+# Shown when the pointer rests on the sleep fade choice while it is greyed out.
+window-sleep-fade-busy = Er loopt al een fade of er wacht er een. Stop die eerst en probeer het dan opnieuw.
+# Shown beside the stop button while the volume of a sleep timer with a fade is going down, in the last part of the timer.
+window-sleep-fade-now = nu aan het uitfaden
+# Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
+window-soft-climb-stopped = Een zachte wekker is gestopt met stijgen door een probleem in sonostune. Sluit het venster en open het opnieuw om hem weer te starten. Tot dan gaat een zachte wekker af op zijn stille beginvolume.
+
 
 # The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
 version-newer = Er is een nieuwere versie van sonostune: { $latest }. Jij hebt { $current }.

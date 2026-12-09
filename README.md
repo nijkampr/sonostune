@@ -87,7 +87,7 @@ sonostune --room Kitchen ...  one command for another room
 
 - **Profiles by themselves.** `sonostune auto` (or the window) switches profiles by source and time of day, following your rules. A rule with a time can also start a favourite, like `+play "Morning radio" +volume 15`.
 - **A profile for a while.** `sonostune late --for 2h` switches, and puts the sound from before back when the time is up.
-- **Sleep timer, fades and alarms.** `sleep 45m --fade 5m`, `fade out 20m`, `alarm add 07:00 --soft 10m`.
+- **Sleep timer, fades and alarms.** `sleep 45m --fade 5m`, `fade out 20m`, `alarm add 07:00 --soft 10m`. The window has all three.
 - **A volume ceiling.** `sonostune ceiling 40` turns any louder volume down while sonostune runs.
 
 See [Rules, timers and alarms](docs/rules-and-timers.md).
