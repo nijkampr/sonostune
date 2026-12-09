@@ -1107,6 +1107,20 @@ fn playing_from_the_spotify_app_is_spotify_and_its_art_comes_from_the_speaker() 
     assert_eq!(n.art, Some(format!("http://{}/getaa?s=1&u=x-sonos-vli%3ARINCON_FAKE01400%3A2%2Cspotify%3A6f3a9c", fake.addr)));
 }
 
+#[test]
+fn the_art_request_keeps_the_account_serial_but_nothing_shown_does() {
+    use sonostune::ui::json;
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    fake.set("MediaURI", "x-rincon-queue:RINCON_FAKE01400#0");
+    fake.set("TrackURI", "x-sonos-spotify:spotify%3atrack%3a1?sid=9&flags=8232&sn=SECRET1");
+    fake.set("TrackMeta", "<DIDL-Lite><item><dc:title>Song</dc:title></item></DIDL-Lite>");
+    let n = playback::now(&sp, None).unwrap();
+    assert!(n.art.as_deref().unwrap().contains("sn%3DSECRET1"), "the speaker is asked with the full address");
+    let out = json::now(sp.player(), &n);
+    assert!(!out.contains("SECRET1"), "{out}");
+}
+
 /// Put the fake on a radio station that says what it plays now.
 fn radio_playing(fake: &Fake, now: &str) {
     fake.set("MediaURI", "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=SECRET-ACCOUNT");

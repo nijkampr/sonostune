@@ -6,7 +6,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
-- **Spotify shows its album art in the window, and says it is Spotify.** When you played from the Spotify app, the art was a plain square and the source read "an internet stream". The window now asks the speaker for its own copy of the art, and the source reads Spotify. Not tried on a real speaker yet. Tell us if the square is still there.
+- **Spotify shows its album art in the window, and says it is Spotify.** When you played from the Spotify app, the art was a plain square and the source read "an internet stream". The window now asks the speaker for its own copy of the art, and the source reads Spotify. Not tried on a real speaker yet. If the square is still there, open an issue on GitHub. The art address that `now` shows leaves out your account number.
 
 ## 0.4.0 (2026-12-08)
 

@@ -315,6 +315,33 @@ pub fn art_from_speaker(source: &Source, art: Option<String>, track: &str, base:
     Some(format!("{base}/getaa?s=1&u={encoded}"))
 }
 
+/// An art address as it may be shown or written down: the account serial number (`sn=`) in the address of what is playing
+/// is taken out, written plainly or percent-encoded inside the `u=` part. The address the speaker is asked for keeps it.
+pub fn art_for_show(art: &str) -> String {
+    let low = art.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut at = 0;
+    while at < art.len() {
+        let rest = &low[at..];
+        let key = ["sn=", "sn%3d"].into_iter().find(|k| rest.starts_with(k));
+        let after_delimiter = at > 0 && ["?", "&", ";", "%3f", "%26"].iter().any(|d| low[..at].ends_with(d));
+        match key {
+            Some(k) if after_delimiter => {
+                out.push_str(&art[at..at + k.len()]);
+                let value = &rest[k.len()..];
+                let end = value.find(['&', '#']).into_iter().chain(value.find("%26")).chain(value.find("%23")).min().unwrap_or(value.len());
+                at += k.len() + end;
+            }
+            _ => {
+                let c = art[at..].chars().next().unwrap_or(' ');
+                out.push(c);
+                at += c.len_utf8();
+            }
+        }
+    }
+    out
+}
+
 /// A web address for the album art. `base` is the speaker's own address
 /// ("http://192.168.1.20:1400"), for art given as a path on the speaker.
 /// Anything that isn't a web address or such a path gives None.
@@ -365,6 +392,10 @@ mod tests {
         assert_eq!(c("x-sonosapi-hls-static:ST%3a1?sid=254"), Source::Stream);
         assert_eq!(c("x-sonosapi-hls-static:spotifyfoo?sid=254"), Source::Stream);
         assert_eq!(c("x-sonosapi-hls:spotify%3atrack%3a1"), Source::Spotify);
+        assert_eq!(c("x-sonosapi-hls:r%3a123?sid=9&flags=8"), Source::Spotify, "Spotify's number on the plain hls address");
+        assert_eq!(c("x-sonosapi-hls-static:ST%3a1?SID=12&flags=8"), Source::Spotify, "the key in capitals");
+        assert_eq!(c("x-sonosapi-hls:r%3a123?SID=9"), Source::Spotify);
+        assert_eq!(c("x-sonosapi-hls:r%3a123?sid=90"), Source::Radio);
         assert_eq!(c("x-sonosapi-hls:r%3a123?sid=254"), Source::Radio, "radio stays radio");
         assert_eq!(c("x-rincon-mp3radio://stream.example/live"), Source::Radio);
         assert_eq!(c("x-sonosapi-stream:s1234?sid=254"), Source::Radio);
@@ -523,6 +554,23 @@ mod tests {
         let q = art_from_speaker(&Source::Spotify, None, "x-sonos-spotify:spotify%3atrack%3a1?sid=9&flags=8232", "http://192.168.1.20:1400/").unwrap();
         assert_eq!(q, "http://192.168.1.20:1400/getaa?s=1&u=x-sonos-spotify%3Aspotify%253atrack%253a1%3Fsid%3D9%26flags%3D8232");
         assert!(art_url(&q, base).is_some(), "what we build is a plain address");
+    }
+
+    #[test]
+    fn the_account_serial_never_shows_in_an_art_address() {
+        let shown = |a: &str| art_for_show(a);
+        assert_eq!(shown("http://h:1400/getaa?s=1&u=x-sonos-spotify%3Aspotify%253Atrack%253A1%3Fsid%3D9%26flags%3D8232%26sn%3DSECRET1"), "http://h:1400/getaa?s=1&u=x-sonos-spotify%3Aspotify%253Atrack%253A1%3Fsid%3D9%26flags%3D8232%26sn%3D");
+        assert_eq!(shown("http://h:1400/getaa?s=1&u=x%3Fsn%3DSECRET1%26flags%3D8"), "http://h:1400/getaa?s=1&u=x%3Fsn%3D%26flags%3D8", "first parameter, more after it");
+        assert_eq!(shown("http://h:1400/getaa?u=x&sn=SECRET1&flags=8"), "http://h:1400/getaa?u=x&sn=&flags=8");
+        assert_eq!(shown("http://h:1400/getaa?u=x%26SN%3dSECRET1"), "http://h:1400/getaa?u=x%26SN%3d", "any case");
+        assert_eq!(shown("http://h:1400/getaa?s=1&u=x%2Csn%3Dkept"), "http://h:1400/getaa?s=1&u=x%2Csn%3Dkept", "only a parameter named sn");
+        assert_eq!(shown("http://h:1400/getaa?s=1&u=y&bison=1"), "http://h:1400/getaa?s=1&u=y&bison=1");
+        assert_eq!(shown("http://h:1400/ä?x=ü"), "http://h:1400/ä?x=ü");
+        assert_eq!(shown(""), "");
+        // the address we ask the speaker for keeps it
+        let ask = art_from_speaker(&Source::Spotify, None, "x-sonos-spotify:spotify%3atrack%3a1?sid=9&sn=SECRET1", "http://h:1400").unwrap();
+        assert!(ask.contains("sn%3DSECRET1"), "{ask}");
+        assert!(!art_for_show(&ask).contains("SECRET1"));
     }
 
     #[test]
