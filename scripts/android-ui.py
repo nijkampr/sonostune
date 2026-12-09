@@ -82,6 +82,18 @@ def meets(a, b):
     return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
 
+def tree_bars(found):
+    """The bars as the window's own tree lists them (the decor's background views), as {name: [rect]}."""
+    ids = {"android:id/statusBarBackground": "the status bar", "android:id/navigationBarBackground": "the navigation bar"}
+    out = {}
+    for n in found:
+        name = ids.get(n.get("resource-id"))
+        r = rect(n.get("bounds"))
+        if name and r and r[2] > r[0] and r[3] > r[1] and r not in out.setdefault(name, []):
+            out[name].append(r)
+    return out
+
+
 def edges(ui, window, package, orientation, density):
     found = nodes(ui, package)
     if not found:
@@ -99,6 +111,10 @@ def edges(ui, window, package, orientation, density):
             frames = bars(f.read())
     except OSError:
         frames = {}
+    for name, fs in tree_bars(found).items():
+        for f in fs:
+            if f not in frames.setdefault(name, []):
+                frames[name].append(f)
     if "the status bar" not in frames and density:
         # the system did not say: a status bar is 24 dp tall on every phone we know
         frames["the status bar"] = [(0, 0, width, int(24 * density / 160))]

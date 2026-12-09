@@ -369,6 +369,10 @@ wait_for 30 "the keyboard came up after tapping the address box" ime_shown
 adb exec-out screencap -p > "$OUT/keyboard.png" 2>/dev/null || true
 adb shell input text "10.0.2.2:14009"
 typed_is() { [ "$(box_text | tr -d '\r\n')" = "$1" ]; }
+sleep 3
+adb exec-out screencap -p > "$OUT/typed.png" 2>/dev/null || true
+ui_dump "$OUT/ui-typed.xml" || true
+adb logcat -d | grep -i 'key\|ime\|text' | tail -n 40 > "$OUT/typed-logcat.txt" 2>&1 || true
 wait_for 30 "the text typed in the address box arrived (digits, dots, a colon)" typed_is "10.0.2.2:14009"
 adb shell input keyevent KEYCODE_DEL
 wait_for 30 "backspace took one character away" typed_is "10.0.2.2:1400"
