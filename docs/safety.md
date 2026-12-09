@@ -1,0 +1,96 @@
+# Safety, backups and your files
+
+## What sonostune puts back
+
+Anything sonostune changes on the speaker to do its job goes back when it is done, however it ends: finished, stopped, failed, or killed.
+
+- **A measurement** puts the volume, the measured setting (Trueplay or another), the source and the group back. The noise never plays louder than volume 40. See [Measuring](measuring.md).
+- **A fade,** an announcement and a profile for a while (`--for`) put the volume, the music and the sound back. See [Playing music](music.md) and [Rules, timers and alarms](rules-and-timers.md).
+- **Moving music** and **switching to a line-in** put the rooms back if they fail half way. See [Rooms, groups and sources](rooms.md).
+- **After a kill or a power cut,** a note on disk lets the next start put back what still looks like ours. It leaves what you changed yourself. `sonostune recover` does it by hand, and `sonostune recover --forget` throws the note away.
+- **Undo** puts back the sound from before your last change, for each room.
+- **UPnP.** sonostune never changes the speaker's UPnP switch. See [Troubleshooting](troubleshooting.md).
+
+What it does not do: it never reads, logs or stores account tokens from the speaker, and it never writes a raw notice from the speaker to disk. A favourite or an alarm can carry details of your music account. Those go back to the speaker as they came and are never shown, logged or saved. A check report leaves out account tokens, serial numbers, hardware addresses and unit ids. It makes no noise on the speaker without you starting it.
+
+## Music from the Spotify app or AirPlay
+
+`say`, `announce`, `line-in`, `move` and `measure` (and `sub-helper`) put your music back by loading its address again. That works for the queue, a radio station and the TV. Music you started from the Spotify app or from AirPlay is a link to that app, and sonostune can't start it again. So before anything changes, sonostune looks at what plays. If it is one of those, it says so and asks, for example "Spotify is playing in Den, and sonostune can't put it back. If it is interrupted, you start it again in the app. Go on?" Answer no and nothing changes. `move` asks in its own words: moving may stop the music, and then you start it again in the app. The window asks the same way (a dialog, or a tick box in the measure box).
+
+In a script there is nobody to ask: without `--anyway` the command stops, changes nothing and gives the error code `cant_put_back`. If several rooms play such a session (`announce --all`), the message names all of them. Add `--anyway` to go on. If something does not come back, the message names the source, for example "did not go back to Spotify". Only the start of the address is read to tell these apart, never the whole address. `measure` has no `--json`, so it has no code there.
+
+After a kill (a power cut, a closed terminal) only the TV, the line-in and the queue come back by themselves, because the note may not keep an address with account details in it. The message says so and tells you to start the rest again in the Sonos app.
+
+## Back up and put back
+
+Updates and factory resets can wipe your setup. One file keeps what sonostune can read of it, and one command puts it back.
+
+```bash
+sonostune backup                 writes sonostune-backup.txt in this folder
+sonostune backup house.txt       or a name you choose
+sonostune restore house.txt      shows what would change, asks, then writes it
+sonostune restore house.txt --yes   for scripts: no question
+```
+
+**What is in it:** for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
+
+**What is not in it:**
+
+- **Temporary values of an automatic rule.** If a rule is in force while you back up, the backup keeps the sound from before the rule (sonostune holds it to put back), for each setting still at the value the rule left. If you changed a setting yourself since, your value is kept. A room that is being measured at that moment is named: back up again afterwards.
+- **Trueplay tuning.** It can't be written back, so it is not saved. The Trueplay switch is, for a room that is tuned. If a room needs a tuning again, run Trueplay in the Sonos app.
+- **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
+- **Anything from your account:** no tokens, no service details.
+
+**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **back up** asks for a folder and **restore a backup** asks for the file, then shows the same list with **put back** and **cancel**.
+
+- **A room that is gone** (not on the network now) is skipped and named. So are its alarms.
+- **A room that is another model now**, or a different speaker with the same name, is skipped and named. Rooms are matched by the id the speaker keeps through a factory reset, never by name.
+- **A room that lost its sub** (or its surrounds) gets everything it has. The settings it doesn't have are named as left out.
+- **Alarms that are already there** are left alone, so putting a backup back twice never rings twice. Restore never deletes an alarm you have now that the backup doesn't.
+- **Some things are replaced, not added to.** Your pinned rooms and your automatic rules become the ones in the backup, and a saved profile with the same name as one in the backup is overwritten. The preview lists them first: every rule line and every value of a profile, and every setting with its old and new value, so a changed volume shows before you say yes.
+- **The automatic switch is never touched:** a restore writes the rules and leaves the switch where it is. If the backup had automatic profiles on, the preview and the answer say so, and you turn them on yourself.
+- **Automatic profiles in force:** a restore does not start while a room of the backup still holds a value from an automatic rule (sonostune sees this from the note it keeps, and looks again right before the first write), and the window does not start one while its automatic profiles switch is on or the sound is still being put back. While a restore preview is open or a restore runs, the switch can't be changed. Both say so: turn automatic profiles off, wait until the sound is back, then put the backup back. A rule that writes at the same time would undo the restore, or the restore would undo the rule.
+- **All rooms of the backup gone or another model:** nothing is put back, not even profiles and rules. `restore` says so, names each room and ends with a failing exit code (`nothing_restored` in `--json`).
+- **A room is not joined to a room that is playing** when you say yes, because joining would start sound there. It is skipped, and the answer names it with the command to join it yourself.
+- **A backup of a house that was grouped** puts the groups back too: rooms join the room that led them, and a room that played alone leaves its group.
+
+**If it stops halfway** (a speaker says no, or can't be reached, you press Ctrl-C, or sonostune itself crashes), nothing after that step is tried and what was written is put back as it was: settings, alarms, pinned rooms and rules. A setting that failed halfway is put back too, to what it was just before. If sonostune is killed outright, nothing can run: each room's sound from before is kept, so `sonostune undo --room "<room>"` puts it back. The answer lists what was written and put back, what could not be put back (a new profile can't be removed, and groups are left as they are, because joining or leaving can start sound) and what was not tried. Run `restore` again once the problem is fixed: what is already right is left alone. Each room's sound from before is also kept, so `sonostune undo` works for it too.
+
+**The file** is plain text, so you can read it. The first line is `sonostune-backup 1` (the version) and the last line is `end`: a file that was cut short is noticed, and a file from a newer sonostune says to update. A damaged line is named by its number. Sections start with `[room]`, `[profile]`, `[alarm]`, `[pins]` and `[rules]`, with one `key = value` per line, and settings are `set vol = 33`. A key this version doesn't know is ignored. It holds each room's id and name. Don't share it or put it somewhere public.
+
+```text
+sonostune-backup 1
+created = 1765187000
+
+[room]
+id = RINCON_000E58FE3AEA01400
+name = Living room
+model = Sonos Arc
+has = sub height tv
+group = alone
+set vol = 33
+set sub = 2
+
+[alarm]
+room = RINCON_000E58FE3AEA01400
+start = 07:30:00
+recurrence = WEEKDAYS
+volume = 25
+chime = yes
+...
+end
+```
+
+`restore` asks a question, so `--json` refuses it unless you add `--yes` (`backup` answers). With `--json --yes` nothing is shown first: you have already said yes. A backup covers every room, so neither works with `--room`.
+
+## Where your settings live
+
+One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings, the room you picked and the rooms you pinned (`pinned.txt`, one name per line) and the rooms that `pause --all` paused and has not started again (`paused.txt`: the room, the time and a number for what played, never the music's address), and the history of what played if you turned it on (`history.txt`, and `history-on` is its switch).
+
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/sonostune` |
+| Windows | `%APPDATA%\sonostune` |
+| Linux | `~/.config/sonostune` |
+
+Only you can read these files on Mac and Linux. A file in the folder that is far bigger than anything sonostune writes (over 64 KB for a profile, an undo step or the last room, over 1 MB for `auto.txt`) is not read: sonostune names the file and says to move it or delete it. Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else. If your computer has no home folder (some servers and containers), sonostune says so and saves nothing until you set `SONOSTUNE_CONFIG`. Files you edit by hand, like profiles and `auto.txt`, can be saved in Notepad: the invisible mark it adds at the start is ignored.

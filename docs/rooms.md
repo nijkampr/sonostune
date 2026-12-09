@@ -1,0 +1,91 @@
+# Rooms, groups and sources
+
+## Pinning rooms
+
+With several rooms, put the ones you use most at the top.
+
+```bash
+sonostune pin Kitchen          Kitchen goes to the top
+sonostune pin "Living Room"   and this one comes after it
+sonostune rooms               pinned rooms first, in that order, then the rest from A to Z
+sonostune unpin Kitchen       back to its place among the others
+```
+
+`rooms` marks the pinned ones, and the window's room picker (first run, and **Switch room**) lists them in the same order, with a **pin** button next to each room. Names don't need the right capitals. A room that is switched off or gone is not listed, but stays pinned, so it is back at its place when it returns. `sonostune unpin` works for it too, without the speaker being on. The list is the plain text file `pinned.txt` in your settings folder. Lines with odd characters in it are dropped. If that file can't be read, we list the rooms from A to Z, say so, and tell you to delete the file.
+
+## Grouping rooms
+
+`sonostune group Kitchen` makes the room you control play together with Kitchen. If Kitchen is already in a group, you join that group. `sonostune ungroup` takes the room out of its group again. Each command says what the group looks like afterwards, for example "Living Room now plays together with Kitchen."
+
+```
+sonostune --room "Living Room" group Kitchen
+sonostune ungroup
+```
+
+We refuse and say why when you name the room itself, a room that isn't on the network, or a room you already play with. `ungroup` on a room that is alone does nothing and says so. If a change fails, we say we aren't sure and tell you how the room is grouped now.
+
+Joining makes a room play what the other room plays. A soundbar that was on the TV loses the TV sound while it is grouped. Run `sonostune ungroup`, then `sonostune tv`, to get it back.
+
+In the window, a line under the room name shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
+
+**Volume in a group.** When a room plays together with others, `sonostune volume 20` sets the whole group, and the rooms keep their balance: a room that was half as loud as another stays half as loud. The command goes to the room that leads the group, which is how Sonos wants it. The rooms are moved the way the Sonos app moves them, so the volume you type is the group's, not each room's. A room on its own works as it always did.
+
+- `sonostune volume 20 --room-only` sets just the room you control. The others stay where they are.
+- `sonostune volume 20 --level-all` puts every room of the group at 20, whatever it was. If one room doesn't answer, we name it, and the others are still set.
+- `sonostune volume` with no number shows this room's volume, and for a group the group's volume and each room's.
+- `sonostune undo` puts every room of the group back to what it was before the change. A room that left the group since is left alone, and we say so. If this room is no longer in that group, or the speakers can't say who plays with whom, undo changes nothing and says what to do. One change keeps one undo step: a change to the bass afterwards replaces it.
+
+If we can't tell whether the room is grouped (the speaker doesn't answer the question), `volume` sets this room only, as it always did.
+
+The window shows the group in the volume section: the big slider is the whole group, each room has a slider under it, and **same level for every room** puts all of them at the level of the big slider. A room on its own shows one slider, as before.
+
+**Fast volume.** The volume slider follows your finger. The window sends the speaker one request at a time and only the last level counts, so a quick drag does not queue up behind a slow speaker. The number shows the new level at once. If the speaker ends up somewhere else (it has a volume limit, or someone used the Sonos app), the slider moves to where it really is. A drag is still one undo step.
+
+Next to the slider are **-** and **+** buttons: one tap moves the volume by 1. The speaker does the adding, so a tap goes from where the volume is now, not from what the window last saw. In a group they move the whole group and keep the balance.
+
+On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. In a group, no room goes above the limit: the group stops where its loudest room reaches it. Going down always works, and the slider ignores the limit. With the window closed or the screen off, the keys are the media notification's job (see "Lock screen player" in `android/README.md`): they move the speaker while it plays, and keep to the same limit.
+
+On Android 17 and newer the test build asks first whether it may reach the speakers on your home network, and says why: without it no speaker shows up. Choose **Allow**. If you say no, a box says what that costs and has a button to the app's page in the phone's settings. Android calls the switch **Nearby devices** (Permissions > Nearby devices). Switch it on, then come back: the window looks for speakers again by itself. The widget, the tile and the notification do not send anything until it is allowed, and say so. A clock rule that goes off without it shows a notification that opens the app. Older Android versions never ask.
+
+On Android the test build also shows a media notification with the song and the play, next and previous buttons, on the lock screen too. **Privacy:** the song, the artist and the room name are readable on the lock screen without unlocking the phone, and so are the buttons. Anyone holding the phone can pause, skip or change the volume. To get rid of it, switch notifications off for sonostune in the phone's settings. **Hide player** only hides it until you open the app again. The notification, and the volume keys for the speaker, need the notification permission: the app asks when you first pick a speaker, and says why. If you say **Not now**, or say no in Android's own box, it asks once more the next time you open the app, and then not again. Without it there is no lock screen player and the volume keys stay the phone's own. The keys are the speaker's only while it plays. **Battery:** while the speaker plays and the screen is on, the phone asks it one small question every 15 seconds. With the screen off it asks once every 5 minutes, and a button press or a volume key is one request. Nothing stays awake in between, and the notification goes away after 15 minutes without music or when you press **Hide player**. A Play key that comes from a headset, a car or a Bluetooth connect only resumes the speaker if you used the app or a notification button in the last 5 minutes. On Android 8 (the oldest we build for) the lock screen's Play button cannot be told from a headset's, so it is held back the same way; the notification's own buttons always work there. This is an estimate from how often it asks, not a measurement on a phone.
+
+## Moving the music to another room
+
+`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. This room keeps its volume, goes quiet and plays on its own.
+
+**Volume.** If Kitchen is louder than this room, it is turned down first, so it never joins loud. Once Kitchen has the music, it is set to this room's volume. A room that was in the group already keeps its own. A Kitchen that can't be turned down is refused, and nothing is changed.
+
+In the window, **move music...** next to **join...** lists the other rooms.
+
+```
+sonostune --room "Living Room" move Kitchen
+```
+
+Under the hood Kitchen joins this room's group, takes over as the leader, and this room steps out. Nothing is copied, and the address of a radio station is never kept or written down.
+
+We say no, and change nothing, when:
+
+- **The TV or a line-in plays.** That sound can't move to another room.
+- **Nothing plays.**
+- **This room plays together with another room.** The music is that room's. We name the room and the command to run from there.
+- **The other room is in a group of its own, is playing something, or is set to the TV or a line-in.** Moving the music there would break the group or stop what plays, and a TV or line-in sound doesn't come back by itself. Take it out of the group or stop it first.
+
+**When something goes wrong.**
+
+- The speakers take a moment to report the new layout. We wait up to five seconds for it.
+- If the move fails half way, Kitchen is taken out again and this room keeps playing. The message says "Both rooms are as they were."
+- If the layout never shows the move, we put the rooms back and say: "The move didn't go through in time, so sonostune put the rooms back. If the music moved anyway, check Kitchen first."
+- If the layout can't be read, we don't guess and put nothing back. The message says the speakers didn't say whether it worked, and to look at Kitchen first, then this room, in the Sonos app.
+- If putting back fails, the message says to look at Kitchen first, then this room.
+- Kitchen gets its old volume back only when it is out of the group again, and two layout readings in a row say so. Until then it stays turned down, and the message says "Kitchen was turned down so it can't be louder than" this room.
+- Rooms that played together with this room keep playing, now with Kitchen.
+
+Not tested on a real speaker yet: the speaker's own hand-over of the lead.
+
+## The line-in
+
+Some speakers have a line-in, a socket for a cable (a Five or a Port, for example). `sonostune line-in` makes the room play it, and `sonostune line-in --from Shed` makes this room play what is plugged into the line-in of the Shed. The speaker with the cable keeps playing it too. In the window, **line-in...** sits next to **move music...**: it lists this room's line-in and the line-in of every other room that has one, and it is not shown at all when no room has one.
+
+**The whole group follows.** When the room leads a group, everyone in the group plays the line-in. A room that only plays along can't switch by itself, and sonostune says which room to switch from.
+
+Switching is what you asked for, so it is not put back afterwards. If the room switches but can't start, sonostune puts it back on what it played before, plays again when it was playing, and says what it did. A room that played its queue goes back to the same track, also when it was paused or stopped, and a paused room stays quiet. A speaker that answers slowly may still have switched, and the message says so. If even that fails, it says so and tells you to choose the source in the Sonos app. A speaker without a line-in says so and changes nothing, and a room you name with `--from` must have one too. A line-in can't be paused, and its sound can't move to another room. `auto add line-in ...` (see [Rules, timers and alarms](rules-and-timers.md)) still works as a rule.

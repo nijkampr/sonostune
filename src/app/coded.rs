@@ -45,7 +45,7 @@ pub enum Code {
 }
 
 impl Code {
-    /// Every code, as the README lists them.
+    /// Every code, as docs/scripts.md lists them.
     pub const ALL: [Code; 17] = [
         Code::NoSpeaker,
         Code::NoSuchRoom,
