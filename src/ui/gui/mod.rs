@@ -10,6 +10,8 @@ mod back;
 mod check;
 mod favourites;
 mod history;
+#[cfg(any(target_os = "android", test))]
+mod ime;
 mod incoming;
 mod keys;
 mod music;
@@ -205,6 +207,7 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     let cant_open = |e: winit::error::EventLoopError| msg!("window-cant-open", why = e.to_string());
     let seen = STARTED_AT.load(Ordering::SeqCst);
     let mut builder = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event();
+    let android_app = app.clone();
     builder.with_android_app(app);
     let mut event_loop = builder.build().map_err(cant_open)?;
     // the loop keeps one handle on the window's state, so it can put the speaker back without a window
@@ -213,7 +216,7 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
         let app = Rc::new(RefCell::new(App::new(cc, None)));
         *keep.borrow_mut() = Some(app.clone());
-        Ok(Box::new(Shared(app)))
+        Ok(Box::new(Shared(app, ime::Keyboard::new(android_app))))
     });
     let options = eframe::NativeOptions { renderer: eframe::Renderer::Glow, ..native_options() };
     let mut winit_app = eframe::create_native("sonostune", options, creator, &event_loop);
@@ -236,10 +239,14 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
 
 /// The window's state, shared with the Android loop (see `run_android`).
 #[cfg(target_os = "android")]
-struct Shared(std::rc::Rc<std::cell::RefCell<App>>);
+struct Shared(std::rc::Rc<std::cell::RefCell<App>>, ime::Keyboard);
 
 #[cfg(target_os = "android")]
 impl eframe::App for Shared {
+    /// The soft keyboard's text, which winit does not pass on (see `ime`).
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.1.feed(ctx, raw_input)
+    }
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         eframe::App::logic(&mut *self.0.borrow_mut(), ctx, frame)
     }
