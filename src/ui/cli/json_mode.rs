@@ -12,6 +12,8 @@ pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Profile(ProfileCmd::Restore { yes: false, .. }) => Some("restore"),
         Cmd::Room(RoomCmd::Check { watch: true, .. }) => Some("check --watch"),
         Cmd::Room(RoomCmd::Paths) => Some("paths"),
+        Cmd::More(MoreCmd::Completions { .. }) => Some("completions"),
+        Cmd::More(MoreCmd::Complete { .. }) => Some("complete"),
         Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }) => Some("alarm soft"),
         Cmd::Playback(PlaybackCmd::Recover { .. }) => Some("recover"),
         Cmd::More(MoreCmd::Play { .. }) => Some("play"),
@@ -282,7 +284,7 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::More(MoreCmd::Playlists) => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
-        Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Play { .. }) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Play { .. }) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) | Cmd::More(MoreCmd::Completions { .. }) | Cmd::More(MoreCmd::Complete { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
         Cmd::Measure(MeasureCmd::Measure { .. }) | Cmd::Measure(MeasureCmd::SubHelper { .. }) | Cmd::Measure(MeasureCmd::Seats { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]

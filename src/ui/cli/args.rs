@@ -229,6 +229,7 @@ pub(super) enum ProfileCmd {
     Party(Hold),
     /// Apply a profile by name (built in or one you saved)
     Profile {
+        #[arg(value_name = "PROFILE")]
         name: String,
         #[command(flatten)]
         hold: Hold,
@@ -239,7 +240,10 @@ pub(super) enum ProfileCmd {
     #[command(alias = "ls")]
     Profiles,
     /// Turn a profile into a short text to send to someone, or to use on another computer or phone
-    Export { name: String },
+    Export {
+        #[arg(value_name = "PROFILE")]
+        name: String,
+    },
     /// Save a profile from a text made by export. It only saves: apply it with profile <name>
     Import {
         /// The text that starts with sonostune1:
@@ -592,6 +596,23 @@ pub(super) enum MoreCmd {
     /// Open the window (the same as running sonostune on its own)
     #[command(alias = "gui")]
     Window,
+
+    /// Print a script that completes commands, options, room names and profile names when you press Tab. Pick your shell: bash, zsh, fish or powershell. The README says where to put it
+    Completions {
+        #[arg(value_enum)]
+        shell: completions::ShellKind,
+    },
+
+    /// What Tab should offer for the word being typed. The scripts from "completions" call this; it reads only the settings folder and never asks a speaker
+    #[command(hide = true)]
+    Complete {
+        /// The word being typed, which may be empty
+        #[arg(long, default_value = "")]
+        current: String,
+        /// The words typed before it, the program's name first
+        #[arg(last = true)]
+        words: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]

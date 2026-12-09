@@ -69,6 +69,7 @@ mod history_log;
 mod play_cmd;
 mod measuring;
 mod status_view;
+mod completions;
 
 pub use self::args::Cli;
 use self::args::*;

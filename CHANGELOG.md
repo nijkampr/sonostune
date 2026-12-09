@@ -4,6 +4,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### New
+
+- **Tab completion.** `sonostune completions bash` (also `zsh`, `fish` and `powershell`) prints a script for your shell. Once it is loaded, Tab finishes commands and options, and room names and profile names too. It reads only the settings folder, never the speaker. The README says where to put the script.
+
 ### Better
 
 - **One card for what plays.** The window used to show the song in one box and a "TV input, idle" box below it, even while music played. Now there is one card. Music shows the track, where it comes from, Trueplay on or off and whether the room is muted. While the TV input plays, the same card shows the TV's sound format (Atmos, Dolby and so on) in big letters. A card with nothing playing still shows the old box.

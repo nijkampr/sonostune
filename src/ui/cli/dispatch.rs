@@ -323,6 +323,12 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::More(MoreCmd::Spectrum { file, bands }) => crate::ui::spectrum::terminal_spectrum(&file, bands.clamp(4, 200))?,
 
         Cmd::More(MoreCmd::Window) => unreachable!("handled in main"),
+        Cmd::More(MoreCmd::Completions { shell }) => print!("{}", completions::script(shell)),
+        Cmd::More(MoreCmd::Complete { current, words }) => {
+            for line in crate::app::complete::candidates(&completions::tree(&help::command()), &store, &words, &current) {
+                println!("{line}");
+            }
+        }
     }
     Ok(())
 }

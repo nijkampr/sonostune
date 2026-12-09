@@ -11,6 +11,7 @@ pub mod backup;
 pub mod blind;
 pub mod check;
 pub mod coded;
+pub mod complete;
 #[cfg(feature = "measure")]
 pub mod demo;
 pub mod connect;
