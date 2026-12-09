@@ -4171,7 +4171,8 @@ mod by_address {
 
 /// Not a test: the fake speaker as a program, for the Android emulator test in CI (.github/workflows/android-e2e.yml).
 /// It plays a Spotify track, serves until it is killed (or SONOSTUNE_FAKE_SECONDS pass), and prints one line per
-/// request and per state change, so the log shows what the app did. Run: `cargo test --test fake_device
+/// request and per state change, so the log shows what the app did. A file at the path in SONOSTUNE_FAKE_RESET puts the
+/// fake back as it started (see `stock_for_the_emulator`). Run: `cargo test --test fake_device
 /// serve_for_the_emulator -- --ignored --nocapture`. It listens on the computer's own loopback only.
 #[test]
 #[ignore = "serves until killed: it is the fake speaker for the Android emulator test, not a test"]
@@ -4179,24 +4180,77 @@ fn serve_for_the_emulator() {
     let bind = std::env::var("SONOSTUNE_FAKE_BIND").unwrap_or_else(|_| "127.0.0.1:1400".into());
     let advertise = std::env::var("SONOSTUNE_FAKE_ADVERTISE").unwrap_or_else(|_| "10.0.2.2:1400".into());
     let seconds: u64 = std::env::var("SONOSTUNE_FAKE_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(1500);
+    // the phone screens' steps (favourites, sleep timer, alarms, queue) change the fake: a file here puts it back
+    let reset = std::env::var("SONOSTUNE_FAKE_RESET").ok();
     let fake = Fake::start_at(&bind, Some(&advertise));
-    spotify_playing(&fake);
+    stock_for_the_emulator(&fake);
     println!("fake speaker: listening on {bind}, telling callers {advertise}");
     let (mut seen, mut state) = (0, String::new());
+    // what the four phone screens change, printed when it changes, so the test script can check what the fake received
+    let mut changed: Vec<(&str, String)> = ["SleepTimer", "QueueUpdateID", "TrackURI", "AlarmsOn"].into_iter().map(|k| (k, String::from("?"))).collect();
     for _ in 0..seconds * 10 {
         let actions = fake.events.lock().unwrap().actions.clone();
         for a in &actions[seen..] {
             println!("fake speaker: asked {a}");
         }
         seen = actions.len();
+        if reset.as_deref().is_some_and(|p| std::fs::remove_file(p).is_ok()) {
+            stock_for_the_emulator(&fake);
+            println!("fake speaker: put back as it started");
+        }
         let now = fake.get("TransportState");
         if now != state {
             println!("fake speaker: TransportState={now}");
             state = now;
         }
+        for (key, was) in changed.iter_mut() {
+            let value = if *key == "AlarmsOn" { fake.get("Alarms").matches("Enabled=\"1\"").count().to_string() } else { fake.get(key) };
+            if value != *was {
+                println!("fake speaker: {key}={value}");
+                *was = value;
+            }
+        }
         thread::sleep(Duration::from_millis(100));
     }
     println!("fake speaker: time is up, stopping");
+}
+
+/// What the fake has for the emulator: a Spotify track playing, two favourites (a radio station, which plays at once,
+/// and a playlist), three queued songs, one alarm that is on and no sleep timer. Only made-up names and addresses.
+fn stock_for_the_emulator(fake: &Fake) {
+    spotify_playing(fake);
+    fake.set("TransportState", "PLAYING");
+    fake.set("SleepTimer", "");
+    fake.set(
+        "lib:FV:2",
+        &[fav_item(1, "Radio 2", RADIO, "object.item.audioItem.audioBroadcast"), fav_item(2, "Today's Top Hits & more", SPOTIFY, "object.container.playlistContainer")].join("\n"),
+    );
+    queue_of(fake, 3, "1");
+    fake.set(
+        "Alarms",
+        r#"<Alarms><Alarm ID="14" StartTime="07:00:00" Duration="02:00:00" Recurrence="DAILY" Enabled="1" RoomUUID="RINCON_FAKE01400" ProgramURI="x-rincon-buzzer:0" ProgramMetaData="" PlayMode="SHUFFLE_NOREPEAT" Volume="25" IncludeLinkedZones="0"/></Alarms>"#,
+    );
+}
+
+#[test]
+fn the_fake_for_the_emulator_has_what_the_four_phone_screens_read_and_goes_back_to_it() {
+    let fake = Fake::start();
+    stock_for_the_emulator(&fake);
+    let sp = fake.speaker();
+    let read = || {
+        let favs: Vec<String> = favourites::favourites(&sp).unwrap().into_iter().map(|e| e.title).collect();
+        let alarms: Vec<(String, bool)> = alarms::list(&sp, sp.player()).unwrap().rows.iter().map(|r| (r.alarm.id.clone(), r.alarm.enabled)).collect();
+        (favs, alarms, queue_edit::read(&sp).unwrap().tracks.len(), sleep::remaining(&sp).unwrap(), fake.get("TransportState"))
+    };
+    let stocked = (vec!["Radio 2".to_string(), "Today's Top Hits & more".to_string()], vec![("14".to_string(), true)], 3, None, "PLAYING".to_string());
+    assert_eq!(read(), stocked);
+    // a favourite and a sleep timer change it, and stocking again puts it all back
+    let radio = favourites::favourites(&sp).unwrap().remove(0);
+    assert_eq!(favourites::start(&sp, &radio, false).unwrap(), Started::Playing);
+    sleep::set(&sp, Some(Duration::from_secs(30 * 60))).unwrap();
+    assert_ne!(read(), stocked);
+    stock_for_the_emulator(&fake);
+    assert_eq!(read(), stocked);
 }
 
 /// "Check my system" against the fake speaker, with the real adapter. The search itself is never run here: it would send

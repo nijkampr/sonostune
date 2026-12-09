@@ -4,7 +4,7 @@ use super::*;
 use crate::adapters::login_item;
 use crate::app::auto::Wake;
 use crate::app::ports::Device;
-use crate::app::service::{self, Late, Make, OwnedWaiting, Service};
+use crate::app::service::{self, Gate, Late, Make, OwnedWaiting, Service};
 use crate::domain::Player;
 
 pub(super) fn service_cmd(cmd: ServiceCmd, store: &FileStore) -> R<()> {
@@ -62,7 +62,7 @@ impl Make for Real {
         Box::new(Late::new(move || Box::new(Watcher::start_with(Arc::new(UpnpEvents::new(&address)), SystemClock::new(), stop))))
     }
 
-    fn pace(&self, stop: Arc<AtomicBool>) -> Box<dyn crate::app::fade::Pace + Send + Sync> {
+    fn pace(&self, stop: Arc<Gate>) -> Box<dyn crate::app::fade::Pace + Send + Sync> {
         Box::new(OwnedWaiting(stop))
     }
 

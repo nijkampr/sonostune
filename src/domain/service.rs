@@ -12,7 +12,7 @@ pub const TASK: &str = "sonostune";
 
 /// How long the system waits for the service to end by itself before it stops it the hard way. The service puts the
 /// sound back in every room first, which can take a while when a speaker does not answer: this is more than that wait.
-pub const STOP_SECONDS: u32 = 40;
+pub const STOP_SECONDS: u32 = 60;
 
 /// The words after the program that start the service.
 pub const ARGS: [&str; 2] = ["service", "run"];
@@ -240,8 +240,8 @@ mod tests {
 
     #[test]
     fn the_stop_time_is_in_both_files() {
-        assert!(mac_plist("/x").contains("<key>ExitTimeOut</key><integer>40</integer>"));
-        assert!(systemd_unit("/x").contains("TimeoutStopSec=40\n"));
+        assert!(mac_plist("/x").contains("<key>ExitTimeOut</key><integer>60</integer>"));
+        assert!(systemd_unit("/x").contains("TimeoutStopSec=60\n"));
     }
 
     #[test]

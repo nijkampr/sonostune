@@ -15,6 +15,9 @@ ADDRESS=10.0.2.2:1400
 UNIT=RINCON_FAKE01400
 FAKE_LOG="$OUT/fake.log"
 mkdir -p "$OUT"
+# a file at this path makes the fake put itself back as it started (step 6c changes it); absolute, as the fake runs elsewhere
+FAKE_RESET="$(cd "$OUT" && pwd)/fake-reset"
+rm -f "$FAKE_RESET"
 
 finish() {
   status=$?
@@ -57,7 +60,7 @@ fake_said() { grep -q -- "$1" "$FAKE_LOG" 2>/dev/null; }
 
 # 1. the fake speaker: a Spotify track, playing
 echo "starting the fake speaker"
-SONOSTUNE_FAKE_BIND=127.0.0.1:1400 SONOSTUNE_FAKE_ADVERTISE="$ADDRESS" SONOSTUNE_FAKE_SECONDS=900 \
+SONOSTUNE_FAKE_BIND=127.0.0.1:1400 SONOSTUNE_FAKE_ADVERTISE="$ADDRESS" SONOSTUNE_FAKE_SECONDS=900 SONOSTUNE_FAKE_RESET="$FAKE_RESET" \
   cargo test --locked --test fake_device serve_for_the_emulator -- --ignored --nocapture > "$FAKE_LOG" 2>&1 &
 wait_for 120 "the fake speaker is listening" fake_said "listening on"
 wait_for 10 "the fake speaker is playing" fake_said "TransportState=PLAYING"
@@ -466,17 +469,101 @@ wait_for 30 "Back on the sound screen went to the room screen" has_control sound
 [ "$(back_lines 'back: one screen back')" -gt "$back_before" ] || fail "the room screen came up, but the app did not log that it took Back"
 ours_on_top || fail "Back on the sound screen left the app"
 echo "ok: Back stayed in the app"
+
 leave_before=$(back_lines 'back: nothing to go back to')
 adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the room screen"
 wait_for 30 "the app took Back on the room screen as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
 gone() { ! ours_on_top; }
 wait_for 30 "the app is not on top any more" gone
 echo "PASSED: Back went from the sound screen to the room screen, and from there out of the app"
+
 # the app left with Back: open it again, so step 7 starts with the window open as it did before step 6b
 mark_logcat
 adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start again after Back"
 wait_for 60 "the window is open again after Back" ours_on_top
 sleep 5
+
+# 6c. The four phone screens (#229): sleep timer, alarms, queue and favourites, each opened from the room screen with one step
+# taken on it, and the step checked by what the fake speaker received (the fake prints a line for each change it takes).
+# egui's controls can't be driven through uiautomator by id, but each button has its words in the tree, as the sound button does.
+# The fake is the tests' own fake speaker on this computer: nothing here reaches a real speaker or the internet. Favourites go
+# last: playing one changes what the fake plays. At the end the fake is put back as it started, for the steps after this one.
+echo "phone screens: sleep timer, alarms, queue and favourites"
+fake_acts() { grep -c -- "fake speaker: asked $1\$" "$FAKE_LOG" 2>/dev/null; }
+# a track is taken out with RemoveTrackFromQueue or RemoveTrackRangeFromQueue
+removes() { grep -c -- 'fake speaker: asked RemoveTrack' "$FAKE_LOG" 2>/dev/null; }
+more_removes() { [ "$(removes)" -gt "$1" ]; }
+more_acts() { [ "$(fake_acts "$1")" -gt "$2" ]; }
+# tap_scrolled <word>...: tap a control, scrolling first when the room's list pushed it out of sight (the tree lists it anyway)
+tap_scrolled() {
+  for _ in 1 2 3 4 5 6; do
+    ui_dump "$OUT/ui.xml" || return 1
+    spot=$($UI find "$OUT/ui.xml" "$PKG" "$@") || return 1
+    read -r x y <<< "$spot"
+    if [ "$y" -gt $((height * 85 / 100)) ]; then
+      adb shell input swipe "$mid_x" $((height * 70 / 100)) "$mid_x" $((height * 35 / 100)) 400
+    elif [ "$y" -lt $((height * 8 / 100)) ]; then
+      adb shell input swipe "$mid_x" $((height * 35 / 100)) "$mid_x" $((height * 70 / 100)) 400
+    else
+      adb shell input tap "$x" "$y"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+# open_screen <button> <something that screen shows>
+open_screen() {
+  wait_for 60 "the room screen's $1 button is tapped" tap_scrolled "$1"
+  wait_for 60 "the $1 screen is up and shows $2" has_control "$2"
+  adb exec-out screencap -p > "$OUT/screen-$(echo "$1" | tr ' ' '-').png" 2>/dev/null || true
+}
+back_to_room() {
+  wait_for 60 "the back button is tapped" tap_scrolled back
+  wait_for 60 "the room screen is back" has_control sound
+}
+
+# the sleep timer: 30 min is the second of the lengths
+open_screen "sleep timer" "30 min"
+asks=$(fake_acts ConfigureSleepTimer)
+wait_for 60 "the 30 min button is tapped" tap_scrolled "30 min"
+wait_for 60 "the fake speaker was asked for a sleep timer" more_acts ConfigureSleepTimer "$asks"
+wait_for 30 "the fake speaker holds a sleep timer of 30 minutes" fake_said "SleepTimer=00:30:00$"
+wait_for 30 "the sleep screen shows the time left" has_control "30 min left"
+back_to_room
+
+# the alarms: the fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
+open_screen "alarms" "remove"
+asks=$(fake_acts UpdateAlarm)
+wait_for 60 "the alarm's on button is tapped" tap_scrolled on
+wait_for 60 "the fake speaker was asked to change the alarm" more_acts UpdateAlarm "$asks"
+wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=0$"
+back_to_room
+
+# the queue: take the first track out, after the question
+open_screen "queue" "remove"
+asks=$(removes)
+wait_for 60 "the first remove button is tapped" tap_scrolled remove
+wait_for 60 "the screen asks first" has_control "yes, remove this track"
+[ "$(removes)" -eq "$asks" ] || fail "a track was taken out before the second press"
+wait_for 60 "the yes button is tapped" tap_scrolled "yes, remove this track"
+wait_for 60 "the fake speaker was asked to take a track out" more_removes "$asks"
+wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"
+back_to_room
+
+# the favourites: a radio station plays at once (a playlist would ask about the queue first)
+open_screen "favourites" "Radio 2"
+asks=$(fake_acts SetAVTransportURI)
+wait_for 60 "the radio station is tapped" tap_scrolled "Radio 2"
+wait_for 60 "the fake speaker was told to load the station" more_acts SetAVTransportURI "$asks"
+wait_for 30 "the fake speaker holds the station" fake_said "TrackURI=x-sonosapi-stream:s6534"
+back_to_room
+
+adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on one of the four phone screens"
+# put the fake back as it started: the steps after this one expect the Spotify track
+touch "$FAKE_RESET"
+wait_for 30 "the fake speaker was put back as it started" fake_said "put back as it started"
+echo "PASSED: sleep timer, alarms, queue and favourites each took one step, and the fake speaker received it"
 
 # 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
 # folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the

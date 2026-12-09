@@ -259,6 +259,7 @@ fn add_grouped(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOf
     }
     said.push(msg!("alarm-with-added", rooms = list_and(&rooms), room = clean_text(&me.room), minutes = i64::from(GROUP_BEFORE)));
     said.push(msg!("alarm-with-runs", command = format!("sonostune --room {} auto", regroup::shell_word(&clean_text(&me.room)))));
+    said.push(msg!("alarm-with-service", room = clean_text(&me.room)));
     if hidden {
         said.push(msg!("alarm-with-hidden", command = "sonostune auto list"));
     }
@@ -733,6 +734,7 @@ mod tests {
         assert!(said.contains("It also rings in Kitchen and Office. 3 minutes before it starts, they join Fake Room, and afterwards they go back to their own groups."), "{said}");
         let command = format!("sonostune --room {} auto", regroup::shell_word("Fake Room"));
         assert!(said.contains(&format!("keep {command} running on a computer that stays on.")), "{said}");
+        assert!(said.contains("the background service instead, it runs the rules only for the room you picked last, so the other rooms join only while Fake Room is that room."), "{said}");
         assert!(!said.contains("Another rule"), "no other rule covers the time: {said}");
         let stored = sp.stored_alarms();
         assert_eq!(stored.len(), 1);
