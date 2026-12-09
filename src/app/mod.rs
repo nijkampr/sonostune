@@ -57,6 +57,7 @@ pub mod sleep;
 pub mod tag;
 pub mod tuning;
 pub mod upnp_off;
+pub mod version;
 pub mod volume;
 pub mod web;
 

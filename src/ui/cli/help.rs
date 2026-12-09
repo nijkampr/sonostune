@@ -14,7 +14,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
     ("Play", &["now", "pause", "resume", "next", "previous", "seek", "play", "tv", "line-in", "say", "announce", "serve", "queue", "favourites", "playlists", "library", "history"]),
     ("Rooms", &["status", "rooms", "use", "pin", "unpin", "group", "ungroup", "move", "tuning", "watch", "events"]),
     ("Rules and timers", &["auto", "alarm", "sleep", "fade", "ceiling"]),
-    ("Help", &["check", "recover", "paths", "window", "completions", "help"]),
+    ("Help", &["check", "recover", "paths", "window", "completions", "version", "help"]),
 ];
 
 /// The one line of help for `help`, which clap adds itself.

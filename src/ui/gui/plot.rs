@@ -133,6 +133,78 @@ pub fn compare(ui: &mut egui::Ui, cmp: &Comparison, height: f32) -> egui::Respon
     resp
 }
 
+/// The colours of the lines on a chart with several: told apart by the legend under the chart too, never by colour alone.
+const LINE_COLOURS: [egui::Color32; 6] = [
+    ACCENT,
+    egui::Color32::from_rgb(0xFF, 0xB4, 0x4D),
+    egui::Color32::from_rgb(0x7B, 0xE0, 0x8B),
+    egui::Color32::from_rgb(0xFF, 0x7B, 0xA8),
+    egui::Color32::from_rgb(0xB9, 0x9B, 0xFF),
+    PAPER,
+];
+
+/// One line of a chart with several: its name, the level in each band, and whether it is drawn thick (the one to look at).
+pub struct Line<'a> {
+    pub name: String,
+    pub db: &'a [f64],
+    pub bold: bool,
+}
+
+/// The most the chart shows either side of the middle: whole steps of 3 dB, at least 3 and at most 15.
+pub fn range_for(lines: &[Line]) -> f64 {
+    let top = lines.iter().flat_map(|l| l.db.iter()).filter(|d| d.is_finite()).fold(0.0_f64, |m, d| m.max(d.abs()));
+    ((top / 3.0).ceil() * 3.0).clamp(3.0, 15.0)
+}
+
+/// The frequencies marked along the bottom of a chart from `lo` to `hi` Hz: round numbers inside it, at most 6, so the
+/// words never run into each other.
+pub fn ticks_between(lo: f64, hi: f64) -> Vec<f64> {
+    const ROUND: [f64; 17] = [20.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 400.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0];
+    let inside: Vec<f64> = ROUND.iter().copied().filter(|h| *h >= lo && *h <= hi).collect();
+    let step = inside.len().div_ceil(6).max(1);
+    inside.into_iter().step_by(step).collect()
+}
+
+/// Several lines on one chart (the seats side by side, the sub at each level): log frequency across, dB up, the lines
+/// in their own colours with a legend under the chart. Every line is on the same scale as `hz`.
+pub fn lines(ui: &mut egui::Ui, hz: &[f64], lines: &[Line], height: f32) -> egui::Response {
+    let (resp, painter) = ui.allocate_painter(vec2(ui.available_width(), height), Sense::hover());
+    let r = resp.rect;
+    let a = Rect::from_min_max(pos2(r.left() + 28.0, r.top() + 6.0), pos2(r.right() - 6.0, r.bottom() - 18.0));
+    let (lo, hi) = (hz.iter().copied().fold(f64::MAX, f64::min), hz.iter().copied().fold(0.0_f64, f64::max));
+    // a single band has no width: give it some, so the chart still has a place to draw
+    let (lo, hi) = if hi > lo { (lo, hi) } else { (lo / 1.2, lo * 1.2) };
+    let range = range_for(lines);
+    let x = |h: f64| a.left() + ((h.log10() - lo.log10()) / (hi.log10() - lo.log10())) as f32 * a.width();
+    let y = |db: f64| a.center().y - (db.clamp(-range, range) / range) as f32 * a.height() / 2.0;
+    let small = FontId::monospace(9.5);
+    for k in [-2.0, -1.0, 1.0, 2.0] {
+        painter.hline(a.x_range(), y(k * range / 3.0), Stroke::new(1.0, LINE));
+    }
+    painter.hline(a.x_range(), y(0.0), Stroke::new(1.0, DIM));
+    painter.text(pos2(a.left() - 4.0, y(range)), Align2::RIGHT_TOP, format!("+{range:.0}"), small.clone(), MUTED);
+    painter.text(pos2(a.left() - 4.0, y(-range)), Align2::RIGHT_BOTTOM, format!("-{range:.0}"), small.clone(), MUTED);
+    for h in ticks_between(lo, hi) {
+        painter.vline(x(h), a.y_range(), Stroke::new(1.0, LINE));
+        painter.text(pos2(x(h), a.bottom() + 5.0), Align2::CENTER_TOP, format!("{h:.0}"), small.clone(), MUTED);
+    }
+    for (i, l) in lines.iter().enumerate() {
+        let points: Vec<Pos2> = hz.iter().zip(l.db).map(|(h, d)| pos2(x(*h), y(*d))).collect();
+        painter.line(points, Stroke::new(if l.bold { 2.5 } else { 1.5 }, LINE_COLOURS[i % LINE_COLOURS.len()]));
+    }
+    resp
+}
+
+/// The legend under a chart of `lines`: a square in each line's colour, then its name.
+pub fn legend_for(ui: &mut egui::Ui, lines: &[Line]) {
+    ui.horizontal_wrapped(|ui| {
+        for (i, l) in lines.iter().enumerate() {
+            ui.label(egui::RichText::new("■").color(LINE_COLOURS[i % LINE_COLOURS.len()]));
+            ui.label(super::theme::mono(&l.name));
+        }
+    });
+}
+
 /// A frequency with its unit: `99 Hz`, `6.3 kHz`.
 pub fn hz_label(hz: f64) -> String {
     if hz >= 1000.0 {
@@ -212,6 +284,25 @@ mod tests {
             let said = when_label(1_767_225_600 + day * 86_400, 0);
             assert!(!said.contains('?'), "month {}: {said}", i + 1);
         }
+    }
+
+    #[test]
+    fn the_chart_range_grows_in_whole_steps_and_stops_at_fifteen() {
+        let line = |db: &'static [f64]| Line { name: String::new(), db, bold: false };
+        assert_eq!(range_for(&[]), 3.0, "an empty chart still has a scale");
+        assert_eq!(range_for(&[line(&[0.4, -1.0])]), 3.0);
+        assert_eq!(range_for(&[line(&[0.0, 3.1])]), 6.0);
+        assert_eq!(range_for(&[line(&[1.0]), line(&[-7.0])]), 9.0, "the biggest of any line, either way up");
+        assert_eq!(range_for(&[line(&[40.0])]), 15.0);
+        assert_eq!(range_for(&[line(&[f64::NAN, 2.0])]), 3.0, "a number that is not one is left out");
+    }
+
+    #[test]
+    fn the_ticks_stay_inside_the_chart_and_never_crowd() {
+        assert_eq!(ticks_between(50.0, 150.0), vec![50.0, 63.0, 80.0, 100.0, 125.0]);
+        assert!(ticks_between(40.0, 20_000.0).len() <= 6);
+        assert!(ticks_between(40.0, 20_000.0).windows(2).all(|w| w[0] < w[1]));
+        assert!(ticks_between(60.0, 62.0).is_empty(), "nothing round inside: no ticks, no crash");
     }
 
     #[test]

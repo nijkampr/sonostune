@@ -440,6 +440,21 @@ pub trait Web: Send + Sync {
     fn read_playlist(&self, link: &Link, within: Duration) -> R<WebPage>;
 }
 
+/// The newest published release of sonostune, as the releases page of the project says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    /// The tag, for example "v0.5.0". Only compared, never opened.
+    pub tag: String,
+    /// The notes of the release, as written there.
+    pub notes: String,
+}
+
+/// Asking where the newest release is (#211). Read-only, one question, asked only when a person asks.
+pub trait Releases: Send + Sync {
+    /// The newest published release. Says what to do next when it can't be asked.
+    fn latest(&self) -> R<Release>;
+}
+
 /// Finding speakers on the network.
 pub trait Network {
     /// Every room's main player.

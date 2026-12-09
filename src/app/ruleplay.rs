@@ -421,13 +421,40 @@ mod tests {
         use crate::app::auto::{add, add_rule_from_form_with_music, Choice, Music, Switches};
         use crate::domain::auto::Trigger;
         let store = MemStore::default();
-        add_rule_from_form_with_music(&store, Trigger::Any, "07:00", "09:00", Choice::Lead("Kitchen, Bathroom"), false, Switches::default(), Music { favourite: " Morning radio ", volume: "15" }).unwrap();
+        add_rule_from_form_with_music(&store, Trigger::Any, "07:00", "09:00", Choice::Lead("Kitchen, Bathroom"), false, Switches::default(), Music { favourite: " Morning radio ", volume: "15", ..Default::default() }).unwrap();
         assert!(add(&store, &["any", "07:00-09:00", "+lead", "Kitchen, Bathroom", "+play", "Morning radio", "+volume", "15"]).is_err(), "the same rule twice");
         // music alone is a rule, and a volume without music is told
-        add_rule_from_form_with_music(&store, Trigger::Any, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "Jazz", volume: "" }).unwrap();
-        assert!(add_rule_from_form_with_music(&store, Trigger::Any, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "", volume: "15" }).is_err());
-        assert!(add_rule_from_form_with_music(&store, Trigger::Tv, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "Jazz", volume: "" }).is_err());
+        add_rule_from_form_with_music(&store, Trigger::Any, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "Jazz", volume: "", ..Default::default() }).unwrap();
+        assert!(add_rule_from_form_with_music(&store, Trigger::Any, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "", volume: "15", ..Default::default() }).is_err());
+        assert!(add_rule_from_form_with_music(&store, Trigger::Tv, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { favourite: "Jazz", volume: "", ..Default::default() }).is_err());
         assert_eq!(store.load_auto().unwrap().rules.len(), 2);
+    }
+
+    #[test]
+    fn the_window_form_writes_a_ceiling_the_same_way_the_command_line_does() {
+        use crate::app::auto::{add, add_rule_from_form_with_music, Choice, Music, Switches};
+        use crate::domain::auto::Trigger;
+        let store = MemStore::default();
+        // a ceiling alone is a rule
+        let said = add_rule_from_form_with_music(&store, Trigger::Any, "22:00", "07:00", Choice::Nothing, false, Switches::default(), Music { ceiling: " 30 ", ..Default::default() }).unwrap();
+        assert!(said.contains("30"), "{said}");
+        assert!(add(&store, &["any", "22:00-07:00", "+ceiling", "30"]).is_err(), "the same rule as the command line writes");
+        // with a light, a favourite and a volume the line still reads back whole
+        add_rule_from_form_with_music(&store, Trigger::Any, "07:00", "09:00", Choice::Nothing, false, Switches { light: Some(false), lock: None }, Music { favourite: "Radio", volume: "20", ceiling: "40" }).unwrap();
+        let rules = store.load_auto().unwrap().rules;
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].ceiling, Some(30));
+        assert_eq!((rules[1].ceiling, rules[1].light), (Some(40), Some(false)));
+        assert!(rules[1].play.is_some());
+        // a ceiling on a rule that groups rooms is allowed (the light and the lock are not)
+        add_rule_from_form_with_music(&store, Trigger::Music, "", "", Choice::Join("Den"), false, Switches::default(), Music { ceiling: "35", ..Default::default() }).unwrap();
+        assert_eq!(store.load_auto().unwrap().rules[2].ceiling, Some(35));
+        // nothing is added for a number that is not 1 to 100: the rule says what to type
+        for bad in ["0", "101", "loud", "off", "-5", "3.5"] {
+            let e = add_rule_from_form_with_music(&store, Trigger::Any, "10:00", "11:00", Choice::Nothing, false, Switches::default(), Music { ceiling: bad, ..Default::default() }).unwrap_err().to_string();
+            assert!(e.contains("+ceiling") && e.contains("1 to 100"), "{bad}: {e}");
+        }
+        assert_eq!(store.load_auto().unwrap().rules.len(), 3);
     }
 
     #[test]

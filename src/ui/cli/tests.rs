@@ -16,8 +16,11 @@ fn get_prints_the_fixed_key_in_every_language() {
 #[test]
 fn the_sub_helper_has_its_own_command_with_a_range_and_a_step() {
     let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
-    let Ok(Some(Cmd::Measure(MeasureCmd::SubHelper { range, step, apply, yes, .. }))) = parse(&["sub-helper"]) else { panic!("should parse") };
+    let Ok(Some(Cmd::Measure(MeasureCmd::SubHelper { secs, pairs, range, step, apply, yes, .. }))) = parse(&["sub-helper"]) else { panic!("should parse") };
     assert_eq!((range, step, apply, yes), (4, 2, false, false), "nothing is set unless asked");
+    // the window's helper measures the same way, from the same numbers
+    use crate::app::subfit::{DEFAULT_PAIRS, DEFAULT_RANGE, DEFAULT_SECS, DEFAULT_STEP};
+    assert_eq!((secs, pairs, range, step), (DEFAULT_SECS, DEFAULT_PAIRS, DEFAULT_RANGE, DEFAULT_STEP));
     let Ok(Some(Cmd::Measure(MeasureCmd::SubHelper { range, step, apply, .. }))) = parse(&["sub-helper", "--range", "6", "--step", "3", "--apply"]) else { panic!("should parse") };
     assert_eq!((range, step, apply), (6, 3, true));
     assert!(parse(&["sub-helper", "--range", "x"]).is_err());
@@ -61,7 +64,7 @@ fn blind_takes_a_setting_two_levels_and_a_number_of_rounds() {
 #[test]
 fn every_command_is_answered_in_json_or_refused_by_name() {
     let answered: &[&[&str]] = &[
-        &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
+        &["rooms"], &["check"], &["version"], &["version", "--check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
         &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
         &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
         &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
@@ -73,6 +76,10 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["suggest"],
         #[cfg(feature = "measure")]
         &["suggest", "--try"],
+        #[cfg(feature = "measure")]
+        &["seats"],
+        #[cfg(feature = "measure")]
+        &["seats", "--room-only"],
     ];
     let refused: &[(&[&str], &str)] = &[
         (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),

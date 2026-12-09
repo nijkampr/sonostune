@@ -355,16 +355,16 @@ pub(super) enum MeasureCmd {
         #[arg(long)]
         volume: Option<i64>,
         /// Seconds of noise per pass
-        #[arg(long, default_value_t = 8.0)]
+        #[arg(long, default_value_t = crate::app::subfit::DEFAULT_SECS)]
         secs: f64,
         /// How many pairs of passes per level (at least 2)
-        #[arg(long, default_value_t = 3)]
+        #[arg(long, default_value_t = crate::app::subfit::DEFAULT_PAIRS)]
         pairs: usize,
         /// How far either side of the sub's level to go, 1 to 8
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = crate::app::subfit::DEFAULT_RANGE)]
         range: i64,
         /// The size of a step, 1 to 4 and not more than the range
-        #[arg(long, default_value_t = 2)]
+        #[arg(long, default_value_t = crate::app::subfit::DEFAULT_STEP)]
         step: i64,
         /// Measure even though the TV or music is playing
         #[arg(long)]
@@ -612,6 +612,13 @@ pub(super) enum MoreCmd {
         /// How many frequency bands
         #[arg(short, long, default_value_t = 32)]
         bands: usize,
+    },
+
+    /// Show which version of sonostune you have. With --check it asks GitHub once whether a newer one is out, and says what is new and where to download it. Nothing is downloaded or installed
+    Version {
+        /// Ask GitHub for the newest version (the only time sonostune asks)
+        #[arg(long)]
+        check: bool,
     },
 
     /// Open the window (the same as running sonostune on its own)
