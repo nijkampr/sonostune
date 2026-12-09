@@ -88,7 +88,7 @@ impl Alarms {
                     let said = match j {
                         _ if fresh.is_err() => Err(fresh.unwrap_err()),
                         Job::Look => Ok(String::new()),
-                        Job::Set(id, on) => alarms::set_enabled(&*sp, &id, on),
+                        Job::Set(id, on) => alarms::set_enabled_under(&*sp, &*super::store(), &me, &id, on),
                         Job::Remove(id) => alarms::remove_under(&*sp, &*super::store(), &me, &id),
                         Job::Add(time, days, None, with) => alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, None, &with),
                         Job::Add(time, days, Some((index, title)), with) => alarms::program_at(&entries, index, &title).and_then(|p| alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, Some(&p), &with)),

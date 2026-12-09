@@ -164,6 +164,8 @@ const PLAY: &str = "+play";
 const VOLUME: &str = "+volume";
 /// "+days weekdays" or "+days mon,wed,fri" ends a rule too: it only fits on those days (the computer's local day).
 const DAYS: &str = "+days";
+/// "+off" ends a rule too: the rule is kept but never fits. An alarm that is turned off switches its rooms rule off this way.
+const OFF: &str = "+off";
 
 /// The music a clock rule starts when its time begins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,6 +196,8 @@ pub struct Rule {
     /// The days the rule fits on, one bit each (Sunday is bit 0). None fits every day. A rule with a time window that
     /// crosses midnight counts the day it starts on.
     pub days: Option<u8>,
+    /// The rule is switched off: it stays in the file but never fits (and starts nothing).
+    pub off: bool,
 }
 
 /// What a rule looks at: what the speaker is doing, and the time.
@@ -227,10 +231,11 @@ impl Rule {
         // +regroup, +light on|off and +lock on|off end the rule, in any order
         let (mut regroup, mut light, mut lock, mut ceiling) = (false, None, None, None::<i64>);
         // +play takes every word up to the next ending word, so its name can hold spaces
-        let is_end = |w: &str| [REGROUP, LIGHT, LOCK, CEILING, VOLUME, DAYS].iter().any(|k| w.eq_ignore_ascii_case(k));
+        let is_end = |w: &str| [REGROUP, LIGHT, LOCK, CEILING, VOLUME, DAYS, OFF].iter().any(|k| w.eq_ignore_ascii_case(k));
         let mut play: Option<String> = None;
         let mut volume: Option<i64> = None;
         let mut days: Option<u8> = None;
+        let mut off = false;
         let mut rebuilt: Vec<&str> = Vec::new();
         if let Some(at) = name.iter().rposition(|w| w.eq_ignore_ascii_case(PLAY)) {
             let tail = &name[at + 1..];
@@ -251,6 +256,12 @@ impl Rule {
         loop {
             let is = |w: &str, key: &str| w.eq_ignore_ascii_case(key);
             match name {
+                [before @ .., last] if is(last, OFF) => {
+                    if std::mem::replace(&mut off, true) {
+                        return Err(msg!("rule-extras-twice", word = OFF));
+                    }
+                    name = before;
+                }
                 [before @ .., last] if is(last, REGROUP) => {
                     if std::mem::replace(&mut regroup, true) {
                         return Err(msg!("rule-extras-twice", word = REGROUP));
@@ -304,7 +315,7 @@ impl Rule {
         if name.iter().any(|w| w.eq_ignore_ascii_case(REGROUP)) {
             return Err(msg!("rule-regroup-last"));
         }
-        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING) || w.eq_ignore_ascii_case(VOLUME) || w.eq_ignore_ascii_case(DAYS)) {
+        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING) || w.eq_ignore_ascii_case(VOLUME) || w.eq_ignore_ascii_case(DAYS) || w.eq_ignore_ascii_case(OFF)) {
             return Err(msg!("rule-extras-last"));
         }
         let sets = light.is_some() || lock.is_some();
@@ -349,7 +360,7 @@ impl Rule {
             return Err(msg!("rule-play-join", word = PLAY));
         }
         let play = play.map(|favourite| Start { favourite, volume });
-        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling, play, days })
+        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling, play, days, off })
     }
 
     /// What was done, in the past tense, for the light or the lock set to `v`: "turned the status light off".
@@ -411,6 +422,9 @@ impl Rule {
         if let Some(mask) = self.days {
             words.push(format!("{DAYS} {}", Recurrence::of_mask(mask).typed()));
         }
+        if self.off {
+            words.push(OFF.to_string());
+        }
         if self.regroup {
             words.push(REGROUP.to_string());
         }
@@ -445,7 +459,7 @@ impl Rule {
             Trigger::Music => i.active && matches!(i.source, Source::Queue | Source::Spotify | Source::Radio | Source::File | Source::Stream),
             Trigger::Any => true,
         };
-        source && self.window.is_none_or(|w| w.contains(i.minute)) && self.on_day(i)
+        !self.off && source && self.window.is_none_or(|w| w.contains(i.minute)) && self.on_day(i)
     }
 
     /// Does the rule fit on this day? A window that crosses midnight counts the day it started on, so the part after
@@ -500,9 +514,14 @@ impl Rule {
             Some((from, to)) => msg!("rule-says-window", trigger = trigger, from = from, to = to, action = self.does()),
             None => msg!("rule-says", trigger = trigger, action = self.does()),
         };
-        match self.days {
+        let said = match self.days {
             Some(mask) => msg!("rule-says-days", rule = said, days = Recurrence::of_mask(mask).words()),
             None => said,
+        };
+        if self.off {
+            msg!("rule-says-off", rule = said)
+        } else {
+            said
         }
     }
 
@@ -630,7 +649,7 @@ mod tests {
 
     #[test]
     fn a_rule_is_read_from_words_and_written_back_the_same() {
-        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: None });
+        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: None, off: false });
         assert_eq!(rule("music film").window, None);
         assert_eq!(rule("LINE-IN music").trigger, Trigger::LineIn);
         assert_eq!(rule("tv   22:00-07:00   Movie  night").profile(), Some("Movie night"), "names can have spaces");
@@ -779,7 +798,7 @@ mod tests {
             assert_eq!(rule(line).to_line(), line);
             assert_eq!(AutoFile::from_text(&AutoFile { on: true, rules: vec![rule(line)], unread: vec![] }.to_text()).rules, vec![rule(line)]);
         }
-        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None, play: None, days: None });
+        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None, play: None, days: None, off: false });
     }
 
     #[test]
@@ -1029,5 +1048,17 @@ mod tests {
         assert!(w("22:00-07:00").overlaps(w("06:00-08:00")));
         assert!(w("22:00-07:00").overlaps(w("23:00-23:30")));
         assert!(!w("22:00-07:00").overlaps(w("12:00-13:00")));
+    }
+
+    #[test]
+    fn a_rule_that_is_switched_off_never_fits_and_reads_back_off() {
+        let r = rule("any 07:00-09:00 Late +days mon +off");
+        assert!(r.off);
+        assert!(!on_day(&r, 1, at(8, 0)));
+        assert!(on_day(&Rule { off: false, ..r.clone() }, 1, at(8, 0)));
+        assert_eq!(r.to_line(), "any 07:00-09:00 Late +days mon +off");
+        assert!(r.says().ends_with("(switched off)"), "{}", r.says());
+        assert!(Rule::parse_line("any 07:00-09:00 Late +off +off").is_err());
+        assert!(!crate::domain::clock::is_clock(&r));
     }
 }

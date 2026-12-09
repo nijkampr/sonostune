@@ -232,8 +232,8 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => print!("{}", alarm_table(&alarms::list_with(&sp, &store, sp.player())?)),
                 AlarmCmd::Add { time, days, volume, play, soft, with } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref(), &with)?),
-                AlarmCmd::On { id } => println!("{}", alarms::set_enabled(&sp, &id, true)?),
-                AlarmCmd::Off { id } => println!("{}", alarms::set_enabled(&sp, &id, false)?),
+                AlarmCmd::On { id } => println!("{}", alarms::set_enabled_under(&sp, &store, sp.player(), &id, true)?),
+                AlarmCmd::Off { id } => println!("{}", alarms::set_enabled_under(&sp, &store, sp.player(), &id, false)?),
                 AlarmCmd::Remove { id } => println!("{}", crate::app::soft::remove(&sp, &store, sp.player(), &id)?),
                 AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
             }

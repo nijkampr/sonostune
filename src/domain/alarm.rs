@@ -430,18 +430,24 @@ impl Alarm {
         }
         let at = u16::from(time.hour) * 60 + u16::from(time.minute);
         let (from, to) = ((at + 1440 - GROUP_BEFORE) % 1440, (at + self.minutes_long().unwrap_or(60)) % 1440);
-        Some(Rule { trigger: Trigger::Any, window: Some(Window { from, to }), action: Action::Lead(rooms.to_vec()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: Some(mask) })
+        // a rule counts the day its window starts on: for an alarm in the first minutes of a day that is the day before
+        let mask = if at < GROUP_BEFORE { (mask >> 1) | ((mask & 1) << 6) } else { mask };
+        Some(Rule { trigger: Trigger::Any, window: Some(Window { from, to }), action: Action::Lead(rooms.to_vec()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: Some(mask), off: false })
     }
 
-    /// Is this rule one that `group_rule` made for this alarm? Only the start and the days are compared, so a rule whose
-    /// rooms or end were edited by hand is still found.
+    /// Is this rule one that `group_rule` made for this alarm? Everything but the rooms and the on/off state must be
+    /// what `group_rule` writes (the same window and days, nothing else in it), so a rule written by hand for another
+    /// purpose is not taken for ours. A rule whose rooms were edited is still found; one whose time was edited is not.
     pub fn owns(&self, rule: &Rule) -> bool {
-        match (self.group_rule(&["x".to_string()]), &rule.action) {
-            (Some(mine), Action::Lead(_)) => {
-                rule.trigger == Trigger::Any && rule.window.map(|w| w.from) == mine.window.map(|w| w.from) && rule.days == mine.days && rule.play.is_none() && rule.ceiling.is_none() && rule.light.is_none() && rule.lock.is_none() && !rule.regroup
-            }
-            _ => false,
-        }
+        let (Some(mut mine), Action::Lead(rooms)) = (self.group_rule(&["x".to_string()]), &rule.action) else { return false };
+        mine.action = Action::Lead(rooms.clone());
+        mine.off = rule.off;
+        mine == *rule
+    }
+
+    /// The rule, switched on or off.
+    pub fn switched(rule: &Rule, on: bool) -> Rule {
+        Rule { off: !on, ..rule.clone() }
     }
 
     /// The rooms that join this alarm's room for it, according to these rules. Empty for an alarm that has none.
@@ -788,6 +794,39 @@ mod tests {
     }
 
     #[test]
+    fn an_alarm_just_after_midnight_starts_its_rule_on_the_day_before() {
+        // Monday to Friday at 00:01: the rooms join on Sunday to Thursday evenings, at 23:58
+        let a = Alarm::new(TimeOfDay { hour: 0, minute: 1 }, &Recurrence::Weekdays, "RINCON_A", 20);
+        let rule = a.group_rule(&rooms(&["Kitchen"])).unwrap();
+        assert_eq!(rule.days, Some(0b0001_1111), "Sunday to Thursday");
+        assert!(a.owns(&rule));
+        // Sunday only at 00:02 starts on Saturday
+        let sun = Alarm::new(TimeOfDay { hour: 0, minute: 2 }, &Recurrence::parse_typed("sun").unwrap(), "RINCON_A", 20);
+        assert_eq!(sun.group_rule(&rooms(&["Kitchen"])).unwrap().days, Some(1 << 6));
+        // three minutes past midnight starts at 00:00 the same day: nothing moves
+        let on_time = Alarm::new(TimeOfDay { hour: 0, minute: 3 }, &Recurrence::Weekdays, "RINCON_A", 20);
+        assert_eq!(on_time.group_rule(&rooms(&["Kitchen"])).unwrap().days, Some(0b0011_1110));
+    }
+
+    #[test]
+    fn a_rule_that_was_not_made_for_the_alarm_is_not_its_own_even_with_the_same_start() {
+        let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Weekdays, "RINCON_A", 20);
+        assert!(!a.owns(&Rule::parse_line("any 06:57-08:00 +lead Kitchen +days weekdays +play Radio").unwrap()));
+        assert!(!a.owns(&Rule::parse_line("any 06:57-08:00 +lead Kitchen +days weekdays +ceiling 30").unwrap()));
+    }
+
+    #[test]
+    fn a_rule_is_switched_off_and_on_without_losing_its_rooms() {
+        let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Weekdays, "RINCON_A", 20);
+        let rule = a.group_rule(&rooms(&["Kitchen", "Office"])).unwrap();
+        let off = Alarm::switched(&rule, false);
+        assert_eq!(off.to_line(), "any 06:57-08:00 +lead Kitchen, Office +days weekdays +off");
+        assert_eq!(Rule::parse_line(&off.to_line()).unwrap(), off);
+        assert_eq!(Alarm::switched(&off, true), rule);
+        assert_eq!(a.rooms_with(&[off]), ["Kitchen", "Office"]);
+    }
+
+    #[test]
     fn an_alarm_that_rings_once_or_has_no_rooms_has_no_rule() {
         let once = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Once, "RINCON_A", 20);
         assert!(once.group_rule(&rooms(&["Kitchen"])).is_none(), "a repeating rule would group on days nothing rings");
@@ -803,8 +842,10 @@ mod tests {
         let mine = a.group_rule(&rooms(&["Kitchen"])).unwrap();
         assert!(a.owns(&mine));
         // the rooms and the end can be edited by hand
-        assert!(a.owns(&Rule::parse_line("any 06:57-09:00 +lead Office +days weekdays").unwrap()));
+        assert!(a.owns(&Rule::parse_line("any 06:57-08:00 +lead Office +days weekdays").unwrap()));
+        assert!(a.owns(&Rule::parse_line("any 06:57-08:00 +lead Office +days weekdays +off").unwrap()), "switched off is still its rule");
         for other in [
+            "any 06:57-09:00 +lead Kitchen +days weekdays",
             "any 06:57-08:00 +lead Kitchen",
             "any 06:57-08:00 +lead Kitchen +days weekends",
             "any 06:56-08:00 +lead Kitchen +days weekdays",

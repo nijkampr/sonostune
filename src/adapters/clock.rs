@@ -104,13 +104,10 @@ impl Default for LocalWall {
 }
 
 impl Wall for LocalWall {
-    fn minute(&self) -> u16 {
+    fn when(&self) -> (u16, u8) {
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        minute_of_day(secs, self.offset())
-    }
-    fn weekday(&self) -> u8 {
-        let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        weekday_of_day(secs, self.offset())
+        let offset = self.offset();
+        (minute_of_day(secs, offset), weekday_of_day(secs, offset))
     }
 }
 

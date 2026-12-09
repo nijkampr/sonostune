@@ -18,7 +18,7 @@ pub const RETRY_FOR: u64 = 4 * 60 * 60;
 /// A rule that only looks at the time of day.
 pub fn is_clock(rule: &Rule) -> bool {
     // a rule that groups rooms needs more than the phone does with the app closed (that comes later)
-    rule.trigger == Trigger::Any && rule.window.is_some() && (rule.profile().is_some() || !rule.switches().is_empty()) && rule.play.is_none() && rule.days.is_none()
+    rule.trigger == Trigger::Any && rule.window.is_some() && (rule.profile().is_some() || !rule.switches().is_empty()) && rule.play.is_none() && rule.days.is_none() && !rule.off
 }
 
 /// The minutes of the day (after midnight) when a clock rule starts or ends, in order, each once.

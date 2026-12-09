@@ -4385,13 +4385,29 @@ cli-alarm-also = xx: also in { $rooms }
 cli-alarm-also-grouped = xx: also in the rooms grouped with it
 # { $rooms } is a list of room names. It sits under an alarm in the window.
 window-alarm-also = xx: Also rings in { $rooms }
+# Under an alarm in the window: the speaker's switch is on, so it rings in whichever rooms are grouped with its room.
 window-alarm-also-grouped = xx: Also rings in the rooms grouped with it
+# The menu in the add row, when no other room is picked: the alarm rings in this room only.
 window-alarm-with-none = xx: Only this room
 # { $rooms } is a list of room names. It is the menu in the add row, with the rooms that were picked.
 window-alarm-with-picked = xx: With { $rooms }
+# The hover text of the room menu in the add row.
 window-alarm-with-tip = xx: Pick other rooms that ring with the new alarm. They join this room a few minutes before it and go back to their own groups afterwards. That only happens while sonostune runs the rules.
 # { $rooms } is a list of room names. { $room } is a room name. { $minutes } is a number of minutes.
 alarm-with-added = { $minutes ->
     [one] xx: It also rings in { $rooms }. { $minutes } minute before it starts, they join { $room }, and afterwards they go back to their own groups.
    *[other] xx: It also rings in { $rooms }. { $minutes } minutes before it starts, they join { $room }, and afterwards they go back to their own groups.
+  }
+
+# { $rule } is the rule in a sentence, made by the rule-says messages. It is a rule that is switched off.
+rule-says-off = xx: { $rule } (switched off)
+# { $on } is a key the program picks: is-on or is-off. Keep the keys.
+alarm-with-rule-switched = { $on ->
+    [is-on] xx: The rule that groups its rooms is switched on again.
+   *[is-off] xx: The rule that groups its rooms is switched off too, so the rooms won't join.
+  }
+# { $on } is a key the program picks: is-on or is-off. Keep the keys. { $command } is a command, shown as it is.
+alarm-with-rule-not-switched = { $on ->
+    [is-on] xx: The rule that groups its rooms could not be switched on, so the rooms won't join. See your rules with: { $command }
+   *[is-off] xx: The rule that groups its rooms could not be switched off, so the rooms still join at that time. See your rules with { $command } and remove or change it there.
   }

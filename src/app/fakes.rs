@@ -2378,11 +2378,8 @@ impl FixedWall {
 }
 
 impl super::auto::Wall for FixedWall {
-    fn minute(&self) -> u16 {
-        self.0.load(Ordering::SeqCst)
-    }
-    fn weekday(&self) -> u8 {
-        self.1.load(Ordering::SeqCst)
+    fn when(&self) -> (u16, u8) {
+        (self.0.load(Ordering::SeqCst), self.1.load(Ordering::SeqCst))
     }
 }
 

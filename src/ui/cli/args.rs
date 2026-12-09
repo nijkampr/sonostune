@@ -709,7 +709,7 @@ pub(super) enum AlarmCmd {
         /// Start quiet and climb to the volume over this long, for example --soft 10m. Only works while "alarm soft" runs on a computer that stays on; otherwise the alarm rings at the quietest volume
         #[arg(long, value_name = "LENGTH")]
         soft: Option<String>,
-        /// Ring in these rooms too, for example: --with Kitchen, Bathroom. They join this room a few minutes before the alarm and go back to their own groups after it. Only works while sonostune runs the rules ("sonostune auto"); it can't be used with --days once or --soft
+        /// Ring in these rooms too. Put it last, after the time and the other options, because it takes every word after it: alarm add 07:00 --days weekdays --with Kitchen, Bathroom. The rooms join this room a few minutes before the alarm and go back to their own groups after it. Only works while sonostune runs the rules ("sonostune auto"); it can't be used with --days once or --soft
         #[arg(long, value_name = "ROOMS", num_args = 1..)]
         with: Vec<String>,
     },

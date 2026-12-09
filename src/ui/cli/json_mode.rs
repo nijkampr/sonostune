@@ -255,8 +255,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => json::alarms(&alarms::list_with(&sp, &store, sp.player())?, sp.player()),
                 AlarmCmd::Add { time, days, volume, play, soft, with } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref(), &with)?),
-                AlarmCmd::On { id } => json::ok(&alarms::set_enabled(&sp, &id, true)?),
-                AlarmCmd::Off { id } => json::ok(&alarms::set_enabled(&sp, &id, false)?),
+                AlarmCmd::On { id } => json::ok(&alarms::set_enabled_under(&sp, &store, sp.player(), &id, true)?),
+                AlarmCmd::Off { id } => json::ok(&alarms::set_enabled_under(&sp, &store, sp.player(), &id, false)?),
                 AlarmCmd::Remove { id } => json::ok(&crate::app::soft::remove(&sp, &store, sp.player(), &id)?),
                 AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
             }
