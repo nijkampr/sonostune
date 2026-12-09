@@ -246,7 +246,7 @@ fn add_grouped(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOf
     let (mut said, id) = make(ac, me, time, days, volume, program, true)?;
     // the rule is marked with the alarm's number, so it is found again by that and by nothing else
     let Some(rule) = Alarm { id: id.clone(), ..probe }.group_rule(&rooms).filter(|_| !id.is_empty()) else {
-        said.push(msg!("alarm-with-no-id"));
+        said.push(msg!("alarm-with-no-id", command = "sonostune alarm remove <number>"));
         return Ok(said.join(" "));
     };
     // the first rule that fits wins: an earlier rule for the same time hides this one
@@ -281,11 +281,13 @@ pub fn set_enabled(ac: &dyn AlarmClock, id: &str, on: bool) -> R<String> {
 pub fn remove_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &str) -> R<String> {
     let a = find(ac, id)?;
     let said = remove(ac, id)?;
-    if !a.linked() || a.room_uuid != me.uuid {
+    // the marker decides, not the speaker's switch: that may have been turned off in the Sonos app since
+    if a.room_uuid != me.uuid {
         return Ok(said);
     }
     let stays = |said: String| Ok(format!("{said} {}", msg!("alarm-with-rule-stays", command = "sonostune auto list")));
-    let Ok(mut file) = store.load_auto() else { return stays(said) };
+    // an alarm that never rang with other rooms has no rule to look for: an unreadable file is only said for one that did
+    let Ok(mut file) = store.load_auto() else { return if a.linked() { stays(said) } else { Ok(said) } };
     let before = file.rules.len();
     file.rules.retain(|r| !a.owns(r));
     if file.rules.len() == before {
@@ -304,12 +306,12 @@ pub fn remove_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &st
 pub fn set_enabled_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &str, on: bool) -> R<String> {
     let a = find(ac, id)?;
     let said = set_enabled(ac, id, on)?;
-    if !a.linked() || a.room_uuid != me.uuid {
+    if a.room_uuid != me.uuid {
         return Ok(said);
     }
     let key = if on { "is-on" } else { "is-off" };
     let stuck = |said: String| Ok(format!("{said} {}", msg!("alarm-with-rule-not-switched", on = key, command = "sonostune auto list")));
-    let Ok(mut file) = store.load_auto() else { return stuck(said) };
+    let Ok(mut file) = store.load_auto() else { return if a.linked() { stuck(said) } else { Ok(said) } };
     let mut changed = false;
     for r in file.rules.iter_mut().filter(|r| a.owns(r) && r.off == on) {
         *r = Alarm::switched(r, on);
@@ -729,7 +731,7 @@ mod tests {
         let said = weekday_alarm(&sp, &store, &["kitchen", "Office"]);
         assert!(said.starts_with("added alarm "), "{said}");
         assert!(said.contains("It also rings in Kitchen and Office. 3 minutes before it starts, they join Fake Room, and afterwards they go back to their own groups."), "{said}");
-        assert!(said.contains("keep this running on a computer that stays on: sonostune --room 'Fake Room' auto"), "{said}");
+        assert!(said.contains("keep sonostune --room 'Fake Room' auto running on a computer that stays on."), "{said}");
         assert!(!said.contains("Another rule"), "no other rule covers the time: {said}");
         let stored = sp.stored_alarms();
         assert_eq!(stored.len(), 1);
@@ -790,7 +792,7 @@ mod tests {
         store.fail_auto_loads.store(false, Ordering::SeqCst);
         store.fail_auto_saves.store(true, Ordering::SeqCst);
         let e = add_under(&sp, &store, sp.player(), at(7, 0), &Recurrence::Daily, 25, None, &with(&["Kitchen"])).unwrap_err().to_string();
-        assert!(e.starts_with("The alarm was not made, because sonostune couldn't keep the rule that groups the rooms (can't write auto.txt)."), "{e}");
+        assert!(e.starts_with("The alarm was not made, because sonostune couldn't keep the grouping (can't write auto.txt)."), "{e}");
         assert!(sp.stored_alarms().is_empty(), "the alarm is taken away again");
         // and when it can't be taken away either, that is said, with how to find it
         sp.refuse_alarm_destroy(true);
@@ -840,7 +842,7 @@ mod tests {
         file.rules.push(Rule::parse_line("any 22:00-23:00 Late").unwrap());
         store.save_auto(&file).unwrap();
         let said = remove_under(&sp, &store, sp.player(), "1").unwrap();
-        assert!(said.starts_with("removed alarm") && said.ends_with("The rule that grouped its rooms is removed too."), "{said}");
+        assert!(said.starts_with("removed alarm") && said.ends_with("The grouping is removed too."), "{said}");
         assert_eq!(rules_of(&store), ["any 06:57-08:00 +lead Kitchen +days weekdays +alarm 2", "any 22:00-23:00 Late"], "the other alarm keeps its rule");
         // an alarm that does not ring with other rooms leaves the rules alone, even when one has its time
         sp.put_alarm(Alarm { id: "71".into(), ..Alarm::new(at(7, 0), &Recurrence::Weekdays, ME, 25) });
@@ -867,6 +869,29 @@ mod tests {
         set_enabled_under(&sp, &store, sp.player(), "9", false).unwrap();
         remove_under(&sp, &store, sp.player(), "9").unwrap();
         assert_eq!(rules_of(&store), [hand]);
+    }
+
+    #[test]
+    fn the_marker_decides_even_when_the_speakers_switch_was_turned_off_in_the_sonos_app() {
+        let (sp, store) = house();
+        weekday_alarm(&sp, &store, &["Kitchen"]);
+        weekday_alarm(&sp, &store, &["Office"]);
+        // the switch of both alarms is turned off in the Sonos app: the rules are still ours
+        for a in sp.stored_alarms() {
+            sp.update(&a.with_linked(false)).unwrap();
+        }
+        let said = set_enabled_under(&sp, &store, sp.player(), "1", false).unwrap();
+        assert!(said.ends_with("The grouping is switched off too, so the rooms won't join."), "{said}");
+        assert!(alarm_rules(&store)[0].off && !alarm_rules(&store)[1].off);
+        let said = remove_under(&sp, &store, sp.player(), "2").unwrap();
+        assert!(said.ends_with("The grouping is removed too."), "{said}");
+        assert_eq!(rules_of(&store), ["any 06:57-08:00 +lead Kitchen +days weekdays +alarm 1 +off"]);
+        // with the rules file unreadable it is said for an alarm that had rooms, and not for one that never did
+        store.fail_auto_loads.store(true, Ordering::SeqCst);
+        sp.put_alarm(Alarm { id: "31".into(), ..Alarm::new(at(9, 30), &Recurrence::Daily, ME, 25).with_linked(true) });
+        assert!(remove_under(&sp, &store, sp.player(), "31").unwrap().contains("could not be removed"));
+        sp.put_alarm(Alarm { id: "30".into(), ..Alarm::new(at(9, 0), &Recurrence::Daily, ME, 25) });
+        assert!(!remove_under(&sp, &store, sp.player(), "30").unwrap().contains("grouping"));
     }
 
     #[test]
@@ -1074,14 +1099,14 @@ mod tests {
         weekday_alarm(&sp, &store, &["Kitchen", "Office"]);
         let id = sp.stored_alarms()[0].id.clone();
         let said = set_enabled_under(&sp, &store, sp.player(), &id, false).unwrap();
-        assert!(said.ends_with("The rule that groups its rooms is switched off too, so the rooms won't join."), "{said}");
+        assert!(said.ends_with("The grouping is switched off too, so the rooms won't join."), "{said}");
         assert_eq!(rules_of(&store), ["any 06:57-08:00 +lead Kitchen, Office +days weekdays +alarm 1 +off"], "the rooms are kept");
         // an off rule groups nothing
         let mut auto = Auto::default();
         assert_eq!(tick(&mut auto, &sp, &store, &alarm_rules(&store), 1, BEFORE, 0), None);
         assert!(mates(&sp).is_empty());
         let said = set_enabled_under(&sp, &store, sp.player(), &id, true).unwrap();
-        assert!(said.ends_with("The rule that groups its rooms is switched on again."), "{said}");
+        assert!(said.ends_with("The grouping is switched on again."), "{said}");
         assert_eq!(rules_of(&store), ["any 06:57-08:00 +lead Kitchen, Office +days weekdays +alarm 1"]);
         // already on: nothing more to say about the rule
         let said = set_enabled_under(&sp, &store, sp.player(), &id, true).unwrap();

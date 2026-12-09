@@ -90,6 +90,13 @@ use self::play_cmd::*;
 use self::measuring::*;
 use self::status_view::*;
 
+/// "alarm add --with Kitchen 07:00" reads the time as a room: is this error that one? Found by what was typed and the
+/// kind of the error, never by its text.
+fn with_before_the_time(e: &clap::Error) -> bool {
+    let typed: Vec<_> = std::env::args_os().skip(1).take_while(|a| a != "--").collect();
+    e.kind() == clap::error::ErrorKind::MissingRequiredArgument && typed.iter().any(|a| a == "--with")
+}
+
 pub fn main() {
     // one language for the whole run: the environment, then the window's choice, then the computer's language
     // (the demo reads no settings folder)
@@ -102,14 +109,11 @@ pub fn main() {
     let cli = match help::try_parse() {
         Ok(cli) => cli,
         Err(e) if json_asked && e.use_stderr() => {
-            say_line(&json::usage_error(&e.to_string()));
+            say_line(&json::usage_error_with(&e.to_string(), if with_before_the_time(&e) { msg!("cli-with-last") } else { msg!("json-see-help") }));
             std::process::exit(2);
         }
         Err(e) => {
-            // "alarm add --with Kitchen 07:00" reads the time as a room: say where --with goes (found by what was typed
-            // and the kind of the error, never by its text)
-            let typed: Vec<_> = std::env::args_os().skip(1).take_while(|a| a != "--").collect();
-            if e.kind() == clap::error::ErrorKind::MissingRequiredArgument && typed.iter().any(|a| a == "--with") {
+            if with_before_the_time(&e) {
                 let _ = e.print();
                 eprintln!("{}", msg!("cli-with-last"));
                 std::process::exit(e.exit_code());

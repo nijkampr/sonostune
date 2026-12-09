@@ -231,10 +231,15 @@ fn split_advice(text: &str) -> (String, String) {
 
 /// What clap says when it can't read the command line: its first line is the problem.
 pub fn usage_error(clap_message: &str) -> String {
+    usage_error_with(clap_message, msg!("json-see-help"))
+}
+
+/// `usage_error` with its own advice for what to do next.
+pub fn usage_error_with(clap_message: &str, advice: String) -> String {
     let first = clap_message.lines().next().unwrap_or("").trim();
     let first = first.strip_prefix("error:").unwrap_or(first).trim();
     let message = if first.is_empty() { msg!("json-cant-read-command") } else { first.to_string() };
-    error(Code::Usage, &message, &msg!("json-see-help"))
+    error(Code::Usage, &message, &advice)
 }
 
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:

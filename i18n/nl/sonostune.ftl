@@ -4474,17 +4474,17 @@ alarm-with-once = Een wekker die één keer afgaat, kan geen andere kamers meene
 # --with and --soft are flags: keep them exactly as they are.
 alarm-with-soft = --with en --soft kunnen nog niet samen worden gebruikt. Kies er een voor deze wekker.
 # { $why } is the reason from the computer.
-alarm-with-not-kept = De wekker is niet gemaakt, omdat sonostune de regel die de kamers groepeert niet kon bewaren ({ $why }). Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw.
+alarm-with-not-kept = De wekker is niet gemaakt, omdat sonostune de groepering niet kon bewaren ({ $why }). Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw.
 # { $why } is the reason from the computer. { $command } is a command, shown as it is.
-alarm-with-not-kept-alarm-stays = Sonostune kon de regel die de kamers groepeert niet bewaren ({ $why }) en de wekker die het maakte kon niet meer worden weggehaald. Hij gaat alleen in zijn eigen kamer af. Om hem te zien, voer je uit: { $command }
+alarm-with-not-kept-alarm-stays = Sonostune kon de groepering niet bewaren ({ $why }) en de wekker die het maakte kon niet meer worden weggehaald. Hij gaat alleen in zijn eigen kamer af. Om hem te zien, voer je uit: { $command }
 # { $command } is a command, shown as it is.
-alarm-with-runs = De kamers doen alleen mee zolang sonostune de regels uitvoert, dus laat dit draaien op een computer die aan blijft: { $command } Als het niet draait, gaat de wekker alleen af in de kamers die op dat moment toevallig met hem zijn gegroepeerd.
+alarm-with-runs = De kamers doen alleen mee zolang sonostune de regels uitvoert, dus laat { $command } draaien op een computer die aan blijft. Als het niet draait, gaat de wekker alleen af in de kamers die op dat moment toevallig met hem zijn gegroepeerd.
 # { $command } is a command, shown as it is.
 alarm-with-hidden = Een andere regel geldt voor hetzelfde tijdstip en de eerste regel die past wint, dus de kamers doen misschien niet mee. Bekijk de volgorde met: { $command }
 # { $command } is a command, shown as it is.
-alarm-with-rule-stays = De regel die zijn kamers groepeert kon niet worden verwijderd. Bekijk je regels met { $command } en verwijder hem daar.
+alarm-with-rule-stays = De groepering kon niet worden verwijderd. Het is een regel: bekijk je regels met { $command } en verwijder hem daar.
 # Said after an alarm is removed.
-alarm-with-rule-removed = De regel die zijn kamers groepeerde is ook verwijderd.
+alarm-with-rule-removed = De groepering is ook verwijderd.
 # { $rooms } is a list of room names. It follows an alarm in the list.
 cli-alarm-also = ook in { $rooms }
 # It follows an alarm in the list: the alarm rings in whichever rooms are grouped with its room.
@@ -4509,18 +4509,18 @@ alarm-with-added = { $minutes ->
 rule-says-off = { $rule } (uitgezet)
 # { $on } is a key the program picks: is-on or is-off. Keep the keys.
 alarm-with-rule-switched = { $on ->
-    [is-on] De regel die zijn kamers groepeert staat weer aan.
-   *[is-off] De regel die zijn kamers groepeert is ook uitgezet, dus de kamers doen niet mee.
+    [is-on] De groepering staat weer aan.
+   *[is-off] De groepering is ook uitgezet, dus de kamers doen niet mee.
   }
 # { $on } is a key the program picks: is-on or is-off. Keep the keys. { $command } is a command, shown as it is.
 alarm-with-rule-not-switched = { $on ->
-    [is-on] De regel die zijn kamers groepeert kon niet worden aangezet, dus de kamers doen niet mee. Bekijk je regels met: { $command }
-   *[is-off] De regel die zijn kamers groepeert kon niet worden uitgezet, dus de kamers doen op dat moment nog steeds mee. Bekijk je regels met { $command } en verwijder of wijzig hem daar.
+    [is-on] De groepering kon niet worden aangezet, dus de kamers doen niet mee. Bekijk je regels met: { $command }
+   *[is-off] De groepering kon niet worden uitgezet, dus de kamers doen op dat moment nog steeds mee. Bekijk je regels met { $command } en verwijder of wijzig hem daar.
   }
 
 # { $word } is +alarm, keep it exactly as it is.
 rule-alarm-value = { $word } heeft het nummer van een wekker nodig, zoals: { $word } 12. Alleen het commando alarm add --with schrijft het, dus je hebt het zelden nodig.
-# Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms.
-alarm-with-no-id = De speaker zei niet welk nummer de wekker kreeg, dus sonostune heeft de regel die de andere kamers groepeert niet toegevoegd. De wekker gaat af in deze kamer. Verwijder hem en probeer het opnieuw, of groepeer de kamers zelf met een regel (zie sonostune auto add).
+# Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms. { $command } is a command, shown as it is.
+alarm-with-no-id = De speaker zei niet welk nummer de wekker kreeg, dus sonostune heeft de regel die de andere kamers groepeert niet toegevoegd. De wekker gaat af in deze kamer. Verwijder hem met { $command } en probeer het opnieuw, of groepeer de kamers zelf met een regel (zie sonostune auto add).
 # Said under a command line that has --with before the time. --with and the example are commands: keep them exactly as they are.
 cli-with-last = --with neemt elk woord erna als kamer, dus zet het als laatste, na de tijd en de andere opties, zoals: sonostune alarm add 07:00 --days weekdays --with Kitchen, Bathroom

@@ -4427,17 +4427,17 @@ alarm-with-once = An alarm that rings once can't bring other rooms in, because t
 # --with and --soft are flags: keep them exactly as they are.
 alarm-with-soft = --with and --soft can't be used together yet. Pick one for this alarm.
 # { $why } is the reason from the computer.
-alarm-with-not-kept = The alarm was not made, because sonostune couldn't keep the rule that groups the rooms ({ $why }). Make sure sonostune may write to its settings folder, then try again.
+alarm-with-not-kept = The alarm was not made, because sonostune couldn't keep the grouping ({ $why }). Make sure sonostune may write to its settings folder, then try again.
 # { $why } is the reason from the computer. { $command } is a command, shown as it is.
-alarm-with-not-kept-alarm-stays = Sonostune couldn't keep the rule that groups the rooms ({ $why }), and the alarm it made could not be taken away again. It rings in its own room only. To see it, run: { $command }
+alarm-with-not-kept-alarm-stays = Sonostune couldn't keep the grouping ({ $why }), and the alarm it made could not be taken away again. It rings in its own room only. To see it, run: { $command }
 # { $command } is a command, shown as it is.
-alarm-with-runs = The rooms only join while sonostune runs the rules, so keep this running on a computer that stays on: { $command } If it isn't running, the alarm only rings in the rooms that happen to be grouped with it then.
+alarm-with-runs = The rooms only join while sonostune runs the rules, so keep { $command } running on a computer that stays on. If it isn't running, the alarm only rings in the rooms that happen to be grouped with it then.
 # { $command } is a command, shown as it is.
 alarm-with-hidden = Another rule covers the same time, and the first rule that fits wins, so the rooms may not join. See the order with: { $command }
 # { $command } is a command, shown as it is.
-alarm-with-rule-stays = The rule that groups its rooms could not be removed. See your rules with { $command } and remove it there.
+alarm-with-rule-stays = The grouping could not be removed. It is a rule: see your rules with { $command } and remove it there.
 # Said after an alarm is removed.
-alarm-with-rule-removed = The rule that grouped its rooms is removed too.
+alarm-with-rule-removed = The grouping is removed too.
 # { $rooms } is a list of room names. It follows an alarm in the list.
 cli-alarm-also = also in { $rooms }
 # It follows an alarm in the list: the alarm rings in whichever rooms are grouped with its room.
@@ -4462,18 +4462,18 @@ alarm-with-added = { $minutes ->
 rule-says-off = { $rule } (switched off)
 # { $on } is a key the program picks: is-on or is-off. Keep the keys.
 alarm-with-rule-switched = { $on ->
-    [is-on] The rule that groups its rooms is switched on again.
-   *[is-off] The rule that groups its rooms is switched off too, so the rooms won't join.
+    [is-on] The grouping is switched on again.
+   *[is-off] The grouping is switched off too, so the rooms won't join.
   }
 # { $on } is a key the program picks: is-on or is-off. Keep the keys. { $command } is a command, shown as it is.
 alarm-with-rule-not-switched = { $on ->
-    [is-on] The rule that groups its rooms could not be switched on, so the rooms won't join. See your rules with: { $command }
-   *[is-off] The rule that groups its rooms could not be switched off, so the rooms still join at that time. See your rules with { $command } and remove or change it there.
+    [is-on] The grouping could not be switched on, so the rooms won't join. See your rules with: { $command }
+   *[is-off] The grouping could not be switched off, so the rooms still join at that time. See your rules with { $command } and remove or change it there.
   }
 
 # { $word } is +alarm, keep it exactly as it is.
 rule-alarm-value = { $word } needs the number of an alarm after it, like: { $word } 12. Only the command alarm add --with writes it, so you rarely need it.
-# Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms.
-alarm-with-no-id = The speaker did not say which number the alarm got, so sonostune did not add the rule that groups the other rooms. The alarm rings in this room. Remove it and try again, or group the rooms yourself with a rule (see sonostune auto add).
+# Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms. { $command } is a command, shown as it is.
+alarm-with-no-id = The speaker did not say which number the alarm got, so sonostune did not add the rule that groups the other rooms. The alarm rings in this room. Remove it with { $command } and try again, or group the rooms yourself with a rule (see sonostune auto add).
 # Said under a command line that has --with before the time. --with and the example are commands: keep them exactly as they are.
 cli-with-last = --with takes every word after it as a room, so put it last, after the time and the other options, like: sonostune alarm add 07:00 --days weekdays --with Kitchen, Bathroom
