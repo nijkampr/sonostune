@@ -56,6 +56,10 @@ pub fn is_tv(uri: &str) -> bool {
 
 /// A name for a source a person can read: the TV input, line-in, or the file name.
 pub fn source_label(uri: &str) -> String {
+    // a session from another app is named by its app: its address is a link that can carry account details
+    if let Some(s) = crate::domain::Session::of(uri) {
+        return s.word();
+    }
     match Source::classify(uri, None) {
         s @ (Source::Tv | Source::LineIn) => s.word(),
         // only the queue itself; a track in it (x-file-cifs:, x-sonos-http:) shows its own name

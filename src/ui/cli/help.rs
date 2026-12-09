@@ -14,7 +14,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
     ("Play", &["now", "pause", "resume", "next", "previous", "seek", "play", "tv", "line-in", "say", "announce", "serve", "queue", "favourites", "playlists", "library", "history"]),
     ("Rooms", &["status", "rooms", "use", "pin", "unpin", "group", "ungroup", "move", "tuning", "watch", "events"]),
     ("Rules and timers", &["auto", "alarm", "sleep", "fade", "ceiling"]),
-    ("Help", &["check", "recover", "paths", "window", "help"]),
+    ("Help", &["check", "recover", "paths", "window", "completions", "help"]),
 ];
 
 /// The one line of help for `help`, which clap adds itself.
@@ -90,13 +90,13 @@ mod tests {
         for (heading, _) in GROUPS {
             assert!(help.lines().any(|l| l == format!("{heading}:")), "no heading {heading}:\n{help}");
         }
-        for c in Cli::command().get_subcommands() {
+        for c in Cli::command().get_subcommands().filter(|c| !c.is_hide_set()) {
             let line = format!("  {} ", c.get_name());
             assert!(help.lines().any(|l| l.starts_with(&line)), "--help doesn't list {}", c.get_name());
         }
         // each command is listed once, so a command that is in no group (it would get a "More" heading) or in two is found
         assert!(!help.lines().any(|l| l == "More:"), "a command is in no group:\n{help}");
-        for c in Cli::command().get_subcommands() {
+        for c in Cli::command().get_subcommands().filter(|c| !c.is_hide_set()) {
             let line = format!("  {} ", c.get_name());
             assert_eq!(help.lines().filter(|l| l.starts_with(&line)).count(), 1, "{} is listed more than once", c.get_name());
         }

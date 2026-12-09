@@ -4692,7 +4692,19 @@ impl sonostune::app::ports::MediaHost for StubHost {
 /// Run `announce::announce` itself against the fake, as `say` and `announce` do: the file is "served" by a stub host, and
 /// the announcement ends the way a real one does, with the speaker going to STOPPED a moment after it started playing.
 /// What the stub does not do: serve a real file, or have the speaker fetch it (so `first_fetch_ms` is made up).
+///
+/// This is the walk after a person said go on: a session from another app (the Spotify app, AirPlay) is refused without that
+/// (see `announce_without_a_yes`), so these walks test the put-back that follows the yes.
 fn announce_and_put_back(f: &Fake) -> sonostune::app::announce::Report {
+    announce_run(f, true)
+}
+
+/// The same run when nobody said go on.
+fn announce_without_a_yes(f: &Fake) -> sonostune::app::announce::Report {
+    announce_run(f, false)
+}
+
+fn announce_run(f: &Fake, anyway: bool) -> sonostune::app::announce::Report {
     use sonostune::app::announce::{announce, Options};
     use sonostune::app::ports::{QueueSpeaker, Store};
     // one folder per run: the tests run side by side
@@ -4704,6 +4716,7 @@ fn announce_and_put_back(f: &Fake) -> sonostune::app::announce::Report {
     let stop = AtomicBool::new(false);
     let mut o = Options::new(None, &stop);
     o.poll = Duration::from_millis(20);
+    o.anyway = anyway;
     let state = f.store.clone();
     let ender = thread::spawn(move || {
         for _ in 0..500 {
@@ -4935,6 +4948,35 @@ fn spotify_from_the_app_is_put_back_by_its_address_and_where_it_was() {
     assert_clean(&announce_and_put_back(&f));
     assert_eq!(f.get("MediaURI"), "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
     assert_eq!((f.get("TransportState"), f.get("Pressed")), ("PLAYING".to_string(), "seek 0:00:42".to_string()));
+}
+
+/// A session from another app is not interrupted when nobody said go on: the room is left exactly as it is.
+fn assert_left_alone(f: &Fake, r: &sonostune::app::announce::Report, uri: &str) {
+    assert!(r.any_failed() && r.heard.is_empty() && !r.stopped, "{r:?}");
+    let said = r.text();
+    assert!(said.contains("can't put it back") && said.contains("--anyway"), "{said}");
+    assert!(!said.contains("RINCON") && !said.contains("vli"), "the address is never shown: {said}");
+    assert_eq!(f.get("MediaURI"), uri, "nothing was loaded");
+    assert_eq!(f.get("TransportState"), "PLAYING", "nothing was stopped");
+    assert_eq!(f.get("Pressed"), "", "no button was pressed");
+}
+
+#[test]
+fn announcing_over_spotify_from_the_app_without_a_yes_refuses_and_changes_nothing() {
+    let f = Fake::start();
+    states::spotify_from_the_app(&f);
+    let r = announce_without_a_yes(&f);
+    assert_left_alone(&f, &r, "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+    assert!(r.text().contains("Spotify"), "{}", r.text());
+}
+
+#[test]
+fn announcing_over_airplay_without_a_yes_refuses_and_changes_nothing() {
+    let f = Fake::start();
+    states::airplay(&f);
+    let r = announce_without_a_yes(&f);
+    assert_left_alone(&f, &r, "x-sonos-vli:RINCON_FAKE01400:2,airplay:5d1e8c");
+    assert!(r.text().contains("AirPlay"), "{}", r.text());
 }
 
 #[test]

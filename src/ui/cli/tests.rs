@@ -1006,4 +1006,57 @@ fn everywhere_with_a_room_is_refused_before_anything_is_searched_for() {
         let e = everywhere(Some("Den"), which).unwrap_err().to_string();
         assert!(e.contains("--all") && e.contains("--room") && e.contains("Leave one of them out"), "{e}");
     }
+
+}
+
+#[test]
+fn the_commands_that_interrupt_music_take_anyway() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    assert!(matches!(parse(&["line-in", "--anyway"]).unwrap(), Some(Cmd::Sound(SoundCmd::LineIn { anyway: true, .. }))));
+    assert!(matches!(parse(&["line-in"]).unwrap(), Some(Cmd::Sound(SoundCmd::LineIn { anyway: false, .. }))));
+    assert!(matches!(parse(&["move", "Kitchen", "--anyway"]).unwrap(), Some(Cmd::Playback(PlaybackCmd::Move { anyway: true, .. }))));
+    assert!(matches!(parse(&["say", "hi", "--anyway"]).unwrap(), Some(Cmd::More(MoreCmd::Say { anyway: true, .. }))));
+    assert!(matches!(parse(&["announce", "bell.mp3", "--anyway"]).unwrap(), Some(Cmd::More(MoreCmd::Announce { anyway: true, .. }))));
+    assert!(matches!(parse(&["say", "hi"]).unwrap(), Some(Cmd::More(MoreCmd::Say { anyway: false, .. }))));
+    #[cfg(feature = "measure")]
+    {
+        assert!(matches!(parse(&["measure", "--anyway"]).unwrap(), Some(Cmd::Measure(MeasureCmd::Measure { anyway: true, .. }))));
+        assert!(matches!(parse(&["sub-helper", "--anyway"]).unwrap(), Some(Cmd::Measure(MeasureCmd::SubHelper { anyway: true, .. }))));
+    }
+    assert!(parse(&["tv", "--anyway"]).is_err(), "only the commands that interrupt music have it");
+}
+
+fn found(room: &str) -> CantPutBack {
+    CantPutBack { room: room.into(), session: crate::domain::Session::SpotifyApp, moving: false }
+}
+
+#[test]
+fn a_session_that_cant_be_put_back_is_asked_about_and_a_no_changes_nothing() {
+    let (yes, no) = (&mut std::io::Cursor::new("y\n"), &mut std::io::Cursor::new("n\n"));
+    assert!(go_on_from(&[], false, false, no).unwrap(), "nothing to ask about");
+    assert!(go_on_from(&[found("Den")], true, false, no).unwrap(), "--anyway says yes up front, even with no one to ask");
+    assert!(go_on_from(&[found("Den")], false, true, yes).unwrap());
+    assert!(!go_on_from(&[found("Den")], false, true, no).unwrap(), "no: the caller changes nothing");
+    // every room is asked about, and one no is enough
+    let mut answers = std::io::Cursor::new("y\nn\n");
+    assert!(!go_on_from(&[found("Den"), found("Kitchen")], false, true, &mut answers).unwrap());
+}
+
+#[test]
+fn without_anyone_to_ask_it_is_an_error_with_its_own_code_and_nothing_changes() {
+    let e = go_on_from(&[found("Den")], false, false, &mut std::io::Cursor::new("y\n")).unwrap_err();
+    assert_eq!(code_of(&*e), Code::CantPutBack);
+    assert!(e.to_string().contains("--anyway") && e.to_string().contains("nothing was changed"), "{e}");
+    let line = json::error_from(code_of(&*e), &e.to_string());
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["error"]["code"], "cant_put_back");
+    assert!(v["error"]["what_to_do"].as_str().is_some_and(|w| w.contains("--anyway")), "{line}");
+}
+
+#[test]
+fn every_room_that_plays_a_session_is_named_when_nobody_can_be_asked() {
+    let e = go_on_from(&[found("Den"), found("Kitchen")], false, false, &mut std::io::Cursor::new("")).unwrap_err();
+    assert_eq!(code_of(&*e), Code::CantPutBack);
+    let said = e.to_string();
+    assert!(said.contains("Spotify in Den and Spotify in Kitchen") && said.contains("--anyway"), "{said}");
 }

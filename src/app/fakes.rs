@@ -445,6 +445,13 @@ impl FakeSpeaker {
         *self.after_join.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
     }
     /// The group changes that were made, in order ("join RINCON_X", "leave").
+    /// The room plays what another app started (the Spotify app, AirPlay), given as its address. It is there already:
+    /// `set_media` refuses such an address, like a real speaker that can't start it again.
+    pub fn plays_session(&self, uri: &str) {
+        *self.media.lock().unwrap() = Media { uri: uri.into(), meta: String::new() };
+        self.edit(|s| s.transport = "PLAYING".into());
+    }
+
     pub fn changes(&self) -> Vec<String> {
         self.changes.lock().unwrap().clone()
     }
@@ -925,6 +932,10 @@ impl Speaker for FakeSpeaker {
         let nth = self.set_media_calls.fetch_add(1, Ordering::SeqCst) + 1;
         let from = self.fail_set_media_from.load(Ordering::SeqCst);
         if from != 0 && nth >= from {
+            return Err(Box::new(super::ports::SaidNo("The speaker said no to that source right now.".into())));
+        }
+        // a session another app started is a link the speaker can't load again (see `plays_session`)
+        if crate::domain::Session::of(&media.uri).is_some() {
             return Err(Box::new(super::ports::SaidNo("The speaker said no to that source right now.".into())));
         }
         *self.media.lock().unwrap() = media.clone();

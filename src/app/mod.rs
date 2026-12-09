@@ -5,12 +5,14 @@ pub mod auto;
 pub mod clock;
 pub mod alarms;
 pub mod announce;
+pub mod session;
 pub mod atmos;
 pub mod ceiling;
 pub mod backup;
 pub mod blind;
 pub mod check;
 pub mod coded;
+pub mod complete;
 #[cfg(feature = "measure")]
 pub mod demo;
 pub mod connect;
