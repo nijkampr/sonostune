@@ -3,7 +3,7 @@ name: android-e2e
 # One end-to-end test of the Android app: the debug APK runs on an emulator, talks to a fake speaker on the
 # runner, and the test checks the fake got a Pause. It is a separate workflow from android-spike (that one
 # only builds the APK, by hand). Not in ci-ok and not on pull requests: an emulator is slow and can hiccup.
-# It also types an address, checks the screen edges and presses Back (#205). To see the same on a newer Android: -f api_level=37.
+# It also types an address, checks the screen edges and presses Back (#205). It runs on Android 14 (API 34) and Android 16 (API 36) side by side. By hand, -f api_level=NN runs one only.
 # It also fires the clock rule alarm by hand (#88) and checks the fake is switched and put back.
 # Make it required once it has been steady for a while (noted on #89). Run it on a branch by hand:
 # gh workflow run android-e2e.yml --ref <branch>
@@ -17,9 +17,9 @@ on:
         type: boolean
         default: false
       api_level:
-        description: "Android version of the emulator (34 by default; try 36 or 37 for how the app behaves on the newest)"
+        description: "Run one Android version only, for example 36 (empty: both 34 and 36, as on a push to main)"
         type: string
-        default: "34"
+        default: ""
 
 permissions:
   contents: read
@@ -36,7 +36,12 @@ env:
 
 jobs:
   emulator:
-    name: pause on an emulator
+    name: pause on an emulator (API ${{ matrix.api }})
+    strategy:
+      # one version's hiccup must not hide the other's result
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.api_level && format('["{0}"]', inputs.api_level) || '["34","36"]') }}
     # pinned, so a new default image can't change the test under us
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -139,7 +144,7 @@ jobs:
           E2E_SKIP_FLICKS: ${{ inputs.skip_flicks && '1' || '' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: ${{ inputs.api_level || 34 }}
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_6
@@ -150,7 +155,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-e2e-logs
+          name: android-e2e-logs-api${{ matrix.api }}
           path: e2e-out/
           if-no-files-found: warn
           retention-days: 14

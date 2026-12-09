@@ -50,6 +50,20 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowCreated<'a>(mut env: En
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `App.onCreate` calls this first in every process (the window's and the service's), with the phone's language
+/// (`Locale.getDefault().toLanguageTag()`) and the app's files folder. The language is chosen here, before any message is made:
+/// the one picked in the window (kept in the settings folder), else the phone's, else English. Only the first choice counts.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_language<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, tag: JString<'a>, files_dir: JString<'a>) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        // the same folder android_main names (internal_data_path is the files folder)
+        let saved = sonostune::adapters::store::FileStore::at(std::path::Path::new(&files_dir.to_string()).join("sonostune")).saved_language();
+        sonostune::i18n::init_with(saved.as_deref(), Some(&tag.to_string()));
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// MainActivity calls this with the phone's text size setting, when it opens and when the setting changes. The window follows it.
 #[no_mangle]
 pub extern "system" fn Java_nl_itsrene_tune_Bridge_textScale<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, scale: f32) {

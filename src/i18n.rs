@@ -86,9 +86,14 @@ pub fn choose(language: &str) -> String {
 
 /// Choose the language for this run from `SONOSTUNE_LANGUAGE`, the `saved` choice and the computer's language (see [pick]).
 pub fn init(saved: Option<&str>) {
+    init_with(saved, sys_locale::get_locale().as_deref());
+}
+
+/// Like [init], with the system language handed in. The Android app uses it: Java knows the phone's language
+/// (`Locale.getDefault().toLanguageTag()`, for example `nl-NL`), the library can't ask for it.
+pub fn init_with(saved: Option<&str>, computer: Option<&str>) {
     let from_env = std::env::var(LANGUAGE_VAR).ok();
-    let computer = sys_locale::get_locale();
-    choose(&pick(from_env.as_deref(), saved, computer.as_deref(), &shipped()));
+    choose(&pick(from_env.as_deref(), saved, computer, &shipped()));
 }
 
 /// The language this run uses, for example `nl`.
@@ -277,6 +282,12 @@ pub mod tests {
         assert_eq!(pick(Some("fr"), Some("nl"), Some("nl-NL"), &s), "en");
         // an empty variable counts as not set
         assert_eq!(pick(Some("  "), Some("nl"), None, &s), "nl");
+        // the tags Android's Locale.toLanguageTag() gives: region, script, extensions, and "und" for none
+        for (tag, want) in [("nl-NL", "nl"), ("nl-BE", "nl"), ("en-GB", "en"), ("zh-Hans-CN", "en"), ("nl-NL-u-ca-gregory", "nl"), ("und", "en"), ("", "en")] {
+            assert_eq!(pick(None, None, Some(tag), &s), want, "{tag}");
+        }
+        // a language kept in the app wins over the phone's, as on a computer
+        assert_eq!(pick(None, Some("en"), Some("nl-NL"), &s), "en");
     }
 
     #[test]
