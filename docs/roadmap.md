@@ -57,12 +57,16 @@
 - **A profile as a QR code.** `export --qr` and the window's **share a profile** show a code a phone can scan.
 - **More in rules and alarms.** A rule can start music (`+play`) and run on some days (`+days`), and an alarm can ring in more rooms (`alarm add --with`).
 - **Check for a new version.** `version --check` and a button in the window ask GitHub once, when you ask.
+- **A fixed volume, one card for what plays and the sound quality.** The window knows a room whose volume is fixed, shows one card for what plays and says what the speaker told us about the file. Spotify shows its art and says Spotify.
+- **The window caught up with the command line.** Say and announce, the blind test, the sub helper, the seat map, the soft alarm, the sleep fade and the rule ceiling are all in the window now.
 - **An Android test build.** It finds speakers, shows a lock screen player, has a widget and a tile, runs clock rules, has screens for favourites, the sleep timer, alarms and the queue, applies profiles from the app icon and from NFC tags, takes shared audio and measures with the phone's microphone ([#35](https://github.com/nijkampr/sonostune/issues/35), [#38](https://github.com/nijkampr/sonostune/issues/38), [#39](https://github.com/nijkampr/sonostune/issues/39), [#40](https://github.com/nijkampr/sonostune/issues/40), [#41](https://github.com/nijkampr/sonostune/issues/41), [#43](https://github.com/nijkampr/sonostune/issues/43), [#88](https://github.com/nijkampr/sonostune/issues/88), [#89](https://github.com/nijkampr/sonostune/issues/89), [#145](https://github.com/nijkampr/sonostune/issues/145)). There is no phone app to install yet.
 
 **Next**
 
 - **Phase two: our own room tuning, favourites and streaming search** ([#51](https://github.com/nijkampr/sonostune/issues/51)). `tuning save` only reads and keeps what the speaker reports today. The next step is to learn from real files what they hold.
 - **An Android app you can install** ([#5](https://github.com/nijkampr/sonostune/issues/5)). The test build does a lot already (see Done), including the screens for favourites, the sleep timer, alarms and the queue, but there is still no phone app to install: it is for trying things out (see [The phone](phone.md)). No iPhone version: Apple charges a yearly fee for that.
+- **Check on a real speaker** ([#197](https://github.com/nijkampr/sonostune/issues/197)). Much of 0.5.0 is tested against a fake speaker only: the background service, rules that start music, the soft alarm, the sleep fade, the blind test and the sub helper in the window, a fixed volume and Spotify art. The release notes say which.
+- **Homebrew and winget packages** ([#211](https://github.com/nijkampr/sonostune/issues/211)). This waits for a go-ahead.
 - **A small remote in the tray or menu bar, and the media keys** ([#144](https://github.com/nijkampr/sonostune/issues/144)).
 - **Battery level for Move and Roam** ([#139](https://github.com/nijkampr/sonostune/issues/139)).
 - **Front left and right speakers** ([#92](https://github.com/nijkampr/sonostune/issues/92)). Research first, to see what the speaker lets us read and set.
