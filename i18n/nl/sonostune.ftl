@@ -3261,6 +3261,8 @@ share-imported-unchecked = '{ $name }' is bewaard. Het stelt { $sets } in. De ka
 share-imported-no-room = '{ $name }' is bewaard. Het stelt { $sets } in. Er is geen kamer gevonden die { $room } heet, dus er is niets gecontroleerd. Controleer de naam met: sonostune rooms. Pas het toe met: sonostune profile { $name }
 share-imported-nothing = '{ $name }' is bewaard. Deze kamer heeft geen van de instellingen ervan, dus toepassen verandert hier niets. Probeer het op een kamer die ze wel heeft.
 
+qr-too-long = Dat profiel is te lang voor een code. Stuur de tekst ervan.
+
 window-share-title = profiel delen (kopieert de tekst ervan)
 window-share-tip = Kopieer dit profiel als tekst die je naar iemand kunt sturen
 # { $name } is the name of a profile.
@@ -3268,6 +3270,20 @@ window-share-copied = '{ $name }' is gekopieerd. Plak het in een bericht, of in 
 window-share-paste-hint = plak een gedeeld profiel
 window-share-name-hint = naam (als je een andere wilt)
 window-share-import = importeren
+
+# { $name } is the name of a profile.
+cli-share-qr = Scan dit met de camera van de telefoon. Op een telefoon met de sonostune Android-testversie opent het sonostune en vraagt het eerst of '{ $name }' bewaard mag worden. Er verandert niets op een speaker.
+
+# Said when the terminal has no colours, so the code is drawn light on dark.
+cli-share-qr-dark = De code is getekend voor een terminal met een donkere achtergrond. Is die van jou licht, dan lukt scannen misschien niet: gebruik een donkere, of stuur de tekst.
+
+# { $name } is the name of a profile.
+window-share-code = Scan deze code met de camera van de telefoon om '{ $name }' te bewaren. Dit werkt met de sonostune Android-testversie op de telefoon, die eerst vraagt voor hij iets bewaart.
+
+window-share-code-small = Hier is geen ruimte om de code groot genoeg te tekenen voor een telefoon. Maak het venster breder, of stuur de tekst.
+
+# What a screen reader says for the picture of the code.
+window-share-code-label = code van het gedeelde profiel, om met een telefoon te scannen
 
 ## Pausing every room, and starting them again
 
@@ -3402,6 +3418,12 @@ announce-too-long = De aankondiging in { $room } duurde langer dan { $seconds } 
 
 # { $room } is a room name.
 announce-internal = Er ging iets mis binnen sonostune tijdens het aankondigen in { $room }. We hebben de speaker zo goed mogelijk teruggezet. Controleer hem in de Sonos-app.
+
+# { $room } is a room name and { $level } the volume the announcement plays at.
+announce-capped = { $room } heeft een volumegrens, dus de aankondiging speelde op { $level }.
+
+# { $room } is a room name and { $why } the reason from the computer.
+announce-ceiling-unread = De volumegrens van { $room } kon niet worden gelezen ({ $why }), dus er is niets afgespeeld. Controleer de instellingenmap en probeer het opnieuw.
 
 # { $room } is a room name.
 announce-volume-unread = Kon het volume van { $room } niet lezen, dus er is niets afgespeeld. We kunnen niet beloven dat het niet harder is dan je vroeg. Controleer de kamer in de Sonos-app en probeer het opnieuw.
@@ -3776,6 +3798,18 @@ incoming-play = hier afspelen
 incoming-other-room = andere kamer kiezen
 # { $what } is the name of a file, or the website of a link.
 incoming-pick = Je deelde { $what }. Kies de kamer waarin je het wilt afspelen.
+
+incoming-profile-title = Dit profiel bewaren?
+
+# { $name } is the name of a profile. { $room } is the name of a room.
+incoming-profile-question = Het profiel { $name } bewaren? Het wordt alleen bewaard. Er verandert niets op { $room }.
+
+incoming-profile-save = bewaar het
+
+# { $name } is the name of a profile.
+incoming-profile-pick = Je hebt het profiel { $name } gescand. Open een kamer om het te bewaren. Er verandert niets op de speaker.
+
+incoming-profile-name = een gedeeld profiel
 
 ## Fading the volume (src/domain/fade.rs, src/app/fade.rs)
 
@@ -4308,3 +4342,119 @@ soft-log-no-clock = De speaker zei niet hoe laat het is, dus sonostune kan niet 
 sleep-fade-computer-slept = Deze computer ging slapen terwijl sonostune wachtte, dus de fade begon niet op tijd en er komt geen fade. Het volume van { $room } is niet veranderd. De slaaptimer op de speaker wordt hierdoor niet beïnvloed.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
 soft-log-interrupted = In { $room } begon een wekker terwijl er muziek speelde op het eigen volume van de wekker, dus sonostune kon niet zien dat hij afging en liet het volume met rust.
+
+window-section-announce = zeg iets
+
+window-announce-hint = Typ wat de speaker moet zeggen, of speel een geluidsbestand af. Daarna komt de muziek terug.
+
+window-announce-text-hint = Wat moet hij zeggen?
+
+window-announce-say = zeg het
+
+window-announce-sound = speel een geluid af
+
+window-announce-sound-tip = Kies een geluidsbestand van deze computer, zoals een deurbel.
+
+window-announce-here = deze kamer
+
+window-announce-everywhere = alle kamers
+
+window-announce-own-volume = eigen volume
+
+window-announce-volume-tip = Speel de aankondiging op een eigen volume af. Een kamer met een volumegrens blijft eronder.
+
+window-announce-room-volume = speelt op het volume van de kamer
+
+window-announce-stop = stop
+
+window-announce-working = Bezig met afspelen. De muziek komt terug als het klaar is.
+
+window-announce-stopping = Stoppen en de muziek terugzetten.
+
+window-announce-stopped = Gestopt.
+
+window-announce-declined = Er is niets veranderd.
+
+window-announce-crashed = Er ging iets mis in sonostune tijdens de aankondiging. Controleer het volume en de muziek in de Sonos-app.
+
+# Said under the greyed out "say it" buttons, when a restore is open or running.
+window-announce-wait-restore = Wachten tot het terugzetten klaar is.
+
+# Said under the greyed out "say it" buttons, when a profile is held for a while.
+window-announce-wait-held = Een profiel wordt een tijdje vastgehouden en verandert het geluid. Probeer het opnieuw als dat voorbij is.
+
+# Said under the greyed out "say it" buttons, when a fade changes the volume.
+window-announce-wait-fade = Een fade verandert het volume. Probeer het opnieuw als de fade klaar is.
+
+# A clock rule that starts a favourite (#207).
+# { $word } is +play, keep it exactly as it is.
+rule-play-name = { $word } heeft de naam van een favoriet nodig, zoals: any 07:00-09:00 { $word } "Morning radio". De naam mag geen aanhalingsteken bevatten en niet met een plusteken beginnen. Zet { $word } na het profiel of +lead, en zet +volume, +light, +lock of +ceiling na de naam.
+
+# { $word } is +volume and { $play } is +play, keep them exactly as they are.
+rule-volume-needs-play = { $word } hoort alleen bij { $play }, zoals: any 07:00-09:00 { $play } "Morning radio" { $word } 15
+
+# { $word } is +play, keep it exactly as it is.
+rule-play-clock-only = { $word } werkt alleen in een regel met een tijd en zonder bron, zoals: any 07:00-09:00 { $word } "Morning radio". Een regel die de tv of de muziek volgt, kan geen andere muziek starten.
+
+# { $word } is +play, keep it exactly as it is.
+rule-play-join = { $word } kan niet in dezelfde regel staan als +join. Gebruik +lead, dan speelt deze kamer de muziek en sluiten de andere kamers aan, zoals: any 07:00-09:00 +lead Kitchen { $word } "Morning radio"
+
+# { $name } is the name of a Sonos favourite. Follows "when ..., " in a rule.
+rule-action-play = start { $name }
+
+# { $name } is the name of a Sonos favourite and { $level } a volume from 1 to 100.
+rule-action-play-volume = start { $name } op volume { $level }
+
+# { $name } is the name of a favourite, { $room } a room, { $because } is why the rule is in charge.
+auto-play-started = { $name } gestart in { $room } ({ $because }). Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
+
+# { $volume } is the volume the music started at, never above the room's ceiling.
+auto-play-started-volume = { $name } gestart in { $room } op volume { $volume } ({ $because }). Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
+
+# { $room } is a room name and { $name } the name of a favourite.
+auto-play-busy = { $room } speelt al, dus { $name } is niet gestart.
+
+# { $name } is the name the rule asks for and { $command } is a command to type.
+auto-play-missing = Er is geen favoriet met de naam { $name }, dus er is niets gestart. Bekijk de namen met { $command }, of pas de regel aan.
+
+# { $name } is the name of a favourite.
+auto-play-queue = { $name } is een afspeellijst of een album. Een regel kan alleen een zender of één nummer starten, want een afspeellijst zou de wachtrij vervangen. Er is niets gestart. Kies een andere favoriet, of speel deze zelf af.
+
+# { $why } is a whole sentence with the reason.
+auto-play-list-failed = De favorieten konden niet worden gelezen, dus er is niets gestart. { $why } Controleer of de speaker aan staat.
+
+# { $name } is the name of a favourite, { $room } a room, { $why } a whole sentence with the reason.
+auto-play-failed = { $name } wilde niet starten in { $room }. { $why } Controleer of de speaker aan staat.
+
+# Said when a rule ends and the music it started is paused.
+auto-play-paused = De regel is voorbij: de muziek die hij startte is gepauzeerd.
+
+# Said when a rule ends and what plays is not what the rule started.
+auto-play-theirs = De muziek is met rust gelaten, omdat ze veranderd is sinds de regel haar startte.
+
+# { $why } is a whole sentence with the reason.
+auto-play-pause-failed = De regel is voorbij, maar de muziek die hij startte kon niet worden gepauzeerd. { $why } We proberen het over een paar seconden opnieuw.
+
+# { $command } is a command to type.
+auto-play-final-left = De regel is voorbij, maar de muziek die hij startte speelt nog. Pauzeer haar in het venster of de Sonos-app, of voer { $command } uit.
+
+# Part of what a note says the speaker had, joined by the list-comma message.
+note-held-music = muziek die een regel startte speelde
+
+# The note holds a digest that is not one we write, so it is not used.
+note-bad-music = de notitie bevat muziek die we niet zouden hebben bewaard, dus ze wordt niet gebruikt
+
+# The label before the name of a favourite that a rule with a time starts.
+window-auto-play = start de favoriet
+
+# Hint in the box for the name of a favourite. Leave it empty for no music.
+window-auto-play-hint = Morning radio
+
+# Hint in the box for the volume the music starts at, 1 to 100. Leave it empty to keep the volume.
+window-auto-play-volume-hint = volume
+
+# Said when the music at the end of a rule is not what the rule started, so the volume is not raised.
+auto-play-volume-stays = Het volume blijft waar het is, zodat het niet luider wordt onder muziek die jij koos.
+
+# In the list of what was left alone because it changed since: the music a rule started.
+recover-item-music = de muziek
