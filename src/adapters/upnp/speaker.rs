@@ -35,6 +35,8 @@ pub struct UpnpSpeaker {
     rooms_fixed: Mutex<std::collections::HashMap<String, RoomFixed>>,
     /// The model name (is it a Sonos Amp, does it play Atmos): asked once, the answer does not change.
     amp: Mutex<AmpKnown>,
+    /// How long a kept answer about a fixed volume is believed (this room's and the other rooms').
+    fixed_for: Duration,
 }
 
 /// What we know about whether the volume of this speaker is fixed.
@@ -42,6 +44,8 @@ pub struct UpnpSpeaker {
 struct FixedKnown {
     /// The last answer. Kept when a later ask fails, so the window's slider doesn't come and go.
     last: Option<bool>,
+    /// When the last answer came: after `fixed_for` it is asked again, so a room that went from fixed to variable is noticed.
+    at: Option<Instant>,
     /// The speaker said it has no such question: that does not change, so it is not asked again.
     absent: bool,
 }
@@ -105,7 +109,13 @@ pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)>
 
 impl UpnpSpeaker {
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown) }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown), fixed_for: FIXED_FOR }
+    }
+
+    /// The same, believing a kept answer about a fixed volume for this long (a test does not wait a minute).
+    pub fn with_fixed_age(mut self, age: Duration) -> Self {
+        self.fixed_for = age;
+        self
     }
 
     /// The room layout, from the cache when it's recent.
@@ -159,17 +169,21 @@ impl UpnpSpeaker {
         let asked = self.ask_fixed();
         let mut known = self.fixed.lock().unwrap_or_else(|e| e.into_inner());
         match asked {
-            Asked::Is(v) => known.last = Some(v),
+            Asked::Is(v) => (known.last, known.at) = (Some(v), Some(Instant::now())),
             Asked::Absent => (known.absent, known.last) = (true, Some(false)),
-            Asked::Failed => {}
+            // the answer stands for another while, so an unreachable speaker is not asked at every key press
+            Asked::Failed => known.at = known.last.map(|_| Instant::now()),
         }
         known.last
     }
-    /// The last answer, for what runs often (a slider, a key press): asked only when it was never asked. The poll's `read`
-    /// keeps it fresh.
+    /// The last answer, for what runs often (a slider, a key press): asked only when it was never asked or is older than
+    /// `fixed_for`. The poll's `read` keeps it fresh.
     fn last_known_fixed_answer(&self) -> Option<bool> {
-        let last = self.fixed.lock().unwrap_or_else(|e| e.into_inner()).last;
-        last.or_else(|| self.fixed_volume_answer())
+        let (last, young) = {
+            let k = self.fixed.lock().unwrap_or_else(|e| e.into_inner());
+            (k.last, k.absent || k.at.is_some_and(|at| at.elapsed() < self.fixed_for))
+        };
+        if young { last } else { self.fixed_volume_answer() }
     }
     /// The same for any room of the house. `fresh` asks again (and keeps the answer); otherwise an answer less than a
     /// minute old is believed. A room that said it has no such question is never asked again.
@@ -180,7 +194,7 @@ impl UpnpSpeaker {
         {
             let kept = self.rooms_fixed.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(k) = kept.get(&room.uuid) {
-                if k.at.is_none() || (!fresh && k.at.is_some_and(|at| at.elapsed() < FIXED_FOR)) {
+                if k.at.is_none() || (!fresh && k.at.is_some_and(|at| at.elapsed() < self.fixed_for)) {
                     return Some(k.fixed);
                 }
             }
@@ -194,7 +208,11 @@ impl UpnpSpeaker {
             Asked::Absent => {
                 kept.insert(room.uuid.clone(), RoomFixed { fixed: false, at: None });
             }
-            Asked::Failed => {}
+            Asked::Failed => {
+                if let Some(k) = kept.get_mut(&room.uuid) {
+                    k.at = k.at.map(|_| Instant::now());
+                }
+            }
         }
         kept.get(&room.uuid).map(|k| k.fixed)
     }

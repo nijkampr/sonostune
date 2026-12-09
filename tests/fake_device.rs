@@ -4813,6 +4813,27 @@ fn a_fixed_volume_is_read_hides_the_slider_and_refuses_fade_and_ceiling() {
 }
 
 #[test]
+fn a_room_that_went_from_fixed_to_variable_is_noticed_and_its_ceiling_is_kept_again() {
+    use sonostune::app::ceiling::{pull, VolumeFixed};
+    let f = Fake::start();
+    states::fixed_volume(&f);
+    let sp = UpnpSpeaker::new(f.player()).with_fixed_age(Duration::from_millis(40));
+    let me = sp.player().clone();
+    // fixed: the ceiling is not enforced, and it says so as it is
+    let e = pull(&sp, &me, 5).unwrap_err();
+    assert!(e.downcast_ref::<VolumeFixed>().is_some(), "{e}");
+    assert_eq!(f.get("Volume"), "12");
+    // the room is set to variable in the Sonos app; within the age the kept answer still stands
+    f.set("OutputFixed", "0");
+    assert!(pull(&sp, &me, 5).is_err());
+    // after the age it is asked again, and the ceiling holds
+    thread::sleep(Duration::from_millis(80));
+    assert!(pull(&sp, &me, 5).unwrap().is_some());
+    assert_eq!(f.get("Volume"), "5");
+    assert_eq!(sp.last_known_fixed(), Some(false));
+}
+
+#[test]
 fn a_speaker_without_the_question_is_not_fixed_and_is_not_asked_again() {
     let f = Fake::start();
     f.set("NoOutputFixed", "1");
