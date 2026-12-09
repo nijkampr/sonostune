@@ -37,6 +37,26 @@ const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
 /// speaker is tried three times, so a slow speaker needs this long.
 pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
+/// A music start that waited for its group (another rule was moving rooms) still runs this many minutes after the rule began.
+const DEFERRED_MUSIC_MINUTES: u16 = 5;
+/// The lock that a rule takes while it looks at other rooms and moves them (next to the rooms' locks, and not a room's unit id).
+const GROUPING: &str = "grouping";
+/// How long a rule waits for another rule that is moving rooms at this moment (a few calls to the speakers).
+const GROUPING_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
+
+/// The grouping lock; None when another rule still has it after the wait.
+fn grouping_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
+    let until = Instant::now() + GROUPING_WAIT;
+    loop {
+        if let LockOutcome::Got(lock) = store.lock_raw(GROUPING)? {
+            return Ok(Some(lock));
+        }
+        if Instant::now() >= until {
+            return Ok(None);
+        }
+        sleep(Duration::from_millis(25));
+    }
+}
 
 pub fn unreachable() -> String {
     msg!("auto-unreachable")
@@ -180,6 +200,12 @@ pub struct Auto {
     leftover_played: Option<String>,
     /// The person was told once that the music could not be paused yet.
     music_said: bool,
+    /// The rule the person was told about once: another rule was moving rooms, so it waits for a later look.
+    busy_said: Option<Rule>,
+    /// The last switch of a group found the grouping lock busy: nothing was done, and the rule is tried again.
+    group_busy: bool,
+    /// A rule that starts music begins while its group waits for the lock: the music starts when the group is made.
+    music_due: Option<Rule>,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -299,6 +325,10 @@ impl Auto {
                 }
             }
         }
+        // a deferred start belongs to the rule that was waiting for its group: no other rule inherits it
+        if self.music_due.as_ref() != chosen {
+            self.music_due = None;
+        }
         match (chosen, in_charge) {
             (Some(rule), Some(cur)) if cur == *rule => {
                 self.quiet_since = None;
@@ -342,8 +372,17 @@ impl Auto {
                 }
                 let mut switched = self.switch(sp, store, &st, rule, now);
                 // the music starts once, in the minute the rule begins: starting the loop later, or turning the rules on
-                // inside the time, makes no noise
-                if rule.play.is_some() && begins && switched.is_ok() {
+                // inside the time, makes no noise. A group that had to wait for another rule's move starts it when it is made
+                // (and not before: music with no group would be paused at the next look as the music of a rule that is over).
+                // The deferred start runs only within DEFERRED_MUSIC_MINUTES of the rule's start. Taking it here also drops it when
+                // the switch fails after a busy start: on purpose, no music is the safe outcome.
+                let late_ok = rule.window.is_some_and(|w| (minute + 1440 - w.from) % 1440 <= DEFERRED_MUSIC_MINUTES);
+                let deferred = self.music_due.take().is_some() && late_ok;
+                if std::mem::take(&mut self.group_busy) {
+                    if rule.play.is_some() && (begins || deferred) {
+                        self.music_due = Some(rule.clone());
+                    }
+                } else if rule.play.is_some() && (begins || deferred) && switched.is_ok() {
                     let music = self.start_music(sp, store, rule);
                     switched = Ok(match (switched.unwrap_or(None), music) {
                         (Some(s), Some(m)) => Some(format!("{s} {m}")),
@@ -427,7 +466,31 @@ impl Auto {
         let room = crate::domain::now::clean_text(&sp.player().room);
         // said once: with the rule recorded, the next look doesn't try again
         let hold = |me: &mut Auto| me.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
-        let plan = match rulegroup::prepare(sp, rule) {
+        self.group_busy = false;
+        // a rule that moves rooms (a join moves this room, a lead moves the others) looks and moves with this lock held, so
+        // two of them never both see a room as free
+        let _grouping = match grouping_lock(store) {
+            Ok(Some(l)) => l,
+            // another rule is in the middle of it: not held, so the next look tries again. Said once.
+            Ok(None) => {
+                self.group_busy = true;
+                return Ok(if self.busy_said.as_ref() == Some(rule) {
+                    None
+                } else {
+                    self.busy_said = Some(rule.clone());
+                    Some(msg!("auto-group-busy"))
+                });
+            }
+            Err(e) => {
+                hold(self);
+                return Err(e);
+            }
+        };
+        self.busy_said = None;
+        let plan = match rulegroup::prepare(sp, rule).and_then(|p| match &p {
+            Some(plan) => rulegroup::taken(store, sp, rule, plan).map(|_| p),
+            None => Ok(p),
+        }) {
             Ok(Some(p)) => p,
             Ok(None) => {
                 hold(self);

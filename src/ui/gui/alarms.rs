@@ -126,6 +126,7 @@ fn climb(sp: &dyn Device, store: &dyn Store, pace: &dyn Pace, every: Duration, s
     let room = sp.player().uuid.clone();
     let mut unreadable = false;
     loop {
+        let mut wait = soft::SLOW;
         match store.load_soft() {
             // a list that can't be read is said once, not at every look, and said again if it comes back and breaks again
             Err(e) => {
@@ -137,11 +138,16 @@ fn climb(sp: &dyn Device, store: &dyn Store, pace: &dyn Pace, every: Duration, s
             Ok(list) => {
                 unreadable = false;
                 if list.iter().any(|s| s.room == room) {
-                    soft::step(sp, sp, store, &mut watch, pace, say);
+                    // the background service brings the soft alarms up when it runs: a second climb in the same room would
+                    // fade the volume twice
+                    if !crate::app::service::running(store) {
+                        soft::step(sp, sp, store, &mut watch, pace, say);
+                        wait = watch.next_look(every, soft::SLOW);
+                    }
                 }
             }
         }
-        if !pace.wait(every) {
+        if !pace.wait(wait) {
             return;
         }
     }
@@ -848,6 +854,40 @@ mod tests {
         let note = guard(|| panic!("the test makes the climb fail")).expect("a note for the window");
         assert!(note.contains("stopped climbing") && note.contains("open the window again"), "{note}");
         in_language("xx", || assert!(guard(|| panic!("again")).unwrap().starts_with("xx: ")));
+    }
+
+    #[test]
+    fn the_window_leaves_the_climb_to_the_background_service_when_it_runs() {
+        use crate::domain::alarm::SpeakerTime;
+        use crate::domain::{NowPlaying, Play};
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let store = crate::app::fakes::MemStore::default();
+        sp.edit(|s| s.volume = 10);
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        sp.set_clock(Some(SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
+        soft::add_where(&sp, &store, &sp.player().clone(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, SOFT_LENGTH, soft::Where::Window).unwrap();
+        let service = crate::app::service::take_lock(&store).unwrap().unwrap();
+        let hook = |n: usize| {
+            if n == 1 {
+                sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+            }
+            n < 6
+        };
+        let mut lines = Vec::new();
+        climb(&sp, &store, &Steps(&hook, Default::default()), Duration::from_secs(5), &mut |l| lines.push(l.to_string()));
+        assert!(sp.volumes_written().is_empty(), "the service climbs, not the window: {lines:?}");
+        assert_eq!(sp.state().volume, 10);
+        // without a service the same room is brought up by the window
+        drop(service);
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        let hook = |n: usize| {
+            if n == 1 {
+                sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+            }
+            n < 6
+        };
+        climb(&sp, &store, &Steps(&hook, Default::default()), Duration::from_secs(5), &mut |l| lines.push(l.to_string()));
+        assert!(!sp.volumes_written().is_empty(), "{lines:?}");
     }
 
     #[test]

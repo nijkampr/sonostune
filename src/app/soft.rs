@@ -33,6 +33,27 @@ pub const COMMAND: &str = "sonostune alarm soft";
 /// alarm's volume.
 const LOOKS: u8 = 4;
 
+/// How long the service waits between two looks at a room when no soft alarm of it is about to ring. Close to the time of
+/// an alarm it looks every few seconds (`NEAR_MINUTES` before its start, and while it rings).
+pub const SLOW: Duration = Duration::from_secs(30);
+
+/// A soft alarm is about to ring when it is this many minutes away or less.
+const NEAR_MINUTES: u32 = 3;
+
+/// How long to wait before the next look, given the minutes until the soonest soft alarm rings (None: none will). Slow
+/// while it is far off, and no longer than that: the first quick look comes before the alarm is `NEAR_MINUTES` away
+/// (the minutes are up to a minute too many, so one more minute is taken off).
+pub fn look_after(soonest: Option<u32>, fast: Duration, slow: Duration) -> Duration {
+    match soonest {
+        None => slow,
+        Some(m) if m <= NEAR_MINUTES => fast,
+        Some(m) => Duration::from_secs(u64::from(m - NEAR_MINUTES - 1) * 60).min(slow).max(fast),
+    }
+}
+
+/// How many looks a climb that could not start waits before it tries once more (the room may be free by then).
+const RETRY_LOOKS: u8 = 6;
+
 /// Make an alarm in this room that starts at a volume you can hear and climbs to `volume` over `length`, and say what was
 /// made and what has to keep running. Nothing is made when the soft alarms can't be kept; an alarm that was made and could
 /// not be kept is taken away again.
@@ -152,6 +173,10 @@ pub struct Watch {
     /// This look's alarms and clock; or the line that says why there are none (None for both: nothing to watch).
     seen: Option<Seen>,
     why_not: Option<String>,
+    /// A climb that could not start, and how many looks are left until it tries again: the alarm, the day, the looks.
+    retry: Option<(String, u32, u8)>,
+    /// The climbs that were tried a second time: no third try.
+    retried: Vec<(String, u32)>,
 }
 
 impl std::fmt::Debug for Watch {
@@ -161,6 +186,27 @@ impl std::fmt::Debug for Watch {
 }
 
 impl Watch {
+    /// The minutes until the soonest soft alarm of this room rings, by the speaker's clock at the last look.
+    fn soonest(&self) -> Option<u32> {
+        let seen = self.seen.as_ref()?;
+        seen.mine.iter().filter_map(|s| {
+            let a = seen.alarms.iter().find(|a| a.id == s.id && a.room_uuid == s.room && soft::is_ours(a, s.to))?;
+            soft::minutes_to_ring(a, &seen.clock, self.on.contains(&s.id))
+        }).min()
+    }
+
+    /// How long to wait before the next look: `fast` while an alarm is about to ring or rings, a climb waits for its second
+    /// try, or the speaker could not be asked; `slow` or the time to just before the next alarm otherwise.
+    pub fn next_look(&self, fast: Duration, slow: Duration) -> Duration {
+        if self.looking > 0 || self.retry.is_some() {
+            return fast;
+        }
+        if self.seen.is_none() {
+            return if self.why_not.is_some() { fast } else { slow };
+        }
+        look_after(self.soonest(), fast, slow)
+    }
+
     fn is_done(&self, id: &str, day: u32) -> bool {
         self.done.iter().any(|(i, d)| i == id && *d == day)
     }
@@ -261,17 +307,29 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
         return None;
     }
     // what the last look saw, to tell a change from a state that was already so
-    let volume_now = if watch.seen.is_some() { sp.room_volume(sp.player()).ok() } else { None };
+    // (the volume is only asked while an alarm is about to ring or rings: the looks are far apart before that)
+    let near = watch.soonest().is_some_and(|m| m <= NEAR_MINUTES);
+    let volume_now = if near { sp.room_volume(sp.player()).ok() } else { None };
     let volume_before = std::mem::replace(&mut watch.volume, volume_now);
     let uri_before = watch.uri.replace(now.uri.clone());
     let playing = now.state == Play::Playing;
     let before = watch.playing.replace(playing);
     if !playing {
         watch.looking = 0;
+        watch.retry = None;
         return None;
     }
     if before == Some(false) {
         watch.looking = LOOKS;
+    }
+    // a climb that could not start gets one more try, inside the alarm's window: it looks again as if the music had just started
+    if let Some((id, day, left)) = watch.retry.take() {
+        if left > 1 {
+            watch.retry = Some((id, day, left - 1));
+        } else {
+            watch.done.retain(|(i, d)| !(*i == id && *d == day));
+            watch.looking = LOOKS;
+        }
     }
     let room = clean_text(&sp.player().room);
     let (mine, day) = if watch.looking > 0 {
@@ -310,7 +368,14 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
             Some(done)
         }
         Err(e) => {
+            // said once; the one more try is quiet
+            if watch.retried.contains(&(mine.id.clone(), day)) {
+                return None;
+            }
             log(&msg!("soft-log-not-run", room = room.as_str(), why = e.to_string()));
+            watch.retried.retain(|(_, d)| *d == day);
+            watch.retried.push((mine.id.clone(), day));
+            watch.retry = Some((mine.id, day, RETRY_LOOKS));
             None
         }
     }
@@ -836,6 +901,115 @@ mod tests {
             assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
         }
         assert!(sp.volumes_written().is_empty());
+    }
+
+    #[test]
+    fn the_looks_are_far_apart_until_an_alarm_is_close_and_quick_while_it_is() {
+        let (fast, slow) = (Duration::from_secs(5), Duration::from_secs(30));
+        assert_eq!(look_after(None, fast, slow), slow, "no alarm will ring");
+        assert_eq!(look_after(Some(600), fast, slow), slow);
+        assert_eq!(look_after(Some(0), fast, slow), fast, "it rings");
+        assert_eq!(look_after(Some(NEAR_MINUTES), fast, slow), fast);
+        assert_eq!(look_after(Some(NEAR_MINUTES + 1), fast, slow), fast, "the minutes may be a minute too many");
+        // far off, but never past the point where the quick looks begin
+        assert_eq!(look_after(Some(NEAR_MINUTES + 2), fast, slow), Duration::from_secs(60).min(slow));
+        let longer = Duration::from_secs(600);
+        assert_eq!(look_after(Some(NEAR_MINUTES + 2), fast, longer), Duration::from_secs(60), "one minute until the quick looks");
+        assert_eq!(look_after(Some(NEAR_MINUTES + 4), fast, longer), Duration::from_secs(180));
+        // a pace that is already slower than the slow one is not made quicker than it asked
+        assert_eq!(look_after(None, Duration::from_secs(90), slow), slow);
+        assert_eq!(look_after(Some(1), Duration::from_secs(90), slow), Duration::from_secs(90));
+    }
+
+    #[test]
+    fn a_room_waits_long_when_the_alarm_is_hours_away_and_does_not_ask_for_the_volume() {
+        let (sp, store) = room();
+        let (fast, slow) = (Duration::from_secs(5), Duration::from_secs(30));
+        let mut watch = Watch::default();
+        let mut lines = Vec::new();
+        clock(&sp, 3, 0);
+        sp.edit(|s| s.volume = 77);
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        assert_eq!(watch.next_look(fast, slow), slow, "the alarm is at seven");
+        assert_eq!(watch.volume, None, "the volume is not asked for yet");
+        // nothing to watch in a room without a soft alarm
+        let (other, store2) = (FakeSpeaker::new(), MemStore::default());
+        let mut idle = Watch::default();
+        look(&other, &store2, &mut idle, &on, &mut lines);
+        assert_eq!(idle.next_look(fast, slow), slow);
+        // three minutes before: quick, and the volume is asked
+        clock(&sp, 6, 58);
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        assert_eq!(watch.next_look(fast, slow), fast);
+        assert_eq!(watch.volume, Some(77));
+        // the speaker can't be asked: quick, so the alarm is not missed when it comes back
+        sp.set_clock(None);
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        assert_eq!(watch.next_look(fast, slow), fast);
+    }
+
+    #[test]
+    fn a_soft_alarm_that_someone_gave_another_volume_does_not_keep_the_looks_quick() {
+        let (sp, store) = room();
+        let (fast, slow) = (Duration::from_secs(5), Duration::from_secs(30));
+        let mut watch = Watch::default();
+        let mut lines = Vec::new();
+        clock(&sp, 6, 59);
+        sp.edit_alarms(|list| list.iter_mut().for_each(|a| a.volume = "40".into()));
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        assert_eq!(watch.next_look(fast, slow), slow, "it is the person's alarm now");
+    }
+
+    #[test]
+    fn a_climb_that_could_not_get_the_room_tries_once_more_when_it_is_free() {
+        let (sp, store) = room();
+        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        set_state(&sp, Play::Playing);
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        assert_eq!(lines.len(), 1, "said: {lines:?}");
+        drop(held);
+        // the music plays on, nothing is paused: after a few looks it climbs
+        let mut done = None;
+        for _ in 0..(RETRY_LOOKS + LOOKS + 2) {
+            done = look(&sp, &store, &mut watch, &on, &mut lines);
+            if done.is_some() {
+                break;
+            }
+        }
+        assert!(done.is_some(), "{lines:?}");
+        assert!(!sp.volumes_written().is_empty());
+    }
+
+    #[test]
+    fn a_climb_that_never_gets_the_room_is_tried_once_more_and_not_a_third_time_and_says_nothing_more() {
+        let (sp, store) = room();
+        store.foreign.lock().unwrap().push(sp.player().uuid.clone());
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        set_state(&sp, Play::Playing);
+        for _ in 0..40 {
+            assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        }
+        assert_eq!(lines.len(), 1, "said once: {lines:?}");
+        assert_eq!(watch.retried.len(), 1);
+        assert!(watch.retry.is_none() && watch.is_done(&watch.retried[0].0, watch.retried[0].1), "no third try");
+        assert!(sp.volumes_written().is_empty());
+    }
+
+    #[test]
+    fn a_climb_waiting_for_its_second_try_is_forgotten_when_the_music_stops() {
+        let (sp, store) = room();
+        store.foreign.lock().unwrap().push(sp.player().uuid.clone());
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        set_state(&sp, Play::Playing);
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        assert!(watch.retry.is_some());
+        set_state(&sp, Play::Paused);
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        assert!(watch.retry.is_none());
     }
 
     #[test]
