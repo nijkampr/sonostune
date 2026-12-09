@@ -69,3 +69,15 @@ fn pause_and_resume_only_write_a_file_and_work_with_the_network_off() {
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("1440") || String::from_utf8_lossy(&o.stdout).contains("1440"), "{}", String::from_utf8_lossy(&o.stderr));
 }
+#[test]
+fn the_bare_service_command_is_a_status_and_refuses_too() {
+    refused(&Home::new("bare"), &["service"]);
+}
+
+#[test]
+fn a_pause_is_only_a_note_in_the_settings_folder() {
+    let home = Home::new("note");
+    assert!(home.run(&["service", "pause", "5"]).status.success());
+    assert!(std::fs::read_dir(&home.0).unwrap().count() > 0, "the pause is a note in the folder");
+    assert!(home.run(&["service", "resume"]).status.success());
+}

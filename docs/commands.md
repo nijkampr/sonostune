@@ -192,7 +192,7 @@ The script only asks the program what to offer, so a new version of sonostune co
 
 The window does not have these yet. They work in a terminal, and `--json` works with the ones that answer once.
 - **`say` and `announce`:** speak or play a sound through the speaker and put the music back.
-- **`alarm soft`:** the soft start of an alarm, which only works while sonostune is open.
+- **`alarm soft`:** the soft start of an alarm, which only works while sonostune is open or the background service runs.
 - **`sleep 45m --fade 5m`:** the fade before the sleep timer ends. The window's **Fade...** button has `fade`, not this.
 - **`spectrum`:** a scrolling spectrum of a file in the terminal. It is only in a build with the `spectrum` feature.
 - **`tuning`:** keeps a copy of the room tuning the speaker reports.

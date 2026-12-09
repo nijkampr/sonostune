@@ -1030,7 +1030,8 @@ auto-pick-profile = xx: Pick a profile for the rule first, or choose 'no profile
 auto-pick-room = xx: Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
 # { $checkbox } is the label of the box in the window.
 auto-keep-needs-regroup = xx: A rule with no profile has to do something else. Set the status light or the buttons, tick '{ $checkbox }' for a TV rule, or pick a profile.
-auto-switch-on = xx: Automatic profiles are on. The rules switch the sound while sonostune is open.
+# { $service } is a command to type: keep it exactly as it is.
+auto-switch-on = xx: Automatic profiles are on. The rules switch the sound while sonostune is open. To keep them going without a window, install the background service with { $service }.
 auto-switch-off = xx: Automatic profiles are off. If a rule had switched the sound, it is put back.
 auto-no-rules = xx: There are no rules to remove.
 # { $text } is what was typed. { $count } is how many rules there are.
@@ -3126,7 +3127,7 @@ clock-missed-busy = xx: At { $time } another sonostune was using the room, so th
 ## The window: clock rules on a phone
 
 window-clock-title = xx: Clock rules
-window-clock-where = xx: Clock rules run by themselves while the phone is at home, even with the app closed. A computer running sonostune auto is the other way.
+window-clock-where = xx: Clock rules run by themselves while the phone is at home, even with the app closed. Sonostune running on a computer or as the background service is the other way.
 window-clock-only = xx: Only rules with a time and no source (any) run with the app closed. Rules for the TV or music need the app open, or a computer.
 window-clock-exact = xx: The phone runs them on the minute.
 window-clock-late = xx: "Alarms & reminders" is off for sonostune, so a rule can run up to an hour late. Switch it on in the phone's settings to run them on the minute.
@@ -3293,11 +3294,11 @@ window-share-paste-hint = xx: paste a shared profile
 window-share-name-hint = xx: name (if you want another)
 window-share-import = xx: import
 # { $name } is the name of a profile.
-cli-share-qr = xx: Scan this with the phone's camera. On a phone with the sonostune Android test build, it opens sonostune and asks before it saves '{ $name }'. Nothing changes on a speaker.
+cli-share-qr = xx: Scan this with the phone's camera. On a phone with the sonostune app for Android, it opens sonostune and asks before it saves '{ $name }'. Nothing changes on a speaker.
 # Said when the terminal has no colours, so the code is drawn light on dark.
 cli-share-qr-dark = xx: The code is drawn for a terminal with a dark background. If yours is light, it may not scan: use a dark one, or send the text.
 # { $name } is the name of a profile.
-window-share-code = xx: Scan this code with the phone's camera to save '{ $name }'. It needs the sonostune Android test build on the phone, which asks before it saves.
+window-share-code = xx: Scan this code with the phone's camera to save '{ $name }'. It needs the sonostune app for Android on the phone, which asks before it saves.
 window-share-code-small = xx: There is no room here to draw the code big enough for a phone to read. Make the window wider, or send the text.
 # What a screen reader says for the picture of the code.
 window-share-code-label = xx: code of the shared profile, for a phone to scan
@@ -3523,7 +3524,8 @@ net-guard = xx: The network is switched off because { $var } is set, so nothing 
 # { $raw } is what the person typed.
 ceiling-bad = xx: '{ $raw }' is not a volume ceiling. Type a number from 1 to 100, or off to take the ceiling away.
 # { $room } is a room name. { $level } is the ceiling. { $command } is a command to type: keep it exactly as it is.
-ceiling-set = xx: The volume in { $room } will not stay above { $level }. This only works while sonostune is running: leave the window open, or run { $command } and leave it running.
+# { $service } is a command to type: keep it exactly as it is.
+ceiling-set = xx: The volume in { $room } will not stay above { $level }. This only works while sonostune is running: leave the window open, run { $command } and leave it running, or install the background service with { $service }.
 # { $volume } is the volume now. { $level } is the ceiling.
 ceiling-set-above = xx: It is at { $volume } now and comes down to { $level } as soon as sonostune is looking.
 # { $room } is a room name.
@@ -3534,7 +3536,8 @@ ceiling-none-set = xx: No room has a ceiling. To set one, type { $command }.
 # One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.
 ceiling-item = xx: { $room } at { $level }
 # { $list } is the rooms with their ceilings. { $command } is a command to type: keep it exactly as it is.
-ceiling-list = xx: Ceilings: { $list }. They only work while sonostune is running: leave the window open, or run { $command } and leave it running.
+# { $service } is a command to type: keep it exactly as it is.
+ceiling-list = xx: Ceilings: { $list }. They only work while sonostune is running: leave the window open, run { $command } and leave it running, or install the background service with { $service }.
 # { $room } is a room name.
 ceiling-room-missing = xx: Can't find { $room } on the network, so its ceiling is not kept for now. Check that the speaker is on.
 ceiling-cant-see-rooms = xx: Can't see the other rooms, so their ceilings are not kept for now. Check that the speakers are on and on the same network.
@@ -3562,7 +3565,9 @@ cli-ceiling-stopping = xx: stopping
 
 # Window: the switch for a room's volume ceiling, and its hover help.
 window-ceiling = xx: volume ceiling
-window-ceiling-tip = xx: The volume in this room is turned down when it goes above this level, whoever raised it. It works while this window is open, whether the automatic profiles are on or off, and while sonostune runs in a terminal. With sonostune closed, nothing keeps it. Off means no ceiling, and turning it off changes nothing on the speaker.
+window-ceiling-tip = xx: The volume in this room is turned down when it goes above this level, whoever raised it. It works while this window is open, whether the automatic profiles are on or off, and while sonostune runs on a computer or as the background service. With sonostune closed and no service, nothing keeps it. Off means no ceiling, and turning it off changes nothing on the speaker.
+# Said on the phone, which has no background service.
+window-ceiling-tip-phone = xx: The volume in this room is turned down when it goes above this level, whoever raised it. It works while sonostune is open. With sonostune closed, nothing keeps it. Off means no ceiling, and turning it off changes nothing on the speaker.
 ## Back up the whole system and put it back (src/app/backup.rs)
 ## { $command } is a command to type. Keep it exactly as it is.
 
@@ -3718,7 +3723,8 @@ history-what = { $shape ->
 # One line of the history. { $time } is a date and a time like 2026-12-08 21:14, { $room } a room name, { $what } what was played.
 history-line = xx: { $time } { $room }: { $what }
 # { $command } is a command to type.
-history-now-on = xx: The history is on. sonostune keeps what plays, with the room and the time, on this computer only. It only sees what plays while sonostune is running: keep the window open, or run { $command }.
+# { $service } is a command to type: keep it exactly as it is.
+history-now-on = xx: The history is on. sonostune keeps what plays, with the room and the time, on this computer only. It only sees what plays while sonostune is running: keep the window open, run { $command }, or install the background service with { $service }.
 # { $command } is a command to type.
 history-now-off = xx: The history is off. Nothing new is kept. What was kept stays until you empty it with { $command }.
 # { $count } is a number.
@@ -3729,7 +3735,8 @@ history-cleared = { $count ->
 # { $query } is the words the person looked for.
 history-no-match = xx: Nothing in the history matches "{ $query }". Try fewer words, or leave the words out to see everything.
 # { $command } is a command to type.
-history-empty-on = xx: Nothing has been kept yet. The history only sees what plays while sonostune is running: keep the window open, or run { $command }.
+# { $service } is a command to type: keep it exactly as it is.
+history-empty-on = xx: Nothing has been kept yet. The history only sees what plays while sonostune is running: keep the window open, run { $command }, or install the background service with { $service }.
 # { $command } is a command to type.
 history-empty-off = xx: The history is off, so nothing has been kept. Turn it on with { $command }.
 # { $shown } and { $total } are numbers. { $flag } is an option to type.
@@ -3755,11 +3762,11 @@ cli-history-recording = xx: Keeping what plays in { $room }. Press Ctrl-C to sto
 window-history = xx: history
 window-history-reading = xx: reading the history
 window-history-on = xx: Keep a history of what plays
-window-history-on-tip = xx: Keeps the title, artist, album, room and time of each song, on this computer only. Nothing is sent anywhere. It only sees what plays while this window is open.
+window-history-on-tip = xx: Keeps the title, artist, album, room and time of each song, on this computer only. Nothing is sent anywhere. It only sees what plays while this window is open or the background service runs.
 window-history-search = xx: search
 window-history-search-tip = xx: Type some words, such as a song, an artist or a room. Every word has to match.
 window-history-empty-off = xx: The history is off. Switch it on above, and what plays from then on is kept here.
-window-history-empty-on = xx: Nothing has been kept yet. What plays while this window is open is kept here.
+window-history-empty-on = xx: Nothing has been kept yet. What plays while this window is open or the background service runs is kept here.
 window-history-no-match = xx: Nothing matches. Try fewer words.
 # { $shown } and { $total } are numbers.
 window-history-more = xx: Showing the newest { $shown } of { $total }. Use "search" to narrow it down.
@@ -3916,9 +3923,9 @@ window-fade-out = xx: fade out over { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
 window-fade-in = xx: fade in to the volume the room has now, over { $time }
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
-window-fade-in-hover = xx: A fade in is for starting quietly, and the window fades up to the volume the room has now. Pause the music first. To climb from the volume it has now up to a louder one while music plays, type: { $command }
+window-fade-in-hover = xx: A fade in starts quietly and fades up to the volume the room has now. Pause the music first, then try again.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
-window-fade-in-playing = xx: Music is already playing on { $room }. The window fades up to the volume the room has now, so it has nowhere to climb. Pause the music first, then try again. To climb to a louder volume while music plays, type: { $command }
+window-fade-in-playing = xx: Music is already playing on { $room }. A fade in starts quietly, so pause the music first, then try again.
 # { $room } is a room name. Said in the window when there is no volume to fade up to.
 window-fade-bad-target = xx: The volume on { $room } is 0, so there is nothing to fade up to. Turn the volume up, then try again.
 # The button that stops a fade that runs. It puts the volume back.
@@ -3947,7 +3954,9 @@ announce-leader-missing = xx: Couldn't find the room that leads the group of { $
 voice-stopped = xx: Stopped before the message was ready. Nothing was played.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
-ceiling-set-window = xx: The volume in { $room } will not stay above { $level } while this window is open, whether the automatic profiles are on or off. With the window closed, nothing keeps it.
+ceiling-set-window = xx: The volume in { $room } will not stay above { $level } while this window is open or the background service runs, whether the automatic profiles are on or off. With both closed, nothing keeps it.
+# { $room } is a room name. { $level } is the ceiling. Said on the phone, which has no background service.
+ceiling-set-phone = xx: The volume in { $room } will not stay above { $level } while sonostune is open. With it closed, nothing keeps it.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = xx: Line { $number } of { $file } isn't a ceiling. It should be a volume from 1 to 100, the room's id and its name. Fix that line, or delete the file and set the ceilings again.
 # { $why } is the reason the ceilings could not be read, with what to do.
@@ -4336,7 +4345,8 @@ soft-not-kept-alarm-stays = xx: Sonostune couldn't keep the soft alarm ({ $why }
 # { $asked } is the volume that was asked for. { $level } is the volume the alarm climbs to. { $room } is a room name.
 soft-capped = xx: { $room } has a volume ceiling of { $level }, so the alarm climbs to { $level } and not to { $asked }.
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
-soft-added = xx: It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is running. Keep this open on a computer that stays on: { $command }. Without it the alarm still rings, but only at volume { $start }, softer than you asked for.
+# { $service } is a command to type: keep it exactly as it is.
+soft-added = xx: It starts at volume { $start } and climbs to { $to } over { $length } while sonostune runs: keep the window open, install the background service ({ $service }) or leave { $command } running. Without one of them the alarm still rings, but only at volume { $start }.
 # { $why } is the reason from the computer.
 soft-log-cant-read = xx: Couldn't read the soft alarms, so none was brought up ({ $why }).
 # { $room } is a room name. { $why } is the reason, a whole sentence.
@@ -4360,6 +4370,8 @@ window-section-announce = xx: say something
 window-announce-hint = xx: Type what the speaker should say, or play a sound file. The music comes back afterwards.
 window-announce-text-hint = xx: What should it say?
 window-announce-say = xx: say it
+# Shown on the greyed out say button when no words are typed yet.
+window-announce-say-tip = xx: Type what the speaker should say first.
 window-announce-sound = xx: play a sound
 window-announce-sound-tip = xx: Pick a sound file from this computer, like a doorbell.
 window-announce-here = xx: this room
@@ -4525,12 +4537,10 @@ window-subfit-button = xx: find the best sub level
 window-subfit-tip = xx: Plays the noise at a few sub levels, one after the other, and says which one blends best with the bar. The sub goes back to where it was at the end.
 # Heading above the chart of the sub at each level.
 window-subfit-title = xx: the sub at each level
-# { $from } and { $to } are frequencies in Hz.
-window-subfit-chart = xx: Each line is the sound from { $from } to { $to } Hz at one sub level, with its average taken out. The flatter the line, the better the sub and the bar blend.
+window-subfit-chart = xx: Each line is the sound across the bass at one sub level, with its average taken out. The flatter the line, the better the sub and the bar blend.
 # Said when no sub level is clearly the flattest. There is no option to type in it.
 window-subfit-no-winner = xx: No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or run the helper again with the room as quiet as you can.
-# { $from } and { $to } are frequencies in Hz.
-window-subfit-too-few = xx: The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the computer closer to the sub, or turn the volume up a little, then try again.
+window-subfit-too-few = xx: The microphone did not hear enough of the bass to judge. Move the computer closer to the sub, or turn the volume up a little, then try again.
 # Button: set the sub to the level that came out best. { $level } is a sub level like +4.
 window-subfit-use = xx: use this level ({ $level })
 # Button: keep the sub as it is and hide the result.
@@ -4594,11 +4604,15 @@ window-blind-lost = xx: The listening test stopped without an answer. Your setti
 window-measure-blind-busy = xx: A blind test is using this room. Finish or stop it first, then try again.
 
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. Said in the window after a soft alarm is made.
-soft-added-window = xx: It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is open. If it is closed, the alarm still rings, but only at volume { $start }, softer than you asked for.
+soft-added-window = xx: It starts at volume { $start } and climbs to { $to } over { $length }, but only while this window is open or the background service runs. Without them the alarm still rings, but only at volume { $start }, softer than you asked for.
+# { $to } and { $start } are volumes (numbers). { $length } is a time. Said on the phone, which has no background service.
+soft-added-phone = xx: It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is open. If it is closed, the alarm still rings, but only at volume { $start }, softer than you asked for.
 # The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
 window-alarm-soft = xx: start soft, over { $time }
 # Shown under the alarm row while the soft choice is on.
-window-alarm-soft-note = xx: A soft alarm starts quiet and climbs to its volume, but only while sonostune is open. If it is closed, the alarm still rings, but quietly.
+window-alarm-soft-note = xx: A soft alarm starts quiet and climbs to its volume, but only while sonostune is open or the background service runs. Without them, the alarm still rings, but only at its start volume, softer than you asked for.
+# Said on the phone, which has no background service.
+window-alarm-soft-note-phone = xx: A soft alarm starts quiet and climbs to its volume, but only while sonostune is open. If it is closed, the alarm still rings, but only at its start volume, softer than you asked for.
 # The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
 window-sleep-fade = xx: fade out over the last { $time }
 # Shown when the pointer rests on the sleep fade choice.

@@ -67,8 +67,10 @@ pub fn add(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOfDay,
 pub enum Where {
     /// `sonostune alarm soft` in a terminal.
     Command,
-    /// The window, while it is open.
+    /// The window, while it is open or the background service runs.
     Window,
+    /// The phone: only while the app is open, there is no background service.
+    Phone,
 }
 
 /// `add`, with the answer written for where the climb will run.
@@ -105,8 +107,9 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
     }
     let length = crate::domain::sleep::left(length);
     said.push(match runs {
-        Where::Command => msg!("soft-added", to = i64::from(to), length = length, command = COMMAND, start = i64::from(start)),
+        Where::Command => msg!("soft-added", to = i64::from(to), length = length, command = COMMAND, service = super::service::INSTALL, start = i64::from(start)),
         Where::Window => msg!("soft-added-window", to = i64::from(to), length = length, start = i64::from(start)),
+        Where::Phone => msg!("soft-added-phone", to = i64::from(to), length = length, start = i64::from(start)),
     });
     Ok(said.join(" "))
 }
@@ -523,9 +526,17 @@ mod tests {
         let said = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Weekdays, 30, None, mins(10)).unwrap();
         let alarm = &sp.stored_alarms()[0];
         assert_eq!(alarm.volume_percent(), Some(10), "on the speaker it is a third of the target");
-        assert!(said.contains("climbs to 30 over 10 min") && said.contains("only while sonostune is running"), "{said}");
-        assert!(said.contains(COMMAND) && said.contains("only at volume 10, softer than you asked for"), "{said}");
+        assert!(said.contains("climbs to 30 over 10 min") && said.contains("while sonostune runs"), "{said}");
+        assert!(said.contains(COMMAND) && said.contains(crate::app::service::INSTALL) && said.contains("only at volume 10"), "{said}");
         assert_eq!(store.load_soft().unwrap(), vec![Soft { id: alarm.id.clone(), room: sp.player().uuid.clone(), to: 30, length: mins(10) }]);
+    }
+
+    #[test]
+    fn a_soft_alarm_made_on_the_phone_never_names_the_background_service() {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        let said = add_where(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Weekdays, 30, None, mins(10), Where::Phone).unwrap();
+        assert!(said.contains("only while sonostune is open") && !said.contains("service"), "{said}");
     }
 
     #[test]
@@ -533,7 +544,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         let store = MemStore::default();
         let said = add_where(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Weekdays, 30, None, mins(10), Where::Window).unwrap();
-        assert!(said.contains("climbs to 30 over 10 min") && said.contains("only while sonostune is open"), "{said}");
+        assert!(said.contains("climbs to 30 over 10 min") && said.contains("only while this window is open or the background service runs"), "{said}");
         assert!(!said.contains(COMMAND), "the window has no command to keep running: {said}");
         assert_eq!(store.load_soft().unwrap().len(), 1);
         assert_eq!(sp.stored_alarms()[0].volume_percent(), Some(10));

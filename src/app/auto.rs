@@ -1575,7 +1575,7 @@ pub fn set_switch(store: &dyn Store, on: bool) -> R<String> {
     let mut file = store.load_auto()?;
     file.on = on;
     store.save_auto(&file)?;
-    Ok(if on { msg!("auto-switch-on") } else { msg!("auto-switch-off") })
+    Ok(if on { msg!("auto-switch-on", service = super::service::INSTALL) } else { msg!("auto-switch-off") })
 }
 
 /// Remove rule number `n` (counting from 1, as `list` shows them).

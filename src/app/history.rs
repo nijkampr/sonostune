@@ -84,7 +84,7 @@ fn same_song(a: &Entry, b: &Entry) -> bool {
 /// Switch the history on or off, and say what that means.
 pub fn switch(store: &dyn Store, on: bool) -> R<String> {
     store.set_history_enabled(on)?;
-    Ok(if on { msg!("history-now-on", command = "sonostune history record") } else { msg!("history-now-off", command = "sonostune history clear") })
+    Ok(if on { msg!("history-now-on", command = "sonostune history record", service = super::service::INSTALL) } else { msg!("history-now-off", command = "sonostune history clear") })
 }
 
 /// Empty the history. It stays on or off as it was.
@@ -119,7 +119,7 @@ impl Found {
         if self.kept > 0 {
             msg!("history-no-match", query = query)
         } else if self.enabled {
-            msg!("history-empty-on", command = "sonostune history record")
+            msg!("history-empty-on", command = "sonostune history record", service = super::service::INSTALL)
         } else {
             msg!("history-empty-off", command = "sonostune history on")
         }

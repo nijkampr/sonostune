@@ -1079,7 +1079,7 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
-                        Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, ceiling::Via::Window),
+                        Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, if cfg!(target_os = "android") { ceiling::Via::Phone } else { ceiling::Via::Window }),
                         Cmd::Move(to, anyway) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &*store, anyway))
@@ -2365,7 +2365,7 @@ impl Session {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let on = self.ceiling.is_some();
-            if toggle(ui, &msg!("window-ceiling"), on).on_hover_text(msg!("window-ceiling-tip")).clicked() {
+            if toggle(ui, &msg!("window-ceiling"), on).on_hover_text(if cfg!(target_os = "android") { msg!("window-ceiling-tip-phone") } else { msg!("window-ceiling-tip") }).clicked() {
                 // a little above where it is now, so turning it on does not turn the room down by itself
                 self.ceiling = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
                 self.save_ceiling();

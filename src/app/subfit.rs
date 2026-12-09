@@ -220,7 +220,7 @@ impl Outcome {
     pub fn window_verdict(&self) -> String {
         match &self.report.verdict {
             Verdict::NoClear => msg!("window-subfit-no-winner"),
-            Verdict::TooFew => msg!("window-subfit-too-few", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}")),
+            Verdict::TooFew => msg!("window-subfit-too-few"),
             _ => self.found_text(),
         }
     }

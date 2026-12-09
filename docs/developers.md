@@ -48,4 +48,6 @@ cargo test --all-features
 
 None of the tests touch a real speaker or your real settings folder.
 
+**Messages.** Every text a person reads is a message in `i18n/en/sonostune.ftl`. A new message goes in three files, with the same id and in the same order: `i18n/en/sonostune.ftl`, `i18n/nl/sonostune.ftl` (Dutch, written with "je", the same plain style) and `i18n_test/xx/sonostune.ftl` (the made-up test language, each message marked `xx:`). The messages follow the writing rules: no em or en dashes, plain words, and an error says what to do next. A test fails when a file lacks a message or fills in different values, and a test checks that no message in `en` or `nl` has a dash. Commands, options and file names stay English.
+
 The pictures in `docs/` are drawn with the bundled fonts turned into outlines, so they look the same everywhere.

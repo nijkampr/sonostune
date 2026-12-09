@@ -7,6 +7,7 @@
 //! through a `Runner`, so a test reads and writes a temporary folder and runs nothing.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -63,7 +64,40 @@ fn write_file(path: &Path, bytes: &[u8]) -> R<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()))?;
     }
-    fs::write(path, bytes).map_err(|e| msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()).into())
+    let said = |e: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> { msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()).into() };
+    let mut file = private_options().write(true).create(true).truncate(true).open(path).map_err(said)?;
+    // a file that was there already keeps its old mode when it is opened, so set it too
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(said)?;
+    }
+    file.write_all(bytes).map_err(said)
+}
+
+/// Writes a file that must not be there yet, so a file or a link someone else left at that name is never followed or overwritten.
+fn write_new_file(path: &Path, bytes: &[u8]) -> R<()> {
+    let said = |e: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> { msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()).into() };
+    let mut file = private_options().write(true).create_new(true).open(path).map_err(said)?;
+    if let Err(e) = file.write_all(bytes) {
+        // the file is ours, made a moment ago: do not leave half of it behind
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(said(e));
+    }
+    Ok(())
+}
+
+/// Open options for a file only this person may read or write (on Windows the folder's own rights apply).
+fn private_options() -> fs::OpenOptions {
+    #[allow(unused_mut)] // only changed on Unix
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
 }
 
 /// Delete a file; one that is not there is not a problem.
@@ -235,7 +269,7 @@ impl LoginItem for WindowsItem {
     }
 
     fn install(&self, exe: &Path) -> R<()> {
-        write_file(&self.scratch, &utf16(&windows_task_xml(&text_of(exe), &self.user)))?;
+        write_new_file(&self.scratch, &utf16(&windows_task_xml(&text_of(exe), &self.user)))?;
         let made = self.runner.run("schtasks", &args(&["/Create", "/TN", TASK, "/XML", &self.scratch.to_string_lossy(), "/F"]));
         // the file was only for this call
         let gone = delete_file(&self.scratch);
@@ -260,6 +294,13 @@ impl LoginItem for WindowsItem {
     }
 }
 
+/// A number that is different on every call, for a file name nobody can guess.
+fn unique() -> String {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("{nanos}-{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
 /// The login item of the system this runs on, for this person.
 pub fn for_this_system() -> R<Box<dyn LoginItem>> {
     let env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -273,7 +314,7 @@ pub fn for_this_system() -> R<Box<dyn LoginItem>> {
             Ok(domain) if !domain.is_empty() => format!("{domain}\\{name}"),
             _ => name,
         };
-        Ok(Box::new(WindowsItem { user, scratch: std::env::temp_dir().join(format!("sonostune-task-{}.xml", std::process::id())), runner }))
+        Ok(Box::new(WindowsItem { user, scratch: std::env::temp_dir().join(format!("sonostune-task-{}-{}.xml", std::process::id(), unique())), runner }))
     } else if cfg!(target_os = "linux") {
         let config = env("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).or_else(|| env("HOME").map(|h| h.join(".config"))).ok_or_else(|| msg!("service-no-home"))?;
         Ok(Box::new(LinuxItem { config, runner }))
@@ -489,6 +530,39 @@ mod tests {
         let denied = WindowsItem { user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::failing("/Create") };
         assert!(denied.install(exe).unwrap_err().to_string().contains("schtasks did not accept it"));
         assert!(!dir.join("t.xml").exists(), "also after a refusal");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_never_writes_over_a_file_that_is_already_at_the_scratch_name() {
+        let dir = temp("win-there");
+        let scratch = dir.join("task.xml");
+        fs::write(&scratch, "someone else's file").unwrap();
+        let run = Fake::new();
+        let item = WindowsItem { user: "PC\\rene".into(), scratch: scratch.clone(), runner: run.clone() };
+        assert!(item.install(Path::new("C:\\Apps\\sonostune.exe")).is_err());
+        assert_eq!(fs::read_to_string(&scratch).unwrap(), "someone else's file", "not overwritten and not deleted");
+        assert!(run.calls().is_empty(), "schtasks never read it: {:?}", run.calls());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_scratch_names_are_never_the_same() {
+        assert_ne!(unique(), unique());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_files_for_the_system_are_only_for_this_person_also_when_they_were_there_before() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("private");
+        let file = dir.join("a").join("item.plist");
+        write_file(&file, b"one").unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o664)).unwrap();
+        write_file(&file, b"two").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "not group writable");
         let _ = fs::remove_dir_all(&dir);
     }
 
