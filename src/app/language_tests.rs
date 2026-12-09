@@ -1100,7 +1100,7 @@ fn a_session_from_another_app_says_everything_in_the_language() {
         }
         // every kind of session has its own words, all marked
         for session in [Session::SpotifyApp, Session::AirPlay, Session::OtherApp] {
-            let said = CantPutBack { room: "Den".into(), session }.to_string();
+            let said = CantPutBack { room: "Den".into(), session, moving: false }.to_string();
             assert!(marked(&said) && said.contains(&session.word()), "{said}");
         }
         let word = Session::OtherApp.word();

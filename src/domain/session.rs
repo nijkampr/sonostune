@@ -14,15 +14,19 @@ pub enum Session {
 }
 
 impl Session {
-    /// The session an address stands for, or none when it is something the speaker can load again. Only the
-    /// scheme and the one word that names the app are read ("x-sonos-vli:RINCON_X:2,spotify:abc" is the Spotify app).
+    /// The session an address stands for, or none when it is something the speaker can load again. This is the one place
+    /// that reads such an address (`Source::classify` asks it too). Only the scheme and the one word that names the app are
+    /// read: "x-sonos-vli:RINCON_X:2,spotify:abc" is the Spotify app. A word with no ":" or "%3a" after it is no name.
     pub fn of(uri: &str) -> Option<Session> {
         let low = uri.trim().to_ascii_lowercase();
         let rest = low.strip_prefix("x-sonos-vli:")?;
-        let app = rest.split_once(',').map(|(_, after)| after.split([':', '%']).next().unwrap_or("")).unwrap_or("");
-        Some(match app {
-            "spotify" => Session::SpotifyApp,
-            "airplay" => Session::AirPlay,
+        let named = rest.split_once(',').and_then(|(_, after)| {
+            let end = after.find([':', '%'])?;
+            after[end..].starts_with(':').then_some(&after[..end]).or_else(|| after[end..].starts_with("%3a").then_some(&after[..end]))
+        });
+        Some(match named {
+            Some("spotify") => Session::SpotifyApp,
+            Some("airplay") => Session::AirPlay,
             _ => Session::OtherApp,
         })
     }
@@ -53,6 +57,9 @@ mod tests {
         assert_eq!(Session::of("  x-sonos-vli:RINCON_X01400:1,airplay:abc"), Some(Session::AirPlay));
         assert_eq!(Session::of("x-sonos-vli:RINCON_X01400:3,amazon:abc"), Some(Session::OtherApp));
         assert_eq!(Session::of("x-sonos-vli:RINCON_X01400:3"), Some(Session::OtherApp), "no app named");
+        assert_eq!(Session::of("x-sonos-vli:RINCON_X01400:2,spotify"), Some(Session::OtherApp), "no id after the name: not named");
+        assert_eq!(Session::of("x-sonos-vli:RINCON_X01400:2,notspotify:1"), Some(Session::OtherApp));
+        assert_eq!(Session::of("x-sonos-vli:spotify:1"), Some(Session::OtherApp), "no comma");
     }
 
     #[test]

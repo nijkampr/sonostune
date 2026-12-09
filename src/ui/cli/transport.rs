@@ -71,8 +71,8 @@ pub(super) fn select_line_in(room: Option<&str>, from: Option<&str>, anyway: boo
 /// Move what plays in the selected room to the room called `to`.
 pub(super) fn move_music_to(room: Option<&str>, to: &str, anyway: bool, json: bool) -> R<String> {
     let sp = speaker(room)?;
-    // a session from another app can't be put back: asked before anything changes
-    let found: Vec<CantPutBack> = crate::app::session::looking(&sp).into_iter().collect();
+    // a session from another app may stop when it moves: asked before anything changes
+    let found: Vec<CantPutBack> = crate::app::session::looking_move(&sp).into_iter().collect();
     if !go_on(&found, anyway, json)? {
         return Ok(msg!("cli-nothing-changed"));
     }

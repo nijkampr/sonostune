@@ -1027,7 +1027,7 @@ fn the_commands_that_interrupt_music_take_anyway() {
 }
 
 fn found(room: &str) -> CantPutBack {
-    CantPutBack { room: room.into(), session: crate::domain::Session::SpotifyApp }
+    CantPutBack { room: room.into(), session: crate::domain::Session::SpotifyApp, moving: false }
 }
 
 #[test]
@@ -1051,4 +1051,12 @@ fn without_anyone_to_ask_it_is_an_error_with_its_own_code_and_nothing_changes() 
     let v: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(v["error"]["code"], "cant_put_back");
     assert!(v["error"]["what_to_do"].as_str().is_some_and(|w| w.contains("--anyway")), "{line}");
+}
+
+#[test]
+fn every_room_that_plays_a_session_is_named_when_nobody_can_be_asked() {
+    let e = go_on_from(&[found("Den"), found("Kitchen")], false, false, &mut std::io::Cursor::new("")).unwrap_err();
+    assert_eq!(code_of(&*e), Code::CantPutBack);
+    let said = e.to_string();
+    assert!(said.contains("Spotify in Den and Spotify in Kitchen") && said.contains("--anyway"), "{said}");
 }

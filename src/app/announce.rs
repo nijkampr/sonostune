@@ -1221,7 +1221,7 @@ mod tests {
         let _ = std::fs::remove_file(&song);
         assert!(r.any_failed() && r.heard.is_empty(), "{}", r.text());
         let said = r.text();
-        assert!(said.contains("Spotify from the Spotify app") && said.contains("can't be put back") && said.contains("--anyway"), "{said}");
+        assert!(said.contains("Spotify") && said.contains("can't put it back") && said.contains("--anyway"), "{said}");
         assert!(!said.contains("6f3a9c"), "the address is never shown: {said}");
         assert_eq!(sp.media().unwrap().uri, SPOTIFY);
         assert_eq!(sp.state().volume, 20, "no volume was written");
@@ -1247,11 +1247,11 @@ mod tests {
         assert_eq!(r.heard, ["Fake Room"], "it played");
         assert_eq!(sp.state().volume, 20, "the volume is back");
         assert_eq!(r.problems.len(), 1, "{}", r.text());
-        assert!(r.problems[0].contains("did not go back to Spotify from the Spotify app") && r.problems[0].contains("Sonos app"), "{}", r.problems[0]);
+        assert!(r.problems[0].contains("did not go back to Spotify") && r.problems[0].contains("Sonos app"), "{}", r.problems[0]);
         assert!(!r.text().contains("6f3a9c") && !r.text().contains("x-sonos-vli"), "the address is never shown: {}", r.text());
         // the note that stays names the kind, never the address
         let note = store.note_text(&sp.player().uuid).unwrap();
-        assert!(note.contains("Spotify from the Spotify app") && !note.contains("6f3a9c") && !note.contains("vli"), "{note}");
+        assert!(note.contains("Spotify") && !note.contains("6f3a9c") && !note.contains("vli"), "{note}");
     }
 
 }

@@ -135,7 +135,7 @@ pub fn code_of(e: &(dyn std::error::Error + 'static)) -> Code {
         c.0
     } else if e.downcast_ref::<Searched>().is_some() {
         Code::NoSpeaker
-    } else if e.downcast_ref::<super::session::CantPutBack>().is_some() {
+    } else if e.downcast_ref::<super::session::CantPutBack>().is_some() || e.downcast_ref::<super::session::CantPutBackMany>().is_some() {
         Code::CantPutBack
     } else if e.downcast_ref::<UpnpOff>().is_some() {
         Code::UpnpOff
@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(code_of(&QueueChanged { refused: true }), Code::SpeakerSaidNo);
         assert_eq!(code_of(&QueueChanged { refused: false }), Code::Failed, "the list changing while it was read stays a plain failure");
         assert_eq!(code_of(&UpnpOff), Code::UpnpOff);
-        let c = super::super::session::CantPutBack { room: "Den".into(), session: crate::domain::Session::AirPlay };
+        let c = super::super::session::CantPutBack { room: "Den".into(), session: crate::domain::Session::AirPlay, moving: false };
         assert_eq!(code_of(&c), Code::CantPutBack);
         let plain: Box<dyn std::error::Error + Send + Sync> = "boom".into();
         assert_eq!(code_of(&*plain), Code::Failed);

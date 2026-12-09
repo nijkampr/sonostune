@@ -3729,7 +3729,7 @@ mod tests {
     fn a_command_that_stopped_at_a_session_it_cant_put_back_asks_instead_of_failing() {
         use crate::app::session::CantPutBack;
         let (tx, rx) = channel::<SessionAsk>();
-        let found = CantPutBack { room: "Den".into(), session: crate::domain::Session::AirPlay };
+        let found = CantPutBack { room: "Den".into(), session: crate::domain::Session::AirPlay, moving: false };
         // no error and no text: the dialog asks, and the answer sends the command again with the yes
         assert_eq!(ask_instead(&tx, Box::new(found), Then::Move("Kitchen".into())).unwrap(), "");
         let ask = rx.try_recv().unwrap();

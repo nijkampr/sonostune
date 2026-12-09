@@ -79,7 +79,7 @@ pub(super) fn ask(question: &str) -> R<bool> {
 pub(super) fn go_on_from(found: &[CantPutBack], anyway: bool, terminal: bool, input: &mut dyn std::io::BufRead) -> R<bool> {
     let Some(first) = found.first().filter(|_| !anyway) else { return Ok(true) };
     if !terminal {
-        return Err(Box::new(first.clone()));
+        return Err(if found.len() > 1 { Box::new(crate::app::session::CantPutBackMany(found.to_vec())) } else { Box::new(first.clone()) });
     }
     for c in found {
         if !ask_from(&c.question(), true, input)? {

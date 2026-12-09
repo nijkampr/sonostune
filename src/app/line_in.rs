@@ -526,7 +526,7 @@ mod tests {
         sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
         let e = select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err();
         assert_eq!(code_of(&*e), Code::CantPutBack);
-        assert!(e.to_string().contains("Spotify from the Spotify app") && e.to_string().contains("--anyway"), "{e}");
+        assert!(e.to_string().contains("Spotify") && e.to_string().contains("--anyway"), "{e}");
         assert_eq!(sp.media().unwrap().uri, "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c", "the source was not touched");
         assert!(sp.actions().is_empty(), "{:?}", sp.actions());
     }

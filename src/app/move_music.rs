@@ -145,7 +145,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         _ => {}
     }
     // a session from another app is not put back if the move fails: said before anything changes
-    super::session::check(sp, anyway)?;
+    super::session::check_move(sp, anyway)?;
 
     // the other room: in this group already, or on its own and quiet. A room with a group of its own, or music of its own, is not ours to take over.
     let their_lead = sp.coordinator_of(&to.uuid).map_err(|_| cant_theirs())?;

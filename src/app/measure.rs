@@ -2192,7 +2192,7 @@ mod tests {
         let mut mic = mic;
         let o = Opts { force: true, anyway: true, ..quick() };
         let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("not back on Spotify from the Spotify app"), "{e}");
+        assert!(e.contains("not back on Spotify"), "{e}");
         assert!(!e.contains("6f3a9c") && !e.contains("vli"), "the address is never shown: {e}");
     }
 
