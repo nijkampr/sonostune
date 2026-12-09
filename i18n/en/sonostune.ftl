@@ -3416,6 +3416,12 @@ announce-too-long = The announcement in { $room } ran longer than { $seconds } s
 # { $room } is a room name.
 announce-internal = Something went wrong inside sonostune while announcing in { $room }. We put the speaker back as well as we could. Check it in the Sonos app.
 
+# { $room } is a room name and { $level } the volume the announcement plays at.
+announce-capped = { $room } has a volume limit, so the announcement played at { $level }.
+
+# { $room } is a room name and { $why } the reason from the computer.
+announce-ceiling-unread = Couldn't read the volume limit of { $room } ({ $why }), so nothing was played. Check the settings folder, then try again.
+
 # { $room } is a room name.
 announce-volume-unread = Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
 
@@ -4320,6 +4326,33 @@ soft-log-no-clock = The speaker did not say what time it is, so sonostune can't 
 sleep-fade-computer-slept = This computer went to sleep while sonostune waited, so the fade did not start on time and there is no fade. The volume on { $room } was not changed. The sleep timer on the speaker is not affected by this.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
 soft-log-interrupted = An alarm started in { $room } while music was playing at the alarm's own volume, so sonostune could not tell that it rang and left the volume alone.
+
+# --- say something or play a sound in the rooms
+
+window-section-announce = say something
+window-announce-hint = Type what the speaker should say, or play a sound file. The music comes back afterwards.
+window-announce-text-hint = What should it say?
+window-announce-say = say it
+window-announce-sound = play a sound
+window-announce-sound-tip = Pick a sound file from this computer, like a doorbell.
+window-announce-here = this room
+window-announce-everywhere = every room
+window-announce-own-volume = own volume
+window-announce-volume-tip = Play the announcement at its own volume. A room with a volume limit stays under it.
+window-announce-room-volume = plays at the room's volume
+window-announce-stop = stop
+window-announce-working = Playing. The music comes back when it is done.
+window-announce-stopping = Stopping and putting the music back.
+window-announce-stopped = Stopped.
+window-announce-declined = Nothing was changed.
+window-announce-crashed = Something went wrong inside sonostune while announcing. Check the volume and the music in the Sonos app.
+
+# Said under the greyed out "say it" buttons, when a restore is open or running.
+window-announce-wait-restore = Waiting for the restore to finish.
+# Said under the greyed out "say it" buttons, when a profile is held for a while.
+window-announce-wait-held = A profile is held for a while and changes the sound. Try again when that ends.
+# Said under the greyed out "say it" buttons, when a fade changes the volume.
+window-announce-wait-fade = A fade is changing the volume. Try again when the fade ends.
 
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.

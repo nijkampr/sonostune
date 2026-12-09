@@ -23,6 +23,7 @@ use eframe::egui::{self, RichText};
 use crate::i18n::msg;
 
 use super::alarms::Alarms;
+use super::announce::{Announcer, Wait};
 use super::favourites::Favourites;
 use super::history::History;
 use super::music::Music;
@@ -185,6 +186,8 @@ fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk
 enum Then {
     Move(String),
     LineIn(Option<String>),
+    /// The announcement from the "say something" section, asked again.
+    Announce,
 }
 
 /// Interrupting a session that can't be put back needs a yes first; this is what the dialog shows.
@@ -573,6 +576,7 @@ pub struct Session {
     strip: Strip,
     alarms: Alarms,
     favourites: Favourites,
+    announcer: Announcer,
     history: History,
     music: Music,
     queue_panel: QueuePanel,
@@ -755,6 +759,7 @@ impl Session {
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
         let favourites = Favourites::start(ctx, sp.clone());
+        let announcer = Announcer::start(ctx, sp.clone());
         let history = History::start(ctx);
         let music = Music::start(ctx, sp.clone());
         let queue_panel = QueuePanel::start(ctx, sp.clone());
@@ -1115,6 +1120,7 @@ impl Session {
             strip,
             alarms,
             favourites,
+            announcer,
             history,
             music,
             queue_panel,
@@ -1201,7 +1207,7 @@ impl Session {
 
     /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
     fn sound_pending(&self) -> bool {
-        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done())
+        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done()) || self.announcer.running()
     }
 
     /// A measurement was told to stop and has not finished putting things back.
@@ -1236,6 +1242,8 @@ impl Session {
             }
             Close::WaitForSound => {
                 self.closing = true;
+                // an announcement in the middle of playing ends, and the room is put back, before the window closes
+                self.announcer.stop();
                 self.close_order.begin(Close::WaitForSound, &Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
                 ctx.request_repaint_after(Duration::from_millis(200));
                 true
@@ -1283,6 +1291,7 @@ impl Session {
         }
         // a fade stops and puts the volume back on this path too, not only when the strip is dropped
         self.strip.end_fade();
+        self.announcer.stop_and_wait(auto::PUT_BACK_WAIT);
         #[cfg(feature = "measure")]
         self.room.stop_and_wait(auto::PUT_BACK_WAIT);
         CloseOrder::shut_down(&Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
@@ -1516,6 +1525,12 @@ impl Session {
         for m in self.favourites.drain() {
             self.status = Some(Status::action(m));
         }
+        for m in self.announcer.drain() {
+            self.status = Some(Status::action(m));
+        }
+        if let Some(question) = self.announcer.take_ask() {
+            self.session_asking = Some(SessionAsk { question, then: Then::Announce });
+        }
         for m in self.history.drain() {
             self.status = Some(Status::action(m));
         }
@@ -1676,6 +1691,8 @@ impl Session {
                 } else {
                     self.favourites.ui(ui);
                     self.music.ui(ui);
+                    let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
+                    self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
                 }
                 self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
@@ -3025,6 +3042,10 @@ impl Session {
                 self.send(match ask.then {
                     Then::Move(to) => Cmd::Move(to, true),
                     Then::LineIn(from) => Cmd::LineIn(from, true),
+                    Then::Announce => {
+                        self.announcer.go_on();
+                        return;
+                    }
                 });
             }
         }
