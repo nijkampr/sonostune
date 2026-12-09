@@ -127,6 +127,11 @@ impl RunningFade {
 }
 
 impl Strip {
+    /// An announcement holds the room's volume (or not any more): the fade buttons grey out while it does.
+    pub fn set_announcing(&mut self, on: bool) {
+        self.announcing = on;
+    }
+
     /// Is a fade changing the volume now?
     pub fn fading(&self) -> bool {
         self.fade.is_some()
@@ -219,6 +224,8 @@ pub struct Strip {
     fade: Option<RunningFade>,
     /// The sleep menu's choice to fade the volume out over the end of the timer.
     sleep_fade: bool,
+    /// An announcement plays and puts the volume back when it ends: no new fade starts meanwhile (#223).
+    announcing: bool,
     /// Things to say that did not come from a worker (a fade the demo cannot run).
     notices: Vec<Result<String, String>>,
     /// Where the bar is while it is dragged.
@@ -348,6 +355,7 @@ impl Strip {
             sp: device,
             fade: None,
             sleep_fade: false,
+            announcing: false,
             notices: Vec::new(),
             drag: None,
             track: Default::default(),
@@ -604,6 +612,7 @@ self.sleep_chosen(ui.ctx(), after);
         ui.add_space(6.0);
         // the same rules as the computer's menu: no fade next to one by hand, and while one waits only Off changes it
         let (fading_by_hand, waiting) = (self.fade.as_ref().is_some_and(|f| !f.sleep), self.fade.as_ref().is_some_and(|f| f.sleep));
+        let announcing = self.announcing;
         let mut chosen = None;
         ui.add_enabled_ui(!waiting, |ui| {
             for m in when::MENU_MINUTES {
@@ -613,8 +622,8 @@ self.sleep_chosen(ui.ctx(), after);
             }
         });
         let fade_on = &mut self.sleep_fade;
-        let box_ = ui.add_enabled(!fading_by_hand && !waiting, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
-        box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(msg!("window-sleep-fade-busy"));
+        let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
+        box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
         if waiting {
             ui.label(mono_sized(msg!("window-sleep-fade-waiting"), 11.5));
         }
@@ -642,6 +651,7 @@ self.sleep_chosen(ui.ctx(), after);
         // a fade by hand uses the room's volume: no second one next to it. A sleep timer with a fade waits for its
         // time: only Off changes that
         let (fading_by_hand, waiting) = (self.fade.as_ref().is_some_and(|f| !f.sleep), self.fade.as_ref().is_some_and(|f| f.sleep));
+        let announcing = self.announcing;
         if button {
             let fade_on = &mut self.sleep_fade;
             ui.menu_button(mono_sized(msg!("window-sleep"), 11.5).color(if self.sleep.is_some() { ACCENT } else { PAPER }), |ui| {
@@ -651,8 +661,8 @@ self.sleep_chosen(ui.ctx(), after);
                         ui.close();
                     }
                 }
-                let box_ = ui.add_enabled(!fading_by_hand && !waiting, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
-                box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(msg!("window-sleep-fade-busy"));
+                let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
+                box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
                 if ui.button(msg!("window-sleep-off")).clicked() {
                     chosen = Some(None);
                     ui.close();
@@ -678,6 +688,10 @@ self.sleep_chosen(ui.ctx(), after);
             }
             // the time left counts down
             ui.ctx().request_repaint_after(Duration::from_secs(1));
+            return chosen;
+        }
+        if self.announcing {
+            ui.add_enabled(false, egui::Button::new(mono_sized(msg!("window-fade-menu"), 11.5).color(PAPER))).on_disabled_hover_text(msg!("window-announcing-hold"));
             return chosen;
         }
         ui.menu_button(mono_sized(msg!("window-fade-menu"), 11.5).color(PAPER), |ui| {
@@ -914,6 +928,36 @@ mod tests {
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert_eq!(frame.pressable.len(), when::MENU_MINUTES.len() + 2, "each length, the fade box, and off");
         assert_eq!(narrow::problem(&frame), None);
+    }
+
+    #[test]
+    fn while_an_announcement_runs_the_fade_box_is_greyed_out_and_comes_back() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let mut s = strip_of(&sp);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        let fade_box = frame.pressable[when::MENU_MINUTES.len()];
+        s.set_announcing(true);
+        window.tap(fade_box.center(), &mut |ui| s.phone_sleep(ui));
+        assert!(!s.sleep_fade, "a tap on the greyed out box does nothing");
+        // a timer without a fade still starts: only the fade is held
+        s.set_announcing(false);
+        window.tap(fade_box.center(), &mut |ui| s.phone_sleep(ui));
+        assert!(s.sleep_fade, "and it works again when the announcement ends");
+    }
+
+    #[test]
+    fn while_an_announcement_runs_the_fade_menu_offers_nothing() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let mut s = strip_of(&sp);
+        s.set_announcing(true);
+        assert!(s.announcing);
+        let window = narrow::Window::new();
+        let mut chosen = Some(None);
+        window.frame(vec![], &mut |ui| chosen = s.fade_menu(ui));
+        assert_eq!(chosen, None, "no fade can be chosen");
+        s.set_announcing(false);
+        assert!(!s.announcing);
     }
 
     #[test]

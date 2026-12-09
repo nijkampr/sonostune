@@ -1651,6 +1651,8 @@ impl Session {
         }
         let restoring = self.restoring();
         let busy = self.measuring() || restoring;
+        // an announcement puts the volume back when it ends: no fade starts meanwhile (#223)
+        self.strip.set_announcing(self.announcer.holds_room());
         // only a measurement counts here: the restore's own stopper reads this flag, and must not block itself
         self.busy.frame(self.measuring());
         self.restore_dialog(&ctx, self.measuring() || self.closing || restoring || self.rules_busy());
@@ -1740,10 +1742,10 @@ impl Session {
             ui.add_enabled_ui(!busy, |ui| self.grouping(ui));
             self.hud(ui);
             ui.add_enabled_ui(!busy, |ui| {
-                self.volume(ui);
+                self.held_while_announcing(ui, |p, ui| p.volume(ui));
                 self.eq(ui);
                 self.modes(ui);
-                self.profiles(ui);
+                self.held_while_announcing(ui, |p, ui| p.profiles(ui));
                 self.automatic(ui);
                 // the demo has no favourites and no music servers to show
                 if crate::adapters::demo::active() {
@@ -1881,7 +1883,7 @@ impl Session {
                     self.hud(ui);
                     ui.response()
                 }
-                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.volume(ui)).response,
+                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume(ui))).response,
                 Part::SoundButton => {
                     ui.add_space(14.0);
                     if phone::wide_button(ui, &msg!("window-phone-sound")).on_hover_text(msg!("window-phone-sound-tip")).clicked() {
@@ -1909,7 +1911,7 @@ impl Session {
                     })
                     .response,
                 Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_ui(ui)).response,
-                Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.profiles(ui)).response,
+                Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.profiles(ui))).response,
                 Part::Automatic => ui.add_enabled_ui(!busy, |ui| self.phone_automatic(ui)).response,
                 Part::Clock => ui.add_enabled_ui(!busy, |ui| self.phone_clock(ui)).response,
                 Part::Undo => {
@@ -2215,6 +2217,16 @@ impl Session {
                     });
                 }
             });
+    }
+
+    /// Draw a part that changes the volume or the sound, greyed out with a hint while an announcement runs: its put-back
+    /// would fight the change (#223). The fade buttons do the same through the strip.
+    fn held_while_announcing(&mut self, ui: &mut egui::Ui, part: impl FnOnce(&mut Self, &mut egui::Ui)) {
+        let held = self.announcer.holds_room();
+        ui.add_enabled_ui(!held, |ui| part(self, ui));
+        if held {
+            ui.label(mono_sized(msg!("window-announcing-hold"), 10.0).color(MUTED));
+        }
     }
 
     fn volume(&mut self, ui: &mut egui::Ui) {

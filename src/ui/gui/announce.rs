@@ -164,6 +164,12 @@ impl Announcer {
         self.run.as_ref().is_some_and(|r| !r.over.load(Ordering::SeqCst))
     }
 
+    /// Does an announcement hold the room's volume? True from the start until everything is put back, so the volume
+    /// slider, the fades and the profiles stay grey for that time (#223). The same moment the window waits for on close.
+    pub(super) fn holds_room(&self) -> bool {
+        self.running()
+    }
+
     /// Start a request. Nothing starts while another announcement runs.
     pub(super) fn begin(&mut self, req: Request) {
         if self.run.is_some() {
@@ -494,6 +500,38 @@ mod tests {
         assert_eq!(own_volume_start(33, Some(25)), 25, "or the ceiling when it is lower");
         assert_eq!(own_volume_start(0, None), MIN_OWN_VOLUME, "never silent");
         assert_eq!(own_volume_start(80, Some(3)), MIN_OWN_VOLUME);
+    }
+
+    #[test]
+    fn the_volume_and_the_fades_are_held_from_the_start_until_everything_is_put_back() {
+        let a = {
+            let job: Job = Arc::new(|_, stop| {
+                while !stop.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                thread::sleep(Duration::from_millis(100));
+                Outcome::Done(Report::default())
+            });
+            Announcer::with_job(&egui::Context::default(), job)
+        };
+        let mut a = a;
+        assert!(!a.holds_room(), "nothing runs, nothing is held");
+        a.begin(words("hello"));
+        assert!(a.holds_room(), "held as soon as it starts");
+        a.stop();
+        assert!(a.holds_room(), "and still held while the room is put back");
+        assert!(until(|| !a.holds_room()), "free once everything is back");
+        a.drain();
+        assert!(!a.holds_room());
+    }
+
+    #[test]
+    fn a_crashed_announcement_does_not_hold_the_volume_for_ever() {
+        let mut a = Announcer::with_job(&egui::Context::default(), Arc::new(|_, _| panic!("crash")));
+        a.begin(words("hi"));
+        assert!(until(|| !a.holds_room()));
+        drained(&mut a);
+        assert!(!a.holds_room());
     }
 
     #[test]
