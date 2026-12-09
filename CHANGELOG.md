@@ -6,7 +6,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
-- **Tab completion.** `sonostune completions bash` (also `zsh`, `fish` and `powershell`) prints a script for your shell. Once it is loaded, Tab finishes commands and options, and room names and profile names too. It reads only the settings folder, never the speaker. The README says where to put the script.
+- **Tab completion.** `sonostune completions bash` (also `zsh`, `fish` and `powershell`) prints a script for your shell. Once it is loaded, Tab finishes commands and options, and room names and profile names too. It reads only the settings folder, never the speaker. The command line page in the docs says where to put the script.
 
 ### Better
 
