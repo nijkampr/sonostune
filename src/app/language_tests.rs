@@ -1315,3 +1315,45 @@ mod dutch {
         });
     }
 }
+
+#[test]
+fn the_background_service_says_everything_in_the_language() {
+    use crate::app::service::{self, Installed, LoginItem, Status};
+    use crate::R;
+    use std::path::Path;
+    struct Item(Installed);
+    impl LoginItem for Item {
+        fn check(&self, _: &Path) -> R<Installed> {
+            Ok(self.0)
+        }
+        fn install(&self, _: &Path) -> R<()> {
+            Ok(())
+        }
+        fn remove(&self) -> R<()> {
+            Ok(())
+        }
+    }
+    in_language("xx", || {
+        let store = MemStore::default();
+        let exe = Path::new("/a/sonostune");
+        for was in [Installed::No, Installed::Yes, Installed::Stale] {
+            let item = Item(was);
+            assert!(marked(&service::install(&item, exe).unwrap()), "{was:?}");
+            assert!(marked(&service::remove(&item, &store, exe).unwrap()), "{was:?}");
+            for running in [false, true] {
+                for paused in [None, Some(1), Some(5)] {
+                    let said = Status { installed: was, running, paused }.text();
+                    assert!(marked(&said), "{said}");
+                    assert!(paused.is_none() || said.contains("xx: "), "{said}");
+                }
+            }
+        }
+        assert!(marked(&service::window_line(true)) && marked(&service::window_line(false)));
+        assert!(marked(&service::pause(&store, 1, 0).unwrap()) && marked(&service::pause(&store, 5, 0).unwrap()));
+        assert!(marked(&service::pause(&store, 0, 0).unwrap_err().to_string()));
+        assert!(marked(&service::resume(&store, 0).unwrap()) && marked(&service::resume(&store, 0).unwrap()));
+        assert!(marked(&service::keeps_room("Den")));
+        let _lock = service::take_lock(&store).unwrap();
+        assert!(marked(&service::take_lock(&store).err().unwrap().to_string()));
+    });
+}

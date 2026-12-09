@@ -1129,7 +1129,7 @@ const PREDECESSOR_WAIT: Duration = Duration::from_secs(5);
 
 /// What a person is told when another sonostune already runs the loop for this room.
 pub fn already_running(room: &str) -> String {
-    msg!("auto-already-running", room = room)
+    msg!("auto-already-running", room = room, command = crate::app::service::PAUSE)
 }
 
 /// What a person is told when something else in this sonostune has the room: a measurement, or a loop still putting the sound back.
@@ -1139,7 +1139,7 @@ pub fn busy_here() -> String {
 
 /// What a person is told when a measurement can't start because automatic profiles run elsewhere.
 pub fn cant_measure(room: &str) -> String {
-    msg!("auto-cant-measure", room = room)
+    msg!("auto-cant-measure", room = room, command = crate::app::service::PAUSE)
 }
 
 /// How long a measurement waits for the loop before it to put the sound back.
@@ -1287,6 +1287,7 @@ impl Handle {
                         say(Told::News(match other {
                             Err(e) => e.to_string(),
                             Ok(LockOutcome::HeldHere) => busy_here(),
+                            _ if super::service::running(&*store) => super::service::keeps_room(&room),
                             _ => already_running(&room),
                         }));
                     }
@@ -1963,7 +1964,22 @@ mod tests {
         let h = loop_for(&sp, &store, None, said.clone());
         wait_until(|| !said.lock().unwrap().is_empty());
         assert!(h.refused());
-        assert_eq!(*said.lock().unwrap(), ["Another sonostune is already looking after Fake Room: it runs automatic profiles, or its window keeps a volume ceiling. Close it, then try again."]);
+        assert_eq!(*said.lock().unwrap(), [already_running("Fake Room")]);
+        assert!(said.lock().unwrap()[0].contains("Close it, then try again.") && said.lock().unwrap()[0].contains("sonostune service pause"));
+    }
+
+    #[test]
+    fn a_loop_turned_away_while_the_background_service_runs_says_the_service_has_the_room() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        let uuid = sp.player().uuid.clone();
+        with_rules(&store, &[]);
+        store.foreign.lock().unwrap().push(uuid.clone());
+        let _service = crate::app::service::take_lock(&*store).unwrap();
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let h = loop_for(&sp, &store, None, said.clone());
+        wait_until(|| !said.lock().unwrap().is_empty());
+        assert!(h.refused());
+        assert_eq!(*said.lock().unwrap(), [crate::app::service::keeps_room("Fake Room")]);
     }
 
     #[test]

@@ -146,7 +146,7 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
     let _lock = match store.lock_auto(&uuid)? {
         LockOutcome::Got(l) => l,
         LockOutcome::HeldHere => return Err(msg!("blind-busy-here").into()),
-        LockOutcome::HeldElsewhere => return Err(msg!("blind-busy-elsewhere", room = room.as_str()).into()),
+        LockOutcome::HeldElsewhere => return Err(msg!("blind-busy-elsewhere", room = room.as_str(), command = crate::app::service::PAUSE).into()),
     };
     // a clock rule's profile that is on stays on: this would have to put it back first
     if let Some(said) = recover::held_by_clock(sp, store) {

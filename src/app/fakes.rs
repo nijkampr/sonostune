@@ -1489,6 +1489,7 @@ pub struct MemStore {
     pub fail_clock_saves: AtomicBool,
     pins: Mutex<Vec<String>>,
     history_on: AtomicBool,
+    service_pause: Mutex<Option<u64>>,
     history: Mutex<Vec<crate::domain::history::Entry>>,
     /// Reading the history fails while this is set.
     pub fail_history_loads: AtomicBool,
@@ -1829,6 +1830,13 @@ impl Store for MemStore {
             return Err("can't save the setup".into());
         }
         *self.setup.lock().unwrap() = Some(saved.clone());
+        Ok(())
+    }
+    fn service_pause_until(&self) -> Option<u64> {
+        *self.service_pause.lock().unwrap()
+    }
+    fn set_service_pause(&self, until: Option<u64>) -> R<()> {
+        *self.service_pause.lock().unwrap() = until;
         Ok(())
     }
     fn history_enabled(&self) -> bool {

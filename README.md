@@ -89,6 +89,7 @@ sonostune --room Kitchen ...  one command for another room
 - **A profile for a while.** `sonostune late --for 2h` switches, and puts the sound from before back when the time is up.
 - **Sleep timer, fades and alarms.** `sleep 45m --fade 5m`, `fade out 20m`, `alarm add 07:00 --soft 10m`, `alarm add 07:00 --days weekdays --with Kitchen, Bathroom`. The window has all of them.
 - **A volume ceiling.** `sonostune ceiling 40` turns any louder volume down while sonostune runs.
+- **With nothing open.** `sonostune service install` starts sonostune at sign-in, with no window, to keep the rules, ceilings and soft alarms going. See [The background service](docs/service.md).
 
 See [Rules, timers and alarms](docs/rules-and-timers.md).
 
@@ -115,7 +116,7 @@ All of it is in [Troubleshooting](docs/troubleshooting.md).
 - [The window](docs/window.md) and [Try it without a speaker](docs/demo.md)
 - [The command line](docs/commands.md)
 - [Playing music](docs/music.md) and [Rooms, groups and sources](docs/rooms.md)
-- [Rules, timers and alarms](docs/rules-and-timers.md)
+- [Rules, timers and alarms](docs/rules-and-timers.md) and [The background service](docs/service.md)
 - [Measuring](docs/measuring.md)
 - [Safety, backups and your files](docs/safety.md)
 - [Troubleshooting](docs/troubleshooting.md)

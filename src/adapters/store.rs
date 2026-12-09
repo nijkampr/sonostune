@@ -768,6 +768,23 @@ impl Store for FileStore {
         self.write(self.file("paused.txt")?, &paused::to_text(list))
     }
 
+    fn service_pause_until(&self) -> Option<u64> {
+        let path = self.file("service-pause").ok()?;
+        fs::read_to_string(path).ok()?.trim().parse().ok()
+    }
+
+    fn set_service_pause(&self, until: Option<u64>) -> R<()> {
+        let path = self.file("service-pause")?;
+        if let Some(until) = until {
+            return self.write(path, &format!("{until}\n"));
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+        }
+    }
+
     fn history_enabled(&self) -> bool {
         self.file("history-on").is_ok_and(|p| p.exists())
     }

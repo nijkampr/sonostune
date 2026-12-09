@@ -108,7 +108,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         for (uuid, room) in both {
             match store.lock_auto(uuid) {
                 Ok(LockOutcome::Got(lock)) => held.push(lock),
-                Ok(_) => return Err(msg!("move-room-busy", room = room).into()),
+                Ok(_) => return Err(msg!("move-room-busy", room = room, command = crate::app::service::PAUSE).into()),
                 Err(e) => return Err(msg!("move-room-cant-lock", room = room, why = e.to_string()).into()),
             }
         }

@@ -445,7 +445,7 @@ fn lock_rooms(plan: &Plan, rooms: &[&dyn Speaker], store: &dyn Store) -> Result<
         let name = Some(room).filter(|n| !n.is_empty()).unwrap_or_else(|| clean_text(&uuid));
         match store.lock_auto(&uuid) {
             Ok(LockOutcome::Got(lock)) => held.push(lock),
-            Ok(_) => return Err(msg!("backup-room-busy", room = name)),
+            Ok(_) => return Err(msg!("backup-room-busy", room = name, command = crate::app::service::PAUSE)),
             Err(e) => return Err(msg!("backup-room-cant-lock", room = name, why = e.to_string())),
         }
     }

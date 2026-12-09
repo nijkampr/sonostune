@@ -122,7 +122,7 @@ pub(super) fn hold_profile(room: Option<&str>, store: &FileStore, name: &str, le
     let _lock = match store.lock_auto(&sp.player().uuid)? {
         LockOutcome::Got(l) => l,
         LockOutcome::HeldHere => return Err(auto::busy_here().into()),
-        LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
+        LockOutcome::HeldElsewhere => return Err(held_elsewhere(store, &sp, auto::already_running(&clean_text(&sp.player().room))).into()),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();

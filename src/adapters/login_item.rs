@@ -1,0 +1,458 @@
+//! The login item of each system: what makes `sonostune service run` start at sign-in, written where the system
+//! looks for it and started with the system's own tool. A Mac gets a LaunchAgent in the person's own
+//! `~/Library/LaunchAgents`, Linux a user unit in `~/.config/systemd/user`, Windows a task that runs when this
+//! person signs in. None of them needs admin rights, and removing one takes away everything it made.
+//!
+//! The text is made in `domain::service`. The system's tools (`launchctl`, `systemctl`, `schtasks`) are called
+//! through a `Runner`, so a test reads and writes a temporary folder and runs nothing.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use crate::app::service::{Installed, LoginItem};
+use crate::domain::service::{mac_plist, systemd_unit, systemd_word, windows_task_xml, xml_escape, ARGS, LABEL, TASK, UNIT};
+use crate::i18n::msg;
+use crate::R;
+
+/// What a system tool answered.
+pub struct Ran {
+    pub ok: bool,
+    /// What it said, whole, for the person when it did not accept the call.
+    pub said: String,
+}
+
+/// Runs the system's own tools.
+pub trait Runner: Send + Sync {
+    fn run(&self, program: &str, args: &[String]) -> R<Ran>;
+}
+
+/// The real thing: starts the program and waits for it.
+pub struct SystemRunner;
+
+impl Runner for SystemRunner {
+    fn run(&self, program: &str, args: &[String]) -> R<Ran> {
+        let out = Command::new(program).args(args).output().map_err(|e| msg!("service-cant-run", program = program, why = e.to_string()))?;
+        let mut said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if !err.is_empty() {
+            said = if said.is_empty() { err } else { format!("{said} {err}") };
+        }
+        // one line is enough for a person, and it keeps a long answer out of the message
+        let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+        Ok(Ran { ok: out.status.success(), said })
+    }
+}
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// A tool that did not accept the call: its own words, and where to look next.
+fn refused(program: &str, ran: &Ran) -> Box<dyn std::error::Error + Send + Sync> {
+    msg!("service-system-said", program = program, said = ran.said.as_str(), command = "sonostune service status").into()
+}
+
+/// The program as the text the files hold it.
+fn text_of(exe: &Path) -> String {
+    exe.to_string_lossy().into_owned()
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> R<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()))?;
+    }
+    fs::write(path, bytes).map_err(|e| msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()).into())
+}
+
+/// Delete a file; one that is not there is not a problem.
+fn delete_file(path: &Path) -> R<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(msg!("service-cant-remove", file = path.display().to_string(), why = e.to_string()).into()),
+    }
+}
+
+fn read_file(path: &Path) -> Option<String> {
+    fs::read_to_string(path).ok()
+}
+
+/// A Mac: a LaunchAgent, started with `launchctl` in the person's own session.
+pub struct MacItem {
+    pub home: PathBuf,
+    pub runner: Arc<dyn Runner>,
+}
+
+impl MacItem {
+    fn file(&self) -> PathBuf {
+        self.home.join("Library").join("LaunchAgents").join(format!("{LABEL}.plist"))
+    }
+
+    fn domain(&self) -> R<String> {
+        let ran = self.runner.run("id", &args(&["-u"]))?;
+        let uid = ran.said.trim();
+        if !ran.ok || uid.is_empty() || !uid.chars().all(|c| c.is_ascii_digit()) {
+            return Err(refused("id", &ran));
+        }
+        Ok(format!("gui/{uid}"))
+    }
+}
+
+impl LoginItem for MacItem {
+    fn check(&self, exe: &Path) -> R<Installed> {
+        Ok(match read_file(&self.file()) {
+            None => Installed::No,
+            Some(t) if t.contains(&format!("<string>{}</string>", xml_escape(&text_of(exe)))) => Installed::Yes,
+            Some(_) => Installed::Stale,
+        })
+    }
+
+    fn install(&self, exe: &Path) -> R<()> {
+        let file = self.file();
+        let was = read_file(&file);
+        let domain = self.domain()?;
+        write_file(&file, mac_plist(&text_of(exe)).as_bytes())?;
+        // an older copy is let go of first, so the new one starts (a failure only means it was not loaded)
+        let _ = self.runner.run("launchctl", &args(&["bootout", &format!("{domain}/{LABEL}")]));
+        let ran = self.runner.run("launchctl", &args(&["bootstrap", &domain, &file.to_string_lossy()]))?;
+        if !ran.ok {
+            // nothing is left of a try that did not work
+            match was {
+                Some(old) => write_file(&file, old.as_bytes())?,
+                None => delete_file(&file)?,
+            }
+            return Err(refused("launchctl", &ran));
+        }
+        Ok(())
+    }
+
+    fn remove(&self) -> R<()> {
+        if let Ok(domain) = self.domain() {
+            let _ = self.runner.run("launchctl", &args(&["bootout", &format!("{domain}/{LABEL}")]));
+        }
+        delete_file(&self.file())
+    }
+}
+
+/// Linux: a systemd user unit.
+pub struct LinuxItem {
+    /// The person's config folder (`$XDG_CONFIG_HOME`, or `~/.config`).
+    pub config: PathBuf,
+    pub runner: Arc<dyn Runner>,
+}
+
+impl LinuxItem {
+    fn file(&self) -> PathBuf {
+        self.config.join("systemd").join("user").join(UNIT)
+    }
+
+    fn ctl(&self, rest: &[&str]) -> R<Ran> {
+        let mut all = vec!["--user"];
+        all.extend_from_slice(rest);
+        self.runner.run("systemctl", &args(&all))
+    }
+}
+
+impl LoginItem for LinuxItem {
+    fn check(&self, exe: &Path) -> R<Installed> {
+        let line = format!("ExecStart={} {} {}", systemd_word(&text_of(exe)), ARGS[0], ARGS[1]);
+        Ok(match read_file(&self.file()) {
+            None => Installed::No,
+            Some(t) if t.lines().any(|l| l == line) => Installed::Yes,
+            Some(_) => Installed::Stale,
+        })
+    }
+
+    fn install(&self, exe: &Path) -> R<()> {
+        let file = self.file();
+        let was = read_file(&file);
+        write_file(&file, systemd_unit(&text_of(exe)).as_bytes())?;
+        let done = self.ctl(&["daemon-reload"]).and_then(|ran| if ran.ok { self.ctl(&["enable", "--now", UNIT]) } else { Ok(ran) });
+        match done {
+            Ok(ran) if ran.ok => Ok(()),
+            other => {
+                match was {
+                    Some(old) => write_file(&file, old.as_bytes())?,
+                    None => delete_file(&file)?,
+                }
+                let _ = self.ctl(&["daemon-reload"]);
+                match other {
+                    Ok(ran) => Err(refused("systemctl", &ran)),
+                    Err(e) => Err(e),
+                }
+            }
+        }
+    }
+
+    fn remove(&self) -> R<()> {
+        // a failure here only means it was not enabled
+        let _ = self.ctl(&["disable", "--now", UNIT]);
+        delete_file(&self.file())?;
+        let _ = self.ctl(&["daemon-reload"]);
+        Ok(())
+    }
+}
+
+/// Windows: a task that runs when this person signs in.
+pub struct WindowsItem {
+    /// `DOMAIN\\name`.
+    pub user: String,
+    /// Where the task's XML is put for `schtasks` to read, and taken away again.
+    pub scratch: PathBuf,
+    pub runner: Arc<dyn Runner>,
+}
+
+/// The XML as the bytes `schtasks` reads: UTF-16, little endian, with its mark.
+fn utf16(text: &str) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
+impl LoginItem for WindowsItem {
+    fn check(&self, exe: &Path) -> R<Installed> {
+        let ran = self.runner.run("schtasks", &args(&["/Query", "/TN", TASK, "/XML"]))?;
+        Ok(if !ran.ok {
+            Installed::No
+        } else if ran.said.contains(&xml_escape(&text_of(exe))) {
+            Installed::Yes
+        } else {
+            Installed::Stale
+        })
+    }
+
+    fn install(&self, exe: &Path) -> R<()> {
+        write_file(&self.scratch, &utf16(&windows_task_xml(&text_of(exe), &self.user)))?;
+        let made = self.runner.run("schtasks", &args(&["/Create", "/TN", TASK, "/XML", &self.scratch.to_string_lossy(), "/F"]));
+        // the file was only for this call
+        let gone = delete_file(&self.scratch);
+        let ran = made?;
+        if !ran.ok {
+            return Err(refused("schtasks", &ran));
+        }
+        gone?;
+        // start it now, as the sign-in will: a failure here leaves a task that works at the next sign-in
+        let _ = self.runner.run("schtasks", &args(&["/Run", "/TN", TASK]));
+        Ok(())
+    }
+
+    fn remove(&self) -> R<()> {
+        let _ = self.runner.run("schtasks", &args(&["/End", "/TN", TASK]));
+        let ran = self.runner.run("schtasks", &args(&["/Delete", "/TN", TASK, "/F"]))?;
+        if ran.ok {
+            Ok(())
+        } else {
+            Err(refused("schtasks", &ran))
+        }
+    }
+}
+
+/// The login item of the system this runs on, for this person.
+pub fn for_this_system() -> R<Box<dyn LoginItem>> {
+    let env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let runner: Arc<dyn Runner> = Arc::new(SystemRunner);
+    if cfg!(target_os = "macos") {
+        let home = env("HOME").ok_or_else(|| msg!("service-no-home"))?;
+        Ok(Box::new(MacItem { home, runner }))
+    } else if cfg!(target_os = "windows") {
+        let name = std::env::var("USERNAME").map_err(|_| msg!("service-no-home"))?;
+        let user = match std::env::var("USERDOMAIN") {
+            Ok(domain) if !domain.is_empty() => format!("{domain}\\{name}"),
+            _ => name,
+        };
+        Ok(Box::new(WindowsItem { user, scratch: std::env::temp_dir().join(format!("sonostune-task-{}.xml", std::process::id())), runner }))
+    } else if cfg!(target_os = "linux") {
+        let config = env("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).or_else(|| env("HOME").map(|h| h.join(".config"))).ok_or_else(|| msg!("service-no-home"))?;
+        Ok(Box::new(LinuxItem { config, runner }))
+    } else {
+        Err(msg!("service-unsupported", command = crate::app::service::RUN).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// Remembers every call and answers as told. Never starts anything.
+    struct Fake {
+        calls: Mutex<Vec<String>>,
+        /// The first word after the program that makes it answer no.
+        no_to: Option<&'static str>,
+        said: &'static str,
+    }
+
+    impl Fake {
+        fn new() -> Arc<Fake> {
+            Arc::new(Fake { calls: Mutex::default(), no_to: None, said: "" })
+        }
+        fn saying(said: &'static str) -> Arc<Fake> {
+            Arc::new(Fake { calls: Mutex::default(), no_to: None, said })
+        }
+        fn failing(word: &'static str) -> Arc<Fake> {
+            Arc::new(Fake { calls: Mutex::default(), no_to: Some(word), said: "Operation not permitted" })
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Runner for Fake {
+        fn run(&self, program: &str, args: &[String]) -> R<Ran> {
+            self.calls.lock().unwrap().push(format!("{program} {}", args.join(" ")));
+            if program == "id" {
+                return Ok(Ran { ok: true, said: "501".into() });
+            }
+            let no = self.no_to.is_some_and(|w| args.iter().any(|a| a == w));
+            Ok(Ran { ok: !no, said: self.said.into() })
+        }
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sonostune-login-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn files_under(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_mac_gets_one_launch_agent_in_the_home_folder_and_it_goes_again() {
+        let home = temp("mac");
+        let run = Fake::new();
+        let item = MacItem { home: home.clone(), runner: run.clone() };
+        let exe = Path::new("/Applications/sonostune.app/Contents/MacOS/sonostune");
+        assert_eq!(item.check(exe).unwrap(), Installed::No);
+        item.install(exe).unwrap();
+        let plist = home.join("Library/LaunchAgents").join(format!("{LABEL}.plist"));
+        assert!(fs::read_to_string(&plist).unwrap().contains("/Applications/sonostune.app/Contents/MacOS/sonostune"));
+        assert_eq!(item.check(exe).unwrap(), Installed::Yes);
+        assert_eq!(files_under(&home), vec![plist.clone()]);
+        let calls = run.calls();
+        assert!(calls.iter().any(|c| c == &format!("launchctl bootstrap gui/501 {}", plist.display())), "{calls:?}");
+        // twice is the same one file
+        item.install(exe).unwrap();
+        assert_eq!(files_under(&home), vec![plist.clone()]);
+        // the app moved: it is told apart, and one more install points it right
+        let moved = Path::new("/Users/me/sonostune");
+        assert_eq!(item.check(moved).unwrap(), Installed::Stale);
+        item.install(moved).unwrap();
+        assert_eq!(item.check(moved).unwrap(), Installed::Yes);
+        item.remove().unwrap();
+        assert!(files_under(&home).is_empty(), "{:?}", files_under(&home));
+        assert!(run.calls().iter().any(|c| c == "launchctl bootout gui/501/io.github.nijkampr.sonostune.service"));
+        // removing what is not there is fine
+        item.remove().unwrap();
+        assert_eq!(item.check(exe).unwrap(), Installed::No);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_mac_that_says_no_is_left_as_it_was() {
+        let home = temp("mac-no");
+        let item = MacItem { home: home.clone(), runner: Fake::failing("bootstrap") };
+        let e = item.install(Path::new("/x/sonostune")).unwrap_err().to_string();
+        assert!(e.contains("launchctl did not accept it: Operation not permitted") && e.contains("sonostune service status"), "{e}");
+        assert!(files_under(&home).is_empty(), "a try that failed leaves no file");
+        // an older install that was there stays as it was
+        let old = MacItem { home: home.clone(), runner: Fake::new() };
+        old.install(Path::new("/old/sonostune")).unwrap();
+        let again = MacItem { home: home.clone(), runner: Fake::failing("bootstrap") };
+        assert!(again.install(Path::new("/new/sonostune")).is_err());
+        assert_eq!(again.check(Path::new("/old/sonostune")).unwrap(), Installed::Yes);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn linux_gets_one_user_unit_and_the_enable_goes_with_it() {
+        let config = temp("linux");
+        let run = Fake::new();
+        let item = LinuxItem { config: config.clone(), runner: run.clone() };
+        let exe = Path::new("/opt/my apps/sonostune");
+        assert_eq!(item.check(exe).unwrap(), Installed::No);
+        item.install(exe).unwrap();
+        item.install(exe).unwrap();
+        let unit = config.join("systemd/user/sonostune.service");
+        assert_eq!(files_under(&config), vec![unit.clone()]);
+        assert!(fs::read_to_string(&unit).unwrap().contains("ExecStart=\"/opt/my apps/sonostune\" service run\n"));
+        assert_eq!(item.check(exe).unwrap(), Installed::Yes);
+        assert_eq!(item.check(Path::new("/elsewhere/sonostune")).unwrap(), Installed::Stale);
+        let calls = run.calls();
+        assert!(calls.contains(&"systemctl --user enable --now sonostune.service".to_string()), "{calls:?}");
+        assert!(calls.iter().all(|c| !c.contains("sudo") && !c.contains("--system")), "{calls:?}");
+        item.remove().unwrap();
+        assert!(files_under(&config).is_empty());
+        assert!(run.calls().contains(&"systemctl --user disable --now sonostune.service".to_string()));
+        item.remove().unwrap();
+        let _ = fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn linux_without_a_user_manager_leaves_no_unit() {
+        let config = temp("linux-no");
+        let item = LinuxItem { config: config.clone(), runner: Fake::failing("enable") };
+        let e = item.install(Path::new("/x/sonostune")).unwrap_err().to_string();
+        assert!(e.contains("systemctl did not accept it"), "{e}");
+        assert!(files_under(&config).is_empty());
+        let _ = fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn windows_makes_a_task_from_a_temporary_file_that_is_taken_away_again() {
+        let dir = temp("win");
+        let scratch = dir.join("task.xml");
+        let run = Fake::new();
+        let item = WindowsItem { user: "PC\\rene".into(), scratch: scratch.clone(), runner: run.clone() };
+        item.install(Path::new("C:\\Apps\\sonostune.exe")).unwrap();
+        assert!(!scratch.exists(), "the file for schtasks is gone");
+        let calls = run.calls();
+        assert!(calls.iter().any(|c| c.starts_with("schtasks /Create /TN sonostune /XML ") && c.ends_with(" /F")), "{calls:?}");
+        assert!(calls.contains(&"schtasks /Run /TN sonostune".to_string()), "{calls:?}");
+        assert!(calls.iter().all(|c| !c.contains("/RU") && !c.contains("/RL HIGHEST")), "no other user, no admin: {calls:?}");
+        item.remove().unwrap();
+        assert!(run.calls().contains(&"schtasks /Delete /TN sonostune /F".to_string()));
+        assert!(files_under(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_reads_what_the_task_starts_and_says_when_it_was_refused() {
+        let exe = Path::new("C:\\Apps\\sonostune.exe");
+        let xml = windows_task_xml("C:\\Apps\\sonostune.exe", "PC\\rene");
+        let has: &'static str = Box::leak(xml.into_boxed_str());
+        let dir = temp("win-q");
+        let item = WindowsItem { user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::saying(has) };
+        assert_eq!(item.check(exe).unwrap(), Installed::Yes);
+        assert_eq!(item.check(Path::new("D:\\Other\\sonostune.exe")).unwrap(), Installed::Stale);
+        let none = WindowsItem { user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::failing("/Query") };
+        assert_eq!(none.check(exe).unwrap(), Installed::No);
+        let denied = WindowsItem { user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::failing("/Create") };
+        assert!(denied.install(exe).unwrap_err().to_string().contains("schtasks did not accept it"));
+        assert!(!dir.join("t.xml").exists(), "also after a refusal");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_task_file_is_utf16_with_its_mark() {
+        assert_eq!(utf16("a"), vec![0xFF, 0xFE, b'a', 0]);
+    }
+}

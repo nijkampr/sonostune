@@ -705,6 +705,15 @@ pub trait Store: Send + Sync {
     fn save_paused(&self, _list: &[Paused]) -> R<()> {
         Err(msg!("store-no-folder").into())
     }
+    /// Until when (seconds since 1970) the background service is paused, if it is. Read each time it matters, so a
+    /// pause from a command reaches the running service at once.
+    fn service_pause_until(&self) -> Option<u64> {
+        None
+    }
+    /// Pause the background service until then, or end the pause (None). Fails when there is nowhere to keep it.
+    fn set_service_pause(&self, _until: Option<u64>) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
     /// Is the history of what played switched on? Off until the person turns it on. Read each time it matters,
     /// never kept, so turning it off stops the writing at once, in every running copy.
     fn history_enabled(&self) -> bool {

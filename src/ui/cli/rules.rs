@@ -16,6 +16,16 @@ pub(super) fn auto_list(room: Option<&str>, store: &FileStore) -> R<()> {
     Ok(())
 }
 
+/// What a person is told when another sonostune has the room: when that is the background service, it says so and how to
+/// pause it, otherwise `other`.
+pub(super) fn held_elsewhere(store: &FileStore, sp: &UpnpSpeaker, other: String) -> String {
+    if crate::app::service::running(store) {
+        crate::app::service::keeps_room(&clean_text(&sp.player().room))
+    } else {
+        other
+    }
+}
+
 /// `auto`: follow the rules in the foreground until Ctrl-C.
 pub(super) fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     let file = store.load_auto()?;
@@ -27,7 +37,7 @@ pub(super) fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     let lock = match store.lock_auto(&sp.player().uuid)? {
         LockOutcome::Got(l) => l,
         LockOutcome::HeldHere => return Err(auto::busy_here().into()),
-        LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
+        LockOutcome::HeldElsewhere => return Err(held_elsewhere(store, &sp, auto::already_running(&clean_text(&sp.player().room))).into()),
     };
     let room_name = clean_text(&sp.player().room);
     let lease = crate::app::lease::Lease::new(store, &sp.player().uuid, lock).with_waiting(|| eprintln!("{}", msg!("cli-waiting-for-job", room = room_name.as_str())));
@@ -76,7 +86,7 @@ pub(super) fn ceiling_watch(room: Option<&str>, store: &FileStore) -> R<()> {
     let lock = match store.lock_auto(&sp.player().uuid)? {
         LockOutcome::Got(l) => l,
         LockOutcome::HeldHere => return Err(auto::busy_here().into()),
-        LockOutcome::HeldElsewhere => return Err(msg!("cli-ceiling-already-running", room = clean_text(&sp.player().room)).into()),
+        LockOutcome::HeldElsewhere => return Err(held_elsewhere(store, &sp, msg!("cli-ceiling-already-running", room = clean_text(&sp.player().room))).into()),
     };
     let room_name = clean_text(&sp.player().room);
     let lease = crate::app::lease::Lease::new(store, &sp.player().uuid, lock).with_waiting(|| eprintln!("{}", msg!("cli-waiting-for-job", room = room_name.as_str())));
