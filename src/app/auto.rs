@@ -1159,10 +1159,16 @@ pub fn measure_guard(store: &dyn Store, uuid: &str, room: &str) -> R<Box<dyn Sen
 /// stopped, and puts the sound back as it ends) must have ended before the room is locked, so the
 /// measurement starts only once the sound is back and nothing else writes to the speaker.
 pub fn measure_exclusive(store: &dyn Store, uuid: &str, room: &str, loop_end: Option<Receiver<()>>) -> R<Box<dyn Send>> {
+    wait_loop_end(loop_end);
+    measure_guard(store, uuid, room)
+}
+
+/// Wait (up to a limit) for the window's own loop to end and put the sound back. A job that takes the room's lock by
+/// itself (the blind test does) waits here first, so the lock is free when it asks.
+pub fn wait_loop_end(loop_end: Option<Receiver<()>>) {
     if let Some(end) = loop_end {
         let _ = end.recv_timeout(LOOP_END_WAIT);
     }
-    measure_guard(store, uuid, room)
 }
 
 /// What `Handle::turned` holds: running or ended on its own, turned away by something in this sonostune, or by another.

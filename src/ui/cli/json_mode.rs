@@ -194,6 +194,11 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         }
 
         #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Seats { room_only }) => {
+            let which = if room_only { crate::domain::compare::Which::RoomOnly } else { crate::domain::compare::Which::TrueplayOn };
+            json::seats(&crate::app::seats::seats(&store, which)?)
+        }
+        #[cfg(feature = "measure")]
         Cmd::Measure(MeasureCmd::Suggest { try_it }) => json::suggest(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?),
 
         Cmd::Playback(PlaybackCmd::Now) => {
@@ -288,7 +293,7 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
         Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Play { .. }) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) | Cmd::More(MoreCmd::Completions { .. }) | Cmd::More(MoreCmd::Complete { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
-        Cmd::Measure(MeasureCmd::Measure { .. }) | Cmd::Measure(MeasureCmd::SubHelper { .. }) | Cmd::Measure(MeasureCmd::Seats { .. }) => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Measure(MeasureCmd::Measure { .. }) | Cmd::Measure(MeasureCmd::SubHelper { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
         Cmd::More(MoreCmd::Spectrum { .. }) => return Err(msg!("cli-json-not-that").into()),
     })

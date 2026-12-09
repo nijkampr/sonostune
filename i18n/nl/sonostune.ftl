@@ -4527,6 +4527,95 @@ alarm-with-no-id = De speaker zei niet welk nummer de wekker kreeg, dus sonostun
 # Said under a command line that has --with before the time. --with and the example are commands: keep them exactly as they are.
 cli-with-last = --with neemt elk woord erna als kamer, dus zet het als laatste, na de tijd en de andere opties, zoals: sonostune alarm add 07:00 --days weekdays --with Kitchen, Bathroom
 
+## Window: blind test, sub helper and seats (#203)
+window-section-seats = plekken
+window-seats-what = dezelfde kamer op verschillende plekken
+# Said when fewer than two seats are measured. There is no command in it.
+window-seats-few = Om plekken te vergelijken meet je er minstens twee. Druk op "de kamer meten", typ in het vak een naam voor de plek, ga zitten waar je luistert en meet. Neem de computer daarna mee naar de volgende plek, geef die een andere naam en meet opnieuw.
+# { $name } is the name of a seat. { $vol } is the volume the noise played at, a number. { $when } is the date and time of the measurement.
+window-seats-line = { $name } is gemeten op volume { $vol }, { $when }.
+# Button: read the saved seats again.
+window-seats-again = opnieuw kijken
+# Label of the box where a seat is named, like sofa.
+window-measure-seat = plek
+# Grey example inside the empty box where a seat is named. A short name like sofa.
+window-measure-seat-hint = bank
+window-measure-seat-tip = Geef de plek waar je meet een naam, bijvoorbeeld bank, om de plekken daarna te vergelijken onder "plekken". Laat het leeg voor een gewone meting.
+# { $max } is a whole number of characters.
+window-measure-seat-bad = Een plek heet 1 tot { $max } tekens. Kies een korte naam, zoals bank, of laat het vak leeg.
+# Button: step the sub through a few levels and measure each.
+window-subfit-button = zoek het beste subniveau
+window-subfit-tip = Speelt de ruis op een paar subniveaus na elkaar af en zegt welk niveau het best bij de balk past. De sub gaat aan het eind terug naar waar hij stond.
+# Heading above the chart of the sub at each level.
+window-subfit-title = de sub op elk niveau
+# { $from } and { $to } are frequencies in Hz.
+window-subfit-chart = Elke lijn is het geluid van { $from } tot { $to } Hz op één subniveau, met het gemiddelde eruit gehaald. Hoe vlakker de lijn, hoe beter de sub en de balk bij elkaar passen.
+# Said when no sub level is clearly the flattest. There is no option to type in it.
+window-subfit-no-winner = Geen duidelijke winnaar. De subniveaus verschillen minder dan deze meting kan onderscheiden. Vertrouw op je oren, of draai de hulp opnieuw met de kamer zo stil mogelijk.
+# { $from } and { $to } are frequencies in Hz.
+window-subfit-too-few = De microfoon hoorde te weinig van { $from } tot { $to } Hz om te kunnen oordelen. Zet de computer dichter bij de sub, of zet het volume iets harder, en probeer het opnieuw.
+# Button: set the sub to the level that came out best. { $level } is a sub level like +4.
+window-subfit-use = gebruik dit niveau ({ $level })
+# Button: keep the sub as it is and hide the result.
+window-subfit-leave = laat de sub zoals hij is
+# { $was } is the sub level the helper started at. { $now } is the level it is at now.
+window-subfit-moved = De sub stond op { $was } toen de hulp begon en staat nu op { $now }, dus het resultaat klopt niet meer. Draai de hulp opnieuw.
+# { $was } is a sub level like +4: where the sub is again.
+window-subfit-done = De subhulp is klaar en de sub staat weer op { $was }. Er verandert niets totdat je op "gebruik dit niveau" drukt.
+# { $level } is a sub level like +4. { $why } is the reason, which ends the message.
+window-subfit-set-failed = De sub kon niet op { $level } worden gezet. Zet hem met de subschuif in het venster. De reden: { $why }
+window-subfit-lost = Het deel dat de sub instelt is zonder antwoord gestopt. Kijk op de subschuif waar hij staat en zet hem zelf goed als dat niet klopt.
+window-subfit-demo = De demo heeft geen microfoon, dus de subhulp heeft niets om mee te luisteren. Verbind met een echte speaker om het te proberen.
+window-section-blind = blinde test
+window-blind-what = wat klinkt beter, zonder te weten wat wat is
+# Button: open the questions before a blind listening test starts.
+window-blind-open = blinde test klaarzetten
+# Heading of the box that asks before the test starts.
+window-blind-title = dit schakelt je geluid om terwijl je luistert
+# { $name } is the name of a setting. { $rounds } is a number of rounds. { $was } is what the setting is now, for example "on" or "+2".
+window-blind-explain = Je muziek blijft spelen en sonostune schakelt { $name } tussen twee waarden. In elk van de { $rounds } rondes hoor je A, dan B, zo vaak je wilt, en zeg je wat je beter vindt. Het speelt zelf niets af, dus start eerst je muziek. Pas aan het eind zie je wat wat was. { $name } gaat terug naar { $was } als je klaar bent of stopt, tenzij je de winnaar houdt.
+# Label before the settings to compare.
+window-blind-pick = vergelijk
+# Label before the number of rounds.
+window-blind-rounds = rondes
+# Button: start the blind test.
+window-blind-start = start de test
+window-blind-busy = Iets anders gebruikt deze kamer (een meting, of het terugzetten van het geluid). Wacht tot het klaar is en probeer het dan opnieuw.
+# Shown while the test gets ready.
+window-blind-starting = de test start
+# { $round } and { $rounds } are numbers of rounds.
+window-blind-round-listen = Ronde { $round } van { $rounds }. Druk op A en B om naar allebei te luisteren, zo vaak je wilt.
+# { $round } and { $rounds } are numbers of rounds.
+window-blind-round-pick = Ronde { $round } van { $rounds }. Wat klonk beter? Druk op "dit vind ik mooier" terwijl het speelt, of schakel opnieuw om te vergelijken.
+# Button: the first of two things to listen to. Keep it short, one letter.
+window-blind-a = A
+# Button: the second of two things to listen to. Keep it short, one letter.
+window-blind-b = B
+# Button: you prefer what plays now.
+window-blind-like = dit vind ik mooier
+# Button: you hear no difference between A and B.
+window-blind-same = geen verschil
+# Button: stop the test and put the setting back.
+window-blind-stop = stop de test
+window-blind-silent = De muziek stopte, dus de test wacht. Start je muziek weer en druk dan op de knop om door te gaan, of stop de test.
+# Button: the music plays again, carry on with the test.
+window-blind-resume = ga door
+# Shown while the test stops and puts the setting back.
+window-blind-ending = je instelling wordt teruggezet, een moment
+# Button: keep the winner. { $value } is the winning value, for example "on" or "+2".
+window-blind-keep = houd { $value }
+# Button: put the setting back. { $was } is what it was, for example "on" or "+2".
+window-blind-putback = zet terug naar { $was }
+# Button: the test found no winner; close the question.
+window-blind-ok = ok
+# Button: hide the result of the last test.
+window-blind-close = sluiten
+# { $name } is a setting. { $value } is what it is now and { $was } what it was.
+window-blind-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was } druk je onderin het venster op ongedaan maken.
+window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling staat misschien nog omgeschakeld. Kijk er in het venster naar, zet hem zelf terug en probeer het opnieuw.
+# Said on a button that is off because a blind listening test has the room.
+window-measure-blind-busy = Een blinde test gebruikt deze kamer. Maak hem af of stop hem en probeer het dan opnieuw.
+
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. Said in the window after a soft alarm is made.
 soft-added-window = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
 # The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
