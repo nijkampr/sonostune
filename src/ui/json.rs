@@ -3,7 +3,7 @@
 //! `{"version":1,"error":{"message":...,"what_to_do":...}}`, and a change is `{"version":1,"ok":true,"message":...}`.
 //!
 //! The structs here are the contract and are kept apart from the domain types on purpose: the
-//! field names are documented in the README and don't change within version 1, whatever happens to
+//! field names are documented in docs/scripts.md and don't change within version 1, whatever happens to
 //! the code behind them. Each function takes what a use case returned and gives back the line to print.
 
 use std::time::Duration;
@@ -1265,7 +1265,7 @@ mod tests {
     fn each_kind_of_change_gives_one_line_with_the_documented_fields() {
         use crate::app::events::Change;
         use crate::domain::AudioFormat;
-        let readme = include_str!("../../README.md");
+        let readme = include_str!("../../docs/scripts.md");
         let all: Vec<(Change, &str, &[&str])> = vec![
             (Change::Volume(34), "volume", &["volume"]),
             (Change::Muted(true), "mute", &["muted"]),

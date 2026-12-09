@@ -1,0 +1,185 @@
+# Playing music
+
+## Playing files
+
+Sonos plays a file by fetching it from your computer over the network. For the file you pick, we run a tiny web server built for what Sonos is picky about:
+
+- **The size up front.** We always send the file's length, never in pieces, so the speaker starts sooner.
+- **Seeking works.** Requests for part of the file get exactly that part.
+- **The file as it is.** FLAC, MP3, WAV, AAC and AIFF go out untouched, nothing re-encoded.
+- **Only that file, only on your network.** The server listens only on the network that leads to the speaker, behind a link nobody can guess, and it stops when playback is replaced or sonostune closes.
+
+`sonostune play song.flac --timing` shows how many milliseconds the speaker took to start fetching.
+
+### A web radio stream or an audio link
+
+```
+sonostune play http://radio.example:8000/jazz       a radio stream
+sonostune play https://radio.example/jazz           an https radio stream
+sonostune play https://radio.example/station.pls    a playlist (.m3u, .m3u8 or .pls): the first stream in it plays
+sonostune play https://example.com/talk.mp3         an audio file on the internet
+```
+
+The speaker fetches the link itself, so sonostune doesn't need to keep running: the command starts it and ends. `sonostune pause` stops it. In a group, the room that leads plays it, like a file. The window has a box for the link and a **play link** button.
+
+Before the speaker is asked anything, we check the link, for `https://` links too. Only `http://` and `https://` links work. We ask the server for its headers only, and the whole check (a playlist and the stream inside it together) ends after 8 seconds, so a link that doesn't answer gives "That link didn't answer in time" and nothing is sent. A name on the internet that leads to a device on your own network or to this computer is refused, also after a redirect, because that is how a web page could make us knock on your router. Give the address or short network name of your own device directly (`http://192.168.1.20:8000/stream`, `http://nas.local/stream`) and it works. A link that opens a web page, a picture or a video is refused with a sentence that says what to look for instead (a link that ends in `.mp3`, `.aac` or `.m3u`, or the station's stream link). So is a playlist link that really gives a web page. In a playlist, a line that isn't a web link is skipped. A radio stream goes to the speaker as a radio station, with the name the station gives itself, or else the name of the site. A link that is only an HLS stream can't be played from a link, and we say so. Nothing on the speaker changes except what it plays. `--queue`, `--add`, `--shuffle`, `--timing` and `--yes` are for files and folders, and `--json` doesn't work with `play`.
+
+An `https://` stream goes to the speaker as it is. This hasn't been tried on a real speaker yet, so if one won't play it, look for the station's `http://` stream link. Very old stations (Shoutcast version 1) answer in an older way than the web does. We read that too, over `http://` links, and only ever the headers. `https://` Shoutcast links, and a link that redirects to an old server, are still refused. None of this has been tried on a real speaker yet, so if a station won't play, look for another stream link.
+
+### A folder or a playlist
+
+```bash
+sonostune play ~/Music/Jazz              every song in the folder and the folders inside it
+sonostune play ~/Music/evening.m3u8      a playlist file (.m3u or .m3u8)
+sonostune play ~/Music/Jazz --shuffle    mix the order once
+```
+
+A folder plays in the order a person would sort it, so "2 song" comes before "10 song". In a playlist, paths start from the playlist's own folder, `/` and `\` both work, and `file://` addresses are fine. Lines that point to a missing file, another file type or a web address are left out, and the count is printed. If nothing is left, we say what we looked for.
+
+sonostune keeps the list on your computer and gives the speaker one file at a time. It asks the speaker once a second, and when the speaker has stopped (not paused) it starts the next track. While it runs, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C stops it too. If you pick something else in the Sonos app, the list stops and says so. Stopping in the Sonos app does not stop the list: the speaker counts that as the track ending, so the next track starts. Use `q` or Ctrl-C to stop the list, or pause to hold it. On the last track, `n` just says so and the track keeps playing. When the last track ends it says how many it played and exits.
+
+The Sonos app only sees the current track, and skipping from the Sonos app does not move through the list. To get a list the Sonos app can see and skip through, use the speaker's own queue (next section). Keep the window open while it plays. The window has the same: "play a folder", or drop a folder or playlist on it, and "previous track" and "next track" buttons show while it plays. The window has no shuffle: use `--shuffle` on the command line. `--timing` only works with a single file.
+
+### In the speaker's own queue
+
+```bash
+sonostune play ~/Music/Jazz --queue         replace the queue with the list and play it from track 1
+sonostune play ~/Music/Jazz --add           add the list to the end of the queue; what plays carries on
+sonostune play ~/Music/Jazz --queue -y      replace without asking (-y is --yes)
+```
+
+The speaker keeps the list, so the Sonos app shows every song with its title, artist and length (read from the file's tags, or the file name when there are none: a file without tags, and every WAV file, shows its file name). Next, previous, shuffle and repeat work from the Sonos app, the speaker's buttons and `sonostune next`. The speaker fetches each song itself, so there is no gap between tracks. `--shuffle` mixes the order once before it goes in. A single song works too.
+
+`--queue` can't put the old queue back, so it first says how many tracks it replaces and asks: "This replaces the queue in Kitchen (12 tracks). Go on? [y/N]". An empty queue gets no question, and `--yes` skips it. `--add` never asks and never changes what plays. A room that plays together with another room has no queue of its own, so the queue of the room that leads the group is used. We say so ("Using Kitchen's queue, because Living Room plays together with Kitchen.") and the question names that room.
+
+The songs stay on your computer, so sonostune has to keep running while the queue plays. It says "Keep sonostune running while the queue plays".
+
+- **Ctrl-C** stops sharing your songs but leaves the track that is playing: it plays on until the speaker needs the next song, and then there is none.
+- **`q` and Enter** stops sharing too, and with `--queue` it stops the music as well (only while the speaker is still on the queue). After `--add`, `q` never stops the music.
+- **With `--add`,** sonostune keeps sharing until you type `q` (or Ctrl-C), even when what plays is not the queue yet. It lets go by itself once the speaker has played the queue and then moved on to something else (Spotify, the TV, a radio station).
+- The end of the queue is not the end: you can start it again from the Sonos app while sonostune runs.
+
+After sonostune stops, the songs stay in the queue but won't play until you run the command again.
+
+The window has "queue a folder" and "add a folder to the queue" next to "play a folder". Replacing asks first in a dialog. While your songs are shared, the window says so and shows a "stop sharing" button (the music carries on); closing the window stops sharing too.
+
+### Seeing and editing the queue
+
+```bash
+sonostune queue                    # the tracks, numbered, with the one that plays marked
+sonostune queue play 4             # play the queue from track 4
+sonostune queue remove 4           # take track 4 out (the numbers after it move down)
+sonostune queue remove 4-6         # take out tracks 4 to 6
+sonostune queue move 5 to 2        # put track 5 in place 2
+sonostune queue clear              # empty the queue; asks first (--yes or -y skips the question)
+sonostune queue save Friday night  # keep the queue as a Sonos playlist
+```
+
+`queue remove` and `queue move` show which tracks they will change and ask first (`--yes` or `-y` skips the question). In a script, add `--expect "Title"` to `--yes`: if the track at that number has another name, nothing changes. The speaker also checks that the queue is the one sonostune just read, so a change made in the Sonos app in that moment between reading and editing is turned down ("The queue changed in the Sonos app. Run sonostune queue to look again, then retry."). That check does not cover a queue that changed since you last ran `sonostune queue`: the numbers on your screen can be old, which is why the tracks are shown before anything is changed. Emptying and removing can't be undone, so they ask. Saving under the name of a playlist that already exists asks too, because it makes a second one with the same name. In the window, play only starts if the clicked track is still at that number. A room that plays together with another room has no queue of its own: the commands work on the queue of the room that leads the group, and say so.
+
+The window has a **queue** section: play, up, down and remove for each track, **save as playlist**, and **empty the queue** (it asks once more).
+
+## Favourites and playlists
+
+The speaker keeps your Sonos favourites and Sonos playlists itself, so sonostune reads them straight from it. No Sonos account is needed here, and we never sign in to a music service. A favourite from Spotify or another service plays the way the speaker plays it.
+
+```bash
+sonostune favourites                    # a numbered list: radio, playlist, album, song
+sonostune play --favourite 2            # by number
+sonostune play --favourite "Radio 2"    # by name, or a part of it that fits only one
+sonostune playlists                     # the playlists made in the Sonos app
+sonostune play --playlist Friday
+```
+
+A radio station or a single song starts at once. A playlist or an album goes into the speaker's queue and replaces what was there. If the queue holds songs, sonostune says how many and asks first, the same way `play --queue` does, and a room that follows another room is refused. Add `--yes` to skip the question.
+
+The window has a favourites section with a play button for each one. It shows the first few and has a **show all** button. If playing would replace the queue, it asks first there too.
+
+If the speaker refuses (a music service that needs signing in again, say), open the Sonos app, sign in there and try again.
+
+## Music from a NAS or media server
+
+If you keep your music on a NAS (a storage box on your network) or on a computer that shares it with a media server app (Synology, minidlna, Plex, Jellyfin), sonostune can browse it and put an album on the speaker. There is nothing to sign in to: it uses the media sharing those servers already offer on your home network (often called DLNA or UPnP; look for "media server" in the settings). The speaker fetches the songs from the server itself, so you can close sonostune once the songs are in the queue.
+
+```bash
+sonostune library                          # the servers it finds, numbered
+sonostune library 1                        # the top of the first one
+sonostune library Synology Music/Beatles   # folders by name, or by the numbers in the list
+sonostune library 1 Music/2/1 --play       # play that album: it replaces the queue (asks first if the queue holds songs)
+sonostune library 1 Music/2/1 --add        # or put it at the end of the queue and leave what plays alone
+sonostune library 1 --id 57              # a folder by its own id instead of a path (--json shows the ids)
+```
+
+A path is the folder names or numbers with a `/` between them. A name with a slash in it, like AC/DC, works too. An artist plays all its albums in the order the server lists them, up to 500 songs. A single song with `--play` is pointed at directly and leaves the queue alone; `--add` puts it at the end of the queue. `--yes` skips the question about replacing the queue, and a room that follows another room plays through the room that leads the group.
+
+Video and pictures are left out, and we say how many. So are songs whose address is on another machine than the server: a server that writes its own name in song addresses is fine (we look the name up), but if it gives another machine's address we say so and what to check (its network or base address setting). A request to a server gives up after 10 seconds, finding servers after about 30 and collecting the songs of one folder after about 60; we say what to do then (pick a smaller folder, such as one album). If no server turns up, turn on media sharing in your NAS settings and check that this computer is on the same network. A server that asks for a password isn't supported.
+
+The window has a **music server** section: **look for servers**, open one, browse with the **back** button, and **play** or **add** on every album and song.
+
+## What's playing
+
+`sonostune now` asks the speaker what it is playing, whatever the source: Spotify, radio, the TV, the speaker's queue or a file from this computer. It shows the title, artist and album when the speaker knows them, how far into the track it is, and the address of the album art.
+
+```bash
+sonostune now
+sonostune pause          and sonostune resume
+sonostune next           and sonostune previous (or prev)
+sonostune seek 1:23      or seek 83, in seconds
+```
+
+A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It updates at once when the speaker changes (see [Live updates](window.md#live-updates)). Album art is only fetched from your own network, so art that lives on the internet (some Spotify art) shows as a plain square.
+
+## Pause everywhere
+
+Leaving the house? One command pauses every room that plays, and another starts them again.
+
+```bash
+sonostune pause --all            every room that plays
+sonostune resume --all           start again only what pause --all paused
+```
+
+A group is paused once, through the room that leads it. Rooms playing the TV are left alone, because a TV can't be paused. The same goes for a room that plays a line-in. They are said in the answer, and that is not a failure. `pause --all` remembers which rooms it paused, together with a number made from the source, title, artist and album, in `paused.txt` in your settings folder. That is how a later run, even from another terminal or after a restart, knows what to start. `resume --all` starts a room only when it is still paused with the same music. A room you started, changed or grouped since is left alone and forgotten, so nothing starts that you did not mean to. A room that could not be reached is kept for the next try. A pause older than a day is not resumed. If a room could not be reached or refused, the command says which and ends with a failing exit code, so a script notices. `--all` looks at every room of the house, so it can't be combined with `--room`. `--json` has fields for what happened to each room (see [For scripts](scripts.md)).
+
+The window has **pause everywhere** at the top, next to **switch room** (on a phone, under the room's name). While some rooms wait, **resume what I paused** shows beside it, also when the rooms were paused from the command line.
+
+## Announce something, and put the music back
+
+Dinner is ready, or the doorbell rang. One command plays it and puts everything back.
+
+```bash
+sonostune say "Dinner is ready" --all     say it in every room
+sonostune say "Dinner is ready"           say it in this room (and the group it plays with)
+sonostune announce doorbell.mp3 --volume 45   play a sound file at volume 45
+```
+
+**What comes back.** Music from the queue goes back to the same track and the same place in it. A radio station starts again. TV sound comes back as TV sound. A room that was paused stays paused. Every room that heard it gets its own volume back, also when you used `--volume`. A group is never taken apart: it hears the announcement through the room that leads it, and `--all` plays once per group. If a room left its group while the announcement played, it joins again.
+
+**Every way out.** It puts things back when the sound ends, when you press Ctrl-C, when the speaker says no, when the speaker never asks for the file (the firewall hint comes with it), when the sound runs longer than 2 minutes (it is stopped), and when something inside sonostune breaks. If a room is not back, the command says which room and what to do, and ends with a failing exit code. If something else started on a room while the announcement played (from the Sonos app, say), we stop waiting at once, leave that room alone and say so. A volume someone changed meanwhile is left as it is. It is never louder than you asked: if a room is above `--volume` and its volume can't be read or lowered, nothing plays there and the command says so.
+
+**If sonostune is killed halfway.** A note in your settings folder keeps the volume before and what played: the address of the TV, a line-in or the queue, the track and the place in it. The next command puts back what is still ours, like after a measurement. The note never holds the speaker's own description of the music, because that can carry account details. So a radio station or a music service can't be started again from the note. The next start says what was playing and asks you to start it in the Sonos app.
+
+**The voice.** `say` uses the voice of the computer: `say` on a Mac, the speech built into Windows (through PowerShell), and espeak-ng, espeak or flite on Linux. If none is there, we say what to install, and `announce` with a recording works anywhere. The text goes to the voice program in a file, never inside a command. A message can have 1000 characters. We have not tried the Windows and Linux voices on real computers yet. The Android app can't say a message yet; it can play a sound file once it has the command.
+
+`--all` looks at every room, so it can't be combined with `--room`. `--json` gives `ok`, `message`, `heard`, `stopped`, `failed` and `problems` (see [For scripts](scripts.md)).
+
+## What played: a history you can search
+
+sonostune can keep a list of what each room played and when, also the songs a radio station played. It is off until you turn it on, and it stays on this computer. Nothing is sent anywhere and no account is needed.
+
+```bash
+sonostune history on                  start keeping it
+sonostune history                     the newest 20 (--limit 50, or 0 for all)
+sonostune history miles blue          only entries with every word, in any case (also: history search miles blue)
+sonostune history export plays.csv    save everything to a new file for a spreadsheet
+sonostune history record              keep what this room plays, until Ctrl-C
+sonostune history off                 stop keeping it, at once. What was kept stays
+sonostune history clear               empty it for good
+```
+
+**It only sees what plays while sonostune runs.** The window keeps it while it is open. Without the window, run `history record` in a terminal. Music that plays while neither runs is not in the list. `history record` follows one room and keeps only its own music. In a group, run it for the room that leads, or use the window, which follows the leader.
+
+A line is kept when a room starts a new song while it plays. A pause and a resume of the same song is one line. The TV and a line-in have no song, so they are not kept. Each line holds the time, the room, the title, the artist and the album. For a radio station the album holds the station's name, and the title and artist are what the station says it plays now. A station that doesn't say keeps its name alone. We never keep the address of the music, anything from the speaker's notices or anything from your account. A title that is itself an address is dropped.
+
+The list lives in `history.txt` in your settings folder (readable only by you on macOS and Linux), and `history-on` there is the switch. It holds at most about 1 MB, which is a few thousand songs. When it is full the oldest lines go first. `history off` takes effect at the next song, in the window and in `record` alike. The window has a **history** part at the bottom with the switch, a search box, the newest 30 matches and **Empty the history**. It asks once before it empties.
+
+`export` writes a CSV file with the columns `time` (UTC), `room`, `source`, `title`, `artist` and `album`, newest first. It starts with a byte order mark so a spreadsheet program reads accents right. Only you can read the file on macOS and Linux. It never replaces a file that is there, and a save that fails leaves no half file behind. A title that starts with `=`, `+`, `-` or `@` gets a quote mark in front so a spreadsheet doesn't read it as a formula.

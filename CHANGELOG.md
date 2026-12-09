@@ -2,6 +2,12 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### Better
+
+- **The README is shorter and has pictures.** It now covers installing (including how to open the Mac app the first time), the first run, the window with screenshots, the command line, rules and timers, measuring, what sonostune puts back and troubleshooting. The long parts moved to their own pages in the `docs` folder, and every one of them is linked from the README. The commands are listed by task.
+
 ## 0.4.0 (2026-12-08)
 
 This is a big one: fades, announcements, a volume ceiling, backups, measurement helpers, more rules and a calmer window. There is still **no phone app to install**. The Android build is a test build (see the end).

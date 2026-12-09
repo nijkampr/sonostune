@@ -117,7 +117,7 @@ fn events_say_each_change_in_the_language() {
 /// and the README says each one.
 #[test]
 fn the_refused_commands_are_one_list_and_the_readme_names_each() {
-    let readme = include_str!("../../../README.md");
+    let readme = include_str!("../../../docs/scripts.md");
     for name in json::REFUSED {
         assert!(readme.contains(&format!("`{name}`")), "the README doesn't list `{name}` among the commands --json refuses");
     }
