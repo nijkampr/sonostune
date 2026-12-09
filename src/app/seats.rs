@@ -30,6 +30,48 @@ pub fn seats(store: &dyn CurveStore, which: Which) -> R<Seats> {
     Ok(Seats { map: seat_map(kept, which), skipped, other_room })
 }
 
+/// How a frequency is written for a person: 1.2k above a thousand, whole hertz below.
+pub fn hz_text(hz: f64) -> String {
+    if hz >= 1000.0 { format!("{:.1}k", hz / 1000.0) } else { format!("{hz:.0}") }
+}
+
+/// What the seats say, in sentences: the same words in the command line and in the window.
+pub struct Said {
+    /// Where the seats differ most, or that they don't, or why that can't be said.
+    pub verdict: String,
+    /// What to keep in mind: bands too quiet to judge, another microphone, another software version. May be empty.
+    pub notes: Vec<String>,
+}
+
+pub fn said(map: &SeatMap) -> Said {
+    let verdict = if map.nothing_in_common {
+        msg!("seats-no-bands")
+    } else if map.cannot_judge {
+        msg!("seats-cant-judge")
+    } else if let Some(w) = &map.widest {
+        let db = format!("{:.0}", w.db.max(1.0));
+        if (w.to_hz - w.from_hz).abs() < 1.0 {
+            msg!("seats-widest-one", hz = hz_text(w.from_hz), louder = w.louder.as_str(), quieter = w.quieter.as_str(), db = db)
+        } else {
+            msg!("seats-widest", from = hz_text(w.from_hz), to = hz_text(w.to_hz), louder = w.louder.as_str(), quieter = w.quieter.as_str(), db = db)
+        }
+    } else {
+        msg!("seats-none-differ")
+    };
+    let mut notes = Vec::new();
+    if map.too_quiet > 0 {
+        notes.push(msg!("seats-too-quiet", count = (map.too_quiet as i64)));
+    }
+    // a difference between seats may be the microphone or an update: said plainly, whatever was found
+    if map.mixed_mics {
+        notes.push(msg!("seats-different-mic"));
+    }
+    if map.mixed_software {
+        notes.push(msg!("seats-different-software"));
+    }
+    Said { verdict, notes }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +112,30 @@ mod tests {
         let s = seats(&store, Which::TrueplayOn).unwrap();
         assert_eq!(s.map.seats.iter().map(|c| c.when).collect::<Vec<_>>(), vec![1, 3]);
         assert!(s.map.widest.is_none());
+    }
+
+    #[test]
+    fn the_sentences_name_the_widest_gap_or_say_none_differ() {
+        let store = MemStore::default();
+        put(&store, seat("Desk", 1, 0.0));
+        put(&store, seat("Sofa", 2, 6.0));
+        let words = said(&seats(&store, Which::TrueplayOn).unwrap().map);
+        assert!(words.verdict.contains("Sofa") && words.verdict.contains("Desk"), "{}", words.verdict);
+        let same = MemStore::default();
+        put(&same, seat("Desk", 1, 0.0));
+        put(&same, seat("Sofa", 2, 0.0));
+        let words = said(&seats(&same, Which::TrueplayOn).unwrap().map);
+        assert_eq!(words.verdict, msg!("seats-none-differ"));
+        assert!(words.notes.is_empty());
+    }
+
+    #[test]
+    fn a_different_microphone_is_said_next_to_the_verdict() {
+        let store = MemStore::default();
+        put(&store, seat("Desk", 1, 0.0));
+        put(&store, Curve { mic: "Other Mic".into(), ..seat("Sofa", 2, 6.0) });
+        let words = said(&seats(&store, Which::TrueplayOn).unwrap().map);
+        assert_eq!(words.notes, vec![msg!("seats-different-mic")]);
     }
 
     #[test]

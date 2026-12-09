@@ -73,6 +73,10 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["suggest"],
         #[cfg(feature = "measure")]
         &["suggest", "--try"],
+        #[cfg(feature = "measure")]
+        &["seats"],
+        #[cfg(feature = "measure")]
+        &["seats", "--room-only"],
     ];
     let refused: &[(&[&str], &str)] = &[
         (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
