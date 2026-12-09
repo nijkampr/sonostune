@@ -2,6 +2,12 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### Fixed
+
+- **Spotify shows its album art in the window, and says it is Spotify.** When you played from the Spotify app, the art was a plain square and the source read "an internet stream". The window now asks the speaker for its own copy of the art, and the source reads Spotify. Not tried on a real speaker yet. Tell us if the square is still there.
+
 ## 0.4.0 (2026-12-08)
 
 This is a big one: fades, announcements, a volume ceiling, backups, measurement helpers, more rules and a calmer window. There is still **no phone app to install**. The Android build is a test build (see the end).
