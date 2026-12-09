@@ -18,16 +18,32 @@ pub struct Seats {
     pub other_room: usize,
 }
 
-/// The newest measurement of every seat, compared. Fewer than two seats is an error that says how to measure the next.
-pub fn seats(store: &dyn CurveStore, which: Which) -> R<Seats> {
+/// Fewer than two seats are measured, so there is nothing to put side by side.
+#[derive(Debug, PartialEq)]
+pub struct TooFew {
+    /// How many seats were found.
+    pub count: usize,
+    /// Newer saved files that were skipped because they couldn't be read.
+    pub skipped: Vec<String>,
+}
+
+/// The newest measurement of every seat, compared. Fewer than two seats is a `TooFew`, for the caller to say in its own words.
+pub fn read(store: &dyn CurveStore, which: Which) -> Result<Seats, TooFew> {
     // only seat measurements are asked for, so other measurements can't push seats out
     let (found, skipped) = store.recent_where(&|c| !c.seat.is_empty() && c.change.is_trueplay(), MAX_SEAT_FILES);
     let (kept, other_room) = newest_per_seat(found);
     if kept.len() < 2 {
-        let skips: String = skipped.iter().map(|s| format!("{s}\n")).collect();
-        return Err(msg!("seats-need-two", skips = skips, count = (kept.len() as i64), command = "sonostune measure --seat sofa").into());
+        return Err(TooFew { count: kept.len(), skipped });
     }
     Ok(Seats { map: seat_map(kept, which), skipped, other_room })
+}
+
+/// `read`, with the command line's words when there are too few seats: it says how to measure the next.
+pub fn seats(store: &dyn CurveStore, which: Which) -> R<Seats> {
+    read(store, which).map_err(|few| {
+        let skips: String = few.skipped.iter().map(|s| format!("{s}\n")).collect();
+        msg!("seats-need-two", skips = skips, count = (few.count as i64), command = "sonostune measure --seat sofa").into()
+    })
 }
 
 /// How a frequency is written for a person: 1.2k above a thousand, whole hertz below.

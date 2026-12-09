@@ -4352,3 +4352,90 @@ window-auto-play-volume-hint = xx: volume
 auto-play-volume-stays = xx: The volume stays where it is, so it does not get louder under music you chose.
 # In the list of what was left alone because it changed since: the music a rule started.
 recover-item-music = xx: the music
+
+## Window: blind test, sub helper and seats (#203)
+window-section-seats = xx: seats
+window-seats-what = xx: the same room at different seats
+# Said when fewer than two seats are measured. There is no command in it.
+window-seats-few = xx: To compare seats, measure at least two. Press "measure the room", type a name for the seat in the box, sit where you listen and measure. Then move the computer to the next seat, give that seat another name and measure again.
+# { $name } is the name of a seat. { $vol } is the volume the noise played at, a number. { $when } is the date and time of the measurement.
+window-seats-line = xx: { $name } was measured at volume { $vol }, { $when }.
+# Button: read the saved seats again.
+window-seats-again = xx: look again
+# Label of the box where a seat is named, like sofa.
+window-measure-seat = xx: seat
+# Grey example inside the empty box where a seat is named. A short name like sofa.
+window-measure-seat-hint = xx: sofa
+window-measure-seat-tip = xx: Name the place you measure at, for example sofa, to compare the seats afterwards under "seats". Leave it empty for an ordinary measurement.
+# { $max } is a whole number of characters.
+window-measure-seat-bad = xx: A seat name has 1 to { $max } characters. Pick a short name, like sofa, or leave the box empty.
+# Button: step the sub through a few levels and measure each.
+window-subfit-button = xx: find the best sub level
+window-subfit-tip = xx: Plays the noise at a few sub levels, one after the other, and says which one blends best with the bar. The sub goes back to where it was at the end.
+# Heading above the chart of the sub at each level.
+window-subfit-title = xx: the sub at each level
+# { $from } and { $to } are frequencies in Hz.
+window-subfit-chart = xx: Each line is the sound from { $from } to { $to } Hz at one sub level, with its average taken out. The flatter the line, the better the sub and the bar blend.
+# Said when no sub level is clearly the flattest. There is no option to type in it.
+window-subfit-no-winner = xx: No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or run the helper again with the room as quiet as you can.
+# { $from } and { $to } are frequencies in Hz.
+window-subfit-too-few = xx: The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the computer closer to the sub, or turn the volume up a little, then try again.
+# Button: set the sub to the level that came out best. { $level } is a sub level like +4.
+window-subfit-use = xx: use this level ({ $level })
+# Button: keep the sub as it is and hide the result.
+window-subfit-leave = xx: leave the sub as it is
+# { $was } is the sub level the helper started at. { $now } is the level it is at now.
+window-subfit-moved = xx: The sub was at { $was } when the helper started and is at { $now } now, so the result no longer fits. Run the helper again.
+# { $was } is a sub level like +4: where the sub is again.
+window-subfit-done = xx: The sub helper is done and the sub is back at { $was }. Nothing is changed until you press "use this level".
+# { $level } is a sub level like +4. { $why } is the reason, which ends the message.
+window-subfit-set-failed = xx: Could not set the sub to { $level }. Set it with the sub slider in the window. The reason: { $why }
+window-subfit-lost = xx: The part that sets the sub stopped without an answer. Look at the sub slider to see where it is, and set it by hand if it is wrong.
+window-subfit-demo = xx: The demo has no microphone, so the sub helper has nothing to listen with. Connect to a real speaker to try it.
+window-section-blind = xx: blind test
+window-blind-what = xx: which sounds better, without knowing which is which
+# Button: open the questions before a blind listening test starts.
+window-blind-open = xx: set up a blind test
+# Heading of the box that asks before the test starts.
+window-blind-title = xx: this switches your sound while you listen
+# { $name } is the name of a setting. { $rounds } is a number of rounds. { $was } is what the setting is now, for example "on" or "+2".
+window-blind-explain = xx: Your music keeps playing and sonostune switches { $name } between two values. In each of { $rounds } rounds you hear A, then B, as often as you like, and say which you prefer. It plays nothing itself, so start your music first. Only at the end do you see which was which. { $name } goes back to { $was } when you finish or stop, unless you keep the winner.
+# Label before the settings to compare.
+window-blind-pick = xx: compare
+# Label before the number of rounds.
+window-blind-rounds = xx: rounds
+# Button: start the blind test.
+window-blind-start = xx: start the test
+window-blind-busy = xx: Something else is using this room (a measurement, or putting the sound back). Wait until it is done, then try again.
+# Shown while the test gets ready.
+window-blind-starting = xx: starting the test
+# { $round } and { $rounds } are numbers of rounds.
+window-blind-round-listen = xx: Round { $round } of { $rounds }. Press A and B to listen to each, as often as you like.
+# { $round } and { $rounds } are numbers of rounds.
+window-blind-round-pick = xx: Round { $round } of { $rounds }. Which sounded better? Press "I like this one" while it plays, or switch again to compare.
+# Button: the first of two things to listen to. Keep it short, one letter.
+window-blind-a = xx: A
+# Button: the second of two things to listen to. Keep it short, one letter.
+window-blind-b = xx: B
+# Button: you prefer what plays now.
+window-blind-like = xx: I like this one
+# Button: you hear no difference between A and B.
+window-blind-same = xx: no difference
+# Button: stop the test and put the setting back.
+window-blind-stop = xx: stop the test
+window-blind-silent = xx: The music stopped, so the test is paused. Start your music again, then press the button to carry on, or stop the test.
+# Button: the music plays again, carry on with the test.
+window-blind-resume = xx: carry on
+# Shown while the test stops and puts the setting back.
+window-blind-ending = xx: putting your setting back, one moment
+# Button: keep the winner. { $value } is the winning value, for example "on" or "+2".
+window-blind-keep = xx: keep { $value }
+# Button: put the setting back. { $was } is what it was, for example "on" or "+2".
+window-blind-putback = xx: put it back to { $was }
+# Button: the test found no winner; close the question.
+window-blind-ok = xx: ok
+# Button: hide the result of the last test.
+window-blind-close = xx: close
+# { $name } is a setting. { $value } is what it is now and { $was } what it was.
+window-blind-kept = xx: { $name } stays at { $value }. To go back to { $was }, press undo at the bottom of the window.
+window-blind-lost = xx: The listening test stopped without an answer. Your setting may still be switched. Look at it in the window and set it back by hand, then try again.

@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::measure::{measure, stopped_text, MeasureStore};
+use super::measure::{measure, measure_staged, stopped_text, MeasureStore, Stage};
 use super::ports::{MediaHost, Microphone, Speaker, Store};
 use super::recover::{self, Recovery};
 use crate::domain::measurement::{Curve, Opts};
@@ -18,6 +18,11 @@ use crate::R;
 /// How far from the sub's level to go, and how big a step is. The sub takes -15 to 15.
 pub const MAX_RANGE: i64 = 8;
 pub const MAX_STEP: i64 = 4;
+/// What the command line and the window use when nothing else is asked for.
+pub const DEFAULT_SECS: f64 = 8.0;
+pub const DEFAULT_PAIRS: usize = 3;
+pub const DEFAULT_RANGE: i64 = 4;
+pub const DEFAULT_STEP: i64 = 2;
 
 /// What to try: the measurement settings of each step, and which levels.
 #[derive(Clone, Debug)]
@@ -113,6 +118,26 @@ pub fn fit(
     })
 }
 
+/// `fit` for the window: each step says where it is in plain words through `stage` instead of in numbers through `log`.
+/// `log` only gets the helper's own lines (which level is next).
+#[allow(clippy::too_many_arguments)]
+pub fn fit_staged(
+    sp: &dyn Speaker,
+    host: &dyn MediaHost,
+    store: &dyn MeasureStore,
+    open_mic: &mut dyn FnMut() -> R<Box<dyn Microphone>>,
+    plan: &Plan,
+    cancel: &AtomicBool,
+    log: &mut dyn FnMut(&str),
+    stage: &mut dyn FnMut(Stage),
+) -> R<Outcome> {
+    recover_first(sp, store, log)?;
+    fit_with(sp, plan, cancel, log, &mut |change, _| {
+        let o = Opts { change, ..plan.opts.clone() };
+        measure_staged(sp, host, store, open_mic, &o, cancel, &mut |_| {}, stage)
+    })
+}
+
 /// One measurement of a step, for the helper to ask for: the change to make, and where to say what happens.
 type Step<'a> = &'a mut dyn FnMut(Change, &mut dyn FnMut(&str)) -> R<Curve>;
 
@@ -178,27 +203,53 @@ impl Outcome {
             out.push(row(uneven_label, &uneven));
         }
         out.push(String::new());
-        out.push(match &r.verdict {
-            Verdict::Clear { index, better_db } if r.rows[*index].level == self.was => msg!("subfit-winner-now", level = shown(self.was)),
-            Verdict::Clear { index, better_db } => msg!("subfit-winner", level = shown(r.rows[*index].level), from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"), better = format!("{better_db:.1}")),
+        out.push(self.verdict_text());
+        out.join("\n")
+    }
+
+    /// What the result says, for the command line: the same answer as `window_verdict`, with the options to try.
+    pub fn verdict_text(&self) -> String {
+        match &self.report.verdict {
             Verdict::NoClear => msg!("subfit-no-winner", flag = "--pairs"),
             Verdict::TooFew => msg!("subfit-too-few", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"), flag = "--volume"),
-        });
-        out.join("\n")
+            _ => self.found_text(),
+        }
+    }
+
+    /// What the result says, for the window: the same answer, with no options to type.
+    pub fn window_verdict(&self) -> String {
+        match &self.report.verdict {
+            Verdict::NoClear => msg!("window-subfit-no-winner"),
+            Verdict::TooFew => msg!("window-subfit-too-few", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}")),
+            _ => self.found_text(),
+        }
+    }
+
+    /// The sentences both share: a level that is clearly flattest, or the one the sub is at already.
+    fn found_text(&self) -> String {
+        let r = &self.report;
+        match &r.verdict {
+            Verdict::Clear { index, .. } if r.rows[*index].level == self.was => msg!("subfit-winner-now", level = shown(self.was)),
+            Verdict::Clear { index, better_db } => msg!("subfit-winner", level = shown(r.rows[*index].level), from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"), better = format!("{better_db:.1}")),
+            _ => String::new(),
+        }
     }
 }
 
 /// Set the sub to the level the person picked, and read it back. Only ever called for a pick. The sub as it was is kept
 /// as the room's undo step first, so `undo` brings it back, like any other change of the sound.
 pub fn pick(sp: &dyn Speaker, store: &dyn Store, level: i64) -> R<String> {
+    set(sp, store, level).map_err(|why| msg!("subfit-set-failed", level = shown(level), command = format!("sonostune sub {level}"), why = why).into())
+}
+
+/// `pick`, with the reason alone when it fails, for a caller that says what to do in its own words.
+pub fn set(sp: &dyn Speaker, store: &dyn Store, level: i64) -> Result<String, String> {
     super::control::keep_undo(store, &sp.player().uuid, sp.read().ok().map(|st| st.sound()).as_ref());
-    let command = format!("sonostune sub {level}");
-    let failed = |why: String| msg!("subfit-set-failed", level = shown(level), command = command.as_str(), why = why);
-    sp.write(Setting::Sub, Value::Level(level)).map_err(|e| failed(e.to_string()))?;
+    sp.write(Setting::Sub, Value::Level(level)).map_err(|e| e.to_string())?;
     match sp.read() {
         Ok(st) if st.sub == level => Ok(msg!("subfit-set", level = shown(level))),
-        Ok(st) => Err(failed(msg!("subfit-set-reads-other", now = shown(st.sub))).into()),
-        Err(e) => Err(failed(e.to_string()).into()),
+        Ok(st) => Err(msg!("subfit-set-reads-other", now = shown(st.sub))),
+        Err(e) => Err(e.to_string()),
     }
 }
 

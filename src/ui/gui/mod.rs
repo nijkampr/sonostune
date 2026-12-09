@@ -6,6 +6,8 @@
 //! to check and lets you type the speaker's address.
 
 mod alarms;
+#[cfg(feature = "measure")]
+mod blind;
 mod check;
 mod favourites;
 mod history;
@@ -19,6 +21,8 @@ mod queue;
 mod plot;
 #[cfg(feature = "measure")]
 mod room;
+#[cfg(feature = "measure")]
+mod seats;
 mod shown;
 mod strip;
 mod theme;

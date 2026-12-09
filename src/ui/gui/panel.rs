@@ -625,6 +625,11 @@ pub struct Session {
     nav: phone::Nav,
     #[cfg(feature = "measure")]
     room: super::room::Room,
+    /// The blind listening test and the seat map: their own parts of the measure section (#203).
+    #[cfg(feature = "measure")]
+    blind: super::blind::Blind,
+    #[cfg(feature = "measure")]
+    seats: super::seats::SeatsView,
 }
 
 /// Below this width the minus and plus buttons go on a row of their own, under the slider, so nothing clips on a narrow screen.
@@ -1141,6 +1146,10 @@ impl Session {
             },
             #[cfg(feature = "measure")]
             room: super::room::Room::load(),
+            #[cfg(feature = "measure")]
+            blind: Default::default(),
+            #[cfg(feature = "measure")]
+            seats: Default::default(),
         }
     }
 
@@ -1150,7 +1159,7 @@ impl Session {
 
     pub fn measuring(&self) -> bool {
         #[cfg(feature = "measure")]
-        return self.room.running();
+        return self.room.running() || self.blind.running();
         #[cfg(not(feature = "measure"))]
         false
     }
@@ -1178,7 +1187,7 @@ impl Session {
     /// A measurement was told to stop and has not finished putting things back.
     fn stopping(&self) -> bool {
         #[cfg(feature = "measure")]
-        return self.room.stopping();
+        return self.room.stopping() || self.blind.stopping();
         #[cfg(not(feature = "measure"))]
         false
     }
@@ -1195,7 +1204,10 @@ impl Session {
             }
             Close::StopMeasuring => {
                 #[cfg(feature = "measure")]
-                self.room.stop(true);
+                {
+                    self.room.stop(true);
+                    self.blind.stop(true);
+                }
                 true
             }
             Close::StopRestoring => {
@@ -1219,6 +1231,12 @@ impl Session {
     pub fn logic(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "measure")]
         if let Some(m) = self.room.drain(ctx) {
+            self.status = Some(Status::action(m));
+            // a measurement may have been of a seat: the seat map reads the files again
+            self.seats.refresh();
+        }
+        #[cfg(feature = "measure")]
+        if let Some(m) = self.blind.drain(ctx) {
             self.status = Some(Status::action(m));
         }
         // The phone's volume keys are ours while a speaker is shown and nothing else is changing its volume
@@ -1255,7 +1273,10 @@ impl Session {
         // a fade stops and puts the volume back on this path too, not only when the strip is dropped
         self.strip.end_fade();
         #[cfg(feature = "measure")]
-        self.room.stop_and_wait(auto::PUT_BACK_WAIT);
+        {
+            self.room.stop_and_wait(auto::PUT_BACK_WAIT);
+            self.blind.stop_and_wait(auto::PUT_BACK_WAIT);
+        }
         CloseOrder::shut_down(&Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
         if let Some(r) = &self.retiring {
             r.wait(auto::PUT_BACK_WAIT);
@@ -1656,22 +1677,9 @@ impl Session {
                 }
             });
             #[cfg(feature = "measure")]
-            if let Some(st) = &self.state {
-                self.room.ui(ui, &self.sp, st);
-            }
+            self.measure_parts(ui);
             #[cfg(feature = "measure")]
-            if let Some(s) = self.room.take_try() {
-                self.send(Cmd::TrySuggestion(s));
-            }
-            #[cfg(feature = "measure")]
-            if self.room.take_wanted() {
-                if restoring {
-                    // the restore owns the rooms until it is done
-                    self.status = Some(Status::action(Err(msg!("window-restore-blocks-measuring"))));
-                } else {
-                    self.start_measuring(&ctx);
-                }
-            }
+            self.start_wanted(&ctx, restoring);
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
 
@@ -1812,12 +1820,10 @@ impl Session {
                 Part::Modes => ui.add_enabled_ui(!busy, |ui| self.modes(ui)).response,
                 Part::Measurement => {
                     #[cfg(feature = "measure")]
-                    if let Some(st) = &self.state {
-                        self.room.ui(ui, &self.sp, st);
-                    }
-                    #[cfg(feature = "measure")]
-                    if let Some(s) = self.room.take_try() {
-                        self.send(Cmd::TrySuggestion(s));
+                    {
+                        self.measure_parts(ui);
+                        let (ctx, restoring) = (ui.ctx().clone(), self.restoring());
+                        self.start_wanted(&ctx, restoring);
                     }
                     ui.response()
                 }
@@ -2653,10 +2659,49 @@ impl Session {
         }
     }
 
+    /// The measure section: the measurement box, the seat map and the blind test, one under the other.
+    #[cfg(feature = "measure")]
+    fn measure_parts(&mut self, ui: &mut egui::Ui) {
+        if let Some(st) = &self.state {
+            self.room.ui(ui, &self.sp, st);
+            self.seats.ui(ui);
+            self.blind.ui(ui, &self.sp, st, self.room.running());
+        }
+        if let Some(s) = self.room.take_try() {
+            self.send(Cmd::TrySuggestion(s));
+        }
+    }
+
+    /// A button in the measure section asked to start: "play the noise", "find the best sub level" or the blind test.
+    #[cfg(feature = "measure")]
+    fn start_wanted(&mut self, ctx: &egui::Context, restoring: bool) {
+        let (measure, blind) = (self.room.take_wanted(), self.blind.take_wanted());
+        if !(measure || blind) {
+            return;
+        }
+        if restoring {
+            // the restore owns the rooms until it is done
+            self.status = Some(Status::action(Err(msg!("window-restore-blocks-measuring"))));
+        } else if measure {
+            self.start_measuring(ctx);
+        } else {
+            let ending = self.free_the_room();
+            self.blind.start(ctx, &self.sp, ending);
+        }
+    }
+
     /// "play the noise": stop our own automatic loop (it puts the sound back as it ends), and let the
     /// measurement take the room once that is done. The loop starts again after the measurement.
     #[cfg(feature = "measure")]
     fn start_measuring(&mut self, ctx: &egui::Context) {
+        let ending = self.free_the_room();
+        self.room.start(ctx, &self.sp, ending);
+    }
+
+    /// Stop what this window's own loops do to the room, so a job that takes the room's lock can have it: the end of the loop
+    /// (it puts the sound back as it ends) comes back, for the job to wait for.
+    #[cfg(feature = "measure")]
+    fn free_the_room(&mut self) -> Option<Receiver<()>> {
         let ending = match self.autopilot.take() {
             Some(h) => {
                 if h.switched() {
@@ -2666,9 +2711,9 @@ impl Session {
             }
             None => self.retiring.take().map(Ending::into_receiver).or_else(|| self.ceiling_loop.take().map(Handle::release)),
         };
-        // the measurement took the hold's handle, which ends it: the window shows no hold from here
+        // the job takes the hold's handle, which ends it: the window shows no hold from here
         self.held = None;
-        self.room.start(ctx, &self.sp, ending);
+        ending
     }
 
     /// Switch to `profile` for `hold_minutes`: the rules' loop (if it runs) puts the sound back first, then the hold
