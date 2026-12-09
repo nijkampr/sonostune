@@ -11,6 +11,25 @@ fn marked(text: &str) -> bool {
 }
 
 #[test]
+fn the_version_check_says_everything_in_the_language() {
+    use crate::app::fakes::FakeReleases;
+    use crate::app::version::{check, current_text};
+    use crate::i18n::msg;
+    in_language("xx", || {
+        for (tag, mine) in [("v0.5.0", "0.4.0"), ("v0.4.0", "0.4.0"), ("v0.4.0", "0.5.0")] {
+            let f = check(&FakeReleases::answering(tag, "- A change"), mine).unwrap();
+            for line in f.text().lines().filter(|l| !l.trim().is_empty() && !l.starts_with("- ")) {
+                assert!(marked(line), "not in the language: {line}");
+            }
+            assert!(marked(&f.headline()), "{}", f.headline());
+        }
+        assert!(marked(&check(&FakeReleases::answering("nightly", ""), "0.4.0").unwrap_err().to_string()));
+        assert!(current_text("0.4.0").lines().all(marked));
+        assert!(marked(&msg!("window-version-failed")) && marked(&msg!("version-github-wait")) && marked(&msg!("version-timeout")) && marked(&msg!("version-no-release", url = "x")));
+    });
+}
+
+#[test]
 fn the_watch_for_drop_offs_says_everything_in_the_language() {
     use crate::app::dropoff::{watch, Told};
     use crate::app::fakes::{FakeClock, FakePairing, FakeSurvey, FakeUnit, FlakySurvey};

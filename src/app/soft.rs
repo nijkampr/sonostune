@@ -38,6 +38,21 @@ const LOOKS: u8 = 4;
 /// not be kept is taken away again.
 #[allow(clippy::too_many_arguments)]
 pub fn add(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>, length: Duration) -> R<String> {
+    add_where(ac, store, me, time, days, volume, program, length, Where::Command)
+}
+
+/// What keeps the climb going, so the answer can say what to keep running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    /// `sonostune alarm soft` in a terminal.
+    Command,
+    /// The window, while it is open.
+    Window,
+}
+
+/// `add`, with the answer written for where the climb will run.
+#[allow(clippy::too_many_arguments)]
+pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>, length: Duration, runs: Where) -> R<String> {
     let room = clean_text(&me.room);
     // a room's ceiling is never passed, so the climb is only ever asked to go as high as it
     let to = match super::ceiling::standing(store, &me.uuid)? {
@@ -67,7 +82,11 @@ pub fn add(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOfDay,
     if to < volume {
         said.push(msg!("soft-capped", asked = i64::from(volume), level = i64::from(to), room = room.as_str()));
     }
-    said.push(msg!("soft-added", to = i64::from(to), length = crate::domain::sleep::left(length), command = COMMAND, start = i64::from(start)));
+    let length = crate::domain::sleep::left(length);
+    said.push(match runs {
+        Where::Command => msg!("soft-added", to = i64::from(to), length = length, command = COMMAND, start = i64::from(start)),
+        Where::Window => msg!("soft-added-window", to = i64::from(to), length = length, start = i64::from(start)),
+    });
     Ok(said.join(" "))
 }
 
@@ -442,6 +461,17 @@ mod tests {
         assert!(said.contains("climbs to 30 over 10 min") && said.contains("only while sonostune is running"), "{said}");
         assert!(said.contains(COMMAND) && said.contains("only at volume 10, softer than you asked for"), "{said}");
         assert_eq!(store.load_soft().unwrap(), vec![Soft { id: alarm.id.clone(), room: sp.player().uuid.clone(), to: 30, length: mins(10) }]);
+    }
+
+    #[test]
+    fn a_soft_alarm_made_in_the_window_says_it_climbs_while_the_window_is_open() {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        let said = add_where(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Weekdays, 30, None, mins(10), Where::Window).unwrap();
+        assert!(said.contains("climbs to 30 over 10 min") && said.contains("only while sonostune is open"), "{said}");
+        assert!(!said.contains(COMMAND), "the window has no command to keep running: {said}");
+        assert_eq!(store.load_soft().unwrap().len(), 1);
+        assert_eq!(sp.stored_alarms()[0].volume_percent(), Some(10));
     }
 
     #[test]

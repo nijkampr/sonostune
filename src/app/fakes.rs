@@ -2108,6 +2108,31 @@ impl FakeWeb {
     }
 }
 
+/// The releases page, answering from a made-up release or failing; counts how often it was asked.
+pub struct FakeReleases {
+    answer: Result<crate::app::ports::Release, String>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl FakeReleases {
+    pub fn answering(tag: &str, notes: &str) -> Self {
+        FakeReleases { answer: Ok(crate::app::ports::Release { tag: tag.into(), notes: notes.into() }), asked: Default::default() }
+    }
+    pub fn failing(why: &str) -> Self {
+        FakeReleases { answer: Err(why.into()), asked: Default::default() }
+    }
+    pub fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl crate::app::ports::Releases for FakeReleases {
+    fn latest(&self) -> R<crate::app::ports::Release> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.answer.clone().map_err(|e| e.into())
+    }
+}
+
 impl Web for FakeWeb {
     fn probe(&self, link: &crate::domain::link::Link, within: Duration) -> R<Probe> {
         self.asked.lock().unwrap().push(format!("probe {}", link.url));

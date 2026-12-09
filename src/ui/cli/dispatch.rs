@@ -328,6 +328,8 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::More(MoreCmd::Spectrum { file, bands }) => crate::ui::spectrum::terminal_spectrum(&file, bands.clamp(4, 200))?,
 
         Cmd::More(MoreCmd::Window) => unreachable!("handled in main"),
+        Cmd::More(MoreCmd::Version { check: false }) => println!("{}", crate::app::version::current_text(env!("CARGO_PKG_VERSION"))),
+        Cmd::More(MoreCmd::Version { check: true }) => println!("{}", crate::app::version::check(&crate::adapters::releases::GithubReleases, env!("CARGO_PKG_VERSION"))?.text()),
         Cmd::More(MoreCmd::Completions { shell }) => print!("{}", completions::script(shell)),
         Cmd::More(MoreCmd::Complete { current, words }) => {
             for line in crate::app::complete::candidates(&completions::tree(&help::command()), &store, &words, &current) {

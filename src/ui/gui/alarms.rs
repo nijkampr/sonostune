@@ -5,7 +5,8 @@
 //! change, and every 15 s), so the window never waits on the network. What is
 //! said about an alarm comes from `domain::alarm`; this file only draws.
 
-use crate::app::ports::Device;
+use crate::app::ports::{Device, Store};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -15,13 +16,21 @@ use eframe::egui;
 
 use super::theme::{mono, mono_sized, primary, folded, toggle, MUTED, PAPER};
 use crate::app::alarms::{self, Listing};
+use crate::app::fade::{Pace, Waiting};
 use crate::app::favourites;
+use crate::app::soft;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
-use crate::domain::alarm::{Recurrence, TimeOfDay, DEFAULT_VOLUME};
+use crate::domain::alarm::{Program, Recurrence, TimeOfDay, DEFAULT_VOLUME};
+use crate::domain::Player;
 use crate::i18n::{list_comma, msg};
 
 const EVERY: Duration = Duration::from_secs(15);
+
+/// How long a soft alarm takes to climb to its volume when it is asked for in the window.
+const SOFT_LENGTH: Duration = Duration::from_secs(10 * 60);
+/// How often the climb looks at the room. The same as `sonostune alarm soft`.
+const CLIMB_EVERY: Duration = Duration::from_secs(5);
 
 /// Read the favourites again. When they changed, the window gets the titles; the speaker's descriptions stay on the worker.
 fn read_favourites(sp: &dyn Device, entries: &mut Vec<Entry>, tx: &Sender<Vec<String>>) -> crate::R<()> {
@@ -36,8 +45,9 @@ fn read_favourites(sp: &dyn Device, entries: &mut Vec<Entry>, tx: &Sender<Vec<St
 enum Job {
     Set(String, bool),
     Remove(String),
-    /// The favourite to play, by its place in the list that was shown and the title shown there, or the chime.
-    Add(TimeOfDay, Recurrence, Option<(usize, String)>, Vec<String>),
+    /// The favourite to play, by its place in the list that was shown and the title shown there, or the chime, the
+    /// length of the climb for a soft alarm, and the other rooms that ring with it.
+    Add(TimeOfDay, Recurrence, Option<(usize, String)>, Option<Duration>, Vec<String>),
     /// The part is on the screen again: read now.
     Look,
 }
@@ -63,16 +73,118 @@ pub struct Alarms {
     with: Vec<String>,
     /// The alarm whose remove button was pressed once.
     confirm: Option<String>,
+    /// The add row's choice to start soft.
+    soft: bool,
+    /// What brings soft alarms up while the window is open.
+    climb: Option<Climb>,
+}
+
+/// Looks at the room every few seconds and brings a soft alarm up when it rings (see `app::soft`), on a thread of its own.
+struct Climb {
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Climb {
+    fn start(ctx: &egui::Context, sp: Arc<dyn Device>, store: Arc<dyn Store>, say: Sender<Result<String, String>>) -> Climb {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (flag, ctx) = (stop.clone(), ctx.clone());
+        let thread = thread::spawn(move || {
+            let lines = (say.clone(), ctx.clone());
+            let stopped = guard(|| {
+                climb(&*sp, &*store, &Waiting(&flag), CLIMB_EVERY, &mut |line| {
+                    let _ = lines.0.send(Ok(line.to_string()));
+                    lines.1.request_repaint();
+                })
+            });
+            if let Some(note) = stopped {
+                let _ = say.send(Err(note));
+                ctx.request_repaint();
+            }
+        });
+        Climb { stop, thread: Some(thread) }
+    }
+
+    /// Stop it and wait until the volume is back: closing the window must not leave a climb half way.
+    fn end(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Run the climb so that a panic in it does not take the thread down unseen: the panic is printed once by the usual hook, and
+/// the note for the window comes back. None when it ended the normal way.
+fn guard(run: impl FnOnce()) -> Option<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).err().map(|_| msg!("window-soft-climb-stopped"))
+}
+
+/// Bring this room's soft alarms up when they ring, until `stop`. A room with no soft alarm is not asked anything.
+fn climb(sp: &dyn Device, store: &dyn Store, pace: &dyn Pace, every: Duration, say: &mut dyn FnMut(&str)) {
+    let mut watch = soft::Watch::default();
+    let room = sp.player().uuid.clone();
+    let mut unreadable = false;
+    loop {
+        match store.load_soft() {
+            // a list that can't be read is said once, not at every look, and said again if it comes back and breaks again
+            Err(e) => {
+                if !unreadable {
+                    say(&msg!("soft-log-cant-read", why = e.to_string()));
+                }
+                unreadable = true;
+            }
+            Ok(list) => {
+                unreadable = false;
+                if list.iter().any(|s| s.room == room) {
+                    soft::step(sp, sp, store, &mut watch, pace, say);
+                }
+            }
+        }
+        if !pace.wait(every) {
+            return;
+        }
+    }
+}
+
+/// Make an alarm that plays the chime or a favourite, and climbs when asked for. Other rooms that ring with it can't
+/// go with a climb.
+#[allow(clippy::too_many_arguments)]
+fn make(sp: &dyn Device, store: &dyn Store, me: &Player, time: TimeOfDay, days: &Recurrence, program: Option<&Program>, soft: Option<Duration>, with: &[String]) -> crate::R<String> {
+    match soft {
+        None => alarms::add_under(sp, store, me, time, days, DEFAULT_VOLUME, program, with),
+        Some(_) if !with.is_empty() => Err(msg!("alarm-with-soft").into()),
+        Some(length) => {
+            // a fixed volume ignores the climb: said before an alarm is made that nothing could bring up
+            if sp.has_fixed_volume() == Some(true) {
+                return Err(msg!("fade-volume-fixed", room = clean_text(&me.room)).into());
+            }
+            soft::add_where(sp, store, me, time, days, DEFAULT_VOLUME, program, length, soft::Where::Window)
+        }
+    }
 }
 
 impl Alarms {
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Alarms {
+        Alarms::start_with(ctx, sp, super::store())
+    }
+
+    /// Stop the climb of soft alarms and wait until the volume is back. The window's exit path calls this.
+    pub fn end_climb(&mut self) {
+        if let Some(mut c) = self.climb.take() {
+            c.end();
+        }
+    }
+
+    fn start_with(ctx: &egui::Context, sp: Arc<dyn Device>, store: Arc<dyn Store>) -> Alarms {
         let (list_tx, list_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let (msg_tx, msg_rx) = channel();
         let (fav_tx, fav_rx) = channel();
         let ctx = ctx.clone();
         let (shown, gate) = super::shown::Part::new();
+        // the demo has no speaker to climb on
+        let climbing = (!crate::adapters::demo::active()).then(|| Climb::start(&ctx, sp.clone(), store.clone(), msg_tx.clone()));
         thread::spawn(move || {
             let me = sp.player().clone();
             let mut job: Option<Job> = None;
@@ -81,17 +193,17 @@ impl Alarms {
                 if let Some(j) = job.take() {
                     // the speaker's list as it is now, not as it was a few seconds ago
                     let fresh = match &j {
-                        Job::Add(_, _, Some(_), _) => read_favourites(&*sp, &mut entries, &fav_tx),
+                        Job::Add(_, _, Some(_), _, _) => read_favourites(&*sp, &mut entries, &fav_tx),
                         _ => Ok(()),
                     };
                     let look = matches!(j, Job::Look);
                     let said = match j {
                         _ if fresh.is_err() => Err(fresh.unwrap_err()),
                         Job::Look => Ok(String::new()),
-                        Job::Set(id, on) => alarms::set_enabled_under(&*sp, &*super::store(), &me, &id, on),
-                        Job::Remove(id) => alarms::remove_under(&*sp, &*super::store(), &me, &id),
-                        Job::Add(time, days, None, with) => alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, None, &with),
-                        Job::Add(time, days, Some((index, title)), with) => alarms::program_at(&entries, index, &title).and_then(|p| alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, Some(&p), &with)),
+                        Job::Set(id, on) => alarms::set_enabled_under(&*sp, &*store, &me, &id, on),
+                        Job::Remove(id) => soft::remove(&*sp, &*store, &me, &id),
+                        Job::Add(time, days, None, soft, with) => make(&*sp, &*store, &me, time, &days, None, soft, &with),
+                        Job::Add(time, days, Some((index, title)), soft, with) => alarms::program_at(&entries, index, &title).and_then(|p| make(&*sp, &*store, &me, time, &days, Some(&p), soft, &with)),
                     };
                     if !look {
                         let _ = msg_tx.send(said.map_err(|e| e.to_string()));
@@ -111,7 +223,7 @@ impl Alarms {
                 }
             }
         });
-        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), confirm: None }
+        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), confirm: None, soft: false, climb: climbing }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
@@ -241,7 +353,7 @@ impl Alarms {
                 match (TimeOfDay::parse_typed(&self.time), alarms::pick_to_add(&self.favourites, self.music.checked_sub(1))) {
                     (Ok(t), Ok(pick)) => {
                         let with = if presets[self.days] == Recurrence::Once { Vec::new() } else { self.with.clone() };
-                        job = Some(Job::Add(t, presets[self.days].clone(), pick, with));
+                        job = Some(Job::Add(t, presets[self.days].clone(), pick, self.soft.then_some(SOFT_LENGTH), with));
                         self.time.clear();
                         self.with.clear();
                     }
@@ -249,6 +361,10 @@ impl Alarms {
                 }
             }
         });
+        ui.checkbox(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 11.0));
+        if self.soft {
+            ui.label(mono_sized(msg!("window-alarm-soft-note"), 10.0).color(MUTED));
+        }
         ui.label(mono_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 10.0).color(MUTED));
         if let Some(j) = job {
             let _ = self.job_tx.send(j);
@@ -263,6 +379,12 @@ fn also_in(r: &alarms::Row) -> Option<String> {
         (false, _) => Some(msg!("window-alarm-also", rooms = list_comma(&r.with.iter().map(|w| clean_text(w)).collect::<Vec<_>>()))),
         (true, true) => Some(msg!("window-alarm-also-grouped")),
         (true, false) => None,
+    }
+}
+
+impl Drop for Alarms {
+    fn drop(&mut self) {
+        self.end_climb();
     }
 }
 
@@ -284,6 +406,7 @@ fn unreadable_note(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::ports::Speaker;
     use crate::i18n::tests::in_language;
 
     #[test]
@@ -311,14 +434,160 @@ mod tests {
     }
 
     #[test]
+    fn a_soft_alarm_cannot_ring_in_other_rooms() {
+        let (sp, store) = (crate::app::fakes::FakeSpeaker::new(), crate::app::fakes::MemStore::default());
+        let at = TimeOfDay { hour: 7, minute: 0 };
+        let e = make(&sp, &store, sp.player(), at, &Recurrence::Daily, None, Some(SOFT_LENGTH), &["Kitchen".to_string()]).unwrap_err().to_string();
+        assert!(e.contains("--with and --soft can't be used together"), "{e}");
+        assert!(sp.stored_alarms().is_empty());
+    }
+
+    #[test]
     fn the_footnote_names_the_volume() {
         assert_eq!(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), format!("times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume {DEFAULT_VOLUME}."));
+    }
+
+    fn rig() -> (Arc<crate::app::fakes::FakeSpeaker>, Arc<crate::app::fakes::MemStore>, Alarms) {
+        let sp = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        let store = Arc::new(crate::app::fakes::MemStore::default());
+        let a = Alarms::start_with(&egui::Context::default(), sp.clone(), store.clone());
+        let _ = a.list_rx.recv_timeout(Duration::from_secs(5)).expect("the first read");
+        (sp, store, a)
+    }
+
+    fn added(a: &Alarms, soft: Option<Duration>) -> Result<String, String> {
+        let at = TimeOfDay { hour: 7, minute: 0 };
+        a.job_tx.send(Job::Add(at, Recurrence::Weekdays, None, soft, Vec::new())).unwrap();
+        a.msg_rx.recv_timeout(Duration::from_secs(5)).expect("the change is told")
+    }
+
+    #[test]
+    fn a_soft_alarm_from_the_add_row_climbs_and_says_it_needs_the_window_open() {
+        let (sp, store, a) = rig();
+        let said = added(&a, Some(SOFT_LENGTH)).unwrap();
+        assert!(said.contains("climbs to 20 over 10 min") && said.contains("only while sonostune is open"), "{said}");
+        assert_eq!(store.load_soft().unwrap().len(), 1, "the climb has something to watch");
+        assert_eq!(sp.stored_alarms().len(), 1);
+        assert_eq!(sp.stored_alarms()[0].volume_percent(), Some(6), "it rings quietly on its own");
+    }
+
+    #[test]
+    fn an_alarm_without_the_soft_choice_is_made_as_before() {
+        let (sp, store, a) = rig();
+        let said = added(&a, None).unwrap();
+        assert!(!said.contains("climbs"), "{said}");
+        assert!(store.load_soft().unwrap().is_empty());
+        assert_eq!(sp.stored_alarms()[0].volume_percent(), Some(DEFAULT_VOLUME));
+    }
+
+    #[test]
+    fn a_soft_alarm_on_a_fixed_volume_is_refused_before_anything_is_made() {
+        let (sp, store, a) = rig();
+        sp.edit(|s| s.caps.fixed_volume = true);
+        let e = added(&a, Some(SOFT_LENGTH)).unwrap_err();
+        assert!(e.contains("is fixed") && e.contains("try again"), "{e}");
+        assert!(sp.stored_alarms().is_empty() && store.load_soft().unwrap().is_empty());
+        // the plain alarm does not need a volume the speaker lets us change
+        assert!(added(&a, None).is_ok());
+    }
+
+    #[test]
+    fn removing_a_soft_alarm_forgets_that_it_was_soft() {
+        let (sp, store, a) = rig();
+        added(&a, Some(SOFT_LENGTH)).unwrap();
+        let id = sp.stored_alarms()[0].id.clone();
+        a.job_tx.send(Job::Remove(id)).unwrap();
+        a.msg_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert!(sp.stored_alarms().is_empty() && store.load_soft().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_climb_ends_when_it_is_told_to_and_leaves_a_room_without_soft_alarms_alone() {
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let store = crate::app::fakes::MemStore::default();
+        let stop = AtomicBool::new(true);
+        let mut lines = Vec::new();
+        climb(&sp, &store, &Waiting(&stop), Duration::from_secs(60), &mut |l| lines.push(l.to_string()));
+        assert!(lines.is_empty(), "nothing to bring up, nothing said: {lines:?}");
+        assert!(sp.actions().is_empty(), "a room with no soft alarm is not asked anything: {:?}", sp.actions());
+        // with a soft alarm it looks, and still ends at once, with the volume where it was and the alarm still kept
+        soft::add_where(&sp, &store, &sp.player().clone(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, SOFT_LENGTH, soft::Where::Window).unwrap();
+        let (volume, kept) = (sp.state().volume, store.load_soft().unwrap());
+        climb(&sp, &store, &Waiting(&stop), Duration::from_secs(60), &mut |l| lines.push(l.to_string()));
+        assert!(sp.volumes_written().is_empty(), "the volume was not touched");
+        assert_eq!((sp.state().volume, store.load_soft().unwrap(), store.note_count()), (volume, kept, 0));
+    }
+
+    /// A pace that waits for nothing: the hook gets the number of the wait (from 1) and says whether to go on.
+    struct Steps<'a>(&'a dyn Fn(usize) -> bool, std::cell::Cell<usize>);
+
+    impl Pace for Steps<'_> {
+        fn wait(&self, _: Duration) -> bool {
+            self.1.set(self.1.get() + 1);
+            (self.0)(self.1.get())
+        }
+    }
+
+    #[test]
+    fn closing_the_window_in_the_middle_of_a_climb_leaves_the_volume_where_the_climb_got_to_and_no_note() {
+        use crate::domain::alarm::SpeakerTime;
+        use crate::domain::{NowPlaying, Play};
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let store = crate::app::fakes::MemStore::default();
+        let start = 10;
+        sp.edit(|s| s.volume = start);
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        sp.set_clock(Some(SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
+        // the alarm that climbs to 30 rings quietly at a third of it
+        soft::add_where(&sp, &store, &sp.player().clone(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, SOFT_LENGTH, soft::Where::Window).unwrap();
+        // the first look finds nothing playing; the music starts; the climb takes a few steps; then the window closes
+        let hook = |n: usize| {
+            if n == 1 {
+                sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+            }
+            n < 6
+        };
+        let mut lines = Vec::new();
+        climb(&sp, &store, &Steps(&hook, Default::default()), Duration::from_secs(5), &mut |l| lines.push(l.to_string()));
+        let v = sp.state().volume;
+        assert!((start + 1..30).contains(&v), "a stopped climb stays where it got to: {v} {lines:?}");
+        assert_eq!(sp.now_playing().unwrap().state, Play::Playing, "the music is not paused");
+        assert_eq!(store.note_count(), 0, "nothing is left to recover");
+        assert_eq!(store.load_soft().unwrap().len(), 1, "the alarm is still a soft one");
+    }
+
+    #[test]
+    fn a_climb_that_panics_ends_with_a_note_and_one_that_does_not_says_nothing() {
+        assert_eq!(guard(|| {}), None);
+        let note = guard(|| panic!("the test makes the climb fail")).expect("a note for the window");
+        assert!(note.contains("stopped climbing") && note.contains("open the window again"), "{note}");
+        in_language("xx", || assert!(guard(|| panic!("again")).unwrap().starts_with("xx: ")));
+    }
+
+    #[test]
+    fn a_soft_list_that_cannot_be_read_is_said_once_not_at_every_look() {
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let store = crate::app::fakes::MemStore::default();
+        store.fail_soft_loads.store(true, Ordering::SeqCst);
+        let mut lines = Vec::new();
+        climb(&sp, &store, &Steps(&|n| n < 5, Default::default()), Duration::from_secs(5), &mut |l| lines.push(l.to_string()));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("Couldn't read the soft alarms"), "{lines:?}");
+    }
+
+    #[test]
+    fn ending_the_climb_waits_for_its_thread() {
+        let (_, _, mut a) = rig();
+        assert!(a.climb.is_some() || crate::adapters::demo::active());
+        a.end_climb();
+        assert!(a.climb.is_none());
+        a.end_climb();
     }
 
     #[test]
     fn the_look_job_reads_again_and_says_nothing() {
         let sp: Arc<dyn Device> = Arc::new(crate::app::fakes::FakeSpeaker::new());
-        let a = Alarms::start(&egui::Context::default(), sp);
+        let a = Alarms::start_with(&egui::Context::default(), sp, Arc::new(crate::app::fakes::MemStore::default()));
         let first = a.list_rx.recv_timeout(Duration::from_secs(5)).expect("the first read");
         assert!(first.is_ok() || first.is_err());
         a.job_tx.send(Job::Look).unwrap();
