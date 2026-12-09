@@ -670,6 +670,10 @@ impl FakeSpeaker {
     pub fn put_alarm(&self, alarm: crate::domain::alarm::Alarm) {
         self.alarms.lock().unwrap().push(alarm);
     }
+    /// Change the alarms the speaker has (the volume given in the Sonos app, say).
+    pub fn edit_alarms(&self, f: impl FnOnce(&mut Vec<crate::domain::alarm::Alarm>)) {
+        f(&mut self.alarms.lock().unwrap());
+    }
     pub fn stored_alarms(&self) -> Vec<crate::domain::alarm::Alarm> {
         self.alarms.lock().unwrap().clone()
     }

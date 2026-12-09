@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use super::playback;
 use super::ports::{Speaker, Store};
-use crate::domain::now::clean_text;
+use crate::domain::now::{clean_text, Play};
 use crate::domain::history::{self, Entry, Heard};
 use crate::i18n::msg;
 use crate::R;
@@ -19,9 +19,16 @@ use crate::R;
 pub struct Recorder {
     /// The last song kept for each room, so the same song is not kept twice.
     last: BTreeMap<String, Entry>,
+    /// The room played something at the last look of `observe_speaker`.
+    playing: bool,
 }
 
 impl Recorder {
+    /// Did the room play when `observe_speaker` looked last? The service looks less often at a room that plays nothing.
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
     pub fn new() -> Recorder {
         Recorder::default()
     }
@@ -63,6 +70,7 @@ impl Recorder {
     /// be put together with the old others. Reading all of it together can't mix them.
     pub fn observe_speaker(&mut self, store: &dyn Store, sp: &dyn Speaker, ours: Option<&str>, at: u64) -> R<bool> {
         let now = playback::now(sp, ours)?;
+        self.playing = now.state == Play::Playing;
         self.observe(store, &clean_text(&sp.player().room), &Heard::of(&now), at)
     }
 }
@@ -155,6 +163,21 @@ mod tests {
 
     fn titles(s: &MemStore) -> Vec<String> {
         s.load_history().unwrap().into_iter().map(|e| e.title).collect()
+    }
+
+    #[test]
+    fn the_recorder_says_whether_the_room_played_at_its_last_look() {
+        let (sp, s, mut rec) = (crate::app::fakes::FakeSpeaker::new(), on(), Recorder::new());
+        assert!(!rec.playing(), "before the first look");
+        sp.set_now(NowPlaying { state: Play::Playing, title: "Song".into(), ..Default::default() });
+        rec.observe_speaker(&s, &sp, None, 100).unwrap();
+        assert!(rec.playing());
+        sp.set_now(NowPlaying { state: Play::Paused, title: "Song".into(), ..Default::default() });
+        rec.observe_speaker(&s, &sp, None, 200).unwrap();
+        assert!(!rec.playing(), "paused");
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        rec.observe_speaker(&s, &sp, None, 300).unwrap();
+        assert!(!rec.playing(), "stopped");
     }
 
     #[test]

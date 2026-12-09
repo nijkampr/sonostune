@@ -18,7 +18,7 @@ Installing twice changes nothing. If you moved the app, `service status` says th
 | Linux | a systemd user service | `~/.config/systemd/user/sonostune.service` (or under `$XDG_CONFIG_HOME`) |
 | Windows | a task that runs when you sign in | the Task Scheduler, named `sonostune` |
 
-`service remove` first asks the running service to end, so it puts every rule's sound back itself, and waits up to 25 seconds. If it does not let go in time, it is stopped the hard way, and sonostune then looks in every room for what it left and puts that back. After that it takes the item away and ends a pause. It keeps no log file. A short empty lock file stays in the settings folder, like the lock files of the rooms.
+`service remove` first asks the running service to end, so it puts every rule's sound back itself, and waits up to 55 seconds. If it does not let go in time, it is stopped the hard way. Either way sonostune then looks in every room for a note that is left and puts that back. After that it takes the item away and ends a pause. It keeps no log file. A short empty lock file stays in the settings folder, like the lock files of the rooms.
 
 ## What it does
 
@@ -28,6 +28,10 @@ Installing twice changes nothing. If you moved the app, `service status` says th
 - **The history.** What every room plays, while the history is on.
 
 It opens no port and serves no page. It is reached through the lock files and the settings files that already exist, so a rule you add in the window or on the command line counts within seconds. It only knows the rooms sonostune has seen: open the window or run any command once.
+
+**How often it looks.** The settings are read every 2 seconds. A room with soft alarms is asked every 30 seconds, and every 5 seconds from 3 minutes before an alarm until it has rung. The history asks a room that plays nothing every 20 seconds. A speaker that does not answer after a kill is asked again after 5, 15 and then every 60 seconds. The window does not climb a soft alarm while the service runs: the service does it.
+
+**Rules and the service.** The service runs the rules for the room you picked last. An alarm with `--with` that is made in another room groups its rooms only while that room is the picked one, or while `sonostune --room "<room>" auto` runs. Two rules that lead the same room are refused: the second says which rule moved it already.
 
 ## One owner per room
 
@@ -42,7 +46,7 @@ Jobs ask the service for the room, and you type nothing:
 
 ## The ways out
 
-Stopping the service (`service remove`, Ctrl-C or the stop signal of `service run`, a pause) puts back what a rule changed. When it is killed or the power goes, the note that every loop keeps is used: when the service starts it looks in every room for a note, whether or not a rule wants that room, and puts the sound back before anything new is switched. A note written while the service is running (a loop that was killed) is put back too, as soon as no loop holds that room. If `service remove` cannot stop the service in time, it puts the rooms back from their notes itself. The login items give it 40 seconds to end by itself. `sonostune service run` runs it in a terminal, which is also how to see what it says.
+Stopping the service (`service remove`, Ctrl-C or the stop signal of `service run`, a pause) puts back what a rule changed. When it is killed or the power goes, the note that every loop keeps is used: when the service starts it looks in every room for a note, whether or not a rule wants that room, and puts the sound back before anything new is switched. A note written while the service is running (a loop that was killed) is put back too, as soon as no loop holds that room. If `service remove` cannot stop the service in time, it puts the rooms back from their notes itself. The login items give it a minute to end by itself (the service itself waits up to 50 seconds for a job that has a room on loan). `sonostune service run` runs it in a terminal, which is also how to see what it says.
 
 **Windows.** The stop reaches the service for Ctrl-C and for the console closing. A **sign-out or a shutdown does not reach it** (the program only listens for those two), so there the system ends it, and the sound is put back at the next start from the note. We have not seen what Task Scheduler sends to a hidden task at sign-out, so this is not tried.
 

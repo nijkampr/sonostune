@@ -37,6 +37,23 @@ const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
 /// speaker is tried three times, so a slow speaker needs this long.
 pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
+/// The lock that a rule takes while it looks at other rooms and moves them (next to the rooms' locks, and not a room's unit id).
+const GROUPING: &str = "grouping";
+/// How long a rule waits for another rule that is moving rooms at this moment (a few calls to the speakers).
+const GROUPING_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
+
+fn grouping_lock(store: &dyn Store) -> R<Box<dyn Send>> {
+    let until = Instant::now() + GROUPING_WAIT;
+    loop {
+        if let LockOutcome::Got(lock) = store.lock_raw(GROUPING)? {
+            return Ok(lock);
+        }
+        if Instant::now() >= until {
+            return Err(msg!("auto-group-busy").into());
+        }
+        sleep(Duration::from_millis(25));
+    }
+}
 
 pub fn unreachable() -> String {
     msg!("auto-unreachable")
@@ -427,7 +444,21 @@ impl Auto {
         let room = crate::domain::now::clean_text(&sp.player().room);
         // said once: with the rule recorded, the next look doesn't try again
         let hold = |me: &mut Auto| me.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
-        let plan = match rulegroup::prepare(sp, rule) {
+        // a rule that moves rooms looks and moves with this lock held, so two of them never both see a room as free
+        let _grouping = match &rule.action {
+            Action::Lead(_) => match grouping_lock(store) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    hold(self);
+                    return Err(e);
+                }
+            },
+            _ => None,
+        };
+        let plan = match rulegroup::prepare(sp, rule).and_then(|p| match &p {
+            Some(plan) if matches!(rule.action, Action::Lead(_)) => rulegroup::taken(store, sp, rule, plan).map(|_| p),
+            _ => Ok(p),
+        }) {
             Ok(Some(p)) => p,
             Ok(None) => {
                 hold(self);

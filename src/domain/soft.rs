@@ -58,6 +58,24 @@ pub fn ringing(alarm: &Alarm, now: &SpeakerTime, was_on: bool) -> Option<u16> {
     (alarm.enabled || (is_once(alarm) && was_on)).then_some(since)
 }
 
+/// How many minutes until the alarm starts ringing by the speaker's clock: 0 while it rings, None when it never will (it is
+/// off, or its start does not read). The speaker's seconds are not known, so the answer is up to a minute too high.
+pub fn minutes_to_ring(alarm: &Alarm, now: &SpeakerTime, was_on: bool) -> Option<u32> {
+    if ringing(alarm, now, was_on).is_some() {
+        return Some(0);
+    }
+    if !alarm.enabled {
+        return None;
+    }
+    let start = alarm.time()?;
+    let (n, s) = (i64::from(now.time.hour) * 60 + i64::from(now.time.minute), i64::from(start.hour) * 60 + i64::from(start.minute));
+    let days = alarm.days();
+    (0..=7i64).find_map(|d| {
+        let wait = d * 1440 + s - n;
+        (wait > 0 && days.rings_on(((i64::from(now.weekday) + d) % 7) as u8)).then_some(wait as u32)
+    })
+}
+
 /// Does the alarm ring once and then turn itself off?
 pub fn is_once(alarm: &Alarm) -> bool {
     alarm.days() == Recurrence::Once || alarm.recurrence.trim() == "ON_"
@@ -209,6 +227,31 @@ mod tests {
         assert_eq!(ringing(&on_underscore, &at(1, 7, 1), true), Some(1));
         assert_eq!(ringing(&on_underscore, &at(1, 7, 1), false), None);
         assert_eq!(ringing(&alarm(&Recurrence::Once, 10), &at(1, 7, 1), false), Some(1), "on is on");
+    }
+
+    #[test]
+    fn the_minutes_until_an_alarm_rings_follow_its_days_and_never_come_for_one_that_is_off() {
+        let daily = alarm(&Recurrence::Daily, 10);
+        assert_eq!(minutes_to_ring(&daily, &at(1, 6, 0), false), Some(60));
+        assert_eq!(minutes_to_ring(&daily, &at(1, 6, 57), false), Some(3));
+        assert_eq!(minutes_to_ring(&daily, &at(1, 7, 0), false), Some(0), "ringing now");
+        assert_eq!(minutes_to_ring(&daily, &at(1, 7, 5), false), Some(0), "still in the window");
+        assert_eq!(minutes_to_ring(&daily, &at(1, 7, 6), false), Some(24 * 60 - 6), "tomorrow's");
+        assert_eq!(minutes_to_ring(&daily, &at(1, 23, 59), false), Some(7 * 60 + 1));
+        // a weekday alarm on a Friday evening waits for Monday, and on a Saturday too
+        let weekdays = alarm(&Recurrence::Weekdays, 10);
+        assert_eq!(minutes_to_ring(&weekdays, &at(5, 8, 0), false), Some(3 * 1440 - 60));
+        assert_eq!(minutes_to_ring(&weekdays, &at(6, 8, 0), false), Some(2 * 1440 - 60));
+        // an alarm on one day a week is at most a week away
+        let sunday = alarm(&Recurrence::parse_typed("sun").unwrap(), 10);
+        assert_eq!(minutes_to_ring(&sunday, &at(0, 7, 6), false), Some(7 * 1440 - 6));
+        // off: the person's, never ours (a Once alarm turned off as it rang still counts while it rings)
+        assert_eq!(minutes_to_ring(&daily.clone().with_enabled(false), &at(1, 6, 0), false), None);
+        let once_off = alarm(&Recurrence::Once, 10).with_enabled(false);
+        assert_eq!(minutes_to_ring(&once_off, &at(1, 7, 1), true), Some(0));
+        assert_eq!(minutes_to_ring(&once_off, &at(1, 8, 0), true), None);
+        // a start time that does not read
+        assert_eq!(minutes_to_ring(&Alarm { start: "x".into(), ..daily }, &at(1, 6, 0), false), None);
     }
 
     #[test]
