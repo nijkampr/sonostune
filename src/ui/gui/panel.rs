@@ -63,12 +63,22 @@ use crate::domain::setting::MusicMode;
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 /// Minutes after midnight on the phone's (or computer's) own clock.
+fn local_minute() -> u16 {
+    use crate::app::auto::Wall;
+    LocalWall::new().minute()
+}
+
 /// Draw a code black on white with its border, as large as the row allows up to a size a phone reads from an arm's length. White and black
-/// whatever the theme: a phone's camera reads dark modules on a light ground.
-fn draw_code(ui: &mut egui::Ui, code: &crate::domain::qr::Code) {
+/// whatever the theme: a phone's camera reads dark modules on a light ground. The modules are whole physical pixels, so the edges stay sharp.
+/// Returns false, and draws nothing, when there is no room for at least 2 pixels to a module: a code that small can't be read.
+fn draw_code(ui: &mut egui::Ui, code: &crate::domain::qr::Code) -> bool {
     let modules = (code.width() + 8) as f32;
-    let side = ui.available_width().min(280.0);
-    let step = (side / modules).floor().max(1.0);
+    let ppp = ui.ctx().pixels_per_point();
+    let pixels = (ui.available_width().min(280.0) * ppp / modules).floor();
+    if pixels < 2.0 {
+        return false;
+    }
+    let step = pixels / ppp;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(step * modules, step * modules), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, msg!("window-share-code-label")));
     let painter = ui.painter_at(rect);
@@ -81,11 +91,7 @@ fn draw_code(ui: &mut egui::Ui, code: &crate::domain::qr::Code) {
             }
         }
     }
-}
-
-fn local_minute() -> u16 {
-    use crate::app::auto::Wall;
-    LocalWall::new().minute()
+    true
 }
 
 pub enum Leave {
@@ -2479,6 +2485,9 @@ impl Session {
         });
         if let Some(name) = shared {
             // the text is the main thing: a profile too long for a code is still shared as text, and says why there is no code
+            // a share that fails must not leave the last profile's text and code on the screen
+            self.shared_text.clear();
+            self.shared_code = None;
             let made = share::export_code(&*store(), &name);
             self.status = Some(Status::action(match made {
                 Ok(shared) => {
@@ -2504,8 +2513,11 @@ impl Session {
             ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
         }
         if let Some((name, code)) = &self.shared_code {
-            ui.label(msg!("window-share-code", name = name.as_str()));
-            draw_code(ui, code);
+            if draw_code(ui, code) {
+                ui.label(msg!("window-share-code", name = name.as_str()));
+            } else {
+                ui.label(msg!("window-share-code-small"));
+            }
         }
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.import_text).hint_text(msg!("window-share-paste-hint")).desired_width(phone::field_width(ui.available_width(), 90.0)));

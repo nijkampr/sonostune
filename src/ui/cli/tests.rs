@@ -751,15 +751,23 @@ fn export_draws_a_code_only_when_asked() {
 fn the_code_is_drawn_for_a_dark_terminal_without_colours_and_black_on_white_with_them() {
     let store = crate::app::fakes::MemStore::default();
     let shared = share::export_code(&store, "film").unwrap();
-    let plain = super::dispatch::export_qr_text(&shared, "film", &Paint { on: false });
+    let ok = Ok(shared.code.clone());
+    let plain = super::dispatch::export_qr_text(&shared.text, &ok, "film", &Paint { on: false });
     assert!(plain.starts_with(&format!("{}\n\n", shared.text)) && !plain.contains('\x1b'));
-    assert!(plain.contains("asks before it saves 'film'"), "{plain}");
+    assert!(plain.contains("asks before it saves 'film'") && plain.contains("dark background"), "{plain}");
     // the border is light, so on a dark terminal the first line of the code is solid
     assert!(plain.lines().nth(2).unwrap().trim_start().chars().all(|c| c == '\u{2588}'), "{plain}");
-    let coloured = super::dispatch::export_qr_text(&shared, "film", &Paint { on: true });
+    let coloured = super::dispatch::export_qr_text(&shared.text, &ok, "film", &Paint { on: true });
     assert!(coloured.contains("\x1b[30;47m") && coloured.lines().nth(2).unwrap().contains("\x1b[0m"));
+    assert!(!coloured.contains("dark background"), "colours need no hint");
     // the lines are the code's own, so what the phone reads is what the person copied
     assert_eq!(plain.lines().filter(|l| l.contains('\u{2588}') || l.contains('\u{2580}') || l.contains('\u{2584}')).count(), shared.code.lines(false).len());
+}
+
+#[test]
+fn a_code_that_cannot_be_made_still_prints_the_text_and_says_why() {
+    let said = super::dispatch::export_qr_text("sonostune1:abc", &Err("too long. Send its text instead.".into()), "film", &Paint { on: false });
+    assert_eq!(said, "sonostune1:abc\n\ntoo long. Send its text instead.\n");
 }
 
 #[test]

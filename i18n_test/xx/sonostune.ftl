@@ -3216,9 +3216,12 @@ window-share-paste-hint = xx: paste a shared profile
 window-share-name-hint = xx: name (if you want another)
 window-share-import = xx: import
 # { $name } is the name of a profile.
-cli-share-qr = xx: Scan this with the phone's camera. It opens sonostune on the phone and asks before it saves '{ $name }'. Nothing changes on a speaker.
+cli-share-qr = xx: Scan this with the phone's camera. On a phone with the sonostune Android test build, it opens sonostune and asks before it saves '{ $name }'. Nothing changes on a speaker.
+# Said when the terminal has no colours, so the code is drawn light on dark.
+cli-share-qr-dark = xx: The code is drawn for a terminal with a dark background. If yours is light, it may not scan: use a dark one, or send the text.
 # { $name } is the name of a profile.
-window-share-code = xx: Scan this code with the phone's camera to save '{ $name }' in sonostune there. The phone asks before it saves.
+window-share-code = xx: Scan this code with the phone's camera to save '{ $name }'. It needs the sonostune Android test build on the phone, which asks before it saves.
+window-share-code-small = xx: There is no room here to draw the code big enough for a phone to read. Make the window wider, or send the text.
 # What a screen reader says for the picture of the code.
 window-share-code-label = xx: code of the shared profile, for a phone to scan
 
@@ -3702,7 +3705,7 @@ incoming-play = xx: play here
 incoming-other-room = xx: choose another room
 # { $what } is the name of a file, or the website of a link.
 incoming-pick = xx: You shared { $what }. Pick the room to play it in.
-incoming-profile-title = xx: Save the profile you scanned?
+incoming-profile-title = xx: Save this profile?
 # { $name } is the name of a profile. { $room } is the name of a room.
 incoming-profile-question = xx: Save the profile { $name }? It is only saved. Nothing changes on { $room }.
 incoming-profile-save = xx: save it

@@ -35,7 +35,9 @@ In another app, open the share menu and pick sonostune to send an audio file or 
 
 ### A profile from a QR code
 
-`sonostune export evening --qr` on a computer, or **share a profile** in the window, shows a QR code. Scan it with the phone's camera and open the link in sonostune. The window asks **Save the profile you scanned?** with the profile's name and the open room's name. **save it** saves the profile, like `import`. It is never played or applied, nothing on the speaker changes, and a profile with the same name is never replaced. The phone must have the room open, because the window asks about the open room. The link holds the profile's name and sound settings only, no volume and nothing about your account. See [Sharing a profile](rules-and-timers.md#sharing-a-profile).
+This needs the Android test build. A link to a profile can come from a scan or from a page, so the window asks before it saves.
+
+`sonostune export evening --qr` on a computer, or **share a profile** in the window, shows a QR code. Scan it with the phone's camera and open the link in sonostune. The window asks **Save this profile?** with the profile's name and the open room's name. **save it** saves the profile, like `import`. It is never played or applied, nothing on the speaker changes, and a profile with the same name is never replaced. The phone must have the room open, because the window asks about the open room. The link holds the profile's name and sound settings only, no volume and nothing about your account. See [Sharing a profile](rules-and-timers.md#sharing-a-profile).
 
 ## Profiles from the app icon and from an NFC tag (Android test build)
 

@@ -6,7 +6,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
-- **A profile as a QR code, for your phone.** `sonostune export evening --qr` draws a code in the terminal, and **share a profile** in the window shows the same code under the text. Scan it with your phone's camera, and the Android test build opens, asks **Save the profile you scanned?** and saves it only when you say yes. Nothing is played and nothing on the speaker changes. `import` also takes the link the code holds.
+- **A profile as a QR code, for your phone.** `sonostune export evening --qr` draws a code in the terminal, and **share a profile** in the window shows the same code under the text. Scan it with your phone's camera, and the Android test build opens, asks **Save this profile?** and saves it only when you say yes. Nothing is played and nothing on the speaker changes. `import` also takes the link the code holds.
 
 ### Better
 
