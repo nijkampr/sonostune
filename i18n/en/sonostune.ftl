@@ -215,6 +215,11 @@ window-hud-playing = playing
 window-hud-paused = paused
 window-hud-loading = loading
 window-hud-stopped = stopped
+# The sound quality line under what plays, for example "FLAC, 16-bit, 44.1 kHz": a file type, then the parts that are known.
+# { $bits } is a number of bits, { $khz } thousands of samples a second, { $kbps } thousands of bits a second.
+quality-bits = { $bits }-bit
+quality-khz = { $khz } kHz
+quality-kbps = { $kbps } kbps
 window-trueplay-on = trueplay on
 window-trueplay-off = trueplay off
 window-trueplay-not-tuned = room not tuned

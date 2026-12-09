@@ -18,7 +18,7 @@ use eframe::egui::{self, RichText};
 
 use crate::i18n::msg;
 
-use super::theme::{mono, mono_sized, toggle, ACCENT, DIM, INK_2, LINE, MUTED, PAPER};
+use super::theme::{big, mono, mono_sized, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -92,10 +92,56 @@ impl Strip {
     }
 }
 
+/// Status labels in reading order. In a right-to-left row (a group pushed to the right edge) they are added
+/// backwards, so the order on the screen is the same everywhere.
+pub fn chips(ui: &mut egui::Ui, chips: &[Chip], right_to_left: bool, size: f32) {
+    let one = |ui: &mut egui::Ui, c: &Chip| {
+        let r = ui.label(mono_sized(&c.text, size).color(c.colour));
+        if let Some(tip) = &c.tip {
+            r.on_hover_text(tip);
+        }
+    };
+    if right_to_left {
+        chips.iter().rev().for_each(|c| one(ui, c));
+    } else {
+        chips.iter().for_each(|c| one(ui, c));
+    }
+}
+
 impl Drop for Strip {
     fn drop(&mut self) {
         self.end_fade();
     }
+}
+
+/// What the card shows besides the track: the speaker's own status, and for the TV input its format.
+/// The panel builds it from the speaker's state, so the strip never reads that state.
+#[derive(Default)]
+pub struct Card {
+    /// Short labels for the card, such as "trueplay on" or "muted", in the order they are read.
+    pub status: Vec<Chip>,
+    /// Set while the TV input plays: the card then shows the format instead of a track.
+    pub tv: Option<TvCard>,
+}
+
+/// One short status label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub text: String,
+    pub colour: egui::Color32,
+    /// What to say when the pointer rests on it.
+    pub tip: Option<String>,
+}
+
+/// The TV input's format, as the one card shows it.
+pub struct TvCard {
+    pub word: String,
+    pub colour: egui::Color32,
+    pub line: String,
+    /// The speaker plays Atmos and the TV sends it.
+    pub live: bool,
+    /// Why the TV does not send Atmos: a summary and the things to check.
+    pub why: Option<(String, Vec<String>)>,
 }
 
 pub struct Strip {
@@ -323,7 +369,17 @@ impl Strip {
         self.now.as_ref().is_some_and(|n| !matches!(n.source, Source::Tv | Source::LineIn | Source::Nothing | Source::Following(_)))
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    /// Does the card show now? When it does, the panel shows nothing of its own about what plays.
+    pub fn shows(&self) -> bool {
+        self.now.as_ref().is_some_and(strip::visible)
+    }
+
+    /// Does the TV input play?
+    pub fn on_tv(&self) -> bool {
+        self.now.as_ref().is_some_and(|n| strip::visible(n) && n.source == Source::Tv)
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, card: &Card) {
         let Some(n) = self.now.clone().filter(strip::visible) else {
             self.drag = None;
             return;
@@ -341,29 +397,67 @@ impl Strip {
         let mut fade_pick = None;
         self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
         let sleep_button = self.sleep_refused.is_none();
-        egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+        let live = card.tv.as_ref().is_some_and(|t| t.live);
+        egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, if live { ACCENT_DEEP } else { LINE })).corner_radius(2).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if self.stale {
                 ui.set_opacity(0.45);
             }
-            ui.horizontal(|ui| {
-                self.picture(ui);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(strip::headline(&n)).strong().size(15.0).color(PAPER)).on_hover_text(&n.title);
-                    let by = strip::byline(&n);
-                    if !by.is_empty() {
-                        ui.label(RichText::new(by).size(12.5).color(MUTED));
+            match &card.tv {
+                Some(tv) => {
+                    ui.horizontal(|ui| {
+                        ui.label(mono(msg!("window-hud-tv-input")));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chips(ui, &card.status, true, 10.5));
+                    });
+                    ui.add_space(2.0);
+                    ui.label(big(&tv.word, 54.0).color(tv.colour));
+                    if !tv.line.is_empty() {
+                        ui.label(mono(&tv.line));
                     }
-                    ui.label(mono_sized(n.source.word(), 10.5));
-                });
-            });
+                    // only on a speaker that plays Atmos, and only while the TV sends something lesser
+                    if let Some((summary, causes)) = &tv.why {
+                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(RichText::new(summary).color(MUTED)).wrap());
+                        egui::CollapsingHeader::new(msg!("window-hud-why")).id_salt("atmos-why").show(ui, |ui| {
+                            for cause in causes {
+                                ui.add(egui::Label::new(RichText::new(format!("- {cause}")).color(MUTED)).wrap());
+                            }
+                        });
+                    }
+                }
+                None => {
+                    ui.horizontal(|ui| {
+                        self.picture(ui);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(strip::headline(&n)).strong().size(15.0).color(PAPER)).on_hover_text(&n.title);
+                            let by = strip::byline(&n);
+                            if !by.is_empty() {
+                                ui.label(RichText::new(by).size(12.5).color(MUTED));
+                            }
+                            // a row is as tall as a button by default: this one holds only small text, so no blank line under it
+                            ui.scope(|ui| {
+                                ui.spacing_mut().interact_size.y = 0.0;
+                                ui.horizontal(|ui| {
+                                    ui.label(mono_sized(n.source.word(), 10.5));
+                                    chips(ui, &card.status, false, 10.5);
+                                });
+                            });
+                            // only what the track's details say: nothing is guessed
+                            if let Some(q) = n.quality.as_ref().and_then(|q| q.text()) {
+                                ui.label(mono_sized(q, 10.5));
+                            }
+                        });
+                    });
+                }
+            }
             ui.add_space(8.0);
             match n.duration.filter(|_| pos.is_some()) {
                 Some(len) => press = self.bar(ui, pos, len, b.seek).or(press),
                 None => self.drag = None,
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            // a narrow screen wraps the buttons to a second row
+            ui.horizontal_wrapped(|ui| {
                     if b.previous && toggle(ui, &msg!("window-strip-previous"), false).clicked() {
                         press = Some(Action::Previous);
                     }

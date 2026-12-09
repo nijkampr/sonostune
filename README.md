@@ -59,7 +59,7 @@ If nothing is found, check these:
 
 ## The window
 
-<p align="center"><img src="docs/images/window-top.png" alt="The sonostune window on a demo speaker: the track playing, the TV card, volume and sound sliders" width="360"> <img src="docs/images/window-phone.png" alt="The phone layout of the window: one room at a time, with now playing and volume" width="270"></p>
+<p align="center"><img src="docs/images/window-top.png" alt="The sonostune window on a demo speaker: the card for what plays, volume and sound sliders" width="360"> <img src="docs/images/window-phone.png" alt="The phone layout of the window: one room at a time, with now playing and volume" width="270"></p>
 
 The pictures are from the demo, a made-up speaker.
 

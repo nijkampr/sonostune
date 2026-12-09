@@ -2,8 +2,8 @@
 
 Run `sonostune` with no command (or open the app) and the window opens on your speaker. It is one column. From the top:
 
-- **Now playing.** The track, where it comes from, the time, and the buttons: previous, pause, next, **Sleep** and **Fade...**.
-- **The TV card,** when the speaker plays the TV: the audio format (Dolby Atmos, Dolby or PCM), and on an Atmos speaker a short line about why the TV is not sending Atmos, when it is not.
+- **One card for what plays.** With music it shows the track, where it comes from, the time, whether Trueplay is on and whether the room is muted, and when the speaker says, the sound quality of the file (for example "FLAC, 16-bit, 44.1 kHz"). The buttons are previous, pause, next, **Sleep** and **Fade...**, only those the source supports. There is no separate TV box while music plays.
+- **The TV, when it is the source.** The same card shows the TV's audio format (Dolby Atmos, Dolby or PCM) in big letters instead of a track. On an Atmos speaker, when the TV sends something lesser, a short line says why and what to check. A speaker that plays nothing shows a box with the format and status.
 - **Volume,** with minus and plus, and the **Volume ceiling** switch and slider. For a group of rooms there is a slider for the group and one for each room.
 - **EQ.** Sub, bass, treble, height and the TV delay. A speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting.
 - **Modes.** Loudness, night sound, Trueplay and speech enhancement.
@@ -28,9 +28,9 @@ A window narrower than 600 points, and a phone, shows one screen at a time. See 
 
 The pictures below are from the demo (`sonostune --demo`), a made-up speaker.
 
-![The top of the window: the track playing, the TV card, volume and sound sliders](images/window-top.png)
+![The top of the window: one card for what plays, with Trueplay and the sound quality, then volume, sound sliders and profiles](images/window-top.png)
 
-![Further down: saving a profile, a profile for a while, automatic profiles, the queue, alarms and the measure button](images/window-more.png)
+![Further down: the queue, alarms, the measure button and the play buttons](images/window-more.png)
 
 ![The phone layout: one room at a time, with now playing and volume](images/window-phone.png)
 
