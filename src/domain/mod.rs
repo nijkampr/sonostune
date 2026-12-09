@@ -27,6 +27,7 @@ pub mod player;
 pub mod playqueue;
 pub mod profile;
 pub mod qr;
+pub mod release;
 pub mod rooms;
 pub mod session;
 pub mod setting;

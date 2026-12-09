@@ -4370,3 +4370,34 @@ window-auto-play-volume-hint = volume
 auto-play-volume-stays = The volume stays where it is, so it does not get louder under music you chose.
 # In the list of what was left alone because it changed since: the music a rule started.
 recover-item-music = the music
+
+# The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
+version-newer = A newer version of sonostune is out: { $latest }. You have { $current }.
+# Said when this is the newest version. { $current } is the version, like 0.4.0.
+version-same = You have the newest version of sonostune, { $current }.
+# Said when the person runs a version that is newer than the newest published one, for example a test build.
+version-ahead = You have version { $current }. The newest published version is { $latest }, so yours is a newer test build and there is nothing to update.
+# The title above what is new in a version. { $latest } is the version, like 0.5.0.
+version-notes-title = What is new in { $latest }:
+# Where to download. { $url } is a web address, kept as it is.
+version-page = You can download it from { $url }.
+# Said with the download page: the program only shows the page and changes nothing on this computer.
+version-do-it-yourself = sonostune does not download or install anything. Open the page, download the file for your computer and put it where the old one was.
+# Said when the published version could not be read as a version number. { $tag } is what GitHub sent, { $url } is the page to look at.
+version-unreadable = GitHub sent the version "{ $tag }", which sonostune can't compare with yours. Open { $url } to see the newest version yourself.
+# Said when GitHub could not be reached.
+version-offline = sonostune could not reach GitHub to look for a new version. Check that this computer is online, then try again.
+# Said when GitHub answered with an error. { $code } is the number it sent, like 503.
+version-github-busy = GitHub is not answering right now (it said { $code }). Wait a few minutes, then try again.
+# Said when GitHub's answer was not what the program expected. { $url } is the page to look at.
+version-github-odd = GitHub's answer was not what sonostune expected. Try again later, or open { $url } to look yourself.
+# Said by "sonostune version". { $version } is the version, like 0.4.0.
+version-line = sonostune { $version }
+# A hint under the version. { $command } is the command to type, kept as it is.
+version-check-hint = To see if a newer version is out, run { $command }.
+# The window's footer: the button that asks GitHub for the newest version, and its hover text.
+window-check-version = check for a new version
+window-check-version-tip = Asks GitHub once, only when you press it. Nothing is downloaded or installed.
+window-version-asking = Asking GitHub, one moment.
+# Opens the web page where the newest version is downloaded.
+window-version-open = open the download page

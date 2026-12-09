@@ -605,6 +605,8 @@ pub struct Session {
     import_name: String,
     /// The web link being typed in the footer.
     link: String,
+    /// The footer's "check for a new version".
+    version: super::version::VersionCheck,
     /// The rules for switching profiles by themselves, and the form for a new one.
     auto_file: AutoFile,
     auto_trigger: Trigger,
@@ -1134,6 +1136,7 @@ impl Session {
             import_text: String::new(),
             import_name: String::new(),
             link: String::new(),
+            version: super::version::VersionCheck::new(),
             auto_file: store().load_auto().unwrap_or_default(),
             auto_version: store().auto_version(),
             auto_checked: Instant::now(),
@@ -3150,6 +3153,8 @@ impl Session {
                 });
             });
         }
+        ui.add_space(6.0);
+        self.version.ui(ui);
         if self.sharing.load(Ordering::SeqCst) > 0 {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
