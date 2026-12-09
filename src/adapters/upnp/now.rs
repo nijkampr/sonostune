@@ -5,8 +5,8 @@ use std::time::Duration;
 use super::http::{endpoint, SoapError};
 use crate::app::ports::SaidNo;
 use super::xml::{attr, elements, tag};
-use crate::domain::now::{art_url, parse_clock};
 use crate::domain::now::Quality;
+use crate::domain::now::{art_from_speaker, art_url, parse_clock};
 use crate::domain::{NowPlaying, Play, Source};
 use crate::i18n::msg;
 
@@ -49,7 +49,7 @@ pub fn now_playing(position: &str, transport: &str, media: &str, base: &str) -> 
         title,
         artist,
         album: field(&meta, "upnp:album"),
-        art: art_url(&field(&meta, "upnp:albumArtURI"), base),
+        art: art_from_speaker(&source, art_url(&field(&meta, "upnp:albumArtURI"), base), &track_uri, base),
         uri: if track_uri.is_empty() { current_uri } else { track_uri },
         state: Play::from_transport(transport),
         position: tag(position, "RelTime").and_then(|v| parse_clock(&v)),
@@ -139,6 +139,37 @@ mod tests {
         assert_eq!((n.position, n.duration), (Some(Duration::from_secs(83)), Some(Duration::from_secs(296))));
         assert_eq!(n.state, Play::Playing);
         assert!(n.controls.next && n.controls.seek);
+    }
+
+    #[test]
+    fn spotify_from_the_app_reads_as_spotify_with_art() {
+        // the Spotify app plays through x-sonos-vli, and names its art on the internet
+        let uri = "x-sonos-vli:RINCON_X01400:2,spotify:6f3a9c";
+        let didl = item("<dc:title>Song</dc:title><dc:creator>Band</dc:creator><upnp:albumArtURI>https://i.scdn.co/image/ab67616d</upnp:albumArtURI>");
+        let p = position(uri, &didl, "0:00:10", "0:03:00");
+        let n = now_playing(&p, "PLAYING", &media(uri, ""), BASE);
+        assert_eq!(n.source, Source::Spotify);
+        assert_eq!(n.art.as_deref(), Some("http://192.0.2.49:1400/getaa?s=1&u=x-sonos-vli%3ARINCON_X01400%3A2%2Cspotify%3A6f3a9c"));
+        // the speaker's own address for the art, with the & written as &amp; in the DIDL, stays as it is
+        let didl = item("<dc:title>Song</dc:title><upnp:albumArtURI>/getaa?s=1&amp;u=x-sonos-vli%3aR</upnp:albumArtURI>");
+        let p = position(uri, &didl, "0:00:10", "0:03:00");
+        assert_eq!(now_playing(&p, "PLAYING", &media(uri, ""), BASE).art.as_deref(), Some("http://192.0.2.49:1400/getaa?s=1&u=x-sonos-vli%3aR"));
+        // a speaker with no track address has nothing to ask for
+        let p = position("", &didl_none(), "0:00:10", "0:03:00");
+        assert_eq!(now_playing(&p, "PLAYING", &media(uri, ""), BASE).art, None);
+    }
+
+    fn didl_none() -> String {
+        item("<dc:title>Song</dc:title>")
+    }
+
+    #[test]
+    fn spotify_through_hls_reads_as_spotify() {
+        let uri = "x-sonosapi-hls-static:spotify%3atrack%3a1?sid=12&flags=8232&sn=1";
+        let p = position(uri, &item("<dc:title>Song</dc:title>"), "0:00:10", "0:03:00");
+        let n = now_playing(&p, "PLAYING", &media(uri, ""), BASE);
+        assert_eq!(n.source, Source::Spotify);
+        assert!(n.art.as_deref().is_some_and(|a| a.starts_with("http://192.0.2.49:1400/getaa?s=1&u=x-sonosapi-hls-static%3A")));
     }
 
     #[test]

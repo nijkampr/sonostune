@@ -10,8 +10,13 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Better
 
+- **The README is shorter and has pictures.** It now covers installing (including how to open the Mac app the first time), the first run, the window with screenshots, the command line, rules and timers, measuring, what sonostune puts back and troubleshooting. The long parts moved to their own pages in the `docs` folder, and every one of them is linked from the README. The commands are listed by task.
 - **One card for what plays.** The window used to show the song in one box and a "TV input, idle" box below it, even while music played. Now there is one card. Music shows the track, where it comes from, Trueplay on or off and whether the room is muted. While the TV input plays, the same card shows the TV's sound format (Atmos, Dolby and so on) in big letters. A card with nothing playing still shows the old box.
 - **The sound quality, when the speaker says.** Under the track the card shows what the speaker told us about the file, for example "FLAC, 16-bit, 44.1 kHz" or "MP3, 320 kbps". If the speaker doesn't say (most radio and streaming services), nothing is shown.
+
+### Fixed
+
+- **Spotify shows its album art in the window, and says it is Spotify.** When you played from the Spotify app, the art was a plain square and the source read "an internet stream". The window now asks the speaker for its own copy of the art, and the source reads Spotify. Not tried on a real speaker yet. If the square is still there, open an issue on GitHub. `now` and `now --json` show the art address without its query, so your account number never shows. The `art` field in `--json` is for display only: with no query, a script can't fetch the picture from it.
 
 ## 0.4.0 (2026-12-08)
 

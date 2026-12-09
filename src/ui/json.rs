@@ -3,7 +3,7 @@
 //! `{"version":1,"error":{"message":...,"what_to_do":...}}`, and a change is `{"version":1,"ok":true,"message":...}`.
 //!
 //! The structs here are the contract and are kept apart from the domain types on purpose: the
-//! field names are documented in the README and don't change within version 1, whatever happens to
+//! field names are documented in docs/scripts.md and don't change within version 1, whatever happens to
 //! the code behind them. Each function takes what a use case returned and gives back the line to print.
 
 use std::time::Duration;
@@ -188,7 +188,7 @@ pub fn usage_error(clap_message: &str) -> String {
 }
 
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
-/// the refusal below, the README and a test that checks both are made from or against it.
+/// the refusal below, docs/scripts.md and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
     "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "sub-helper", "spectrum", "auto", "alarm soft", "window", "--for", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
@@ -534,6 +534,7 @@ struct Now {
     position_s: Option<u64>,
     duration_s: Option<u64>,
     controls: Buttons,
+    /// For showing only: the picture's address without its query, so a script can't fetch it (the query can hold account details).
     art: Option<String>,
 }
 
@@ -564,7 +565,7 @@ pub fn now(p: &Player, n: &NowPlaying) -> String {
         position_s: n.position.map(|d| d.as_secs()),
         duration_s: n.duration.map(|d| d.as_secs()),
         controls: Buttons { pause: n.controls.pause, next: n.controls.next, previous: n.controls.previous, seek: n.controls.seek },
-        art: n.art.as_deref().and_then(some),
+        art: n.art.as_deref().map(crate::domain::now::art_for_show).as_deref().and_then(some),
     })
 }
 
@@ -1260,12 +1261,12 @@ mod tests {
         assert_eq!(sp.read().unwrap().sub, 2);
     }
 
-    /// Every kind of change, the line it gives, and the fields the README documents for it: no more, no less.
+    /// Every kind of change, the line it gives, and the fields docs/scripts.md documents for it: no more, no less.
     #[test]
     fn each_kind_of_change_gives_one_line_with_the_documented_fields() {
         use crate::app::events::Change;
         use crate::domain::AudioFormat;
-        let readme = include_str!("../../README.md");
+        let readme = include_str!("../../docs/scripts.md");
         let all: Vec<(Change, &str, &[&str])> = vec![
             (Change::Volume(34), "volume", &["volume"]),
             (Change::Muted(true), "mute", &["muted"]),
@@ -1286,10 +1287,10 @@ mod tests {
             want.sort();
             assert_eq!(keys, want, "{line}");
             assert_eq!((v["version"].as_i64(), v["event"].as_str(), v["room"].as_str(), v["at"].as_u64(), v["initial"].as_bool()), (Some(1), Some(kind), Some("Living"), Some(1_796_718_000), Some(false)));
-            // the README row for this kind names exactly these fields
-            let row = readme.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_else(|| panic!("README has no row for {kind}"));
+            // the docs/scripts.md row for this kind names exactly these fields
+            let row = readme.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_else(|| panic!("docs/scripts.md has no row for {kind}"));
             for f in fields {
-                assert!(row.contains(&format!("`{f}`")), "README row for {kind} doesn't name {f}: {row}");
+                assert!(row.contains(&format!("`{f}`")), "docs/scripts.md row for {kind} doesn't name {f}: {row}");
             }
         }
     }
@@ -1646,8 +1647,19 @@ mod tests {
         .with_source(Source::Queue));
         assert_eq!(
             now(sp.player(), &playback::now(&sp, None).unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","source":"queue","state":"paused","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":"/getaa?u=1"}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","source":"queue","state":"paused","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":"/getaa"}"#
         );
+    }
+
+    #[test]
+    fn now_never_shows_the_account_serial_in_the_art() {
+        let sp = FakeSpeaker::new();
+        for q in ["sn=SECRET1", "u=x%3Fsid%3D9%26sn%3DSECRET1", "u=x%253Fsn%253DSECRET1", "u=x%3Bsn%3DSECRET1", "u=x%26%73n%3DSECRET1"] {
+            sp.set_now(NowPlaying { art: Some(format!("http://192.0.2.49:1400/getaa?s=1&{q}")), ..Default::default() }.with_source(Source::Spotify));
+            let out = now(sp.player(), &playback::now(&sp, None).unwrap());
+            assert!(!out.contains("SECRET1"), "{q}: {out}");
+            assert!(out.contains(r#""art":"http://192.0.2.49:1400/getaa""#), "{out}");
+        }
     }
 
     #[test]
