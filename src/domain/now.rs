@@ -315,31 +315,11 @@ pub fn art_from_speaker(source: &Source, art: Option<String>, track: &str, base:
     Some(format!("{base}/getaa?s=1&u={encoded}"))
 }
 
-/// An art address as it may be shown or written down: the account serial number (`sn=`) in the address of what is playing
-/// is taken out, written plainly or percent-encoded inside the `u=` part. The address the speaker is asked for keeps it.
+/// An art address as it may be shown or written down: scheme, host, port and path, and no query. The query of a speaker's
+/// picture address holds the address of what plays, which can carry the account serial number (`sn=`) in any spelling, so all of
+/// it goes. The address the speaker is asked for keeps it.
 pub fn art_for_show(art: &str) -> String {
-    let low = art.to_ascii_lowercase();
-    let mut out = String::new();
-    let mut at = 0;
-    while at < art.len() {
-        let rest = &low[at..];
-        let key = ["sn=", "sn%3d"].into_iter().find(|k| rest.starts_with(k));
-        let after_delimiter = at > 0 && ["?", "&", ";", "%3f", "%26"].iter().any(|d| low[..at].ends_with(d));
-        match key {
-            Some(k) if after_delimiter => {
-                out.push_str(&art[at..at + k.len()]);
-                let value = &rest[k.len()..];
-                let end = value.find(['&', '#']).into_iter().chain(value.find("%26")).chain(value.find("%23")).min().unwrap_or(value.len());
-                at += k.len() + end;
-            }
-            _ => {
-                let c = art[at..].chars().next().unwrap_or(' ');
-                out.push(c);
-                at += c.len_utf8();
-            }
-        }
-    }
-    out
+    art.split(['?', '#']).next().unwrap_or_default().to_string()
 }
 
 /// A web address for the album art. `base` is the speaker's own address
@@ -558,19 +538,19 @@ mod tests {
 
     #[test]
     fn the_account_serial_never_shows_in_an_art_address() {
-        let shown = |a: &str| art_for_show(a);
-        assert_eq!(shown("http://h:1400/getaa?s=1&u=x-sonos-spotify%3Aspotify%253Atrack%253A1%3Fsid%3D9%26flags%3D8232%26sn%3DSECRET1"), "http://h:1400/getaa?s=1&u=x-sonos-spotify%3Aspotify%253Atrack%253A1%3Fsid%3D9%26flags%3D8232%26sn%3D");
-        assert_eq!(shown("http://h:1400/getaa?s=1&u=x%3Fsn%3DSECRET1%26flags%3D8"), "http://h:1400/getaa?s=1&u=x%3Fsn%3D%26flags%3D8", "first parameter, more after it");
-        assert_eq!(shown("http://h:1400/getaa?u=x&sn=SECRET1&flags=8"), "http://h:1400/getaa?u=x&sn=&flags=8");
-        assert_eq!(shown("http://h:1400/getaa?u=x%26SN%3dSECRET1"), "http://h:1400/getaa?u=x%26SN%3d", "any case");
-        assert_eq!(shown("http://h:1400/getaa?s=1&u=x%2Csn%3Dkept"), "http://h:1400/getaa?s=1&u=x%2Csn%3Dkept", "only a parameter named sn");
-        assert_eq!(shown("http://h:1400/getaa?s=1&u=y&bison=1"), "http://h:1400/getaa?s=1&u=y&bison=1");
-        assert_eq!(shown("http://h:1400/ä?x=ü"), "http://h:1400/ä?x=ü");
-        assert_eq!(shown(""), "");
+        // plain, double-encoded, an encoded separator and encoded key letters: none of them gets through
+        for q in ["sn=SECRET1", "u=x%3Fsid%3D9%26sn%3DSECRET1", "u=x%253Fsn%253DSECRET1", "u=x%3Bsn%3DSECRET1", "u=x%26%73n%3DSECRET1", "u=x&SN=SECRET1"] {
+            let shown = art_for_show(&format!("http://h:1400/getaa?s=1&{q}"));
+            assert_eq!(shown, "http://h:1400/getaa", "{q}");
+        }
+        assert_eq!(art_for_show("https://i.scdn.co/image/abc?sn=SECRET1#top"), "https://i.scdn.co/image/abc");
+        assert_eq!(art_for_show("http://h:1400/a.jpg"), "http://h:1400/a.jpg", "no query, nothing to cut");
+        assert_eq!(art_for_show("http://h:1400/ä"), "http://h:1400/ä");
+        assert_eq!(art_for_show(""), "");
         // the address we ask the speaker for keeps it
         let ask = art_from_speaker(&Source::Spotify, None, "x-sonos-spotify:spotify%3atrack%3a1?sid=9&sn=SECRET1", "http://h:1400").unwrap();
         assert!(ask.contains("sn%3DSECRET1"), "{ask}");
-        assert!(!art_for_show(&ask).contains("SECRET1"));
+        assert_eq!(art_for_show(&ask), "http://h:1400/getaa");
     }
 
     #[test]

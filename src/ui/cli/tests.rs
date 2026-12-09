@@ -654,11 +654,13 @@ fn now_shows_what_the_speaker_said_and_the_buttons_that_work() {
     assert_eq!(get("time"), Some("1:23 / 4:56"));
     assert_eq!(get("state"), Some("paused"));
     assert_eq!(get("controls"), Some("pause, next, previous, seek"));
-    assert_eq!(get("art"), Some("http://192.0.2.1:1400/getaa?s=1"));
+    assert_eq!(get("art"), Some("http://192.0.2.1:1400/getaa"), "the query is not shown");
     assert_eq!(get("album"), None, "an album the speaker didn't give is not shown");
-    let secret = NowPlaying { art: Some("http://192.0.2.1:1400/getaa?s=1&u=x%3Fsid%3D9%26sn%3DSECRET1".into()), ..Default::default() }.with_source(Source::Spotify);
-    let shown = now_lines(&secret).into_iter().find(|(k, _)| *k == "art").unwrap().1;
-    assert_eq!(shown, "http://192.0.2.1:1400/getaa?s=1&u=x%3Fsid%3D9%26sn%3D", "the account serial is not printed");
+    for q in ["sn=SECRET1", "u=x%3Fsid%3D9%26sn%3DSECRET1", "u=x%253Fsn%253DSECRET1", "u=x%3Bsn%3DSECRET1", "u=x%26%73n%3DSECRET1"] {
+        let secret = NowPlaying { art: Some(format!("http://192.0.2.1:1400/getaa?s=1&{q}")), ..Default::default() }.with_source(Source::Spotify);
+        let shown = now_lines(&secret).into_iter().find(|(k, _)| *k == "art").unwrap().1;
+        assert_eq!(shown, "http://192.0.2.1:1400/getaa", "the account serial is not printed: {q}");
+    }
     let tv = now_lines(&NowPlaying::default().with_source(Source::Tv));
     assert!(tv.iter().any(|(k, v)| *k == "controls" && v == "none for this source"));
     assert!(!tv.iter().any(|(k, _)| matches!(k.as_str(), "title" | "time" | "art")));

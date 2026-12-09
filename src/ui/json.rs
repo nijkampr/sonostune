@@ -1646,17 +1646,19 @@ mod tests {
         .with_source(Source::Queue));
         assert_eq!(
             now(sp.player(), &playback::now(&sp, None).unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","source":"queue","state":"paused","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":"/getaa?u=1"}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","source":"queue","state":"paused","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":"/getaa"}"#
         );
     }
 
     #[test]
     fn now_never_shows_the_account_serial_in_the_art() {
         let sp = FakeSpeaker::new();
-        sp.set_now(NowPlaying { art: Some("http://192.0.2.49:1400/getaa?s=1&u=x-sonos-spotify%3Aa%3Fsid%3D9%26sn%3DSECRET1".into()), ..Default::default() }.with_source(Source::Spotify));
-        let out = now(sp.player(), &playback::now(&sp, None).unwrap());
-        assert!(!out.contains("SECRET1"), "{out}");
-        assert!(out.contains(r#""art":"http://192.0.2.49:1400/getaa?s=1&u=x-sonos-spotify%3Aa%3Fsid%3D9%26sn%3D""#), "{out}");
+        for q in ["sn=SECRET1", "u=x%3Fsid%3D9%26sn%3DSECRET1", "u=x%253Fsn%253DSECRET1", "u=x%3Bsn%3DSECRET1", "u=x%26%73n%3DSECRET1"] {
+            sp.set_now(NowPlaying { art: Some(format!("http://192.0.2.49:1400/getaa?s=1&{q}")), ..Default::default() }.with_source(Source::Spotify));
+            let out = now(sp.player(), &playback::now(&sp, None).unwrap());
+            assert!(!out.contains("SECRET1"), "{q}: {out}");
+            assert!(out.contains(r#""art":"http://192.0.2.49:1400/getaa""#), "{out}");
+        }
     }
 
     #[test]
