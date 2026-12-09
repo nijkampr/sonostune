@@ -14,6 +14,7 @@ use super::xml::{attr, elements, tag};
 use crate::app::ports::Network;
 use crate::app::upnp_off::{is_off, UpnpOff};
 use crate::domain::check::Pairing;
+use crate::domain::dropoff::Link;
 use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::i18n::msg;
@@ -429,7 +430,27 @@ pub fn pairing_in(layout: &str, uuid: &str) -> Pairing {
     let (sub, surrounds) = satellites(layout, uuid).unwrap_or((false, false));
     // "RINCON_A:LF,LF;RINCON_B:RF,RF": two units share the room's two channels
     let stereo_pair = member.and_then(|m| attr(m, "ChannelMapSet")).is_some_and(|map| map.split(';').filter(|e| e.contains(':')).count() >= 2);
-    Pairing { satellite, stereo_pair, sub, surrounds, group: group_mates(layout, uuid).unwrap_or_default() }
+    // the second half of a pair is a hidden unit that holds a channel of a pair, in the map of whichever unit carries it
+    let pair_half = satellite && members.iter().filter_map(|m| attr(m, "ChannelMapSet")).any(|map| map.split(';').filter(|e| e.contains(':')).count() >= 2 && map.split(';').any(|e| e.split(':').next() == Some(uuid)));
+    Pairing { satellite, stereo_pair, sub, surrounds, group: group_mates(layout, uuid).unwrap_or_default(), pair_half }
+}
+
+/// How the speaker at `address` is connected, from the room layout: a cable when the layout says the network cable
+/// has a link, Wi-Fi when it says Wi-Fi is on, and unknown when it says neither or doesn't list the speaker. Only
+/// these two flags are read; a network name is never looked at.
+pub fn link_in(layout: &str, address: &str) -> Link {
+    let host = address.strip_suffix(&format!(":{PORT}")).unwrap_or(address);
+    let ours = |e: &&str| attr(e, "Location").and_then(|l| address_of(&l)).is_some_and(|a| a == host);
+    let members = elements(layout, "ZoneGroupMember");
+    let satellites = elements(layout, "Satellite");
+    let Some(unit) = members.iter().chain(satellites.iter()).copied().find(ours) else { return Link::Unknown };
+    if attr(unit, "EthLink").as_deref() == Some("1") {
+        Link::Cable
+    } else if attr(unit, "WifiEnabled").as_deref() == Some("1") {
+        Link::Wifi
+    } else {
+        Link::Unknown
+    }
 }
 
 #[cfg(test)]
@@ -450,14 +471,15 @@ mod tests {
     fn pairing_is_read_from_the_layout() {
         // a bar with a sub: the sub is hidden, the bar is the room
         let bar = pairing_in(LAYOUT, "RINCON_BAR01400");
-        assert_eq!(bar, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: false, group: vec![] });
+        assert_eq!(bar, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: false, group: vec![], pair_half: false });
         let sub = pairing_in(LAYOUT, "RINCON_SUB01400");
         assert!(sub.satellite && !sub.sub, "the sub is part of the room, not a room");
         // a stereo pair: the left one is the room, the right one is hidden
         let left = pairing_in(LAYOUT, "RINCON_L01400");
         assert!(left.stereo_pair && !left.satellite && !left.sub && !left.surrounds);
         let right = pairing_in(LAYOUT, "RINCON_R01400");
-        assert!(right.satellite);
+        assert!(right.satellite && right.pair_half, "the second half of a pair");
+        assert!(!left.pair_half && !sub.pair_half, "a sub is not half of a pair");
         // not listed: alone, a room of its own
         assert_eq!(pairing_in(LAYOUT, "RINCON_NOPE"), Pairing::default());
         // surrounds and a group
@@ -465,6 +487,25 @@ mod tests {
         let den = pairing_in(g, "A");
         assert!(den.surrounds && !den.sub && !den.stereo_pair);
         assert_eq!(den.group, ["Kitchen"]);
+    }
+
+    #[test]
+    fn the_connection_is_read_from_two_flags_and_nothing_else() {
+        // MADE UP: a bar on a cable, a one on Wi-Fi (with a network name that must never be read), a pair with a half on each
+        let layout = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="A" ID="A:1">
+<ZoneGroupMember UUID="A" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Den" WifiEnabled="0" EthLink="1"><Satellite UUID="S" Location="http://192.168.1.50:1400/xml/device_description.xml" Invisible="1" WifiEnabled="1" EthLink="0"/></ZoneGroupMember>
+<ZoneGroupMember UUID="B" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen" WifiEnabled="1" EthLink="0" SSID="HomeNet"/>
+<ZoneGroupMember UUID="C" Location="http://192.168.1.61:1400/xml/device_description.xml" ZoneName="Attic"/>
+<ZoneGroupMember UUID="D" Location="http://192.168.1.62:1400/xml/device_description.xml" ZoneName="Loft" WifiEnabled="1" EthLink="1"/>
+</ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+        assert_eq!(link_in(layout, "192.168.1.49"), Link::Cable);
+        assert_eq!(link_in(layout, "192.168.1.49:1400"), Link::Cable, "with or without the port");
+        assert_eq!(link_in(layout, "192.168.1.50"), Link::Wifi, "a sub inside a room is found too");
+        assert_eq!(link_in(layout, "192.168.1.60"), Link::Wifi);
+        assert_eq!(link_in(layout, "192.168.1.61"), Link::Unknown, "it says neither");
+        assert_eq!(link_in(layout, "192.168.1.62"), Link::Cable, "a cable that has a link wins over Wi-Fi that is still switched on");
+        assert_eq!(link_in(layout, "192.168.1.99"), Link::Unknown, "not listed");
+        assert_eq!(link_in("", "192.168.1.49"), Link::Unknown);
     }
 
     #[test]

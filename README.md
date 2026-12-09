@@ -131,8 +131,11 @@ Not sure what is wrong? Run `sonostune check`, or choose **check my system** in 
 
 - the room name, model and software version
 - how it is set up: a stereo pair, a sub, surround speakers, the rooms it plays together with (only what applies is shown)
+- how it is connected: Wi-Fi or network cable, and the Wi-Fi signal when the speaker reports one (only what the speaker says is shown). When the two speakers of a stereo pair are connected in different ways, the left one gets a line of its own, because a pair works best when both use the same kind
 - whether it takes commands, and whether its UPnP setting is off
 - whether it can reach this computer. We ask the speaker to send us one notice, wait a few seconds and say goodbye. That is how live updates work too, so a firewall on this computer shows up here.
+
+- **whether your setup is still what you made.** The check keeps a short note of the rooms, stereo pairs, surround speakers and subs it saw, in `setup.txt` in your settings folder. It holds room names only: no addresses, no ids, no network names. The next check says what is different (a pair that came apart, a sub that is gone, a new room) and when the setup was last as before. It says it once, then the new setup is the one it keeps. If a speaker does not answer, the setup is not compared that time, so a speaker that is only switched off does not look like a lost sub. The first check says it has started the note. Nothing is repaired: the report says what to look at.
 
 Room names and model names appear as the speaker gives them, so look the report over before you post it.
 
@@ -142,7 +145,9 @@ When nothing is found, the report says what we tried: how many network connectio
 
 **What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address, a unit id or a hardware address (with colons, dashes, dots or none) is hidden too, even when it is stuck to other text. That means a dotted version number with five or more parts, or twelve hex digits in a row, is hidden as well. In the window the report is shown first, and it is copied only when you click **copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
 
-`sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)).
+`sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)). Each speaker has `connection` (`"wifi"`, `"cable"` or null when the speaker does not say), `signal` (`"good"`, `"fair"`, `"weak"` or null) and `pair_other_connection` (only for a pair whose other half is connected differently). `setup` has `state` (`first`, `same`, `changed` or `not_compared`), `last_whole` (the local date and time, only when it changed), `changes` (each with `part`, `room` and `change`, which is `gone` or `new`) and `not_kept`.
+
+**A known limit.** We have not found where a speaker reports its Wi-Fi signal, so for now `signal` is always null. The connection kind comes from the speaker's room layout, so it needs the speaker to take commands.
 
 ### Does a speaker keep dropping off?
 

@@ -4,6 +4,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### New
+
+- **`check` says how each speaker is connected, and whether your setup changed.** Each speaker shows Wi-Fi or network cable. Two speakers of a stereo pair on different kinds of connection get a line of their own. `check` also keeps a note of your rooms, pairs, surround speakers and subs, and the next check and the window say what is different and when it was last as before. It only reads: nothing is repaired. `--json` has both (`connection` and `setup`). The Wi-Fi signal is not shown yet, because we have not found where a speaker reports it.
+
 ### Better
 
 - **One card for what plays.** The window used to show the song in one box and a "TV input, idle" box below it, even while music played. Now there is one card. Music shows the track, where it comes from, Trueplay on or off and whether the room is muted. While the TV input plays, the same card shows the TV's sound format (Atmos, Dolby and so on) in big letters. A card with nothing playing still shows the old box.

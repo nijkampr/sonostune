@@ -695,6 +695,15 @@ impl Store for FileStore {
         self.write(self.file("update_told")?.join(format!("{}.txt", safe_name(room))), &format!("{}\n", crate::domain::check::scrub(software)))
     }
 
+    fn load_setup(&self) -> Option<crate::domain::setup::Saved> {
+        let text = read_capped(&self.file("setup.txt").ok()?, MAX_SMALL_FILE).ok()??;
+        crate::domain::setup::Saved::from_text(&text)
+    }
+
+    fn save_setup(&self, saved: &crate::domain::setup::Saved) -> R<()> {
+        self.write(self.file("setup.txt")?, &saved.to_text())
+    }
+
     fn load_key_limit(&self) -> Option<i64> {
         let path = self.file("key_limit.txt").ok()?;
         let text = read_capped(&path, MAX_SMALL_FILE).ok()??;
@@ -1701,6 +1710,22 @@ mod tests {
         let found = store.newest_where(&|x| x.room == "RINCON_A01400").unwrap();
         assert_eq!(found.when, 7);
         assert!(store.newest_where(&|x| x.room == "RINCON_C01400").is_none());
+    }
+
+    #[test]
+    fn the_setup_is_kept_read_back_and_a_note_that_is_not_ours_reads_as_none() {
+        use crate::domain::setup::{Saved, Setup};
+        let store = temp_store("setup");
+        assert_eq!(store.load_setup(), None);
+        let saved = Saved { setup: Setup { rooms: ["Den".to_string(), "Kitchen".to_string()].into(), subs: ["Den".to_string()].into(), ..Setup::default() }, seen: 1_700_000_000 };
+        store.save_setup(&saved).unwrap();
+        assert_eq!(store.load_setup(), Some(saved));
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("setup.txt")).unwrap(), "seen\t1700000000\nroom\tDen\nroom\tKitchen\nsub\tDen\n");
+        fs::write(store.dir().unwrap().join("setup.txt"), "not a note").unwrap();
+        assert_eq!(store.load_setup(), None);
+        sparse(&store.dir().unwrap().join("setup.txt"), MAX_SMALL_FILE + 1);
+        assert_eq!(store.load_setup(), None, "too big to be ours");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]

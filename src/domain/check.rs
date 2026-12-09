@@ -9,7 +9,9 @@
 
 use std::net::Ipv4Addr;
 
+use super::dropoff::Link;
 use super::now::clean_text;
+use super::setup::SetupReport;
 use crate::i18n::{list_and, list_comma, msg};
 
 /// An address with its last part hidden: `192.168.1.49` and `192.168.1.49:1400` both give `192.168.1.x`. Anything that
@@ -212,6 +214,36 @@ pub struct Pairing {
     pub surrounds: bool,
     /// The names of the other rooms it plays together with.
     pub group: Vec<String>,
+    /// This unit is the second half of a stereo pair (a satellite that holds a channel of a pair, not a sub or a surround).
+    pub pair_half: bool,
+}
+
+/// What a speaker reports about the signal of its Wi-Fi, in three steps. Never a network name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signal {
+    Good,
+    Fair,
+    Weak,
+}
+
+impl Signal {
+    /// A signal as a percentage (0 to 100, more is better).
+    pub fn from_percent(percent: u8) -> Signal {
+        match percent {
+            67.. => Signal::Good,
+            34..=66 => Signal::Fair,
+            _ => Signal::Weak,
+        }
+    }
+
+    /// The word in the JSON. Fixed, never translated.
+    pub fn key(self) -> &'static str {
+        match self {
+            Signal::Good => "good",
+            Signal::Fair => "fair",
+            Signal::Weak => "weak",
+        }
+    }
 }
 
 /// One speaker, with everything already masked.
@@ -224,6 +256,12 @@ pub struct SpeakerLine {
     pub control: Control,
     pub reach: Reach,
     pub pairing: Pairing,
+    /// How it is connected. Unknown when the speaker doesn't say, and then nothing is shown.
+    pub link: Link,
+    /// The Wi-Fi signal, only when the speaker reports one.
+    pub signal: Option<Signal>,
+    /// The other half of its stereo pair, when that half is connected in another way than this one.
+    pub pair_link: Option<Link>,
 }
 
 impl SpeakerLine {
@@ -236,6 +274,9 @@ impl SpeakerLine {
             control,
             reach,
             pairing: Pairing { group: pairing.group.iter().map(|n| scrub(n)).collect(), ..pairing.clone() },
+            link: Link::Unknown,
+            signal: None,
+            pair_link: None,
         }
     }
 }
@@ -270,6 +311,9 @@ pub struct Report {
     pub speakers: Vec<SpeakerLine>,
     /// Only when no speaker was found.
     pub tried: Option<Tried>,
+    /// Whether the setup (rooms, pairs, subs, surrounds) is still what it was at the last check. None where no
+    /// note is kept or no speaker was found.
+    pub setup: Option<SetupReport>,
 }
 
 impl Report {
@@ -283,6 +327,13 @@ impl Report {
             for (i, s) in self.speakers.iter().enumerate() {
                 out.push(String::new());
                 out.extend(speaker_lines(s, i + 1, self.speakers.len()));
+            }
+        }
+        if let Some(setup) = &self.setup {
+            let lines = setup.lines();
+            if !lines.is_empty() {
+                out.push(String::new());
+                out.extend(lines);
             }
         }
         out.push(String::new());
@@ -320,6 +371,18 @@ fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
         Reach::Failed => msg!("check-reach-failed"),
         Reach::NotChecked => msg!("check-reach-not-checked"),
     });
+    match (s.link, s.signal) {
+        (Link::Wifi, Some(signal)) => add(msg!("check-connection-wifi-signal", signal = signal.key())),
+        (Link::Wifi, None) => add(msg!("check-connection-wifi")),
+        (Link::Cable, _) => add(msg!("check-connection-cable")),
+        (Link::Unknown, _) => {}
+    }
+    // a pair is best when both halves are connected the same way
+    match (s.pairing.stereo_pair, s.link, s.pair_link) {
+        (true, Link::Wifi, Some(Link::Cable)) => add(msg!("check-pair-differs", this = "wifi")),
+        (true, Link::Cable, Some(Link::Wifi)) => add(msg!("check-pair-differs", this = "cable")),
+        _ => {}
+    }
     if s.pairing.stereo_pair {
         add(msg!("check-pair-stereo"));
     }

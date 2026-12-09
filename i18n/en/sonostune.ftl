@@ -2952,6 +2952,36 @@ check-reach-yes = Can send to this computer: yes. Live updates and notices can g
 check-reach-no = Can send to this computer: no. A firewall on this computer may be blocking it. Allow sonostune in your firewall, then run the check again.
 check-reach-failed = Can send to this computer: we could not check. Run the check again.
 check-reach-not-checked = Can send to this computer: not checked, because it does not take commands.
+# Connection of a speaker. { $signal } is a fixed key: good, fair or weak. Keep the keys.
+check-connection-wifi-signal = { $signal ->
+    [good] Connection: Wi-Fi. The signal is good.
+    [fair] Connection: Wi-Fi. The signal is fair.
+   *[weak] Connection: Wi-Fi. The signal is weak. Moving the speaker or the router closer together may help.
+  }
+check-connection-wifi = Connection: Wi-Fi.
+check-connection-cable = Connection: network cable.
+# Said of the left speaker of a stereo pair when the other speaker is connected in a different way. { $this } is a fixed key for how this speaker is connected: wifi or cable. Keep the keys.
+check-pair-differs = { $this ->
+    [wifi] The other speaker of this pair is on a network cable and this one is on Wi-Fi. If the sound drops out, put both on the same kind of connection.
+   *[cable] The other speaker of this pair is on Wi-Fi and this one is on a network cable. If the sound drops out, put both on the same kind of connection.
+  }
+# The setup is the rooms, stereo pairs, surround speakers and subs.
+check-setup-first = We have kept a note of your rooms, pairs, subs and surround speakers. The next check says if they change.
+# { $when } is a date and time, for example 2026-12-09 19:30:00. It is the last time the setup was as it was before.
+check-setup-changed = Your setup has changed. It was last as before on { $when }. This is what is different:
+# { $room } is a room name. Each of the next messages is one list item.
+check-setup-room-gone = { $room } is not there any more. Check that it is on and on the same network as this computer.
+check-setup-room-new = { $room } is new.
+check-setup-pair-gone = The stereo pair in { $room } has come apart. Check both speakers, and put them together again in the Sonos app.
+check-setup-pair-new = { $room } is now a stereo pair.
+check-setup-surrounds-gone = The surround speakers of { $room } are gone. Check that they are plugged in and on.
+check-setup-surrounds-new = { $room } has surround speakers now.
+check-setup-sub-gone = The sub of { $room } is gone. Check that it is plugged in and on.
+check-setup-sub-new = { $room } has a sub now.
+check-setup-not-compared = We did not compare your setup with the last check, because a speaker did not answer. Run the check again when every speaker is on.
+# { $why } is the reason, a whole sentence that says what to do.
+check-setup-not-kept = We could not keep a note of your setup for the next check. { $why }
+
 check-pair-stereo = Part of a stereo pair.
 check-pair-sub = Has a sub.
 check-pair-surrounds = Has surround speakers.

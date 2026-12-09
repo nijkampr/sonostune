@@ -13,7 +13,10 @@ use std::time::Duration;
 
 use super::ports::{EventService, Events, Survey};
 use super::upnp_off::is_off;
+use super::ports::Store;
 use crate::domain::check::{Control, Pairing, Reach, Report, SpeakerLine, Tried};
+use crate::domain::dropoff::Link;
+use crate::domain::setup::{self, Saved, Setup, SetupReport, SetupState};
 
 /// How long to wait for the speaker's first notice.
 pub const REACH_WAIT: Duration = Duration::from_secs(3);
@@ -28,6 +31,12 @@ struct Seen {
     line: SpeakerLine,
 }
 
+/// The second half of a stereo pair that was found: its room and how it is connected. It is not listed as a room.
+struct Half {
+    room: String,
+    link: Link,
+}
+
 /// Look at every speaker that answers a search, at the same time, and report.
 pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Report {
     let searched = survey.search();
@@ -37,7 +46,11 @@ pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Re
     });
     let mut speakers: Vec<SpeakerLine> = Vec::new();
     let mut units: Vec<String> = Vec::new();
+    let mut halves: Vec<Half> = Vec::new();
     for s in seen {
+        if s.line.pairing.pair_half {
+            halves.push(Half { room: s.line.room.clone(), link: s.line.link });
+        }
         // a sub or a surround is part of a room, not a room; the same unit found twice is listed once
         if s.satellite || (!s.unit.is_empty() && units.contains(&s.unit)) {
             continue;
@@ -45,8 +58,35 @@ pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Re
         units.push(s.unit);
         speakers.push(s.line);
     }
+    // a pair works best when both halves are connected the same way: say so when they are not
+    for s in speakers.iter_mut().filter(|s| s.pairing.stereo_pair && s.link != Link::Unknown) {
+        s.pair_link = halves.iter().find(|h| h.room == s.room && h.link != Link::Unknown && h.link != s.link).map(|h| h.link);
+    }
     let tried = speakers.is_empty().then(|| Tried::new(&searched.sources, searched.sources_known, searched.vpn_may_be_on, searched.failed, searched.addresses.len()));
-    Report { version: env!("CARGO_PKG_VERSION").to_string(), system: std::env::consts::OS.to_string(), speakers, tried }
+    Report { version: env!("CARGO_PKG_VERSION").to_string(), system: std::env::consts::OS.to_string(), speakers, tried, setup: None }
+}
+
+/// The same check, and then a look at whether the setup is still what it was at the last check (#209). The setup is
+/// the rooms, the stereo pairs, the surrounds and the subs: only their room names are kept, in `store`. Nothing is
+/// compared (and nothing kept) when a speaker did not answer, because its part of the setup is not known.
+/// `now` is seconds since 1970 and `offset` the offset of local time from UTC.
+pub fn check_setup(survey: &dyn Survey, events: EventsFor, reach_wait: Duration, store: &dyn Store, now: u64, offset: i64) -> Report {
+    let mut report = check(survey, events, reach_wait);
+    report.setup = track_setup(&report.speakers, store, now, offset);
+    report
+}
+
+fn track_setup(speakers: &[SpeakerLine], store: &dyn Store, now: u64, offset: i64) -> Option<SetupReport> {
+    if speakers.is_empty() {
+        return None;
+    }
+    if speakers.iter().any(|s| s.control != Control::Answers) {
+        return Some(SetupReport { state: SetupState::NotCompared, not_kept: None });
+    }
+    let setup = Setup::of(speakers);
+    let state = setup::state(store.load_setup().as_ref(), &setup, offset);
+    let not_kept = store.save_setup(&Saved { setup, seen: now }).err().map(|e| e.to_string());
+    Some(SetupReport { state, not_kept })
 }
 
 fn silent(address: &str) -> Seen {
@@ -62,7 +102,12 @@ fn look(survey: &dyn Survey, events: EventsFor, address: &str, reach_wait: Durat
         Err(_) => (Control::NoAnswer, Pairing::default()),
     };
     let reach = if control == Control::Answers { reach_us(&*events(address), reach_wait) } else { Reach::NotChecked };
-    let line = SpeakerLine::new(&about.room, &about.model, &about.software, address, control, reach, &pairing);
+    let mut line = SpeakerLine::new(&about.room, &about.model, &about.software, address, control, reach, &pairing);
+    // how it is connected comes from the room layout, so it is only asked of a speaker that takes commands
+    if control == Control::Answers {
+        line.link = survey.link(address);
+        line.signal = if line.link == Link::Wifi { survey.signal(address) } else { None };
+    }
     Seen { unit: about.unit, satellite: pairing.satellite, line }
 }
 
@@ -82,7 +127,8 @@ fn reach_us(events: &dyn Events, wait: Duration) -> Reach {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::fakes::{FakeEvents, FakePairing, FakeSurvey, FakeUnit};
+    use crate::app::fakes::{FakeEvents, FakePairing, FakeSurvey, FakeUnit, MemStore};
+    use crate::domain::check::Signal;
     use crate::app::ports::{Described, Searched};
 
     const TOKEN: &str = "SECRET-TOKEN-0123456789";
@@ -283,6 +329,168 @@ Playing a file from this computer was not tried, because that makes a sound on t
         });
         assert_eq!(report.speakers[0].reach, Reach::No, "no notice will ever come");
         assert_eq!((ev.subscribes().len(), ev.shutdowns()), (1, 1), "and the subscription is let go of");
+    }
+
+    fn pair_unit(address: &str, room: &str, uuid: &str, pairing: Pairing) -> FakeUnit {
+        let mut u = unit(address, room, "Sonos Era 100", FakePairing::Answers(pairing));
+        u.described.as_mut().unwrap().unit = uuid.into();
+        u
+    }
+
+    fn with_links(mut survey: FakeSurvey, links: &[(&str, Link)]) -> FakeSurvey {
+        survey.links = links.iter().map(|(a, l)| (a.to_string(), *l)).collect();
+        survey
+    }
+
+    #[test]
+    fn each_speaker_says_wifi_or_cable_and_a_speaker_that_does_not_say_shows_nothing() {
+        let survey = with_links(
+            FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers()), unit("192.168.1.61", "Den", "Sonos Beam", answers()), unit("192.168.1.62", "Attic", "Sonos Five", answers())]),
+            &[("192.168.1.60", Link::Wifi), ("192.168.1.61", Link::Cable)],
+        );
+        let mut survey = survey;
+        survey.signals.insert("192.168.1.60".into(), Signal::Weak);
+        // a cable has no signal, even when the speaker reports one
+        survey.signals.insert("192.168.1.61".into(), Signal::Good);
+        let r = run(&survey, &leaky_events(), Duration::from_secs(5));
+        let text = r.text();
+        assert!(text.contains("Connection: Wi-Fi. The signal is weak."), "{text}");
+        assert!(text.contains("Connection: network cable.") && !text.contains("signal is good"), "{text}");
+        assert_eq!(text.matches("Connection:").count(), 2, "the speaker that does not say shows no line:\n{text}");
+        let json = crate::ui::json::check(&r);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let s = &v["speakers"];
+        assert_eq!((s[0]["connection"].as_str(), s[0]["signal"].as_str()), (Some("wifi"), Some("weak")));
+        assert_eq!((s[1]["connection"].as_str(), s[1]["signal"].as_str()), (Some("cable"), None));
+        assert!(s[2]["connection"].is_null() && s[2]["signal"].is_null() && s[2]["pair_other_connection"].is_null());
+    }
+
+    #[test]
+    fn a_speaker_that_does_not_take_commands_is_not_asked_how_it_is_connected() {
+        let survey = with_links(FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", FakePairing::UpnpOff)]), &[("192.168.1.60", Link::Wifi)]);
+        let r = run(&survey, &leaky_events(), Duration::from_secs(5));
+        assert_eq!(r.speakers[0].link, Link::Unknown);
+        assert!(!r.text().contains("Connection:"));
+    }
+
+    #[test]
+    fn the_halves_of_a_pair_on_different_connections_get_a_line_of_their_own() {
+        let left = Pairing { stereo_pair: true, ..Pairing::default() };
+        let right = Pairing { satellite: true, pair_half: true, ..Pairing::default() };
+        let make = |l: Link, r: Link| {
+            with_links(
+                FakeSurvey::with(vec![pair_unit("192.168.1.60", "Kitchen", "L", left.clone()), pair_unit("192.168.1.61", "Kitchen", "R", right.clone()), unit("192.168.1.62", "Den", "Sonos One", answers())]),
+                &[("192.168.1.60", l), ("192.168.1.61", r), ("192.168.1.62", Link::Cable)],
+            )
+        };
+        let r = run(&make(Link::Cable, Link::Wifi), &leaky_events(), Duration::from_secs(5));
+        assert_eq!(r.speakers.len(), 2, "the second half is not a room");
+        let text = r.text();
+        assert!(text.contains("The other speaker of this pair is on Wi-Fi and this one is on a network cable."), "{text}");
+        assert_eq!(r.speakers[0].pair_link, Some(Link::Wifi));
+        let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+        assert_eq!(v["speakers"][0]["pair_other_connection"], "wifi");
+        assert!(v["speakers"][1]["pair_other_connection"].is_null());
+        // the other way round
+        let text = run(&make(Link::Wifi, Link::Cable), &leaky_events(), Duration::from_secs(5)).text();
+        assert!(text.contains("The other speaker of this pair is on a network cable and this one is on Wi-Fi."), "{text}");
+        // the same kind on both, or a half that does not say: no line
+        for (l, rt) in [(Link::Wifi, Link::Wifi), (Link::Cable, Link::Cable), (Link::Wifi, Link::Unknown), (Link::Unknown, Link::Cable)] {
+            let r = run(&make(l, rt), &leaky_events(), Duration::from_secs(5));
+            assert_eq!(r.speakers[0].pair_link, None, "{l:?} {rt:?}");
+            assert!(!r.text().contains("The other speaker of this pair"));
+        }
+        // a sub on another connection is not the other half of a pair
+        let sub = Pairing { satellite: true, ..Pairing::default() };
+        let survey = with_links(FakeSurvey::with(vec![pair_unit("192.168.1.60", "Kitchen", "L", left), pair_unit("192.168.1.61", "Kitchen", "S", sub)]), &[("192.168.1.60", Link::Cable), ("192.168.1.61", Link::Wifi)]);
+        assert_eq!(run(&survey, &leaky_events(), Duration::from_secs(5)).speakers[0].pair_link, None);
+    }
+
+    fn two_rooms(kitchen: Pairing, with_sub: bool) -> FakeSurvey {
+        let den = Pairing { sub: with_sub, ..Pairing::default() };
+        FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", FakePairing::Answers(kitchen)), unit("192.168.1.61", "Den", "Sonos Beam", FakePairing::Answers(den))])
+    }
+
+    fn setup_run(survey: &FakeSurvey, store: &MemStore, now: u64) -> Report {
+        let ev = leaky_events();
+        check_setup(survey, &move |_| Box::new(ev.clone()), Duration::from_secs(5), store, now, 0)
+    }
+
+    #[test]
+    fn a_pair_that_comes_apart_between_two_checks_is_named_with_the_time_it_was_last_whole() {
+        let store = MemStore::default();
+        let pair = Pairing { stereo_pair: true, ..Pairing::default() };
+        // the first check starts the note and says so
+        let first = setup_run(&two_rooms(pair.clone(), true), &store, 86_400);
+        assert!(matches!(first.setup, Some(SetupReport { state: SetupState::First, not_kept: None })));
+        assert!(first.text().contains("We have kept a note of your rooms, pairs, subs and surround speakers."), "{}", first.text());
+        // nothing changed: nothing said, and the time moves on
+        let same = setup_run(&two_rooms(pair, true), &store, 2 * 86_400 + 3_600);
+        assert_eq!(same.setup.as_ref().unwrap().state, SetupState::Same);
+        assert!(!same.text().contains("setup") && !same.text().contains("changed"), "{}", same.text());
+        // the pair comes apart and the sub is gone
+        let r = setup_run(&two_rooms(Pairing::default(), false), &store, 3 * 86_400);
+        let text = r.text();
+        assert!(text.contains("Your setup has changed. It was last as before on 1970-01-03 01:00:00."), "{text}");
+        assert!(text.contains("  * The stereo pair in Kitchen has come apart."), "{text}");
+        assert!(text.contains("  * The sub of Den is gone."), "{text}");
+        let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+        assert_eq!(v["setup"]["state"], "changed");
+        assert_eq!(v["setup"]["last_whole"], "1970-01-03 01:00:00");
+        assert_eq!(v["setup"]["changes"][0], serde_json::json!({"part": "pair", "room": "Kitchen", "change": "gone"}));
+        assert_eq!(v["setup"]["changes"][1], serde_json::json!({"part": "sub", "room": "Den", "change": "gone"}));
+        assert_eq!(v["setup"]["not_kept"], false);
+        // said once: the next check sees the new setup as the one to keep
+        assert_eq!(setup_run(&two_rooms(Pairing::default(), false), &store, 4 * 86_400).setup.unwrap().state, SetupState::Same);
+        // and a sub that comes back is new
+        let text = setup_run(&two_rooms(Pairing::default(), true), &store, 5 * 86_400).text();
+        assert!(text.contains("Den has a sub now."), "{text}");
+    }
+
+    #[test]
+    fn a_room_that_is_gone_is_named_and_a_speaker_that_did_not_answer_is_not_a_change() {
+        let store = MemStore::default();
+        setup_run(&two_rooms(Pairing::default(), true), &store, 1_000);
+        // one speaker did not answer: the note is neither compared nor changed
+        let quiet = FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers()), unit("192.168.1.61", "Den", "Sonos Beam", FakePairing::Silent)]);
+        let r = setup_run(&quiet, &store, 2_000);
+        assert_eq!(r.setup.as_ref().unwrap().state, SetupState::NotCompared);
+        assert!(r.text().contains("We did not compare your setup with the last check, because a speaker did not answer. Run the check again"), "{}", r.text());
+        assert_eq!(store.load_setup().unwrap().seen, 1_000, "nothing was kept");
+        // a room that is not found at all is a room that is gone, said once, not once for its sub
+        let only_kitchen = FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers())]);
+        let text = setup_run(&only_kitchen, &store, 3_000).text();
+        assert!(text.contains("Den is not there any more.") && !text.contains("sub"), "{text}");
+        // no speaker at all says nothing about the setup and keeps the note
+        let r = setup_run(&FakeSurvey::with(vec![]), &store, 4_000);
+        assert!(r.setup.is_none());
+        assert_eq!(store.load_setup().unwrap().seen, 3_000);
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_kept_is_said_and_the_check_still_reports() {
+        let store = MemStore::default();
+        store.fail_setup_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let r = setup_run(&two_rooms(Pairing::default(), false), &store, 1_000);
+        assert_eq!(r.speakers.len(), 2);
+        assert!(r.text().contains("We could not keep a note of your setup for the next check."), "{}", r.text());
+        let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+        assert_eq!(v["setup"]["not_kept"], true);
+        // the plain check never touches the note
+        assert!(check(&two_rooms(Pairing::default(), false), &|_| Box::new(FakeEvents::new(Duration::from_secs(1))), Duration::from_millis(20)).setup.is_none());
+    }
+
+    #[test]
+    fn the_note_holds_room_names_only() {
+        let store = MemStore::default();
+        let mut survey = FakeSurvey::with(vec![unit("192.168.1.49", "Den 192.168.1.77", "Sonos Beam", answers())]);
+        survey.links.insert("192.168.1.49".into(), Link::Wifi);
+        setup_run(&survey, &store, 1_000);
+        let kept = store.load_setup().unwrap().to_text();
+        for secret in [UNIT, "192.168.1.49", "192.168.1.77", "wifi", "Wifi", "98.1", "Sonos Beam", "1400"] {
+            assert!(!kept.contains(secret), "{secret} in the note:\n{kept}");
+        }
+        assert!(kept.contains("room\tDen 192.168.1.x"), "{kept}");
     }
 
     #[test]

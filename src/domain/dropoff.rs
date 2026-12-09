@@ -34,7 +34,8 @@ pub enum Link {
 }
 
 impl Link {
-    fn key(self) -> &'static str {
+    /// The word in the JSON. Fixed, never translated.
+    pub fn key(self) -> &'static str {
         match self {
             Link::Wifi => "wifi",
             Link::Cable => "cable",
