@@ -181,6 +181,19 @@ window-phone-sound = sound
 window-phone-sound-tip = Bass, treble and the other sound settings of this room.
 # The phone's button from the sound settings back to the room. Short: it is a label.
 window-phone-back = back
+# The phone's buttons from the room screen to the screens for favourites, the sleep timer, alarms and the queue. Short: they are labels.
+window-phone-favourites = favourites
+window-phone-favourites-tip = Play one of the favourites you saved in the Sonos app.
+window-phone-sleep = sleep timer
+window-phone-sleep-tip = Stop the music after a while.
+window-phone-alarms = alarms
+window-phone-alarms-tip = See, switch on or off, and add alarms.
+window-phone-queue = queue
+window-phone-queue-tip = See the songs lined up, play one or take one out.
+# Said on the sleep timer screen when nothing plays any more.
+window-phone-sleep-nothing = Nothing is playing, so there is nothing to stop. Start some music, then set the timer.
+# Said on the sleep timer screen while no timer is set.
+window-phone-sleep-none = No sleep timer is set. Pick how long the music should play.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = switch automatic profiles off
 window-phone-auto-on = switch automatic profiles on

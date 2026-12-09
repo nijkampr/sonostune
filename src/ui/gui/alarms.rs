@@ -143,6 +143,101 @@ impl Alarms {
         said
     }
 
+    /// The new alarm the add row describes, or what is wrong with it. The time is cleared once it is taken.
+    fn add_job(&mut self, presets: &[Recurrence]) -> Result<Job, String> {
+        match (TimeOfDay::parse_typed(&self.time), alarms::pick_to_add(&self.favourites, self.music.checked_sub(1))) {
+            (Ok(t), Ok(pick)) => {
+                self.time.clear();
+                Ok(Job::Add(t, presets[self.days].clone(), pick))
+            }
+            (Err(e), _) | (_, Err(e)) => Err(e),
+        }
+    }
+
+    /// The phone's screen: each alarm has its time and days, a button to switch it on or off and one to take it out
+    /// (after a second press), and below them the row to add one, a box at a time. What is read and changed is the
+    /// same as in `ui`.
+    pub fn phone_ui(&mut self, ui: &mut egui::Ui) -> Option<Result<String, String>> {
+        super::theme::section(ui, &msg!("window-section-alarms"), None);
+        self.shown.drawn();
+        if let Some(p) = &self.problem {
+            ui.label(mono_sized(msg!("window-alarms-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+        }
+        let Some(listing) = self.listing.clone() else {
+            if self.problem.is_none() {
+                ui.label(mono(msg!("window-alarms-reading")));
+            }
+            return None;
+        };
+        let mut job = None;
+        if listing.rows.is_empty() {
+            ui.label(mono(msg!("window-alarms-none")));
+        }
+        for r in &listing.rows {
+            let a = &r.alarm;
+            let on = a.enabled;
+            let colour = if on { PAPER } else { MUTED };
+            ui.label(mono(a.time_words()).color(colour));
+            ui.label(mono_sized(a.days().words(), 11.5).color(colour));
+            ui.label(mono_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 10.0).color(MUTED));
+            ui.horizontal(|ui| {
+                let half = super::phone::share_width(ui.available_width(), 2, ui.spacing().item_spacing.x);
+                let label = if on { msg!("window-switch-on") } else { msg!("window-switch-off") };
+                let tip = if on { msg!("window-alarm-turn-off-tip") } else { msg!("window-alarm-turn-on-tip") };
+                if super::phone::button_of_width(ui, &label, half, on).on_hover_text(tip).clicked() {
+                    job = Some(Job::Set(a.id.clone(), !on));
+                }
+                if self.confirm.as_deref() != Some(a.id.as_str()) && super::phone::button_of_width(ui, &msg!("window-alarm-remove"), half, false).on_hover_text(msg!("window-alarm-remove-tip")).clicked() {
+                    self.confirm = Some(a.id.clone());
+                }
+            });
+            if self.confirm.as_deref() == Some(a.id.as_str()) {
+                if super::phone::wide_button(ui, &msg!("window-alarm-yes-remove")).clicked() {
+                    job = Some(Job::Remove(a.id.clone()));
+                    self.confirm = None;
+                }
+                if super::phone::wide_button(ui, &msg!("window-alarm-keep")).clicked() {
+                    self.confirm = None;
+                }
+            }
+            ui.add_space(8.0);
+        }
+        if listing.unreadable > 0 {
+            ui.label(mono_sized(unreadable_note(listing.unreadable), 10.0).color(MUTED));
+        }
+
+        let mut said = None;
+        let presets = Recurrence::presets();
+        ui.add_space(4.0);
+        let wide = ui.available_width();
+        ui.add(egui::TextEdit::singleline(&mut self.time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
+        egui::ComboBox::from_id_salt("alarm_days").width(wide).selected_text(mono_sized(presets[self.days].words(), 13.0)).show_ui(ui, |ui| {
+            for (i, p) in presets.iter().enumerate() {
+                ui.selectable_value(&mut self.days, i, p.words());
+            }
+        });
+        if !self.favourites.is_empty() {
+            let shown = |i: usize| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&self.favourites[i - 1]) };
+            let picked = egui::ComboBox::from_id_salt("alarm_music").width(wide).selected_text(mono_sized(shown(self.music), 13.0)).show_ui(ui, |ui| {
+                for i in 0..=self.favourites.len() {
+                    ui.selectable_value(&mut self.music, i, shown(i));
+                }
+            });
+            picked.response.on_hover_text(shown(self.music));
+        }
+        if super::phone::wide_button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
+            match self.add_job(&presets) {
+                Ok(j) => job = Some(j),
+                Err(e) => said = Some(Err(e)),
+            }
+        }
+        ui.label(mono_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 10.0).color(MUTED));
+        if let Some(j) = job {
+            let _ = self.job_tx.send(j);
+        }
+        said
+    }
+
     /// Draws the section. Returns a sentence for the status line when what was typed can't be used.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Result<String, String>> {
         if !folded(ui, "alarms", &msg!("window-section-alarms"), None) {
@@ -214,12 +309,9 @@ impl Alarms {
                 picked.response.on_hover_text(shown(self.music));
             }
             if primary(ui, &msg!("window-alarm-add"), false).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
-                match (TimeOfDay::parse_typed(&self.time), alarms::pick_to_add(&self.favourites, self.music.checked_sub(1))) {
-                    (Ok(t), Ok(pick)) => {
-                        job = Some(Job::Add(t, presets[self.days].clone(), pick));
-                        self.time.clear();
-                    }
-                    (Err(e), _) | (_, Err(e)) => said = Some(Err(e)),
+                match self.add_job(&presets) {
+                    Ok(j) => job = Some(j),
+                    Err(e) => said = Some(Err(e)),
                 }
             }
         });
@@ -249,6 +341,116 @@ fn unreadable_note(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::gui::phone::narrow;
+    use std::time::Instant;
+
+    fn alarm(id: &str, hour: u8) -> crate::domain::alarm::Alarm {
+        crate::domain::alarm::Alarm { id: id.into(), ..crate::domain::alarm::Alarm::new(TimeOfDay { hour, minute: 30 }, &Recurrence::Daily, "RINCON_FAKE01400", 20) }
+    }
+
+    /// A panel that has read the alarms the fake speaker holds.
+    fn read(alarms: Vec<crate::domain::alarm::Alarm>) -> (Arc<crate::app::fakes::FakeSpeaker>, Alarms) {
+        let sp = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        for a in alarms {
+            sp.put_alarm(a);
+        }
+        let mut a = Alarms::start(&egui::Context::default(), sp.clone());
+        settle(&mut a, |a| a.listing.is_some());
+        (sp, a)
+    }
+
+    fn settle(a: &mut Alarms, done: impl Fn(&Alarms) -> bool) -> Vec<Result<String, String>> {
+        let mut said = Vec::new();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !done(a) && Instant::now() < until {
+            said.extend(a.drain());
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(done(a), "it did not happen in time");
+        said
+    }
+
+    #[test]
+    fn the_phone_screen_lists_each_alarm_with_two_big_buttons_and_the_add_row_below() {
+        let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        // on or off and remove for each; then the time, the days, the add button
+        assert_eq!(frame.pressable.len(), 2 * 2 + 3);
+        assert_eq!(narrow::problem(&frame), None);
+        assert!(frame.pressable.iter().all(|r| r.right() <= narrow::WIDTH));
+    }
+
+    #[test]
+    fn one_tap_switches_an_alarm_off_and_on_again() {
+        let (sp, mut a) = read(vec![alarm("1", 7)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        window.tap(frame.pressable[0].center(), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| !l.rows[0].alarm.enabled));
+        assert!(!sp.stored_alarms()[0].enabled);
+        window.tap(frame.pressable[0].center(), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows[0].alarm.enabled));
+        assert!(sp.stored_alarms()[0].enabled);
+    }
+
+    #[test]
+    fn removing_an_alarm_takes_two_taps() {
+        let (sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        // the first alarm's remove button asks; nothing is removed yet
+        window.tap(frame.pressable[1].center(), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert_eq!(sp.stored_alarms().len(), 2);
+        let asked = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert_eq!(narrow::problem(&asked), None);
+        // the first alarm's own remove button gives way to the question's two buttons under it: yes, then keep
+        assert_eq!(asked.pressable.len(), frame.pressable.len() + 1);
+        window.tap(asked.pressable[1].center(), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
+        assert_eq!(sp.stored_alarms().len(), 1);
+        assert_eq!(sp.stored_alarms()[0].id, "2");
+    }
+
+    #[test]
+    fn a_new_alarm_is_added_from_the_typed_time_and_a_bad_time_is_said() {
+        let (sp, mut a) = read(Vec::new());
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert_eq!(frame.pressable.len(), 3, "no alarms: the time, the days, add");
+        let add = *frame.pressable.last().unwrap();
+        // nothing typed: said, nothing added
+        let mut said = None;
+        window.tap(add.center(), &mut |ui| said = said.take().or(a.phone_ui(ui)));
+        assert!(matches!(said, Some(Err(_))), "{said:?}");
+        assert!(sp.stored_alarms().is_empty());
+        // a time: added
+        a.time = "07:45".into();
+        window.tap(add.center(), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
+        assert_eq!(sp.stored_alarms().len(), 1);
+        assert!(a.time.is_empty(), "the box is cleared once the alarm is made");
+    }
     use crate::i18n::tests::in_language;
 
     #[test]

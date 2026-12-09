@@ -18,7 +18,7 @@ use eframe::egui::{self, RichText};
 
 use crate::i18n::msg;
 
-use super::theme::{big, mono, mono_sized, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
+use super::theme::{big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -476,9 +476,7 @@ impl Strip {
             self.press(a);
         }
         if let Some(after) = sleeping {
-            // shown once the speaker accepts it
-            self.sleep_asked = Some(n.source.clone());
-            let _ = self.act_tx.send(Job::Sleep(after));
+            self.ask_sleep(after);
         }
         match fade_pick {
             Some(Some((way, minutes))) => self.start_fade(ui.ctx(), way, Duration::from_secs(minutes * 60)),
@@ -492,6 +490,50 @@ impl Strip {
         if n.state == crate::domain::Play::Playing && n.duration.is_some() {
             // the bar moves between reads
             ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    /// Ask the speaker for a sleep timer (Some) or to cancel it (None). It is shown once the speaker accepts it.
+    fn ask_sleep(&mut self, after: Option<Duration>) {
+        if let Some(n) = &self.now {
+            self.sleep_asked = Some(n.source.clone());
+        }
+        let _ = self.act_tx.send(Job::Sleep(after));
+    }
+
+    /// Something plays and the speaker has not said no to a timer for it: the phone offers the sleep screen.
+    pub fn can_sleep(&self) -> bool {
+        self.now.as_ref().is_some_and(|n| strip::visible(n) && strip::still_refused(self.sleep_refused.clone(), &n.source).is_none())
+    }
+
+    /// The phone's sleep screen: the time left, the same lengths as the computer's menu and off, each a full-width button.
+    pub fn phone_sleep(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-sleep"), None);
+        let Some(n) = self.now.clone().filter(strip::visible) else {
+            ui.label(mono(msg!("window-phone-sleep-nothing")));
+            return;
+        };
+        self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
+        if self.sleep_refused.is_some() {
+            ui.label(mono(sleep::refused()));
+            return;
+        }
+        match self.sleep {
+            Some(left) => ui.label(mono(msg!("window-sleep-left", time = when::left(left))).color(ACCENT)),
+            None => ui.label(mono(msg!("window-phone-sleep-none"))),
+        };
+        ui.add_space(6.0);
+        let mut chosen = None;
+        for m in when::MENU_MINUTES {
+            if super::phone::wide_button(ui, &when::menu_label(m)).clicked() {
+                chosen = Some(Some(Duration::from_secs(m * 60)));
+            }
+        }
+        if super::phone::wide_button(ui, &msg!("window-sleep-off")).clicked() {
+            chosen = Some(None);
+        }
+        if let Some(after) = chosen {
+            self.ask_sleep(after);
         }
     }
 
@@ -711,6 +753,89 @@ impl ArtCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
+    use crate::ui::gui::phone::narrow;
+
+    /// A strip that has read what the fake speaker plays (or that nothing does).
+    fn strip_of(sp: &Arc<FakeSpeaker>) -> Strip {
+        let ctx = egui::Context::default();
+        let live = Live::start(Arc::new(crate::adapters::demo::DemoEvents));
+        let mut s = Strip::start(&ctx, sp.clone(), &live);
+        let until = Instant::now() + Duration::from_secs(5);
+        while s.now.is_none() && Instant::now() < until {
+            s.drain(&ctx);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(s.now.is_some(), "the strip read the speaker");
+        s
+    }
+
+    fn wait_for(s: &mut Strip, what: impl Fn(&Strip) -> bool) {
+        let ctx = egui::Context::default();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !what(s) && Instant::now() < until {
+            s.drain(&ctx);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(what(s), "it did not happen in time");
+    }
+
+    #[test]
+    fn the_sleep_screen_has_the_computers_lengths_and_off_as_big_buttons() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let mut s = strip_of(&sp);
+        assert!(s.can_sleep());
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert_eq!(frame.pressable.len(), when::MENU_MINUTES.len() + 1, "each length, and off");
+        assert_eq!(narrow::problem(&frame), None);
+    }
+
+    #[test]
+    fn one_tap_sets_the_timer_and_the_screen_shows_the_time_left_and_off_cancels_it() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let mut s = strip_of(&sp);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        // the second length is 30 minutes
+        window.tap(frame.pressable[1].center(), &mut |ui| s.phone_sleep(ui));
+        wait_for(&mut s, |s| s.sleep.is_some());
+        assert_eq!(sp.sleep_timer().unwrap().map(|d| d.as_secs() / 60), Some(30));
+        let shown = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert_eq!(narrow::problem(&shown), None);
+        // off is the last button
+        window.tap(shown.pressable.last().unwrap().center(), &mut |ui| s.phone_sleep(ui));
+        wait_for(&mut s, |s| s.sleep.is_none());
+        assert_eq!(sp.sleep_timer().unwrap(), None);
+    }
+
+    #[test]
+    fn nothing_playing_means_no_sleep_button_and_a_screen_that_says_why() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let mut s = strip_of(&sp);
+        // the speaker went quiet since the screen was opened
+        s.now = s.now.take().map(|n| NowPlaying { source: Source::Nothing, state: crate::domain::Play::Stopped, ..n });
+        assert!(!s.can_sleep());
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert!(frame.pressable.is_empty(), "nothing to press");
+        assert_eq!(narrow::problem(&frame), None);
+    }
+
+    #[test]
+    fn a_speaker_that_says_no_to_the_timer_takes_its_button_away() {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.refuse_sleep(true);
+        let mut s = strip_of(&sp);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        window.tap(frame.pressable[0].center(), &mut |ui| s.phone_sleep(ui));
+        wait_for(&mut s, |s| s.sleep_refused.is_some());
+        assert!(!s.can_sleep());
+        let after = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert!(after.pressable.is_empty(), "the buttons are gone and a sentence says why");
+    }
 
     #[test]
     fn ending_a_fade_stops_it_and_waits_until_it_is_done() {
