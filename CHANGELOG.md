@@ -28,7 +28,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
-- **Typing on the phone works.** Tapping the address box opened the keyboard, but nothing you typed reached the box. The window now reads what the keyboard types, and the Enter key and backspace work too. Found by the emulator test.
+- **Typing on the phone works.** Tapping the address box opened the keyboard, but nothing you typed reached the box. The window now reads what the keyboard types, and the Enter key and backspace work too. Tested on the emulator's keyboard (Gboard), not yet on a real phone. Found by the emulator test.
 - **Back on the sound screen goes back to the room.** On the phone, Back used to leave the app from the sound screen. Now it goes to the room screen first, and from there it leaves the app.
 - **On Android 15 and newer the window keeps clear of the status bar, the gesture bar and the keyboard.** The title used to be drawn under the clock. Found by the emulator test on Android 16.
 - **`tuning save` no longer says it keeps the whole notice.** When part of the speaker's notice could not be read, the message said the notice itself was saved whole. That was wrong: only the calibration values and the names of the other parts are kept. The message now says so.

@@ -447,6 +447,11 @@ wait_for 30 "the app took Back on the room screen as a way out" sh -c "[ \$(adb 
 gone() { ! ours_on_top; }
 wait_for 30 "the app is not on top any more" gone
 echo "PASSED: Back went from the sound screen to the room screen, and from there out of the app"
+# the app left with Back: open it again, so step 7 starts with the window open as it did before step 6b
+mark_logcat
+adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start again after Back"
+wait_for 60 "the window is open again after Back" ours_on_top
+sleep 5
 
 # 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
 # folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the

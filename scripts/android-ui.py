@@ -143,6 +143,8 @@ def edges(ui, window, package, orientation, density):
         # the system did not say: a status bar is 24 dp tall on every phone we know
         frames["the status bar"] = [(0, 0, width, int(24 * density / 160))]
         print(f"note: the system did not give the status bar's size, using 24 dp at {density} dpi")
+    if "the navigation bar" not in frames:
+        print("WARNING: no navigation bar frame was found, so only the status bar was checked (the bottom edge is not covered)")
     if not frames:
         print("could not read the size of the bars from the system, so nothing was checked")
         return 1
