@@ -3872,6 +3872,7 @@ dependencies = [
  "serde",
  "serde_json",
  "symphonia",
+ "sys-locale",
  "ureq",
  "windows-sys 0.61.2",
  "winit",

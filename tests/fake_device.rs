@@ -4536,7 +4536,7 @@ fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winne
     let run = |extra: &[&str]| {
         let mut args = vec!["--room", fake.addr.as_str(), "--json", "blind", "loudness", "--rounds", "3"];
         args.extend_from_slice(extra);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en")
             .args(&args)
             .env("SONOSTUNE_CONFIG", &home)
             .env_remove("NO_COLOR")

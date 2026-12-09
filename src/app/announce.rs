@@ -22,6 +22,7 @@ use super::recover::{self, Recovery};
 use super::regroup;
 use super::retry::retry;
 use super::session::{self, CantPutBack};
+use crate::domain::ceiling;
 use crate::domain::note::{back_of, Announce, Job, Layout, Note, Raised};
 use crate::domain::now::clean_text;
 use crate::domain::{Media, Play, Player, Session};
@@ -238,23 +239,46 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
     let position = now.position.filter(|_| track.is_some() || now.duration.is_some());
     let before = Before { media, track, position, playing: matches!(now.state, Play::Playing | Play::Busy), members };
     let mut raised: Vec<Raised> = Vec::new();
-    if let Some(v) = o.volume {
-        // a fixed volume ignores the change, so the announcement could not be held to the level asked: nothing has changed yet
-        for p in &heard {
-            if sp.room_has_fixed_volume(p) == Some(true) {
-                r.failed.push(msg!("announce-volume-fixed", room = clean_text(&p.room), flag = "--volume"));
-                return r;
-            }
+    // A room's volume ceiling holds for an announcement too: it plays at the ceiling at most, with the volume asked or
+    // with the volume the room has. A ceiling that can't be read must not read as "no ceiling", so nothing is played.
+    let limits = match store.load_ceilings() {
+        Ok(l) => l,
+        Err(e) => {
+            r.failed.push(msg!("announce-ceiling-unread", room = room.as_str(), why = e.to_string()));
+            return r;
         }
-        for p in &heard {
-            match sp.room_volume(p) {
-                Ok(was) if was != v => raised.push(Raised { room: p.clone(), was, set: v }),
-                Ok(_) => {}
-                Err(_) => {
-                    // without it we can't know that the announcement is not louder than asked: nothing has changed yet
-                    r.failed.push(msg!("announce-volume-unread", room = clean_text(&p.room)));
-                    return r;
+    };
+    for p in &heard {
+        let limit = ceiling::of(&limits, &p.uuid);
+        // nothing asked and no ceiling: the room plays at its own volume and nothing is read
+        if o.volume.is_none() && limit.is_none() {
+            continue;
+        }
+        let fixed = sp.room_has_fixed_volume(p) == Some(true);
+        // a fixed volume ignores the change, so the announcement could not be held to the level asked: nothing has changed yet
+        if o.volume.is_some() && fixed {
+            r.failed.push(msg!("announce-volume-fixed", room = clean_text(&p.room), flag = "--volume"));
+            return r;
+        }
+        match sp.room_volume(p) {
+            Ok(was) => {
+                let asked = o.volume.unwrap_or(was);
+                let set = ceiling::capped(asked, limit);
+                if set < asked {
+                    r.notes.push(msg!("announce-capped", room = clean_text(&p.room), level = set));
                 }
+                if was != set {
+                    if fixed {
+                        r.failed.push(msg!("ceiling-volume-fixed", room = clean_text(&p.room)));
+                        return r;
+                    }
+                    raised.push(Raised { room: p.clone(), was, set });
+                }
+            }
+            Err(_) => {
+                // without it we can't know that the announcement is not louder than allowed: nothing has changed yet
+                r.failed.push(msg!("announce-volume-unread", room = clean_text(&p.room)));
+                return r;
             }
         }
     }
@@ -816,6 +840,94 @@ mod tests {
         // without --volume nothing is read, so nothing stops it
         let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song_again(), &quick(None, &stop));
         assert!(!r.any_failed(), "{}", r.text());
+    }
+
+    #[test]
+    fn an_announcement_never_plays_above_the_ceiling_of_the_room() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 35 }]).unwrap();
+        let during = Arc::new(Mutex::new(Vec::new()));
+        let host = {
+            let (sp, during) = (sp.clone(), during.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                during.lock().unwrap().push(sp.state().volume);
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("ceiling-cap.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(Some(80), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert!(during.lock().unwrap().iter().all(|v| *v == 35), "{:?}", during.lock().unwrap());
+        assert!(r.notes.iter().any(|n| n.contains("Fake Room") && n.contains("35")), "{}", r.text());
+        assert_eq!(sp.state().volume, 20, "and the volume is back");
+        // a volume under the ceiling is left as asked, and says nothing
+        let song = self::song("ceiling-under.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &*store, &song, &quick(Some(30), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.notes.is_empty(), "{}", r.text());
+    }
+
+    #[test]
+    fn a_ceiling_that_cannot_be_read_plays_nothing() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+        let song = song("ceiling-unread.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(30), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed.len() == 1 && r.failed[0].contains("volume limit of Fake Room") && r.failed[0].contains("try again"), "{}", r.text());
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0);
+        // also when no volume was asked: the room's own volume could be over its ceiling
+        let song = self::song("ceiling-unread-own.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed.len() == 1 && r.failed[0].contains("volume limit of Fake Room"), "{}", r.text());
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0);
+    }
+
+    #[test]
+    fn a_room_above_its_ceiling_is_lowered_for_the_announcement_when_no_volume_was_asked_and_put_back() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        // the room plays at 20 and its ceiling is lower
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 12 }]).unwrap();
+        let during = Arc::new(Mutex::new(Vec::new()));
+        let host = {
+            let (sp, during) = (sp.clone(), during.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                during.lock().unwrap().push(sp.state().volume);
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("ceiling-own.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert!(during.lock().unwrap().iter().all(|v| *v == 12), "{:?}", during.lock().unwrap());
+        assert!(r.notes.iter().any(|n| n.contains("Fake Room") && n.contains("12")), "{}", r.text());
+        assert_eq!(sp.state().volume, 20, "and the room's own volume is back");
+        // a room under its ceiling is left alone
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 50 }]).unwrap();
+        let writes = sp.writes().len();
+        let song = self::song("ceiling-own-under.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &*store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.notes.is_empty() && sp.writes().len() == writes, "{}", r.text());
+    }
+
+    #[test]
+    fn a_fixed_volume_above_its_ceiling_plays_nothing_when_no_volume_was_asked() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.edit(|s| s.caps.fixed_volume = true);
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 12 }]).unwrap();
+        let song = song("ceiling-fixed.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed.len() == 1 && r.failed[0].contains("volume of Fake Room is fixed") && r.failed[0].contains("ceiling"), "{}", r.text());
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0);
     }
 
     fn song_again() -> PathBuf {

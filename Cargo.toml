@@ -40,6 +40,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # the words people read: one Fluent file per language, embedded in the program (also in debug builds, which the phone test build is), see src/i18n.rs
 i18n-embed = { version = "0.16.0", default-features = false, features = ["fluent-system", "rust-embed"] }
 i18n-embed-fl = "0.10.1"
+# the computer's own language, to start in it when nothing else was chosen (already in the tree through the window's text drawing)
+sys-locale = "0.3"
 rust-embed = { version = "8.14.0", features = ["debug-embed"] }
 # the picture of a shared profile for a phone to scan (#213); no features: it only needs the modules, which are drawn here
 qrcode = { version = "0.15.0", default-features = false }
