@@ -1,0 +1,192 @@
+# Scripts and home automation
+
+Add **--json** to a command that shows something and sonostune prints one line of JSON, with nothing else on the screen. Every answer has `"version": 1` first. **Field names won't change within version 1.** New fields can appear, so ignore the ones you don't know. A rename or a removal means version 2.
+
+```sh
+sonostune --room Living --json now | jq -r .title
+sonostune --json volume | jq .value
+```
+
+**Changes** (`volume 20`, `film`, `pause`, `group Kitchen`, `auto add ...` and the rest) answer with `ok` and the same sentence the plain output prints:
+
+```json
+{"version":1,"ok":true,"message":"volume -> 20"}
+```
+
+With `--demo` every answer also has `"demo": true`, right after the version, so a script can never take it for a real speaker.
+
+`pause --all` and `resume --all` answer with `ok`, `message` and one list per outcome: `paused`, `resumed`, `left` (each `{"room": ..., "reason": "tv"}` or `"no_pause"`), `forgotten` (rooms someone changed since, so they were not started) and `failed` (a sentence each). `ok` is false and the exit code is 1 when `failed` is not empty. Rooms in `left` are not failures:
+
+```json
+{"version":1,"ok":true,"message":"Paused Kitchen.\nLeft alone, because a TV can't be paused: Den.","paused":["Kitchen"],"resumed":[],"left":[{"room":"Den","reason":"tv"}],"forgotten":[],"failed":[]}
+```
+
+`say` and `announce` answer with `ok`, `message`, `heard` (the rooms that heard it), `stopped` (Ctrl-C or a stop came before it ended), `failed` (a sentence for each room where it did not play) and `problems` (a sentence for each thing that is not back). `ok` is false and the exit code is 1 when either list has something in it.
+
+`alarm` answers with `alarms` (each with `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room` and `this_room`) and `unreadable`. `days` and `plays` are words for a person and follow the language, so don't test them in a script. Use the fixed words next to them: `recurrence` is `once`, `daily`, `weekdays`, `weekends`, `days` (some days) or `own` (a schedule only the Sonos app makes), `on_days` lists the days as `mon` to `sun` (empty for `once` and `own`), and `source` is `chime`, `named`, `unnamed` or `chosen`.
+
+**A doorbell.** Any script that runs when the bell is pressed can call `announce`. This one rings in every room at volume 45, and writes a line when something did not come back:
+
+```bash
+#!/bin/sh
+# doorbell.sh: run it from your home automation when the bell is pressed
+out=$(sonostune announce /home/me/doorbell.mp3 --all --volume 45 --json) || echo "doorbell: $out" >&2
+```
+
+The music, the TV and the volumes are back when the script ends. Leave out `--all` to ring only in the room you picked with `use`. If `sonostune auto`, `ceiling watch` or the window runs on the same computer, the script asks it for the room: it pauses for the length of the announcement, carries on after, and keeps what it switched (the profile of a rule stays on). The script waits up to 8 seconds for that. A measurement or a profile held for a while does not pause, and the script then says the room is busy and plays nothing: the `|| echo` line above is how you find out, and the script can try again.
+
+`history` answers with `enabled`, `kept` (how many entries are kept), `matching` (how many match the words asked for) and `entries`, newest first, each with `at` (seconds since 1970), `time` (UTC text), `room`, `source` (`queue`, `spotify`, `radio`, `file` or `stream`), `title`, `artist` and `album` (the station's name for radio). `history on`, `off`, `clear` and `export` answer with `ok` and `message`.
+
+`blind` answers with `setting` (the key, like `loudness`), `first` and `second` (the two values compared), `was` (what the setting was before, and is again unless `kept`), `rounds` (each with `round`, `a`, `b`, `answer` as `a`, `b` or `same`, and `preferred`, null for `same`), `tally` (`first`, `second` and `same` are counts), `winner` (null for a tie or a test that was stopped), `stopped` and `kept`. A switch's values are `true` and `false`, a level's are numbers. The questions go to stderr and the answers are read from stdin, so only the result is on stdout. Pass `--keep` to keep a winner.
+
+In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
+
+**Errors** come as JSON on the screen too, never on stderr, with a non-zero exit code (1 for a failed command, 2 for a command line sonostune can't read). `message` says what went wrong and `what_to_do` what to try. When a message is one sentence, both hold it. `code` is for your script: a short word that stays the same from one version to the next, so check it instead of reading the message.
+
+```json
+{"version":1,"error":{"message":"The speaker couldn't say what alarms it has.","what_to_do":"Check the Sonos app, then try again.","code":"speaker_said_no"}}
+{"version":1,"error":{"message":"--secs takes 3 to 60 seconds. Pick a number in that range, then try again.","what_to_do":"--secs takes 3 to 60 seconds. Pick a number in that range, then try again.","code":"failed"}}
+```
+
+The codes are a small closed set, part of version 1. A new one would be a new feature, and a script that doesn't know a code should treat it like `failed`.
+
+| `code` | When |
+| --- | --- |
+| `no_speaker` | No speaker answered on the network |
+| `no_such_room` | The room asked for isn't there |
+| `several_rooms` | More than one room, and none picked yet: use `--room` or `use` |
+| `duplicate_room` | Two rooms have that name: use `--room` with the address or the id (`rooms` shows both) |
+| `needs_yes` | A question needs a yes and no one is there to answer: add `--yes` |
+| `partly_done` | A profile or an undo only partly worked. The message names what failed |
+| `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
+| `nothing_to_undo` | This room has no undo step |
+| `nothing_playing` | `blind` needs your music to be playing, and nothing is |
+| `undo_unreadable` | The undo file for this room can't be read |
+| `speaker_said_no` | The speaker or a music server refused the request |
+| `upnp_off` | The speaker was found, but its UPnP switch in the Sonos app is off. See [the UPnP switch](troubleshooting.md#if-the-speaker-is-found-but-sonostune-says-upnp-is-off) |
+| `usage` | The command line can't be read (exit code 2), or `--json` was given no command |
+| `not_for_json` | `--json` with a command that has no JSON answer |
+| `bug` | sonostune stopped because of a bug |
+| `failed` | Anything else |
+
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `sub-helper`, `spectrum`, `auto`, `alarm soft`, `window`, `--for`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+
+**Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
+
+### A stream of changes
+
+`sonostune events` stays running and prints one line for each change on the speaker, until you press Ctrl-C. With `--json` each line is one JSON object, for a status bar or home automation:
+
+```
+$ sonostune --room Living --json events
+{"version":1,"event":"volume","volume":34,"room":"Living","at":1796718000,"initial":false}
+{"version":1,"event":"track","title":"Song","artist":"Band","album":null,"room":"Living","at":1796718012,"initial":false}
+```
+
+Without `--json` you get one short sentence per change, with how long it has been since you started. It prints nothing for what is true when it starts, unless you add `--initial`: then it first prints the current value of every kind (one line each, `"initial": true`), and after that only changes. Without it, ask `status` or `now` for how things are. It only reads. Nothing on the speaker changes, and it opens no port beyond the one [live updates](window.md#live-updates) already use. When the speaker's notices can't reach this computer it checks every 2 seconds instead and says so on stderr, so the lines still come, a little later. Ctrl-C tells the speaker we are done and ends it (more under "How it ends" below).
+
+The speaker's notices are only used as a nudge to read again. Their text is never printed or kept, so what an account or a service puts in a notice can't reach your script. Every line has `event`, `room`, `at`, `initial` and `version`. `at` is when sonostune saw the change, in whole seconds since 1 January 1970 (UTC), not when it happened on the speaker (a change can be seen up to 2 seconds late when live updates are blocked, and a quick run of changes can be one line each, read together). `initial` is `true` only on the lines `--initial` starts with. The rest depends on `event`:
+
+| `event` | When | Other fields |
+| --- | --- | --- |
+| `volume` | The volume of this room changed | `volume`, 0 to 100 |
+| `mute` | Muted or unmuted | `muted`, true or false |
+| `play_state` | Play, pause or stop | `state`: `playing`, `paused`, `stopped` or `starting` |
+| `track` | The title, artist or album changed | `title`, `artist`, `album`, each null when the source doesn't say |
+| `source` | What the room plays from changed | `source`: `tv`, `line_in`, `queue`, `spotify`, `radio`, `file`, `stream`, `other_room` or `nothing` |
+| `group` | The room joined or left a group, or the group changed | `with`: the names of the other rooms, sorted, empty when it plays alone |
+| `format` | The TV audio format changed (only a speaker with a TV input) | `code`, `name`, `family` (`atmos`, `dolby`, `pcm`, `silent` or `other`) |
+| `reachable` | The speaker stopped answering (after 3 failed reads in a row), or answers again | `reachable`, true or false |
+
+Scripts should ignore `event` kinds they do not know: new kinds can be added within version 1.
+
+**When lines come.**
+
+- Notices make it read the speaker at most 4 times a second (every 250 ms), so a burst of changes becomes a few lines, not hundreds.
+- A read that fails is tried again until it works, so a change is not lost. The tries slow down while the speaker keeps not answering: 250 ms, then 500 ms, 1 s, 2 s and so on up to every 10 seconds. They start over with the first answer.
+- One reading can give several lines, always in this order: `group`, `source`, `play_state`, `track`, `volume`, `mute`, `format`. When the speaker answers again, its `reachable` line comes first.
+- Every line is flushed as soon as it is written, so `sonostune --json events | while read line` sees it at once.
+
+**What the lines say.**
+
+- The volume is this room's own, not the group's.
+- A file played from this computer shows as `file`. If sonostune can't tell which address belongs to this computer (for example when the computer has no usable network address), it shows as `stream`.
+- The address of what plays is left out on purpose, because a stream address can carry an account key.
+- Without `--json`, the `--initial` lines start with `now:` instead of the time.
+- The `reachable` sentences: without `--json` they are the normal text line. With `--json` the line is JSON, and the sentence also goes once to stderr. Only the "stopped answering" one says what to check.
+
+**How it ends.**
+
+- When the program reading the output goes away (`| head -1`), or you press Ctrl-C once (or the terminal closes, or the process gets SIGTERM), it tells the speaker we are done and exits with code 0.
+- A second Ctrl-C quits at once with code 130 and does not tell the speaker. The speaker then drops the subscription by itself, within about ten minutes.
+- If the first read fails, the error comes as for any other command (as JSON with `--json`) and the exit code is 1.
+
+**Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
+
+**Rooms and the default speaker.** `--room` is for the one command: it doesn't change the speaker sonostune uses next time, unless none was chosen yet. `sonostune use` does change it. If two rooms have the same name, a name isn't enough: `--room` takes the address or the id instead (`rooms` shows both, as `address` and `uuid` in JSON). Undo is kept for each room on its own. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.
+
+| Command | What you get |
+| --- | --- |
+| `check` | `sonostune`, `system`, `speakers` (`number`, `room`, `model`, `software`, `address` masked, `control`: `answers`, `upnp_off` or `no_answer`, `reaches_us`: `yes`, `no`, `failed` or `not_checked`, `stereo_pair`, `sub`, `surrounds`, `grouped_with`), `tried` (only when no speaker was found: `searched_from`, `connections_known`, `vpn_may_be_on`, `search_failed`, `sonos_answered`) and `text` (the same report as plain text) |
+| `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use`, `pinned`, pinned rooms first |
+| `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `surrounds_on`, `music_surround_mode`, `music_surround`, `audio_delay`, `sub_crossover_hz`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `atmos_why`, `transport`, `now_playing` |
+| `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
+| `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
+| `profiles` | `profiles`: a list of `name`, `saved`, `about` |
+| `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:` |
+| `import` | `ok` and `message`: what was saved, what it sets and what the room leaves out (or that the room couldn't be checked). Errors use the usual shape: a damaged text is `failed` with a message that says to copy it again |
+| `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
+| `library` | `servers`: a list of `number`, `name`, `address`, `id` |
+| `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
+| `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
+| `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
+| `auto list` | `rules`: a list of `number`, `when` (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
+| `sleep` (no time) | `active`, `seconds_left` |
+| `suggest` | `result`, `message`, `measured_at`, `age_days`, `note`, `setting`, `from`, `to`, `hz`, `from_hz`, `to_hz`, `db`, `wobble_db`, `tried`, `tried_message` |
+| `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files`, and `before_software`, `after_software` and `software_note` (null when a file has no version, or both are the same) |
+
+**Examples**
+
+```sh
+$ sonostune --json rooms
+{"version":1,"rooms":[{"room":"Living","address":"192.168.1.20","uuid":"RINCON_000E58AAAAAA01400","in_use":true,"pinned":false}]}
+
+$ sonostune --json status
+{"version":1,"room":"Living","address":"192.168.1.20","volume":33,"muted":false,"bass":0,"treble":0,"sub":2,"surround":null,"height":0,"loudness":true,"night_sound":false,"speech_enhancement":"off","status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":59,"name":"Dolby Atmos (DD+)","family":"atmos"},"atmos_why":null,"transport":"playing","now_playing":"TV"}
+
+$ sonostune --json sub
+{"version":1,"setting":"sub","available":true,"value":2,"message":null}
+
+$ sonostune --json now
+{"version":1,"room":"Living","address":"192.168.1.20","source":"queue","state":"playing","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":null}
+
+$ sonostune --json favourites
+{"version":1,"favourites":[{"number":1,"id":"FV:2/1","title":"Jazz FM","kind":"radio","artist":null,"album":null,"service":"TuneIn Radio"}]}
+
+$ sonostune --json queue
+{"version":1,"room":"Living","update_id":7,"current":2,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Other song","artist":null,"album":null,"duration_s":null}]}
+
+$ sonostune --json alarm
+{"version":1,"alarms":[{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","recurrence":"weekdays","on_days":["mon","tue","wed","thu","fri"],"volume":20,"plays":"the Sonos chime","source":"chime","room":"Living","this_room":true}],"unreadable":0}
+
+$ sonostune --json auto list
+{"version":1,"rules":[{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":"when the TV is on, between 22:00 and 07:00, use Late","never_fires":null}],"unreadable_lines":[]}
+
+$ sonostune --json sleep
+{"version":1,"active":true,"seconds_left":5400}
+
+$ sonostune --json compare
+{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.","note":null,"before_software":null,"after_software":null,"software_note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
+```
+
+**What the fields mean**
+
+- **Units are in the name** where there is one: `position_s`, `duration_s`, `seconds_left` are whole seconds, `_db` is decibels (two decimals), `hz` is hertz. `volume` is 0 to 100. `bass`, `treble`, `sub`, `surround`, `height` are the same steps the commands take (`bass` and `treble` -10 to 10, `sub` and `surround` -15 to 15, `height` -10 to 10). `music_surround` is -15 to 15, `audio_delay` is 0 to 5 steps (not milliseconds) and `sub_crossover_hz` is 50 to 110.
+- **`status`** has null for what this speaker doesn't have: no sub means `"sub": null`. The same goes for the home theatre extras (`surrounds_on`, `music_surround_mode`, `music_surround`, `audio_delay`, `sub_crossover_hz`): null when the speaker doesn't have the hardware, and also when it gave a number Sonos doesn't allow. `trueplay` is `on`, `off` or `not_tuned`. `speech_enhancement` is `off`, `low`, `med`, `high` or `max`. `transport` is `playing`, `paused`, `stopped` or `starting`. `tv_input.family` is `atmos`, `dolby`, `pcm`, `silent` or `other`. `atmos_why` is null unless the speaker plays Atmos and the TV sends a lesser format. Then it is `{"summary": "...", "causes": ["..."]}`: one sentence and the things to check, in the language of the program.
+- **A single setting** is `available: false` with the reason in `message` when the speaker doesn't have it (no sub, no TV input). `value` is a number, `true` or `false`, or a word for speech enhancement. It is null when the speaker doesn't say. The names are `volume`, `bass`, `treble`, `loudness`, `sub`, `surround`, `height`, `night_sound`, `speech_enhancement`, `surrounds_on`, `music_surround_mode` (`ambient` or `full`), `music_surround`, `audio_delay`, `sub_crossover_hz`, `status_light`, `touch_lock`, `trueplay`, `tv_volume`.
+- **`now`**: `source` is `tv`, `line_in`, `queue`, `spotify`, `radio`, `file`, `stream`, `other_room` or `nothing`. `state` is `playing`, `paused`, `stopped` or `starting`. `controls` says which of `pause`, `next`, `previous`, `seek` this source allows. A radio station has no `duration_s`. `art` is the art address without its query (everything from the question mark on), so your account number never shows. It is for display only: a script can't fetch the picture from it.
+- **`queue`**: `number` is what `queue play` takes. `current` is the number of the track playing from the queue, null when something else plays. `update_id` is the speaker's number for this state of the queue. `duration_s` is null when the speaker doesn't say.
+- **`library`**: `number` is what `library` takes for the server and for a step in a path. `kind` is `album`, `artist`, `playlist`, `genre`, `folder` or `song`; `id` is what `--id` takes. `skipped` counts video and pictures that were left out, `elsewhere` songs left out for an address on another machine, `truncated` is true when the folder holds more than the 2000 things we read. Playing (`--play`, `--add`) has no JSON answer. In scripts use the server's name, not its number: numbers follow the order of the list, which changes when a server is switched off.
+- **Alarm times** are the speaker's own clock, as in the Sonos app. `number` in `favourites` and `playlists` is what `play --favourite` takes.
+- **`suggest`**: `result` is one of `try`, `flat`, `noisy`, `no_setting`, `at_limit`, `changed`, `old_file`, `room_dip`, `room_peak`, `rolloff` or `low_rolloff` (fixed words), and `message` is the sentence for a person. The fields about the step (`setting`, `from`, `to`, `hz`, `from_hz`, `to_hz`, `db`, `wobble_db`) are null unless `result` is `try`. `db` is positive when that part is louder than the rest. `tried` is true only when `--try` was given and the step was taken, and `tried_message` then says how to undo it. Only in builds with the measuring feature.
+- **`compare`**: a band is `changed` only when its difference is bigger than the measurements' own wobble. `wobble_db` is null when a file has no wobble to judge by, and `overall_db` when the overall level couldn't be worked out. `compared` is `trueplay_on` or `room_only` (with `--room-only`). `before_software` and `after_software` are the software versions the two files were measured at, and `software_note` is a sentence when they differ; all three are null when a file has no version. `compare` is only in builds with the measuring feature, like the plain command.

@@ -3,7 +3,7 @@
 //! `{"version":1,"error":{"message":...,"what_to_do":...}}`, and a change is `{"version":1,"ok":true,"message":...}`.
 //!
 //! The structs here are the contract and are kept apart from the domain types on purpose: the
-//! field names are documented in the README and don't change within version 1, whatever happens to
+//! field names are documented in docs/scripts.md and don't change within version 1, whatever happens to
 //! the code behind them. Each function takes what a use case returned and gives back the line to print.
 
 use std::time::Duration;
@@ -188,7 +188,7 @@ pub fn usage_error(clap_message: &str) -> String {
 }
 
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
-/// the refusal below, the README and a test that checks both are made from or against it.
+/// the refusal below, docs/scripts.md and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
     "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "sub-helper", "spectrum", "auto", "alarm soft", "window", "--for", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
@@ -1261,12 +1261,12 @@ mod tests {
         assert_eq!(sp.read().unwrap().sub, 2);
     }
 
-    /// Every kind of change, the line it gives, and the fields the README documents for it: no more, no less.
+    /// Every kind of change, the line it gives, and the fields docs/scripts.md documents for it: no more, no less.
     #[test]
     fn each_kind_of_change_gives_one_line_with_the_documented_fields() {
         use crate::app::events::Change;
         use crate::domain::AudioFormat;
-        let readme = include_str!("../../README.md");
+        let readme = include_str!("../../docs/scripts.md");
         let all: Vec<(Change, &str, &[&str])> = vec![
             (Change::Volume(34), "volume", &["volume"]),
             (Change::Muted(true), "mute", &["muted"]),
@@ -1287,10 +1287,10 @@ mod tests {
             want.sort();
             assert_eq!(keys, want, "{line}");
             assert_eq!((v["version"].as_i64(), v["event"].as_str(), v["room"].as_str(), v["at"].as_u64(), v["initial"].as_bool()), (Some(1), Some(kind), Some("Living"), Some(1_796_718_000), Some(false)));
-            // the README row for this kind names exactly these fields
-            let row = readme.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_else(|| panic!("README has no row for {kind}"));
+            // the docs/scripts.md row for this kind names exactly these fields
+            let row = readme.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_else(|| panic!("docs/scripts.md has no row for {kind}"));
             for f in fields {
-                assert!(row.contains(&format!("`{f}`")), "README row for {kind} doesn't name {f}: {row}");
+                assert!(row.contains(&format!("`{f}`")), "docs/scripts.md row for {kind} doesn't name {f}: {row}");
             }
         }
     }
