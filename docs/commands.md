@@ -65,7 +65,7 @@ sonostune late --for 2h       a profile for a while, then back (also profile eve
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
-sonostune export evening      the profile as a short text to send to someone
+sonostune export evening      the profile as a short text to send to someone (--qr also draws a code for a phone)
 sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
 sonostune backup              save every room, profile, alarm, pin and rule in one file (see Safety)
@@ -187,10 +187,6 @@ The script only asks the program what to offer, so a new version of sonostune co
 ## Only on the command line
 
 The window does not have these yet. They work in a terminal, and `--json` works with the ones that answer once.
-
-- **`blind`:** a blind listening test of a setting ([more](measuring.md#a-blind-listening-test)).
-- **`sub-helper`:** finds the flattest sub level ([more](measuring.md#what-did-trueplay-change)).
-- **`seats`:** the measured seats side by side ([more](measuring.md#measure-more-than-one-seat)).
 - **`say` and `announce`:** speak or play a sound through the speaker and put the music back.
 - **`alarm soft`:** the soft start of an alarm, which only works while sonostune is open.
 - **`sleep 45m --fade 5m`:** the fade before the sleep timer ends. The window's **Fade...** button has `fade`, not this.

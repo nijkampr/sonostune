@@ -23,6 +23,7 @@ use eframe::egui::{self, RichText};
 use crate::i18n::msg;
 
 use super::alarms::Alarms;
+use super::announce::{Announcer, Wait};
 use super::favourites::Favourites;
 use super::history::History;
 use super::music::Music;
@@ -32,6 +33,7 @@ use super::strip::{Chip, Strip};
 use super::keys;
 use super::theme::{big, folded, folded_line, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
+use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
@@ -66,6 +68,32 @@ use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Truep
 fn local_minute() -> u16 {
     use crate::app::auto::Wall;
     LocalWall::new().minute()
+}
+
+/// Draw a code black on white with its border, as large as the row allows up to a size a phone reads from an arm's length. White and black
+/// whatever the theme: a phone's camera reads dark modules on a light ground. The modules are whole physical pixels, so the edges stay sharp.
+/// Returns false, and draws nothing, when there is no room for at least 2 pixels to a module: a code that small can't be read.
+fn draw_code(ui: &mut egui::Ui, code: &crate::domain::qr::Code) -> bool {
+    let modules = (code.width() + 8) as f32;
+    let ppp = ui.ctx().pixels_per_point();
+    let pixels = (ui.available_width().min(280.0) * ppp / modules).floor();
+    if pixels < 2.0 {
+        return false;
+    }
+    let step = pixels / ppp;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(step * modules, step * modules), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, msg!("window-share-code-label")));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, egui::Color32::WHITE);
+    for y in 0..code.width() {
+        for x in 0..code.width() {
+            if code.is_dark(x as isize, y as isize) {
+                let at = rect.min + egui::vec2((x + 4) as f32 * step, (y + 4) as f32 * step);
+                painter.rect_filled(egui::Rect::from_min_size(at, egui::vec2(step, step)), 0.0, egui::Color32::BLACK);
+            }
+        }
+    }
+    true
 }
 
 pub enum Leave {
@@ -159,6 +187,8 @@ fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk
 enum Then {
     Move(String),
     LineIn(Option<String>),
+    /// The announcement from the "say something" section, asked again.
+    Announce,
 }
 
 /// Interrupting a session that can't be put back needs a yes first; this is what the dialog shows.
@@ -506,6 +536,8 @@ pub struct Session {
     volume_rx: Receiver<Done>,
     /// The most the phone's volume keys may reach (None: no limit).
     key_limit: Option<i64>,
+    /// The language chosen in this window and kept in the settings (None: follow the computer's language).
+    language_saved: Option<String>,
     /// The highest volume this room may have while sonostune runs (None: no ceiling).
     ceiling: Option<i64>,
     /// What the reading thread last found in the ceilings file for this room: 0 for none, -1 when it can't be read. A
@@ -547,6 +579,7 @@ pub struct Session {
     strip: Strip,
     alarms: Alarms,
     favourites: Favourites,
+    announcer: Announcer,
     history: History,
     music: Music,
     queue_panel: QueuePanel,
@@ -572,6 +605,8 @@ pub struct Session {
     tag_for: Option<(String, String)>,
     /// The text of the profile last shared, shown so it can be copied by hand too (a phone has no copy button).
     shared_text: String,
+    /// The code of the same profile for a phone to scan (#213).
+    shared_code: Option<(String, crate::domain::qr::Code)>,
     /// Sharing: the pasted text and the name to save it under.
     import_text: String,
     import_name: String,
@@ -732,6 +767,7 @@ impl Session {
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
         let favourites = Favourites::start(ctx, sp.clone());
+        let announcer = Announcer::start(ctx, sp.clone());
         let history = History::start(ctx);
         let music = Music::start(ctx, sp.clone());
         let queue_panel = QueuePanel::start(ctx, sp.clone());
@@ -1066,6 +1102,7 @@ impl Session {
             volume,
             volume_rx,
             key_limit: store().load_key_limit(),
+            language_saved: if crate::adapters::demo::active() { None } else { FileStore::open().saved_language() },
             ceiling: ceiling::standing(&*store(), &uuid_now).ok().flatten(),
             ceiling_seen,
             ceiling_edit: Instant::now() - Duration::from_secs(60),
@@ -1092,6 +1129,7 @@ impl Session {
             strip,
             alarms,
             favourites,
+            announcer,
             history,
             music,
             queue_panel,
@@ -1107,6 +1145,7 @@ impl Session {
             new_name: String::new(),
             tag_for: None,
             shared_text: String::new(),
+            shared_code: None,
             import_text: String::new(),
             import_name: String::new(),
             link: String::new(),
@@ -1181,7 +1220,7 @@ impl Session {
 
     /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
     fn sound_pending(&self) -> bool {
-        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done())
+        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done()) || self.announcer.running()
     }
 
     /// A measurement was told to stop and has not finished putting things back.
@@ -1219,6 +1258,8 @@ impl Session {
             }
             Close::WaitForSound => {
                 self.closing = true;
+                // an announcement in the middle of playing ends, and the room is put back, before the window closes
+                self.announcer.stop();
                 self.close_order.begin(Close::WaitForSound, &Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
                 ctx.request_repaint_after(Duration::from_millis(200));
                 true
@@ -1272,6 +1313,7 @@ impl Session {
         }
         // a fade stops and puts the volume back on this path too, not only when the strip is dropped
         self.strip.end_fade();
+        self.announcer.stop_and_wait(auto::PUT_BACK_WAIT);
         #[cfg(feature = "measure")]
         {
             self.room.stop_and_wait(auto::PUT_BACK_WAIT);
@@ -1508,6 +1550,12 @@ impl Session {
         for m in self.favourites.drain() {
             self.status = Some(Status::action(m));
         }
+        for m in self.announcer.drain() {
+            self.status = Some(Status::action(m));
+        }
+        if let Some(question) = self.announcer.take_ask() {
+            self.session_asking = Some(SessionAsk { question, then: Then::Announce });
+        }
         for m in self.history.drain() {
             self.status = Some(Status::action(m));
         }
@@ -1582,6 +1630,8 @@ impl Session {
                         self.broken = true;
                     }
                 }
+                // a scanned profile is saved like an import, under the name it came with
+                crate::app::incoming::Answer::Save(text) => self.send(Cmd::Import(text, String::new())),
                 crate::app::incoming::Answer::OtherRoom => switch_room = true,
                 crate::app::incoming::Answer::Wait => {}
             }
@@ -1666,6 +1716,8 @@ impl Session {
                 } else {
                     self.favourites.ui(ui);
                     self.music.ui(ui);
+                    let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
+                    self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
                 }
                 self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
@@ -2517,16 +2569,40 @@ impl Session {
             }
         });
         if let Some(name) = shared {
-            self.status = Some(Status::action(share::export(&*store(), &name).map(|text| {
-                ui.ctx().copy_text(text.clone());
-                self.shared_text = text;
-                msg!("window-share-copied", name = name.as_str())
-            }).map_err(|e| e.to_string())));
+            // the text is the main thing: a profile too long for a code is still shared as text, and says why there is no code
+            // a share that fails must not leave the last profile's text and code on the screen
+            self.shared_text.clear();
+            self.shared_code = None;
+            let made = share::export_code(&*store(), &name);
+            self.status = Some(Status::action(match made {
+                Ok(shared) => {
+                    ui.ctx().copy_text(shared.text.clone());
+                    self.shared_text = shared.text;
+                    self.shared_code = Some((name.clone(), shared.code));
+                    Ok(msg!("window-share-copied", name = name.as_str()))
+                }
+                Err(e) => match share::export(&*store(), &name) {
+                    Ok(text) => {
+                        ui.ctx().copy_text(text.clone());
+                        self.shared_text = text;
+                        self.shared_code = None;
+                        Err(e.to_string())
+                    }
+                    Err(e) => Err(e.to_string()),
+                },
+            }));
         }
         if !self.shared_text.is_empty() {
             // read only: it shows the text to copy by hand, and a change by typing is thrown away
             let mut shown = self.shared_text.clone();
             ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+        }
+        if let Some((name, code)) = &self.shared_code {
+            if draw_code(ui, code) {
+                ui.label(msg!("window-share-code", name = name.as_str()));
+            } else {
+                ui.label(msg!("window-share-code-small"));
+            }
         }
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.import_text).hint_text(msg!("window-share-paste-hint")).desired_width(phone::field_width(ui.available_width(), 90.0)));
@@ -3015,6 +3091,10 @@ impl Session {
                 self.send(match ask.then {
                     Then::Move(to) => Cmd::Move(to, true),
                     Then::LineIn(from) => Cmd::LineIn(from, true),
+                    Then::Announce => {
+                        self.announcer.go_on();
+                        return;
+                    }
                 });
             }
         }
@@ -3061,6 +3141,35 @@ impl Session {
             }
             (None, _) => {}
         }
+    }
+
+    /// The choice of language: follow the computer, or one of ours by its own name. It takes effect the next time sonostune starts.
+    #[cfg(not(target_os = "android"))]
+    fn language_row(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(mono(msg!("window-language")));
+            let shown = crate::i18n::shipped();
+            // a saved choice we don't have a file for counts as none: that is what the start does with it
+            let kept = self.language_saved.clone().filter(|l| shown.contains(l));
+            let mut picked = None;
+            if toggle(ui, &msg!("window-language-auto"), kept.is_none()).on_hover_text(msg!("window-language-auto-tip")).clicked() && kept.is_some() {
+                picked = Some(None);
+            }
+            for code in &shown {
+                let on = kept.as_deref() == Some(code.as_str());
+                if toggle(ui, crate::i18n::name_of(code), on).clicked() && !on {
+                    picked = Some(Some(code.clone()));
+                }
+            }
+            if let Some(choice) = picked {
+                let said = change_language(&FileStore::open(), choice.as_deref());
+                if said.is_ok() {
+                    self.language_saved = choice;
+                }
+                self.status = Some(Status::action(said));
+            }
+        });
     }
 
     fn footer(&mut self, ui: &mut egui::Ui) {
@@ -3118,6 +3227,11 @@ impl Session {
                 }
             }
         });
+        // the phone follows the phone's own language, and the demo keeps nothing
+        #[cfg(not(target_os = "android"))]
+        if !crate::adapters::demo::active() {
+            self.language_row(ui);
+        }
         // the demo has no real rooms and no network: nothing to back up or put back
         #[cfg(not(target_os = "android"))]
         if !crate::adapters::demo::active() {
@@ -3161,6 +3275,17 @@ impl Session {
             });
         }
     }
+}
+
+/// Keep the language the person picked (`None`: follow the computer) and say when it starts to apply: the language is
+/// chosen once when sonostune starts, so the window in front of them stays as it is until then.
+#[cfg(not(target_os = "android"))]
+fn change_language(store: &FileStore, choice: Option<&str>) -> Result<String, String> {
+    store.save_language(choice).map_err(|e| e.to_string())?;
+    Ok(match choice {
+        Some(code) => msg!("window-language-restart", language = crate::i18n::name_of(code)),
+        None => msg!("window-language-restart-auto"),
+    })
 }
 
 /// The speaker to ask to play something directly: the room that leads the
@@ -3410,6 +3535,33 @@ fn signed(v: i64) -> String {
 mod tests {
     use super::*;
     use crate::i18n::tests::in_language;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_language_picked_in_the_window_is_kept_for_the_next_start_and_can_be_let_go() {
+        let dir = std::env::temp_dir().join(format!("sonostune-language-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = FileStore::at(&dir);
+        assert_eq!(store.saved_language(), None, "nothing picked yet");
+        let said = change_language(&store, Some("nl")).unwrap();
+        assert!(said.contains("Nederlands") && said.contains("open it again"), "{said}");
+        assert_eq!(store.saved_language().as_deref(), Some("nl"));
+        // a new store over the same folder (the next start) finds it, and the start turns it into Dutch
+        assert_eq!(FileStore::at(&dir).saved_language().as_deref(), Some("nl"));
+        assert_eq!(crate::i18n::pick(None, store.saved_language().as_deref(), Some("en-US"), &crate::i18n::shipped()), "nl");
+        // back to following the computer: the file goes, and letting go twice is no error
+        assert!(change_language(&store, None).unwrap().contains("language of this computer"));
+        assert_eq!(store.saved_language(), None);
+        change_language(&store, None).unwrap();
+        // an empty or blank file is no choice
+        std::fs::write(dir.join("language.txt"), "  \n").unwrap();
+        assert_eq!(store.saved_language(), None);
+        // without a settings folder the choice can't be kept, and the person is told
+        let none = FileStore::at(dir.join("x"));
+        assert!(change_language(&none, Some("nl")).is_ok(), "the folder is made when it is not there yet");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn rooms_move_by_the_same_factor_as_the_group() {

@@ -1070,6 +1070,14 @@ fn what_another_app_shared_says_everything_in_the_language() {
         let mut inbox = Inbox::default();
         inbox.receive("text", "nothing", "", "");
         assert!(marked(&inbox.take_notice().unwrap()));
+        // a code scanned on a phone: a profile that can't be read, and one that came without a name
+        inbox.receive("text", "sonostune://import?p=sonostune1:garbage.00000000", "", "");
+        assert!(marked(&inbox.take_notice().unwrap()));
+        let nameless = crate::domain::share::encode("*", &vec![(crate::domain::Setting::Sub, crate::domain::Value::Level(4))]);
+        let Ok(crate::app::incoming::Thing::Profile { name, .. }) = accept("text", &crate::app::share::link(&nameless), "", "") else { panic!("a profile") };
+        assert!(marked(&name), "{name}");
+        // a profile too long for a code
+        assert!(marked(&crate::domain::qr::Code::of(&"x".repeat(3000)).unwrap_err()));
         // a page that only shows itself as one when the server is asked
         let sp = FakeSpeaker::new();
         let web = FakeWeb::default().probing("https://s.example/listen", Probe { content_type: Some("text/html".into()), station: None });
@@ -1159,4 +1167,122 @@ fn a_session_from_another_app_says_everything_in_the_language() {
         let said = crate::i18n::msg!("window-measure-session", what = e.what(), room = "Den");
         assert!(marked(&said), "{said}");
     });
+}
+
+/// Dutch: a message that counts says "1 dag" and "3 dagen", from the Fluent plural, not from code. One test per use case that counts.
+mod dutch {
+    use crate::i18n::msg;
+    use crate::i18n::tests::in_language;
+
+    /// What a counting message says for 1, and for 2 and more.
+    fn one_and_many(make: impl Fn(i64) -> String) -> (String, String) {
+        (make(1), make(2))
+    }
+
+    #[test]
+    fn the_age_of_a_note_in_recover_counts_in_dutch() {
+        in_language("nl", || {
+            assert_eq!(one_and_many(|n| msg!("recover-age-days", count = n)), ("1 dag".to_string(), "2 dagen".to_string()));
+            // hours are "uur" in both forms
+            assert_eq!(one_and_many(|n| msg!("recover-age-hours", count = n)), ("1 uur".to_string(), "2 uur".to_string()));
+            assert_eq!(one_and_many(|n| msg!("recover-age-minutes", count = n)), ("1 minuut".to_string(), "2 minuten".to_string()));
+        });
+    }
+
+    #[test]
+    fn the_automatic_profiles_count_what_was_not_put_back_in_dutch() {
+        in_language("nl", || {
+            let (one, many) = one_and_many(|n| msg!("auto-no-read", count = n, names = "sub"));
+            assert!(one.contains("sub is niet teruggezet"), "{one}");
+            assert!(msg!("auto-no-read", count = 2, names = "sub en bas").contains("sub en bas zijn niet teruggezet"), "{many}");
+        });
+    }
+
+    #[test]
+    fn the_queue_counts_tracks_in_dutch() {
+        in_language("nl", || {
+            assert_eq!(one_and_many(|n| msg!("track-count", count = n)), ("1 nummer".to_string(), "2 nummers".to_string()));
+            let (one, many) = one_and_many(|n| msg!("queue-ask-remove-many", count = n, room = "Keuken"));
+            assert_eq!(one, "Dit haalt 1 nummer uit de wachtrij in Keuken:");
+            assert_eq!(many, "Dit haalt 2 nummers uit de wachtrij in Keuken:");
+            let (one, many) = one_and_many(|n| msg!("queue-ask-empty", count = n, room = "Keuken"));
+            assert!(one.contains("(1 nummer)") && many.contains("(2 nummers)"), "{one} / {many}");
+        });
+    }
+
+    #[test]
+    fn the_music_library_counts_songs_and_items_in_dutch() {
+        in_language("nl", || {
+            let (one, many) = one_and_many(|n| msg!("library-done-added", count = n, title = "Jazz", room = "Keuken"));
+            assert!(one.starts_with("1 nummer uit") && many.starts_with("2 nummers uit"), "{one} / {many}");
+            let (one, many) = one_and_many(|n| msg!("window-music-left-out", count = n));
+            assert_eq!(one, "1 onderdeel is weggelaten: video of foto's.");
+            assert_eq!(many, "2 onderdelen zijn weggelaten: video of foto's.");
+            let (one, many) = one_and_many(|n| msg!("cli-items-count", count = n));
+            assert_eq!((one.as_str(), many.as_str()), ("1 onderdeel", "2 onderdelen"));
+        });
+    }
+
+    #[test]
+    fn the_alarms_count_what_cannot_be_shown_in_dutch() {
+        in_language("nl", || {
+            let (one, many) = one_and_many(|n| msg!("cli-alarms-unreadable", count = n));
+            assert_eq!(one, "1 wekker kon hier niet worden gelezen. Bekijk hem in de Sonos-app.");
+            assert_eq!(many, "2 wekkers konden hier niet worden gelezen. Bekijk ze in de Sonos-app.");
+        });
+    }
+
+    #[test]
+    fn the_history_and_the_check_count_in_dutch() {
+        in_language("nl", || {
+            let (one, many) = one_and_many(|n| msg!("history-cleared", count = n));
+            assert!(one.contains("Eén onderdeel is verwijderd") && many.contains("2 onderdelen zijn verwijderd"), "{one} / {many}");
+            let (one, many) = one_and_many(|n| msg!("check-count", count = n));
+            assert_eq!((one.as_str(), many.as_str()), ("We zien één speaker.", "We zien 2 speakers."));
+            let (one, many) = one_and_many(|n| msg!("suggest-age", days = n));
+            assert!(one.starts_with("Deze meting is 1 dag oud") && many.starts_with("Deze meting is 2 dagen oud"), "{one} / {many}");
+        });
+    }
+
+    #[test]
+    fn the_comparison_counts_bands_in_dutch() {
+        in_language("nl", || {
+            let (one, many) = one_and_many(|n| msg!("compare-too-quiet", count = n, db = 6));
+            assert!(one.starts_with("1 band was te zacht") && many.starts_with("2 banden waren te zacht"), "{one} / {many}");
+            let (one, many) = one_and_many(|n| msg!("window-chart-summary", real = 1, bands = n, noise = "0.5"));
+            assert!(one.starts_with("1 van 1 band is echt veranderd") && many.starts_with("1 van 2 banden zijn echt veranderd"), "{one} / {many}");
+        });
+    }
+
+    #[test]
+    fn the_watch_for_drop_offs_counts_speakers_in_dutch() {
+        in_language("nl", || {
+            let (one, many) = one_and_many(|n| msg!("dropoff-start", count = n, every = 30, zone = "UTC+01:00"));
+            assert!(one.starts_with("Eén speaker wordt in de gaten gehouden"), "{one}");
+            assert!(many.starts_with("2 speakers worden in de gaten gehouden"), "{many}");
+            let (one, many) = one_and_many(|n| msg!("dropoff-minutes", count = n));
+            assert_eq!((one.as_str(), many.as_str()), ("1 minuut", "2 minuten"));
+        });
+    }
+
+    #[test]
+    fn the_command_line_counts_in_dutch() {
+        in_language("nl", || {
+            let (one, many) = one_and_many(|n| msg!("cli-link-only", count = n, flags = "--queue"));
+            assert!(one.starts_with("--queue werkt alleen") && many.starts_with("--queue werken alleen"), "{one} / {many}");
+            let (one, many) = one_and_many(|n| msg!("control-profile-applied", count = n, name = "Film"));
+            assert_eq!(one, "profiel 'Film' toegepast (1 instelling)");
+            assert_eq!(many, "profiel 'Film' toegepast (2 instellingen)");
+        });
+    }
+
+    #[test]
+    fn a_list_of_names_joins_the_dutch_way() {
+        in_language("nl", || {
+            let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            assert_eq!(crate::i18n::list_and(&names(&["Keuken", "Studeerkamer"])), "Keuken en Studeerkamer");
+            assert_eq!(crate::i18n::list_and(&names(&["Keuken", "Studeerkamer", "Slaapkamer"])), "Keuken, Studeerkamer en Slaapkamer");
+            assert_eq!(crate::i18n::list_or(&names(&["a", "b", "c"])), "a, b of c");
+        });
+    }
 }

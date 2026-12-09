@@ -746,6 +746,38 @@ fn backup_and_restore_take_a_file_and_restore_takes_yes() {
 }
 
 #[test]
+fn export_draws_a_code_only_when_asked() {
+    let e = |args: &[&str]| Cli::try_parse_from(["sonostune"].into_iter().chain(args.iter().copied()));
+    assert!(matches!(e(&["export", "evening"]).unwrap().command, Some(Cmd::Profile(ProfileCmd::Export { qr: false, .. }))));
+    assert!(matches!(e(&["export", "evening", "--qr"]).unwrap().command, Some(Cmd::Profile(ProfileCmd::Export { qr: true, ref name })) if name == "evening"));
+    assert!(e(&["export", "--qr"]).is_err(), "a profile name is needed");
+    assert!(e(&["import", "sonostune1:x", "--qr"]).is_err(), "only export draws a code");
+}
+
+#[test]
+fn the_code_is_drawn_for_a_dark_terminal_without_colours_and_black_on_white_with_them() {
+    let store = crate::app::fakes::MemStore::default();
+    let shared = share::export_code(&store, "film").unwrap();
+    let ok = Ok(shared.code.clone());
+    let plain = super::dispatch::export_qr_text(&shared.text, &ok, "film", &Paint { on: false });
+    assert!(plain.starts_with(&format!("{}\n\n", shared.text)) && !plain.contains('\x1b'));
+    assert!(plain.contains("asks before it saves 'film'") && plain.contains("dark background"), "{plain}");
+    // the border is light, so on a dark terminal the first line of the code is solid
+    assert!(plain.lines().nth(2).unwrap().trim_start().chars().all(|c| c == '\u{2588}'), "{plain}");
+    let coloured = super::dispatch::export_qr_text(&shared.text, &ok, "film", &Paint { on: true });
+    assert!(coloured.contains("\x1b[30;47m") && coloured.lines().nth(2).unwrap().contains("\x1b[0m"));
+    assert!(!coloured.contains("dark background"), "colours need no hint");
+    // the lines are the code's own, so what the phone reads is what the person copied
+    assert_eq!(plain.lines().filter(|l| l.contains('\u{2588}') || l.contains('\u{2580}') || l.contains('\u{2584}')).count(), shared.code.lines(false).len());
+}
+
+#[test]
+fn a_code_that_cannot_be_made_still_prints_the_text_and_says_why() {
+    let said = super::dispatch::export_qr_text("sonostune1:abc", &Err("too long. Send its text instead.".into()), "film", &Paint { on: false });
+    assert_eq!(said, "sonostune1:abc\n\ntoo long. Send its text instead.\n");
+}
+
+#[test]
 fn history_has_one_command_with_words_and_a_limit() {
     let h = |args: &[&str]| Cli::try_parse_from(["sonostune", "history"].into_iter().chain(args.iter().copied()));
     assert!(matches!(h(&[]).unwrap().command, Some(Cmd::More(MoreCmd::History { cmd: None, limit: 20, .. }))));

@@ -10,7 +10,7 @@ use crate::i18n::msg;
 pub const PREFIX: &str = "sonostune1:";
 
 /// A real profile is a few hundred characters; anything far longer is not one.
-const MAX_LEN: usize = 4000;
+pub const MAX_LEN: usize = 4000;
 
 /// Does this setting belong in a shared profile? The sound of the room, not the volume it is played at, the
 /// light or the lock on the buttons.

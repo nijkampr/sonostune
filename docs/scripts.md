@@ -37,6 +37,8 @@ The music, the TV and the volumes are back when the script ends. Leave out `--al
 
 `history` answers with `enabled`, `kept` (how many entries are kept), `matching` (how many match the words asked for) and `entries`, newest first, each with `at` (seconds since 1970), `time` (UTC text), `room`, `source` (`queue`, `spotify`, `radio`, `file` or `stream`), `title`, `artist` and `album` (the station's name for radio). `history on`, `off`, `clear` and `export` answer with `ok` and `message`.
 
+`seats` answers with `compared` (`trueplay_on` or `room_only`), `seats` (each with `name`, `volume`, `file` and `measured_at`), `result` (`differ`, `none_differ`, `cannot_judge` or `nothing_in_common`), `summary` and `notes` (sentences for a person, in your language), `widest` (null, or `from_hz`, `to_hz`, `db`, `louder` and `quieter`), `bands_too_quiet`, `different_microphones`, `different_software`, `seats_in_other_room`, `bands` (each with `hz`, `levels_db`, one per seat, and `differs`) and `skipped_files`. It only reads saved files. With fewer than two seats it is an error that says how to measure the next.
+
 `blind` answers with `setting` (the key, like `loudness`), `first` and `second` (the two values compared), `was` (what the setting was before, and is again unless `kept`), `rounds` (each with `round`, `a`, `b`, `answer` as `a`, `b` or `same`, and `preferred`, null for `same`), `tally` (`first`, `second` and `same` are counts), `winner` (null for a tie or a test that was stopped), `stopped` and `kept`. A switch's values are `true` and `false`, a level's are numbers. The questions go to stderr and the answers are read from stdin, so only the result is on stdout. Pass `--keep` to keep a winner.
 
 In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
@@ -134,7 +136,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
 | `profiles` | `profiles`: a list of `name`, `saved`, `about` |
-| `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:` |
+| `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:`. `--qr` changes nothing here: a script gets the text |
 | `import` | `ok` and `message`: what was saved, what it sets and what the room leaves out (or that the room couldn't be checked). Errors use the usual shape: a damaged text is `failed` with a message that says to copy it again |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
 | `library` | `servers`: a list of `number`, `name`, `address`, `id` |

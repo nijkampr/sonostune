@@ -48,7 +48,7 @@
 - **More home theatre settings.** Surround speakers, music at the back, delay and crossover ([#87](https://github.com/nijkampr/sonostune/issues/87)).
 - **Why is there no Atmos?** The window and `status --why` say what to check ([#141](https://github.com/nijkampr/sonostune/issues/141)).
 - **Group rooms and fast volume.** The window remembers every room ([#36](https://github.com/nijkampr/sonostune/issues/36)), keeps up with a fast drag ([#37](https://github.com/nijkampr/sonostune/issues/37)) and has a layout for a phone ([#34](https://github.com/nijkampr/sonostune/issues/34)).
-- **Messages that can be translated.** Every text comes from one language file; only English exists so far ([#96](https://github.com/nijkampr/sonostune/issues/96)).
+- **Messages that can be translated.** Every text comes from one language file ([#96](https://github.com/nijkampr/sonostune/issues/96)). Dutch is the first translation ([#210](https://github.com/nijkampr/sonostune/issues/210)).
 - **Safer files and links.** Files are private and capped, and a web link can't lead to your own network ([#74](https://github.com/nijkampr/sonostune/issues/74)).
 - **A start that fits on Windows.** More stack for the program at start ([#155](https://github.com/nijkampr/sonostune/issues/155)).
 - **Old Shoutcast stations.** Radio stations that answer in the old Shoutcast way play ([#65](https://github.com/nijkampr/sonostune/issues/65)).
