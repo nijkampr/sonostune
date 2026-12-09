@@ -614,6 +614,13 @@ pub(super) enum MoreCmd {
         bands: usize,
     },
 
+    /// Show which version of sonostune you have. With --check it asks GitHub once whether a newer one is out, and says what is new and where to download it. Nothing is downloaded or installed
+    Version {
+        /// Ask GitHub for the newest version (the only time sonostune asks)
+        #[arg(long)]
+        check: bool,
+    },
+
     /// Open the window (the same as running sonostune on its own)
     #[command(alias = "gui")]
     Window,

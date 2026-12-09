@@ -38,7 +38,7 @@ sudo apt install libasound2 libgtk-3-0 libxkbcommon0
 
 **Firewall.** Playing a file from your computer and live updates need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. [Troubleshooting](docs/troubleshooting.md#the-firewall) has the steps for each system.
 
-To check that your download is whole, or to build sonostune yourself, see [Install and build](docs/install.md). What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+To check that your download is whole, to build sonostune yourself, or to see if a newer version is out (the **check for a new version** button, or `sonostune version --check`), see [Install and build](docs/install.md). What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## First run
 

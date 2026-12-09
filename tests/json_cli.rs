@@ -278,3 +278,27 @@ fn the_switch_is_named_in_the_error() {
     let o = home.run(&["--json", "--room", "192.0.2.1", "now"]);
     assert!(stdout(&o).contains("SONOSTUNE_NO_NETWORK"), "{}", stdout(&o));
 }
+
+#[test]
+fn version_says_the_version_and_asks_nobody() {
+    let home = Home::new("version");
+    let o = home.run(&["--json", "version"]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = one_line(&o);
+    assert_eq!(v["sonostune"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(v["checked"], false);
+    assert!(v["latest"].is_null() && v["newer"].is_null() && v["page"].is_null());
+    let plain = home.run(&["version"]);
+    assert!(stdout(&plain).contains(env!("CARGO_PKG_VERSION")), "{}", stdout(&plain));
+}
+
+#[test]
+fn version_check_never_reaches_the_network_when_the_guard_is_on() {
+    let home = Home::new("version-check");
+    let o = home.run(&["--json", "version", "--check"]);
+    let v = failed(&o, 1);
+    assert_eq!(v["error"]["code"], "speaker_said_no", "{v}");
+    let plain = home.run(&["version", "--check"]);
+    assert_eq!(plain.status.code(), Some(1));
+    assert!(stdout(&plain).is_empty(), "nothing on stdout: {}", stdout(&plain));
+}
