@@ -474,6 +474,11 @@ impl Auto {
                 profile.push((s, v));
             }
         }
+        // a fixed volume ignores the change: the volume is left out, and the rest is set (said once, with the switch)
+        let volume_fixed = st.caps.fixed_volume && profile.iter().any(|(s, _)| *s == Setting::Volume);
+        if volume_fixed {
+            profile.retain(|(s, _)| *s != Setting::Volume);
+        }
         // a profile never takes the volume above a ceiling: this room's own, or one a rule that fits sets. A ceilings file
         // that can't be read is not "no ceiling": nothing is written, and the person is told what to do (said once)
         if profile.iter().any(|(s, _)| *s == Setting::Volume) {
@@ -534,6 +539,7 @@ impl Auto {
         let warned = self.sync_note(sp, store).or(warned);
         let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
+        let no_note = if volume_fixed { format!("{no_note} {}", msg!("auto-volume-fixed")) } else { no_note };
         let said = match name {
             Some(_) if self.holding => String::new(),
             Some(name) => msg!("auto-switched", profile = name, because = rule.because()),
@@ -822,6 +828,10 @@ impl Auto {
         // the volume from before comes back, but never above the room's ceiling. When the ceilings can't be read the
         // volume is left where it is (it was held under the ceiling when the rule started), and we say so.
         let mut volume_kept = None;
+        // a volume that became fixed meanwhile ignores the write: it is left out
+        if current.caps.fixed_volume {
+            left.retain(|(s, _)| *s != Setting::Volume);
+        }
         if left.iter().any(|(s, _)| *s == Setting::Volume) {
             match ceiling::standing(store, &sp.player().uuid) {
                 Ok(own) => ceiling::cap_sound(&mut left, own),
@@ -3256,6 +3266,28 @@ mod tests {
         let gated = Env { gated: true, ..env(&sp, &store, &wall, &clock, &stop) };
         run(&gated, &mut FakeWake::default(), &mut |_| stop.store(true, Ordering::SeqCst)).unwrap();
         assert_eq!(sp.state().volume, 40, "the room's ceiling, not the rule's 20");
+    }
+
+    #[test]
+    fn a_profile_on_a_fixed_volume_leaves_the_volume_out_sets_the_rest_and_says_so_once() {
+        let (sp, store) = rig();
+        sp.edit(|s| {
+            s.volume = 10;
+            s.caps.fixed_volume = true;
+        });
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(70)), (Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let r = rules(&["tv loud"]);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().unwrap_or_default();
+        assert!(said.contains("volume of this room is fixed") && said.contains("Sonos app"), "{said}");
+        assert_eq!((sp.state().volume, sp.state().sub), (10, 2), "the sub was set, the volume was not");
+        assert!(!sp.writes().contains(&Setting::Volume), "{:?}", sp.writes());
+        // the next look has nothing new to say
+        let again = auto.tick(&sp, &store, &r, MIN, at(5)).unwrap().unwrap_or_default();
+        assert!(!again.contains("fixed"), "{again}");
+        auto.finish(&sp, &store).unwrap();
+        assert_eq!((sp.state().volume, sp.state().sub), (10, 4), "the sub came back");
+        assert!(!sp.writes().contains(&Setting::Volume));
     }
 
     #[test]

@@ -160,6 +160,7 @@ sonostune recover --forget    throw the note away and put nothing back
 ```text
 sonostune window              open the window (the same as running sonostune on its own)
 sonostune serve song.flac     share an audio file on the network without playing it
+sonostune completions zsh     a script that completes commands, room names and profile names when you press Tab
 ```
 
 ## Where the files are
@@ -167,6 +168,21 @@ sonostune serve song.flac     share an audio file on the network without playing
 ```text
 sonostune paths               where sonostune keeps its files
 ```
+
+## Tab completion
+
+`sonostune completions <shell>` prints a script for bash, zsh, fish or powershell. After you load it, Tab finishes commands and options. It also finishes room names (after `--room`, `--from`, `use`, `pin` and `unpin`) and profile names (after `profile` and `export`).
+
+The names come from sonostune's own settings folder, the rooms it saw last time and the profiles you saved. Pressing Tab never asks a speaker, so it is instant. A room that sonostune has not seen yet is not offered: run `sonostune rooms` once.
+
+- **bash:** add `source <(sonostune completions bash)` to `~/.bashrc`. It works with bash 3.2 and newer.
+- **zsh:** run `mkdir -p ~/.zfunc && sonostune completions zsh > ~/.zfunc/_sonostune`. Then put `fpath=(~/.zfunc $fpath)` in `~/.zshrc` before the line with `compinit`, and start a new terminal. If the completion doesn't appear, delete `~/.zcompdump*` and start a new terminal again.
+- **fish:** run `sonostune completions fish > ~/.config/fish/completions/sonostune.fish`.
+- **powershell:** add `sonostune completions powershell | Out-String | Invoke-Expression` to your profile (`$PROFILE` shows where it is).
+
+A backslash or a quote typed inside a name is not matched yet: type the start of the name before it, or use Tab from the start.
+
+The script only asks the program what to offer, so a new version of sonostune completes its new commands without loading a new script. Sonos favourites are not completed: sonostune does not keep them, and finding them would mean asking the speaker.
 
 ## Only on the command line
 

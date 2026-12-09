@@ -800,6 +800,35 @@ fn the_volume_ceiling_says_everything_in_the_language() {
 }
 
 #[test]
+fn a_fixed_volume_says_everything_in_the_language() {
+    use crate::app::announce::{announce, Options};
+    use crate::app::fade::{fade, Opts, Pace};
+    use crate::domain::fade::Way;
+    struct NoWait;
+    impl Pace for NoWait {
+        fn wait(&self, _: std::time::Duration) -> bool {
+            true
+        }
+    }
+    in_language("xx", || {
+        let (sp, store) = (FakeSpeaker::new().with_fixed_volume(), MemStore::default());
+        let opts = Opts { way: Way::Out, length: std::time::Duration::from_secs(300), to: None, only_if_playing: false };
+        let said = fade(&sp, &store, &opts, &NoWait, &mut |_| {}).unwrap_err().to_string();
+        assert!(marked(&said), "{said}");
+        let said = crate::app::ceiling::set(&sp, &store, Some(40), crate::app::ceiling::Via::Window).unwrap_err().to_string();
+        assert!(marked(&said), "{said}");
+        let said = crate::i18n::msg!("window-volume-fixed");
+        assert!(marked(&said), "{said}");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let file = std::env::temp_dir().join(format!("sonostune-fixed-language-{}.mp3", std::process::id()));
+        std::fs::write(&file, b"ID3").unwrap();
+        let r = announce(&[&sp as &dyn crate::app::ports::QueueSpeaker], &crate::app::fakes::FakeHost::default(), &store, &file, &Options::new(Some(50), &stop));
+        let _ = std::fs::remove_file(&file);
+        assert!(marked(&r.failed[0]), "{}", r.failed[0]);
+    });
+}
+
+#[test]
 fn backup_and_restore_say_everything_in_the_language() {
     use crate::app::backup::{load, plan, save, take};
     let apply = |p: &crate::app::backup::Plan, r: &[&dyn crate::app::ports::Speaker], c: &dyn AlarmClock, s: &dyn Store| crate::app::backup::apply(p, r, c, s, &crate::app::backup::Stopper::default());

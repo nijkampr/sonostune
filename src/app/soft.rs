@@ -554,6 +554,19 @@ mod tests {
     }
 
     #[test]
+    fn an_alarm_on_a_fixed_volume_does_not_climb_and_says_so() {
+        let (sp, store) = room();
+        sp.edit(|s| s.caps.fixed_volume = true);
+        let before = sp.state().volume;
+        let (done, lines) = rings(&sp, &store, &on);
+        assert!(done.is_none(), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("volume of Fake Room is fixed")), "{lines:?}");
+        assert!(sp.volumes_written().is_empty() && sp.state().volume == before, "nothing was changed");
+        assert_eq!(store.note_count(), 0);
+        assert_eq!(sp.now_playing().unwrap().state, Play::Playing, "the alarm keeps playing");
+    }
+
+    #[test]
     fn the_music_starting_while_an_alarm_rings_brings_it_up_to_the_volume_it_was_made_for() {
         let (sp, store) = room();
         let (done, lines) = rings(&sp, &store, &on);
