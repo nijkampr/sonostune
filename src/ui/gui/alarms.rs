@@ -88,7 +88,7 @@ impl Climb {
         let stop = Arc::new(AtomicBool::new(false));
         let (flag, ctx) = (stop.clone(), ctx.clone());
         let thread = thread::spawn(move || {
-            climb(&*sp, &*store, &flag, CLIMB_EVERY, &mut |line| {
+            climb(&*sp, &*store, &Waiting(&flag), CLIMB_EVERY, &mut |line| {
                 let _ = say.send(Ok(line.to_string()));
                 ctx.request_repaint();
             })
@@ -106,13 +106,25 @@ impl Climb {
 }
 
 /// Bring this room's soft alarms up when they ring, until `stop`. A room with no soft alarm is not asked anything.
-fn climb(sp: &dyn Device, store: &dyn Store, stop: &AtomicBool, every: Duration, say: &mut dyn FnMut(&str)) {
-    let (pace, mut watch) = (Waiting(stop), soft::Watch::default());
+fn climb(sp: &dyn Device, store: &dyn Store, pace: &dyn Pace, every: Duration, say: &mut dyn FnMut(&str)) {
+    let mut watch = soft::Watch::default();
     let room = sp.player().uuid.clone();
+    let mut unreadable = false;
     loop {
-        // a list that can't be read is looked at too: the step says so
-        if store.load_soft().map_or(true, |l| l.iter().any(|s| s.room == room)) {
-            soft::step(sp, sp, store, &mut watch, &pace, say);
+        match store.load_soft() {
+            // a list that can't be read is said once, not at every look, and said again if it comes back and breaks again
+            Err(e) => {
+                if !unreadable {
+                    say(&msg!("soft-log-cant-read", why = e.to_string()));
+                }
+                unreadable = true;
+            }
+            Ok(list) => {
+                unreadable = false;
+                if list.iter().any(|s| s.room == room) {
+                    soft::step(sp, sp, store, &mut watch, pace, say);
+                }
+            }
         }
         if !pace.wait(every) {
             return;
@@ -435,11 +447,64 @@ mod tests {
         let store = crate::app::fakes::MemStore::default();
         let stop = AtomicBool::new(true);
         let mut lines = Vec::new();
-        climb(&sp, &store, &stop, Duration::from_secs(60), &mut |l| lines.push(l.to_string()));
+        climb(&sp, &store, &Waiting(&stop), Duration::from_secs(60), &mut |l| lines.push(l.to_string()));
         assert!(lines.is_empty(), "nothing to bring up, nothing said: {lines:?}");
-        // with a soft alarm it looks, and still ends at once
+        assert!(sp.actions().is_empty(), "a room with no soft alarm is not asked anything: {:?}", sp.actions());
+        // with a soft alarm it looks, and still ends at once, with the volume where it was and the alarm still kept
         soft::add_where(&sp, &store, &sp.player().clone(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, SOFT_LENGTH, soft::Where::Window).unwrap();
-        climb(&sp, &store, &stop, Duration::from_secs(60), &mut |l| lines.push(l.to_string()));
+        let (volume, kept) = (sp.state().volume, store.load_soft().unwrap());
+        climb(&sp, &store, &Waiting(&stop), Duration::from_secs(60), &mut |l| lines.push(l.to_string()));
+        assert!(sp.volumes_written().is_empty(), "the volume was not touched");
+        assert_eq!((sp.state().volume, store.load_soft().unwrap(), store.note_count()), (volume, kept, 0));
+    }
+
+    /// A pace that waits for nothing: the hook gets the number of the wait (from 1) and says whether to go on.
+    struct Steps<'a>(&'a dyn Fn(usize) -> bool, std::cell::Cell<usize>);
+
+    impl Pace for Steps<'_> {
+        fn wait(&self, _: Duration) -> bool {
+            self.1.set(self.1.get() + 1);
+            (self.0)(self.1.get())
+        }
+    }
+
+    #[test]
+    fn closing_the_window_in_the_middle_of_a_climb_leaves_the_volume_where_the_climb_got_to_and_no_note() {
+        use crate::domain::alarm::SpeakerTime;
+        use crate::domain::{NowPlaying, Play};
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let store = crate::app::fakes::MemStore::default();
+        let start = 10;
+        sp.edit(|s| s.volume = start);
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        sp.set_clock(Some(SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
+        // the alarm that climbs to 30 rings quietly at a third of it
+        soft::add_where(&sp, &store, &sp.player().clone(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, SOFT_LENGTH, soft::Where::Window).unwrap();
+        // the first look finds nothing playing; the music starts; the climb takes a few steps; then the window closes
+        let hook = |n: usize| {
+            if n == 1 {
+                sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+            }
+            n < 6
+        };
+        let mut lines = Vec::new();
+        climb(&sp, &store, &Steps(&hook, Default::default()), Duration::from_secs(5), &mut |l| lines.push(l.to_string()));
+        let v = sp.state().volume;
+        assert!((start + 1..30).contains(&v), "a stopped climb stays where it got to: {v} {lines:?}");
+        assert_eq!(sp.now_playing().unwrap().state, Play::Playing, "the music is not paused");
+        assert_eq!(store.note_count(), 0, "nothing is left to recover");
+        assert_eq!(store.load_soft().unwrap().len(), 1, "the alarm is still a soft one");
+    }
+
+    #[test]
+    fn a_soft_list_that_cannot_be_read_is_said_once_not_at_every_look() {
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let store = crate::app::fakes::MemStore::default();
+        store.fail_soft_loads.store(true, Ordering::SeqCst);
+        let mut lines = Vec::new();
+        climb(&sp, &store, &Steps(&|n| n < 5, Default::default()), Duration::from_secs(5), &mut |l| lines.push(l.to_string()));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("Couldn't read the soft alarms"), "{lines:?}");
     }
 
     #[test]

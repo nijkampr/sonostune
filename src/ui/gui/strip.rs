@@ -58,11 +58,15 @@ enum SleepStart {
     Timer(Option<Duration>),
     /// The timer and a fade over its last part: the time, and the length of the fade.
     Fading(Duration, Duration),
+    /// A fade was asked for but a fade by hand runs: the timer alone, and the person is told there is no fade.
+    NoFade(Duration),
 }
 
-/// A timer with the fade choice on is a timer with a fade, unless the time is too short for it; Off is always just Off.
-fn sleep_start(after: Option<Duration>, fade: bool) -> SleepStart {
+/// A timer with the fade choice on is a timer with a fade, unless the time is too short for it or a fade by hand runs
+/// (`busy`); Off is always just Off.
+fn sleep_start(after: Option<Duration>, fade: bool, busy: bool) -> SleepStart {
     match after {
+        Some(after) if fade && busy => SleepStart::NoFade(after),
         Some(after) if fade && after > SLEEP_FADE => SleepStart::Fading(after, SLEEP_FADE),
         _ => SleepStart::Timer(after),
     }
@@ -91,7 +95,20 @@ struct RunningFade {
     ends: Instant,
     /// A sleep timer's fade that waits for its time, not a fade by hand.
     sleep: bool,
+    /// Set when Off ends a sleep timer's fade: it says nothing more about it.
+    quiet: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
+}
+
+/// What a sleep timer's fade says when it is over, in the window's words. A wait that was stopped has no command to
+/// show; after Off it says nothing at all (an empty answer is not shown).
+fn sleep_fade_note(res: crate::R<sleep::Faded>, quiet: bool) -> Result<String, String> {
+    match res {
+        Ok(d) if d.stopped_waiting => Ok(if quiet { String::new() } else { msg!("window-sleep-fade-stopped") }),
+        Ok(d) if d.trouble => Err(d.said),
+        Ok(d) => Ok(d.said),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 impl RunningFade {
@@ -370,7 +387,9 @@ impl Strip {
             match note {
                 FadeNote::Said(s) => said.push(Ok(s)),
                 FadeNote::Ended(r) => {
-                    said.push(r);
+                    if !matches!(&r, Ok(s) if s.is_empty()) {
+                        said.push(r);
+                    }
                     ended = true;
                 }
             }
@@ -501,12 +520,21 @@ impl Strip {
             self.press(a);
         }
         if let Some(after) = sleeping {
-            match sleep_start(after, self.sleep_fade) {
+            match sleep_start(after, self.sleep_fade, self.fade.is_some()) {
                 SleepStart::Fading(after, length) => self.start_sleep_fade(ui.ctx(), after, length),
-                SleepStart::Timer(after) => {
-                    // Off ends a sleep timer's fade that still waits: the timer it fades under is gone
+                start @ (SleepStart::Timer(_) | SleepStart::NoFade(_)) => {
+                    let after = match start {
+                        SleepStart::NoFade(after) => {
+                            self.notices.push(Ok(msg!("window-sleep-fade-skipped")));
+                            Some(after)
+                        }
+                        SleepStart::Timer(after) => after,
+                        SleepStart::Fading(..) => unreachable!("handled above"),
+                    };
+                    // Off ends a sleep timer's fade that still waits: the timer it fades under is gone, and it says no more
                     if after.is_none() {
                         if let Some(f) = self.fade.as_ref().filter(|f| f.sleep) {
+                            f.quiet.store(true, Ordering::SeqCst);
                             f.stop.store(true, Ordering::SeqCst);
                         }
                     }
@@ -556,7 +584,8 @@ impl Strip {
                         ui.close();
                     }
                 }
-                ui.add_enabled(!fading_by_hand && !waiting, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE)))).on_hover_text(msg!("window-sleep-fade-tip"));
+                let box_ = ui.add_enabled(!fading_by_hand && !waiting, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
+                box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(msg!("window-sleep-fade-busy"));
                 if ui.button(msg!("window-sleep-off")).clicked() {
                     chosen = Some(None);
                     ui.close();
@@ -640,7 +669,7 @@ impl Strip {
             let _ = tx.send(FadeNote::Ended(res));
             ctx.request_repaint();
         });
-        self.fade = Some(RunningFade { stop, rx, ends, sleep: false, thread: Some(thread) });
+        self.fade = Some(RunningFade { stop, rx, ends, sleep: false, quiet: Arc::default(), thread: Some(thread) });
     }
 
     /// The sleep timer with a fade over its last part, on a thread of its own: it waits until the fade is due and then
@@ -656,20 +685,19 @@ impl Strip {
         }
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let (sp, ctx, flag) = (self.sp.clone(), ctx.clone(), stop.clone());
+        let quiet = Arc::new(AtomicBool::new(false));
+        let (sp, ctx, flag, hush) = (self.sp.clone(), ctx.clone(), stop.clone(), quiet.clone());
         let thread = thread::spawn(move || {
             let store = super::store();
             let said = tx.clone();
             let res = sleep::set_fading(&*sp, &*store, after, length, &fade::Waiting(&flag), &mut |m| {
                 let _ = said.send(FadeNote::Said(m.to_string()));
                 ctx.request_repaint();
-            })
-            .map_err(|e| e.to_string())
-            .and_then(|d| if d.trouble { Err(d.said) } else { Ok(d.said) });
-            let _ = tx.send(FadeNote::Ended(res));
+            });
+            let _ = tx.send(FadeNote::Ended(sleep_fade_note(res, hush.load(Ordering::SeqCst))));
             ctx.request_repaint();
         });
-        self.fade = Some(RunningFade { stop, rx, ends: Instant::now() + after, sleep: true, thread: Some(thread) });
+        self.fade = Some(RunningFade { stop, rx, ends: Instant::now() + after, sleep: true, quiet, thread: Some(thread) });
     }
 
     fn picture(&self, ui: &mut egui::Ui) {
@@ -786,12 +814,42 @@ mod tests {
     #[test]
     fn the_sleep_menu_starts_a_fade_only_when_asked_and_never_for_off() {
         let m = |n: u64| Duration::from_secs(n * 60);
-        assert_eq!(sleep_start(Some(m(30)), false), SleepStart::Timer(Some(m(30))));
-        assert_eq!(sleep_start(Some(m(30)), true), SleepStart::Fading(m(30), m(5)));
-        assert_eq!(sleep_start(None, true), SleepStart::Timer(None), "off has nothing to fade");
+        assert_eq!(sleep_start(Some(m(30)), false, false), SleepStart::Timer(Some(m(30))));
+        assert_eq!(sleep_start(Some(m(30)), true, false), SleepStart::Fading(m(30), m(5)));
+        assert_eq!(sleep_start(None, true, false), SleepStart::Timer(None), "off has nothing to fade");
         // a timer no longer than the fade is a plain timer: the fade would be the whole of it
-        assert_eq!(sleep_start(Some(m(5)), true), SleepStart::Timer(Some(m(5))));
+        assert_eq!(sleep_start(Some(m(5)), true, false), SleepStart::Timer(Some(m(5))));
+        // a fade by hand runs: the timer is still set, and the missing fade is told, not dropped
+        assert_eq!(sleep_start(Some(m(30)), true, true), SleepStart::NoFade(m(30)));
+        assert_eq!(sleep_start(Some(m(30)), false, true), SleepStart::Timer(Some(m(30))), "no fade asked for, nothing to tell");
+        assert_eq!(sleep_start(None, true, true), SleepStart::Timer(None));
         assert!(when::MENU_MINUTES.iter().all(|&min| m(min) > SLEEP_FADE), "every menu choice has room for the fade");
+    }
+
+    #[test]
+    fn a_sleep_fade_says_its_own_words_in_the_window() {
+        use crate::app::fakes::{FakeSpeaker, MemStore};
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let stop = AtomicBool::new(true);
+        let res = || sleep::set_fading(&sp, &store, Duration::from_secs(1800), SLEEP_FADE, &fade::Waiting(&stop), &mut |_| {});
+        let said = sleep_fade_note(res(), false).unwrap();
+        assert!(said.contains("fade") && said.contains("timer") && !said.contains("sonostune sleep off") && !said.contains("run:"), "no terminal command in the window: {said}");
+        assert_eq!(sleep_fade_note(res(), true), Ok(String::new()), "after Off nothing more is said");
+        // a trouble and an error still come through as errors
+        let trouble = sleep::Faded { said: "the volume is not back".into(), trouble: true, stopped_waiting: false };
+        assert_eq!(sleep_fade_note(Ok(trouble), true), Err("the volume is not back".into()));
+        assert!(sleep_fade_note(Err("no".into()), true).is_err());
+    }
+
+    #[test]
+    fn a_sleep_fade_on_a_fixed_volume_says_so_and_sets_no_timer() {
+        use crate::app::fakes::{FakeSpeaker, MemStore};
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.caps.fixed_volume = true);
+        let stop = AtomicBool::new(false);
+        let said = sleep_fade_note(sleep::set_fading(&sp, &store, Duration::from_secs(1800), SLEEP_FADE, &fade::Waiting(&stop), &mut |_| {}), false).unwrap_err();
+        assert!(said.contains("is fixed") && said.contains("Nothing was changed"), "{said}");
+        assert!(sp.actions().is_empty(), "no timer was set: {:?}", sp.actions());
     }
 
     #[test]
@@ -820,7 +878,7 @@ mod tests {
             finished.store(true, Ordering::SeqCst);
         });
         let (_tx, rx) = channel();
-        RunningFade { stop, rx, ends: Instant::now(), sleep: false, thread: Some(thread) }.end();
+        RunningFade { stop, rx, ends: Instant::now(), sleep: false, quiet: Arc::default(), thread: Some(thread) }.end();
         assert!(done.load(Ordering::SeqCst), "end() returned before the volume was back");
     }
 }

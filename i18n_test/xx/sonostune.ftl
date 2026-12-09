@@ -4372,3 +4372,9 @@ window-auto-ceiling = xx: volume ceiling
 window-auto-ceiling-hint = xx: none
 # Shown when the pointer rests on the ceiling box.
 window-auto-ceiling-tip = xx: While this rule fits, a volume above this number, 1 to 100, is turned down. This only happens while sonostune runs. Leave it empty for no ceiling.
+# Said in the window when a sleep timer with a fade is stopped while it waits for the fade.
+window-sleep-fade-stopped = xx: The fade was stopped. The sleep timer on the speaker stays and still stops the music, without the fade.
+# Said in the window when a time is picked with the fade choice on while a fade by hand runs.
+window-sleep-fade-skipped = xx: A fade is running, so the sleep timer was set without its fade. Stop the fade, then pick the time again to get both.
+# Shown when the pointer rests on the sleep fade choice while it is greyed out.
+window-sleep-fade-busy = xx: A fade is already running or waiting. Stop it first, then try again.
