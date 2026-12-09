@@ -25,8 +25,8 @@ use crate::app::announce::{self, Report, LONGEST_MESSAGE};
 use crate::app::ports::{Device, MediaHost, QueueSpeaker, Store, Voice};
 use crate::i18n::msg;
 
-/// The volume the slider starts at when the person asks for the announcement's own volume.
-const OWN_VOLUME: i64 = 40;
+/// The lowest volume the slider starts at, so an announcement can't be silent by accident.
+const MIN_OWN_VOLUME: i64 = 5;
 
 /// What is played.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +56,50 @@ pub(super) enum Outcome {
 
 /// Does the work for a request. Stopped from outside through the flag. The real one talks to the speakers; a test's doesn't.
 type Job = Arc<dyn Fn(&Request, &AtomicBool) -> Outcome + Send + Sync>;
+
+/// Why the buttons are grey: something else holds the speaker's volume or the window is busy with it.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(super) enum Wait {
+    /// A restore is open or running.
+    Restoring,
+    /// A profile is held for a while and puts the sound back when it ends.
+    Held,
+    /// A fade is changing the volume.
+    Fading,
+    /// The window is closing: nothing new starts, and no hint is needed.
+    Closing,
+}
+
+impl Wait {
+    /// The cause that is told, when several hold: the window closing first, then a restore, a held profile, a fade.
+    pub(super) fn of(closing: bool, restoring: bool, held: bool, fading: bool) -> Option<Wait> {
+        if closing {
+            Some(Wait::Closing)
+        } else if restoring {
+            Some(Wait::Restoring)
+        } else if held {
+            Some(Wait::Held)
+        } else if fading {
+            Some(Wait::Fading)
+        } else {
+            None
+        }
+    }
+
+    fn hint(self) -> Option<String> {
+        match self {
+            Wait::Restoring => Some(msg!("window-announce-wait-restore")),
+            Wait::Held => Some(msg!("window-announce-wait-held")),
+            Wait::Fading => Some(msg!("window-announce-wait-fade")),
+            Wait::Closing => None,
+        }
+    }
+}
+
+/// Where the own-volume slider starts: the room's volume now, or its ceiling when that is lower, and never silent.
+pub(super) fn own_volume_start(room: i64, ceiling: Option<i64>) -> i64 {
+    room.min(ceiling.unwrap_or(100)).max(MIN_OWN_VOLUME)
+}
 
 /// What the section is doing, for the buttons.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -153,7 +197,9 @@ impl Announcer {
         }
     }
 
-    /// The person said go on to the question about another app's session: run the same request again.
+    /// The person said go on to the question about another app's session: run the same request again. A new request
+    /// can't start while that dialog is open: the section shows only the stop button while a run exists, and the
+    /// question comes only after the run that asked it has ended.
     pub(super) fn go_on(&mut self) {
         if let Some(r) = self.last.clone() {
             self.begin(Request { anyway: true, ..r });
@@ -192,8 +238,10 @@ impl Announcer {
         std::mem::take(&mut self.said)
     }
 
-    /// Draw the section. `can` is false while something else owns the speaker (a measurement, a restore, closing).
-    pub(super) fn ui(&mut self, ui: &mut egui::Ui, can: bool) {
+    /// Draw the section. `wait` says why the buttons are grey while something else owns the speaker's volume.
+    /// `room_volume` and `ceiling` of the shown room decide where the own-volume slider starts.
+    pub(super) fn ui(&mut self, ui: &mut egui::Ui, wait: Option<Wait>, room_volume: i64, ceiling: Option<i64>) {
+        let can = wait.is_none();
         if cfg!(target_os = "android") {
             return;
         }
@@ -225,7 +273,7 @@ impl Announcer {
         ui.horizontal(|ui| {
             let own = self.volume.is_some();
             if toggle(ui, &msg!("window-announce-own-volume"), own).on_hover_text(msg!("window-announce-volume-tip")).clicked() {
-                self.volume = if own { None } else { Some(OWN_VOLUME) };
+                self.volume = if own { None } else { Some(own_volume_start(room_volume, ceiling)) };
             }
             if let Some(v) = &mut self.volume {
                 ui.add(egui::Slider::new(v, 0..=100));
@@ -245,6 +293,9 @@ impl Announcer {
                 }
             }
         });
+        if let Some(hint) = wait.and_then(Wait::hint) {
+            ui.label(mono_sized(hint, 10.0).color(MUTED));
+        }
     }
 
     fn request(&self, what: What) -> Request {
@@ -426,6 +477,23 @@ mod tests {
         a.stop_and_wait(Duration::from_secs(5));
         assert!(!a.running());
         assert_eq!(super::super::panel::close_plan(false, false, a.running(), false, false, false), super::super::panel::Close::Now);
+    }
+
+    #[test]
+    fn the_buttons_say_why_they_are_grey_and_the_slider_starts_sensibly() {
+        assert_eq!(Wait::of(false, false, false, false), None);
+        assert_eq!(Wait::of(false, false, true, true), Some(Wait::Held), "a held profile before a fade");
+        assert_eq!(Wait::of(false, true, true, true), Some(Wait::Restoring));
+        assert_eq!(Wait::of(true, true, true, true), Some(Wait::Closing));
+        assert_eq!(Wait::Closing.hint(), None, "a closing window needs no hint");
+        for w in [Wait::Restoring, Wait::Held, Wait::Fading] {
+            assert!(w.hint().is_some_and(|h| !h.is_empty()));
+        }
+        in_language("xx", || assert!(Wait::Fading.hint().unwrap().starts_with("xx: ")));
+        assert_eq!(own_volume_start(33, None), 33, "the room's own volume");
+        assert_eq!(own_volume_start(33, Some(25)), 25, "or the ceiling when it is lower");
+        assert_eq!(own_volume_start(0, None), MIN_OWN_VOLUME, "never silent");
+        assert_eq!(own_volume_start(80, Some(3)), MIN_OWN_VOLUME);
     }
 
     #[test]

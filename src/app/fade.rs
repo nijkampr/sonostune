@@ -143,6 +143,10 @@ fn may_play(sp: &dyn Speaker) -> bool {
 pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log: &mut dyn FnMut(&str)) -> R<Done> {
     let uuid = sp.player().uuid.clone();
     let room = clean_text(&sp.player().room);
+    // a fixed volume ignores every change: said before anything is touched, even the lock
+    if sp.has_fixed_volume() == Some(true) {
+        return Err(msg!("fade-volume-fixed", room = room.as_str()).into());
+    }
     // one run at a time per room: the lock is held until the volume is back. A loop that holds the room (the automatic
     // profiles, the ceilings) lets go of it for us, and takes it back when we are done.
     let (taken, lent) = super::lease::take_room(store, &uuid)?;
@@ -438,6 +442,21 @@ mod tests {
         let said = msg!("fade-music-left", room = room, now = "unknown", command = command);
         assert!(!said.contains("unknown") && said.contains("could not be read") && said.contains(command), "{said}");
         assert!(msg!("fade-music-left", room = room, now = "20", command = command).contains("left at 20"));
+    }
+
+    #[test]
+    fn a_fixed_volume_refuses_a_fade_up_front_and_changes_nothing() {
+        for way in [Way::In, Way::Out] {
+            let (sp, store) = room(30, true);
+            sp.edit(|s| s.caps.fixed_volume = true);
+            let e = fade(&sp, &store, &opts(way, 5, None), &script(&on), &mut |_| panic!("no line is logged")).unwrap_err().to_string();
+            assert!(e.contains("volume of Fake Room is fixed") && e.contains("Sonos app") && e.contains("try again"), "{e}");
+            assert!(sp.writes().is_empty() && sp.actions().is_empty(), "{way:?}");
+            assert_eq!((sp.state().volume, store.note_count()), (30, 0), "no note, no lock left");
+        }
+        // a speaker that does not say it is fixed goes on as before
+        let (sp, store) = room(30, true);
+        assert!(fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).is_ok());
     }
 
     #[test]

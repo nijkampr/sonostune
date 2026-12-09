@@ -77,7 +77,7 @@ mod tests {
     use crate::domain::Capabilities;
 
     fn st(height: bool, tv: bool, model: &str) -> State {
-        State { caps: Capabilities { sub: false, surrounds: false, height, tv, line_in: false }, model: model.into(), ..Default::default() }
+        State { caps: Capabilities { sub: false, surrounds: false, height, tv, line_in: false, fixed_volume: false }, model: model.into(), ..Default::default() }
     }
 
     #[test]

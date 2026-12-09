@@ -1507,7 +1507,7 @@ mod tests {
     #[test]
     fn a_volume_change_in_a_group_lists_the_group_and_each_room() {
         let (kitchen, den) = (Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }, Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den".into() });
-        let l = Levels { group: 25, rooms: vec![(kitchen, 20), (den, 30)] };
+        let l = Levels { group: 25, rooms: vec![(kitchen, 20), (den, 30)], fixed: Vec::new() };
         assert_eq!(
             ok_in_group("volume -> 25 for the whole group", &l),
             r#"{"version":1,"ok":true,"message":"volume -> 25 for the whole group","group_volume":25,"rooms":[{"room":"Kitchen","uuid":"RINCON_K","volume":20},{"room":"Den","uuid":"RINCON_D","volume":30}]}"#
@@ -1569,7 +1569,7 @@ mod tests {
             r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"atmos_why":null,"transport":"playing","now_playing":"TV"}"#
         );
         sp.edit(|s| {
-            s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
+            s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true, fixed_volume: false };
             s.mute = true;
             s.light = None;
             s.lock = None;

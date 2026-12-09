@@ -23,7 +23,7 @@ use eframe::egui::{self, RichText};
 use crate::i18n::msg;
 
 use super::alarms::Alarms;
-use super::announce::Announcer;
+use super::announce::{Announcer, Wait};
 use super::favourites::Favourites;
 use super::history::History;
 use super::music::Music;
@@ -1655,8 +1655,8 @@ impl Session {
                 } else {
                     self.favourites.ui(ui);
                     self.music.ui(ui);
-                    let free = !self.closing && !self.restore_open();
-                    self.announcer.ui(ui, free);
+                    let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
+                    self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
                 }
                 self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
@@ -2120,6 +2120,11 @@ impl Session {
             return self.group_volume(ui, &rooms);
         }
         section(ui, &msg!("window-section-volume"), None);
+        // a fixed volume ignores the slider, the steps and a ceiling: none of them is shown, and one line says why
+        if self.mirror.caps.fixed_volume {
+            ui.add(egui::Label::new(RichText::new(msg!("window-volume-fixed")).color(MUTED)).wrap());
+            return;
+        }
         let full = ui.available_width();
         let beside = (full >= BUTTONS_BESIDE).then(|| step_button_size(ui));
         ui.horizontal(|ui| {
@@ -2231,6 +2236,11 @@ impl Session {
     /// that puts every room at the level of the group slider.
     fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player]) {
         section(ui, &msg!("window-section-volume-group"), None);
+        // the group's slider moves only rooms that can change: with none, there is no slider, and one line says why
+        if self.levels.as_ref().is_some_and(|l| !l.group_can_change()) {
+            ui.add(egui::Label::new(RichText::new(msg!("window-volume-fixed-group")).color(MUTED)).wrap());
+            return;
+        }
         let full = ui.available_width();
         let beside = (full >= BUTTONS_BESIDE).then(|| step_button_size(ui));
         ui.horizontal(|ui| {
@@ -2258,6 +2268,14 @@ impl Session {
         ui.add_space(6.0);
         ui.label(mono(msg!("window-volume-each-room")).color(MUTED));
         for room in rooms {
+            // a room whose volume is fixed has no slider of its own
+            if self.levels.as_ref().is_some_and(|l| l.is_fixed(room)) {
+                ui.horizontal(|ui| {
+                    ui.label(mono(clean_text(&room.room)).color(PAPER));
+                    ui.label(mono(msg!("window-volume-room-fixed")).color(MUTED));
+                });
+                continue;
+            }
             let mut level = self.room_mirror.get(&room.uuid).copied().unwrap_or(0);
             let r = ui
                 .horizontal(|ui| {

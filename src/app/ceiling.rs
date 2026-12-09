@@ -33,6 +33,10 @@ pub enum Via {
 pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>, via: Via) -> R<String> {
     let me = sp.player();
     let room = clean_text(&me.room);
+    // a ceiling is kept by lowering the volume, which a fixed volume ignores: nothing is saved
+    if level.is_some() && sp.has_fixed_volume() == Some(true) {
+        return Err(Box::new(VolumeFixed { room: room.clone() }));
+    }
     let kept = store.load_ceilings()?;
     let had = ceiling::of(&kept, &me.uuid).is_some();
     store.save_ceilings(&ceiling::with(&kept, &me.uuid, &me.room, level))?;
@@ -82,6 +86,20 @@ pub fn cap_sound(sound: &mut Sound, limit: Option<i64>) {
     }
 }
 
+/// A ceiling that can't be kept because the room's volume is fixed. Typed, so the loop says it once as it is.
+#[derive(Debug)]
+pub struct VolumeFixed {
+    pub room: String,
+}
+
+impl std::fmt::Display for VolumeFixed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&msg!("ceiling-volume-fixed", room = self.room.as_str()))
+    }
+}
+
+impl std::error::Error for VolumeFixed {}
+
 /// Look at one room, and lower it to `limit` when it is above. The volume is set to the limit, not stepped down by what
 /// we saw: two of us (the window and a `ceiling watch`) that both saw 60 must not both take 20 off. The worst case
 /// is a person who turned it below the limit in the same few milliseconds, who gets the limit back, never less.
@@ -90,6 +108,10 @@ pub fn pull(sp: &dyn Speaker, room: &Player, limit: i64) -> R<Option<String>> {
     let was = sp.room_volume(room)?;
     if was <= limit {
         return Ok(None);
+    }
+    // a fixed volume ignores the change: say so instead of trying again at every look
+    if sp.room_last_known_fixed(room) == Some(true) {
+        return Err(Box::new(VolumeFixed { room: clean_text(&room.room) }));
     }
     sp.set_room_volume(room, limit)?;
     let name = clean_text(&room.room);
@@ -139,6 +161,8 @@ impl Guard {
             match pull(sp, &room, limit) {
                 Ok(Some(said)) => news.push(said),
                 Ok(None) => {}
+                // said as it is, and once while it lasts, not wrapped in "could not check it"
+                Err(e) if e.downcast_ref::<VolumeFixed>().is_some() => troubles.push(e.to_string()),
                 Err(e) => troubles.push(msg!("ceiling-cant-check", room = clean_text(&room.room), why = e.to_string())),
             }
         }
@@ -210,6 +234,42 @@ mod tests {
         assert!(!said.contains("comes down"), "20 is under 40: {said}");
         assert_eq!(standing(&store, &sp.player().uuid).unwrap(), Some(40));
         assert!(sp.writes().is_empty(), "setting a ceiling sends nothing to the speaker");
+    }
+
+    #[test]
+    fn a_fixed_volume_refuses_a_ceiling_and_keeps_none() {
+        let (sp, store) = (FakeSpeaker::new().with_fixed_volume(), MemStore::default());
+        let e = set(&sp, &store, Some(40), Via::Terminal).unwrap_err().to_string();
+        assert!(e.contains("volume of Fake Room is fixed") && e.contains("Sonos app") && e.contains("try again"), "{e}");
+        assert_eq!(standing(&store, &sp.player().uuid).unwrap(), None, "nothing was saved");
+        assert!(sp.writes().is_empty());
+        // taking a ceiling away is still allowed: a ceiling from before the volume was fixed can go
+        assert!(set(&sp, &store, None, Via::Terminal).is_ok());
+    }
+
+    #[test]
+    fn the_loop_says_a_fixed_room_once_as_it_is_and_not_as_a_check_that_failed() {
+        let (sp, store, rooms) = trio();
+        store.save_ceilings(&ceiling::with(&[], &rooms[1].uuid, &rooms[1].room, Some(10))).unwrap();
+        sp.fix_volume_of(&rooms[1].uuid);
+        let mut guard = Guard::default();
+        let first = guard.look(&sp, &store, None);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0].contains("volume of Den is fixed") && !first[0].contains("Couldn't") && !first[0].contains("check"), "{first:?}");
+        assert!(guard.look(&sp, &store, None).is_empty(), "not said again while it lasts");
+        assert!(sp.writes().is_empty() && levels(&sp, &rooms) == [10, 20, 30]);
+    }
+
+    #[test]
+    fn a_ceiling_left_on_a_fixed_room_says_so_and_sends_nothing() {
+        let (sp, _, rooms) = trio();
+        sp.fix_volume_of(&rooms[1].uuid);
+        let e = pull(&sp, &rooms[1], 10).unwrap_err().to_string();
+        assert!(e.contains("volume of Den is fixed"), "{e}");
+        assert_eq!(levels(&sp, &rooms), [10, 20, 30]);
+        assert!(sp.writes().is_empty());
+        // a room that is not fixed is pulled down as before
+        assert!(pull(&sp, &rooms[2], 10).unwrap().is_some());
     }
 
     #[test]

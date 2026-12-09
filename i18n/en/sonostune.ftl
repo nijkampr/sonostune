@@ -3415,6 +3415,24 @@ announce-ceiling-unread = Couldn't read the volume limit of { $room } ({ $why })
 # { $room } is a room name.
 announce-volume-unread = Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
 
+# { $room } is a room name.
+fade-volume-fixed = The volume of { $room } is fixed, so a fade can't change it. Nothing was changed. In the Sonos app, open the settings of { $room } and set its volume to variable, then try again.
+# { $room } is a room name.
+ceiling-volume-fixed = The volume of { $room } is fixed, so a ceiling can't keep it down. Nothing was changed. In the Sonos app, open the settings of { $room } and set its volume to variable, then try again.
+# { $room } is a room name. { $flag } is a command line flag: keep it exactly as it is.
+announce-volume-fixed = The volume of { $room } is fixed, so the announcement can't be played at the volume you asked for. Nothing was played. In the Sonos app, open the settings of { $room } and set its volume to variable, or leave out { $flag }, then try again.
+# Said in the window instead of the volume slider, when the volume of the room is fixed.
+window-volume-fixed = The volume of this room is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of this room.
+
+# Said when a change of the volume is asked for and the volume of the room is fixed.
+volume-fixed = The volume of this room is fixed, so it can't be changed. In the Sonos app, open the settings of this room and set its volume to variable, then try again.
+# Said once when a profile or a rule has a volume and the volume of the room is fixed. The rest of the profile is still set.
+auto-volume-fixed = The volume of this room is fixed, so the volume of the profile was left out. To use it, set the volume to variable in the Sonos app.
+# Said in the window instead of the sliders of a group when the volume of every room in it is fixed.
+window-volume-fixed-group = The volume of every room in this group is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of the rooms.
+# Said in the window next to a room of a group whose volume is fixed, in place of its slider.
+window-volume-room-fixed = volume fixed
+
 # { $why } is the reason from the computer.
 announce-note-stays = Everything is back, but the note about the announcement could not be removed ({ $why }). It is harmless: the next command clears it.
 
@@ -4311,3 +4329,10 @@ window-announce-stopping = Stopping and putting the music back.
 window-announce-stopped = Stopped.
 window-announce-declined = Nothing was changed.
 window-announce-crashed = Something went wrong inside sonostune while announcing. Check the volume and the music in the Sonos app.
+
+# Said under the greyed out "say it" buttons, when a restore is open or running.
+window-announce-wait-restore = Waiting for the restore to finish.
+# Said under the greyed out "say it" buttons, when a profile is held for a while.
+window-announce-wait-held = A profile is held for a while and changes the sound. It starts again when that ends.
+# Said under the greyed out "say it" buttons, when a fade changes the volume.
+window-announce-wait-fade = A fade is changing the volume. It starts again when the fade ends.
