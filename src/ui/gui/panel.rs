@@ -592,6 +592,8 @@ pub struct Session {
     /// The favourite a clock rule starts, and the volume to start it at (both as typed).
     auto_play: String,
     auto_volume: String,
+    /// The volume ceiling the new rule sets, as typed (empty is none).
+    auto_ceiling: String,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
     /// Another sonostune runs the loop for this room: this window shows its switch as off and
@@ -1121,6 +1123,7 @@ impl Session {
             auto_lock: None,
             auto_play: String::new(),
             auto_volume: String::new(),
+            auto_ceiling: String::new(),
             autopilot,
             ceiling_loop: None,
             ceiling_retry: Instant::now(),
@@ -1254,6 +1257,8 @@ impl Session {
         }
         // a fade stops and puts the volume back on this path too, not only when the strip is dropped
         self.strip.end_fade();
+        // a soft alarm that is climbing puts the volume back the same way
+        self.alarms.end_climb();
         #[cfg(feature = "measure")]
         self.room.stop_and_wait(auto::PUT_BACK_WAIT);
         CloseOrder::shut_down(&Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
@@ -2886,6 +2891,15 @@ impl Session {
                 }
             });
         }
+        // a ceiling needs a volume the speaker lets us change, and it holds for rules that group rooms too
+        if self.mirror.caps.fixed_volume {
+            self.auto_ceiling.clear();
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono(msg!("window-auto-ceiling")));
+                ui.add(egui::TextEdit::singleline(&mut self.auto_ceiling).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0)).on_hover_text(msg!("window-auto-ceiling-tip"));
+            });
+        }
         // music for a clock rule: a time and no source, and not in the demo, which has no favourites
         if self.auto_trigger == Trigger::Any && !self.auto_from.trim().is_empty() && self.auto_what != AutoWhat::Join && !crate::adapters::demo::active() {
             ui.horizontal_wrapped(|ui| {
@@ -2908,7 +2922,7 @@ impl Session {
                 AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
-            let music = auto::Music { favourite: &self.auto_play, volume: &self.auto_volume };
+            let music = auto::Music { favourite: &self.auto_play, volume: &self.auto_volume, ceiling: &self.auto_ceiling };
             result = Some(auto::add_rule_from_form_with_music(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }, music));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
@@ -2918,6 +2932,7 @@ impl Session {
                 self.auto_lock = None;
                 self.auto_play.clear();
                 self.auto_volume.clear();
+                self.auto_ceiling.clear();
             }
         }
         if let Some(r) = result {

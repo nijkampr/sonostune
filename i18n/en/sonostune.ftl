@@ -4353,3 +4353,23 @@ window-auto-play-volume-hint = volume
 auto-play-volume-stays = The volume stays where it is, so it does not get louder under music you chose.
 # In the list of what was left alone because it changed since: the music a rule started.
 recover-item-music = the music
+# { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. Said in the window after a soft alarm is made.
+soft-added-window = It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is open. If it is closed, the alarm still rings, but only at volume { $start }, softer than you asked for.
+# The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
+window-alarm-soft = start soft, over { $time }
+# Shown under the alarm row while the soft choice is on.
+window-alarm-soft-note = A soft alarm starts quiet and climbs to its volume, but only while sonostune is open. If it is closed, the alarm still rings, but quietly.
+# The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
+window-sleep-fade = fade out over the last { $time }
+# Shown when the pointer rests on the sleep fade choice.
+window-sleep-fade-tip = The fade only runs while sonostune is open. If you close it, the sleep timer still stops the music, but without the fade.
+# Shown beside the stop button while a sleep timer with a fade waits for its fade.
+window-sleep-fade-waiting = fades out at the end
+# Shown when the pointer rests on the stop button of a sleep timer with a fade.
+window-sleep-fade-stop-hover = Stopping this, or closing the window, ends the fade. The sleep timer on the speaker stays and still stops the music.
+# The label of the box for a rule's volume ceiling, in the rule form.
+window-auto-ceiling = volume ceiling
+# Hint in the ceiling box. Leave it empty for no ceiling.
+window-auto-ceiling-hint = none
+# Shown when the pointer rests on the ceiling box.
+window-auto-ceiling-tip = While this rule fits, a volume above this number, 1 to 100, is turned down. This only happens while sonostune runs. Leave it empty for no ceiling.
