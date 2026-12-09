@@ -30,9 +30,37 @@ pub struct UpnpSpeaker {
     /// Whether the speaker has a line-in: asked once, the answer does not change.
     line_in: Mutex<Option<bool>>,
     /// The last answer to whether the volume is fixed. Kept when a later ask fails, so the window's slider doesn't come and go.
-    fixed: Mutex<Option<bool>>,
+    fixed: Mutex<FixedKnown>,
+    /// The same for the other rooms this speaker is asked about (by unit id), so a room's answer is kept between questions.
+    rooms_fixed: Mutex<std::collections::HashMap<String, RoomFixed>>,
     /// The model name (is it a Sonos Amp, does it play Atmos): asked once, the answer does not change.
     amp: Mutex<AmpKnown>,
+}
+
+/// What we know about whether the volume of this speaker is fixed.
+#[derive(Default)]
+struct FixedKnown {
+    /// The last answer. Kept when a later ask fails, so the window's slider doesn't come and go.
+    last: Option<bool>,
+    /// The speaker said it has no such question: that does not change, so it is not asked again.
+    absent: bool,
+}
+
+/// What we know about another room's fixed volume.
+struct RoomFixed {
+    fixed: bool,
+    /// When it was asked; None when the room said it has no such question (never asked again).
+    at: Option<Instant>,
+}
+
+/// How long another room's answer is believed without asking again.
+const FIXED_FOR: Duration = Duration::from_secs(60);
+
+/// How one ask about a fixed volume went.
+enum Asked {
+    Is(bool),
+    Absent,
+    Failed,
 }
 
 /// What we know about the speaker's model.
@@ -77,7 +105,7 @@ pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)>
 
 impl UpnpSpeaker {
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(None), amp: Mutex::new(AmpKnown::Unknown) }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown) }
     }
 
     /// The room layout, from the cache when it's recent.
@@ -111,19 +139,64 @@ impl UpnpSpeaker {
         }
         *known
     }
-    /// Is the volume set to fixed? Read with the one cheap RenderingControl question for it (nothing is changed). A speaker
-    /// that has no such question, or can't answer right now, counts as not fixed: hiding the slider of a speaker that has one
-    /// is worse than showing one that does nothing.
-    fn fixed_volume_answer(&self) -> Option<bool> {
-        let mut known = self.fixed.lock().unwrap_or_else(|e| e.into_inner());
+    /// One ask whether the volume is fixed: the one cheap RenderingControl question for it (nothing is changed). No lock is
+    /// held while it waits for the speaker.
+    fn ask_fixed(&self) -> Asked {
         match self.call(RENDER, "GetOutputFixed", "<InstanceID>0</InstanceID>") {
-            Ok(b) => *known = tag(&b, "CurrentFixed").map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")).or(*known),
-            // the speaker answered that it has no such question: it is not fixed
-            Err(e) if soap_error(e.as_ref()).is_some_and(|s| s.is_absent()) => *known = Some(false),
-            // it could not be reached or failed this time right now: the last answer stands
-            Err(_) => {}
+            Ok(b) => tag(&b, "CurrentFixed").map_or(Asked::Failed, |v| Asked::Is(matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))),
+            // the speaker answered that it has no such question: it is not fixed, and that stays so
+            Err(e) if soap_error(e.as_ref()).is_some_and(|s| s.is_absent()) => Asked::Absent,
+            // it could not be reached or failed this time: the last answer stands
+            Err(_) => Asked::Failed,
         }
-        *known
+    }
+    /// Is the volume set to fixed? Asked fresh, and kept. A speaker that has no such question, or can't answer and was never
+    /// heard from, counts as not fixed: hiding the slider of a speaker that has one is worse than showing one that does nothing.
+    fn fixed_volume_answer(&self) -> Option<bool> {
+        if self.fixed.lock().unwrap_or_else(|e| e.into_inner()).absent {
+            return Some(false);
+        }
+        let asked = self.ask_fixed();
+        let mut known = self.fixed.lock().unwrap_or_else(|e| e.into_inner());
+        match asked {
+            Asked::Is(v) => known.last = Some(v),
+            Asked::Absent => (known.absent, known.last) = (true, Some(false)),
+            Asked::Failed => {}
+        }
+        known.last
+    }
+    /// The last answer, for what runs often (a slider, a key press): asked only when it was never asked. The poll's `read`
+    /// keeps it fresh.
+    fn last_known_fixed_answer(&self) -> Option<bool> {
+        let last = self.fixed.lock().unwrap_or_else(|e| e.into_inner()).last;
+        last.or_else(|| self.fixed_volume_answer())
+    }
+    /// The same for any room of the house. `fresh` asks again (and keeps the answer); otherwise an answer less than a
+    /// minute old is believed. A room that said it has no such question is never asked again.
+    fn room_fixed_answer(&self, room: &Player, fresh: bool) -> Option<bool> {
+        if room.uuid == self.player.uuid {
+            return if fresh { self.fixed_volume_answer() } else { self.last_known_fixed_answer() };
+        }
+        {
+            let kept = self.rooms_fixed.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(k) = kept.get(&room.uuid) {
+                if k.at.is_none() || (!fresh && k.at.is_some_and(|at| at.elapsed() < FIXED_FOR)) {
+                    return Some(k.fixed);
+                }
+            }
+        }
+        let asked = UpnpSpeaker::new(room.clone()).ask_fixed();
+        let mut kept = self.rooms_fixed.lock().unwrap_or_else(|e| e.into_inner());
+        match asked {
+            Asked::Is(fixed) => {
+                kept.insert(room.uuid.clone(), RoomFixed { fixed, at: Some(Instant::now()) });
+            }
+            Asked::Absent => {
+                kept.insert(room.uuid.clone(), RoomFixed { fixed: false, at: None });
+            }
+            Asked::Failed => {}
+        }
+        kept.get(&room.uuid).map(|k| k.fixed)
     }
     fn known_line_in(&self) -> bool {
         self.line_in_answer().unwrap_or(true)
@@ -402,6 +475,10 @@ impl Speaker for UpnpSpeaker {
 
     fn has_fixed_volume(&self) -> Option<bool> {
         self.fixed_volume_answer()
+    }
+
+    fn last_known_fixed(&self) -> Option<bool> {
+        self.last_known_fixed_answer()
     }
 
     fn read(&self) -> R<State> {
@@ -694,7 +771,11 @@ impl Speaker for UpnpSpeaker {
     }
 
     fn room_has_fixed_volume(&self, room: &Player) -> Option<bool> {
-        UpnpSpeaker::new(room.clone()).fixed_volume_answer()
+        self.room_fixed_answer(room, true)
+    }
+
+    fn room_last_known_fixed(&self, room: &Player) -> Option<bool> {
+        self.room_fixed_answer(room, false)
     }
 
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {

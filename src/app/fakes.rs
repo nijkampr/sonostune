@@ -829,6 +829,10 @@ impl FakeSpeaker {
 }
 
 impl Speaker for FakeSpeaker {
+    // the kept answer, with no read (a test that counts reads must not see this one)
+    fn last_known_fixed(&self) -> Option<bool> {
+        Some(self.state.lock().unwrap().caps.fixed_volume)
+    }
     fn software(&self) -> Option<String> {
         self.software.lock().unwrap().clone()
     }
@@ -2142,6 +2146,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
     fn has_line_in(&self) -> Option<bool> { (**self).has_line_in() }
     fn has_fixed_volume(&self) -> Option<bool> { (**self).has_fixed_volume() }
+    fn last_known_fixed(&self) -> Option<bool> { (**self).last_known_fixed() }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
     fn play_web(&self, u: &str, t: &str, live: bool) -> R<()> { (**self).play_web(u, t, live) }
     fn play(&self) -> R<()> { (**self).play() }
@@ -2164,6 +2169,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn hand_over(&self, l: &Player, n: &str) -> R<()> { (**self).hand_over(l, n) }
     fn room_volume(&self, r: &Player) -> R<i64> { (**self).room_volume(r) }
     fn room_has_fixed_volume(&self, r: &Player) -> Option<bool> { (**self).room_has_fixed_volume(r) }
+    fn room_last_known_fixed(&self, r: &Player) -> Option<bool> { (**self).room_last_known_fixed(r) }
     fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { (**self).set_room_volume(r, v) }
     fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }
     fn snapshot_group_volume(&self, l: &Player) -> R<()> { (**self).snapshot_group_volume(l) }

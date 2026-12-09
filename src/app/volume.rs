@@ -78,8 +78,14 @@ pub fn levels(sp: &dyn Speaker) -> Option<Levels> {
     let g = group_of(sp)?;
     let group = sp.group_volume(&g.lead).ok()?;
     let rooms = g.rooms.iter().map(|p| Some((p.clone(), sp.room_volume(p).ok()?))).collect::<Option<Vec<_>>>()?;
-    let fixed = g.rooms.iter().filter(|p| sp.room_has_fixed_volume(p) == Some(true)).map(|p| p.uuid.clone()).collect();
+    let fixed = g.rooms.iter().filter(|p| sp.room_last_known_fixed(p) == Some(true)).map(|p| p.uuid.clone()).collect();
     Some(Levels { group, rooms, fixed })
+}
+
+/// Does every room of the group have its volume fixed? Then a change of the group moves nothing, and is refused. A room that
+/// can't say counts as not fixed.
+fn all_fixed(sp: &dyn Speaker, g: &Group) -> bool {
+    g.rooms.iter().all(|p| sp.room_last_known_fixed(p) == Some(true))
 }
 
 fn names(rooms: &[Player]) -> String {
@@ -114,6 +120,9 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, volume: i64, way: Way, undoable:
     let Some(g) = group else {
         return change(sp, store, Setting::Volume, Value::Level(volume), undoable);
     };
+    if all_fixed(sp, &g) {
+        return Err(msg!("volume-fixed").into());
+    }
     let before = undoable.then(|| read_levels(sp, &g));
     let rooms = names(&g.rooms);
     if way == Way::LevelAll {
@@ -149,16 +158,20 @@ pub fn step(sp: &dyn Speaker, store: &dyn Store, delta: i64, way: Way, undoable:
     let group = if way == Way::Group { group_of(sp) } else { None };
     let Some(g) = group else {
         let me = sp.player();
-        if sp.has_fixed_volume() == Some(true) {
+        // an undo step reads the room anyway, and that read says it; otherwise the last answer does
+        let read = if undoable { sp.read().ok() } else { None };
+        if read.as_ref().map_or_else(|| sp.last_known_fixed() == Some(true), |st| st.caps.fixed_volume) {
             return Err(msg!("volume-fixed").into());
         }
         if undoable {
-            let read = sp.read().ok();
             control::keep_undo(store, &me.uuid, read.map(|st| st.sound()).as_ref());
         }
         let now = sp.step_room_volume(me, delta)?;
         return Ok(Setting::Volume.describe(Value::Level(now)));
     };
+    if all_fixed(sp, &g) {
+        return Err(msg!("volume-fixed").into());
+    }
     let before = undoable.then(|| read_levels(sp, &g));
     // Sonos wants the snapshot before every change, a step included
     sp.snapshot_group_volume(&g.lead)?;
@@ -175,7 +188,7 @@ pub fn set_room(sp: &dyn Speaker, store: &dyn Store, room: &Player, volume: i64,
     if room.uuid == sp.player().uuid {
         return change(sp, store, Setting::Volume, Value::Level(volume), undoable);
     }
-    if sp.room_has_fixed_volume(room) == Some(true) {
+    if sp.room_last_known_fixed(room) == Some(true) {
         return Err(msg!("volume-fixed").into());
     }
     let group = group_of(sp);
@@ -601,6 +614,31 @@ mod tests {
             assert!(sp.writes().is_empty(), "{:?}", sp.writes());
             assert_eq!(levels_of(&sp, &rooms), [10, 20, 30]);
         }
+    }
+
+    #[test]
+    fn a_group_of_fixed_rooms_refuses_a_group_change_and_a_group_with_one_that_can_change_does_not() {
+        for undoable in [true, false] {
+            let (sp, store, rooms) = trio();
+            sp.fix_volume_of(&rooms[1].uuid);
+            sp.fix_volume_of(&rooms[2].uuid);
+            // Kitchen can still change: the group moves
+            assert!(set(&sp, &store, 40, Way::Group, undoable).is_ok());
+            assert!(step(&sp, &store, 5, Way::Group, undoable).is_ok());
+            sp.edit(|s| s.caps.fixed_volume = true);
+            for way in [Way::Group, Way::LevelAll] {
+                let e = set(&sp, &store, 50, way, undoable).unwrap_err().to_string();
+                assert!(e.contains("is fixed") && e.contains("Sonos app"), "{e}");
+            }
+            assert!(step(&sp, &store, 5, Way::Group, undoable).unwrap_err().to_string().contains("is fixed"));
+        }
+        let (sp, store, rooms) = trio();
+        sp.edit(|s| s.caps.fixed_volume = true);
+        sp.fix_volume_of(&rooms[1].uuid);
+        sp.fix_volume_of(&rooms[2].uuid);
+        let before = sp.group_log().len();
+        assert!(set(&sp, &store, 50, Way::Group, true).is_err());
+        assert_eq!(sp.group_log().len(), before, "no group call was sent");
     }
 
     #[test]

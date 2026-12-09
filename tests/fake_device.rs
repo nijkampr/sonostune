@@ -191,6 +191,10 @@ impl Fake {
     fn player(&self) -> Player {
         UpnpNetwork.resolve(&self.addr).expect("find the fake")
     }
+    /// How many times this fake was asked whether its volume is fixed.
+    fn asked_fixed(&self) -> u32 {
+        ASKED.lock().unwrap().get(&self.addr).copied().unwrap_or(0)
+    }
     fn speaker(&self) -> UpnpSpeaker {
         UpnpSpeaker::new(self.player())
     }
@@ -234,6 +238,9 @@ fn layout(addr: &str, satellites: bool) -> String {
         r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room" WifiEnabled="0" EthLink="1"{map}>{sats}</ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
     )
 }
+
+/// How many times each fake (by address) was asked whether its volume is fixed.
+static ASKED: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 
 fn defaults() -> HashMap<String, String> {
     [
@@ -526,7 +533,14 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
     let arg = |k: &str| inner(body, k).ok_or(402u16);
     Ok(match action {
         // only a Port, an Amp or a Connect can have its volume fixed; the others say no
-        "GetOutputFixed" => format!("<CurrentFixed>{}</CurrentFixed>", s.get("OutputFixed").map_or("0", String::as_str)),
+        "GetOutputFixed" => {
+            // counted, so a test can see it is not asked more than it should be; a speaker without it says so like the others
+            *ASKED.lock().unwrap().entry(s.get("self").cloned().unwrap_or_default()).or_default() += 1;
+            if s.contains_key("NoOutputFixed") {
+                return Err(401);
+            }
+            format!("<CurrentFixed>{}</CurrentFixed>", s.get("OutputFixed").map_or("0", String::as_str))
+        }
         "GetVolume" => format!("<CurrentVolume>{}</CurrentVolume>", get(s, "Volume")?),
         "GetMute" => format!("<CurrentMute>{}</CurrentMute>", get(s, "Mute")?),
         "GetBass" => format!("<CurrentBass>{}</CurrentBass>", get(s, "Bass")?),
@@ -4796,6 +4810,46 @@ fn a_fixed_volume_is_read_hides_the_slider_and_refuses_fade_and_ceiling() {
     // and a command that goes through anyway changes nothing on a fixed volume
     sp.write(sonostune::domain::Setting::Volume, sonostune::domain::Value::Level(40)).unwrap();
     assert_eq!(f.get("Volume"), "12");
+}
+
+#[test]
+fn a_speaker_without_the_question_is_not_fixed_and_is_not_asked_again() {
+    let f = Fake::start();
+    f.set("NoOutputFixed", "1");
+    let sp = f.speaker();
+    assert_eq!(sp.has_fixed_volume(), Some(false));
+    assert_eq!(f.asked_fixed(), 1);
+    // it would say yes now, but "no such question" was the answer and it does not change
+    f.unset("NoOutputFixed");
+    states::fixed_volume(&f);
+    assert_eq!(sp.has_fixed_volume(), Some(false));
+    assert!(!sp.read().unwrap().caps.fixed_volume);
+    assert_eq!(sp.last_known_fixed(), Some(false));
+    assert_eq!(f.asked_fixed(), 1, "never asked again");
+}
+
+#[test]
+fn the_last_answer_serves_the_often_asked_and_every_room_keeps_its_own() {
+    let (f, other) = (Fake::start(), Fake::start());
+    let sp = f.speaker();
+    // never asked: the first ask goes to the speaker, then the answer is kept
+    assert_eq!(sp.last_known_fixed(), Some(false));
+    states::fixed_volume(&f);
+    assert_eq!(sp.last_known_fixed(), Some(false), "kept: the speaker is not asked again");
+    assert_eq!(f.asked_fixed(), 1);
+    assert_eq!(sp.has_fixed_volume(), Some(true), "a fresh ask learns it");
+    assert_eq!(sp.last_known_fixed(), Some(true));
+    // another room: kept by its unit id on this speaker
+    let room = Player { uuid: "RINCON_OTHER".into(), ..other.player() };
+    states::fixed_volume(&other);
+    assert_eq!(sp.room_last_known_fixed(&room), Some(true));
+    assert_eq!(sp.room_last_known_fixed(&room), Some(true));
+    assert_eq!(other.asked_fixed(), 1, "asked once");
+    other.set("fail:GetOutputFixed", "1");
+    assert_eq!(sp.room_has_fixed_volume(&room), Some(true), "a fresh ask that fails keeps the answer");
+    assert_eq!(sp.room_last_known_fixed(&room), Some(true));
+    // this room is answered from the same kept answer
+    assert_eq!(sp.room_last_known_fixed(&sp.player().clone()), Some(true));
 }
 
 #[test]

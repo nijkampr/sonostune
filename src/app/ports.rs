@@ -47,6 +47,11 @@ pub trait Speaker: Send + Sync {
     fn has_fixed_volume(&self) -> Option<bool> {
         self.read().ok().map(|s| s.caps.fixed_volume)
     }
+    /// The same, from the last answer, for what runs often (a slider, a key press). Asked only when it was never asked; the
+    /// window's poll keeps it fresh. None when it can't be told.
+    fn last_known_fixed(&self) -> Option<bool> {
+        self.has_fixed_volume()
+    }
     fn media(&self) -> R<Media>;
     fn set_media(&self, media: &Media) -> R<()>;
     /// Point the speaker at a URL and start it.
@@ -104,6 +109,11 @@ pub trait Speaker: Send + Sync {
     /// Is the volume of one room (any speaker answers for it) set to fixed? None when it can't be told.
     fn room_has_fixed_volume(&self, _room: &Player) -> Option<bool> {
         None
+    }
+    /// The same, from the last answer (for the window's levels and the ceiling loop). Asked only when never asked, or when
+    /// the answer is a minute old.
+    fn room_last_known_fixed(&self, room: &Player) -> Option<bool> {
+        self.room_has_fixed_volume(room)
     }
     /// Set the volume of one room (any speaker answers for it), on that room alone.
     fn set_room_volume(&self, _room: &Player, _volume: i64) -> R<()> {

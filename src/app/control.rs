@@ -28,7 +28,7 @@ pub fn change(sp: &dyn Speaker, store: &dyn Store, setting: Setting, value: Valu
             return Err(why.into());
         }
         keep_undo(store, &sp.player().uuid, read.map(|st| st.sound()).as_ref());
-    } else if setting == Setting::Volume && sp.has_fixed_volume() == Some(true) {
+    } else if setting == Setting::Volume && sp.last_known_fixed() == Some(true) {
         // the same refusal without a read of everything: a slider or a key press must not write to a fixed volume either
         return Err(msg!("volume-fixed").into());
     }

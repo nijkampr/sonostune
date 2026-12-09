@@ -110,7 +110,7 @@ pub fn pull(sp: &dyn Speaker, room: &Player, limit: i64) -> R<Option<String>> {
         return Ok(None);
     }
     // a fixed volume ignores the change: say so instead of trying again at every look
-    if sp.room_has_fixed_volume(room) == Some(true) {
+    if sp.room_last_known_fixed(room) == Some(true) {
         return Err(Box::new(VolumeFixed { room: clean_text(&room.room) }));
     }
     sp.set_room_volume(room, limit)?;
