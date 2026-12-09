@@ -3123,7 +3123,7 @@ clock-missed-busy = At { $time } another sonostune was using the room, so this d
 ## The window: clock rules on a phone
 
 window-clock-title = Clock rules
-window-clock-where = Clock rules run by themselves while the phone is at home, even with the app closed. A computer running sonostune auto is the other way.
+window-clock-where = Clock rules run by themselves while the phone is at home, even with the app closed. Sonostune running on a computer or as the background service is the other way.
 window-clock-only = Only rules with a time and no source (any) run with the app closed. Rules for the TV or music need the app open, or a computer.
 window-clock-exact = The phone runs them on the minute.
 window-clock-late = "Alarms & reminders" is off for sonostune, so a rule can run up to an hour late. Switch it on in the phone's settings to run them on the minute.
@@ -3290,11 +3290,11 @@ window-share-paste-hint = paste a shared profile
 window-share-name-hint = name (if you want another)
 window-share-import = import
 # { $name } is the name of a profile.
-cli-share-qr = Scan this with the phone's camera. On a phone with the sonostune Android test build, it opens sonostune and asks before it saves '{ $name }'. Nothing changes on a speaker.
+cli-share-qr = Scan this with the phone's camera. On a phone with the sonostune app for Android, it opens sonostune and asks before it saves '{ $name }'. Nothing changes on a speaker.
 # Said when the terminal has no colours, so the code is drawn light on dark.
 cli-share-qr-dark = The code is drawn for a terminal with a dark background. If yours is light, it may not scan: use a dark one, or send the text.
 # { $name } is the name of a profile.
-window-share-code = Scan this code with the phone's camera to save '{ $name }'. It needs the sonostune Android test build on the phone, which asks before it saves.
+window-share-code = Scan this code with the phone's camera to save '{ $name }'. It needs the sonostune app for Android on the phone, which asks before it saves.
 window-share-code-small = There is no room here to draw the code big enough for a phone to read. Make the window wider, or send the text.
 # What a screen reader says for the picture of the code.
 window-share-code-label = code of the shared profile, for a phone to scan
@@ -3560,7 +3560,7 @@ cli-ceiling-stopping = stopping
 
 # Window: the switch for a room's volume ceiling, and its hover help.
 window-ceiling = volume ceiling
-window-ceiling-tip = The volume in this room is turned down when it goes above this level, whoever raised it. It works while this window is open, whether the automatic profiles are on or off, and while sonostune runs in a terminal. With sonostune closed, nothing keeps it. Off means no ceiling, and turning it off changes nothing on the speaker.
+window-ceiling-tip = The volume in this room is turned down when it goes above this level, whoever raised it. It works while this window is open, whether the automatic profiles are on or off, and while sonostune runs on a computer or as the background service. With sonostune closed and no service, nothing keeps it. Off means no ceiling, and turning it off changes nothing on the speaker.
 ## Back up the whole system and put it back (src/app/backup.rs)
 ## { $command } is a command to type. Keep it exactly as it is.
 
@@ -3914,9 +3914,9 @@ window-fade-out = fade out over { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
 window-fade-in = fade in to the volume the room has now, over { $time }
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
-window-fade-in-hover = A fade in is for starting quietly, and the window fades up to the volume the room has now. Pause the music first. To climb from the volume it has now up to a louder one while music plays, type: { $command }
+window-fade-in-hover = A fade in starts quietly and fades up to the volume the room has now. Pause the music first, then try again.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
-window-fade-in-playing = Music is already playing on { $room }. The window fades up to the volume the room has now, so it has nowhere to climb. Pause the music first, then try again. To climb to a louder volume while music plays, type: { $command }
+window-fade-in-playing = Music is already playing on { $room }. A fade in starts quietly, so pause the music first, then try again.
 # { $room } is a room name. Said in the window when there is no volume to fade up to.
 window-fade-bad-target = The volume on { $room } is 0, so there is nothing to fade up to. Turn the volume up, then try again.
 # The button that stops a fade that runs. It puts the volume back.
@@ -4358,6 +4358,8 @@ window-section-announce = say something
 window-announce-hint = Type what the speaker should say, or play a sound file. The music comes back afterwards.
 window-announce-text-hint = What should it say?
 window-announce-say = say it
+# Shown on the greyed out say button when no words are typed yet.
+window-announce-say-tip = Type what the speaker should say first.
 window-announce-sound = play a sound
 window-announce-sound-tip = Pick a sound file from this computer, like a doorbell.
 window-announce-here = this room
@@ -4521,12 +4523,10 @@ window-subfit-button = find the best sub level
 window-subfit-tip = Plays the noise at a few sub levels, one after the other, and says which one blends best with the bar. The sub goes back to where it was at the end.
 # Heading above the chart of the sub at each level.
 window-subfit-title = the sub at each level
-# { $from } and { $to } are frequencies in Hz.
-window-subfit-chart = Each line is the sound from { $from } to { $to } Hz at one sub level, with its average taken out. The flatter the line, the better the sub and the bar blend.
+window-subfit-chart = Each line is the sound across the bass at one sub level, with its average taken out. The flatter the line, the better the sub and the bar blend.
 # Said when no sub level is clearly the flattest. There is no option to type in it.
 window-subfit-no-winner = No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or run the helper again with the room as quiet as you can.
-# { $from } and { $to } are frequencies in Hz.
-window-subfit-too-few = The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the computer closer to the sub, or turn the volume up a little, then try again.
+window-subfit-too-few = The microphone did not hear enough of the bass to judge. Move the computer closer to the sub, or turn the volume up a little, then try again.
 # Button: set the sub to the level that came out best. { $level } is a sub level like +4.
 window-subfit-use = use this level ({ $level })
 # Button: keep the sub as it is and hide the result.
@@ -4594,7 +4594,7 @@ soft-added-window = It starts at volume { $start } and climbs to { $to } over { 
 # The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
 window-alarm-soft = start soft, over { $time }
 # Shown under the alarm row while the soft choice is on.
-window-alarm-soft-note = A soft alarm starts quiet and climbs to its volume, but only while sonostune is open. If it is closed, the alarm still rings, but quietly.
+window-alarm-soft-note = A soft alarm starts quiet and climbs to its volume, but only while sonostune is open. If it is closed, the alarm still rings, but only at its start volume, softer than you asked for.
 # The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
 window-sleep-fade = fade out over the last { $time }
 # Shown when the pointer rests on the sleep fade choice.

@@ -392,6 +392,14 @@ pub mod tests {
     }
 
     #[test]
+    fn no_message_has_an_em_or_en_dash() {
+        for (name, text) in [("English", english()), ("Dutch", dutch())] {
+            let found: Vec<(usize, &str)> = text.lines().enumerate().filter(|(_, l)| l.contains('\u{2014}') || l.contains('\u{2013}')).map(|(n, l)| (n + 1, l)).collect();
+            assert!(found.is_empty(), "{name} has a dash (use a comma, a colon or a new sentence): {found:?}");
+        }
+    }
+
+    #[test]
     fn every_dutch_message_fills_in_the_same_values_and_selects_on_the_same_keys() {
         let english = english().replace("\r\n", "\n");
         let nl: std::collections::HashMap<_, _> = messages(&dutch()).into_iter().collect();

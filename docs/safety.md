@@ -7,7 +7,7 @@ Anything sonostune changes on the speaker to do its job goes back when it is don
 - **A measurement** puts the volume, the measured setting (Trueplay or another), the source and the group back. The noise never plays louder than volume 40. See [Measuring](measuring.md).
 - **A fade,** an announcement and a profile for a while (`--for`) put the volume, the music and the sound back. See [Playing music](music.md) and [Rules, timers and alarms](rules-and-timers.md).
 - **Moving music** and **switching to a line-in** put the rooms back if they fail half way. See [Rooms, groups and sources](rooms.md).
-- **After a kill or a power cut,** a note on disk lets the next start put back what still looks like ours. It leaves what you changed yourself. `sonostune recover` does it by hand, and `sonostune recover --forget` throws the note away.
+- **After a kill or a power cut,** a note on disk lets the next start put back what still looks like ours. It leaves what you changed yourself. `sonostune recover` does it by hand, and `sonostune recover --forget` throws the note away. **On Windows,** stopping the background service by force (the Task Manager, `taskkill /f`, a sign-out or a shutdown) gives it no time to put the sound back, so a room it was changing stays as it was until the next start of sonostune or the service, which puts it back from the note. See [The background service](service.md).
 - **Undo** puts back the sound from before your last change, for each room.
 - **UPnP.** sonostune never changes the speaker's UPnP switch. See [Troubleshooting](troubleshooting.md).
 

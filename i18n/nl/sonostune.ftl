@@ -3120,7 +3120,7 @@ clock-missed-busy = Om { $time } gebruikte een andere sonostune de kamer, dus di
 ## The window: clock rules on a phone
 
 window-clock-title = Tijdregels
-window-clock-where = Tijdregels werken uit zichzelf zolang de telefoon thuis is, ook met de app dicht. Een computer waarop sonostune auto draait, is de andere manier.
+window-clock-where = Tijdregels werken uit zichzelf zolang de telefoon thuis is, ook met de app dicht. Sonostune op een computer of als achtergronddienst is de andere manier.
 window-clock-only = Alleen regels met een tijd en zonder bron (any) werken met de app dicht. Regels voor de tv of muziek hebben de app open nodig, of een computer.
 window-clock-exact = De telefoon voert ze op de minuut uit.
 window-clock-late = "Wekkers en herinneringen" staat uit voor sonostune, dus een regel kan tot een uur te laat worden uitgevoerd. Zet het aan in de instellingen van de telefoon om ze op de minuut uit te voeren.
@@ -3289,13 +3289,13 @@ window-share-name-hint = naam (als je een andere wilt)
 window-share-import = importeren
 
 # { $name } is the name of a profile.
-cli-share-qr = Scan dit met de camera van de telefoon. Op een telefoon met de sonostune Android-testversie opent het sonostune en vraagt het eerst of '{ $name }' bewaard mag worden. Er verandert niets op een speaker.
+cli-share-qr = Scan dit met de camera van de telefoon. Op een telefoon met de sonostune-app voor Android opent het sonostune en vraagt het eerst of '{ $name }' bewaard mag worden. Er verandert niets op een speaker.
 
 # Said when the terminal has no colours, so the code is drawn light on dark.
 cli-share-qr-dark = De code is getekend voor een terminal met een donkere achtergrond. Is die van jou licht, dan lukt scannen misschien niet: gebruik een donkere, of stuur de tekst.
 
 # { $name } is the name of a profile.
-window-share-code = Scan deze code met de camera van de telefoon om '{ $name }' te bewaren. Dit werkt met de sonostune Android-testversie op de telefoon, die eerst vraagt voor hij iets bewaart.
+window-share-code = Scan deze code met de camera van de telefoon om '{ $name }' te bewaren. Dit werkt met de sonostune-app voor Android op de telefoon, die eerst vraagt voor hij iets bewaart.
 
 window-share-code-small = Hier is geen ruimte om de code groot genoeg te tekenen voor een telefoon. Maak het venster breder, of stuur de tekst.
 
@@ -3563,7 +3563,7 @@ cli-ceiling-stopping = stoppen
 
 # Window: the switch for a room's volume ceiling, and its hover help.
 window-ceiling = volumegrens
-window-ceiling-tip = Het volume in deze kamer wordt zachter gezet als het boven dit niveau komt, wie het ook hoger zette. Het werkt zolang dit venster open is, ook als de automatische profielen aan of uit staan, en terwijl sonostune in een terminal draait. Als sonostune dicht is, houdt niets de grens vast. Uit betekent geen grens, en uitzetten verandert niets op de speaker.
+window-ceiling-tip = Het volume in deze kamer wordt zachter gezet als het boven dit niveau komt, wie het ook hoger zette. Het werkt zolang dit venster open is, ook als de automatische profielen aan of uit staan, en zolang sonostune op een computer draait of als achtergronddienst. Als sonostune dicht is en er geen dienst draait, houdt niets de grens vast. Uit betekent geen grens, en uitzetten verandert niets op de speaker.
 ## Back up the whole system and put it back (src/app/backup.rs)
 ## { $command } is a command to type. Keep it exactly as it is.
 
@@ -3922,9 +3922,9 @@ window-fade-out = uitfaden over { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
 window-fade-in = infaden naar het volume dat de kamer nu heeft, over { $time }
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
-window-fade-in-hover = Een fade in is om zacht te beginnen, en het venster fade op naar het volume dat de kamer nu heeft. Zet de muziek eerst op pauze. Om van het huidige volume omhoog te gaan naar een hoger volume terwijl er muziek speelt, typ je: { $command }
+window-fade-in-hover = Een fade in begint zacht en fade op naar het volume dat de kamer nu heeft. Zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
-window-fade-in-playing = Op { $room } speelt al muziek. Het venster fade op naar het volume dat de kamer nu heeft, dus er is geen ruimte om te stijgen. Zet de muziek eerst op pauze en probeer het opnieuw. Om naar een hoger volume te gaan terwijl er muziek speelt, typ je: { $command }
+window-fade-in-playing = Op { $room } speelt al muziek. Een fade in begint zacht, dus zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. Said in the window when there is no volume to fade up to.
 window-fade-bad-target = Het volume van { $room } is 0, dus er is niets om naartoe te faden. Zet het volume omhoog en probeer het opnieuw.
 # The button that stops a fade that runs. It puts the volume back.
@@ -4368,6 +4368,9 @@ window-announce-text-hint = Wat moet hij zeggen?
 
 window-announce-say = zeg het
 
+# Shown on the greyed out say button when no words are typed yet.
+window-announce-say-tip = Typ eerst wat de speaker moet zeggen.
+
 window-announce-sound = speel een geluid af
 
 window-announce-sound-tip = Kies een geluidsbestand van deze computer, zoals een deurbel.
@@ -4568,12 +4571,10 @@ window-subfit-button = zoek het beste subniveau
 window-subfit-tip = Speelt de ruis op een paar subniveaus na elkaar af en zegt welk niveau het best bij de balk past. De sub gaat aan het eind terug naar waar hij stond.
 # Heading above the chart of the sub at each level.
 window-subfit-title = de sub op elk niveau
-# { $from } and { $to } are frequencies in Hz.
-window-subfit-chart = Elke lijn is het geluid van { $from } tot { $to } Hz op één subniveau, met het gemiddelde eruit gehaald. Hoe vlakker de lijn, hoe beter de sub en de balk bij elkaar passen.
+window-subfit-chart = Elke lijn is het geluid over de bas op één subniveau, met het gemiddelde eruit gehaald. Hoe vlakker de lijn, hoe beter de sub en de balk bij elkaar passen.
 # Said when no sub level is clearly the flattest. There is no option to type in it.
 window-subfit-no-winner = Geen duidelijke winnaar. De subniveaus verschillen minder dan deze meting kan onderscheiden. Vertrouw op je oren, of draai de hulp opnieuw met de kamer zo stil mogelijk.
-# { $from } and { $to } are frequencies in Hz.
-window-subfit-too-few = De microfoon hoorde te weinig van { $from } tot { $to } Hz om te kunnen oordelen. Zet de computer dichter bij de sub, of zet het volume iets harder, en probeer het opnieuw.
+window-subfit-too-few = De microfoon hoorde te weinig van de bas om te kunnen oordelen. Zet de computer dichter bij de sub, of zet het volume iets harder, en probeer het opnieuw.
 # Button: set the sub to the level that came out best. { $level } is a sub level like +4.
 window-subfit-use = gebruik dit niveau ({ $level })
 # Button: keep the sub as it is and hide the result.
@@ -4641,7 +4642,7 @@ soft-added-window = Hij begint op volume { $start } en stijgt in { $length } naa
 # The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
 window-alarm-soft = zacht beginnen, over { $time }
 # Shown under the alarm row while the soft choice is on.
-window-alarm-soft-note = Een zachte wekker begint stil en stijgt naar zijn volume, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar zacht.
+window-alarm-soft-note = Een zachte wekker begint stil en stijgt naar zijn volume, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar alleen op het beginvolume, zachter dan je vroeg.
 # The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
 window-sleep-fade = uitfaden over de laatste { $time }
 # Shown when the pointer rests on the sleep fade choice.

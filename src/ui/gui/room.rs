@@ -860,7 +860,7 @@ impl Room {
         if !f.hz.is_empty() && !lines.is_empty() {
             plot::lines(ui, &f.hz, &lines, 130.0);
             plot::legend_for(ui, &lines);
-            ui.add(egui::Label::new(mono(msg!("window-subfit-chart", from = format!("{:.0}", crate::domain::subfit::FROM_HZ), to = format!("{:.0}", crate::domain::subfit::TO_HZ))).color(MUTED)).wrap());
+            ui.add(egui::Label::new(mono(msg!("window-subfit-chart")).color(MUTED)).wrap());
         }
         ui.add(egui::Label::new(RichText::new(&f.verdict).color(PAPER)).wrap());
         // the result is about the sub as it was: if it was moved since, it no longer fits

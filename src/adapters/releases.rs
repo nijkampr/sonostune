@@ -36,15 +36,20 @@ fn said_for(status: u16) -> String {
     }
 }
 
+/// The agent: https only and no redirect, so the one address above is the only place it ever talks to.
+fn agent() -> Agent {
+    // ring, like the web link check (see adapters/web.rs)
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let tls = TlsConfig::builder().provider(TlsProvider::Rustls).unversioned_rustls_crypto_provider(Arc::new(provider)).build();
+    let config = Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).https_only(true).max_redirects(0).http_status_as_error(false).user_agent("sonostune").tls_config(tls).build();
+    Agent::new_with_config(config)
+}
+
 impl Releases for GithubReleases {
     fn latest(&self) -> R<Release> {
         crate::adapters::demo::refuse()?;
-        // ring, like the web link check (see adapters/web.rs)
-        #[allow(deprecated)]
-        let provider = rustls::crypto::ring::default_provider();
-        let tls = TlsConfig::builder().provider(TlsProvider::Rustls).unversioned_rustls_crypto_provider(Arc::new(provider)).build();
-        let config = Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).user_agent("sonostune").tls_config(tls).build();
-        let mut answer = Agent::new_with_config(config)
+        let mut answer = agent()
             .get(ADDRESS)
             .header("Accept", "application/vnd.github+json")
             .call()
@@ -61,6 +66,16 @@ impl Releases for GithubReleases {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agent_speaks_https_only_and_follows_no_redirect() {
+        let agent = agent();
+        assert!(agent.config().https_only());
+        assert_eq!(agent.config().max_redirects(), 0);
+        assert!(ADDRESS.starts_with("https://"));
+        // a redirect is an answer that is not 200, and it is said so
+        assert!(said_for(301).contains("301"));
+    }
 
     #[test]
     fn the_tag_and_the_notes_are_all_that_is_kept() {

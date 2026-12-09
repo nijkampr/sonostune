@@ -289,7 +289,9 @@ impl Announcer {
         });
         ui.horizontal(|ui| {
             let words = self.text.trim().to_string();
-            if ui.add_enabled(can && !words.is_empty(), egui::Button::new(mono_sized(msg!("window-announce-say"), 11.5))).clicked() {
+            let say = ui.add_enabled(can && !words.is_empty(), egui::Button::new(mono_sized(msg!("window-announce-say"), 11.5)));
+            let say = if can && words.is_empty() { say.on_disabled_hover_text(msg!("window-announce-say-tip")) } else { say };
+            if say.clicked() {
                 self.begin(self.request(What::Words(words)));
             }
             #[cfg(not(target_os = "android"))]
