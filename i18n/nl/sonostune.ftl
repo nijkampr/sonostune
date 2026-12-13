@@ -4915,3 +4915,5 @@ service-left-title = De achtergronddienst heeft je nodig bij dit:
 service-left-once = Dit zie je maar één keer. De volgende keer dat je kijkt is het weg.
 window-service-left-ok = Begrepen
 recover-left-not-kept = Sonostune kon geen bericht voor je bewaren over { $room }. Misschien is de schijf vol, of mag sonostune niet schrijven in zijn instellingenmap. Maak ruimte vrij of kijk de rechten van die map na. Sonostune houdt vast wat het vond en probeert het zelf opnieuw.
+recover-left-busy = Sonostune kon nu even geen bericht voor je bewaren over { $room }, omdat een andere sonostune de lijst gebruikte. Er gaat niets verloren. Sonostune houdt vast wat het vond en probeert het zo zelf opnieuw. Blijft dit gebeuren, sluit dan de andere sonostune-vensters en -opdrachten.
+service-left-not-cleared = Sonostune kon dat bericht niet weghalen, dus het blijft staan. Probeer het zo nog een keer. Lukt het steeds niet, kijk dan of sonostune mag schrijven in zijn instellingenmap.

@@ -4827,3 +4827,7 @@ service-left-once = This is shown once. It is gone the next time you look.
 window-service-left-ok = Got it
 # { $room } is a room name.
 recover-left-not-kept = Sonostune could not save a message for you about { $room }. The disk may be full, or sonostune may not be allowed to write in its settings folder. Free some space or check the rights of that folder. Sonostune keeps what it found and tries again by itself.
+# { $room } is a room name. The message could not be kept only because another sonostune was using the list at that moment.
+recover-left-busy = Sonostune could not save a message for you about { $room } just now, because another sonostune was using the list. Nothing is lost. Sonostune keeps what it found and tries again by itself in a moment. If this keeps happening, close the other sonostune windows and commands.
+# Shown in the window when pressing the Got it button did not work.
+service-left-not-cleared = Sonostune could not take that message away, so it stays. Try again in a moment. If it keeps failing, check that sonostune may write in its settings folder.

@@ -827,19 +827,23 @@ impl Store for FileStore {
 
     // read, change and write again under a lock file: the service and the window are separate programs, and the rooms of the
     // service start together
-    fn add_left(&self, left: &crate::domain::left::Left) -> bool {
+    fn add_left(&self, left: &crate::domain::left::Left) -> Result<(), crate::app::ports::NotKept> {
+        use crate::app::ports::NotKept;
         if self.recorded.has(left) {
-            return true;
+            return Ok(());
         }
         let kept = crate::app::ports::locked(self, "service-left", || {
             let list = crate::domain::left::add(self.load_left(), left.clone(), left.at);
             self.file("service-left").and_then(|p| self.write(p, &crate::domain::left::to_text(&list))).is_ok()
-        })
-        .unwrap_or(false);
-        if kept {
-            self.recorded.note(left);
+        });
+        match kept {
+            Some(true) => {
+                self.recorded.note(left);
+                Ok(())
+            }
+            Some(false) => Err(NotKept::CantWrite),
+            None => Err(NotKept::Busy),
         }
-        kept
     }
 
     fn forget_left(&self, left: &crate::domain::left::Left) {
@@ -1648,7 +1652,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let store = FileStore::at(dir);
                     for i in 0..4 {
-                        store.add_left(&entry(t, i));
+                        store.add_left(&entry(t, i)).unwrap();
                         if i == 1 {
                             // "Got it" for the first one, while the others add theirs
                             store.clear_left(&[entry(t, 0)]);
@@ -1664,6 +1668,46 @@ mod tests {
         let left = FileStore::at(dir).load_left();
         assert_eq!(left.len(), 12, "{left:?}");
         assert!(left.iter().all(|l| !l.uuid.ends_with("_0")), "a cleared entry stayed: {left:?}");
+    }
+
+    /// The interleaving is forced, not hoped for: this test holds the list's lock itself, the way another program does in the
+    /// middle of its read, change and write. A clear or an add that does not take the lock gets in anyway and changes the file.
+    fn hold_the_list(store: &FileStore) -> Box<dyn Send> {
+        match store.lock_raw("service-left").unwrap() {
+            LockOutcome::Got(g) => g,
+            _ => panic!("the lock is free"),
+        }
+    }
+
+    fn one_entry(n: u64) -> crate::domain::left::Left {
+        crate::domain::left::Left::new(&format!("RINCON_{n}"), "Den", crate::domain::left::Why::TooOld, 1_000 + n, 90_000, "sub was 4")
+    }
+
+    #[test]
+    fn clearing_the_list_waits_for_the_lock_and_changes_nothing_while_it_is_held() {
+        let store = temp_store("left-clear-lock");
+        store.add_left(&one_entry(1)).unwrap();
+        let held = hold_the_list(&store);
+        assert!(!store.clear_left(&[one_entry(1)]), "turned away: the list is in use");
+        assert_eq!(store.load_left().len(), 1, "nothing was removed while another program held the lock");
+        drop(held);
+        assert!(store.clear_left(&[one_entry(1)]));
+        assert!(store.load_left().is_empty());
+    }
+
+    #[test]
+    fn adding_to_the_list_while_the_lock_is_held_is_busy_and_writes_nothing() {
+        use crate::app::ports::NotKept;
+        let store = temp_store("left-add-lock");
+        let held = hold_the_list(&store);
+        assert_eq!(store.add_left(&one_entry(2)), Err(NotKept::Busy));
+        assert!(store.load_left().is_empty());
+        drop(held);
+        store.add_left(&one_entry(2)).unwrap();
+        // a folder that can't be written is another thing than a busy list
+        let blocked = temp_store("left-add-blocked");
+        fs::create_dir_all(blocked.dir().unwrap().join("service-left")).unwrap();
+        assert_eq!(blocked.add_left(&one_entry(3)), Err(NotKept::CantWrite));
     }
 
     fn some_tuning(at: u64) -> Tuning {

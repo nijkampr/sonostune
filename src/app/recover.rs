@@ -12,7 +12,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::announce::put_source_back;
-use super::ports::{aside_lock, job_slot, locked, stale_slot, BrokenNote, Identity, LockOutcome, Speaker, Store};
+use super::ports::{aside_lock, job_slot, locked, stale_slot, BrokenNote, Identity, LockOutcome, NotKept, Speaker, Store};
 use super::rulegroup::{self, Undone};
 use super::retry::retry;
 use crate::domain::left::{Left, Why};
@@ -212,8 +212,8 @@ pub fn recover_noting(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
 
 /// Keep it for a person, when this is the service. False when it could not be kept: the caller then leaves the note where it
 /// is, so what happened is found again at the next look and nobody is left without the message.
-fn keep_for_person(store: &dyn Store, left: Left) -> bool {
-    !NOTING.with(|n| n.get()) || store.add_left(&left)
+fn keep_for_person(store: &dyn Store, left: Left) -> Result<(), NotKept> {
+    if NOTING.with(|n| n.get()) { store.add_left(&left) } else { Ok(()) }
 }
 
 /// The note this entry is about is gone for good (only when it really was deleted): remember it no more.
@@ -243,15 +243,20 @@ pub fn deliver_aside(store: &dyn Store, room: &str, name: &str) {
             // can't be read right now: it stays and is tried again
             Err(_) => return,
         };
-        if store.add_left(&entry) && store.clear_note(&key).is_ok() {
+        if store.add_left(&entry).is_ok() && store.clear_note(&key).is_ok() {
             store.forget_left(&entry);
         }
     });
 }
 
-/// What a recovery says when the message for the person could not be kept: the note stays and it is tried again.
-fn not_kept(store: &dyn Store, uuid: &str, room: &str) -> Recovery {
-    Recovery::Pending(stuck(store, uuid, room, vec![msg!("recover-left-not-kept", room = room)]))
+/// What a recovery says when the message for the person could not be kept: the note stays and it is tried again. A list that
+/// is only busy and one that can't be written say different things, because what to do is different.
+fn not_kept(store: &dyn Store, uuid: &str, room: &str, why: NotKept) -> Recovery {
+    let said = match why {
+        NotKept::Busy => msg!("recover-left-busy", room = room),
+        NotKept::CantWrite => msg!("recover-left-not-kept", room = room),
+    };
+    Recovery::Pending(stuck(store, uuid, room, vec![said]))
 }
 
 /// Like [recover], for a caller that holds the room's lock already. A room has two note slots: the one of a job that
@@ -311,8 +316,8 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
         // kept for a person first, then the note goes: a kill in between gives the message twice, never not at all. A note of
         // which nothing can be read has no date: it counts as one note, so a note that can't be removed is not entered again
         let entry = Left::new(&uuid, &room, Why::Unusable, unix_now(), 0, "").of_note(1);
-        if !keep_for_person(store, entry.clone()) {
-            return not_kept(store, &uuid, &room);
+        if let Err(why) = keep_for_person(store, entry.clone()) {
+            return not_kept(store, &uuid, &room, why);
         }
         let stays = clear(store, &uuid);
         if stays.is_none() {
@@ -340,7 +345,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
         // too long ago to know what is ours: told what it held, and nothing is written
         // the same order: kept first, then the note goes. The note's own date makes it one entry however often it is found
         let entry = Left::new(&uuid, &room, Why::TooOld, unix_now(), age, &note.held()).of_note(note.since.max(1));
-        if !keep_for_person(store, entry.clone()) {
+        if let Err(why) = keep_for_person(store, entry.clone()) {
             // the list can't take the message now: the note moves aside, so the room is free for its loops, and the service
             // keeps trying to enter the message from there. Only a note that can't be moved stays and holds the room.
             // One place aside per room: when it is taken (by a note, a damaged one too), this note stays and the room waits, so
@@ -354,7 +359,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             if moved == Some(true) {
                 return Recovery::Done(None);
             }
-            return not_kept(store, &uuid, &room);
+            return not_kept(store, &uuid, &room, why);
         }
         let stays = clear(store, &uuid);
         if stays.is_none() {
@@ -1084,10 +1089,30 @@ mod tests {
         let again = aged(auto_note(), STALE_AFTER + 60);
         let kept = Left::new(ME, "Fake Room", Why::TooOld, unix_now(), STALE_AFTER + 60, "sub was 4").of_note(again.since);
         let other = MemStore::default();
-        other.add_left(&kept);
+        other.add_left(&kept).unwrap();
         other.save_note(&again).unwrap();
         recover_noting(&sp, &other);
         assert_eq!((other.note_count(), other.load_left().len()), (0, 1), "at worst the same entry again, never two and never none");
+    }
+
+    #[test]
+    fn a_busy_list_and_a_list_that_cannot_be_written_each_say_their_own_thing() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let sp = FakeSpeaker::new();
+        let said = |busy: bool| {
+            let store = MemStore::default();
+            store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+            // the place aside is taken, so the note can't move out of the way and the person is told
+            store.save_note(&Note { room: stale_slot(ME), ..aged(auto_note(), STALE_AFTER + 600) }).unwrap();
+            store.busy_left.store(busy, SeqCst);
+            store.fail_left.store(!busy, SeqCst);
+            let Recovery::Pending(said) = recover_noting(&sp, &store) else { panic!("pending") };
+            assert!(store.load_note(ME).unwrap().is_some(), "the note stays");
+            said
+        };
+        let (busy, cant) = (said(true), said(false));
+        assert!(busy.contains("another sonostune was using the list") && !busy.contains("disk"), "{busy}");
+        assert!(cant.contains("The disk may be full") && !cant.contains("another sonostune"), "{cant}");
     }
 
     #[test]
@@ -1226,7 +1251,7 @@ mod tests {
         store.save_note(&Note { name: "N2".into(), ..aged(auto_note(), STALE_AFTER + 60) }).unwrap();
         *store.after_load.lock().unwrap() = Some((stale_slot(ME), Box::new(|store: &MemStore| {
             let n1 = store.load_note(&stale_slot(ME)).unwrap().unwrap();
-            assert!(store.add_left(&Left::new(ME, "N1", Why::TooOld, unix_now(), 1, "").of_note(n1.since.max(1))));
+            store.add_left(&Left::new(ME, "N1", Why::TooOld, unix_now(), 1, "").of_note(n1.since.max(1))).unwrap();
             store.clear_note(&stale_slot(ME)).unwrap();
             store.fail_left.store(true, std::sync::atomic::Ordering::SeqCst);
             recover_noting(&FakeSpeaker::new(), store);

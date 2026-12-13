@@ -1550,6 +1550,10 @@ pub struct MemStore {
     left: Mutex<Vec<crate::domain::left::Left>>,
     /// The list of what could not be put back can't be written.
     pub fail_left: AtomicBool,
+    /// The list of what could not be put back is locked by another program: adding to it is turned away as busy.
+    pub busy_left: AtomicBool,
+    /// Taking entries away from the list fails while this is set.
+    pub fail_clear_left: AtomicBool,
     /// Run once, right after the note under this key was read: another process getting in between a read and what follows.
     #[allow(clippy::type_complexity)]
     pub after_load: Mutex<Option<(String, Box<dyn FnOnce(&MemStore) + Send>)>>,
@@ -1948,22 +1952,29 @@ impl Store for MemStore {
     fn load_left(&self) -> Vec<crate::domain::left::Left> {
         self.left.lock().unwrap().clone()
     }
-    fn add_left(&self, left: &crate::domain::left::Left) -> bool {
+    fn add_left(&self, left: &crate::domain::left::Left) -> Result<(), crate::app::ports::NotKept> {
+        use crate::app::ports::NotKept;
+        if self.busy_left.load(Ordering::SeqCst) {
+            return Err(NotKept::Busy);
+        }
         if self.fail_left.load(Ordering::SeqCst) {
-            return false;
+            return Err(NotKept::CantWrite);
         }
         if self.recorded.has(left) {
-            return true;
+            return Ok(());
         }
         let mut list = self.left.lock().unwrap();
         *list = crate::domain::left::add(std::mem::take(&mut list), left.clone(), left.at);
         self.recorded.note(left);
-        true
+        Ok(())
     }
     fn forget_left(&self, left: &crate::domain::left::Left) {
         self.recorded.forget(left);
     }
     fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
+        if self.fail_clear_left.load(Ordering::SeqCst) {
+            return false;
+        }
         let mut list = self.left.lock().unwrap();
         *list = crate::domain::left::without(std::mem::take(&mut list), seen);
         true

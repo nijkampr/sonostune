@@ -1326,6 +1326,14 @@ fn what_the_service_could_not_put_back_and_the_speaker_check_say_everything_in_t
             let said = crate::app::service::left_text(&Left::new("RINCON_A", "Den", why, 1, 90_000, "sub was 4"));
             assert!(marked(&said) && said.contains("Den"), "{said}");
         }
+        let store = crate::app::fakes::MemStore::default();
+        let entry = Left::new("RINCON_A", "Den", Why::Moved, 1, 0, "");
+        store.add_left(&entry).unwrap();
+        store.fail_clear_left.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(crate::app::service::got_it(&store, &entry).is_some_and(|m| marked(&m)));
+        for id in [crate::i18n::msg!("recover-left-busy", room = "Den"), crate::i18n::msg!("recover-left-not-kept", room = "Den")] {
+            assert!(marked(&id) && id.contains("Den"), "{id}");
+        }
         let report = crate::app::service::left_report(&[Left::new("RINCON_A", "Den", Why::Moved, 1, 0, "")]).unwrap();
         assert!(report.lines().all(marked) && marked(&crate::app::service::left_once()), "{report}");
         // a speaker that is another room now, and one that does not answer, each say so in the language

@@ -341,6 +341,15 @@ impl std::fmt::Display for NotASpeaker {
 
 impl std::error::Error for NotASpeaker {}
 
+/// Why a message for the person could not be kept. Told apart by type, never by reading a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotKept {
+    /// Another program holds the list's lock for too long. Nothing is wrong with the disk; the next try may work.
+    Busy,
+    /// The list can't be written: a full disk, or no rights on the settings folder.
+    CantWrite,
+}
+
 /// The key of the note slot of a job that works on a room a loop lent it. The loop's own note keeps the room's key.
 pub fn job_slot(room: &str) -> String {
     format!("{room}-job")
@@ -792,10 +801,11 @@ pub trait Store: Send + Sync {
     fn load_left(&self) -> Vec<crate::domain::left::Left> {
         Vec::new()
     }
-    /// Keep one more. It replaces the entry of the same room, kind and note. False when it could not be kept (the list is
-    /// locked by another program for too long, or can't be written): the caller must not count on a person being told.
-    fn add_left(&self, _left: &crate::domain::left::Left) -> bool {
-        true
+    /// Keep one more. It replaces the entry of the same room, kind and note. An error when it could not be kept, and the
+    /// error says which of the two it was: the list is locked by another program for too long (`Busy`), or it can't be
+    /// written (`CantWrite`). The caller must not count on a person being told.
+    fn add_left(&self, _left: &crate::domain::left::Left) -> Result<(), NotKept> {
+        Ok(())
     }
     /// This note is gone for good: forget that it was entered, so a later note with the same date counts as a new one.
     fn forget_left(&self, _left: &crate::domain::left::Left) {}
