@@ -18,7 +18,7 @@ The main checkout `<repo>` stays on whatever the owner has open; touch it only f
 - Stage explicit files only, never `git add -A` or `git add .`.
 
 ## Commits
-- Commit `<what and why>` in plain words. End the message with the trailer `Co-Authored-By: Claude <model name> <noreply@anthropic.com>`.
+- Commit `<what and why>` in plain words. No attribution lines in commits, tags or PR bodies: no `Co-Authored-By` trailer for Claude and no "Generated with" line.
 - Never a `Claude-Session:` line or a session link, in commits, tags or PR bodies.
 - Never `--no-verify`.
 
@@ -31,7 +31,7 @@ Run all of it, redirect the output to a file and read the tail:
 
 ## PR
 - `gh pr create --base main`. Write the body to a file first and fill in every section of `.github/pull_request_template.md` (what changes and why, how you tested it, the real-speaker line). Say what the PR does, how it was tested, and a short note for the reviewer.
-- Put `Closes #<issue>` in the body, and end the body with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+- Put `Closes #<issue>` in the body when the PR fixes an issue.
 - Do not comment on the issue. The coordinator posts `PR open: #N. In review now.` from your report.
 
 ## Stop line
@@ -39,4 +39,5 @@ Run all of it, redirect the output to a file and read the tail:
 - Never poll CI (no `gh pr checks --watch`, no `gh run watch`), never merge, never `--admin`, never push to `main`. The coordinator waits for CI and merges.
 - If a push is rejected, retry once normally, then stop and report the error.
 - Stop only processes you started, by PID.
+- A product question, or an action that cannot be undone: report it to the coordinator and stop. Leave `PROGRESS.md` alone, the coordinator keeps it.
 - Return conclusions and file:line pointers, not file dumps.
