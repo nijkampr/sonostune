@@ -52,7 +52,14 @@ An entry is kept when:
 - a note could not be used (damaged, or from another version).
 - a room's address answers as another speaker and the room could not be found.
 
-The last one goes by itself when the room answers as itself again, also after the service was started over. An entry holds the room's name and id, the time, the date of the note it is about, and for an old note a short description of what stayed changed (the settings' names, in the language of the day it was written). The other texts are made when the entry is shown. It holds no account data and no part of a notice. Two old notes of one room are two entries. The entry is kept before the note is deleted, so a stop in between can give the message twice and never not at all. When the list can't be written (a full disk, no rights on the folder), the old note is moved aside to `<room id>-stale` in the notes folder, so the room's ceiling, soft alarms and rules start anyway and can't replace it. The service keeps trying to enter the message from there every 30 seconds, and nothing is ever put back from that note. A damaged note that can't be read can't be moved: the room waits until the list can be written.
+The last one goes by itself when the room answers as itself again, also after the service was started over. An entry holds the room's name and id, the time, the date of the note it is about, and for an old note a short description of what stayed changed (the settings' names, in the language of the day it was written). The other texts are made when the entry is shown. It holds no account data and no part of a notice. Two old notes of one room are two entries. The entry is kept before the note is deleted, so a stop in between can give the message twice and never not at all. When the list can't be written (a full disk, no rights on the folder), the old note is set aside, so the room's ceiling, soft alarms and rules start anyway:
+
+- The note is moved to `<room id>-stale` in the notes folder. Nothing is ever put back from it.
+- The service tries to enter its message from there every 30 seconds, and removes the note once that works.
+- A room has one place aside. When it is taken, the next old note stays where it is and the room waits, so no message is replaced. It moves aside after the first one is entered.
+- A note aside that is damaged is told to the person as a saved change that could not be read, and then removed.
+- A damaged note that can't be read in the first place can't be moved: the room waits until the list can be written.
+- `sonostune recover --forget` removes the note aside too.
 
 ## One owner per room
 

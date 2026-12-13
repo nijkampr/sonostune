@@ -921,7 +921,7 @@ fn check_room(guard: &Guarded, room: &Player, house: &[Player], make: &dyn Make,
         }
     };
     // a message that could not be entered when it was found is tried again here, whatever the speaker does
-    recover::deliver_aside(store, &room.uuid);
+    recover::deliver_aside(store, &room.uuid, &room.room);
     if guard.check() != Identity::Other {
         found();
         return;
