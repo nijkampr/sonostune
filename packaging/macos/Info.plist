@@ -6,6 +6,7 @@
   <key>CFBundleDisplayName</key><string>sonostune</string>
   <key>CFBundleIdentifier</key><string>io.github.nijkampr.sonostune</string>
   <key>CFBundleExecutable</key><string>sonostune</string>
+  <key>CFBundleIconFile</key><string>sonostune</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>VERSION</string>
   <key>CFBundleVersion</key><string>VERSION</string>
