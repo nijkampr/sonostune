@@ -3,13 +3,19 @@
 Only the standard library; the emulator test runs it as `python3 -I scripts/android-ui.py ...`.
 
   find  <ui.xml> <package> <word>...   print "x y", the middle of the first control named by one of the words
+  place <ui.xml> <package> <screen height> <word>...
+                                       say where the first control named by one of the words is: "x y" when it can be tapped
+                                       (its middle is on the page), "down" or "up" when it must be scrolled into view,
+                                       "unknown" when the tree lists it with empty bounds [0,0][0,0] (off the page, but the
+                                       tree does not say on which side)
   text  <ui.xml> <package>             print the text of the first text box
   above-ime <ui.xml> <window.txt> <package>
                                        fail when the text box lies under the keyboard
   edges <ui.xml> <window.txt> <package> <portrait|landscape> [density]
                                        fail when a control is drawn under the status bar or the navigation bar
 
-Exit codes: 0 found or fine, 1 not found or a real problem, 2 not ready yet (try again: no tree, or not turned yet).
+Exit codes: 0 found or fine, 1 not found or a real problem, 2 not ready yet (try again: no tree, or not turned yet),
+3 (place only) the control is there but must be scrolled, so the word on stdout is down, up or unknown.
 """
 import re
 import sys
@@ -75,6 +81,38 @@ def find(path, package, words):
         if r and name_of(n).lower() in wanted:
             print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
             return 0
+    return 1
+
+
+# the middle of a control must lie between these shares of the screen's height to be tapped: the status bar is above, the
+# navigation bar and the cut of the page are below, and a control that shows only a sliver at an edge has its middle outside
+PAGE_TOP = 8
+PAGE_BOTTOM = 93
+
+
+def place(path, package, height, words):
+    found = nodes(path, package)
+    if not found:
+        return 2
+    wanted = [w.lower() for w in words]
+    for n in found:
+        if name_of(n).lower() not in wanted:
+            continue
+        r = rect(n.get("bounds"))
+        if r is None:
+            continue
+        if r == (0, 0, 0, 0):
+            print("unknown")
+            return 3
+        x, y = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+        if y > height * PAGE_BOTTOM // 100:
+            print("down")
+            return 3
+        if y < height * PAGE_TOP // 100:
+            print("up")
+            return 3
+        print(x, y)
+        return 0
     return 1
 
 
@@ -218,6 +256,8 @@ def main(argv):
     try:
         if argv[0] == "find":
             return find(argv[1], argv[2], argv[3:])
+        if argv[0] == "place":
+            return place(argv[1], argv[2], int(argv[3]), argv[4:])
         if argv[0] == "text":
             return text(argv[1], argv[2])
         if argv[0] == "above-ime":

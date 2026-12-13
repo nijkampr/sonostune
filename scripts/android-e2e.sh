@@ -351,6 +351,44 @@ tap_control() {
   set -- $spot
   adb shell input tap "$1" "$2"
 }
+# tap_scrolled <word>...: tap a control, scrolling first when the room's list pushed it out of sight (the tree lists it anyway).
+# `place` says tap (x y), down, up or unknown. Controls far below the page have empty bounds [0,0][0,0] in the tree, and so can a
+# control that scrolled off the top, so "unknown" is not taken for a side: first scroll down (up to 8 swipes), then up (up to 16,
+# which is back past where it started), then give up (the other way round for the back button). A swipe starts at 80% (down) or
+# 30% (up) of the height, which on 1080x2400 is y 1920 or 720: never in the volume row (y 1552 to 1678), where a drag could move a slider.
+tap_scrolled() {
+  unknown=0
+  first=down; second=up
+  [ "$1" = back ] && { first=up; second=down; }
+  for _ in $(seq 1 30); do
+    ui_dump "$OUT/ui.xml" || return 1
+    # exit 0: tap, 3: scroll first; 1 (not in the tree) and 2 (no tree) fail this try, and wait_for tries again
+    spot=$($UI place "$OUT/ui.xml" "$PKG" "$height" "$@") || [ "$?" -eq 3 ] || return 1
+    case "$spot" in
+      down) swipe_page down ;;
+      up) swipe_page up ;;
+      unknown)
+        unknown=$((unknown + 1))
+        # the back button sits at the top of its screen, so a scrolled screen hides it above: look up first for that one
+        if [ "$unknown" -le 8 ]; then swipe_page "$first"
+        elif [ "$unknown" -le 24 ]; then swipe_page "$second"
+        else echo "tap_scrolled: $* is in the tree with empty bounds after 8 swipes down and 16 up"; return 1; fi ;;
+      *) set -- $spot
+         adb shell input tap "$1" "$2"
+         return 0 ;;
+    esac
+    sleep 1
+  done
+  return 1
+}
+# swipe_page down|up: scroll the page towards its end (down) or its start (up)
+swipe_page() {
+  if [ "$1" = down ]; then
+    adb shell input swipe "$mid_x" $((height * 80 / 100)) "$mid_x" $((height * 30 / 100)) 400
+  else
+    adb shell input swipe "$mid_x" $((height * 30 / 100)) "$mid_x" $((height * 80 / 100)) 400
+  fi
+}
 box_text() { ui_dump "$OUT/ui.xml" && $UI text "$OUT/ui.xml" "$PKG"; }
 ime_shown() { adb shell dumpsys input_method | tr -d '\r' | grep -q 'mInputShown=true\|isInputViewShown=true'; }
 # tap_box: tap the middle of the text box, as a finger does
@@ -460,7 +498,7 @@ echo "PASSED: nothing is drawn under the status bar or the navigation bar, uprig
 # Back: from the sound screen to the room screen, then out of the app. (Every screen with its own BACK button works the same way; `phone::has_back_button` has a test per screen.) The log lines are the app's own (MainActivity.onBackPressed).
 back_lines() { adb logcat -d -s sonostune | grep -c "$1"; }
 ours_on_top() { top_activity | grep -q "$PKG"; }
-wait_for 30 "the sound button is tapped" tap_control sound
+wait_for 30 "the sound button is tapped (it may lie below the visible page)" tap_scrolled sound
 wait_for 30 "the sound screen is up (it has a back button)" has_control back
 adb exec-out screencap -p > "$OUT/sound-screen.png" 2>/dev/null || true
 back_before=$(back_lines 'back: one screen back')
@@ -494,24 +532,6 @@ fake_acts() { grep -c -- "fake speaker: asked $1\$" "$FAKE_LOG" 2>/dev/null; }
 removes() { grep -c -- 'fake speaker: asked RemoveTrack' "$FAKE_LOG" 2>/dev/null; }
 more_removes() { [ "$(removes)" -gt "$1" ]; }
 more_acts() { [ "$(fake_acts "$1")" -gt "$2" ]; }
-# tap_scrolled <word>...: tap a control, scrolling first when the room's list pushed it out of sight (the tree lists it anyway)
-tap_scrolled() {
-  for _ in 1 2 3 4 5 6; do
-    ui_dump "$OUT/ui.xml" || return 1
-    spot=$($UI find "$OUT/ui.xml" "$PKG" "$@") || return 1
-    read -r x y <<< "$spot"
-    if [ "$y" -gt $((height * 85 / 100)) ]; then
-      adb shell input swipe "$mid_x" $((height * 70 / 100)) "$mid_x" $((height * 35 / 100)) 400
-    elif [ "$y" -lt $((height * 8 / 100)) ]; then
-      adb shell input swipe "$mid_x" $((height * 35 / 100)) "$mid_x" $((height * 70 / 100)) 400
-    else
-      adb shell input tap "$x" "$y"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
 # open_screen <button> <something that screen shows>
 open_screen() {
   wait_for 60 "the room screen's $1 button is tapped" tap_scrolled "$1"
@@ -577,9 +597,11 @@ paused_before=$(fake_count 'TransportState=PAUSED_PLAYBACK')
 adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused before the widget's turn" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused_before ]"
 playing=$(fake_count 'TransportState=PLAYING')
+plays=$(fake_count 'asked Play$')
 widget play
 wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
-fake_said "asked Play" || fail "the fake went to playing without being sent Play"
+# the fake logs the state and the ask from different threads, so the state line can come first (seen on API 36): wait for the ask itself
+wait_for 60 "the fake was sent Play" sh -c "[ \$(grep -c 'asked Play\$' '$FAKE_LOG') -gt $plays ]"
 # a Play button that was drawn before the room started playing sends nothing: the room plays now, so a second Play is stale
 plays=$(fake_count 'asked Play$')
 widget play
