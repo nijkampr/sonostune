@@ -14,7 +14,7 @@ use super::phone::{narrow, Screen};
 use crate::app::fakes::FakeSpeaker;
 use crate::app::ports::{Device, QueueSpeaker};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
-use crate::domain::Sound;
+use crate::domain::{Setting, Sound};
 use crate::i18n::{msg, tests::in_language};
 
 const CHILD: &str = "SONOSTUNE_FIT_CHILD";
@@ -78,12 +78,18 @@ fn every_screen() {
     let mut session = Session::start(&ctx, crate::adapters::demo::player());
     let mut problems = Vec::new();
     let mut seen = 0;
-    for language in ["en", "nl"] {
+    for language in ["en", "nl", "xx"] {
         in_language(language, || {
             for (width, zoom, points) in narrow::sizes() {
                 for screen in SCREENS {
                     // the wide window is one page, whatever screen the phone was on
                     if points >= super::phone::PHONE_MAX_WIDTH && screen != Screen::Room {
+                        continue;
+                    }
+                    // the made-up language is four letters longer in front of every text; the sound screen is the one that was rebuilt
+                    // for it. The room screen's volume ceiling button (not part of this change) is a few points too wide in it at the
+                    // largest text size, and goes when the room screen is rebuilt.
+                    if language == "xx" && screen != Screen::Sound {
                         continue;
                     }
                     session.open_screen(screen);
@@ -113,6 +119,7 @@ fn every_screen() {
             }
         });
     }
+    problems.extend(the_sound_screen(&mut session));
     // the screens before a room is open: the list of rooms, the search that found nothing, and the rooms kept from last time
     for language in ["en", "nl"] {
         in_language(language, || {
@@ -147,6 +154,99 @@ fn every_screen() {
     }
     println!("{seen} screens drawn");
     assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
+}
+
+/// Draw the room's page until what is on it has been read from the speaker and has settled, with a screen reader's tree switched on.
+fn settled_with_names(window: &narrow::Window, session: &mut Session, points: f32, screen: Screen) -> narrow::Frame {
+    window.context().enable_accesskit();
+    let waiting = Instant::now() + Duration::from_secs(10);
+    let mut frame;
+    loop {
+        frame = window.frame_at(points, vec![], &mut |ui| page(ui, session, points));
+        if (session.has_read() && frame.text.contains(&anchor(screen))) || Instant::now() > waiting {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for _ in 0..3 {
+        frame = window.frame_at(points, vec![], &mut |ui| page(ui, session, points));
+    }
+    frame
+}
+
+fn named<'a>(frame: &'a narrow::Frame, name: &str) -> Option<&'a egui::accesskit::Node> {
+    frame.nodes.iter().find(|n| n.label() == Some(name))
+}
+
+/// The sound screen as a person and a screen reader meet it, in every language: each slider is a slider with its name, a value and a
+/// minus and a plus that say what they do; the modes are switches; one tap on the plus is one step waiting to be sent to the speaker (the
+/// same way a slider on the computer waits); and the computer's window, which has none of these controls, still has none.
+fn the_sound_screen(session: &mut Session) -> Vec<String> {
+    use egui::accesskit::{Role, Toggled};
+    let mut problems = Vec::new();
+    for language in ["en", "nl", "xx"] {
+        in_language(language, || {
+            session.open_screen(Screen::Sound);
+            let window = narrow::Window::new();
+            let frame = settled_with_names(&window, session, 400.0, Screen::Sound);
+            for name in [msg!("window-setting-bass"), msg!("window-setting-treble")] {
+                let (lower, higher) = (msg!("window-slider-lower", name = name.clone()), msg!("window-slider-higher", name = name.clone()));
+                match named(&frame, &name) {
+                    Some(n) if n.role() == Role::Slider && n.numeric_value().is_some() && n.value().is_some() => {}
+                    other => problems.push(format!("{language}: {name} is not a slider with a value for a screen reader: {other:?}")),
+                }
+                for (words, role) in [(&lower, Role::Button), (&higher, Role::Button)] {
+                    if named(&frame, words).map(|n| n.role()) != Some(role) {
+                        problems.push(format!("{language}: nothing is called {words:?}"));
+                    }
+                }
+            }
+            // the emulator test finds the way back by this name
+            if named(&frame, &msg!("window-phone-back")).map(|n| n.role()) != Some(Role::Button) {
+                problems.push(format!("{language}: the back button has no name a screen reader (and the emulator test) can find"));
+            }
+            let loudness = msg!("window-mode-loudness");
+            match named(&frame, &loudness) {
+                Some(n) if n.role() == Role::Switch && n.toggled().is_some_and(|t| t != Toggled::Mixed) => {}
+                other => problems.push(format!("{language}: {loudness} is not a switch: {other:?}")),
+            }
+            // one tap on the plus (or on the minus, at the top) is one step, waiting to be sent
+            let bass = msg!("window-setting-bass");
+            let (before, _) = session.sound_level(Setting::Bass);
+            let (target, step) = if before < 10 { (msg!("window-slider-higher", name = bass), 1) } else { (msg!("window-slider-lower", name = bass), -1) };
+            let Some(bounds) = named(&frame, &target).and_then(|n| n.bounds()) else {
+                problems.push(format!("{language}: {target} has no place on the screen"));
+                return;
+            };
+            let at = egui::pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                window.frame_at(400.0, events, &mut |ui| page(ui, session, 400.0));
+            }
+            let (shown, waiting) = session.sound_level(Setting::Bass);
+            if waiting != Some(before + step) || shown != before + step {
+                problems.push(format!("{language}: a tap on {target} left the slider at {shown} with {waiting:?} waiting, from {before}"));
+            }
+        });
+    }
+    // the window of a computer draws its own controls, and nothing of the phone's
+    for language in ["en", "nl"] {
+        in_language(language, || {
+            session.open_screen(Screen::Room);
+            let window = narrow::Window::new();
+            let frame = settled_with_names(&window, session, 640.0, Screen::Room);
+            let bass = msg!("window-setting-bass");
+            for name in [msg!("window-slider-lower", name = bass.clone()), msg!("window-slider-higher", name = bass)] {
+                if named(&frame, &name).is_some() {
+                    problems.push(format!("{language}: the computer's window has {name:?}, a control of the phone's"));
+                }
+            }
+            if frame.nodes.iter().any(|n| n.role() == Role::Switch) {
+                problems.push(format!("{language}: the computer's window has a switch of the phone's"));
+            }
+        });
+    }
+    problems
 }
 
 /// The page as the window draws it: the margin, the demo's banner and the room.

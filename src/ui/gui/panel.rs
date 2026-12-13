@@ -30,6 +30,7 @@ use super::history::History;
 use super::music::Music;
 use super::queue::QueuePanel;
 use super::phone::{self, Part, Shell};
+use super::phone_widgets;
 use super::strip::{Chip, Strip};
 use super::keys;
 use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
@@ -1269,6 +1270,12 @@ impl Session {
         self.nav.open(screen);
     }
 
+    /// What the sound screen's slider for this setting shows, and what is waiting to be sent for it (tests).
+    #[cfg(test)]
+    pub(super) fn sound_level(&self, s: Setting) -> (i64, Option<i64>) {
+        (self.mirror.level(s), self.pending.get(&s).and_then(|(v, _)| if let Value::Level(l) = v { Some(*l) } else { None }))
+    }
+
     pub fn has_read(&self) -> bool {
         self.state.is_some()
     }
@@ -1986,7 +1993,11 @@ impl Session {
                 Part::Undo => {
                     ui.add_space(10.0);
                     let held = self.announcer.holds_room();
-                    let undo = ui.add_enabled_ui(!held, |ui| phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip"))).inner;
+                    // the sound screen has the new look first; the room screen keeps its button until its own turn
+                    let sound = self.nav.screen() == phone::Screen::Sound;
+                    let undo = ui
+                        .add_enabled_ui(!held, |ui| if sound { phone_widgets::text_action(ui, &msg!("window-undo")) } else { phone::wide_button(ui, &msg!("window-undo")) }.on_hover_text(msg!("window-undo-tip")))
+                        .inner;
                     if held {
                         undo.clone().on_disabled_hover_text(msg!("window-announcing-hold"));
                     }
@@ -1996,13 +2007,15 @@ impl Session {
                     ui.response()
                 }
                 Part::Back => {
-                    if phone::wide_button(ui, &msg!("window-phone-back")).clicked() {
+                    let back = if self.nav.screen() == phone::Screen::Sound { phone_widgets::button(ui, &msg!("window-phone-back")) } else { phone::wide_button(ui, &msg!("window-phone-back")) };
+                    if back.clicked() {
                         self.nav.back();
                     }
                     ui.response()
                 }
-                Part::Eq => ui.add_enabled_ui(!busy, |ui| self.eq(ui)).response,
-                Part::Modes => ui.add_enabled_ui(!busy, |ui| self.modes(ui)).response,
+                // the one place where the phone's own controls are chosen: the computer's window never comes through here (see `phone_widgets`)
+                Part::Eq => ui.add_enabled_ui(!busy, |ui| self.phone_eq(ui)).response,
+                Part::Modes => ui.add_enabled_ui(!busy, |ui| self.phone_modes(ui)).response,
                 Part::Measurement => {
                     #[cfg(feature = "measure")]
                     {
@@ -2488,11 +2501,10 @@ impl Session {
         }
     }
 
-    fn eq(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
+    /// The sliders of the sound, and then the home theatre levels: only for a speaker that has them, with a value inside the range.
+    fn eq_rows(&mut self) -> Vec<(Setting, i64, i64, i64)> {
         let caps = self.mirror.caps;
         let m = &mut self.mirror;
-        // the sliders of the sound, and then the home theatre levels: only for a speaker that has them, with a value inside the range
         let mut rows: Vec<(Setting, i64, i64, i64)> = Vec::new();
         for s in [Setting::Sub, Setting::Bass, Setting::Treble, Setting::Surround, Setting::Height] {
             if let (true, Kind::Level { min, max }) = (phone::eq_shown(&caps, s), s.kind()) {
@@ -2506,6 +2518,12 @@ impl Session {
                 }
             }
         }
+        rows
+    }
+
+    fn eq(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
+        let mut rows = self.eq_rows();
         let shown = |val: i64, min: i64| if min < 0 { signed(val) } else { val.to_string() };
         let full = ui.available_width();
         let gap = 12.0;
@@ -2623,6 +2641,81 @@ impl Session {
                     }
                 }
             });
+        }
+    }
+
+    /// The sound sliders as the phone draws them: one row each, with a minus and a plus. The values go to the speaker the way the
+    /// computer's sliders send them: every change is kept in `pending`, and the speaker is written to when it has settled.
+    fn phone_eq(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
+        let mut rows = self.eq_rows();
+        let mut changed = None;
+        for (s, val, min, max) in rows.iter_mut() {
+            let min = *min;
+            let r = phone_widgets::slider(ui, &setting_label(*s), val, min, *max, &|v| if min < 0 { signed(v) } else { v.to_string() });
+            if let Some(tip) = setting_tip(*s) {
+                r.clone().on_hover_text(tip);
+            }
+            if r.changed() {
+                changed = Some((*s, *val));
+            }
+        }
+        for (s, val, ..) in rows {
+            self.mirror.set_level(s, val);
+        }
+        if let Some((s, v)) = changed {
+            self.edit(s, Value::Level(v));
+        }
+    }
+
+    /// The modes as the phone draws them: a switch for each (it says On or Off), and a row of choices for the music at the back and for
+    /// the speech. The same ones as on the computer, for the same speakers.
+    fn phone_modes(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-modes"), None);
+        let tv = self.mirror.caps.tv;
+        if phone_widgets::switch(ui, &msg!("window-mode-loudness"), self.mirror.loudness).on_hover_text(msg!("window-mode-loudness-tip")).clicked() {
+            self.mirror.loudness = !self.mirror.loudness;
+            self.edit(Setting::Loudness, Value::On(self.mirror.loudness));
+        }
+        if tv && phone_widgets::switch(ui, &msg!("window-mode-night"), self.mirror.night).on_hover_text(msg!("window-mode-night-tip")).clicked() {
+            self.mirror.night = !self.mirror.night;
+            self.edit(Setting::Night, Value::On(self.mirror.night));
+        }
+        let tuned = self.mirror.trueplay != Trueplay::NotTuned;
+        let on = self.mirror.trueplay == Trueplay::On;
+        let r = ui.add_enabled_ui(tuned, |ui| phone_widgets::switch(ui, &msg!("window-mode-trueplay"), on)).inner;
+        let r = if tuned { r.on_hover_text(msg!("window-mode-trueplay-tip")) } else { r.on_disabled_hover_text(crate::domain::setting::not_tuned()) };
+        if r.clicked() {
+            self.mirror.trueplay = if on { Trueplay::Off } else { Trueplay::On };
+            self.edit(Setting::Trueplay, Value::On(!on));
+        }
+        if let Some(on) = self.mirror.surrounds_on.filter(|_| self.mirror.supports(Setting::SurroundsOn)) {
+            if phone_widgets::switch(ui, &msg!("window-mode-surrounds"), on).on_hover_text(msg!("window-mode-surrounds-tip")).clicked() {
+                self.mirror.surrounds_on = Some(!on);
+                self.edit(Setting::SurroundsOn, Value::On(!on));
+            }
+        }
+        if let Some(now) = self.mirror.music_mode.filter(|_| self.mirror.supports(Setting::MusicMode)) {
+            ui.add_space(6.0);
+            let labels: Vec<String> = MusicMode::ALL.iter().map(|o| music_mode_label(*o)).collect();
+            let at = MusicMode::ALL.iter().position(|o| *o == now).unwrap_or(0);
+            if let Some(i) = phone_widgets::choices(ui, &msg!("window-mode-music"), &labels, at) {
+                if MusicMode::ALL[i] != now {
+                    self.mirror.music_mode = Some(MusicMode::ALL[i]);
+                    self.edit(Setting::MusicMode, Value::MusicMode(MusicMode::ALL[i]));
+                }
+            }
+        }
+        if tv {
+            ui.add_space(6.0);
+            let labels: Vec<String> = Speech::ALL.iter().map(|o| speech_label(*o)).collect();
+            let at = Speech::ALL.iter().position(|o| *o == self.mirror.speech).unwrap_or(0);
+            if let Some(i) = phone_widgets::choices(ui, &msg!("window-mode-speech"), &labels, at) {
+                if self.mirror.speech != Speech::ALL[i] {
+                    self.mirror.speech = Speech::ALL[i];
+                    self.edit(Setting::Speech, Value::Speech(Speech::ALL[i]));
+                }
+            }
         }
     }
 

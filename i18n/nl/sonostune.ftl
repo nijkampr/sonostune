@@ -256,6 +256,9 @@ window-level-all = elke kamer even hard
 window-level-all-tip = Zet elke kamer van de groep op het niveau van de schuifbalk hierboven.
 window-volume-down = Volume zachter
 window-volume-up = Volume harder
+# What a screen reader says for the minus and the plus beside a sound slider. { $name } is the name of the setting, for example "bass".
+window-slider-lower = { $name } lager
+window-slider-higher = { $name } hoger
 window-keys-limit = volumetoetsen begrenzen
 window-keys-limit-tip = De volumetoetsen van de telefoon zetten het volume niet hoger dan dit niveau. Uit betekent geen grens.
 window-keys-at-limit = De volumetoetsen stoppen bij { $limit }. Zet de grens hoger of uit onder de volumeschuif om harder te gaan.
