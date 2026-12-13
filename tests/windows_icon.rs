@@ -120,3 +120,40 @@ fn files_that_are_not_icons_are_refused() {
     far[6 + 12..6 + 16].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(res_from_ico(&far).is_err(), "an offset beyond the file, which must not overflow");
 }
+
+#[test]
+fn a_file_with_a_reserved_word_that_is_not_zero_is_refused() {
+    let mut ico = ico_with(&[16]);
+    ico[0] = 1;
+    assert!(res_from_ico(&ico).is_err(), "the first word of an icon file is zero");
+    let mut ico = ico_with(&[16]);
+    ico[2] = 0;
+    assert!(res_from_ico(&ico).is_err(), "type 0 is not an icon either");
+    let mut ico = ico_with(&[16]);
+    ico[3] = 1;
+    assert!(res_from_ico(&ico).is_err(), "the type is a whole word: 0x0101 is not 1");
+}
+
+#[test]
+fn every_resource_has_the_flags_and_the_language_the_resource_compiler_gives_an_icon() {
+    let res = res_from_ico(&ico_with(&[16, 32, 7])).unwrap();
+    let mut at = 0;
+    let mut seen = 0;
+    while at < res.len() {
+        let data_len = u32_at(&res, at) as usize;
+        let (flags, language) = (u16_at(&res, at + 20), u16_at(&res, at + 22));
+        if seen == 0 {
+            // the empty resource every .res file starts with has neither flags nor a language
+            assert_eq!((data_len, flags, language), (0, 0, 0));
+        } else {
+            // movable, pure and discardable (0x1030), English (United States) (0x0409)
+            assert_eq!((flags, language), (0x1030, 0x0409), "resource {seen}");
+        }
+        // data version, version and characteristics are always zero
+        assert_eq!((u32_at(&res, at + 16), u32_at(&res, at + 24), u32_at(&res, at + 28)), (0, 0, 0), "resource {seen}");
+        at += 32 + data_len;
+        at += (4 - at % 4) % 4;
+        seen += 1;
+    }
+    assert_eq!(seen, 5, "the empty one, three pictures and the group");
+}

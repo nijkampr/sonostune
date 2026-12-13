@@ -549,6 +549,19 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_saved_to_a_file_never_holds_the_level_kept_for_speech() {
+        let dir = std::env::temp_dir().join(format!("sonostune-profile-speech-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (sp, store) = (FakeSpeaker::new(), crate::adapters::store::FileStore::at(dir.clone()));
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        save_profile(&sp, &store, "quiet").unwrap();
+        let text = std::fs::read_to_string(dir.join("profiles").join("quiet.kv")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.lines().any(|l| l == "speech=off"), "{text}");
+        assert!(!text.contains("off:"), "somebody else's level is not part of a profile: {text}");
+    }
+
+    #[test]
     fn tv_input_only_where_there_is_one() {
         let sp = FakeSpeaker::new();
         assert!(select_tv(&sp).is_ok());

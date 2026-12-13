@@ -1362,10 +1362,8 @@ impl Session {
         keys::set_ours(keys_ours(self.state.is_some(), self.closing, self.measuring(), self.announcer.holds_room()), Some(ctx));
         // Back on a screen that has its own BACK button does what the button does
         let shell = phone::shell_for(ctx.content_rect().width());
-        back::set_can_go_back(phone::has_back_button(shell, self.nav.screen(), self.running()), Some(ctx));
-        if back::take() {
-            self.nav.back();
-        }
+        let running = self.running();
+        phone::take_back(&mut self.nav, shell, running, Some(ctx));
         let presses = keys::take();
         if presses != 0 {
             self.press_keys(presses);

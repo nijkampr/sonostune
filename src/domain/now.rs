@@ -695,6 +695,9 @@ mod tests {
         assert_eq!(spotify(None, None).art_addresses(), vec![]);
         // a web address that does not pass the check is never offered, even when it was set by hand
         assert_eq!(spotify(Some(own), Some("https://evil.example/a")).art_addresses(), vec![ArtAddress::Speaker(own.into())]);
+        // the fallback is https only: the same address over http is never offered
+        assert_eq!(spotify(Some(own), Some("http://i.scdn.co/image/abc")).art_addresses(), vec![ArtAddress::Speaker(own.into())]);
+        assert_eq!(spotify(None, Some("http://i.scdn.co/image/abc")).art_addresses(), vec![]);
         // art on the web in the speaker's field is not the speaker's
         assert_eq!(spotify(Some(web), None).art_addresses(), vec![]);
         // another source never gets the web address

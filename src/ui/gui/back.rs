@@ -44,12 +44,13 @@ pub fn set_can_go_back(can_go_back: bool, ctx: Option<&egui::Context>) {
     }
 }
 
+/// The flags are shared by the whole process: the tests that use them take turns.
+#[cfg(test)]
+pub(super) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The flags are shared by the whole process: these tests take turns.
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn back_on_the_room_screen_is_left_to_the_phone() {
