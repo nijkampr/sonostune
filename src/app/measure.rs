@@ -2024,6 +2024,19 @@ mod tests {
         died.expect("it reached the first pass")
     }
 
+    /// The same for a run killed while the quiet room is recorded: the music is stopped and nothing else is changed.
+    fn die_in_quiet_room(sp: &FakeSpeaker, o: &Opts) -> Died {
+        let (host, store) = (FakeHost::default(), MemStore::default());
+        let mut died = None;
+        let mut mic = mic;
+        let _ = measure(sp, &host, &store, &mut mic, o, &AtomicBool::new(false), &mut |l| {
+            if l.contains("(silence)") && died.is_none() {
+                died = Some(Died { note: store.note_text(ME).expect("a note while measuring"), state: sp.state(), media: sp.media().unwrap() });
+            }
+        });
+        died.expect("it reached the quiet room")
+    }
+
     /// \`base\` as the killed run left it, with its note in a fresh store.
     fn left_behind(d: &Died, base: FakeSpeaker) -> (FakeSpeaker, MemStore) {
         base.edit(|s| {
@@ -2254,6 +2267,46 @@ mod tests {
         for member in ["RINCON_K", "RINCON_O"] {
             assert_eq!(dead.coordinator_of(member).unwrap(), ME, "{member}");
         }
+    }
+
+    /// A run killed in the quiet room, with the music stopped: the one case where recover says the music stays stopped.
+    fn killed_in_the_quiet_room(sp: &FakeSpeaker, o: &Opts, base: FakeSpeaker) -> (FakeSpeaker, MemStore) {
+        let d = die_in_quiet_room(sp, o);
+        let (dead, store) = left_behind(&d, base);
+        dead.edit(|s| s.transport = "STOPPED".into());
+        (dead, store)
+    }
+
+    #[test]
+    fn a_setting_that_cannot_be_read_after_a_kill_in_the_quiet_room_does_not_also_say_nothing_was_changed() {
+        let (dead, store) = killed_in_the_quiet_room(&tuned_off(60), &quick(), FakeSpeaker::new());
+        dead.fail_reading(&[Setting::Trueplay]);
+        let Recovery::Pending(m) = recover::recover_locked(&dead, &store) else { panic!("an unread setting is pending") };
+        assert!(m.contains("couldn't read Trueplay") && !m.contains("cut short"), "{m}");
+        // read again, the music line is the only thing left to say
+        dead.fail_reading(&[]);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("cut short"), "{m}");
+    }
+
+    #[test]
+    fn a_room_taken_out_of_its_group_before_a_kill_in_the_quiet_room_is_rejoined_and_not_called_unchanged() {
+        let base = follower();
+        base.leave().unwrap();
+        let (dead, store) = killed_in_the_quiet_room(&follower(), &ungrouping(), base);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("group back") && !m.contains("cut short"), "{m}");
+        assert_eq!(dead.grouped_with().unwrap(), names(&["Kitchen", "Office"]));
+    }
+
+    #[test]
+    fn a_layout_that_cannot_be_read_after_a_kill_in_the_quiet_room_is_joined_by_hand_and_not_called_unchanged() {
+        let base = follower();
+        base.leave().unwrap();
+        let (dead, store) = killed_in_the_quiet_room(&follower(), &ungrouping(), base);
+        dead.fail_group_check(true);
+        let Recovery::Pending(m) = recover::recover_locked(&dead, &store) else { panic!("the group is not known to be back: pending") };
+        assert!(m.contains("couldn't check which rooms Fake Room plays with") && m.contains("sonostune --room") && !m.contains("cut short"), "{m}");
     }
 
     #[test]
