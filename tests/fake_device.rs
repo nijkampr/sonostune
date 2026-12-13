@@ -1025,6 +1025,21 @@ fn trueplay_reads_off_and_not_tuned() {
 }
 
 #[test]
+fn a_failed_read_of_trueplay_the_light_or_the_lock_is_told_apart_from_a_speaker_that_does_not_have_it() {
+    let f = Fake::start();
+    f.set("RoomCalibrationAvailable", "0");
+    let st = f.speaker().read().unwrap();
+    assert_eq!((st.trueplay, st.unread.clone()), (Trueplay::NotTuned, vec![]), "it answered: never tuned");
+    for (call, setting) in [("GetRoomCalibrationStatus", Setting::Trueplay), ("GetLEDState", Setting::Light), ("GetButtonLockState", Setting::Lock)] {
+        let f = Fake::start();
+        f.set(&format!("fail:{call}"), "1");
+        let st = f.speaker().read().unwrap();
+        assert_eq!(st.unread, vec![setting], "{call}");
+        assert_eq!(st.value(setting), None, "{call}");
+    }
+}
+
+#[test]
 fn changes_land_and_out_of_range_numbers_are_pulled_in() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("set"));

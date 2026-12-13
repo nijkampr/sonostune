@@ -552,19 +552,30 @@ impl Speaker for UpnpSpeaker {
             st.crossover = self.eq_in_range("SubCrossover", Setting::Crossover)?;
         }
 
-        if let Ok(b) = self.call(RENDER, "GetRoomCalibrationStatus", zero) {
-            let avail = tag(&b, "RoomCalibrationAvailable").is_some_and(|v| v.trim() == "1");
-            let on = tag(&b, "RoomCalibrationEnabled").is_some_and(|v| v.trim() == "1");
-            st.trueplay = match (avail, on) {
-                (false, _) => Trueplay::NotTuned,
-                (true, true) => Trueplay::On,
-                (true, false) => Trueplay::Off,
-            };
+        match self.call(RENDER, "GetRoomCalibrationStatus", zero) {
+            Ok(b) => {
+                let avail = tag(&b, "RoomCalibrationAvailable").is_some_and(|v| v.trim() == "1");
+                let on = tag(&b, "RoomCalibrationEnabled").is_some_and(|v| v.trim() == "1");
+                st.trueplay = match (avail, on) {
+                    (false, _) => Trueplay::NotTuned,
+                    (true, true) => Trueplay::On,
+                    (true, false) => Trueplay::Off,
+                };
+            }
+            // a read that failed is not "never tuned": a put-back must know the difference
+            Err(_) => st.unread.push(Setting::Trueplay),
         }
         st.format = self.input_format()?;
-        let on_off = |b: R<String>, t: &str| b.ok().and_then(|b| tag(&b, t)).map(|v| v.trim().eq_ignore_ascii_case("on"));
-        st.light = on_off(self.call(DEVICE, "GetLEDState", ""), "CurrentLEDState");
-        st.lock = on_off(self.call(DEVICE, "GetButtonLockState", ""), "CurrentButtonLockState");
+        let on_off = |b: &R<String>, t: &str| b.as_ref().ok().and_then(|b| tag(b, t)).map(|v| v.trim().eq_ignore_ascii_case("on"));
+        let (light, lock) = (self.call(DEVICE, "GetLEDState", ""), self.call(DEVICE, "GetButtonLockState", ""));
+        st.light = on_off(&light, "CurrentLEDState");
+        st.lock = on_off(&lock, "CurrentButtonLockState");
+        if light.is_err() {
+            st.unread.push(Setting::Light);
+        }
+        if lock.is_err() {
+            st.unread.push(Setting::Lock);
+        }
         st.grouped_with = layout.mates.unwrap_or_default();
         st.transport = self.transport().unwrap_or_default();
         (st.now, st.now_is_tv) = self.now_text().unwrap_or_default();

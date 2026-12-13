@@ -87,6 +87,9 @@ recover-item-source = de bron ({ $label })
 # The group a rule made, in the list of what was put back.
 recover-item-group = de groep
 
+# { $name } is the name of a setting the speaker has but could not be read. Whole sentence for the person, said when a put-back can't tell if the setting is back.
+recover-unread = We konden { $name } van de speaker niet lezen, dus we weten niet of het terug is. Controleer het in de Sonos-app. Bij de volgende start kijken we opnieuw, en dit verdwijnt vanzelf zodra we de instelling kunnen lezen.
+
 # { $other } is the name of a room. { $hint } is a whole sentence that says how to join the group by hand.
 recover-group-other = { $room } is niet terug in zijn groep gezet, want het apparaat op het oude adres van { $other } is niet meer { $other }. { $hint }
 recover-group-silent = { $room } is niet terug in zijn groep gezet, want er antwoordde niets op het oude adres van { $other }. { $hint }
@@ -1539,6 +1542,9 @@ measure-setting-missing = Kan { $name } niet meten: { $why }. Kies een andere in
 
 # { $name } is the name of a setting.
 measure-cant-read-setting = We konden niet lezen wat { $name } nu is, dus we konden het daarna niet terugzetten, en er is niets veranderd. Probeer het zo meteen opnieuw, of controleer de speaker in de Sonos-app.
+
+# { $room } is a room name.
+measure-cant-read-source = We kunnen niet lezen wat { $room } afspeelt, dus we beginnen niet. Er is niets veranderd en er is geen geluid gemaakt. Controleer of de speaker aan staat en op dit netwerk zit, en probeer het opnieuw.
 # { $room } is a room name. { $names } is a list of room names.
 measure-grouped = { $room } is gegroepeerd met { $names }. Voeg --ungroup toe om de kamer voor de meting uit de groep te halen en erna terug te zetten, of voer eerst sonostune ungroup uit. Probeer het daarna opnieuw.
 measure-muted = De speaker is gedempt. Zet het geluid weer aan en probeer het opnieuw.
@@ -1560,6 +1566,9 @@ measure-setting-differs = De instelling { $name } staat op { $got } en stond op 
 measure-volume-differs = Het volume is { $got } en was { $want }. Zet het terug op { $want }.
 # { $name } is the name of the setting the measurement switched.
 measure-cant-read-after = We konden de speaker daarna niet uitlezen, dus we weten niet of het volume en { $name } terug zijn. Controleer ze in de Sonos-app.
+
+# { $name } is the name of the setting the measurement switched.
+measure-cant-read-setting-after = We konden { $name } daarna niet lezen, dus we weten niet of het terug is. Controleer het in de Sonos-app.
 # { $fixes } is what to do, one or more whole sentences.
 measure-saved-speaker = De meting is bewaard, maar de speaker staat niet terug zoals hij stond. { $fixes }
 measure-saved-group = De meting is bewaard, maar de groep is niet teruggezet. { $fixes }
@@ -3392,6 +3401,9 @@ recover-item-announce-source = wat er speelde
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
 recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij komen vanzelf terug. Start het opnieuw in de Sonos-app.
+
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
+recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij komen vanzelf terug. De speaker staat nu op { $now }. Start het opnieuw in de Sonos-app.
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = het volume in { $room } was { $volume }

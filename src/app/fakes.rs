@@ -103,6 +103,8 @@ pub struct FakeSpeaker {
     queue_current: AtomicUsize,
     refuse_edits: AtomicBool,
     fail_media: AtomicBool,
+    /// Settings whose read fails inside `read` while the rest answers (the speaker has them; this one call failed).
+    unread: Mutex<Vec<Setting>>,
     /// From this call of `set_media` on (counted from 1) it is refused; 0 means never.
     fail_set_media_from: AtomicUsize,
     set_media_calls: AtomicUsize,
@@ -307,6 +309,7 @@ impl FakeSpeaker {
             queue_current: AtomicUsize::new(0),
             refuse_edits: AtomicBool::new(false),
             fail_media: AtomicBool::new(false),
+            unread: Mutex::new(Vec::new()),
             fail_set_media_from: AtomicUsize::new(0),
             set_media_calls: AtomicUsize::new(0),
             fail_plays: AtomicUsize::new(0),
@@ -374,6 +377,11 @@ impl FakeSpeaker {
         self.fail_add.store(on, Ordering::SeqCst)
     }
     /// Asking what is loaded fails, like a speaker that stopped answering.
+    /// From now on `read` answers without these settings and lists them as unread, like a speaker whose one call failed.
+    pub fn fail_reading(&self, settings: &[Setting]) {
+        *self.unread.lock().unwrap() = settings.to_vec();
+    }
+
     pub fn fail_media(&self, on: bool) {
         self.fail_media.store(on, Ordering::SeqCst)
     }
@@ -882,7 +890,17 @@ impl Speaker for FakeSpeaker {
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetBass failed (HTTP 500)".into());
         }
-        Ok(self.state())
+        let mut st = self.state();
+        for &s in self.unread.lock().unwrap().iter() {
+            match s {
+                Setting::Trueplay => st.trueplay = Trueplay::NotTuned,
+                Setting::Light => st.light = None,
+                Setting::Lock => st.lock = None,
+                _ => {}
+            }
+            st.unread.push(s);
+        }
+        Ok(st)
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
         let _running = (setting == Setting::Volume).then(|| self.running());
