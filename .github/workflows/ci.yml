@@ -23,6 +23,11 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
   CARGO_NET_RETRY: 10
+  # line tables only: a panic in the log keeps its file and line, and the
+  # builds write much less debug info. CI only; Cargo.toml is untouched.
+  # (rust-cache puts CARGO_ variables in its key.)
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   # Does this pull request touch anything but the docs? Reads the list of
@@ -57,8 +62,8 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # Linux goes first: it's quick and plentiful, and checks every build option.
-  # Windows (and macOS on main) only start once it's green.
+  # Linux checks every build option. Windows (and macOS on main) start next
+  # to it, not after it: they need nothing from it, and waiting cost minutes.
   linux:
     name: test (ubuntu-latest)
     needs: changes
@@ -111,7 +116,8 @@ jobs:
   # The Mac-only code is small (the microphone, the app bundle) and gets
   # built on a Mac every day anyway.
   test:
-    needs: linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
