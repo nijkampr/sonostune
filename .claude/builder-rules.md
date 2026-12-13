@@ -38,6 +38,7 @@ Run all of it, redirect the output to a file and read the tail:
 - Stop at "pushed, PR open, local checks green". Report: PR number, head SHA, test count, anything unfinished.
 - After two review rounds in a row that end in "fix needed", the coordinator hands the next fix to a fresh builder, briefed from `PROGRESS.md` and the review findings, because the first builder's context is large by then. If that is you, start from those two, not from the earlier builder's history.
 - The coordinator decides when the review starts. A fix after a review or a red CI is a new head: push it and report the new SHA.
+- Never add or remove the `approved` label on a PR. Only the coordinator does.
 - Never poll CI (no `gh pr checks --watch`, no `gh run watch`), never merge, never `--admin`, never push to `main`. The coordinator waits for CI and merges.
 - If a push is rejected, retry once normally, then stop and report the error.
 - Stop only processes you started, by PID.
