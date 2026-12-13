@@ -3023,7 +3023,7 @@ check-setup-room-new = xx: { $room } is new.
 check-setup-pair-gone = xx: The stereo pair in { $room } has come apart. Check both speakers, and put them together again in the Sonos app.
 check-setup-pair-new = xx: { $room } is now a stereo pair.
 check-setup-surrounds-gone = xx: The surround speakers of { $room } are gone. Check that they are plugged in and on.
-check-setup-surrounds-new = xx: { $room } has surround speakers now.
+check-setup-surrounds-new = xx: { $room } has surround speakers now. If you saved a Trueplay tuning for it before, run Trueplay again in the Sonos app, because the old one may not fit with them.
 check-setup-sub-gone = xx: The sub of { $room } is gone. Check that it is plugged in and on.
 check-setup-sub-new = xx: { $room } has a sub now.
 # { $rooms } is the names of the rooms whose UPnP setting is off, for example "Den and Attic".
@@ -3590,7 +3590,16 @@ backup-alarms-unread = xx: The alarms could not be read, so they are not in the 
 backup-pins-unread = xx: The pinned rooms could not be read, so they are not in the backup.
 backup-rules-unread = xx: The automatic rules could not be read, so they are not in the backup.
 # { $command } is a command to type. Keep it exactly as it is.
-backup-saved = xx: Saved { $file }: { $rooms } rooms, { $profiles } profiles and { $alarms } alarms. Put it back with: { $command }
+backup-saved = xx: Saved { $file }: { $rooms ->
+    [one] { $rooms } room
+   *[other] { $rooms } rooms
+  }, { $profiles ->
+    [one] { $profiles } profile
+   *[other] { $profiles } profiles
+  } and { $alarms ->
+    [one] { $alarms } alarm
+   *[other] { $alarms } alarms
+  }. Put it back with: { $command }
 backup-some-missing = xx: The backup was saved, but not everything could be read (see above). Fix that, then make a new backup.
 
 # One setting of one room. { $from } and { $to } are the old and the new value.

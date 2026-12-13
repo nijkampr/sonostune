@@ -755,4 +755,59 @@ mod tests {
         assert_eq!(address_of("ftp://x/"), None);
         assert_eq!(address_of("http:///x"), None);
     }
+
+    /// An Arc Ultra with a Sub 4 and two Era 300 rears, the way a speaker lists them: the sub and the rears are
+    /// `Satellite` elements nested in the main unit, and the main unit's map says which one holds which channel.
+    const WITH_REARS: &str = r#"<ZoneGroupState><ZoneGroups>
+<ZoneGroup Coordinator="RINCON_ARC01400" ID="RINCON_ARC01400:7"><ZoneGroupMember UUID="RINCON_ARC01400" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Living Room" Icon="" Configuration="1" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_SUB01400:SW;RINCON_ERAL01400:LR;RINCON_ERAR01400:RR" IsZoneBridge="0" WifiEnabled="0" EthLink="1">
+<Satellite UUID="RINCON_SUB01400" Location="http://192.168.1.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" IsZoneBridge="0" WifiEnabled="1"/>
+<Satellite UUID="RINCON_ERAL01400" Location="http://192.168.1.51:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" IsZoneBridge="0" WifiEnabled="1"/>
+<Satellite UUID="RINCON_ERAR01400" Location="http://192.168.1.52:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" IsZoneBridge="0" WifiEnabled="1"/>
+</ZoneGroupMember></ZoneGroup>
+<ZoneGroup Coordinator="RINCON_K01400" ID="RINCON_K01400:3"><ZoneGroupMember UUID="RINCON_K01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>
+</ZoneGroups></ZoneGroupState>"#;
+
+    #[test]
+    fn a_sub_and_rears_nested_in_the_main_unit_are_one_room_and_never_rooms_of_their_own() {
+        let rooms = rooms_in(WITH_REARS);
+        assert_eq!(rooms.iter().map(|p| (p.room.as_str(), p.uuid.as_str())).collect::<Vec<_>>(), [("Living Room", "RINCON_ARC01400"), ("Kitchen", "RINCON_K01400")]);
+        assert!(rooms.iter().all(|p| !["192.168.1.50", "192.168.1.51", "192.168.1.52"].contains(&p.address.as_str())));
+        assert_eq!(satellites(WITH_REARS, "RINCON_ARC01400"), Some((true, true)));
+        // the rears and the sub are not main units: the layout does not list them as speakers of their own
+        for unit in ["RINCON_SUB01400", "RINCON_ERAL01400", "RINCON_ERAR01400"] {
+            assert_eq!(satellites(WITH_REARS, unit), None, "{unit}");
+            let p = pairing_in(WITH_REARS, unit);
+            assert!(p.satellite && !p.sub && !p.surrounds && !p.stereo_pair && p.group.is_empty(), "{unit}: {p:?}");
+        }
+        let main = pairing_in(WITH_REARS, "RINCON_ARC01400");
+        assert!(!main.satellite && main.sub && main.surrounds && !main.stereo_pair && !main.pair_half && main.group.is_empty(), "{main:?}");
+        // the rear is not a room to group with, either: its name is the room's
+        assert_eq!(group_mates(WITH_REARS, "RINCON_ARC01400"), Some(vec![]));
+        assert_eq!(coordinator_of(WITH_REARS, "RINCON_ARC01400").as_deref(), Some("RINCON_ARC01400"));
+        // the connection of a rear is read from its own element
+        assert_eq!(link_in(WITH_REARS, "192.168.1.51"), Link::Wifi);
+        assert_eq!(link_in(WITH_REARS, "192.168.1.49"), Link::Cable);
+    }
+
+    #[test]
+    fn rears_without_a_sub_and_a_sub_without_rears_are_told_apart() {
+        let only_rears = WITH_REARS.replace(";RINCON_SUB01400:SW", "");
+        assert_eq!(satellites(&only_rears, "RINCON_ARC01400"), Some((false, true)));
+        let only_sub = WITH_REARS.replace(";RINCON_ERAL01400:LR;RINCON_ERAR01400:RR", "");
+        assert_eq!(satellites(&only_sub, "RINCON_ARC01400"), Some((true, false)));
+        let one_rear = WITH_REARS.replace(";RINCON_ERAL01400:LR", "");
+        assert_eq!(satellites(&one_rear, "RINCON_ARC01400"), Some((true, true)), "any rear counts");
+    }
+
+    #[test]
+    fn two_era_300_as_a_stereo_pair_are_one_room_with_a_hidden_half() {
+        let pair = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_ERA_A01400" ID="RINCON_ERA_A01400:1"><ZoneGroupMember UUID="RINCON_ERA_A01400" Location="http://192.168.1.70:1400/xml/device_description.xml" ZoneName="Bedroom" ChannelMapSet="RINCON_ERA_A01400:LF,LF;RINCON_ERA_B01400:RF,RF"/><ZoneGroupMember UUID="RINCON_ERA_B01400" Location="http://192.168.1.71:1400/xml/device_description.xml" ZoneName="Bedroom" Invisible="1"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+        assert_eq!(rooms_in(pair).len(), 1);
+        let left = pairing_in(pair, "RINCON_ERA_A01400");
+        assert!(left.stereo_pair && !left.satellite && !left.pair_half && !left.sub && !left.surrounds, "{left:?}");
+        assert_eq!(left.pair_partner.as_deref(), Some("RINCON_ERA_B01400"));
+        let right = pairing_in(pair, "RINCON_ERA_B01400");
+        assert!(right.satellite && right.pair_half && !right.stereo_pair, "{right:?}");
+        assert_eq!(satellites(pair, "RINCON_ERA_A01400"), Some((false, false)), "a pair is not surrounds");
+    }
 }
