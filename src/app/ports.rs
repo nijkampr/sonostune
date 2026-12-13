@@ -179,6 +179,24 @@ pub trait Speaker: Send + Sync {
     }
 }
 
+/// Run `f` while holding the lock called `name` (a lock file, like a room's, so another sonostune on this computer waits too).
+/// Waits up to 3 seconds for it; None when it could not be had, and `f` did not run. For a small change to a shared file
+/// that is read, changed and written again.
+pub fn locked<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> T) -> Option<T> {
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        match store.lock_raw(name) {
+            Ok(LockOutcome::Got(lock)) => {
+                let out = f();
+                drop(lock);
+                return Some(out);
+            }
+            Ok(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+            _ => return None,
+        }
+    }
+}
+
 /// Who answers at a speaker's address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Identity {

@@ -81,6 +81,9 @@ pub struct State {
     /// The names of the other rooms in this room's Sonos group. Empty when
     /// the room is on its own, or when the layout didn't say.
     pub grouped_with: Vec<String>,
+    /// Settings the speaker has but whose read failed this time. Not the same as a setting the speaker does not have
+    /// (that one answers and says so): a put-back that finds a setting here does not know what it is, so it is not done.
+    pub unread: Vec<Setting>,
 }
 
 impl State {

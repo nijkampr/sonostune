@@ -906,9 +906,11 @@ impl Service {
 /// person. Runs on its own thread.
 fn check_room(guard: &Guarded, room: &Player, house: &[Player], make: &dyn Make, store: &dyn Store, say: &dyn Fn(&str), told: &AtomicBool) {
     // what was kept about this room is no longer true once it answers as itself, or is found again
+    // (also when this service started after the entry was kept)
     let found = || {
-        if told.swap(false, Ordering::SeqCst) {
-            let stale: Vec<Left> = store.load_left().into_iter().filter(|l| l.uuid == room.uuid && l.why == Why::Moved).collect();
+        told.store(false, Ordering::SeqCst);
+        let stale: Vec<Left> = store.load_left().into_iter().filter(|l| l.uuid == room.uuid && l.why == Why::Moved).collect();
+        if !stale.is_empty() {
             store.clear_left(&stale);
         }
     };
@@ -943,15 +945,19 @@ pub fn relocate(room: &Player, house: &[Player], make: &dyn Make, store: &dyn St
         }
         // read again just before writing, and change only this room's address: a pick the window makes at the same
         // moment stays
-        let mut kept = store.remembered_house();
-        if let Some(p) = kept.iter_mut().find(|p| p.uuid == room.uuid) {
-            p.address = found.address.clone();
-        }
-        store.remember_house(&kept);
-        if let Some(mut picked) = store.remembered().filter(|p| p.uuid == room.uuid) {
-            picked.address = found.address.clone();
-            store.remember(&picked);
-        }
+        // under a lock: two rooms that swapped addresses are found at the same moment, and each must keep the other's change
+        let keep = |found: &Player| {
+            let mut kept = store.remembered_house();
+            if let Some(p) = kept.iter_mut().find(|p| p.uuid == room.uuid) {
+                p.address = found.address.clone();
+            }
+            store.remember_house(&kept);
+            if let Some(mut picked) = store.remembered().filter(|p| p.uuid == room.uuid) {
+                picked.address = found.address.clone();
+                store.remember(&picked);
+            }
+        };
+        super::ports::locked(store, "service-house", || keep(&found))?;
         return Some(found);
     }
     None
@@ -1465,6 +1471,43 @@ mod tests {
     }
 
     #[test]
+    fn two_rooms_that_swapped_addresses_are_both_found_and_neither_change_is_lost() {
+        for _ in 0..30 {
+            let (r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
+            // the den is at .63 now and the kitchen at .64: every speaker says so, and answers as itself there
+            let (den_new, kitchen_new) = (Player::new("192.0.2.63", "RINCON_DEN", "Den"), Player::new("192.0.2.64", "RINCON_KITCHEN", "Kitchen"));
+            let layout = vec![den_new.clone(), kitchen_new.clone()];
+            for sp in [&den_sp, &kitchen_sp] {
+                sp.set_layout_rooms(layout.clone());
+                sp.knows("192.0.2.63", "RINCON_DEN");
+                sp.knows("192.0.2.64", "RINCON_KITCHEN");
+            }
+            let make = Arc::new(Fakes { speakers: BTreeMap::from([(den().uuid, den_sp.clone()), (kitchen.uuid.clone(), kitchen_sp.clone())]), waits: Arc::default(), stuck: Arc::default(), panics: Arc::default() });
+            let house = vec![den(), kitchen.clone()];
+            let (a, b) = (thread::spawn({ let (m, s, h) = (make.clone(), r.store.clone(), house.clone()); move || relocate(&den(), &h, &*m, &*s) }), thread::spawn({ let (m, s, h) = (make.clone(), r.store.clone(), house.clone()); let k = kitchen.clone(); move || relocate(&k, &h, &*m, &*s) }));
+            assert!(a.join().unwrap().is_some() && b.join().unwrap().is_some());
+            let kept: Vec<String> = r.store.remembered_house().into_iter().map(|p| p.address).collect();
+            assert_eq!(kept, ["192.0.2.63", "192.0.2.64"], "one of the two changes was lost");
+        }
+    }
+
+    #[test]
+    fn a_moved_entry_goes_when_the_room_answers_again_also_after_the_service_started_over() {
+        let (mut r, den_sp, _k, _) = den_and_kitchen();
+        // an earlier service kept this, and this one has never seen the room as lost
+        r.store.add_left(&Left::new(&den().uuid, "Den", Why::Moved, unix_now(), 0, ""));
+        r.store.add_left(&Left::new("RINCON_OTHER", "Other", Why::Moved, unix_now(), 0, ""));
+        ready(&mut r.service);
+        eventually("the den's entry is gone", || {
+            r.service.pass();
+            r.store.load_left().iter().all(|l| l.uuid != den().uuid)
+        });
+        assert_eq!(r.store.load_left().len(), 1, "another room's entry stays");
+        assert!(den_sp.writes().is_empty());
+        r.service.end();
+    }
+
+    #[test]
     fn a_room_found_at_its_new_address_is_kept_there_and_a_wrong_answer_is_not_believed() {
         let (r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
         let office = Player::new("192.0.2.62", "RINCON_OFFICE", "Office");
@@ -1523,13 +1566,13 @@ mod tests {
         assert!(sp.state().night, "nothing is written from a note that old");
         assert_eq!(r.store.note_count(), 0);
         let (text, shown) = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
-        assert!(text.contains("could not put these back") && text.contains("Den") && text.contains("25 hours") && text.contains("Sonos app"), "{text}");
+        assert!(text.contains("needs you to look at this") && text.contains("Den") && text.contains("25 hours") && text.contains("Sonos app"), "{text}");
         assert!(!text.contains("note") && !text.contains(" run "), "{text}");
         assert_eq!(r.store.load_left().len(), 1, "looking does not take it away: the output may not have reached anyone");
         seen(&*r.store, &shown);
         assert!(r.store.load_left().is_empty());
         let (text, _) = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
-        assert!(!text.contains("could not put these back"), "{text}");
+        assert!(!text.contains("needs you to look at this"), "{text}");
     }
 
     #[test]

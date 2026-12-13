@@ -37,22 +37,22 @@ It opens no port and serves no page. It is reached through the lock files and th
 
 A room is stored with an address. After a router restart two speakers can swap addresses, and then the address belongs to another room. The service asks the speaker at the address for its id before it changes anything, and a speaker that answers as another room is left alone.
 
-- **When it asks.** Before a room's loops start, then every 30 seconds in the background, and before a change when the last answer is more than 5 seconds old. A look that only reads costs nothing extra, so the 2 second look is not slowed down. The put-back when a loop ends is a change, so it asks too. The gap that stays is those 5 seconds: a swap in the 5 seconds after an answer is seen at the next change.
+- **When it asks.** Before a room's loops start, then every 30 seconds in the background, and before a change when the last answer is more than 5 seconds old. A look that only reads costs nothing extra, so the 2 second look is not slowed down. The put-back when a loop ends is a change, so it asks too. A speaker that does not answer one look, but said it was the room less than a minute ago, still counts as the room, so a healthy speaker that misses one answer does not fail a fade or a soft alarm. A speaker that answers as another room is refused at once. The gap that stays is those 5 seconds: a swap in the 5 seconds after an answer is seen at the next change.
 - **When another speaker answers.** Nothing is written there, the loops of that room let go, and the note stays. The service asks the other rooms where the room is now (every room reports the whole house) and keeps the new address. When it can't find it, it says so in the window and in `service status`, and tries again every 30 seconds. When the address answers as the room again, the put-back happens from the note.
 - **Changes to another room** (grouping rooms, the volume of a room in a group, a rule that moves another room) are checked the same way: the address of that room must answer as that room. When it does not, sonostune looks in the layout of the house for where the room is now and uses that address only if it answers as the room. When it can't tell (nothing answers, the layout can't be read, the device is not a speaker), nothing is sent. This check is in the speaker itself, so the command line and the window have it too, and so has everything that puts back from a note that holds a room's address.
 - **`service remove`, `sonostune recover` and the start of the service** do the same check before they put anything back. A note that can't be put back for this reason stays.
 
 ## What the service could not put back
 
-The output of the service goes nowhere on a Mac (it is sent to `/dev/null`) and on Windows (the task is hidden), so a message it says there reaches nobody. What a person has to know is kept in `service-left` in the settings folder, a short list: one entry per room and kind, at most 12 entries, and an entry older than 30 days goes. The window shows the list above its sections, so a folded section can't hide it, each with a **Got it** button. `sonostune service status` prints it, and takes it away only when the print worked and a person reads the terminal (piped to a file it stays). An entry you have seen does not come back for the same situation while the service keeps running.
+The output of the service goes nowhere on a Mac (it is sent to `/dev/null`) and on Windows (the task is hidden), so a message it says there reaches nobody. What a person has to know is kept in `service-left` in the settings folder, a short list kept under a lock file, so the service and the window can both change it: one entry per room and kind, at most 12 entries, and an entry older than 30 days goes. The window shows the list above its sections, so a folded section can't hide it, each with a **Got it** button. `sonostune service status` prints it, and takes it away only when the print worked and a person reads the terminal (piped to a file it stays). An entry you have seen does not come back for the same situation while the service keeps running.
 
 An entry is kept when:
 
-- a note was older than 24 hours when the service found it. The service changes nothing then, because the sound may have been changed on purpose since. The entry names the room, what the note said had changed, and says to set the room in the Sonos app.
+- a note was older than 24 hours when the service found it and could be removed (a note that can't be removed is not entered again at every look). The service changes nothing then, because the sound may have been changed on purpose since. The entry names the room, what the note said had changed, and says to set the room in the Sonos app.
 - a note could not be used (damaged, or from another version).
 - a room's address answers as another speaker and the room could not be found.
 
-The last one goes by itself when the room answers as itself again. An entry holds the room's name and id, the time, and the names of what stayed changed. It holds no account data and no part of a notice.
+The last one goes by itself when the room answers as itself again, also after the service was started over. An entry holds the room's name and id, the time, and the names of what stayed changed. It holds no account data and no part of a notice.
 
 ## One owner per room
 

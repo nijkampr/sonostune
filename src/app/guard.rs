@@ -23,10 +23,17 @@ use crate::R;
 /// How long an answer counts for a change, in the real service.
 pub const CONFIRM_FOR: Duration = Duration::from_secs(5);
 
+/// How long an answer of "the room" still counts when the next look finds the speaker silent: a healthy speaker misses an
+/// answer now and then, and a fade or a soft alarm climb must not fail for that. "Another speaker" is never forgiven.
+pub const SILENT_FOR: Duration = Duration::from_secs(60);
+
 pub struct Guarded {
     inner: Arc<dyn Device>,
     confirm_for: Duration,
     seen: Mutex<Option<(Instant, Identity)>>,
+    /// The last time the address answered as the room, and how long that still counts after a silent look.
+    last_same: Mutex<Option<Instant>>,
+    silent_for: Duration,
     /// The other rooms (by unit id) that answered as themselves, as they are now, and when.
     others: Mutex<HashMap<String, (Instant, Player)>>,
 }
@@ -57,12 +64,21 @@ pub fn confirm_other(sp: &dyn Speaker, room: &Player) -> R<Player> {
 
 impl Guarded {
     pub fn new(inner: Arc<dyn Device>, confirm_for: Duration) -> Guarded {
-        Guarded { inner, confirm_for, seen: Mutex::new(None), others: Mutex::new(HashMap::new()) }
+        Guarded { inner, confirm_for, seen: Mutex::new(None), last_same: Mutex::new(None), silent_for: SILENT_FOR, others: Mutex::new(HashMap::new()) }
+    }
+
+    /// The same, with its own time for how long a silent look is forgiven (for a test).
+    pub fn forgiving(mut self, silent_for: Duration) -> Guarded {
+        self.silent_for = silent_for;
+        self
     }
 
     /// Ask the device now, and keep the answer.
     pub fn check(&self) -> Identity {
         let now = self.inner.identity();
+        if now == Identity::Same {
+            *self.last_same.lock().unwrap() = Some(Instant::now());
+        }
         *self.seen.lock().unwrap() = Some((Instant::now(), now));
         now
     }
@@ -83,6 +99,8 @@ impl Guarded {
         match now {
             Identity::Same => Ok(()),
             Identity::Other => Err(msg!("guard-other-speaker", room = room.as_str()).into()),
+            // a speaker that missed one answer, but said it was the room a moment ago, is still the room
+            Identity::Silent if self.last_same.lock().unwrap().is_some_and(|at| at.elapsed() < self.silent_for) => Ok(()),
             Identity::Silent => Err(msg!("guard-not-confirmed", room = room.as_str()).into()),
         }
     }
@@ -356,13 +374,45 @@ mod tests {
         assert_eq!(sp.reached(), ["set_room_volume 192.0.2.70"]);
     }
 
+    /// The names of the methods in the block that starts at `from`, in a source text with either line ending (a Windows
+    /// checkout has \r\n).
+    fn methods(source: &str, from: &str) -> Vec<String> {
+        let source = source.replace("\r\n", "\n");
+        let body = &source[source.find(from).unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        body.lines().filter_map(|l| l.strip_prefix("    fn ")).map(|l| l.split(['(', '<']).next().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn the_source_reader_works_with_either_line_ending() {
+        let text = "pub trait Speaker {\n    fn a(&self);\n    fn b<T>(&self);\n}\nfn c() {}\n";
+        assert_eq!(methods(text, "pub trait Speaker"), ["a", "b"]);
+        assert_eq!(methods(&text.replace('\n', "\r\n"), "pub trait Speaker"), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_speaker_that_misses_one_answer_is_still_the_room_for_a_minute_and_another_speaker_never_is() {
+        let (sp, _) = den();
+        let g = Guarded::new(sp.clone(), Duration::ZERO);
+        g.play().unwrap();
+        sp.go_silent(true);
+        g.pause().unwrap();
+        assert_eq!(sp.actions(), ["play", "pause"], "a silent look right after an answer is forgiven");
+        // another speaker is refused at once, forgiven or not
+        sp.go_silent(false);
+        sp.knows(&sp.player().address, "RINCON_KITCHEN");
+        assert!(g.stop().unwrap_err().to_string().contains(THE_ROOM));
+        // and after the time is over a silent look refuses
+        let (sp, _) = den();
+        let g = Guarded::new(sp.clone(), Duration::ZERO).forgiving(Duration::ZERO);
+        g.play().unwrap();
+        sp.go_silent(true);
+        assert!(g.pause().unwrap_err().to_string().contains("did not say which speaker"));
+        assert_eq!(sp.actions(), ["play"]);
+    }
+
     #[test]
     fn every_method_of_the_speaker_is_decided_here() {
-        fn methods(source: &str, from: &str) -> Vec<String> {
-            let body = &source[source.find(from).unwrap()..];
-            let body = &body[..body.find("\n}\n").unwrap()];
-            body.lines().filter_map(|l| l.strip_prefix("    fn ")).map(|l| l.split(['(', '<']).next().unwrap().to_string()).collect()
-        }
         let in_trait = methods(include_str!("ports.rs"), "pub trait Speaker");
         let in_guard = methods(include_str!("guard.rs"), "impl Speaker for Guarded");
         let mut decided: Vec<&str> = WRITES.iter().chain(READS.iter()).copied().collect();

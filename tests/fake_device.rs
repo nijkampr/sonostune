@@ -861,9 +861,23 @@ fn a_change_to_another_room_goes_only_to_an_address_that_answers_as_that_room() 
     let refused = fresh.set_room_volume(&at_the_office, 80).unwrap_err().to_string();
     assert!(refused.contains("could not check which speaker Office is"), "{refused}");
     assert_eq!(office.get("Volume"), "12", "nothing was sent to the other speaker");
-    for r in [fresh.leave_room(&at_the_office), fresh.join_room(&at_the_office, "RINCON_FAKE01400"), fresh.hand_over(&at_the_office, "RINCON_FAKE01400"), fresh.set_group_volume(&at_the_office, 10)] {
-        assert!(r.is_err());
+    let results = [
+        ("leave_room", fresh.leave_room(&at_the_office)),
+        ("join_room", fresh.join_room(&at_the_office, "RINCON_FAKE01400")),
+        ("hand_over", fresh.hand_over(&at_the_office, "RINCON_FAKE01400")),
+        ("snapshot_group_volume", fresh.snapshot_group_volume(&at_the_office)),
+        ("set_group_volume", fresh.set_group_volume(&at_the_office, 10)),
+        ("step_room_volume", fresh.step_room_volume(&at_the_office, 5).map(|_| ())),
+        ("step_group_volume", fresh.step_group_volume(&at_the_office, 5).map(|_| ())),
+    ];
+    for (name, r) in results {
+        assert!(r.is_err(), "{name}");
     }
+    // and the other speaker really did not change: no call of any of them reached it
+    for key in ["body:SetAVTransportURI", "body:BecomeCoordinatorOfStandaloneGroup", "body:DelegateGroupCoordinationTo", "snapshot"] {
+        assert_eq!(office.get(key), "", "{key} reached the other speaker");
+    }
+    assert_eq!(office.get("Volume"), "12");
 }
 
 #[test]
@@ -1044,6 +1058,21 @@ fn trueplay_reads_off_and_not_tuned() {
     assert_eq!(f.speaker().read().unwrap().trueplay, Trueplay::Off);
     f.set("RoomCalibrationAvailable", "0");
     assert_eq!(f.speaker().read().unwrap().trueplay, Trueplay::NotTuned);
+}
+
+#[test]
+fn a_failed_read_of_trueplay_the_light_or_the_lock_is_told_apart_from_a_speaker_that_does_not_have_it() {
+    let f = Fake::start();
+    f.set("RoomCalibrationAvailable", "0");
+    let st = f.speaker().read().unwrap();
+    assert_eq!((st.trueplay, st.unread.clone()), (Trueplay::NotTuned, vec![]), "it answered: never tuned");
+    for (call, setting) in [("GetRoomCalibrationStatus", Setting::Trueplay), ("GetLEDState", Setting::Light), ("GetButtonLockState", Setting::Lock)] {
+        let f = Fake::start();
+        f.set(&format!("fail:{call}"), "1");
+        let st = f.speaker().read().unwrap();
+        assert_eq!(st.unread, vec![setting], "{call}");
+        assert_eq!(st.value(setting), None, "{call}");
+    }
 }
 
 #[test]

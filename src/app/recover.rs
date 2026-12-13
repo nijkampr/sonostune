@@ -270,8 +270,12 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     let uuid = key.to_string();
     let room = clean_text(&sp.player().room);
     let unusable = |store: &dyn Store, why: &str| {
-        keep_for_person(store, Left::new(&sp.player().uuid, &room, Why::Unusable, unix_now(), 0, ""));
         let stays = clear(store, &uuid);
+        // kept for a person only once the note is gone: a note that can't be removed is found again at every look, and the
+        // entry would come back after the person has seen it
+        if stays.is_none() {
+            keep_for_person(store, Left::new(&sp.player().uuid, &room, Why::Unusable, unix_now(), 0, ""));
+        }
         let said = match stays {
             None => msg!("recover-unusable", room = room.as_str(), why = why),
             Some(_) => msg!("recover-unusable-kept", room = room.as_str(), why = why),
@@ -292,8 +296,10 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     };
     if age > STALE_AFTER {
         // too long ago to know what is ours: told what it held, and nothing is written
-        keep_for_person(store, Left::new(&sp.player().uuid, &room, Why::TooOld, unix_now(), age, &note.held()));
         let stays = clear(store, &uuid);
+        if stays.is_none() {
+            keep_for_person(store, Left::new(&sp.player().uuid, &room, Why::TooOld, unix_now(), age, &note.held()));
+        }
         let (room, age, held) = (room.as_str(), ago(age), note.held().to_string());
         let said = match stays {
             None => msg!("recover-too-old", room = room, age = age, held = held),
@@ -313,9 +319,13 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     // what a rule grouped and could not be put back: the note keeps only that, so the next try starts from there
     let mut left_group = None;
     let mut left_played = None;
+    // the settings of a rule's note that are still open: not read, not written, or kept where they are on purpose
+    let mut open: Vec<Setting> = Vec::new();
     let done = match &note.job {
         Job::Auto { before, wrote, group, played } => {
             let mut plan = plan_sound(before, wrote, &st);
+            // what the plan would write, before the music or the ceiling holds the volume back
+            let wanted: Vec<Setting> = plan.write.iter().map(|&(s, _)| s).collect();
             // the music a rule started is paused first, when it is still that, so the volume does not go back up under it.
             // When it can't be paused the volume stays where it is.
             let music = played.as_ref().map(|d| super::ruleplay::pause_if_ours(sp, d));
@@ -346,9 +356,15 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
                     Err(_) => failed.push((s, v)),
                 }
             }
+            // Still open: a setting that was not read, one that failed to write, and the volume when it was held back (the
+            // music would not pause, or the ceiling could not be read). What went back is not open: the note no longer holds
+            // it, so a later start never writes it again, not even when the person has set it to the value we had set.
+            open = plan.unread.clone();
+            open.extend(wanted.iter().copied().filter(|s| !plan.write.iter().any(|(w, _)| w == s) || failed.iter().any(|(f, _)| f == s)));
             let mut theirs: Vec<String> = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
             let mut failed: Vec<String> = failed.iter().map(|&(s, v)| describe(s, v)).collect();
-            let mut by_hand = Vec::new();
+            // a setting that could not be read is not known to be back: the note stays and the next start tries again
+            let mut by_hand: Vec<String> = plan.unread.iter().map(|s| msg!("recover-unread", name = s.name())).collect();
             match music {
                 Some(Ok(super::ruleplay::Paused::Done)) => restored.push(msg!("recover-item-pause")),
                 Some(Ok(super::ruleplay::Paused::Theirs)) => {
@@ -386,12 +402,30 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             }
             Outcome { what: What::Auto, restored, theirs, failed, by_hand, info }
         }
-        Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
+        Job::Measure(m) => {
+            let unread = !m.null && !m.only_setting && st.unread.contains(&m.change.setting);
+            // Saved before anything is put back: a kill between the put-back and the smaller note below must not leave a
+            // note that reads the setting as someone's choice because the volume and the source are back.
+            if unread && !m.open_setting {
+                let _ = store.save_note(&Note { job: Job::Measure(Box::new(m.with_setting_open())), ..note.clone() });
+            }
+            let o = measure_back(sp, &room, m, &st, &media.uri, age);
+            // everything else is back and only the unread setting is open: the note shrinks to it, so the volume, the
+            // source and the group are never looked at (or written) again
+            if unread && o.failed.is_empty() && o.by_hand.len() == 1 {
+                let _ = store.save_note(&Note { job: Job::Measure(Box::new(m.left_open())), ..note.clone() });
+            }
+            o
+        }
         Job::Fade(f) => fade_back(sp, &room, f, &st, age),
         Job::Announce(a) => announce_back(sp, a, &media.uri),
     };
-    if let (Some(left), Job::Auto { before, wrote, .. }) = (left_group, &note.job) {
-        let _ = store.save_note(&Note { job: Job::Auto { before: before.clone(), wrote: wrote.clone(), group: Some(left), played: left_played }, ..note.clone() });
+    if let Job::Auto { before, wrote, .. } = &note.job {
+        if left_group.is_some() || left_played.is_some() || !open.is_empty() {
+            // only what is still open stays in the note; `since` stays, so the day limit counts from the start
+            let keep = |l: &Sound| l.iter().filter(|(s, _)| open.contains(s)).copied().collect::<Sound>();
+            let _ = store.save_note(&Note { job: Job::Auto { before: keep(before), wrote: keep(wrote), group: left_group, played: left_played }, ..note.clone() });
+        }
     }
     finish(store, &uuid, &room, done)
 }
@@ -520,7 +554,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     use crate::domain::player::source_label;
 
     let mut plan = crate::domain::note::plan_measure(m, st, uri, age);
-    let (mut restored, mut failed, mut by_hand) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut restored, mut failed, mut by_hand, mut info) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // the addresses in the note are from earlier: a room is only joined when the device there is still that room
     if let (true, Some(l)) = (plan.group, &m.group) {
         if let Some(gone) = unconfirmed(sp, l) {
@@ -543,6 +577,9 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     if let Some(v) = plan.volume {
         step(msg!("recover-item-volume", level = v), retry(|| sp.write(Setting::Volume, Value::Level(v))));
     }
+    if let Some(setting) = plan.unread {
+        by_hand.push(msg!("recover-unread", name = setting.name()));
+    }
     if let Some(v) = plan.setting {
         let setting = m.change.setting;
         step(msg!("recover-item-setting", name = setting.name(), value = setting.shown(v)), retry(|| sp.write(setting, v)));
@@ -554,7 +591,17 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
         if set.is_ok() && needs_play(&target.uri) {
             let _ = sp.play();
         }
-        step(msg!("recover-item-source", label = label), set);
+        match &m.named {
+            // a source the note could not keep is not started again: the speaker is only left off our noise, and the
+            // person is told what was playing
+            Some(what) => {
+                if set.is_err() {
+                    failed.push(msg!("recover-item-source", label = label.clone()));
+                }
+                info.push(msg!("recover-measure-start-by-hand", what = clean_text(what), now = label.clone()));
+            }
+            None => step(msg!("recover-item-source", label = label), set),
+        }
     }
     if plan.group {
         if let Some(l) = &m.group {
@@ -564,7 +611,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
             }
         }
     }
-    Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info: Vec::new() }
+    Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info }
 }
 
 /// An announcement that was cut short: the volumes still at what we set, and the source while the speaker still holds
@@ -829,7 +876,7 @@ mod tests {
     fn a_measurement_note_in_a_build_that_cannot_measure_says_what_the_speaker_had() {
         use crate::domain::note::Measure;
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: false, media: None, named: None, open_setting: false, only_setting: false, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
         assert!(said.contains("volume was 33") && said.contains("Trueplay was on"), "{said}");
@@ -841,7 +888,7 @@ mod tests {
         use crate::domain::note::Measure;
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         // the room was tuned after the killed run began: the placeholder (Trueplay on) is not what it had
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: true, media: None, fallback: String::new(), ours: None, group: None };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: true, media: None, named: None, open_setting: false, only_setting: false, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         // the run was killed with the noise volume still on: that does go back
         sp.edit(|s| s.volume = 20);
@@ -879,6 +926,83 @@ mod tests {
         recover_noting(&sp, &store);
         let left = store.load_left();
         assert_eq!((left.len(), left[0].why, left[0].age > STALE_AFTER, left[0].held.contains("sub was 4")), (1, Why::TooOld, true, true), "{left:?}");
+    }
+
+    #[test]
+    fn a_rule_setting_that_cannot_be_read_keeps_the_note_and_is_not_called_fine() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let note = Note { job: Job::Auto { before: vec![(Setting::Trueplay, Value::On(true))], wrote: vec![(Setting::Trueplay, Value::On(false))], group: None, played: None }, ..auto_note() };
+        store.save_note(&note).unwrap();
+        sp.fail_reading(&[Setting::Trueplay]);
+        let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("an unread setting is not back") };
+        assert!(said.contains("couldn't read Trueplay") && said.contains("recover --forget"), "{said}");
+        assert_eq!(store.note_count(), 1);
+        // a speaker that answered and has no Trueplay: nothing to put back
+        sp.fail_reading(&[]);
+        sp.edit(|s| s.trueplay = crate::domain::Trueplay::NotTuned);
+        assert_eq!(recover_locked(&sp, &store), Recovery::Done(None));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_rule_that_could_not_read_the_light_keeps_only_the_light_and_never_writes_what_went_back_again() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // the rule switched the sub from 4 to 0 and the light from on to off
+        sp.edit(|s| {
+            s.sub = 0;
+            s.light = Some(false);
+        });
+        let note = Note { job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4)), (Setting::Light, Value::On(true))], wrote: vec![(Setting::Sub, Value::Level(0)), (Setting::Light, Value::On(false))], group: None, played: None }, ..auto_note() };
+        store.save_note(&note).unwrap();
+        sp.fail_reading(&[Setting::Light]);
+        let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("the light is not known to be back") };
+        assert!(said.contains("read status light"), "{said}");
+        assert_eq!(sp.state().sub, 4, "the sub went back");
+        let text = store.note_text(ME).unwrap();
+        assert!(!text.contains("\"sub\"") && text.contains("light"), "only the light is open: {text}");
+        // the person sets the sub to what the rule had set; the next start reads the light again
+        sp.edit(|s| s.sub = 0);
+        sp.fail_reading(&[]);
+        let writes = sp.writes().len();
+        let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("done") };
+        assert!(said.contains("status light"), "{said}");
+        assert_eq!((sp.state().light, sp.state().sub, store.note_count()), (Some(true), 0, 0), "the sub is theirs now");
+        assert_eq!(sp.writes().len(), writes + 1, "only the light: {:?}", sp.writes());
+    }
+
+    #[test]
+    fn a_smaller_note_with_an_open_setting_is_left_whole_when_another_speaker_answers_and_finished_on_the_right_one() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // an earlier put-back left only Trueplay open: the sub is theirs now
+        let note = Note { job: Job::Auto { before: vec![(Setting::Trueplay, Value::On(true))], wrote: vec![(Setting::Trueplay, Value::On(false))], group: None, played: None }, ..auto_note() };
+        store.save_note(&note).unwrap();
+        let text = store.note_text(ME).unwrap();
+        sp.edit(|s| s.trueplay = crate::domain::Trueplay::Off);
+        sp.knows(&sp.player().address, "RINCON_SOMEONE_ELSE");
+        let (writes, undo) = (sp.writes().len(), store.load_undo(ME).ok().flatten());
+        let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("another speaker answers: pending") };
+        assert!(said.contains("Another speaker answers"), "{said}");
+        assert_eq!(sp.writes().len(), writes, "nothing was written");
+        assert_eq!(store.note_text(ME).unwrap(), text, "the note is as it was, byte for byte");
+        assert_eq!(store.load_undo(ME).ok().flatten(), undo, "and nothing of the other speaker went into the undo");
+        // the right speaker answers: the open setting is finished and the note goes
+        sp.knows(&sp.player().address, &sp.player().uuid);
+        assert!(matches!(recover_locked(&sp, &store), Recovery::Done(_)));
+        assert_eq!((sp.state().trueplay, store.note_count()), (crate::domain::Trueplay::On, 0));
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_removed_is_not_kept_for_the_person_again_and_again() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.fail_note_clears.store(true, std::sync::atomic::Ordering::SeqCst);
+        store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        for _ in 0..3 {
+            recover_noting(&sp, &store);
+        }
+        assert!(store.load_left().is_empty(), "the note is found at every look, and it would be kept every time");
+        store.fail_note_clears.store(false, std::sync::atomic::Ordering::SeqCst);
+        recover_noting(&sp, &store);
+        assert_eq!(store.load_left().len(), 1, "once it is gone, once");
     }
 
     fn aged(n: Note, secs_ago: u64) -> Note {

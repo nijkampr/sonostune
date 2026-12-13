@@ -823,19 +823,25 @@ impl Store for FileStore {
         text.map(|t| crate::domain::left::from_text(&t)).unwrap_or_default()
     }
 
+    // read, change and write again under a lock file: the service and the window are separate programs, and the rooms of the
+    // service start together
     fn add_left(&self, left: &crate::domain::left::Left) {
-        let list = crate::domain::left::add(self.load_left(), left.clone(), left.at);
-        let _ = self.file("service-left").and_then(|p| self.write(p, &crate::domain::left::to_text(&list)));
+        crate::app::ports::locked(self, "service-left", || {
+            let list = crate::domain::left::add(self.load_left(), left.clone(), left.at);
+            let _ = self.file("service-left").and_then(|p| self.write(p, &crate::domain::left::to_text(&list)));
+        });
     }
 
     fn clear_left(&self, seen: &[crate::domain::left::Left]) {
-        let Ok(path) = self.file("service-left") else { return };
-        let list = crate::domain::left::without(self.load_left(), seen);
-        if list.is_empty() {
-            let _ = fs::remove_file(&path);
-        } else {
-            let _ = self.write(path, &crate::domain::left::to_text(&list));
-        }
+        crate::app::ports::locked(self, "service-left", || {
+            let Ok(path) = self.file("service-left") else { return };
+            let list = crate::domain::left::without(self.load_left(), seen);
+            if list.is_empty() {
+                let _ = fs::remove_file(&path);
+            } else {
+                let _ = self.write(path, &crate::domain::left::to_text(&list));
+            }
+        });
     }
 
     fn history_enabled(&self) -> bool {
@@ -1613,6 +1619,36 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sonostune-store-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         FileStore::at(d)
+    }
+
+    #[test]
+    fn two_programs_adding_and_clearing_at_once_lose_nothing() {
+        use crate::domain::left::{Left, Why};
+        let dir = temp_store("left-race").dir().unwrap().to_path_buf();
+        let entry = |t: u64, i: u64| Left::new(&format!("RINCON_{t}_{i}"), "Den", Why::TooOld, 1_000 + t * 10 + i, 90_000, "sub was 4");
+        let handles: Vec<_> = (0..4)
+            .map(|t| {
+                let dir = dir.clone();
+                // each thread has its own store on the same folder, like the service and the window
+                std::thread::spawn(move || {
+                    let store = FileStore::at(dir);
+                    for i in 0..4 {
+                        store.add_left(&entry(t, i));
+                        if i == 1 {
+                            // "Got it" for the first one, while the others add theirs
+                            store.clear_left(&[entry(t, 0)]);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        // 4 threads x (4 added, 1 cleared) = 12, the most the list keeps
+        let left = FileStore::at(dir).load_left();
+        assert_eq!(left.len(), 12, "{left:?}");
+        assert!(left.iter().all(|l| !l.uuid.ends_with("_0")), "a cleared entry stayed: {left:?}");
     }
 
     fn some_tuning(at: u64) -> Tuning {
@@ -2492,7 +2528,7 @@ mod tests {
     fn measure_note(group_address: &str) -> Note {
         use crate::domain::note::{Job, Layout, Measure};
         let kitchen = Player { address: group_address.into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), null: false, media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), null: false, media: None, named: None, open_setting: false, only_setting: false, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
         Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Measure(Box::new(m)) }
     }
 
