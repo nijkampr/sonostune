@@ -6,7 +6,7 @@ Trueplay writes a correction into the speaker, and Sonos gives you no way to rea
 
 <p align="center"><img src="measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
 
-1. We listen to the quiet room for a few seconds, so we know its background noise.
+1. We listen to the quiet room for a few seconds, so we know its background noise. If something plays (you added `--force`), we stop it first, so the music is not counted as noise, and it is put back with everything else at the end. A source that will not stop, like TV sound that keeps coming in, is refused with a message, because the quiet part would not be quiet. Pause it in the Sonos app, or turn the TV sound off, and try again.
 2. The speaker plays a steady soft hiss (pink noise).
 3. Underneath it, Trueplay switches **on, off, on, off**, 10 seconds each, while the microphone listens.
 4. Each pass is split into narrow frequency bands, from the deepest bass (50 Hz) to the highest treble (16.5 kHz), with the room's own noise taken out.

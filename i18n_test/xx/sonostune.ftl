@@ -1420,7 +1420,7 @@ rooms-not-pinned = xx: '{ $wanted }' isn't pinned. Pinned rooms: { $pins }
 rooms-unpinned = xx: Unpinned { $room }. It is back among the rooms in A to Z order.
 # Finding the speaker (src/app/connect.rs). { $address } is what the person typed.
 connect-not-a-speaker = xx: { $address } answered, but it isn't a Sonos speaker. Check the address in the Sonos app under Settings > System > About My System, then try again.
-connect-no-answer = xx: no Sonos speaker answered at { $address }. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System), then try again. If it keeps failing, allow sonostune in your firewall.
+connect-no-answer = xx: no Sonos speaker answered at { $address }. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System). On a Mac, also check that sonostune may look around your network: System Settings > Privacy & Security > Local Network, then switch on sonostune (or the terminal app you started it from). Then try again. If it keeps failing, allow sonostune in your firewall.
 # { $count } is how many rooms have the name (two or more). { $name } is the name. { $address } is an address to type after --room.
 connect-several = xx: There are { $count } rooms called '{ $name }'. Say which one with --room <address or id>, for example --room { $address }.
 # One room in that list. { $address } and { $id } are what to type after --room.
@@ -2252,7 +2252,10 @@ measure-mic-blocked = xx: We heard only silence from the microphone, so it is pr
 measure-short-quiet = xx: The microphone stopped listening before the quiet part was done, so the result would be meaningless. Check that the microphone is still connected, then try again.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
-measure-too-quiet = xx: The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered, then try again.
+measure-too-quiet = xx: The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered. The room may also be too noisy: switch off fans and other sounds, move the microphone closer to the speaker, then try again.
+
+# The speaker still plays after it was asked to stop, so the quiet room would have sound in it. { $source } is what it plays (the TV, a station, a name).
+measure-wont-stop = xx: The speaker is still playing { $source } and would not stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app (for the TV, turn the TV sound off), then try again.
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz. { $db } is a level in dBFS.
 measure-mic-works = xx: the microphone works: { $name } at { $rate } Hz, room noise { $db } dBFS
@@ -2271,6 +2274,9 @@ measure-log-open-mark = xx: Couldn't update the note about this measurement ({ $
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz.
 measure-log-mic = xx: mic: { $name } @ { $rate } Hz
+
+# { $source } is what the speaker plays: it is stopped for the quiet room and put back afterwards.
+measure-log-stopping = xx: stopping { $source } for the quiet room (it comes back afterwards)
 
 # { $secs } is a number of seconds.
 measure-log-silence = xx: listening to the room for { $secs } s (silence)

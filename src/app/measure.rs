@@ -521,6 +521,10 @@ fn run(
     let software = crate::domain::check::scrub(&sp.software().unwrap_or_default());
     let mut mic = open_mic()?;
     log(&msg!("measure-log-mic", name = mic.name().to_string(), rate = mic.rate().to_string()));
+    // The microphone is open first, so one that won't open never costs the person their music. What plays is stopped before
+    // the quiet room is recorded: music in it would count as the room's noise. The note a killed run needs, with the
+    // source in it, was saved before `run` was called.
+    quiet_the_room(sp, cancel, log)?;
     log(&msg!("measure-log-silence", secs = format!("{:.0}", o.secs)));
     stage(Stage::Quiet);
     let floor = mic.capture_or_stop(o.secs, cancel);
@@ -604,6 +608,43 @@ fn run(
     })
 }
 
+/// Stop what plays, so the quiet room is recorded without it. A source that stays on (some do, the TV's sound for
+/// one) is refused here: a floor with sound in it would be taken for a quiet room. A speaker that can't be asked is
+/// not refused, because it is not known to be playing.
+fn quiet_the_room(sp: &dyn Speaker, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> R<()> {
+    let playing = || sp.transport().map(|t| t == "PLAYING" || t == "TRANSITIONING");
+    if !matches!(playing(), Ok(true)) {
+        return Ok(());
+    }
+    let label = sp.media().map(|m| clean_text(&source_label(&m.uri))).unwrap_or_default();
+    log(&msg!("measure-log-stopping", source = label.as_str()));
+    // a stop that fails is judged by what the speaker does next, not by the answer
+    let _ = sp.stop();
+    let end = Instant::now() + stop_wait();
+    loop {
+        match playing() {
+            Ok(true) => {}
+            _ => return Ok(()),
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if Instant::now() >= end {
+            return Err(msg!("measure-wont-stop", source = label.as_str()).into());
+        }
+        sleep(Duration::from_millis(100));
+    }
+}
+
+/// How long the speaker has to stop what it plays.
+fn stop_wait() -> Duration {
+    if cfg!(test) {
+        Duration::from_millis(300)
+    } else {
+        Duration::from_secs(4)
+    }
+}
+
 /// How long the speaker has to start playing the noise.
 fn start_wait() -> Duration {
     if cfg!(test) {
@@ -630,6 +671,7 @@ mod tests {
     use crate::app::fakes::{FakeHost, FakeMic, FakeSpeaker, MemStore};
     use crate::app::ports::Speaker;
     use crate::domain::{AudioFormat, Capabilities, Trueplay};
+    use std::sync::{Arc, Mutex};
 
     fn quick() -> Opts {
         Opts { secs: 3.0, pairs: 2, settle: 0.0, lead: 0.0, ..Opts::default() }
@@ -1617,10 +1659,200 @@ mod tests {
     }
 
     #[test]
+    fn barely_heard_also_says_the_room_may_be_too_noisy() {
+        let t = too_quiet();
+        assert!(t.contains("speaker is playing") && t.contains("microphone is not covered") && t.contains("too noisy") && t.contains("closer to the speaker"), "{t}");
+    }
+
+    #[test]
     fn the_messages_for_a_failed_start_say_what_to_do() {
         for text in [stopped_text().as_str(), short_quiet().as_str(), too_quiet().as_str(), mic_blocked().as_str()] {
             assert!(text.to_lowercase().contains("again") || text.contains("Measure again"), "{text}");
         }
+    }
+
+
+    // ---- the quiet room is recorded after what plays is stopped
+
+    const QUEUE: &str = "x-rincon-queue:RINCON_FAKE01400#0";
+
+    /// A room that plays its queue, as `--force` meets it.
+    fn music_room() -> Arc<FakeSpeaker> {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| {
+            s.volume = 30;
+            s.format = AudioFormat(0);
+        });
+        sp.set_media(&crate::domain::Media { uri: QUEUE.into(), meta: String::new() }).unwrap();
+        // after the source: choosing a source stops the speaker
+        sp.edit(|s| s.transport = "PLAYING".into());
+        Arc::new(sp)
+    }
+
+    /// A microphone that writes down what the speaker did when it was opened and each time it records.
+    struct SpyMic {
+        inner: FakeMic,
+        sp: Arc<FakeSpeaker>,
+        seen: Arc<Mutex<Vec<String>>>,
+        panic_on_capture: bool,
+    }
+
+    impl Microphone for SpyMic {
+        fn name(&self) -> &str {
+            self.inner.name()
+        }
+        fn rate(&self) -> u32 {
+            self.inner.rate()
+        }
+        fn capture(&mut self, secs: f64) -> Vec<f32> {
+            self.seen.lock().unwrap().push(format!("capture {}", self.sp.state().transport));
+            if self.panic_on_capture {
+                panic!("a bug while recording");
+            }
+            self.inner.capture(secs)
+        }
+    }
+
+    /// The opener for a SpyMic, which writes "open PLAYING" (or whatever the speaker did) before it hands the microphone over.
+    fn spy(sp: &Arc<FakeSpeaker>, seen: &Arc<Mutex<Vec<String>>>, panic_on_capture: bool) -> impl FnMut() -> R<Box<dyn Microphone>> {
+        let (sp, seen) = (sp.clone(), seen.clone());
+        move || {
+            seen.lock().unwrap().push(format!("open {}", sp.state().transport));
+            Ok(Box::new(SpyMic { inner: FakeMic::default(), sp: sp.clone(), seen: seen.clone(), panic_on_capture }))
+        }
+    }
+
+    fn forced() -> Opts {
+        Opts { force: true, ..quick() }
+    }
+
+    #[test]
+    fn the_quiet_room_is_recorded_after_the_music_stopped_and_the_microphone_opened_first() {
+        for null in [false, true] {
+            let sp = music_room();
+            let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+            let mut open = spy(&sp, &seen, false);
+            let o = Opts { null, ..forced() };
+            measure(&sp, &host, &store, &mut open, &o, &AtomicBool::new(false), &mut |_| {}).unwrap();
+            let seen = seen.lock().unwrap().clone();
+            assert_eq!(seen.first().map(String::as_str), Some("open PLAYING"), "the microphone opens before anything is stopped (null {null}): {seen:?}");
+            assert_eq!(seen.get(1).map(String::as_str), Some("capture STOPPED"), "the quiet room is recorded with nothing playing (null {null}): {seen:?}");
+            assert_eq!(sp.media().unwrap().uri, QUEUE, "the queue is back");
+            assert_eq!((sp.state().volume, store.note_count()), (30, 0));
+        }
+    }
+
+    #[test]
+    fn the_tv_with_sound_coming_in_is_stopped_for_the_quiet_room_or_refused() {
+        // the TV input idles in PLAYING; here it is a speaker that stops it, and one that does not
+        for stops in [true, false] {
+            let sp = music_room();
+            let tv = sp.player().tv_uri();
+            sp.edit(|s| s.caps.tv = true);
+            sp.set_media(&crate::domain::Media { uri: tv.clone(), meta: String::new() }).unwrap();
+            sp.edit(|s| s.transport = "PLAYING".into());
+            sp.ignore_stop(!stops);
+            let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+            let mut open = spy(&sp, &seen, false);
+            let res = measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |_| {});
+            let seen = seen.lock().unwrap().clone();
+            if stops {
+                res.unwrap();
+                assert_eq!(seen.get(1).map(String::as_str), Some("capture STOPPED"), "{seen:?}");
+                assert_eq!((sp.media().unwrap().uri, sp.state().transport), (tv, "PLAYING".to_string()), "the TV input is back and idling");
+            } else {
+                let e = res.unwrap_err().to_string();
+                assert!(e.contains("would not stop") && e.contains("turn the TV sound off"), "{e}");
+                assert_eq!(seen, vec!["open PLAYING".to_string()], "nothing was recorded");
+                assert_eq!(sp.media().unwrap().uri, tv);
+            }
+            assert_eq!((sp.state().volume, store.note_count()), (30, 0));
+        }
+    }
+
+    #[test]
+    fn a_source_that_will_not_stop_is_refused_before_anything_is_recorded() {
+        let sp = music_room();
+        sp.ignore_stop(true);
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let mut open = spy(&sp, &seen, false);
+        let e = measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("would not stop") && e.contains("Pause it in the Sonos app") && e.contains("try again"), "{e}");
+        assert_eq!(*seen.lock().unwrap(), vec!["open PLAYING".to_string()], "nothing was recorded");
+        assert!(sp.volumes_written().iter().all(|&v| v == 30), "no noise volume was set: {:?}", sp.volumes_written());
+        assert_eq!((sp.media().unwrap().uri.as_str(), sp.state().volume, store.note_count(), store.curve_count()), (QUEUE, 30, 0, 0));
+    }
+
+    #[test]
+    fn a_microphone_that_will_not_open_leaves_the_music_alone() {
+        let sp = music_room();
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let (sp2, seen2) = (sp.clone(), seen.clone());
+        let mut broken = move || -> R<Box<dyn Microphone>> {
+            seen2.lock().unwrap().push(format!("open {}", sp2.state().transport));
+            Err("no microphone".into())
+        };
+        let e = measure(&sp, &host, &store, &mut broken, &forced(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("no microphone"), "{e}");
+        assert_eq!(*seen.lock().unwrap(), vec!["open PLAYING".to_string()], "the music still played when the microphone failed");
+        assert_eq!((sp.media().unwrap().uri.as_str(), sp.state().volume, store.note_count()), (QUEUE, 30, 0));
+    }
+
+    #[test]
+    fn a_crash_while_recording_the_quiet_room_puts_the_music_back() {
+        let sp = music_room();
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let mut open = spy(&sp, &seen, true);
+        let e = measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("internal error"), "{e}");
+        assert_eq!(seen.lock().unwrap().last().map(String::as_str), Some("capture STOPPED"));
+        assert_eq!((sp.media().unwrap().uri.as_str(), sp.state().volume, store.note_count()), (QUEUE, 30, 0));
+    }
+
+    #[test]
+    fn a_stop_while_the_music_is_stopped_for_the_quiet_room_puts_the_music_back() {
+        let sp = music_room();
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let cancel = AtomicBool::new(false);
+        let mut open = spy(&sp, &seen, false);
+        let e = measure(&sp, &host, &store, &mut open, &forced(), &cancel, &mut |l| {
+            if l.starts_with("stopping ") {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        })
+        .unwrap_err();
+        assert_eq!(e.to_string(), stopped_text());
+        assert_eq!((sp.media().unwrap().uri.as_str(), sp.state().volume, store.note_count()), (QUEUE, 30, 0));
+    }
+
+    #[test]
+    fn a_run_killed_while_the_quiet_room_is_recorded_is_cleaned_up_at_the_next_start() {
+        let sp = music_room();
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let mut open = spy(&sp, &seen, false);
+        let mut died = None;
+        measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| {
+            if l.contains("(silence)") && died.is_none() {
+                died = Some((store.note_text(ME).expect("a note while measuring"), sp.state(), sp.media().unwrap()));
+            }
+        })
+        .unwrap();
+        let (note, state, media) = died.expect("it reached the quiet room");
+        assert_eq!(state.transport, "STOPPED", "the music was already stopped");
+        assert!(note.contains(QUEUE), "the note already says what to start again: {note}");
+        let base = FakeSpeaker::new();
+        base.edit(|s| {
+            s.volume = state.volume;
+            s.transport = "STOPPED".into();
+        });
+        // the quiet room never changed the source: the next start finds it stopped on the queue, leaves it there and clears the note
+        base.set_media(&media).unwrap();
+        let fresh = MemStore::default();
+        fresh.put_note_text(ME, &note);
+        let _ = recover::recover_locked(&base, &fresh);
+        assert_eq!((base.media().unwrap().uri.as_str(), base.state().volume), (QUEUE, 30));
+        assert_eq!(fresh.note_count(), 0, "the note is gone");
+        assert_eq!(fresh.note_count(), 0);
     }
 
     // ---- a run that is killed: the note, and the next start

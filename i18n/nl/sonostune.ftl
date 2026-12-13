@@ -1419,7 +1419,7 @@ rooms-not-pinned = '{ $wanted }' is niet vastgezet. Vastgezette kamers: { $pins 
 rooms-unpinned = { $room } is losgemaakt. Hij staat weer tussen de andere kamers, op alfabet.
 # Finding the speaker (src/app/connect.rs). { $address } is what the person typed.
 connect-not-a-speaker = { $address } antwoordde, maar is geen Sonos-speaker. Controleer het adres in de Sonos-app onder Instellingen > Systeem > Over mijn systeem en probeer het opnieuw.
-connect-no-answer = er antwoordde geen Sonos-speaker op { $address }. Controleer of de speaker aanstaat en op hetzelfde netwerk zit als deze computer, en of het adres klopt (de Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem), en probeer het opnieuw. Blijft het misgaan, sta sonostune dan toe in je firewall.
+connect-no-answer = er antwoordde geen Sonos-speaker op { $address }. Controleer of de speaker aanstaat en op hetzelfde netwerk zit als deze computer, en of het adres klopt (de Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem). Controleer op een Mac ook of sonostune het netwerk mag bekijken: Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk, en zet sonostune aan (of de terminal-app waarmee je het hebt gestart). Probeer het daarna opnieuw. Blijft het misgaan, sta sonostune dan toe in je firewall.
 # { $count } is how many rooms have the name (two or more). { $name } is the name. { $address } is an address to type after --room.
 connect-several = Er zijn { $count } kamers die '{ $name }' heten. Zeg welke je bedoelt met --room <adres of id>, bijvoorbeeld --room { $address }.
 # One room in that list. { $address } and { $id } are what to type after --room.
@@ -2251,7 +2251,10 @@ measure-mic-blocked = We hoorden alleen stilte van de microfoon, dus die wordt w
 measure-short-quiet = De microfoon stopte met luisteren voordat het stille deel klaar was, dus de uitkomst zou niets betekenen. Controleer of de microfoon nog is aangesloten en probeer het opnieuw.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
-measure-too-quiet = De microfoon hoorde de testruis in een van de rondes nauwelijks, dus de uitkomst zou niets betekenen. Controleer of de speaker speelt en de microfoon niet is afgedekt en probeer het opnieuw.
+measure-too-quiet = De microfoon hoorde de testruis in een van de rondes nauwelijks, dus de uitkomst zou niets betekenen. Controleer of de speaker speelt en de microfoon niet is afgedekt. Misschien is het ook te rumoerig in de kamer: zet ventilatoren en andere geluiden uit, zet de microfoon dichter bij de speaker en probeer het opnieuw.
+
+# The speaker still plays after it was asked to stop, so the quiet room would have sound in it. { $source } is what it plays (the TV, a station, a name).
+measure-wont-stop = De speaker speelt nog steeds { $source } en wilde niet stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het op pauze in de Sonos-app (zet bij de tv het tv-geluid uit) en probeer het opnieuw.
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz. { $db } is a level in dBFS.
 measure-mic-works = de microfoon werkt: { $name } op { $rate } Hz, kamerruis { $db } dBFS
@@ -2270,6 +2273,9 @@ measure-log-open-mark = Kon de notitie over deze meting niet bijwerken ({ $why }
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz.
 measure-log-mic = microfoon: { $name } @ { $rate } Hz
+
+# { $source } is what the speaker plays: it is stopped for the quiet room and put back afterwards.
+measure-log-stopping = { $source } stoppen voor het stille deel (komt daarna terug)
 
 # { $secs } is a number of seconds.
 measure-log-silence = { $secs } s luisteren naar de kamer (stilte)

@@ -540,7 +540,7 @@ mod tests {
         let e = connect(&net, &store, Some("Garage")).unwrap_err().to_string();
         assert!(e.contains("no room called 'Garage'") && e.contains("Den, Kitchen"), "{e}");
         let e = connect(&net, &store, Some("192.0.2.99")).unwrap_err().to_string();
-        assert!(e.contains("no Sonos speaker answered at 192.0.2.99") && e.contains("try again") && e.contains("firewall"), "{e}");
+        assert!(e.contains("no Sonos speaker answered at 192.0.2.99") && e.contains("try again") && e.contains("firewall") && e.contains("Local Network"), "{e}");
         assert!(!e.contains("connection refused"), "no raw socket error: {e}");
     }
 
