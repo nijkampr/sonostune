@@ -469,7 +469,7 @@ fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Ra
         } else if taken {
             r.notes.push(msg!("announce-changed", room = room));
         } else {
-            let label = clean_text(&crate::domain::player::source_label(&before.media.uri));
+            let label = clean_text(&crate::domain::player::label_after_word(&before.media.uri));
             match put_source_back(sp, &before.media, before.track, before.position, before.playing) {
                 Err(e) => r.problems.push(msg!("announce-not-back-source", room = room, label = label.as_str(), why = e.to_string())),
                 Ok(()) => match sp.media().map(|m| m.uri) {

@@ -18,7 +18,7 @@ use crate::domain::measurement::{
 use crate::domain::note::{back_of, kind_of, Back, Job, Layout, Measure, Note};
 use crate::domain::Change;
 use crate::domain::now::clean_text;
-use crate::domain::player::{is_tv, plain_source_label, source_kind};
+use crate::domain::player::{is_tv, plain_label_after, plain_source_label, source_kind};
 use crate::domain::{Family, Media, Setting, State, Value};
 use crate::i18n::{list_and, msg};
 use crate::R;
@@ -379,6 +379,8 @@ pub fn measure_staged(
     let now = sp.media().map(|x| x.uri).unwrap_or_default();
     let stuck = ours.as_deref().is_some_and(|o| now.starts_with(o));
     let label = clean_text(&plain_source_label(&target.uri));
+    // the same name for a sentence that puts it after "on" or "to"
+    let said = clean_text(&plain_label_after(&target.uri));
     // what is not back, in words for the person, each with what to do; the log line below keeps the short form
     let mut problems: Vec<String> = Vec::new();
     // when the source is not back the error below has the advice, so the log only says what happened
@@ -386,12 +388,12 @@ pub fn measure_staged(
     let source = if let Err(e) = set {
         // the cause is for the log; the person gets plain words
         source_problem = true;
-        problems.push(msg!("measure-not-back-source", kind = was_kind, label = label.as_str()));
+        problems.push(msg!("measure-not-back-source", kind = was_kind, label = said.as_str()));
         msg!("measure-source-not-restored", why = e.to_string())
     } else if stuck {
         source_problem = true;
-        problems.push(msg!("measure-still-noise", kind = was_kind, label = label.as_str()));
-        msg!("measure-source-still", label = clean_text(&plain_source_label(&now)))
+        problems.push(msg!("measure-still-noise", kind = was_kind, label = said.as_str()));
+        msg!("measure-source-still", label = clean_text(&plain_label_after(&now)))
     } else if now.is_empty() {
         msg!("measure-source-unverified", label = label.as_str())
     } else {
@@ -3220,13 +3222,44 @@ mod tests {
     }
 
     #[test]
-    fn in_dutch_the_label_after_terug_op_has_its_article_where_a_noun_needs_one() {
+    fn in_dutch_a_source_after_op_or_naar_has_its_article_but_a_bare_name_does_not() {
+        use crate::domain::player::{label_after_word, plain_label_after};
         crate::i18n::tests::in_language("nl", || {
-            for (uri, tail) in [("x-rincon-queue:RINCON_X#0", "de wachtrij"), ("x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", "de radio"), ("x-sonos-htastream:RINCON_X:spdif", "tv")] {
-                let label = plain_source_label(uri);
-                assert_eq!(msg!("measure-not-back-source", kind = source_kind(uri).0, label = label.as_str()), format!("De speaker staat niet terug op {tail}. Zet hem terug in de Sonos-app."));
-                assert_eq!(msg!("measure-still-noise", kind = source_kind(uri).0, label = label.as_str()), format!("De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op {tail}."));
+            let (queue, radio, tv) = ("x-rincon-queue:RINCON_X#0", "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", "x-sonos-htastream:RINCON_X:spdif");
+            for (uri, tail, bare, not_back, noise) in [
+                (queue, "de wachtrij", "wachtrij", "De wachtrij is niet teruggezet. Kies hem weer in de Sonos-app.", "De speaker staat nog op de testruis. Kies de wachtrij weer in de Sonos-app."),
+                (radio, "de radio", "radio", "De speaker staat niet terug op de radio. Zet hem terug in de Sonos-app.", "De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op de radio."),
+                (tv, "tv", "tv", "De speaker staat niet terug op tv. Zet hem terug in de Sonos-app.", "De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op tv."),
+            ] {
+                let said = plain_label_after(uri);
+                assert_eq!(said, tail);
+                assert_eq!(plain_source_label(uri), bare, "the bare name stays for the log, the window and --json");
+                assert_eq!(msg!("measure-not-back-source", kind = source_kind(uri).0, label = said.as_str()), not_back);
+                assert_eq!(msg!("measure-still-noise", kind = source_kind(uri).0, label = said.as_str()), noise);
+                assert_eq!(msg!("measure-source-still", label = said.as_str()), format!("NIET teruggezet (de bron is nog {tail})"));
+                assert_eq!(msg!("note-held-source", label = said.as_str()), format!("{tail} speelde"));
             }
+            let by_file = label_after_word(queue);
+            assert_eq!(by_file, "de wachtrij");
+            assert_eq!(msg!("announce-not-back-source", room = "Woonkamer", label = by_file.as_str(), why = "geen antwoord"), "Woonkamer is niet teruggegaan naar de wachtrij (geen antwoord). Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.");
+            // a track in the queue is named by its file, so it gets no article
+            assert_eq!(label_after_word("x-file-cifs://nas/muziek/lied.mp3"), "lied.mp3");
+        });
+    }
+
+    #[test]
+    fn the_dutch_stop_sentences_say_sonostune_tried() {
+        crate::i18n::tests::in_language("nl", || {
+            assert_eq!(msg!("measure-log-stop-unchecked", kind = "session", source = "Spotify"), "sonostune probeerde Spotify te stoppen, maar kon niet controleren of dat gelukt is.");
+            assert_eq!(msg!("measure-log-stop-unchecked", kind = "other", source = ""), "sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is.");
+            assert_eq!(
+                msg!("measure-log-stop-unconfirmed", kind = "session", source = "Spotify"),
+                "sonostune probeerde Spotify te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker."
+            );
+            assert_eq!(
+                msg!("measure-log-stop-unconfirmed", kind = "other", source = ""),
+                "sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app."
+            );
         });
     }
 

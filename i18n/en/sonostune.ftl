@@ -935,8 +935,12 @@ setting-not-said = this speaker did not give a usable value for { $name }. Try a
 setting-not-tuned = This room has no Trueplay tuning yet. Tune it in the Sonos app first (Settings > System > the room > Trueplay). Trueplay tuning needs an iPhone or iPad.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
 source-queue-label = queue
-# Where the speaker's sound comes from in a note about a run, when it is a radio station. A language that needs an article puts it here ("the radio"), so the label fits after a word like "on".
-source-radio-label = radio
+# A source's name as it reads after a word like "on", "to" or "was playing". { $kind } is a key the program picks (queue, radio or other): keep the keys. { $label } is the plain name. A language that needs an article puts it in the queue and radio parts ("the queue"); the other parts keep { $label }.
+source-label-after = { $kind ->
+    [queue] { $label }
+    [radio] { $label }
+   *[other] { $label }
+  }
 
 # A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
 setting-value = { $value ->
@@ -1568,14 +1572,16 @@ measure-cant-check-group = Couldn't check whether { $room } is grouped with othe
 measure-internal-group = sonostune hit an internal error while taking the room out of its group
 measure-internal = sonostune hit an internal error during the measurement
 measure-in-group = { $room } is in its group.
-# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
 measure-not-back-source = { $kind ->
+    [queue] The speaker is not back on { $label }. Switch it back in the Sonos app.
     [session] The speaker is not back on { $label }. Start it again in its app. If it does not start, choose the speaker again in that app.
    *[other] The speaker is not back on { $label }. Switch it back in the Sonos app.
   }
 
-# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
 measure-still-noise = { $kind ->
+    [queue] The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
     [session] The speaker is still on the test noise. Start { $label } again in its app. If it does not start, choose the speaker again in that app.
    *[other] The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
   }

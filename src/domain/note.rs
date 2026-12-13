@@ -539,7 +539,7 @@ impl Note {
                     parts.push(msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was)));
                 }
                 if let Some(x) = &m.media {
-                    parts.push(msg!("note-held-source", label = super::player::plain_source_label(&x.uri)));
+                    parts.push(msg!("note-held-source", label = super::player::plain_label_after(&x.uri)));
                 } else if let Some(what) = &m.named {
                     parts.push(msg!("note-held-source", label = super::now::clean_text(what)));
                 }
@@ -554,7 +554,7 @@ impl Note {
             Job::Announce(a) => {
                 let mut parts: Vec<String> = a.volumes.iter().map(|r| msg!("note-held-announce-volume", room = r.room.room.as_str(), volume = r.was)).collect();
                 match &a.back {
-                    Back::Source { uri, .. } => parts.push(msg!("note-held-source", label = super::player::source_label(uri))),
+                    Back::Source { uri, .. } => parts.push(msg!("note-held-source", label = super::player::label_after_word(uri))),
                     Back::Named(what) => parts.push(msg!("note-held-source", label = what.as_str())),
                     Back::Nothing => {}
                 }

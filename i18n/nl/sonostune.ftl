@@ -934,9 +934,13 @@ setting-needs-amp = Alleen een Sonos Amp heeft deze instelling.
 setting-not-said = deze speaker gaf geen bruikbare waarde voor { $name }. Probeer het zo meteen opnieuw of gebruik de Sonos-app.
 setting-not-tuned = Deze kamer heeft nog geen Trueplay-afstemming. Stem hem eerst af in de Sonos-app (Instellingen > Systeem > de kamer > Trueplay). Voor Trueplay heb je een iPhone of iPad nodig.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
-source-queue-label = de wachtrij
-# Where the speaker's sound comes from in a note about a run, when it is a radio station. A language that needs an article puts it here ("the radio"), so the label fits after a word like "on".
-source-radio-label = de radio
+source-queue-label = wachtrij
+# A source's name as it reads after a word like "on", "to" or "was playing". { $kind } is a key the program picks (queue, radio or other): keep the keys. { $label } is the plain name. A language that needs an article puts it in the queue and radio parts ("the queue"); the other parts keep { $label }.
+source-label-after = { $kind ->
+    [queue] de wachtrij
+    [radio] de radio
+   *[other] { $label }
+  }
 
 # A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
 setting-value = { $value ->
@@ -1169,7 +1173,7 @@ note-future = hij is gedateerd in de toekomst, dus hij wordt niet gebruikt
 # What a note says the speaker had. The pieces are joined by the list-comma message. { $volume } is a number.
 note-held-volume = het volume was { $volume }
 # { $label } is a source, for example "TV" or a file name.
-note-held-source = er speelde { $label }
+note-held-source = { $label } speelde
 # { $room } is the name of a room.
 note-held-follows = hij speelde samen met { $room }
 # { $rooms } is a list of room names, for example "Den and Kitchen".
@@ -1568,14 +1572,16 @@ measure-cant-check-group = Kon niet nagaan of { $room } met andere kamers is geg
 measure-internal-group = sonostune kreeg een interne fout bij het uit de groep halen van de kamer
 measure-internal = sonostune kreeg een interne fout tijdens de meting
 measure-in-group = { $room } zit in zijn groep.
-# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
 measure-not-back-source = { $kind ->
+    [queue] De wachtrij is niet teruggezet. Kies hem weer in de Sonos-app.
     [session] De speaker staat niet terug op { $label }. Start het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
    *[other] De speaker staat niet terug op { $label }. Zet hem terug in de Sonos-app.
   }
 
-# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
 measure-still-noise = { $kind ->
+    [queue] De speaker staat nog op de testruis. Kies de wachtrij weer in de Sonos-app.
     [session] De speaker staat nog op de testruis. Start { $label } zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
    *[other] De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op { $label }.
   }
@@ -2365,7 +2371,7 @@ measure-item-unverified = { $what } niet gecontroleerd (kon de speaker niet leze
 measure-source-not-restored = NIET teruggezet ({ $why })
 
 # { $label } is the name of a source.
-measure-source-still = NIET teruggezet (staat nog op { $label })
+measure-source-still = NIET teruggezet (de bron is nog { $label })
 
 # { $label } is the name of a source.
 measure-source-unverified = { $label } (niet gecontroleerd: kon het niet teruglezen)

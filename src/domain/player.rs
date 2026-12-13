@@ -63,9 +63,33 @@ pub fn source_label(uri: &str) -> String {
     match Source::classify(uri, None) {
         s @ (Source::Tv | Source::LineIn) => s.word(),
         // only the queue itself; a track in it (x-file-cifs:, x-sonos-http:) shows its own name
-        Source::Queue if uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:") => crate::i18n::msg!("source-queue-label"),
+        Source::Queue if is_queue_itself(uri) => crate::i18n::msg!("source-queue-label"),
         _ => uri.rsplit('/').next().unwrap_or(uri).to_string(),
     }
+}
+
+/// The queue itself, not a track in it (x-file-cifs:, x-sonos-http:).
+fn is_queue_itself(uri: &str) -> bool {
+    uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:")
+}
+
+fn label_after(kind: &str, label: String) -> String {
+    crate::i18n::msg!("source-label-after", kind = kind, label = label.as_str())
+}
+
+/// `plain_source_label` as it reads after "on", "to" or "was playing": some languages put an article before the queue and
+/// the radio. Bare places (the log line, the window, `--json`) keep `plain_source_label`.
+pub fn plain_label_after(uri: &str) -> String {
+    label_after(source_kind(uri).0, plain_source_label(uri))
+}
+
+/// The same for `source_label`, which names a track in the queue by its file, so only the queue itself gets the queue key.
+pub fn label_after_word(uri: &str) -> String {
+    let kind = match source_kind(uri).0 {
+        "queue" if !is_queue_itself(uri) => "other",
+        k => k,
+    };
+    label_after(kind, source_label(uri))
 }
 
 /// What an address plays, for a message: a fixed key the message picks its sentence by (tv, line-in, queue, radio,
@@ -91,7 +115,6 @@ pub fn source_kind(uri: &str) -> (&'static str, String) {
 pub fn plain_source_label(uri: &str) -> String {
     match source_kind(uri) {
         ("queue", _) => crate::i18n::msg!("source-queue-label"),
-        ("radio", _) => crate::i18n::msg!("source-radio-label"),
         ("unknown", _) => String::new(),
         ("session" | "other", name) => name,
         _ => Source::classify(uri, None).word(),
@@ -230,18 +253,6 @@ mod tests {
         assert_eq!(plain_source_label("x-rincon-queue:RINCON_X#0"), "queue");
         assert_eq!(plain_source_label("x-sonos-htastream:RINCON_X:spdif"), "TV");
         assert_eq!(plain_source_label(""), "");
-    }
-
-    #[test]
-    fn the_radio_and_the_queue_have_labels_of_their_own_so_a_language_can_add_an_article() {
-        let radio = "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0";
-        crate::i18n::tests::in_language("xx", || assert_eq!(plain_source_label(radio), "xx: the radio"));
-        // Dutch says "terug op de radio" and "terug op de wachtrij", but "terug op tv"
-        crate::i18n::tests::in_language("nl", || {
-            assert_eq!(plain_source_label(radio), "de radio");
-            assert_eq!(plain_source_label("x-rincon-queue:RINCON_X#0"), "de wachtrij");
-            assert_eq!(plain_source_label("x-sonos-htastream:RINCON_X:spdif"), "tv");
-        });
     }
 
     #[test]
