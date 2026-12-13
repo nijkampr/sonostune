@@ -674,7 +674,7 @@ pub struct Session {
     service_left: Vec<crate::domain::left::Left>,
     service_left_at: Option<Instant>,
     /// What to tell the person when taking an entry away failed; gone when it works.
-    service_left_failed: Option<String>,
+    service_left_failed: crate::app::service::Failed,
     service_seen: Instant,
     /// The earliest the rules' loop is started again after it was turned away by something in this sonostune.
     rules_retry: Instant,
@@ -3024,6 +3024,7 @@ impl Session {
             self.service_left_at = Some(Instant::now());
             self.service_left = self.auto_store.load_left();
         }
+        crate::app::service::keep_failure(&mut self.service_left_failed, &self.service_left);
         if self.service_left.is_empty() {
             return;
         }
@@ -3043,11 +3044,11 @@ impl Session {
                     self.service_left.remove(i);
                     self.service_left_failed = None;
                 }
-                Some(why) => self.service_left_failed = Some(why),
+                Some(why) => self.service_left_failed = Some((self.service_left[i].clone(), why)),
             }
         }
-        if let Some(why) = &self.service_left_failed {
-            ui.label(mono(why.clone()));
+        if let Some((_, why)) = &self.service_left_failed {
+            ui.label(mono(why));
         }
         ui.add_space(8.0);
     }

@@ -286,6 +286,17 @@ pub fn got_it(store: &dyn Store, left: &Left) -> Option<String> {
     if seen(store, std::slice::from_ref(left)) { None } else { Some(msg!("service-left-not-cleared")) }
 }
 
+/// What the window remembers of a failed Got it: the entry it was about, and what to tell the person.
+pub type Failed = Option<(Left, String)>;
+
+/// Keep the failure text only while the entry it was about is still shown. When the entry is gone (the service cleared it, a
+/// reload, another window), the text goes too, so it never ends up under an entry nobody pressed. Ask after each reload.
+pub fn keep_failure(failed: &mut Failed, shown: &[Left]) {
+    if failed.as_ref().is_some_and(|(entry, _)| !shown.contains(entry)) {
+        *failed = None;
+    }
+}
+
 /// Said after the list, once it was really taken away.
 pub fn left_once() -> String {
     msg!("service-left-once")
@@ -1685,6 +1696,32 @@ mod tests {
         store.fail_clear_left.store(false, SeqCst);
         assert_eq!(got_it(&store, &entry), None);
         assert!(store.load_left().is_empty());
+    }
+
+    #[test]
+    fn the_got_it_failure_goes_when_its_entry_goes_and_does_not_land_on_a_new_one() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let store = MemStore::default();
+        let old = Left::new("RINCON_A", "Den", Why::Moved, unix_now(), 0, "");
+        let new = Left::new("RINCON_B", "Kitchen", Why::Moved, unix_now(), 0, "");
+        store.add_left(&old).unwrap();
+        store.fail_clear_left.store(true, SeqCst);
+        let mut failed: Failed = got_it(&store, &old).map(|why| (old.clone(), why));
+        keep_failure(&mut failed, &store.load_left());
+        assert!(failed.is_some(), "still the same entry: the text stays");
+        // the list empties another way, and a new entry arrives
+        store.fail_clear_left.store(false, SeqCst);
+        assert!(seen(&store, std::slice::from_ref(&old)));
+        keep_failure(&mut failed, &store.load_left());
+        assert!(failed.is_none(), "the entry is gone, so is the text");
+        store.add_left(&new).unwrap();
+        keep_failure(&mut failed, &store.load_left());
+        assert!(failed.is_none(), "no old text under a new entry");
+        // a failure of one entry does not hang on another that is shown with it
+        store.add_left(&old).unwrap();
+        let mut failed: Failed = Some((old.clone(), "x".into()));
+        keep_failure(&mut failed, std::slice::from_ref(&new));
+        assert!(failed.is_none());
     }
 
     #[test]
