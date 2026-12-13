@@ -120,6 +120,34 @@ impl State {
         }
     }
 
+    /// The level of one of the sliders of the sound (not the volume, and not the ones the speaker may not have).
+    pub fn level(&self, s: Setting) -> i64 {
+        match s {
+            Setting::Sub => self.sub,
+            Setting::Bass => self.bass,
+            Setting::Treble => self.treble,
+            Setting::Surround => self.surround,
+            Setting::Height => self.height,
+            _ => 0,
+        }
+    }
+
+    /// Set one of those levels, or one the speaker may not have (nothing happens for one it doesn't have).
+    pub fn set_level(&mut self, s: Setting, v: i64) {
+        match s {
+            Setting::Sub => self.sub = v,
+            Setting::Bass => self.bass = v,
+            Setting::Treble => self.treble = v,
+            Setting::Surround => self.surround = v,
+            Setting::Height => self.height = v,
+            _ => {
+                if let Some(x) = self.level_mut(s) {
+                    *x = v;
+                }
+            }
+        }
+    }
+
     /// The number behind one of the levels the speaker may not have, to move a slider on. None when it isn't there.
     pub fn level_mut(&mut self, s: Setting) -> Option<&mut i64> {
         match s {
@@ -252,5 +280,24 @@ mod tests {
         assert!(keys.contains(&"sub") && keys.contains(&"trueplay") && keys.contains(&"lock"));
         assert!(!keys.contains(&"light"), "an unread light is not saved as off");
         assert!(!keys.contains(&"tvvol"));
+    }
+
+    #[test]
+    fn a_slider_level_is_read_and_set_by_setting_and_unknown_ones_are_left_alone() {
+        let mut s = bar_without_extras();
+        for (setting, v) in [(Setting::Sub, 3), (Setting::Bass, -4), (Setting::Treble, 5), (Setting::Surround, -6), (Setting::Height, 7)] {
+            s.set_level(setting, v);
+            assert_eq!(s.level(setting), v, "{setting:?}");
+        }
+        assert_eq!((s.sub, s.bass, s.treble, s.surround, s.height), (3, -4, 5, -6, 7));
+        // a home theatre level the speaker does not have is not made up, and a setting that is no slider reads 0
+        s.set_level(Setting::AudioDelay, 9);
+        assert_eq!(s.audio_delay, None);
+        s.audio_delay = Some(1);
+        s.set_level(Setting::AudioDelay, 9);
+        assert_eq!(s.audio_delay, Some(9));
+        assert_eq!(s.level(Setting::Volume), 0);
+        s.set_level(Setting::Volume, 50);
+        assert_eq!(s.volume, bar_without_extras().volume);
     }
 }

@@ -8,7 +8,7 @@ A window narrower than 600 points shows one screen at a time instead of the whol
 
 - **The room screen** has what plays, the volume (for a group: the group's slider and one for each room), the buttons for favourites, the sleep timer, alarms and the queue, and your profiles. **Undo** is right under the volume, so a volume change is one tap from being undone. The room's name is at the top, and **rooms** next to it takes you to the list of rooms.
 - **Sound** is one tap from there. It has bass, treble and the rest, and **back** returns to the room. **Undo** is at the bottom of the screen, so a slider change is undone from the screen where you made it. A speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting.
-- Every button and slider is at least 48 points tall, so a thumb can hit it. On a phone the text follows the text size you set in the phone's settings.
+- Every button and slider is at least 48 points tall, so a thumb can hit it. On a phone the text follows the text size you set in the phone's settings. Nothing is wider than the screen, in English and in Dutch, also at the largest text size: a long title ends in "...", and other words wrap.
 - Turning the phone keeps you on the screen you were on.
 - While automatic profiles are on, the room screen has a button to switch them off. The rules themselves are made on a computer for now.
 - **Favourites, sleep timer, alarms and queue** are each one tap from the room screen, with **back** to return. The phone's own Back button does the same on all of these screens, and leaves the app from the room screen. Every button is at least 48 points tall.

@@ -267,7 +267,7 @@ impl Announcer {
             State::Idle => {}
         }
         ui.label(prose_sized(msg!("window-announce-hint"), 12.0).color(MUTED));
-        ui.add(egui::TextEdit::singleline(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(f32::INFINITY));
+        ui.add(super::theme::line_edit(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(f32::INFINITY));
         ui.horizontal(|ui| {
             if toggle(ui, &msg!("window-announce-here"), !self.everywhere).clicked() {
                 self.everywhere = false;

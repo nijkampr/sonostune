@@ -164,7 +164,7 @@ pub fn big(text: impl AsRef<str>, size: f32) -> RichText {
 }
 
 /// How wide a text is when it is not wrapped.
-fn width_of(ui: &egui::Ui, text: RichText) -> f32 {
+pub(super) fn width_of(ui: &egui::Ui, text: RichText) -> f32 {
     egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Body).size().x
 }
 
@@ -238,8 +238,36 @@ pub fn button_room(ui: &egui::Ui, label: &str) -> f32 {
 /// of a phone makes of the box. The time is centred in the box when the box is taller than the text.
 pub fn time_box(ui: &mut egui::Ui, time: &mut String, hint: &str) -> egui::Response {
     // the widest digits, since the digits of a font are not all as wide as each other
-    let width = ["00:00", "08:08", "23:59"].iter().map(|t| width_of(ui, RichText::new(*t))).fold(0.0, f32::max) + 24.0;
-    ui.add(egui::TextEdit::singleline(time).hint_text(hint).desired_width(width).align(egui::Align2::LEFT_CENTER))
+    let width = ["00:00", "08:08", "23:59"].iter().map(|t| width_of(ui, RichText::new(*t))).fold(0.0, f32::max) + 2.0 * ui.spacing().button_padding.x + 8.0;
+    ui.add(line_edit(time).hint_text(hint).desired_width(width))
+}
+
+/// A box for one line of text. The text sits in the middle of the box, whatever its height: on a phone every box is as tall as a finger,
+/// and without this the text sticks to the top of it. Every one-line box in the window is made here.
+pub fn line_edit(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER)
+}
+
+/// How wide a one-line box has to be to show its hint whole.
+pub fn hint_room(ui: &egui::Ui, hint: &str) -> f32 {
+    // the box has the padding of a button on both sides
+    width_of(ui, RichText::new(hint)) + 2.0 * ui.spacing().button_padding.x + 8.0
+}
+
+/// A one-line box with a hint, in a row that wraps (`horizontal_wrapped`): `wanted` wide, but wide enough for its hint and no wider than
+/// `row` (the width of a whole row). It starts a row of its own when what is left of this one is too little, so its hint is never cut short.
+pub fn hinted_edit(ui: &mut egui::Ui, text: &mut String, hint: &str, wanted: f32, row: f32) -> egui::Response {
+    let width = wanted.max(hint_room(ui, hint)).min(row);
+    if ui.available_width() < width {
+        ui.end_row();
+    }
+    ui.add(line_edit(text).hint_text(hint).desired_width(width))
+}
+
+/// The text next to a check box: one look for all of them. It is a sentence or a name, so it is in the text font with a capital
+/// letter, like every other sentence (see `prose`), and in the colour of a button's text.
+pub fn checkbox_text(text: impl AsRef<str>) -> RichText {
+    prose_sized(text, 13.0).color(PAPER)
 }
 
 /// An outlined mono button; `on` lights it in the accent.
@@ -333,6 +361,63 @@ mod tests {
 
     use crate::i18n::tests::in_language;
     use crate::ui::gui::phone::narrow;
+
+    #[test]
+    fn the_text_of_a_box_sits_in_the_middle_of_a_box_as_tall_as_a_finger() {
+        let window = narrow::Window::new();
+        // an empty box shows its hint, which is what a person sees in a new alarm or a new profile
+        let (mut text, mut plain) = (String::new(), String::new());
+        let frame = window.frame(vec![], &mut |ui| {
+            ui.add(line_edit(&mut text).hint_text("07:30").min_size(egui::vec2(200.0, 48.0)));
+            // what egui does by itself, to show the test can tell
+            ui.add(egui::TextEdit::singleline(&mut plain).hint_text("07:30").min_size(egui::vec2(200.0, 48.0)));
+        });
+        assert_eq!(frame.pressable.len(), 2);
+        // the hint of each box (the box itself has no text)
+        let hints: Vec<egui::Rect> = frame.words.iter().filter(|(_, t)| t == "07:30").map(|(r, _)| *r).collect();
+        assert_eq!(hints.len(), 2, "{:?}", frame.words);
+        let off = |i: usize| (hints[i].center().y - frame.pressable[i].center().y).abs();
+        assert!(off(0) < 2.0, "the text is {} points off the middle of the box", off(0));
+        assert!(off(1) > 6.0, "egui's own box leaves the text at the top: {}", off(1));
+    }
+
+    #[test]
+    fn the_text_of_every_check_box_is_a_sentence_in_the_text_font_with_a_capital() {
+        let window = narrow::Window::new();
+        let (mut on, mut off) = (true, false);
+        let frame = window.frame(vec![], &mut |ui| {
+            ui.checkbox(&mut on, checkbox_text("fade out over the last 5 min"));
+            ui.checkbox(&mut off, checkbox_text("start soft, over 10 min"));
+        });
+        // the label font would print capitals: "FADE OUT OVER"
+        assert!(frame.text.contains("Fade out over the last 5 min") && frame.text.contains("Start soft, over 10 min"), "{}", frame.text);
+        assert_eq!(checkbox_text("x").text(), "X");
+    }
+
+    /// Every one-line box and every check box of the window is made in this file's two functions: a box made by hand has its text at
+    /// the top of the box on a phone, and a check box with its own text is in another look than the others.
+    #[test]
+    fn no_screen_makes_its_own_one_line_box_or_check_box() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/gui");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") || path.file_name().is_some_and(|n| n == "theme.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            // the tests of a file may draw what they like
+            let code = source.split("#[cfg(test)]\nmod tests").next().unwrap_or_default();
+            for (n, line) in code.lines().enumerate() {
+                let own_box = line.contains("TextEdit::singleline(");
+                let own_check = (line.contains("Checkbox::new(") || line.contains(".checkbox(")) && !line.contains("checkbox_text(");
+                if !line.trim_start().starts_with("//") && (own_box || own_check) {
+                    found.push(format!("{}:{}", path.file_name().unwrap().to_string_lossy(), n + 1));
+                }
+            }
+        }
+        assert!(found.is_empty(), "use theme::line_edit and theme::checkbox_text instead: {found:?}");
+    }
 
     const RIGHT: &str = "Which sounds better, without knowing which is which";
 

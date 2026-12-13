@@ -337,7 +337,7 @@ impl Alarms {
         let presets = Recurrence::presets();
         ui.add_space(4.0);
         let wide = ui.available_width();
-        ui.add(egui::TextEdit::singleline(&mut self.time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
+        ui.add(super::theme::line_edit(&mut self.time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
         egui::ComboBox::from_id_salt("alarm_days").width(wide).selected_text(mono_sized(presets[self.days].words(), 13.0)).show_ui(ui, |ui| {
             for (i, p) in presets.iter().enumerate() {
                 ui.selectable_value(&mut self.days, i, p.words());
@@ -360,7 +360,7 @@ impl Alarms {
                 let picked = egui::ComboBox::from_id_salt("alarm_with").width(wide).selected_text(mono_sized(shown, 13.0)).show_ui(ui, |ui| {
                     for room in &listing.rooms {
                         let mut on = self.with.contains(room);
-                        if ui.checkbox(&mut on, clean_text(room)).changed() {
+                        if ui.checkbox(&mut on, super::theme::checkbox_text(clean_text(room))).changed() {
                             if on {
                                 self.with.push(room.clone());
                             } else {
@@ -380,7 +380,7 @@ impl Alarms {
             }
         }
         let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
-        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 13.0))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, super::theme::checkbox_text(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH))))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
         if self.soft {
             ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
         }
@@ -472,7 +472,7 @@ impl Alarms {
                 let picked = egui::ComboBox::from_id_salt("alarm_with").width(150.0).selected_text(mono_sized(shown, 11.0)).show_ui(ui, |ui| {
                     for room in &listing.rooms {
                         let mut on = self.with.contains(room);
-                        if ui.checkbox(&mut on, clean_text(room)).changed() {
+                        if ui.checkbox(&mut on, super::theme::checkbox_text(clean_text(room))).changed() {
                             if on {
                                 self.with.push(room.clone());
                             } else {
@@ -493,7 +493,7 @@ impl Alarms {
             }
         });
         let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
-        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 11.0))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, super::theme::checkbox_text(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH))))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
         if self.soft {
             ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
         }
@@ -565,6 +565,17 @@ mod tests {
         }
         assert!(done(a), "it did not happen in time");
         said
+    }
+
+    #[test]
+    fn the_alarm_screen_with_rooms_to_ring_in_stays_inside_the_window() {
+        let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
+        a.listing = Some(Listing { rows: a.listing.take().map(|l| l.rows).unwrap_or_default(), unreadable: 2, rooms: vec!["Kitchen".into(), "A room with a name that goes on and on, much longer than the screen".into()] });
+        a.days = 1;
+        let problems = narrow::everywhere("alarms", &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
     #[test]

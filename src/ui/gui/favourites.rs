@@ -140,7 +140,7 @@ impl Favourites {
         }
         let mut play = None;
         for e in list {
-            if super::phone::wide_button(ui, &clean_text(&e.title)).on_hover_text(msg!("window-play-tip", title = clean_text(&e.title))).clicked() {
+            if super::phone::list_button(ui, &clean_text(&e.title), ui.available_width(), false).on_hover_text(msg!("window-play-tip", title = clean_text(&e.title))).clicked() {
                 play = Some(e.clone());
             }
             ui.label(mono_sized(e.kind.label(), 10.0).color(MUTED));
@@ -264,6 +264,19 @@ mod tests {
         }
         assert!(f.list.is_some(), "the favourites were read");
         (sp, f)
+    }
+
+    #[test]
+    fn favourites_with_long_titles_stay_inside_the_window_and_start_at_the_left() {
+        let long = "A favourite with a title that goes on and on, much longer than any phone screen is wide";
+        let (_sp, mut f) = read(vec![Entry { title: long.into(), ..radio(1) }, radio(2), Entry { title: "Mid length title".into(), ..radio(3) }]);
+        let problems = narrow::everywhere("favourites", &mut |ui| f.phone_ui(ui));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        // the text of every button starts at the same place, whatever its length
+        let frame = narrow::Window::new().frame(vec![], &mut |ui| f.phone_ui(ui));
+        let starts: Vec<f32> = frame.words.iter().filter(|(_, t)| t.starts_with("STATION") || t.starts_with("MID") || t.starts_with("A FAV")).map(|(r, _)| r.left()).collect();
+        assert_eq!(starts.len(), 3, "{:?}", frame.words);
+        assert!(starts.iter().all(|x| (x - starts[0]).abs() < 0.5), "{starts:?}");
     }
 
     #[test]

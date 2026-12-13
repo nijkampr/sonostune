@@ -176,7 +176,7 @@ impl History {
             return;
         }
         ui.add_space(4.0);
-        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(msg!("window-history-search")).desired_width(f32::INFINITY)).on_hover_text(msg!("window-history-search-tip"));
+        ui.add(super::theme::line_edit(&mut self.query).hint_text(msg!("window-history-search")).desired_width(f32::INFINITY)).on_hover_text(msg!("window-history-search-tip"));
         ui.add_space(4.0);
         // searched again only when the words or the list changed, not on every repaint
         if self.matches.as_ref().is_none_or(|(q, _, _)| *q != self.query) {

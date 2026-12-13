@@ -757,7 +757,7 @@ impl Room {
                 if setting == Setting::Trueplay {
                     ui.horizontal(|ui| {
                         ui.label(mono(msg!("window-measure-seat")));
-                        ui.add(egui::TextEdit::singleline(&mut self.seat).hint_text(msg!("window-measure-seat-hint")).desired_width(140.0)).on_hover_text(msg!("window-measure-seat-tip"));
+                        ui.add(super::theme::line_edit(&mut self.seat).hint_text(msg!("window-measure-seat-hint")).desired_width(140.0_f32.max(super::theme::hint_room(ui, &msg!("window-measure-seat-hint"))))).on_hover_text(msg!("window-measure-seat-tip"));
                     });
                     if let Err(why) = &seat {
                         ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
@@ -771,19 +771,19 @@ impl Room {
                         )
                         .wrap(),
                     );
-                    ui.checkbox(&mut self.ungroup, msg!("window-measure-ungroup-box"));
+                    ui.checkbox(&mut self.ungroup, super::theme::checkbox_text(msg!("window-measure-ungroup-box")));
                 }
                 let session_ok = self.session_settled(&ctx, sp);
                 if let Some(c) = self.session.clone() {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(msg!("window-measure-session", what = c.what(), room = c.room.as_str())).color(PAPER)).wrap());
-                    ui.checkbox(&mut self.anyway, msg!("window-measure-session-box"));
+                    ui.checkbox(&mut self.anyway, super::theme::checkbox_text(msg!("window-measure-session-box")));
                 }
                 if let Some(b) = blocked.as_ref().filter(|b| !b.can_ungroup) {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(&b.why).color(PAPER)).wrap());
                     if b.can_force {
-                        ui.checkbox(&mut self.force, msg!("window-measure-force-box"));
+                        ui.checkbox(&mut self.force, super::theme::checkbox_text(msg!("window-measure-force-box")));
                     }
                 }
                 ui.add_space(4.0);
@@ -992,7 +992,7 @@ impl Room {
             self.against = None;
         }
         let Some(old) = self.against.and_then(|i| self.curves.get(i)) else { return };
-        ui.checkbox(&mut self.room_only, msg!("window-compare-room-only"));
+        ui.checkbox(&mut self.room_only, super::theme::checkbox_text(msg!("window-compare-room-only")));
         let which = if self.room_only { Which::RoomOnly } else { Which::TrueplayOn };
         let key = (self.against.unwrap_or(0), self.room_only, self.curves[0].when, old.when);
         if self.shown.as_ref().is_none_or(|(k, _)| *k != key) {
