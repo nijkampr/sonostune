@@ -4797,22 +4797,22 @@ service-install-unsteady-build = Careful: sonostune is in a build folder. A new 
 service-asking = Asking the background service to make room. One moment.
 
 # The service looks at who answers at a room's address before it changes anything (#244). { $room } is a room name.
-guard-other-speaker = Another speaker answers at the address sonostune has for { $room }, so nothing is changed there.
+guard-other-speaker = Another speaker answers where { $room } used to be, so nothing is changed there.
 # { $room } is a room name.
 guard-not-confirmed = { $room } did not say which speaker it is, so nothing is changed there for now.
 # { $room } is a room name.
 guard-room-not-found = Sonostune could not check which speaker { $room } is, so nothing is changed there. Check that it is on and on the same Wi-Fi.
 # { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
-recover-other-speaker = Sonostune changed the sound in { $room } and stopped before it was put back. Another speaker answers at the address it has for { $room } now, so nothing was put back. What it changed is kept, and it is put back as soon as { $room } answers there again. Open the sonostune window, or type { $command }, so that sonostune finds { $room } again.
+recover-other-speaker = Sonostune changed the sound in { $room } and stopped before it was put back. Another speaker answers where { $room } used to be, so nothing was put back. What it changed is kept, and it is put back as soon as { $room } answers there again. Open the sonostune window, or type { $command }, so that sonostune finds { $room } again.
 # { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
-service-moved = Another speaker answers at the address sonostune has for { $room }, so the background service changes nothing there. It looks for { $room } by itself. If that does not work, open the sonostune window, or type { $command }.
+service-moved = Another speaker answers where { $room } used to be, so the background service changes nothing there. It looks for { $room } by itself. If that does not work, open the sonostune window, or type { $command }.
 # What the background service could not put back, shown until a person has seen it. { $room } is a room name.
 # { $age } is a length of time made by the recover-age messages, for example "3 days". { $held } says what was changed, for example "sub was 4".
 service-left-old = { $room }: sonostune changed the sound { $age } ago, and could not put it back. It had changed: { $held }. That is too long ago to put anything back by itself, so { $room } stays as it is. Open the Sonos app and set { $room } the way you want it.
 # { $room } is a room name.
 service-left-unusable = { $room }: sonostune had saved what it changed, but that could not be read, so nothing was put back. If the sound in { $room } is not how you left it, open the Sonos app and check it.
 # { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
-service-left-moved = { $room }: another speaker answers at the address sonostune has for { $room }, and sonostune could not find where { $room } is now. The background service changes nothing there until it does. Open the sonostune window, or type { $command }, so that it looks for your rooms again. If sonostune had changed the sound in { $room }, check it in the Sonos app.
+service-left-moved = { $room }: another speaker answers where { $room } used to be, and sonostune could not find where { $room } is now. The background service changes nothing there until it does. Open the sonostune window, or type { $command }, so that it looks for your rooms again. If sonostune had changed the sound in { $room }, check it in the Sonos app.
 # The title above the list of what the background service needs a person to look at (what it could not put back, a room it could not find). In the window and in the status.
 service-left-title = The background service needs you to look at this:
 # In the status, below the list. It is shown once.
@@ -4820,4 +4820,4 @@ service-left-once = This is shown once. It is gone the next time you look.
 # The button in the window that takes one of these away.
 window-service-left-ok = Got it
 # { $room } is a room name.
-recover-left-not-kept = Sonostune could not save a message for you about { $room }, so it keeps what it found and tries again by itself.
+recover-left-not-kept = Sonostune could not save a message for you about { $room }. The disk may be full, or sonostune may not be allowed to write in its settings folder. Free some space or check the rights of that folder. Sonostune keeps what it found and tries again by itself.

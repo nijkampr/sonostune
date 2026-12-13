@@ -1947,6 +1947,9 @@ impl Store for MemStore {
         self.recorded.note(left);
         true
     }
+    fn forget_left(&self, left: &crate::domain::left::Left) {
+        self.recorded.forget(left);
+    }
     fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
         let mut list = self.left.lock().unwrap();
         *list = crate::domain::left::without(std::mem::take(&mut list), seen);

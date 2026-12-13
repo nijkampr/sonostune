@@ -920,6 +920,8 @@ fn check_room(guard: &Guarded, room: &Player, house: &[Player], make: &dyn Make,
             store.clear_left(&stale);
         }
     };
+    // a message that could not be entered when it was found is tried again here, whatever the speaker does
+    recover::deliver_aside(store, &room.uuid);
     if guard.check() != Identity::Other {
         found();
         return;
@@ -934,10 +936,11 @@ fn check_room(guard: &Guarded, room: &Player, house: &[Player], make: &dyn Make,
         Relocated::Busy => return,
         Relocated::NotFound => {}
     }
-    // said and kept once, when it starts: not again at every look, and not again after the person has seen it
-    if !told.swap(true, Ordering::SeqCst) {
+    // said and kept once, when it starts: not again at every look, and not again after the person has seen it. It counts as told
+    // only once the entry is kept; when the list can't be written now, the next look tries again.
+    if !told.load(Ordering::SeqCst) && store.add_left(&Left::new(&room.uuid, &name, Why::Moved, unix_now(), 0, "")) {
+        told.store(true, Ordering::SeqCst);
         say(&msg!("service-room-said", room = name.as_str(), said = msg!("service-moved", room = name.as_str(), command = FIND)));
-        store.add_left(&Left::new(&room.uuid, &name, Why::Moved, unix_now(), 0, ""));
     }
 }
 
@@ -1514,6 +1517,54 @@ mod tests {
             let kept: Vec<String> = r.store.remembered_house().into_iter().map(|p| p.address).collect();
             assert_eq!(kept, ["192.0.2.63", "192.0.2.64"], "one of the two changes was lost");
         }
+    }
+
+    #[test]
+    fn a_moved_entry_that_could_not_be_written_is_kept_at_the_next_check() {
+        let (mut r, den_sp, _k, _) = den_and_kitchen();
+        swap_den(&den_sp);
+        r.store.fail_left.store(true, Ordering::SeqCst);
+        ready(&mut r.service);
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(r.store.load_left().is_empty() && !r.said.lock().unwrap().iter().any(|l| l.contains("Another speaker")), "not told, so not counted as told");
+        r.store.fail_left.store(false, Ordering::SeqCst);
+        eventually("kept at the next check", || {
+            r.service.pass();
+            !r.store.load_left().is_empty()
+        });
+        eventually("and said", || r.said.lock().unwrap().iter().any(|l| l.contains("Another speaker")));
+        r.service.end();
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_written_does_not_stop_a_healthy_room_and_the_message_comes_when_it_can() {
+        use crate::app::auto::Auto;
+        let (mut r, _den_sp, kitchen_sp, kitchen) = den_and_kitchen();
+        // an old note of the kitchen
+        let mut run = Auto::default();
+        run.tick(&*kitchen_sp, &*r.store, &[Rule::parse_line("any 12:00-13:00 late").unwrap()], 12 * 60, Duration::ZERO).unwrap();
+        run.keep_note(&*kitchen_sp, &*r.store);
+        std::mem::forget(run);
+        let mut note = r.store.load_note(&kitchen.uuid).unwrap().unwrap();
+        note.since = unix_now() - crate::domain::note::STALE_AFTER - 3600;
+        r.store.save_note(&note).unwrap();
+        r.store.fail_left.store(true, Ordering::SeqCst);
+        kitchen_sp.edit(|s| s.volume = 50);
+        ready(&mut r.service);
+        // the ceiling of the kitchen works at once, and the loop's own note does not replace the old one
+        eventually("the ceiling pulled the kitchen down", || kitchen_sp.state().volume <= 20);
+        assert!(r.store.load_note(&crate::app::ports::stale_slot(&kitchen.uuid)).unwrap().is_some(), "the old note waits aside");
+        assert!(r.store.load_left().is_empty());
+        r.store.fail_left.store(false, Ordering::SeqCst);
+        eventually("the message was entered", || {
+            r.service.pass();
+            r.store.load_left().len() == 1 && r.store.load_note(&crate::app::ports::stale_slot(&kitchen.uuid)).unwrap().is_none()
+        });
+        assert_eq!(r.store.load_left()[0].why, Why::TooOld);
+        r.service.end();
     }
 
     #[test]

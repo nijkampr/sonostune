@@ -346,6 +346,12 @@ pub fn job_slot(room: &str) -> String {
     format!("{room}-job")
 }
 
+/// The key of the note slot where a note that is too old to put back waits until the message about it is kept for a person
+/// (the list could not be written when it was found). Nothing is ever put back from it.
+pub fn stale_slot(room: &str) -> String {
+    format!("{room}-stale")
+}
+
 /// The answer when the loop for a room asks for its lock.
 pub enum LockOutcome {
     /// Ours; dropping this lets go of it.
@@ -784,6 +790,8 @@ pub trait Store: Send + Sync {
     fn add_left(&self, _left: &crate::domain::left::Left) -> bool {
         true
     }
+    /// This note is gone for good: forget that it was entered, so a later note with the same date counts as a new one.
+    fn forget_left(&self, _left: &crate::domain::left::Left) {}
     /// Take these away, once they were shown. An entry added since stays. False when it could not be done.
     fn clear_left(&self, _seen: &[crate::domain::left::Left]) -> bool {
         true

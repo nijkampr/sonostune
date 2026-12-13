@@ -842,6 +842,10 @@ impl Store for FileStore {
         kept
     }
 
+    fn forget_left(&self, left: &crate::domain::left::Left) {
+        self.recorded.forget(left);
+    }
+
     fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
         crate::app::ports::locked(self, "service-left", || {
             let Ok(path) = self.file("service-left") else { return false };

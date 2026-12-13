@@ -99,6 +99,11 @@ impl Recorded {
         l.since != 0 && self.0.lock().unwrap().contains(&Self::key(l))
     }
 
+    /// The note is gone for good: a later note is a new one.
+    pub fn forget(&self, l: &Left) {
+        self.0.lock().unwrap().remove(&Self::key(l));
+    }
+
     pub fn note(&self, l: &Left) {
         if l.since != 0 {
             let mut set = self.0.lock().unwrap();
