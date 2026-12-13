@@ -27,7 +27,7 @@ use super::auto::{Handle, Wake, Wall};
 use super::fade::Pace;
 use super::history::Recorder;
 use super::guard::{Guarded, CONFIRM_FOR};
-use super::ports::{Device, Identity, LockOutcome, Speaker, Store};
+use super::ports::{AlarmClock, Device, Identity, LockOutcome, Speaker, Store};
 use super::recover::{self, unix_now, Recovery, Told};
 use super::{ceiling, soft};
 use crate::domain::left::{Left, Why};
@@ -263,16 +263,20 @@ pub fn status(item: &dyn LoginItem, store: &dyn Store, exe: &Path, now: u64) -> 
     Ok(Status { installed: item.check(exe)?, running: running(store), paused: paused_minutes(store, now), room: rules_room(store) })
 }
 
-/// What `service status` says: how it is, then what the service could not put back, once. What was shown is taken away; an entry
-/// the service added in the meantime stays for the next look.
-pub fn status_text(item: &dyn LoginItem, store: &dyn Store, exe: &Path, now: u64) -> R<String> {
+/// What `service status` says: how it is, then what the service could not put back, and which entries those were.
+/// The caller prints it, and only when that worked and a person reads it does it call `seen` with the entries returned here.
+pub fn status_text(item: &dyn LoginItem, store: &dyn Store, exe: &Path, now: u64) -> R<(String, Vec<Left>)> {
     let mut said = status(item, store, exe, now)?.text();
     let left = store.load_left();
     if let Some(report) = left_report(&left) {
         said = format!("{said}\n\n{report}");
-        store.clear_left(&left);
     }
-    Ok(said)
+    Ok((said, left))
+}
+
+/// The person has seen these: take them away. An entry the service added since stays.
+pub fn seen(store: &dyn Store, left: &[Left]) {
+    store.clear_left(left);
 }
 
 /// One thing the service could not put back, in whole sentences that name the room, what stayed changed and what to do.
@@ -870,13 +874,13 @@ impl Service {
                 }
             } else if room.soft.as_ref().is_none_or(|w| !w.alive() && !w.fell()) && room.soft_ending.as_ref().is_none_or(|rx| !matches!(rx.try_recv(), Err(TryRecvError::Empty))) {
                 room.soft_ending = None;
-                let (sp, guard, st, say, room_name) = (room.sp.clone(), room.guard.clone(), store.clone(), self.say.clone(), name.clone());
+                let (guard, st, say, room_name) = (room.guard.clone(), store.clone(), self.say.clone(), name.clone());
                 let (pace, every, slow) = (make.clone(), self.every, self.slow);
                 let (fall, fall_room) = (say.clone(), room_name.clone());
                 room.soft = Some(Worker::start(
                     move |stop| {
                         let pace = pace.pace(stop.clone());
-                        climb(&*guard, &*sp, &*st, stop, &*pace, (every, slow), &|s| say(&msg!("service-room-said", room = room_name.as_str(), said = s)));
+                        climb(&*guard, &*guard, &*st, stop, &*pace, (every, slow), &|s| say(&msg!("service-room-said", room = room_name.as_str(), said = s)));
                     },
                     move || fall(&msg!("service-worker-fell", room = fall_room.as_str(), remove = "sonostune service remove", install = "sonostune service install")),
                 ));
@@ -917,10 +921,11 @@ fn check_room(guard: &Guarded, room: &Player, house: &[Player], make: &dyn Make,
         found();
         return;
     }
+    // said and kept once, when it starts: not again at every look, and not again after the person has seen it
     if !told.swap(true, Ordering::SeqCst) {
         say(&msg!("service-room-said", room = name.as_str(), said = msg!("service-moved", room = name.as_str(), command = FIND)));
+        store.add_left(&Left::new(&room.uuid, &name, Why::Moved, unix_now(), 0, ""));
     }
-    store.add_left(&Left::new(&room.uuid, &name, Why::Moved, unix_now(), 0, ""));
 }
 
 /// The command that looks for the rooms again.
@@ -936,13 +941,16 @@ pub fn relocate(room: &Player, house: &[Player], make: &dyn Make, store: &dyn St
         if found.address == room.address || asked.identify(&found.address).ok().as_deref() != Some(room.uuid.as_str()) {
             continue;
         }
+        // read again just before writing, and change only this room's address: a pick the window makes at the same
+        // moment stays
         let mut kept = store.remembered_house();
         if let Some(p) = kept.iter_mut().find(|p| p.uuid == room.uuid) {
             p.address = found.address.clone();
         }
         store.remember_house(&kept);
-        if store.remembered().is_some_and(|p| p.uuid == room.uuid) {
-            store.remember(&found);
+        if let Some(mut picked) = store.remembered().filter(|p| p.uuid == room.uuid) {
+            picked.address = found.address.clone();
+            store.remember(&picked);
         }
         return Some(found);
     }
@@ -1008,7 +1016,7 @@ fn recover_room(sp: &dyn Speaker, store: &dyn Store, stop: &Gate, every: Duratio
 
 /// Bring a room's soft alarms up when they ring, until `stop`. A room with no soft alarm is not asked anything. The looks
 /// are `every` apart while an alarm is about to ring or rings, and `slow` apart otherwise (see `soft::look_after`).
-fn climb(sp: &dyn Speaker, clock: &dyn Device, store: &dyn Store, stop: &Gate, pace: &dyn Pace, (every, slow): (Duration, Duration), say: &dyn Fn(&str)) {
+fn climb(sp: &dyn Speaker, clock: &dyn AlarmClock, store: &dyn Store, stop: &Gate, pace: &dyn Pace, (every, slow): (Duration, Duration), say: &dyn Fn(&str)) {
     let mut watch = soft::Watch::default();
     let room = sp.player().uuid.clone();
     let mut unreadable = false;
@@ -1402,6 +1410,61 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_that_moves_another_room_changes_nothing_while_that_rooms_address_answers_as_another_speaker() {
+        for line in ["any 12:00-13:00 +join Office", "any 12:00-13:00 +lead Office"] {
+            let (mut r, den_sp, kitchen_sp, _) = den_and_kitchen();
+            // the office and the kitchen swapped addresses: .62 answers as the kitchen, and nobody says where the office is
+            den_sp.knows("192.0.2.62", "RINCON_KITCHEN");
+            one_rule(&r.store, line);
+            ready(&mut r.service);
+            eventually("the ceiling of the kitchen still works", || kitchen_sp.state().volume <= 20);
+            thread::sleep(Duration::from_millis(150));
+            if line.contains("+join") {
+                // the den joins the office by its unit id, sent to the den's own address: the office's address is not used
+                eventually("the den joined by id", || den_sp.changes() == ["join RINCON_OFFICE"]);
+                assert!(den_sp.reached().is_empty());
+            } else {
+                // the office is moved to the den: that goes to the office's address, which answers as the kitchen now
+                assert!(den_sp.reached().is_empty() && den_sp.changes().is_empty(), "{line}: {:?} {:?}", den_sp.reached(), den_sp.changes());
+            }
+            r.service.end();
+        }
+    }
+
+    #[test]
+    fn a_swap_during_a_ceiling_pull_back_leaves_the_volume_alone_and_the_person_is_told() {
+        let (mut r, _den_sp, kitchen_sp, _) = den_and_kitchen();
+        ready(&mut r.service);
+        eventually("the kitchen came down", || kitchen_sp.state().volume <= 20);
+        // someone turns it up, and at the same moment the kitchen's address goes to another speaker
+        kitchen_sp.knows("192.0.2.61", "RINCON_DEN");
+        kitchen_sp.edit(|s| s.volume = 60);
+        let before = kitchen_sp.writes().len();
+        eventually("the swap was seen", || {
+            r.service.pass();
+            !r.store.load_left().is_empty()
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!((kitchen_sp.state().volume, kitchen_sp.writes().len()), (60, before), "no write went to the other speaker");
+        r.service.end();
+    }
+
+    #[test]
+    fn a_soft_alarm_does_not_climb_in_a_room_whose_address_answers_as_another_speaker() {
+        let (mut r, sp) = one();
+        sp.edit(|s| s.volume = 10);
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        sp.set_clock(Some(SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
+        soft::add(&*sp, &*r.store, &den(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
+        sp.knows(&den().address, "RINCON_KITCHEN");
+        ready(&mut r.service);
+        sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+        thread::sleep(Duration::from_millis(200));
+        assert!(sp.volumes_written().is_empty() && sp.state().volume == 10, "{:?}", sp.volumes_written());
+        r.service.end();
+    }
+
+    #[test]
     fn a_room_found_at_its_new_address_is_kept_there_and_a_wrong_answer_is_not_believed() {
         let (r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
         let office = Player::new("192.0.2.62", "RINCON_OFFICE", "Office");
@@ -1432,7 +1495,7 @@ mod tests {
         let said = put_back_rooms(&*r.store, &speaker_for, &[den()]);
         assert_eq!(den_sp.writes().len(), writes, "nothing was written");
         assert!(den_sp.state().night && r.store.note_count() == 1, "the note stays");
-        assert!(said.iter().any(|l| l.contains("another speaker answers")), "{said:?}");
+        assert!(said.iter().any(|l| l.contains("Another speaker answers")), "{said:?}");
         // the den answers as itself again: now it is put back
         den_sp.knows(&den().address, "RINCON_DEN");
         let said = put_back_rooms(&*r.store, &speaker_for, &[den()]);
@@ -1459,10 +1522,13 @@ mod tests {
         r.service.end();
         assert!(sp.state().night, "nothing is written from a note that old");
         assert_eq!(r.store.note_count(), 0);
-        let text = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
+        let (text, shown) = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
         assert!(text.contains("could not put these back") && text.contains("Den") && text.contains("25 hours") && text.contains("Sonos app"), "{text}");
-        assert!(r.store.load_left().is_empty(), "shown once");
-        let text = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
+        assert!(!text.contains("note") && !text.contains(" run "), "{text}");
+        assert_eq!(r.store.load_left().len(), 1, "looking does not take it away: the output may not have reached anyone");
+        seen(&*r.store, &shown);
+        assert!(r.store.load_left().is_empty());
+        let (text, _) = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
         assert!(!text.contains("could not put these back"), "{text}");
     }
 

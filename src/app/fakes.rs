@@ -140,6 +140,7 @@ pub struct FakeSpeaker {
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
     silent: AtomicBool,
+    reached: Mutex<Vec<String>>,
     /// The volume of the other rooms of the house, by unit id (this room's own is in `state`).
     room_volumes: Mutex<BTreeMap<String, i64>>,
     /// The volume of each room when the group last made a snapshot, by unit id.
@@ -334,6 +335,7 @@ impl FakeSpeaker {
             refuse_queue: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
             silent: AtomicBool::new(false),
+            reached: Mutex::new(Vec::new()),
             room_volumes: Mutex::new(BTreeMap::new()),
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
@@ -354,6 +356,10 @@ impl FakeSpeaker {
     /// No device answers at any address.
     pub fn nobody_answers(&self) {
         self.identities.lock().unwrap().clear();
+    }
+    /// The addresses that changes to other rooms were sent to, as "method address", in order.
+    pub fn reached(&self) -> Vec<String> {
+        self.reached.lock().unwrap().clone()
     }
     /// Nothing answers at this speaker's own address (for the check of who is there).
     pub fn go_silent(&self, on: bool) {
@@ -1132,6 +1138,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn hand_over(&self, lead: &Player, new_lead_uuid: &str) -> R<()> {
+        self.reached.lock().unwrap().push(format!("hand_over {}", lead.address));
         assert!(!self.panic_hand_over.load(Ordering::SeqCst), "the fake speaker was told to panic");
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_hand_over.load(Ordering::SeqCst) {
             return Err("DelegateGroupCoordinationTo failed (HTTP 500)".into());
@@ -1183,6 +1190,7 @@ impl Speaker for FakeSpeaker {
         Some(if room.uuid == self.player.uuid { self.state.lock().unwrap().caps.fixed_volume } else { self.fixed_rooms.lock().unwrap().contains(&room.uuid) })
     }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        self.reached.lock().unwrap().push(format!("set_room_volume {}", room.address));
         let _running = self.running();
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
@@ -1214,6 +1222,7 @@ impl Speaker for FakeSpeaker {
         Ok(all.iter().map(|u| self.volume_of(u)).sum::<i64>() / all.len().max(1) as i64)
     }
     fn snapshot_group_volume(&self, lead: &Player) -> R<()> {
+        self.reached.lock().unwrap().push(format!("snapshot_group_volume {}", lead.address));
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("snapshot {}", lead.uuid));
         let seen = self.members_of(&lead.uuid).into_iter().map(|u| (u.clone(), self.volume_of(&u))).collect();
@@ -1222,6 +1231,7 @@ impl Speaker for FakeSpeaker {
     }
     // like the speaker: every room moves by the same factor, from the volumes at the last snapshot
     fn step_room_volume(&self, room: &Player, delta: i64) -> R<i64> {
+        self.reached.lock().unwrap().push(format!("step_room_volume {}", room.address));
         let _running = self.running();
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
@@ -1236,6 +1246,7 @@ impl Speaker for FakeSpeaker {
     }
     // like the speaker: the whole group moves by `delta` from the snapshot, every room by the same factor
     fn step_group_volume(&self, lead: &Player, delta: i64) -> R<i64> {
+        self.reached.lock().unwrap().push(format!("step_group_volume {}", lead.address));
         let _running = self.running();
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("step {} {delta:+}", lead.uuid));
@@ -1250,6 +1261,7 @@ impl Speaker for FakeSpeaker {
         Ok(want)
     }
     fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
+        self.reached.lock().unwrap().push(format!("set_group_volume {}", lead.address));
         let _running = self.running();
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("set {} {volume}", lead.uuid));
@@ -1262,6 +1274,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        self.reached.lock().unwrap().push(format!("join_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
@@ -1283,6 +1296,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn leave_room(&self, room: &Player) -> R<()> {
+        self.reached.lock().unwrap().push(format!("leave_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_leave_room.load(Ordering::SeqCst) {
             return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
         }

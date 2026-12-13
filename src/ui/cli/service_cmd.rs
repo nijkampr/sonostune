@@ -24,7 +24,12 @@ pub(super) fn service_cmd(cmd: ServiceCmd, store: &FileStore) -> R<()> {
         ServiceCmd::Status => {
             // it asks the system's own tools: not in a demo, and not in a test that runs the program
             crate::adapters::demo::refuse()?;
-            println!("{}", service::status_text(&*login_item::for_this_system()?, store, &program()?, now())?);
+            let (text, left) = service::status_text(&*login_item::for_this_system()?, store, &program()?, now())?;
+            // what was shown is taken away only when it reached a person: the print worked and a terminal reads it
+            let shown = writeln!(std::io::stdout(), "{text}").is_ok() && std::io::stdout().is_terminal();
+            if shown {
+                service::seen(store, &left);
+            }
         }
         ServiceCmd::Pause { minutes } => println!("{}", service::pause(store, minutes.unwrap_or(service::PAUSE_MINUTES), now())?),
         ServiceCmd::Resume => println!("{}", service::resume(store, now())?),

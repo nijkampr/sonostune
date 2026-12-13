@@ -845,6 +845,28 @@ fn the_fake_is_found_through_either_encoding() {
 }
 
 #[test]
+fn a_change_to_another_room_goes_only_to_an_address_that_answers_as_that_room() {
+    // the first fake is the speaker we talk to, the second is "the office" at the address a note remembers
+    let (me, office) = (Fake::start(), Fake::start());
+    office.set("UDN", "RINCON_OFFICE");
+    let sp = me.speaker();
+    let at_the_office = Player { address: office.addr.clone(), uuid: "RINCON_OFFICE".into(), room: "Office".into() };
+    sp.set_room_volume(&at_the_office, 33).unwrap();
+    assert_eq!(office.get("Volume"), "33", "the address answers as the office");
+    // the office and another speaker swapped addresses: that address answers as the office no more
+    office.set("UDN", "RINCON_KITCHEN");
+    office.set("Volume", "12");
+    // a speaker that asks afresh (this one keeps an answer for a few seconds)
+    let fresh = me.speaker();
+    let refused = fresh.set_room_volume(&at_the_office, 80).unwrap_err().to_string();
+    assert!(refused.contains("could not check which speaker Office is"), "{refused}");
+    assert_eq!(office.get("Volume"), "12", "nothing was sent to the other speaker");
+    for r in [fresh.leave_room(&at_the_office), fresh.join_room(&at_the_office, "RINCON_FAKE01400"), fresh.hand_over(&at_the_office, "RINCON_FAKE01400"), fresh.set_group_volume(&at_the_office, 10)] {
+        assert!(r.is_err());
+    }
+}
+
+#[test]
 fn a_read_gets_every_setting() {
     let f = Fake::start();
     let st = f.speaker().read().unwrap();

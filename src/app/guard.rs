@@ -8,11 +8,13 @@
 //! Idle looks cost nothing: only a change asks. The put-back when a loop ends is a change, so it asks too. The
 //! window that is left is `confirm_for`: a swap in the few seconds after the last answer is not seen until the next one.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::ports::{Device, Identity, Speaker};
+use super::ports::{AlarmClock, Device, Identity, Speaker};
+use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, State, Value};
 use crate::domain::library::Page;
 use crate::i18n::msg;
@@ -25,11 +27,37 @@ pub struct Guarded {
     inner: Arc<dyn Device>,
     confirm_for: Duration,
     seen: Mutex<Option<(Instant, Identity)>>,
+    /// The other rooms (by unit id) that answered as themselves, as they are now, and when.
+    others: Mutex<HashMap<String, (Instant, Player)>>,
+}
+
+/// Which room is meant by a stored room (its unit id, its address from the layout or from an old note)? The address may
+/// belong to another speaker now. Ask the address who answers; when it is not the room, look in the layout of the house
+/// (asked fresh) for where the room is now, and use that address only when it answers as the room. A device that is not a
+/// Sonos speaker, a layout that can't be read and an address nobody answers at all end in an error: nothing is written.
+pub fn confirm_other(sp: &dyn Speaker, room: &Player) -> R<Player> {
+    let name = crate::domain::now::clean_text(&room.room);
+    if room.uuid == sp.player().uuid {
+        return match sp.identity() {
+            Identity::Same => Ok(room.clone()),
+            Identity::Other => Err(msg!("guard-other-speaker", room = name.as_str()).into()),
+            Identity::Silent => Err(msg!("guard-not-confirmed", room = name.as_str()).into()),
+        };
+    }
+    if sp.identify(&room.address).is_ok_and(|id| id == room.uuid) {
+        return Ok(room.clone());
+    }
+    let not_found = || -> crate::R<Player> { Err(msg!("guard-room-not-found", room = name.as_str()).into()) };
+    let Ok(layout) = sp.layout_rooms() else { return not_found() };
+    match layout.into_iter().find(|p| p.uuid == room.uuid) {
+        Some(found) if found.address != room.address && sp.identify(&found.address).is_ok_and(|id| id == room.uuid) => Ok(found),
+        _ => not_found(),
+    }
 }
 
 impl Guarded {
     pub fn new(inner: Arc<dyn Device>, confirm_for: Duration) -> Guarded {
-        Guarded { inner, confirm_for, seen: Mutex::new(None) }
+        Guarded { inner, confirm_for, seen: Mutex::new(None), others: Mutex::new(HashMap::new()) }
     }
 
     /// Ask the device now, and keep the answer.
@@ -54,16 +82,29 @@ impl Guarded {
         let room = crate::domain::now::clean_text(&self.inner.player().room);
         match now {
             Identity::Same => Ok(()),
-            Identity::Other => Err(msg!("guard-other-speaker", room = room.as_str(), address = self.inner.player().address.as_str()).into()),
+            Identity::Other => Err(msg!("guard-other-speaker", room = room.as_str()).into()),
             Identity::Silent => Err(msg!("guard-not-confirmed", room = room.as_str()).into()),
         }
+    }
+
+    /// A change to another room: only after that room's address answered as the room (see `confirm_other`), and then at the
+    /// address it has now.
+    fn room(&self, room: &Player) -> R<Player> {
+        if let Some((at, p)) = self.others.lock().unwrap().get(&room.uuid) {
+            if at.elapsed() < self.confirm_for {
+                return Ok(p.clone());
+            }
+        }
+        let found = confirm_other(&*self.inner, room)?;
+        self.others.lock().unwrap().insert(room.uuid.clone(), (Instant::now(), found.clone()));
+        Ok(found)
     }
 
     /// A read is refused only when the address is known to belong to another speaker.
     fn may_read(&self) -> R<()> {
         if self.last() == Some(Identity::Other) {
             let room = crate::domain::now::clean_text(&self.inner.player().room);
-            return Err(msg!("guard-other-speaker", room = room.as_str(), address = self.inner.player().address.as_str()).into());
+            return Err(msg!("guard-other-speaker", room = room.as_str()).into());
         }
         Ok(())
     }
@@ -102,17 +143,236 @@ impl Speaker for Guarded {
     fn room_volume(&self, r: &Player) -> R<i64> { self.inner.room_volume(r) }
     fn room_has_fixed_volume(&self, r: &Player) -> Option<bool> { self.inner.room_has_fixed_volume(r) }
     fn room_last_known_fixed(&self, r: &Player) -> Option<bool> { self.inner.room_last_known_fixed(r) }
-    fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { self.may_write()?; self.inner.set_room_volume(r, v) }
+    fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { self.inner.set_room_volume(&self.room(r)?, v) }
     fn group_volume(&self, l: &Player) -> R<i64> { self.inner.group_volume(l) }
-    fn snapshot_group_volume(&self, l: &Player) -> R<()> { self.may_write()?; self.inner.snapshot_group_volume(l) }
-    fn set_group_volume(&self, l: &Player, v: i64) -> R<()> { self.may_write()?; self.inner.set_group_volume(l, v) }
-    fn step_room_volume(&self, r: &Player, d: i64) -> R<i64> { self.may_write()?; self.inner.step_room_volume(r, d) }
-    fn step_group_volume(&self, l: &Player, d: i64) -> R<i64> { self.may_write()?; self.inner.step_group_volume(l, d) }
-    fn join_room(&self, r: &Player, c: &str) -> R<()> { self.may_write()?; self.inner.join_room(r, c) }
-    fn leave_room(&self, r: &Player) -> R<()> { self.may_write()?; self.inner.leave_room(r) }
-    fn hand_over(&self, l: &Player, n: &str) -> R<()> { self.may_write()?; self.inner.hand_over(l, n) }
+    fn snapshot_group_volume(&self, l: &Player) -> R<()> { self.inner.snapshot_group_volume(&self.room(l)?) }
+    fn set_group_volume(&self, l: &Player, v: i64) -> R<()> { self.inner.set_group_volume(&self.room(l)?, v) }
+    fn step_room_volume(&self, r: &Player, d: i64) -> R<i64> { self.inner.step_room_volume(&self.room(r)?, d) }
+    fn step_group_volume(&self, l: &Player, d: i64) -> R<i64> { self.inner.step_group_volume(&self.room(l)?, d) }
+    fn join_room(&self, r: &Player, c: &str) -> R<()> { self.inner.join_room(&self.room(r)?, c) }
+    fn leave_room(&self, r: &Player) -> R<()> { self.inner.leave_room(&self.room(r)?) }
+    fn hand_over(&self, l: &Player, n: &str) -> R<()> { self.inner.hand_over(&self.room(l)?, n) }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { self.may_write()?; self.inner.set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { self.may_read()?; self.inner.sleep_timer() }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<Page> { self.inner.browse(id, start, count) }
     fn play_media(&self, item: &Media) -> R<()> { self.may_write()?; self.inner.play_media(item) }
+}
+
+impl AlarmClock for Guarded {
+    fn alarms(&self) -> R<AlarmList> { self.may_read()?; self.inner.alarms() }
+    fn rooms(&self) -> R<Vec<Player>> { self.inner.rooms() }
+    fn create(&self, alarm: &Alarm) -> R<String> { self.may_write()?; self.inner.create(alarm) }
+    fn update(&self, alarm: &Alarm) -> R<()> { self.may_write()?; self.inner.update(alarm) }
+    fn destroy(&self, id: &str) -> R<()> { self.may_write()?; self.inner.destroy(id) }
+    fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> { self.may_read()?; self.inner.time_now() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::FakeSpeaker;
+    use crate::domain::Media;
+
+    const THE_ROOM: &str = "Another speaker answers";
+
+    fn room(name: &str, last: u8) -> Player {
+        Player::new(&format!("192.0.2.{last}"), &format!("RINCON_{}", name.to_uppercase()), name)
+    }
+
+    /// The den, and a guard that asks at every change.
+    fn den() -> (Arc<FakeSpeaker>, Guarded) {
+        let sp = Arc::new(FakeSpeaker::with_player(room("Den", 60)));
+        let g = Guarded::new(sp.clone(), Duration::ZERO);
+        (sp, g)
+    }
+
+    /// Every method of `Speaker` that changes something, by name, with a call of it. A new method of the trait that is not in
+    /// one of the two lists makes `every_method_of_the_speaker_is_decided_here` fail, so it can't be forgotten.
+    const WRITES: [&str; 27] = [
+        "write", "set_media", "play_url", "play_web", "play", "resume", "stop", "pause", "next", "previous", "seek", "seek_track", "join", "leave", "set_room_volume",
+        "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media",
+        "create", "update", "destroy",
+    ];
+    const READS: [&str; 21] = [
+        "player", "read", "software", "input_format", "has_line_in", "has_fixed_volume", "last_known_fixed", "media", "transport", "now_playing", "grouped_with",
+        "coordinator_of", "layout_rooms", "identify", "identity", "room_volume", "room_has_fixed_volume", "room_last_known_fixed", "group_volume", "sleep_timer", "browse",
+    ];
+
+    fn alarm() -> crate::domain::alarm::Alarm {
+        use crate::domain::alarm::{Recurrence, TimeOfDay};
+        crate::domain::alarm::Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_DEN", 20)
+    }
+
+    fn call_write(g: &Guarded, name: &str) -> Option<R<()>> {
+        let me = g.player().clone();
+        let media = Media { uri: "x-file-cifs://nas/a.mp3".into(), meta: String::new() };
+        Some(match name {
+            "write" => g.write(Setting::Volume, Value::Level(10)),
+            "set_media" => g.set_media(&media),
+            "play_url" => g.play_url("http://192.0.2.9/a.mp3", "A"),
+            "play_web" => g.play_web("x-sonosapi-stream:s1", "A", true),
+            "play" => g.play(),
+            "resume" => g.resume(),
+            "stop" => g.stop(),
+            "pause" => g.pause(),
+            "next" => g.next(),
+            "previous" => g.previous(),
+            "seek" => g.seek(Duration::from_secs(5)),
+            "seek_track" => g.seek_track(2),
+            "join" => g.join("RINCON_OFFICE"),
+            "leave" => g.leave(),
+            "set_room_volume" => g.set_room_volume(&me, 10),
+            "snapshot_group_volume" => g.snapshot_group_volume(&me),
+            "set_group_volume" => g.set_group_volume(&me, 10),
+            "step_room_volume" => g.step_room_volume(&me, 1).map(|_| ()),
+            "step_group_volume" => g.step_group_volume(&me, 1).map(|_| ()),
+            "join_room" => g.join_room(&me, "RINCON_OFFICE"),
+            "leave_room" => g.leave_room(&me),
+            "hand_over" => g.hand_over(&me, "RINCON_OFFICE"),
+            "set_sleep_timer" => g.set_sleep_timer(None),
+            "play_media" => g.play_media(&media),
+            "create" => g.create(&alarm()).map(|_| ()),
+            "update" => g.update(&alarm()),
+            "destroy" => g.destroy("1"),
+            _ => return None,
+        })
+    }
+
+    #[test]
+    fn every_write_is_refused_while_another_speaker_answers_and_allowed_when_the_room_does() {
+        for name in WRITES {
+            let (sp, g) = den();
+            let before = (sp.writes().len(), sp.changes().len(), sp.actions().len());
+            sp.knows(&sp.player().address, "RINCON_KITCHEN");
+            let e = call_write(&g, name).unwrap_or_else(|| panic!("{name} has no call in this test")).unwrap_err().to_string();
+            assert!(e.contains(THE_ROOM), "{name}: {e}");
+            assert_eq!((sp.writes().len(), sp.changes().len(), sp.actions().len()), before, "{name} reached the speaker");
+            assert!(sp.reached().is_empty(), "{name}");
+            // the den answers as itself: the guard does not stand in the way (the fake may still say no for its own reasons)
+            sp.knows(&sp.player().address, &sp.player().uuid);
+            let said = call_write(&g, name).unwrap().err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(!said.contains(THE_ROOM), "{name}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_silent_answer_refuses_this_time_and_the_next_try_asks_again() {
+        let (sp, g) = den();
+        sp.go_silent(true);
+        let e = g.play().unwrap_err().to_string();
+        assert!(e.contains("did not say which speaker"), "{e}");
+        assert!(sp.actions().is_empty());
+        sp.go_silent(false);
+        g.play().unwrap();
+        assert_eq!(sp.actions(), ["play"]);
+    }
+
+    #[test]
+    fn an_answer_counts_for_a_few_seconds_and_a_read_is_refused_only_when_the_address_is_known_to_be_another_speaker() {
+        let sp = Arc::new(FakeSpeaker::with_player(room("Den", 60)));
+        let g = Guarded::new(sp.clone(), Duration::from_secs(60));
+        g.play().unwrap();
+        sp.knows(&sp.player().address, "RINCON_KITCHEN");
+        g.pause().unwrap();
+        assert_eq!(sp.actions(), ["play", "pause"], "inside the time the answer is not asked again");
+        assert!(g.read().is_ok(), "a read goes through while nobody knows");
+        assert_eq!(g.check(), Identity::Other);
+        assert!(g.read().unwrap_err().to_string().contains(THE_ROOM));
+        assert!(g.play().is_err());
+    }
+
+    #[test]
+    fn a_change_to_another_room_goes_only_where_the_room_answers_as_itself() {
+        let (sp, g) = den();
+        let (office, kitchen) = (room("Office", 62), room("Kitchen", 61));
+        sp.set_layout_rooms(vec![sp.player().clone(), kitchen.clone(), office.clone()]);
+        sp.knows(&office.address, &office.uuid);
+        // the address of the office answers as itself
+        g.set_room_volume(&office, 10).unwrap();
+        g.join_room(&office, "RINCON_DEN").unwrap();
+        assert_eq!(sp.reached(), ["set_room_volume 192.0.2.62", "join_room 192.0.2.62"]);
+        // the office and the kitchen swapped addresses: .62 answers as the kitchen now, and the layout does not say where the office is
+        let (sp, g) = den();
+        sp.set_layout_rooms(vec![sp.player().clone(), kitchen.clone(), office.clone()]);
+        sp.knows(&office.address, &kitchen.uuid);
+        for name in ["set_room_volume", "join_room", "leave_room", "hand_over", "set_group_volume", "snapshot_group_volume", "step_room_volume", "step_group_volume"] {
+            let r = match name {
+                "set_room_volume" => g.set_room_volume(&office, 10),
+                "join_room" => g.join_room(&office, "RINCON_DEN"),
+                "leave_room" => g.leave_room(&office),
+                "hand_over" => g.hand_over(&office, "RINCON_DEN"),
+                "set_group_volume" => g.set_group_volume(&office, 10),
+                "snapshot_group_volume" => g.snapshot_group_volume(&office),
+                "step_room_volume" => g.step_room_volume(&office, 1).map(|_| ()),
+                _ => g.step_group_volume(&office, 1).map(|_| ()),
+            };
+            assert!(r.unwrap_err().to_string().contains("could not check which speaker Office is"), "{name}");
+        }
+        assert!(sp.reached().is_empty() && sp.changes().is_empty(), "nothing was sent: {:?}", sp.reached());
+    }
+
+    #[test]
+    fn a_room_that_moved_is_changed_at_its_new_address_and_only_when_that_answers_as_the_room() {
+        let (sp, g) = den();
+        let office = room("Office", 62);
+        let moved = Player::new("192.0.2.64", &office.uuid, "Office");
+        sp.set_layout_rooms(vec![sp.player().clone(), moved.clone()]);
+        // the old address answers as another speaker, and the new one has not answered yet: refused
+        sp.knows(&office.address, "RINCON_KITCHEN");
+        assert!(g.set_room_volume(&office, 10).is_err());
+        // the old address is silent (identify fails) and the new one answers as the office: changed there
+        sp.nobody_answers();
+        sp.knows(&moved.address, &office.uuid);
+        g.set_room_volume(&office, 10).unwrap();
+        assert_eq!(sp.reached(), ["set_room_volume 192.0.2.64"]);
+    }
+
+    #[test]
+    fn nothing_that_is_not_a_sonos_speaker_a_layout_that_cannot_be_read_or_a_silent_address_is_written_to() {
+        let (sp, g) = den();
+        let office = room("Office", 62);
+        // nothing answers at the old address, and the layout can't be read
+        let e = g.leave_room(&office).unwrap_err().to_string();
+        assert!(e.contains("could not check which speaker Office is"), "{e}");
+        // a device that is not a speaker answers with something that is not the office, and the layout does not list the office
+        sp.set_layout_rooms(vec![sp.player().clone()]);
+        sp.knows(&office.address, "NOT_A_SPEAKER");
+        assert!(g.leave_room(&office).is_err());
+        assert!(sp.reached().is_empty());
+    }
+
+    #[test]
+    fn a_home_theatre_is_one_room_and_only_its_main_unit_is_a_room_that_is_written_to() {
+        // the layout lists the main unit of each room only: the sub and the rears are not rooms of their own
+        let (sp, g) = den();
+        let arc = Player::new("192.0.2.70", "RINCON_ARC", "Living room");
+        sp.set_layout_rooms(vec![sp.player().clone(), arc.clone()]);
+        sp.knows(&arc.address, &arc.uuid);
+        g.set_room_volume(&arc, 20).unwrap();
+        // a rear speaker has an id of its own that the layout does not list as a room, and its address answers as the arc
+        let rear = Player::new("192.0.2.72", "RINCON_REAR", "Living room");
+        sp.knows(&rear.address, &arc.uuid);
+        assert!(g.set_room_volume(&rear, 20).is_err());
+        assert_eq!(sp.reached(), ["set_room_volume 192.0.2.70"]);
+    }
+
+    #[test]
+    fn every_method_of_the_speaker_is_decided_here() {
+        fn methods(source: &str, from: &str) -> Vec<String> {
+            let body = &source[source.find(from).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            body.lines().filter_map(|l| l.strip_prefix("    fn ")).map(|l| l.split(['(', '<']).next().unwrap().to_string()).collect()
+        }
+        let in_trait = methods(include_str!("ports.rs"), "pub trait Speaker");
+        let in_guard = methods(include_str!("guard.rs"), "impl Speaker for Guarded");
+        let mut decided: Vec<&str> = WRITES.iter().chain(READS.iter()).copied().collect();
+        decided.sort_unstable();
+        for m in &in_trait {
+            assert!(in_guard.contains(m), "Speaker::{m} is not forwarded by Guarded: it would run the trait's default, unguarded");
+            assert!(decided.binary_search(&m.as_str()).is_ok(), "Speaker::{m} is in neither WRITES nor READS: decide whether it changes something, and test it");
+        }
+        for w in WRITES {
+            assert!(call_write(&den().1, w).is_some(), "{w} has no call");
+        }
+    }
 }

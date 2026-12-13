@@ -1333,7 +1333,7 @@ fn what_the_service_could_not_put_back_and_the_speaker_check_say_everything_in_t
         let guarded = Guarded::new(sp.clone(), std::time::Duration::ZERO);
         sp.knows(&sp.player().address, "RINCON_OTHER");
         let e = guarded.play().unwrap_err().to_string();
-        assert!(marked(&e) && e.contains(&sp.player().address), "{e}");
+        assert!(marked(&e), "{e}");
         sp.knows(&sp.player().address, &sp.player().uuid);
         sp.go_silent(true);
         let e = guarded.play().unwrap_err().to_string();

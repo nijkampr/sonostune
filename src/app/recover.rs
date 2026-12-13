@@ -198,10 +198,16 @@ thread_local! {
 
 /// [recover_locked] for the background service: what a note says and could not be put back is also kept for a person.
 pub fn recover_noting(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
+    // reset on every way out, a panic too
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            NOTING.with(|n| n.set(false));
+        }
+    }
     NOTING.with(|n| n.set(true));
-    let outcome = recover_locked(sp, store);
-    NOTING.with(|n| n.set(false));
-    outcome
+    let _reset = Reset;
+    recover_locked(sp, store)
 }
 
 fn keep_for_person(store: &dyn Store, left: Left) {
@@ -298,7 +304,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     // the address may belong to another speaker now: nothing is read or written there, and the note stays
     if sp.identity() == Identity::Other {
         let command = "sonostune rooms";
-        return Recovery::Pending(stuck(store, &uuid, &room, vec![msg!("recover-other-speaker", room = room.as_str(), address = sp.player().address.as_str(), command = command)]));
+        return Recovery::Pending(stuck(store, &uuid, &room, vec![msg!("recover-other-speaker", room = room.as_str(), command = command)]));
     }
     let (st, media) = match (sp.read(), sp.media()) {
         (Ok(st), Ok(m)) => (st, m),
@@ -856,7 +862,7 @@ mod tests {
         store.save_note(&auto_note()).unwrap();
         sp.knows(&sp.player().address, "RINCON_SOMEONE_ELSE");
         let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
-        assert!(said.contains("another speaker answers") && said.contains("sonostune rooms"), "{said}");
+        assert!(said.contains("Another speaker answers") && said.contains("sonostune rooms"), "{said}");
         assert!(sp.writes().is_empty() && store.note_count() == 1);
         sp.knows(&sp.player().address, &sp.player().uuid);
         assert!(matches!(recover_locked(&sp, &store), Recovery::Done(_)));
