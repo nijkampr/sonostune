@@ -1,0 +1,42 @@
+# Builder rules: sonostune
+
+Read `AGENTS.md` first. It is the rulebook and wins over this file. The base branch is `main`. Worktrees go in `/Users/nijkampr/projects/sonostune-worktrees/`, one per issue.
+
+Repo: `/Users/nijkampr/projects/sonostune` (the main checkout stays on whatever René has open; touch it only for `git worktree add`).
+
+## Setup
+- `git -C /Users/nijkampr/projects/sonostune fetch -q origin && git -C /Users/nijkampr/projects/sonostune worktree add /Users/nijkampr/projects/sonostune-worktrees/i<issue> -b <slug>-<issue> origin/main`, for example `scaffold-239`.
+- Read the issue first (`gh issue view <issue>`): its list is the bar. Check git log and the code, it may be partly done.
+- Post a short start comment on the issue.
+
+## Build
+- Tests first. Negative paths and boundaries. No test that cannot fail.
+- New behaviour lives in a use case and is tested against `app/fakes.rs` or the fake speaker in `tests/fake_device.rs`. Tests never reach the network and never touch a real speaker.
+- Every text a person reads goes through `msg!` with the same id in `i18n/en`, `i18n/nl` and `i18n_test/xx`. See "Messages and languages" in `AGENTS.md`.
+- No `cargo fmt` (it rewrites every file). No em or en dashes in docs, messages or Dutch text. No marketing words.
+- Same PR: a bullet under `## Unreleased` in `CHANGELOG.md` when people can see the change, and the affected docs.
+- Stage explicit files only, never `git add -A` or `git add .`.
+
+## Commits
+- Commit `<what and why>` in plain words. End the message with the trailer `Co-Authored-By: Claude <model name> <noreply@anthropic.com>`.
+- Never a `Claude-Session:` line or a session link, in commits, tags or PR bodies.
+- Never `--no-verify`.
+
+## Before push
+Run all of it, redirect the output to a file and read the tail:
+- `cargo test --all-features`
+- `cargo clippy --all-features --all-targets -- -D warnings`
+- CI also runs `cargo test --no-default-features` and clippy for every feature combination (`--no-default-features`, then `--features measure`, `gui`, `tags`, `spectrum` alone, then the defaults). If you touched code behind a feature, run the ones it touches.
+- A bash script you touched: `bash -n <file>`.
+
+## PR
+- `gh pr create --base main`. Write the body to a file first and fill in every section of `.github/pull_request_template.md` (what changes and why, how you tested it, the real-speaker line). Say what the PR does, how it was tested, and a short note for the reviewer.
+- Put `Closes #<issue>` in the body, and end the body with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+- Then post `PR open: #N. In review now.` on the issue.
+
+## Stop line
+- Stop at "pushed, PR open, local checks green". Report: PR number, head SHA, test count, anything unfinished.
+- Never poll CI (no `gh pr checks --watch`, no `gh run watch`), never merge, never `--admin`, never push to `main`. The coordinator waits for CI and merges.
+- If a push is rejected, retry once normally, then stop and report the error.
+- Stop only processes you started, by PID.
+- Return conclusions and file:line pointers, not file dumps.
