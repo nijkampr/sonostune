@@ -15,7 +15,7 @@ use eframe::egui::{self, RichText};
 
 use super::room::{chosen_setting, default_pair, picks};
 use super::store;
-use super::theme::{folded, mono, primary, set_open, toggle, ACCENT, ACCENT_DEEP, INK_2, PAPER};
+use super::theme::{prose, folded, mono, primary, set_open, toggle, ACCENT, ACCENT_DEEP, INK_2, PAPER};
 use crate::app::blind::{self, Judge, Opts, Outcome};
 use crate::app::ports::{Device, Speaker, Store};
 use crate::domain::blind::{Answer, Label, DEFAULT_ROUNDS, MAX_ROUNDS, MIN_ROUNDS};
@@ -353,7 +353,7 @@ impl Blind {
         if (self.going.is_some() || self.result.is_some()) && !super::theme::is_open(ui.ctx(), "blind") {
             set_open(ui.ctx(), "blind", true);
         }
-        if !folded(ui, "blind", &msg!("window-section-blind"), Some(mono(msg!("window-blind-what")))) {
+        if !folded(ui, "blind", &msg!("window-section-blind"), Some(prose(msg!("window-blind-what")))) {
             return;
         }
         if self.going.is_some() {
@@ -362,7 +362,7 @@ impl Blind {
         }
         if let Some(r) = &self.result {
             for l in &r.lines {
-                ui.add(egui::Label::new(mono(l).color(PAPER)).wrap());
+                ui.add(egui::Label::new(prose(l).color(PAPER)).wrap());
             }
             ui.add_space(4.0);
             ui.add(egui::Label::new(RichText::new(&r.closing).color(PAPER)).wrap());
@@ -409,7 +409,7 @@ impl Blind {
         let was = st.value(setting).map(|v| setting.shown(v)).unwrap_or_default();
         egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, ACCENT_DEEP)).corner_radius(2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(mono(msg!("window-blind-title")).color(ACCENT));
+            ui.label(prose(msg!("window-blind-title")).color(ACCENT));
             ui.add(egui::Label::new(RichText::new(msg!("window-blind-explain", name = setting.name(), rounds = (self.rounds as i64), was = was.as_str())).color(PAPER)).wrap());
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
@@ -489,7 +489,7 @@ impl Blind {
             }
             Stage::Asking(out) => {
                 for l in blind::reveal(out) {
-                    ui.add(egui::Label::new(mono(l).color(PAPER)).wrap());
+                    ui.add(egui::Label::new(prose(l).color(PAPER)).wrap());
                 }
                 ui.add_space(4.0);
                 let s = out.change.setting;
@@ -510,7 +510,7 @@ impl Blind {
                 });
             }
             Stage::Ending => {
-                ui.add(egui::Label::new(mono(msg!("window-blind-ending")).color(ACCENT)).wrap());
+                ui.add(egui::Label::new(prose(msg!("window-blind-ending")).color(ACCENT)).wrap());
             }
         }
         if let Some(r) = send {

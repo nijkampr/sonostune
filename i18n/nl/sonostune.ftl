@@ -209,16 +209,16 @@ window-leave-group = groep verlaten
 window-leave-group-tip = Weer apart spelen in deze kamer.
 window-join = erbij...
 window-join-tip = Samen spelen met een andere kamer.
-window-join-note = speelt af wat die kamer afspeelt. een soundbar bij de tv verliest het tv-geluid tot hij de groep verlaat en je op tv drukt.
+window-join-note = speelt af wat die kamer afspeelt. Een soundbar bij de tv verliest het tv-geluid tot hij de groep verlaat en je op TV drukt.
 window-move = muziek verplaatsen...
 window-move-tip = Verplaats wat hier speelt naar een andere kamer. Het gaat daar verder en stopt hier.
-window-move-note = de muziek, de plek daarin en het volume gaan mee. een kamer die iets afspeelt of in een andere groep zit, kan het niet overnemen.
+window-move-note = de muziek, de plek daarin en het volume gaan mee. Een kamer die iets afspeelt of in een andere groep zit, kan het niet overnemen.
 window-line-in = line-in...
 window-line-in-tip = Speel een line-in hier af (een kabel die in een speaker zit).
 # { $room } is the name of a room with a line-in.
 window-line-in-other = de line-in van { $room }
 window-line-in-own = de line-in van deze kamer
-window-line-in-note = de hele groep speelt het af als deze kamer een groep leidt. een line-in kan niet op pauze.
+window-line-in-note = de hele groep speelt het af als deze kamer een groep leidt. Een line-in kan niet op pauze.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv-ingang
@@ -417,7 +417,7 @@ window-favourites-cant-read = kan de favorieten nu niet lezen.
 window-try-again = probeer opnieuw
 window-favourites-reading = de favorieten worden gelezen
 window-favourites-none = nog geen favorieten
-window-favourites-none-hint = voeg er een paar toe in de sonos-app en druk dan op opnieuw laden.
+window-favourites-none-hint = voeg er een paar toe in de Sonos-app en druk dan op opnieuw laden.
 window-play = afspelen
 # { $title } is the name of a favourite, a folder, a song or a file.
 window-play-tip = Speelt { $title } af op deze speaker.
@@ -469,7 +469,7 @@ window-section-queue = wachtrij
 window-queue-cant-read = kan de wachtrij nu niet lezen.
 window-queue-reading = de wachtrij wordt gelezen
 window-queue-empty = de wachtrij is leeg
-window-queue-empty-hint = zet er nummers in met "map in wachtrij", of in de sonos-app.
+window-queue-empty-hint = zet er nummers in met "map in wachtrij", of in de Sonos-app.
 window-queue-play-tip = Speelt de wachtrij af vanaf dit nummer.
 window-queue-up = omhoog
 window-queue-up-tip = Zet dit nummer een plek hoger.
@@ -495,7 +495,7 @@ window-queue-save-another = nog een bewaren
 # --- alarms
 
 window-section-alarms = wekkers
-window-alarms-cant-read = kan de wekkers nu niet lezen. we blijven het proberen.
+window-alarms-cant-read = kan de wekkers nu niet lezen. We blijven het proberen.
 window-alarms-reading = de wekkers worden gelezen
 window-alarms-none = geen wekkers
 window-alarm-turn-off-tip = Zet deze wekker uit.
@@ -518,7 +518,7 @@ window-alarm-add = wekker toevoegen
 window-alarm-music-chime = Sonos-beltoon
 window-alarm-add-tip = Voegt een wekker toe in deze kamer, op een rustig volume. Hij speelt de Sonos-beltoon of de favoriet die je koos.
 # { $volume } is a number.
-window-alarm-footnote = de tijden volgen de eigen klok van de speaker. nieuwe wekkers spelen de sonos-beltoon of de favoriet die je kiest, op volume { $volume }.
+window-alarm-footnote = de tijden volgen de eigen klok van de speaker. Nieuwe wekkers spelen de Sonos-beltoon of de favoriet die je kiest, op volume { $volume }.
 
 # --- measuring the room
 
@@ -572,6 +572,7 @@ window-compare-title = vergelijk de nieuwste met
 window-compare-none = geen
 window-compare-room-only = de kamer zelf (Trueplay uit)
 window-room-intro = In de Sonos-app zie je nooit wat Trueplay verandert. Dit meet het: roze ruis uit de speaker, Trueplay eronder aan en uit gezet, en de microfoon van deze computer die vanaf jouw plek luistert.
+window-room-intro-phone = In de Sonos-app zie je nooit wat Trueplay verandert. Dit meet het: roze ruis uit de speaker, Trueplay eronder aan en uit gezet, en de microfoon van deze telefoon die vanaf jouw plek luistert.
 # { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Shown with the next message.
 window-chart-summary = { $bands ->
     [one] { $real } van { $bands } band is echt veranderd. De meetruis is ±{ $noise } dB.

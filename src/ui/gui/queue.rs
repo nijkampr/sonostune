@@ -16,7 +16,7 @@ use std::thread;
 
 use eframe::egui;
 
-use super::theme::{mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
@@ -186,7 +186,7 @@ impl QueuePanel {
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
         super::theme::section(ui, &msg!("window-section-queue"), self.shown.as_ref().map(|s| mono(&s.snap.room)));
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-queue-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {
                 self.send(Job::Reload);
             }
@@ -199,13 +199,13 @@ impl QueuePanel {
         };
         let snap = shown.snap.clone();
         if let Some(lead) = &shown.lead {
-            ui.label(mono_sized(lead, 10.0).color(MUTED));
+            ui.label(prose_sized(lead, 12.0).color(MUTED));
         }
         let mut job = None;
         ui.add_enabled_ui(!self.busy, |ui| {
             if snap.tracks.is_empty() {
                 ui.label(mono(msg!("window-queue-empty")));
-                ui.label(mono_sized(msg!("window-queue-empty-hint"), 10.0).color(MUTED));
+                ui.label(prose_sized(msg!("window-queue-empty-hint"), 12.0).color(MUTED));
             }
             for (i, t) in snap.tracks.iter().enumerate() {
                 let n = i + 1;
@@ -248,7 +248,7 @@ impl QueuePanel {
             return;
         }
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-queue-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if toggle(ui, &msg!("window-try-again"), false).clicked() {
                 self.send(Job::Reload);
             }
@@ -261,13 +261,13 @@ impl QueuePanel {
         };
         let snap = shown.snap.clone();
         if let Some(lead) = &shown.lead {
-            ui.label(mono_sized(lead, 10.0).color(MUTED));
+            ui.label(prose_sized(lead, 12.0).color(MUTED));
         }
         let mut job = None;
         ui.add_enabled_ui(!self.busy, |ui| {
             if snap.tracks.is_empty() {
                 ui.label(mono(msg!("window-queue-empty")));
-                ui.label(mono_sized(msg!("window-queue-empty-hint"), 10.0).color(MUTED));
+                ui.label(prose_sized(msg!("window-queue-empty-hint"), 12.0).color(MUTED));
             }
             egui::ScrollArea::vertical().id_salt("queue_rows").max_height(240.0).show(ui, |ui| {
                 for (i, t) in snap.tracks.iter().enumerate() {
@@ -303,7 +303,7 @@ impl QueuePanel {
             });
             if self.confirm_clear {
                 let ask = Emptying { room: snap.room.clone(), tracks: snap.tracks.len() };
-                ui.label(mono(ask.notice()).color(ACCENT));
+                ui.label(prose(ask.notice()).color(ACCENT));
                 ui.horizontal(|ui| {
                     if primary(ui, &msg!("window-queue-empty-it"), false).clicked() {
                         job = Some(Job::Clear(snap.room.clone()));
@@ -322,7 +322,7 @@ impl QueuePanel {
                     }
                 });
                 if let Some(ask) = &self.taken {
-                    ui.label(mono(ask).color(ACCENT));
+                    ui.label(prose(ask).color(ACCENT));
                     ui.horizontal(|ui| {
                         if primary(ui, &msg!("window-queue-save-another"), false).clicked() {
                             job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), true));

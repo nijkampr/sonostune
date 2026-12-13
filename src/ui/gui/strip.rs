@@ -18,7 +18,7 @@ use eframe::egui::{self, RichText};
 
 use crate::i18n::msg;
 
-use super::theme::{big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -595,17 +595,17 @@ self.sleep_chosen(ui.ctx(), after);
             return;
         }
         let Some(n) = self.now.clone().filter(strip::visible) else {
-            ui.label(mono(msg!("window-phone-sleep-nothing")));
+            ui.label(prose(msg!("window-phone-sleep-nothing")));
             return;
         };
         self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
         if self.sleep_refused.is_some() {
-            ui.label(mono(sleep::refused()));
+            ui.label(prose(sleep::refused()));
             return;
         }
         match self.sleep {
             Some(left) => ui.label(mono(msg!("window-sleep-left", time = when::left(left))).color(ACCENT)),
-            None => ui.label(mono(msg!("window-phone-sleep-none"))),
+            None => ui.label(prose(msg!("window-phone-sleep-none"))),
         };
         ui.add_space(6.0);
         // the same rules as the computer's menu: no fade next to one by hand, and while one waits only Off changes it

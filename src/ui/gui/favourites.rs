@@ -14,7 +14,7 @@ use std::thread;
 use eframe::egui;
 
 use super::panel::direct;
-use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
 use crate::app::favourites::{self, Started};
 use crate::app::queue::Replacing;
 use crate::domain::library::Entry;
@@ -123,7 +123,7 @@ impl Favourites {
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-section-favourites"), None);
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-favourites-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-favourites-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {
                 let _ = self.job_tx.send(Job::Reload);
             }
@@ -136,7 +136,7 @@ impl Favourites {
         };
         if list.is_empty() {
             ui.label(mono(msg!("window-favourites-none")));
-            ui.label(mono_sized(msg!("window-favourites-none-hint"), 10.0).color(MUTED));
+            ui.label(prose_sized(msg!("window-favourites-none-hint"), 12.0).color(MUTED));
         }
         let mut play = None;
         for e in list {
@@ -148,7 +148,7 @@ impl Favourites {
         let mut agreed = None;
         if let Some((e, r)) = &self.ask {
             ui.add_space(4.0);
-            ui.label(mono(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(&e.title))).color(ACCENT));
+            ui.label(prose(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(&e.title))).color(ACCENT));
             if super::phone::wide_button(ui, &msg!("window-replace-and-play")).clicked() {
                 agreed = Some(true);
             }
@@ -185,7 +185,7 @@ impl Favourites {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-section-favourites"), Some(mono(msg!("window-favourites-source"))));
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-favourites-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-favourites-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if toggle(ui, &msg!("window-try-again"), false).clicked() {
                 let _ = self.job_tx.send(Job::Reload);
             }
@@ -198,7 +198,7 @@ impl Favourites {
         };
         if list.is_empty() {
             ui.label(mono(msg!("window-favourites-none")));
-            ui.label(mono_sized(msg!("window-favourites-none-hint"), 10.0).color(MUTED));
+            ui.label(prose_sized(msg!("window-favourites-none-hint"), 12.0).color(MUTED));
         }
         let shown = if self.all { list.len() } else { SHORT.min(list.len()) };
         let mut play = None;
@@ -214,7 +214,7 @@ impl Favourites {
         let mut agreed = None;
         if let Some((e, r)) = &self.ask {
             ui.add_space(4.0);
-            ui.label(mono(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(&e.title))).color(ACCENT));
+            ui.label(prose(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(&e.title))).color(ACCENT));
             ui.horizontal(|ui| {
                 if primary(ui, &msg!("window-replace-and-play"), false).clicked() {
                     agreed = Some(true);

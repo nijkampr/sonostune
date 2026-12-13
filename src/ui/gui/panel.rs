@@ -32,7 +32,7 @@ use super::queue::QueuePanel;
 use super::phone::{self, Part, Shell};
 use super::strip::{Chip, Strip};
 use super::keys;
-use super::theme::{big, folded, folded_line, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
@@ -774,7 +774,7 @@ impl Drop for Session {
         self.stop.store(true, Ordering::SeqCst);
         // no speaker any more: the phone's volume keys are the phone's again
         keys::set_ours(false, None);
-        back::set_on_sound(false, None);
+        back::set_can_go_back(false, None);
         // the window stays free: the loop puts the sound back on its own thread
         let leaving = self
             .autopilot
@@ -792,7 +792,7 @@ impl Drop for Session {
 fn while_held(ui: &mut egui::Ui, held: bool, part: impl FnOnce(&mut egui::Ui)) {
     ui.add_enabled_ui(!held, part);
     if held {
-        ui.label(mono_sized(msg!("window-announcing-hold"), 10.0).color(MUTED));
+        ui.label(prose_sized(msg!("window-announcing-hold"), 12.0).color(MUTED));
     }
 }
 
@@ -1352,8 +1352,9 @@ impl Session {
         // The phone's volume keys are ours while a speaker is shown and nothing else is changing its volume
         // (a measurement, or the window closing); they move the speaker, and not the phone.
         keys::set_ours(keys_ours(self.state.is_some(), self.closing, self.measuring(), self.announcer.holds_room()), Some(ctx));
-        // Back on the sound screen goes to the room
-        back::set_on_sound(self.nav.screen() == phone::Screen::Sound, Some(ctx));
+        // Back on a screen that has its own BACK button does what the button does
+        let shell = phone::shell_for(ctx.content_rect().width());
+        back::set_can_go_back(phone::has_back_button(shell, self.nav.screen(), self.running()), Some(ctx));
         if back::take() {
             self.nav.back();
         }
@@ -1799,7 +1800,7 @@ impl Session {
                 // the demo has no favourites and no music servers to show
                 if crate::adapters::demo::active() {
                     ui.add_space(8.0);
-                    ui.label(mono(msg!("window-demo-no-music")));
+                    ui.label(prose(msg!("window-demo-no-music")));
                     ui.add_space(8.0);
                 } else {
                     self.favourites.ui(ui);
@@ -1925,10 +1926,14 @@ impl Session {
         switch
     }
 
+    /// What the window is doing to the speaker, as the phone screens need to know it.
+    fn running(&self) -> phone::Running {
+        phone::Running { measuring: self.measuring(), automatic: self.auto_file.on || self.autopilot.is_some(), clock: clock::may_be_late().is_some() }
+    }
+
     /// One screen of the room on a phone. What is on it comes from `phone::parts`.
     fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) {
-        let running = phone::Running { measuring: self.measuring(), automatic: self.auto_file.on || self.autopilot.is_some(), clock: clock::may_be_late().is_some() };
-        for part in phone::parts(self.nav.screen(), running) {
+        for part in phone::parts(self.nav.screen(), self.running()) {
             match part {
                 Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
                 Part::NowPlaying => {
@@ -2030,9 +2035,9 @@ impl Session {
         let Some(late) = clock::may_be_late() else { return };
         ui.add_space(12.0);
         section(ui, &msg!("window-clock-title"), None);
-        ui.label(mono(msg!("window-clock-where")));
-        ui.label(mono(msg!("window-clock-only")));
-        ui.label(mono(if late { msg!("window-clock-late") } else { msg!("window-clock-exact") }));
+        ui.label(prose(msg!("window-clock-where")));
+        ui.label(prose(msg!("window-clock-only")));
+        ui.label(prose(if late { msg!("window-clock-late") } else { msg!("window-clock-exact") }));
         let mut result: Option<crate::R<String>> = None;
         let mut changed = false;
         // what did not run while the phone was away: never applied by itself
@@ -2061,7 +2066,7 @@ impl Session {
                         done = true;
                     }
                 } else {
-                    ui.label(mono(msg!("window-clock-over")));
+                    ui.label(prose(msg!("window-clock-over")));
                     if phone::wide_button(ui, &msg!("window-clock-dismiss")).clicked() {
                         let _ = clock::skip(&*self.auto_store, w.at, w.minute);
                         done = true;
@@ -2076,7 +2081,7 @@ impl Session {
         ui.add_space(6.0);
         let mine: Vec<(usize, String)> = self.auto_file.rules.iter().enumerate().filter(|(_, r)| crate::domain::clock::is_clock(r)).map(|(i, r)| (i + 1, r.says())).collect();
         if mine.is_empty() {
-            ui.label(mono(msg!("window-clock-none")));
+            ui.label(prose(msg!("window-clock-none")));
         }
         for (number, says) in &mine {
             ui.label(mono(says.clone()));
@@ -2106,11 +2111,12 @@ impl Session {
             self.auto_profile = names[0].clone();
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        // wraps: at the largest text size the two boxes and their words do not fit on one line
+        ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-auto-between")));
-            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("21:00").desired_width(54.0));
+            time_box(ui, &mut self.auto_from, "21:00");
             ui.label(mono(msg!("window-auto-and")));
-            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("23:00").desired_width(54.0));
+            time_box(ui, &mut self.auto_to, "23:00");
         });
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-auto-use")));
@@ -2185,7 +2191,7 @@ impl Session {
                         }
                     }
                     ui.separator();
-                    ui.label(mono_sized(msg!("window-join-note"), 10.0).color(MUTED));
+                    ui.label(prose_sized(msg!("window-join-note"), 12.0).color(MUTED));
                 })
                 .response
                 .on_hover_text(msg!("window-join-tip"));
@@ -2199,7 +2205,7 @@ impl Session {
                         }
                     }
                     ui.separator();
-                    ui.label(mono_sized(msg!("window-move-note"), 10.0).color(MUTED));
+                    ui.label(prose_sized(msg!("window-move-note"), 12.0).color(MUTED));
                 })
                 .response
                 .on_hover_text(msg!("window-move-tip"));
@@ -2217,7 +2223,7 @@ impl Session {
                         }
                     }
                     ui.separator();
-                    ui.label(mono_sized(msg!("window-line-in-note"), 10.0).color(MUTED));
+                    ui.label(prose_sized(msg!("window-line-in-note"), 12.0).color(MUTED));
                 })
                 .response
                 .on_hover_text(msg!("window-line-in-tip"));
@@ -2320,7 +2326,7 @@ impl Session {
         // grouped, but a level couldn't be read: this slider is this room's own, and the person should know
         let grouped = self.state.as_ref().is_some_and(|st| !st.grouped_with.is_empty());
         if grouped && self.levels_seen {
-            ui.label(mono(msg!("window-volume-this-room-only")).color(MUTED));
+            ui.label(prose(msg!("window-volume-this-room-only")).color(MUTED));
         }
     }
 
@@ -2589,7 +2595,7 @@ impl Session {
     }
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-profiles"), Some(mono(msg!("window-profiles-undo"))));
+        section(ui, &msg!("window-section-profiles"), Some(prose(msg!("window-profiles-undo"))));
         let mut apply = None;
         ui.horizontal_wrapped(|ui| {
             for name in profile::BUILT_IN {
@@ -2987,7 +2993,7 @@ impl Session {
                 ui.label(text);
                 end = toggle(ui, &msg!("window-hold-end"), false).clicked();
             });
-            ui.label(mono(msg!("window-hold-needs-open")));
+            ui.label(prose(msg!("window-hold-needs-open")));
             ui.ctx().request_repaint_after(Duration::from_secs(1));
             if end {
                 self.end_hold(&ui.ctx().clone());
@@ -3011,7 +3017,7 @@ impl Session {
                 }
             }
         });
-        ui.label(mono(msg!("window-hold-needs-open")));
+        ui.label(prose(msg!("window-hold-needs-open")));
         if let Some(n) = pick {
             self.start_hold(&ui.ctx().clone(), n);
         }
@@ -3028,11 +3034,11 @@ impl Session {
         if self.service_left.is_empty() {
             return;
         }
-        ui.label(mono(msg!("service-left-title")));
+        ui.label(prose(msg!("service-left-title")));
         let mut seen = None;
         for (i, l) in self.service_left.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(mono(crate::app::service::left_text(l)));
+                ui.label(prose(crate::app::service::left_text(l)));
                 if ui.button(msg!("window-service-left-ok")).clicked() {
                     seen = Some(i);
                 }
@@ -3048,7 +3054,7 @@ impl Session {
             }
         }
         if let Some((_, why)) = &self.service_left_failed {
-            ui.label(mono(why));
+            ui.label(prose(why));
         }
         ui.add_space(8.0);
     }
@@ -3064,7 +3070,7 @@ impl Session {
             return;
         }
         // one line: does the background service run, so the rules, ceilings and soft alarms outlive this window
-        ui.label(mono(crate::app::service::window_line(self.service_on, self.service_room.as_deref())));
+        ui.label(prose(crate::app::service::window_line(self.service_on, self.service_room.as_deref())));
         let caps = self.mirror.caps;
         let mut result: Option<crate::R<String>> = None;
         let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
@@ -3130,9 +3136,9 @@ impl Session {
         });
         ui.horizontal(|ui| {
             ui.label(mono(msg!("window-auto-between")));
-            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("22:00").desired_width(54.0));
+            time_box(ui, &mut self.auto_from, "22:00");
             ui.label(mono(msg!("window-auto-and")));
-            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("07:00").desired_width(54.0));
+            time_box(ui, &mut self.auto_to, "07:00");
             ui.label(mono(msg!("window-auto-both-or-empty")));
         });
         ui.horizontal_wrapped(|ui| {
@@ -3379,14 +3385,14 @@ impl Session {
                         self.send(Cmd::PlayList(path));
                     }
                 }
-                ui.label(mono(msg!("window-drop-hint")));
+                ui.label(prose(msg!("window-drop-hint")));
             }
         });
         ui.horizontal(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.link)
                     .hint_text(msg!("window-link-hint"))
-                    .desired_width((ui.available_width() - 110.0).max(120.0)),
+                    .desired_width((ui.available_width() - button_room(ui, &msg!("window-play-link"))).max(120.0)),
             );
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if toggle(ui, &msg!("window-play-link"), false).on_hover_text(msg!("window-play-link-tip")).clicked() || entered {
@@ -3445,7 +3451,7 @@ impl Session {
         if self.sharing.load(Ordering::SeqCst) > 0 {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(mono(msg!("window-sharing-label")));
+                ui.label(prose(msg!("window-sharing-label")));
                 if toggle(ui, &msg!("window-stop-sharing"), false).on_hover_text(msg!("window-stop-sharing-tip")).clicked() {
                     self.send(Cmd::StopSharing);
                 }

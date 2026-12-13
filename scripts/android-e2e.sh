@@ -457,7 +457,7 @@ adb shell settings put system user_rotation 0
 edges_check upright-again portrait
 echo "PASSED: nothing is drawn under the status bar or the navigation bar, upright and sideways"
 
-# Back: from the sound screen to the room screen, then out of the app. The log lines are the app's own (MainActivity.onBackPressed).
+# Back: from the sound screen to the room screen, then out of the app. (Every screen with its own BACK button works the same way; `phone::has_back_button` has a test per screen.) The log lines are the app's own (MainActivity.onBackPressed).
 back_lines() { adb logcat -d -s sonostune | grep -c "$1"; }
 ours_on_top() { top_activity | grep -q "$PKG"; }
 wait_for 30 "the sound button is tapped" tap_control sound

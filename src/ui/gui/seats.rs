@@ -4,7 +4,7 @@
 use eframe::egui;
 
 use super::plot;
-use super::theme::{folded, mono, toggle, MUTED};
+use super::theme::{prose, folded, toggle, MUTED};
 use crate::adapters::store::FileStore;
 use crate::app::seats::{read, said, Seats, TooFew};
 use crate::domain::compare::Which;
@@ -75,7 +75,7 @@ impl SeatsView {
         if crate::adapters::demo::active() {
             return;
         }
-        if !folded(ui, "seats", &msg!("window-section-seats"), Some(mono(msg!("window-seats-what")))) {
+        if !folded(ui, "seats", &msg!("window-section-seats"), Some(prose(msg!("window-seats-what")))) {
             return;
         }
         if self.seen.is_none() {
@@ -101,7 +101,7 @@ impl SeatsView {
         let Some(s) = &self.seen else { return };
         ui.add_space(4.0);
         for skip in &s.skipped {
-            ui.add(egui::Label::new(mono(skip).color(MUTED)).wrap());
+            ui.add(egui::Label::new(prose(skip).color(MUTED)).wrap());
         }
         if let Some(few) = &s.few {
             ui.add(egui::Label::new(few.as_str()).wrap());
@@ -114,7 +114,7 @@ impl SeatsView {
         }
         ui.add_space(4.0);
         for line in &s.seats {
-            ui.add(egui::Label::new(mono(line).color(MUTED)).wrap());
+            ui.add(egui::Label::new(prose(line).color(MUTED)).wrap());
         }
         ui.add_space(4.0);
         ui.add(egui::Label::new(s.verdict.as_str()).wrap());

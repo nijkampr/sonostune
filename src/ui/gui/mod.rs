@@ -63,7 +63,7 @@ use crate::domain::Player;
 use crate::R;
 use panel::{Leave, Session};
 pub use phone::set_text_scale;
-use theme::{big, mono, mono_sized, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
+use theme::{prose, prose_sized, big, mono, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
 
 pub fn run(room: Option<String>) -> R<()> {
     run_with(room, native_options())
@@ -625,7 +625,7 @@ impl eframe::App for App {
         let mut next = if take_look_again() && matches!(self.phase, Phase::Problem(_)) { Some(search(&ctx, None, false)) } else { None };
         let mut open_check = false;
         let mut start_demo = false;
-        egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
+        page(ui, |ui| {
             if crate::adapters::demo::active() {
                 demo_banner(ui);
             }
@@ -745,6 +745,15 @@ fn searching(ui: &mut egui::Ui, kept: &[Player], checking: Option<&str>, notice:
     chosen
 }
 
+/// The page every screen of the window is drawn on: the colour of the window all the way to its edges. A frame is only as big
+/// as what is in it, and a short screen (the list of rooms) left a strip on the right and below in another colour.
+fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
+        ui.set_min_size(ui.available_size());
+        add(ui)
+    })
+}
+
 /// `Some(Some(p))`: that room. `Some(None)`: look again. The pin next to a room moves it to the top (or back down)
 /// at once, so the list is changed in place.
 fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<String>, open_check: &mut bool) -> Option<Option<Player>> {
@@ -814,11 +823,11 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
         });
     }
     ui.add_space(14.0);
-    ui.label(mono(msg!("window-address-prompt")));
+    ui.label(prose(msg!("window-address-prompt")));
     let mut go = None;
     ui.horizontal(|ui| {
         let field = ui.add(
-            egui::TextEdit::singleline(address).hint_text("192.168.1.20").desired_width((ui.available_width() - 110.0).max(120.0)),
+            egui::TextEdit::singleline(address).hint_text("192.168.1.20").desired_width((ui.available_width() - theme::button_room(ui, &msg!("window-connect"))).max(120.0)),
         );
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if (primary(ui, &msg!("window-connect"), true).clicked() || entered) && !address.trim().is_empty() {
@@ -836,7 +845,7 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
         }
     });
     ui.add_space(14.0);
-    ui.label(mono(msg!("window-try-demo-intro")));
+    ui.label(prose(msg!("window-try-demo-intro")));
     if toggle(ui, &msg!("window-try-demo"), false).on_hover_text(msg!("window-try-demo-tip")).clicked() {
         *start_demo = true;
     }
@@ -914,7 +923,7 @@ fn write_bmp(path: &std::path::Path, img: &egui::ColorImage) -> std::io::Result<
 fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
     match status.as_ref().map(|s| &s.result) {
         Some(Ok(m)) => {
-            ui.label(mono_sized(m, 10.5));
+            ui.label(prose_sized(m, 12.0));
         }
         Some(Err(e)) => {
             ui.label(RichText::new(e).color(PAPER));
@@ -925,6 +934,18 @@ fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_short_screen_still_has_the_colour_of_the_window_to_the_right_and_below() {
+        use crate::ui::gui::phone::narrow;
+        let mut rect = None;
+        narrow::Window::new().frame(vec![], &mut |ui| {
+            let screen = ui.max_rect();
+            rect = Some((page(ui, |ui| ui.label("short")).response.rect, screen));
+        });
+        let (page, screen) = rect.unwrap();
+        assert_eq!(page.max, screen.max, "the page reaches the right edge and the bottom, not just its own text");
+    }
+
     use super::*;
     use crate::i18n::tests::in_language;
 

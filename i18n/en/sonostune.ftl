@@ -209,16 +209,16 @@ window-leave-group = leave group
 window-leave-group-tip = Play on this room's own again.
 window-join = join...
 window-join-tip = Play together with another room.
-window-join-note = plays what that room plays. a soundbar on the tv loses the tv sound until it leaves the group and you press tv.
+window-join-note = plays what that room plays. A soundbar on the TV loses the TV sound until it leaves the group and you press TV.
 window-move = move music...
 window-move-tip = Move what plays here to another room. It goes on there and stops here.
-window-move-note = the music, the place in it and the volume go along. a room that plays something or is in another group can't take it.
+window-move-note = the music, the place in it and the volume go along. A room that plays something or is in another group can't take it.
 window-line-in = line-in...
 window-line-in-tip = Play a line-in here (a cable plugged into a speaker).
 # { $room } is the name of a room with a line-in.
 window-line-in-other = the line-in of { $room }
 window-line-in-own = this room's line-in
-window-line-in-note = the whole group plays it when this room leads one. a line-in can't be paused.
+window-line-in-note = the whole group plays it when this room leads one. A line-in can't be paused.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv input
@@ -417,7 +417,7 @@ window-favourites-cant-read = can't read the favourites right now.
 window-try-again = try again
 window-favourites-reading = reading the favourites
 window-favourites-none = no favourites yet
-window-favourites-none-hint = add some in the sonos app, then press reload.
+window-favourites-none-hint = add some in the Sonos app, then press reload.
 window-play = play
 # { $title } is the name of a favourite, a folder, a song or a file.
 window-play-tip = Plays { $title } on this speaker.
@@ -469,7 +469,7 @@ window-section-queue = queue
 window-queue-cant-read = can't read the queue right now.
 window-queue-reading = reading the queue
 window-queue-empty = the queue is empty
-window-queue-empty-hint = put songs in it with "queue a folder", or in the sonos app.
+window-queue-empty-hint = put songs in it with "queue a folder", or in the Sonos app.
 window-queue-play-tip = Plays the queue from this track.
 window-queue-up = up
 window-queue-up-tip = Moves this track up one place.
@@ -495,7 +495,7 @@ window-queue-save-another = save another
 # --- alarms
 
 window-section-alarms = alarms
-window-alarms-cant-read = can't read the alarms right now. we keep trying.
+window-alarms-cant-read = can't read the alarms right now. We keep trying.
 window-alarms-reading = reading the alarms
 window-alarms-none = no alarms
 window-alarm-turn-off-tip = Turn this alarm off.
@@ -518,7 +518,7 @@ window-alarm-add = add alarm
 window-alarm-music-chime = Sonos chime
 window-alarm-add-tip = Adds an alarm in this room at a gentle volume. It plays the Sonos chime, or the favourite you picked.
 # { $volume } is a number.
-window-alarm-footnote = times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume { $volume }.
+window-alarm-footnote = times are the speaker's own clock. New alarms play the Sonos chime or the favourite you pick, at volume { $volume }.
 
 # --- measuring the room
 
@@ -572,6 +572,7 @@ window-compare-title = compare newest with
 window-compare-none = none
 window-compare-room-only = the room itself (Trueplay off)
 window-room-intro = The Sonos app never shows what Trueplay changed. This measures it: pink noise from the speaker, Trueplay switched on and off underneath, this computer's microphone listening from your seat.
+window-room-intro-phone = The Sonos app never shows what Trueplay changed. This measures it: pink noise from the speaker, Trueplay switched on and off underneath, this phone's microphone listening from your seat.
 # { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Shown with the next message.
 window-chart-summary = { $bands ->
     [one] { $real } of { $bands } band changed for real. Measurement noise is ±{ $noise } dB.

@@ -210,16 +210,16 @@ window-leave-group = xx: leave group
 window-leave-group-tip = xx: Play on this room's own again.
 window-join = xx: join...
 window-join-tip = xx: Play together with another room.
-window-join-note = xx: plays what that room plays. a soundbar on the tv loses the tv sound until it leaves the group and you press tv.
+window-join-note = xx: plays what that room plays. A soundbar on the TV loses the TV sound until it leaves the group and you press TV.
 window-move = xx: move music...
 window-move-tip = xx: Move what plays here to another room. It goes on there and stops here.
-window-move-note = xx: the music, the place in it and the volume go along. a room that plays something or is in another group can't take it.
+window-move-note = xx: the music, the place in it and the volume go along. A room that plays something or is in another group can't take it.
 window-line-in = xx: line-in...
 window-line-in-tip = xx: Play a line-in here (a cable plugged into a speaker).
 # { $room } is the name of a room with a line-in.
 window-line-in-other = xx: the line-in of { $room }
 window-line-in-own = xx: this room's line-in
-window-line-in-note = xx: the whole group plays it when this room leads one. a line-in can't be paused.
+window-line-in-note = xx: the whole group plays it when this room leads one. A line-in can't be paused.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = xx: tv input
@@ -418,7 +418,7 @@ window-favourites-cant-read = xx: can't read the favourites right now.
 window-try-again = xx: try again
 window-favourites-reading = xx: reading the favourites
 window-favourites-none = xx: no favourites yet
-window-favourites-none-hint = xx: add some in the sonos app, then press reload.
+window-favourites-none-hint = xx: add some in the Sonos app, then press reload.
 window-play = xx: play
 # { $title } is the name of a favourite, a folder, a song or a file.
 window-play-tip = xx: Plays { $title } on this speaker.
@@ -470,7 +470,7 @@ window-section-queue = xx: queue
 window-queue-cant-read = xx: can't read the queue right now.
 window-queue-reading = xx: reading the queue
 window-queue-empty = xx: the queue is empty
-window-queue-empty-hint = xx: put songs in it with "queue a folder", or in the sonos app.
+window-queue-empty-hint = xx: put songs in it with "queue a folder", or in the Sonos app.
 window-queue-play-tip = xx: Plays the queue from this track.
 window-queue-up = xx: up
 window-queue-up-tip = xx: Moves this track up one place.
@@ -496,7 +496,7 @@ window-queue-save-another = xx: save another
 # --- alarms
 
 window-section-alarms = xx: alarms
-window-alarms-cant-read = xx: can't read the alarms right now. we keep trying.
+window-alarms-cant-read = xx: can't read the alarms right now. We keep trying.
 window-alarms-reading = xx: reading the alarms
 window-alarms-none = xx: no alarms
 window-alarm-turn-off-tip = xx: Turn this alarm off.
@@ -519,7 +519,7 @@ window-alarm-add = xx: add alarm
 window-alarm-music-chime = xx: Sonos chime
 window-alarm-add-tip = xx: Adds an alarm in this room at a gentle volume. It plays the Sonos chime, or the favourite you picked.
 # { $volume } is a number.
-window-alarm-footnote = xx: times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume { $volume }.
+window-alarm-footnote = xx: times are the speaker's own clock. New alarms play the Sonos chime or the favourite you pick, at volume { $volume }.
 
 # --- measuring the room
 
@@ -573,6 +573,7 @@ window-compare-title = xx: compare newest with
 window-compare-none = xx: none
 window-compare-room-only = xx: the room itself (Trueplay off)
 window-room-intro = xx: The Sonos app never shows what Trueplay changed. This measures it: pink noise from the speaker, Trueplay switched on and off underneath, this computer's microphone listening from your seat.
+window-room-intro-phone = xx: The Sonos app never shows what Trueplay changed. This measures it: pink noise from the speaker, Trueplay switched on and off underneath, this phone's microphone listening from your seat.
 # { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Shown with the next message.
 window-chart-summary = { $bands ->
     [one] xx: { $real } of { $bands } band changed for real. Measurement noise is ±{ $noise } dB.
