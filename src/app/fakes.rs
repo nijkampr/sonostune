@@ -65,6 +65,8 @@ pub struct FakeSpeaker {
     volume_at_join: Mutex<Vec<(String, i64)>>,
     /// Stopping answers yes and does nothing.
     ignore_stop: AtomicBool,
+    /// A stop also silences the TV input, as a speaker that drops the HDMI sound would.
+    stop_silences_tv: AtomicBool,
     /// The next volume set on this room applies and then fails (or panics).
     break_volume: Mutex<Option<(String, bool)>>,
     /// When the broken volume set has happened, reading volumes fails too.
@@ -286,6 +288,7 @@ impl FakeSpeaker {
             volume_history: Mutex::new(Vec::new()),
             volume_at_join: Mutex::new(Vec::new()),
             ignore_stop: AtomicBool::new(false),
+            stop_silences_tv: AtomicBool::new(false),
             break_volume: Mutex::new(None),
             reads_fail_after_break: AtomicBool::new(false),
             scripted: Mutex::new(std::collections::VecDeque::new()),
@@ -636,6 +639,9 @@ impl FakeSpeaker {
         self.reads_fail_after_break.store(true, Ordering::SeqCst)
     }
     /// Stopping says yes and does nothing.
+    pub fn stop_silences_tv(&self, on: bool) {
+        self.stop_silences_tv.store(on, Ordering::SeqCst)
+    }
     pub fn ignore_stop(&self, on: bool) {
         self.ignore_stop.store(on, Ordering::SeqCst)
     }
@@ -1020,7 +1026,13 @@ impl Speaker for FakeSpeaker {
         if self.ignore_stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        self.edit(|s| s.transport = "STOPPED".into());
+        let silence = self.stop_silences_tv.load(Ordering::SeqCst);
+        self.edit(|s| {
+            s.transport = "STOPPED".into();
+            if silence {
+                s.format = AudioFormat(0);
+            }
+        });
         Ok(())
     }
     fn transport(&self) -> R<String> {

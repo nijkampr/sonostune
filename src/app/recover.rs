@@ -684,6 +684,11 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
             }
         }
     }
+    // A run killed while the quiet room was recorded has stopped what played and changed nothing else: the speaker is
+    // not on our noise, so there is nothing to put back, but the person is told what to do about the silence.
+    if !plan.source && plan.volume.is_none() && plan.setting.is_none() && st.transport != "PLAYING" {
+        info.push(msg!("recover-measure-stopped", room = clean_text(room)));
+    }
     Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info }
 }
 
