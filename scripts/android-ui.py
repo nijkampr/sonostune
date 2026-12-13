@@ -127,10 +127,22 @@ def text(path, package):
     return 1
 
 
+LIVE = "WINDOW MANAGER DISPLAY CONTENTS"
+
+
+def without_last_anr(window_dump):
+    """dumpsys window starts with a copy of the system as it was at the last ANR (an app that did not answer, often the launcher
+    while the emulator boots): the windows, then the display contents, policy and sessions, all upright, whatever the screen does
+    now. The live state starts at the last display contents header."""
+    if window_dump.lstrip().startswith("WINDOW MANAGER LAST ANR") and LIVE in window_dump:
+        return LIVE + window_dump.rpartition(LIVE)[2]
+    return window_dump
+
+
 def bars(window_dump):
     """The frames the system gives the status bar and the navigation bar, as {name: [rect]}."""
     out = {}
-    for line in window_dump.splitlines():
+    for line in without_last_anr(window_dump).splitlines():
         for name, pattern in BARS.items():
             if not pattern.search(line):
                 continue
@@ -213,7 +225,7 @@ IME = re.compile(r"ITYPE_IME|InputMethod|imeInsets")
 def ime_frames(window_dump, height):
     """The frames the system gives the keyboard: in the lower half of the screen, and not the whole width of nothing."""
     out = []
-    for line in window_dump.splitlines():
+    for line in without_last_anr(window_dump).splitlines():
         if not IME.search(line):
             continue
         for m in FRAME.finditer(line):
