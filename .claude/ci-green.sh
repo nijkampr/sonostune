@@ -1,61 +1,39 @@
 #!/usr/bin/env bash
-# Usage: .claude/ci-green.sh <pr-number>   (run from the repo; gh must be logged in: gh auth login)
-# In the background:  .claude/ci-green.sh 239 > ci-239.log 2>&1 &
-# COORDINATOR ONLY, started once per PR in the background. Builders and reviewers never poll CI:
-# every poll re-reads their whole context.
-# Gates on the `ci-ok` check only. The `changes` check can stay in progress for ever, so the rest of the
-# rollup is listed for information and never decides. gh prints a hint line on stderr, so stderr is dropped.
-# Green means: the PR is OPEN, there is at least one ci-ok entry, and every ci-ok entry is SUCCESS. A merged or
-# closed PR is never green (NOT_OPEN), so run this before merging, not after. Any ci-ok entry that finished
-# with something else (failure, cancelled, timed out, skipped) is RED. Otherwise it waits.
-# Polls every 30 seconds (no gh --watch: it can hang in non-interactive shells), for 2 hours at most
-# (macOS runners can sit in a queue). Five failed gh calls in a row stop it. Prints one line:
-#   RESULT <pr> <head8> <mergeState> GREEN|RED|HEAD_MOVED|NOT_OPEN|TIMEOUT|GH_FAILED [detail: ci-ok result, failing checks]
-# Exit codes: 0 GREEN, 1 RED, HEAD_MOVED or NOT_OPEN, 2 usage or tool error, 3 TIMEOUT, 4 GH_FAILED.
-# For tests only: CI_GREEN_INTERVAL (seconds between polls) and CI_GREEN_MAX_TRIES (polls) override the defaults.
+# Usage: .claude/ci-green.sh <pr-number> [expected-head-sha]   (run from the repo; gh must be logged in: gh auth login)
+# In the background:  .claude/ci-green.sh 12 abc1234 > ci-12.log 2>&1 &
+# For the coordinator, started once per PR in the background. Builders and reviewers don't poll CI: every poll
+# re-reads their whole context.
+# Asks gate.sh every 30 seconds, for 2 hours at most, until CI is finished on the head SHA it started with.
+# Started right after a push, give the SHA you pushed (7 characters or more, as for gate.sh). Without it the first
+# answer decides which head counts, and GitHub can still show the previous head for a moment, so the result can be
+# GREEN for the commit before. With it, a PR that still shows another head is waited for, not failed. Once the PR
+# has shown the expected head, a later change of head is final again (HEAD_MOVED).
+# gate.sh decides what green means; see CI_CHECK there. (No gh --watch: it can hang in non-interactive shells.)
+# Prints:  RESULT <pr> <verdict> <gate.sh output>   (only RESULT <pr> GH_FAILED when gh keeps failing)
+# Exit codes: 0 green, 1 red, closed or head moved, 2 usage, tool or gh error, 3 still not finished after the limit.
+# CI_GREEN_INTERVAL (seconds) and CI_GREEN_MAX_TRIES override the defaults.
 set -u
-pr=${1:-}
-[ -n "$pr" ] || { echo "usage: .claude/ci-green.sh <pr-number>   (background: .claude/ci-green.sh 239 > ci-239.log 2>&1 &)" >&2; exit 2; }
-for t in gh jq; do command -v "$t" >/dev/null 2>&1 || { echo "error: $t is not installed (macOS: brew install $t, Debian/Ubuntu: apt-get install $t)" >&2; exit 2; }; done
-interval=${CI_GREEN_INTERVAL:-30}
-max_tries=${CI_GREEN_MAX_TRIES:-240}
-# Reads the PR into $j. Succeeds only when gh worked and printed a JSON object.
-read_pr() {
-  j=$(gh pr view "$pr" --json state,headRefOid,mergeStateStatus,statusCheckRollup 2>/dev/null) || return 1
-  jq -e 'type == "object" and (.headRefOid | type == "string")' <<<"$j" >/dev/null 2>&1
-}
-read_pr || { echo "error: gh could not read PR $pr (no output, an error, or output that is not a PR). Run it from the repo and make sure gh is logged in (gh auth status)." >&2; exit 2; }
-want=$(jq -r .headRefOid <<<"$j")
-tries=0
-fails=0
-while [ "$tries" -lt "$max_tries" ]; do
+pr=${1:-}; expect=${2:-}
+[ -n "$pr" ] || { echo "usage: .claude/ci-green.sh <pr-number> [expected-head-sha]" >&2; exit 2; }
+# An empty second argument is usually an unset variable: refuse it, or the head check would be skipped silently.
+if [ $# -ge 2 ] && [ "${#expect}" -lt 7 ]; then echo "error: give at least 7 characters of the expected head sha" >&2; exit 2; fi
+gate="$(cd "$(dirname "$0")" && pwd)/gate.sh"
+# Sonar is gate.sh's extra line for people, not for this loop. The approval label is not for waiting on CI either.
+unset SONAR_PROJECT SONAR_TOKEN CI_APPROVAL_LABEL
+head=""; out=""; tries=0; fails=0; seen=0
+while [ "$tries" -lt "${CI_GREEN_MAX_TRIES:-240}" ]; do
   tries=$((tries + 1))
-  if ! read_pr; then
-    fails=$((fails + 1))
-    if [ "$fails" -ge 5 ]; then echo "RESULT $pr ${want:0:8} - GH_FAILED gh failed $fails times in a row; check gh auth status and the network"; exit 4; fi
-    sleep "$interval"; continue
-  fi
-  fails=0
-  head=$(jq -r .headRefOid <<<"$j")
-  [ "$head" = "$want" ] || { echo "RESULT $pr ${head:0:8} - HEAD_MOVED"; exit 1; }
-  st=$(jq -r '.state // "UNKNOWN"' <<<"$j")
-  [ "$st" = "OPEN" ] || { echo "RESULT $pr ${head:0:8} - NOT_OPEN state=$st"; exit 1; }
-  # Every ci-ok entry counts. Red beats pending beats green. A null or missing rollup is MISSING (wait).
-  ok=$(jq -r '[(.statusCheckRollup // [])[] | select(.name == "ci-ok") | if .status != "COMPLETED" then "PENDING" else (if (.conclusion // "") == "" then "UNKNOWN" else .conclusion end) end] as $s
-    | if ($s | length) == 0 then "MISSING"
-      elif any($s[]; . != "PENDING" and . != "SUCCESS") then ([$s[] | select(. != "PENDING" and . != "SUCCESS")] | first)
-      elif any($s[]; . == "PENDING") then "PENDING"
-      else "SUCCESS" end' <<<"$j" 2>/dev/null) || ok=""
-  case "$ok" in
-    MISSING|PENDING) ;;
-    "") fails=$((fails + 1))
-        if [ "$fails" -ge 5 ]; then echo "RESULT $pr ${want:0:8} - GH_FAILED gh output could not be read"; exit 4; fi ;;
-    *)
-      ms=$(jq -r '.mergeStateStatus // "UNKNOWN"' <<<"$j")
-      if [ "$ok" = "SUCCESS" ]; then echo "RESULT $pr ${head:0:8} $ms GREEN"; exit 0; fi
-      bad=$(jq -r '[(.statusCheckRollup // [])[] | select(.name != "ci-ok") | select(((.conclusion // .state // "") | test("^(FAILURE|CANCELLED|TIMED_OUT|ERROR|ACTION_REQUIRED|STARTUP_FAILURE)$"))) | (.name // .context)] | join("; ")' <<<"$j" 2>/dev/null)
-      echo "RESULT $pr ${head:0:8} $ms RED ci-ok=$ok${bad:+ failing: $bad}"; exit 1 ;;
+  want=${head:-$expect}
+  new=$(bash "$gate" "$pr" ${want:+"$want"}); rc=$?
+  case "$rc" in
+    0|1) # The PR still shows another head than the one expected, and has not shown the expected one yet: wait.
+       if [ "$rc" = 1 ] && [ -n "$expect" ] && [ "$seen" = 0 ] && [ "$(jq -r .verdict <<<"$new")" = HEAD_MOVED ]; then fails=0; out=$new
+       else echo "RESULT $pr $(jq -r .verdict <<<"$new") $new"; exit "$rc"; fi ;;
+    3) fails=0; seen=1; out=$new; head=$(jq -r .head <<<"$new") ;;
+    *) fails=$((fails + 1))
+       # A wrong PR number or a missing login fails at once; a network hiccup later on gets five tries.
+       if [ -z "$out" ] || [ "$fails" -ge 5 ]; then echo "RESULT $pr GH_FAILED"; exit 2; fi ;;
   esac
-  sleep "$interval"
+  sleep "${CI_GREEN_INTERVAL:-30}"
 done
-echo "RESULT $pr ${want:0:8} - TIMEOUT last ci-ok=${ok:-unknown}"; exit 3
+echo "RESULT $pr TIMEOUT $out"; exit 3
