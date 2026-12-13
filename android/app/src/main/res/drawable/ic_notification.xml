@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made by scripts/make-icons.sh from assets/icon. Do not edit by hand. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M2,9.14h2.86v5.71h-2.86z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.29,6.29h2.86v11.43h-2.86z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.57,3.43h2.86v17.14h-2.86z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M14.86,7.71h2.86v8.57h-2.86z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M19.14,10.57h2.86v2.86h-2.86z" />
+</vector>

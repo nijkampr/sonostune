@@ -13,6 +13,7 @@ mod blind;
 mod check;
 mod favourites;
 mod history;
+mod icon;
 #[cfg(any(target_os = "android", test))]
 mod ime;
 mod incoming;
@@ -278,13 +279,13 @@ fn native_options() -> eframe::NativeOptions {
         .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
         // wide enough for the whole column: a window narrower than `phone::PHONE_MAX_WIDTH` shows the phone layout
         .unwrap_or([640.0, 860.0]);
-    eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(size)
-            .with_min_inner_size([400.0, 560.0])
-            .with_title("sonostune"),
-        ..Default::default()
-    }
+    let viewport = egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([400.0, 560.0]).with_title("sonostune");
+    #[cfg(not(target_os = "android"))]
+    let viewport = match icon::window_icon() {
+        Some(icon_data) => viewport.with_icon(icon_data),
+        None => viewport,
+    };
+    eframe::NativeOptions { viewport, ..Default::default() }
 }
 
 fn run_with(room: Option<String>, options: eframe::NativeOptions) -> R<()> {

@@ -34,7 +34,7 @@ final class LocalNetworkNotice {
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.problems_channel), NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         notifications.notify(ID, new Notification.Builder(context, CHANNEL)
-                .setSmallIcon(R.drawable.ic_tile)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(R.string.local_network_notice_title))
                 .setContentText(context.getString(R.string.local_network_notice_text))
                 .setStyle(new Notification.BigTextStyle().bigText(context.getString(R.string.local_network_notice_text)))
