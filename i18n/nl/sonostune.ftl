@@ -2282,7 +2282,7 @@ measure-log-stopping = { $kind ->
 
 # { $source } is what the speaker played before the measurement. { $kind } is a key the program picks (session or other): keep the keys. Said after everything is put back.
 measure-log-start-again = { $kind ->
-    [session] { $source } is gestopt. Start het opnieuw in de app zelf. Lukt het starten niet, kies dan in die app opnieuw de speaker.
+    [session] { $source } is gestopt. Start het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
    *[other] { $source } is gestopt. Start het zelf opnieuw, in de Sonos-app.
   }
 
@@ -3426,8 +3426,11 @@ recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostu
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
 recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. De speaker staat nu op { $now }. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
-# { $room } is a room name. Said after a measurement was cut short before it changed anything, when the speaker is not playing: the music may have been stopped for the quiet part of the measurement.
-recover-measure-stopped = De meting van { $room } is afgebroken voordat er iets was veranderd. Als er muziek speelde, is die gestopt voor het stille deel. Start het zelf opnieuw, in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
+# { $room } is a room name. Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement.
+recover-measure-stopped = De meting van { $room } is afgebroken. Als er muziek speelde, is die gestopt voor het stille deel en blijft die gestopt. Start het zelf opnieuw, in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
+
+# { $label } is the name of the source the speaker was put back on, for example "queue". Said after a measurement was cut short during the noise, when that source is selected again but not started.
+recover-measure-source-stopped = { $label } is weer gekozen, maar niet gestart. Als het speelde, start het dan zelf opnieuw, in de Sonos-app.
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = het volume in { $room } was { $volume }

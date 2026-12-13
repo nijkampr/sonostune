@@ -2,6 +2,7 @@
 //! switch a setting (Trueplay unless another is named) between two values underneath it, and always put everything back,
 //! including after a failure halfway.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -333,10 +334,12 @@ pub fn measure_staged(
         }
     }
 
+    // set by the run when it told the speaker to stop what plays, so the closing words follow what was done
+    let stopped_it = Cell::new(false);
     // whatever happens inside, including a bug that panics, we get here and
     // put the speaker back
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run(sp, host, open_mic, &before, o, cancel, log, stage)
+        run(sp, host, open_mic, &before, o, cancel, log, stage, &stopped_it)
     }))
     .unwrap_or_else(|_| Err(msg!("measure-internal").into()))
     // the seat is kept with the result on every way out, so a result that could not be saved shows it too
@@ -422,7 +425,7 @@ pub fn measure_staged(
         Some(Err(_)) => log(&msg!("measure-put-back-group", setting = tp, volume = vol, source = source, group = msg!("measure-group-not-restored"))),
     }
 
-    if before.transport == "PLAYING" && (was_session || !needs_play(&target.uri)) {
+    if stopped_it.get() && (was_session || !needs_play(&target.uri)) {
         log(&msg!("measure-log-start-again", source = was_label.as_str(), kind = if was_session { "session" } else { "other" }));
     }
     let by_hand = match group {
@@ -514,6 +517,7 @@ fn run(
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
     stage: &mut dyn FnMut(Stage),
+    stopped_it: &Cell<bool>,
 ) -> R<Curve> {
     let stopped = || -> R<()> {
         if cancel.load(Ordering::SeqCst) {
@@ -529,7 +533,7 @@ fn run(
     // The microphone is open first, so one that won't open never costs the person their music. What plays is stopped before
     // the quiet room is recorded: music in it would count as the room's noise. The note a killed run needs, with the
     // source in it, was saved before `run` was called.
-    quiet_the_room(sp, before, cancel, log)?;
+    quiet_the_room(sp, before, stopped_it, cancel, log)?;
     log(&msg!("measure-log-silence", secs = format!("{:.0}", o.secs)));
     stage(Stage::Quiet);
     let floor = mic.capture_or_stop(o.secs, cancel);
@@ -618,7 +622,7 @@ fn run(
 /// sends sound, so there it is the format the TV sends that counts (read again: the state from the start can be old):
 /// a silent TV needs no stop and is never refused. Anywhere else it is the transport. A speaker that can't be asked
 /// is asked to stop anyway, and not refused, because it is not known to be playing.
-fn quiet_the_room(sp: &dyn Speaker, before: &State, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> R<()> {
+fn quiet_the_room(sp: &dyn Speaker, before: &State, stopped_it: &Cell<bool>, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> R<()> {
     let media = sp.media().ok();
     let on_tv = before.caps.tv && media.as_ref().map_or(before.now_is_tv, |m| is_tv(&m.uri));
     // Some(true): sound still comes in. None: the speaker can't say.
@@ -638,6 +642,7 @@ fn quiet_the_room(sp: &dyn Speaker, before: &State, cancel: &AtomicBool, log: &m
     log(&msg!("measure-log-stopping", source = label.as_str(), kind = if on_tv { "tv" } else { "other" }));
     // a stop that fails is judged by what the speaker does next, not by the answer
     let _ = sp.stop();
+    stopped_it.set(true);
     if !known {
         return Ok(());
     }
@@ -1910,7 +1915,90 @@ mod tests {
         assert!(said.contains("cut short") && said.contains("Start it again yourself") && said.contains("choose the speaker again in that app"), "{said}");
         assert_eq!((base.media().unwrap().uri.as_str(), base.state().volume), (QUEUE, 30));
         assert_eq!(fresh.note_count(), 0, "the note is gone");
+    }
+
+    #[test]
+    fn a_run_killed_after_the_put_back_but_before_the_note_went_says_the_music_stays_stopped() {
+        let sp = music_room();
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let mut open = spy(&sp, &seen, false);
+        let mut died = None;
+        measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| {
+            if l.starts_with("put back:") && died.is_none() {
+                died = Some((store.note_text(ME).expect("the note is still there"), sp.state(), sp.media().unwrap()));
+            }
+        })
+        .unwrap();
+        let (note, state, media) = died.expect("it got to the put-back");
+        let base = FakeSpeaker::new();
+        base.edit(|s| {
+            s.volume = state.volume;
+            s.trueplay = state.trueplay;
+            s.transport = "STOPPED".into();
+        });
+        base.set_media(&media).unwrap();
+        let fresh = MemStore::default();
+        fresh.put_note_text(ME, &note);
+        let said = said(recover::recover_locked(&base, &fresh));
+        assert!(said.contains("cut short") && said.contains("stays stopped") && said.contains("Start it again yourself"), "{said}");
+        assert!(!said.contains("before it changed anything"), "{said}");
         assert_eq!(fresh.note_count(), 0);
+    }
+
+    #[test]
+    fn a_cut_short_run_that_left_something_changed_does_not_also_say_nothing_was_changed() {
+        let sp = music_room();
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let mut open = spy(&sp, &seen, false);
+        let mut died = None;
+        measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| {
+            if l.contains("(silence)") && died.is_none() {
+                died = Some((store.note_text(ME).unwrap(), sp.media().unwrap()));
+            }
+        })
+        .unwrap();
+        let (note, media) = died.unwrap();
+        let base = FakeSpeaker::new();
+        // the person turned the volume since: that is theirs, and it is said
+        base.edit(|s| {
+            s.volume = 45;
+            s.transport = "STOPPED".into();
+        });
+        base.set_media(&media).unwrap();
+        let fresh = MemStore::default();
+        fresh.put_note_text(ME, &note);
+        let said = said(recover::recover_locked(&base, &fresh));
+        assert!(!said.contains("cut short"), "{said}");
+        assert_eq!(base.state().volume, 45, "their volume is left alone");
+    }
+
+    #[test]
+    fn a_run_killed_in_the_noise_says_the_queue_is_selected_again_but_not_started() {
+        let sp = music_room();
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let mut open = spy(&sp, &seen, false);
+        let mut died = None;
+        measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| {
+            if l.starts_with("pass 1/") && died.is_none() {
+                died = Some(Died { note: store.note_text(ME).unwrap(), state: sp.state(), media: sp.media().unwrap() });
+            }
+        })
+        .unwrap();
+        let (dead, store) = left_behind(&died.unwrap(), FakeSpeaker::new());
+        let said = said(recover::recover_locked(&dead, &store));
+        assert!(said.contains("is selected again, but it is not started") && said.contains("start it again yourself"), "{said}");
+        assert_eq!(dead.media().unwrap().uri, QUEUE);
+    }
+
+    #[test]
+    fn music_that_was_not_playing_is_not_said_to_be_stopped() {
+        let sp = music_room();
+        sp.edit(|s| s.transport = "PAUSED_PLAYBACK".into());
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let mut open = spy(&sp, &seen, false);
+        let mut lines = Vec::new();
+        measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(!lines.iter().any(|l| l.starts_with("stopping ") || l.contains("is stopped. Start it again")), "{lines:?}");
     }
 
     // ---- a run that is killed: the note, and the next start

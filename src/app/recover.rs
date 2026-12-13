@@ -673,7 +673,13 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
                 }
                 info.push(msg!("recover-measure-start-by-hand", what = clean_text(what), now = label.clone()));
             }
-            None => step(msg!("recover-item-source", label = label), set),
+            // a queue or a line-in is selected again, and only the TV starts by itself
+            None => {
+                if set.is_ok() && !needs_play(&target.uri) {
+                    info.push(msg!("recover-measure-source-stopped", label = label.clone()));
+                }
+                step(msg!("recover-item-source", label = label), set)
+            }
         }
     }
     if plan.group {
@@ -684,9 +690,10 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
             }
         }
     }
-    // A run killed while the quiet room was recorded has stopped what played and changed nothing else: the speaker is
-    // not on our noise, so there is nothing to put back, but the person is told what to do about the silence.
-    if !plan.source && plan.volume.is_none() && plan.setting.is_none() && st.transport != "PLAYING" {
+    // A run killed while the quiet room was recorded (or after everything was put back, before the note went) has stopped
+    // what played: the speaker is not on our noise and nothing of ours is left to put back, but the person is told what
+    // to do about the silence. Not said next to a line about something that is still changed.
+    if !plan.source && plan.volume.is_none() && plan.setting.is_none() && plan.unread.is_none() && !plan.group && !plan.group_unread && plan.theirs.is_empty() && st.transport != "PLAYING" {
         info.push(msg!("recover-measure-stopped", room = clean_text(room)));
     }
     Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info }
