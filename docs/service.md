@@ -60,7 +60,7 @@ The last one goes by itself when the room answers as itself again, also after th
 - A note aside that is damaged is told to the person as a saved change that could not be read, and then removed.
 - A damaged note that can't be read in the first place can't be moved: the room waits until the list can be written.
 - `sonostune recover --forget` removes the note aside too.
-- A short lock file (`<room id>-aside.lock` in the `locks` folder) covers the place aside, so the service and a recovery can't step on each other. When it is taken, nothing is moved or removed and the next round tries again. A program that stops lets go of it.
+- A short lock file (`auto-<room id>-aside.lock` in the `locks` folder) covers the place aside, so the service and a recovery can't step on each other. When it is taken, nothing is moved or removed and the next round tries again. A program that stops lets go of it.
 
 ## One owner per room
 

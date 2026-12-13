@@ -673,6 +673,8 @@ pub struct Session {
     /// What the service could not put back, until the person has pressed the button.
     service_left: Vec<crate::domain::left::Left>,
     service_left_at: Option<Instant>,
+    /// What to tell the person when taking an entry away failed; gone when it works.
+    service_left_failed: Option<String>,
     service_seen: Instant,
     /// The earliest the rules' loop is started again after it was turned away by something in this sonostune.
     rules_retry: Instant,
@@ -1233,6 +1235,7 @@ impl Session {
             service_room: None,
             service_left: Vec::new(),
             service_left_at: None,
+            service_left_failed: None,
             service_seen: Instant::now() - Duration::from_secs(60),
             rules_retry: Instant::now(),
             auto_refused: false,
@@ -3035,8 +3038,16 @@ impl Session {
             });
         }
         if let Some(i) = seen {
-            let l = self.service_left.remove(i);
-            self.auto_store.clear_left(&[l]);
+            match crate::app::service::got_it(&*self.auto_store, &self.service_left[i]) {
+                None => {
+                    self.service_left.remove(i);
+                    self.service_left_failed = None;
+                }
+                Some(why) => self.service_left_failed = Some(why),
+            }
+        }
+        if let Some(why) = &self.service_left_failed {
+            ui.label(mono(why.clone()));
         }
         ui.add_space(8.0);
     }

@@ -280,6 +280,12 @@ pub fn seen(store: &dyn Store, left: &[Left]) -> bool {
     store.clear_left(left)
 }
 
+/// The person pressed the button that takes one entry away, in the window. None when it is gone; otherwise what to tell them,
+/// and the entry stays (it is shown again).
+pub fn got_it(store: &dyn Store, left: &Left) -> Option<String> {
+    if seen(store, std::slice::from_ref(left)) { None } else { Some(msg!("service-left-not-cleared")) }
+}
+
 /// Said after the list, once it was really taken away.
 pub fn left_once() -> String {
     msg!("service-left-once")
@@ -938,7 +944,7 @@ fn check_room(guard: &Guarded, room: &Player, house: &[Player], make: &dyn Make,
     }
     // said and kept once, when it starts: not again at every look, and not again after the person has seen it. It counts as told
     // only once the entry is kept; when the list can't be written now, the next look tries again.
-    if !told.load(Ordering::SeqCst) && store.add_left(&Left::new(&room.uuid, &name, Why::Moved, unix_now(), 0, "")) {
+    if !told.load(Ordering::SeqCst) && store.add_left(&Left::new(&room.uuid, &name, Why::Moved, unix_now(), 0, "")).is_ok() {
         told.store(true, Ordering::SeqCst);
         say(&msg!("service-room-said", room = name.as_str(), said = msg!("service-moved", room = name.as_str(), command = FIND)));
     }
@@ -1585,8 +1591,8 @@ mod tests {
     fn a_moved_entry_goes_when_the_room_answers_again_also_after_the_service_started_over() {
         let (mut r, den_sp, _k, _) = den_and_kitchen();
         // an earlier service kept this, and this one has never seen the room as lost
-        r.store.add_left(&Left::new(&den().uuid, "Den", Why::Moved, unix_now(), 0, ""));
-        r.store.add_left(&Left::new("RINCON_OTHER", "Other", Why::Moved, unix_now(), 0, ""));
+        r.store.add_left(&Left::new(&den().uuid, "Den", Why::Moved, unix_now(), 0, "")).unwrap();
+        r.store.add_left(&Left::new("RINCON_OTHER", "Other", Why::Moved, unix_now(), 0, "")).unwrap();
         ready(&mut r.service);
         eventually("the den's entry is gone", || {
             r.service.pass();
@@ -1664,6 +1670,21 @@ mod tests {
         assert!(r.store.load_left().is_empty());
         let (text, _) = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
         assert!(!text.contains("needs you to look at this"), "{text}");
+    }
+
+    #[test]
+    fn got_it_in_the_window_says_when_the_entry_could_not_be_taken_away_and_keeps_it() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let store = MemStore::default();
+        let entry = Left::new("RINCON_A", "Den", Why::Moved, unix_now(), 0, "");
+        store.add_left(&entry).unwrap();
+        store.fail_clear_left.store(true, SeqCst);
+        let said = got_it(&store, &entry).expect("it failed, so the person is told");
+        assert!(said.contains("could not take that message away") && said.contains("Try again"), "{said}");
+        assert_eq!(store.load_left().len(), 1, "the entry stays, so it is shown again");
+        store.fail_clear_left.store(false, SeqCst);
+        assert_eq!(got_it(&store, &entry), None);
+        assert!(store.load_left().is_empty());
     }
 
     #[test]
