@@ -354,7 +354,7 @@ fn layout(g: WireGroup) -> Layout {
 }
 
 fn wire_sound(s: &Sound) -> Vec<(String, String)> {
-    s.iter().map(|(k, v)| (k.key().to_string(), v.text())).collect()
+    s.iter().map(|(k, v)| (k.key().to_string(), v.kept_text())).collect()
 }
 
 /// What a note says was measured: Trueplay (the first notes) or a setting with two values. Exactly one of the two, and
@@ -370,7 +370,7 @@ fn measured(trueplay: Option<bool>, setting: Option<WireChange>) -> Result<(Chan
             };
             // what the speaker held before may keep a speech level; the two values measured are what a person could type
             let was = match s.parse_kept(&w.was) {
-                Ok(v) if v.text() == w.was => v,
+                Ok(v) if v.kept_text() == w.was => v,
                 _ => return Err(msg!("note-bad-value", key = w.key.as_str(), value = w.was.as_str())),
             };
             let (first, second) = (strict(&w.first)?, strict(&w.second)?);
@@ -610,12 +610,14 @@ pub fn plan_sound(before: &Sound, wrote: &Sound, now: &State) -> SoundPlan {
             }
             continue;
         };
-        // off in both is "the same", unless the switch went off and the level did not follow
-        let left_behind = cur.level_left_behind(was);
-        if cur == was && !left_behind {
+        // Speech off in both is "the same", unless the speaker keeps another level than before. That level is ours to put
+        // back when it is the one we wrote (the switch went off and the level did not follow), and theirs otherwise.
+        let differs = cur.level_differs(was);
+        let left_behind = differs && wrote.iter().any(|&(w, v)| w == s && cur.level_left_behind(was, v));
+        if cur == was && !differs {
             continue;
         }
-        if left_behind || wrote.iter().any(|&(w, v)| w == s && v == cur) {
+        if left_behind || (!differs && wrote.iter().any(|&(w, v)| w == s && v == cur)) {
             plan.write.push((s, was));
         } else {
             plan.theirs.push((s, cur));

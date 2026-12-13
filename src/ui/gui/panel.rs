@@ -4183,6 +4183,7 @@ mod tests {
         // English is unchanged
         assert_eq!(setting_label(Setting::Bass), "bass");
         assert_eq!(speech_label(Speech::Medium), "med");
+        assert_eq!(speech_label(Speech::OffAt(4)), speech_label(Speech::Off), "the window never shows the level kept while off");
         assert_eq!(trigger_label(Trigger::LineIn), "line-in");
         assert_eq!(msg!("window-auto-rule", number = 1_i64, rule = "x"), "1. x");
     }

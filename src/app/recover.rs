@@ -1045,6 +1045,27 @@ mod tests {
         assert_eq!(store.note_count(), 0);
     }
 
+    /// A note of a rule that wrote `wrote` over speech off at level 4; they left it off at level 2.
+    fn level_after_recover_when_they_changed_it(wrote: crate::domain::Speech) -> (Option<u8>, usize) {
+        use crate::domain::Speech;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(2));
+        store.save_note(&Note { job: Job::Auto { before: vec![(Setting::Speech, Value::Speech(Speech::OffAt(4)))], wrote: vec![(Setting::Speech, Value::Speech(wrote))], group: None, played: None }, ..auto_note() }).unwrap();
+        let _ = recover_locked(&sp, &store);
+        (sp.state().speech.kept_level(), sp.values_written(Setting::Speech).len())
+    }
+
+    #[test]
+    fn recover_leaves_a_speech_level_they_set_after_a_rule_wrote_speech_on() {
+        // the rule wrote high (level 3), they left speech off at level 2: nothing is written over it
+        assert_eq!(level_after_recover_when_they_changed_it(crate::domain::Speech::High), (Some(2), 0));
+    }
+
+    #[test]
+    fn recover_leaves_a_speech_level_they_set_after_a_rule_wrote_speech_off() {
+        assert_eq!(level_after_recover_when_they_changed_it(crate::domain::Speech::Off), (Some(2), 0));
+    }
+
     #[test]
     fn a_rule_that_could_not_read_the_light_keeps_only_the_light_and_never_writes_what_went_back_again() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());

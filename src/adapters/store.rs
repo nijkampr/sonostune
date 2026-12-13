@@ -61,7 +61,7 @@ pub fn platform_dir(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<
 
 /// Profile text: one `key=value` per line, `#` starts a comment.
 pub fn to_text(sound: &Sound) -> String {
-    sound.iter().map(|(s, v)| format!("{}={}\n", s.key(), v.text())).collect()
+    sound.iter().map(|(s, v)| format!("{}={}\n", s.key(), v.kept_text())).collect()
 }
 
 /// Lines that don't make sense (an unknown key, a garbled value) are skipped. A profile is read here: it holds
@@ -2252,7 +2252,8 @@ mod tests {
         let sound = vec![(Setting::Sub, Value::Level(2)), (Setting::Speech, Value::Speech(Speech::OffAt(4)))];
         store.save_undo("RINCON_K", &sound).unwrap();
         let back = store.load_undo("RINCON_K").unwrap().unwrap();
-        assert_eq!(back.iter().map(|(s, v)| (s.key(), v.text())).collect::<Vec<_>>(), [("sub", "2".to_string()), ("speech", "off:4".to_string())]);
+        assert_eq!(back.iter().map(|(s, v)| (s.key(), v.kept_text())).collect::<Vec<_>>(), [("sub", "2".to_string()), ("speech", "off:4".to_string())]);
+        assert!(to_text(&sound).contains("speech=off:4\n"), "the file keeps the level");
         // a profile is not our own memory of a speaker: the line is skipped like any other the program does not read
         store.save_profile("mine", &sound).unwrap();
         let profile = store.load_profile("mine").unwrap().unwrap();

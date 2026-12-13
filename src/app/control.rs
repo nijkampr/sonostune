@@ -469,8 +469,21 @@ mod tests {
         undo(&sp, &store).unwrap();
         assert_eq!(sp.state().speech.kept_level(), Some(4), "off, and the level from before");
         assert_eq!(sp.state().speech, Speech::Off);
-        let written: Vec<String> = sp.values_written(Setting::Speech).iter().map(|v| v.text()).collect();
+        let written: Vec<String> = sp.values_written(Setting::Speech).iter().map(|v| v.kept_text()).collect();
         assert_eq!(written, ["high", "off:4"], "one write puts it back, with the level");
+    }
+
+    #[test]
+    fn what_a_person_reads_never_has_the_level_kept_while_speech_is_off() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        let mut said = vec![switch(&sp, &store, Setting::Speech, false).unwrap()];
+        said.push(Setting::Speech.describe(Value::Speech(Speech::OffAt(4))));
+        said.push(Setting::Speech.shown(Value::Speech(Speech::OffAt(4))));
+        said.push(Setting::Speech.set_to(Value::Speech(Speech::OffAt(4))));
+        said.push(profile_sound(&store, "film").unwrap().iter().map(|(_, v)| v.text()).collect());
+        assert!(said.iter().all(|s| !s.contains("off:")), "{said:?}");
+        assert!(said[0].contains("already off"), "{said:?}");
     }
 
     #[test]

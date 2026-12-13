@@ -208,6 +208,8 @@ impl Step {
     /// The step in a few words, for the preview and for the report of a stop.
     fn words(&self) -> String {
         match self {
+            // two offs that keep another level: the words would say "from off to off"
+            Step::Set { name, setting, from, to, .. } if from.level_differs(*to) => msg!("backup-line-speech-level", room = name.as_str(), name = setting.name()),
             Step::Set { name, setting, from, to, .. } => msg!("backup-line-set", room = name.as_str(), name = setting.name(), from = setting.shown(*from), to = setting.shown(*to)),
             Step::Alarm { name, alarm, plays } => {
                 let summary = Row { alarm: alarm.clone(), room: Some(name.clone()), with: Vec::new() }.summary();
@@ -1284,6 +1286,8 @@ mod tests {
         speech(&mut b, Speech::OffAt(4));
         let p = plan(&b, &[&l, &k], &l, &store);
         assert!(p.steps.iter().any(|s| matches!(s, Step::Set { setting: Setting::Speech, .. })), "{}", p.text());
+        assert!(p.text().contains("Living room: speech enhancement stays off, and gets back the level the backup kept"), "{}", p.text());
+        assert!(!p.text().contains("from off to off") && !p.text().contains("off:"), "{}", p.text());
         // a backup that says plain off has no level to put back
         speech(&mut b, Speech::Off);
         let p = plan(&b, &[&l, &k], &l, &store);

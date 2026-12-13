@@ -1790,6 +1790,16 @@ mod tests {
     }
 
     #[test]
+    fn speech_that_is_off_says_off_without_the_level_the_speaker_keeps() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+        let st = sp.read().unwrap();
+        assert!(setting(Setting::Speech, &st).contains(r#""value":"off""#), "{}", setting(Setting::Speech, &st));
+        let said = status(sp.player(), &st);
+        assert!(said.contains(r#""speech_enhancement":"off""#) && !said.contains("off:"), "{said}");
+    }
+
+    #[test]
     fn one_setting_is_a_value_or_a_reason() {
         let sp = FakeSpeaker::new();
         let st = sp.read().unwrap();
