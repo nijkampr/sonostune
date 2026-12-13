@@ -1276,6 +1276,12 @@ impl Session {
         (self.mirror.level(s), self.pending.get(&s).and_then(|(v, _)| if let Value::Level(l) = v { Some(*l) } else { None }))
     }
 
+    /// What is waiting to be sent for a setting (tests).
+    #[cfg(test)]
+    pub(super) fn waiting(&self, s: Setting) -> Option<Value> {
+        self.pending.get(&s).map(|(v, _)| *v)
+    }
+
     pub fn has_read(&self) -> bool {
         self.state.is_some()
     }

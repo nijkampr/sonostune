@@ -167,7 +167,8 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
             };
             match state {
                 Grab::Slide { offset } => *value = value_at(at.x - offset, min, max, lay.left, lay.right),
-                Grab::Scroll => ui.scroll_with_delta(egui::vec2(0.0, scrolled.unwrap_or_else(|| thumb.drag_delta().y))),
+                // the page follows the finger point for point, with no easing that would make it lag behind
+                Grab::Scroll => ui.scroll_with_delta_animation(egui::vec2(0.0, scrolled.unwrap_or_else(|| thumb.drag_delta().y)), egui::style::ScrollAnimation::none()),
                 Grab::Undecided { .. } => {}
             }
             grab = Some(state);
@@ -666,13 +667,13 @@ mod tests {
         }
         assert_eq!(b.value, 2, "the value stayed, though the finger started on the thumb");
         let up = b.offset;
-        assert!(up > 40.0, "the page followed the finger up: {up}");
+        assert!(up > 100.0, "the page followed the finger up, point for point: {up}");
         for step in 1..=10 {
             b.moved(egui::pos2(from.x + 1.0, from.y - 120.0 + 12.0 * step as f32));
         }
         b.release(from);
         assert_eq!(b.value, 2);
-        assert!(b.offset < up - 40.0, "and back down with it: {} after {up}", b.offset);
+        assert!(b.offset < up - 100.0, "and back down with it: {} after {up}", b.offset);
 
         let mut b = Bench::new(400.0, 2);
         b.settle();
@@ -743,7 +744,7 @@ mod tests {
             b.frame(key(Key::ArrowLeft));
         }
         assert_eq!(b.value, -10, "and stops at the end");
-        assert!(b.changed || b.value == -10);
+        assert!(b.changed, "going from 0 down to the end is a change");
     }
 
     #[test]

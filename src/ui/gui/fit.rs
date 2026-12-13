@@ -14,7 +14,7 @@ use super::phone::{narrow, Screen};
 use crate::app::fakes::FakeSpeaker;
 use crate::app::ports::{Device, QueueSpeaker};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
-use crate::domain::{Setting, Sound};
+use crate::domain::{Setting, Sound, Speech, Value};
 use crate::i18n::{msg, tests::in_language};
 
 const CHILD: &str = "SONOSTUNE_FIT_CHILD";
@@ -174,6 +174,17 @@ fn settled_with_names(window: &narrow::Window, session: &mut Session, points: f3
     frame
 }
 
+/// Tap the middle of the control a screen reader knows by this name. False when it is not there.
+fn tap_named(window: &narrow::Window, session: &mut Session, name: &str, frame: &narrow::Frame) -> bool {
+    let Some(b) = named(frame, name).and_then(|n| n.bounds()) else { return false };
+    let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+        window.frame_at(400.0, events, &mut |ui| page(ui, session, 400.0));
+    }
+    true
+}
+
 fn named<'a>(frame: &'a narrow::Frame, name: &str) -> Option<&'a egui::accesskit::Node> {
     frame.nodes.iter().find(|n| n.label() == Some(name))
 }
@@ -226,6 +237,24 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
             let (shown, waiting) = session.sound_level(Setting::Bass);
             if waiting != Some(before + step) || shown != before + step {
                 problems.push(format!("{language}: a tap on {target} left the slider at {shown} with {waiting:?} waiting, from {before}"));
+            }
+            // a tap on a switch turns it, and on a choice that is not the selected one picks that one; both wait to be sent like a slider's step
+            let frame = settled_with_names(&window, session, 400.0, Screen::Sound);
+            let was_on = named(&frame, &loudness).and_then(|n| n.toggled()) == Some(Toggled::True);
+            if !tap_named(&window, session, &loudness, &frame) || session.waiting(Setting::Loudness) != Some(Value::On(!was_on)) {
+                problems.push(format!("{language}: a tap on {loudness} did not queue {:?}, it queued {:?}", Value::On(!was_on), session.waiting(Setting::Loudness)));
+            }
+            let speech = [(msg!("window-speech-low"), Speech::Low), (msg!("window-speech-high"), Speech::High)];
+            let frame = settled_with_names(&window, session, 400.0, Screen::Sound);
+            if let Some((name, want)) = speech.iter().find(|(n, _)| named(&frame, n).and_then(|n| n.toggled()) == Some(Toggled::False)) {
+                if !tap_named(&window, session, name, &frame) || session.waiting(Setting::Speech) != Some(Value::Speech(*want)) {
+                    problems.push(format!("{language}: a tap on {name} did not queue {want:?}, it queued {:?}", session.waiting(Setting::Speech)));
+                }
+            } else {
+                problems.push(format!("{language}: the speech choices are not on the sound screen"));
+            }
+            if named(&frame, &msg!("window-undo")).map(|n| n.role()) != Some(Role::Button) {
+                problems.push(format!("{language}: Undo is not a button with its name"));
             }
         });
     }
