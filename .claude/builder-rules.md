@@ -12,7 +12,7 @@ The main checkout `<repo>` stays on whatever the owner has open; touch it only f
 ## Build
 - Tests first. Negative paths and boundaries. No test that cannot fail.
 - New behaviour lives in a use case and is tested against `app/fakes.rs` or the fake speaker in `tests/fake_device.rs`. Tests never reach the network and never touch a real speaker.
-- Every text a person reads goes through `msg!` with the same id in `i18n/en`, `i18n/nl` and `i18n_test/xx`. See "Messages and languages" in `AGENTS.md`.
+- Every text a person reads goes through `msg!` with the same id in `i18n/en`, `i18n/nl` and `i18n_test/xx`. See "Messages and languages" in `AGENTS.md` for the short form and `docs/messages-and-languages.md` for the full rules.
 - No `cargo fmt` (it rewrites every file). No em or en dashes in docs, messages or Dutch text. No marketing words.
 - Same PR: a bullet under `## Unreleased` in `CHANGELOG.md` when people can see the change, and the affected docs.
 - Stage explicit files only, never `git add -A` or `git add .`.
