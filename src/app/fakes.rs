@@ -65,6 +65,10 @@ pub struct FakeSpeaker {
     volume_at_join: Mutex<Vec<(String, i64)>>,
     /// Stopping answers yes and does nothing.
     ignore_stop: AtomicBool,
+    /// A stop also silences the TV input, as a speaker that drops the HDMI sound would.
+    stop_silences_tv: AtomicBool,
+    /// The TV format can't be read while the speaker is stopped.
+    fail_format_when_stopped: AtomicBool,
     /// The next volume set on this room applies and then fails (or panics).
     break_volume: Mutex<Option<(String, bool)>>,
     /// When the broken volume set has happened, reading volumes fails too.
@@ -286,6 +290,8 @@ impl FakeSpeaker {
             volume_history: Mutex::new(Vec::new()),
             volume_at_join: Mutex::new(Vec::new()),
             ignore_stop: AtomicBool::new(false),
+            stop_silences_tv: AtomicBool::new(false),
+            fail_format_when_stopped: AtomicBool::new(false),
             break_volume: Mutex::new(None),
             reads_fail_after_break: AtomicBool::new(false),
             scripted: Mutex::new(std::collections::VecDeque::new()),
@@ -635,6 +641,14 @@ impl FakeSpeaker {
     pub fn fail_reads_after_break(&self) {
         self.reads_fail_after_break.store(true, Ordering::SeqCst)
     }
+    /// The TV format can't be read while the speaker is stopped (a stop is then the last thing known about it).
+    pub fn fail_format_when_stopped(&self, on: bool) {
+        self.fail_format_when_stopped.store(on, Ordering::SeqCst)
+    }
+    /// A stop also silences the TV input.
+    pub fn stop_silences_tv(&self, on: bool) {
+        self.stop_silences_tv.store(on, Ordering::SeqCst)
+    }
     /// Stopping says yes and does nothing.
     pub fn ignore_stop(&self, on: bool) {
         self.ignore_stop.store(on, Ordering::SeqCst)
@@ -965,6 +979,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn input_format(&self) -> R<AudioFormat> {
+        if self.fail_format_when_stopped.load(Ordering::SeqCst) && self.state().transport == "STOPPED" {
+            return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
+        }
         Ok(self.state().format)
     }
     fn media(&self) -> R<Media> {
@@ -1020,7 +1037,13 @@ impl Speaker for FakeSpeaker {
         if self.ignore_stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        self.edit(|s| s.transport = "STOPPED".into());
+        let silence = self.stop_silences_tv.load(Ordering::SeqCst);
+        self.edit(|s| {
+            s.transport = "STOPPED".into();
+            if silence {
+                s.format = AudioFormat(0);
+            }
+        });
         Ok(())
     }
     fn transport(&self) -> R<String> {
