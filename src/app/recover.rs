@@ -1070,6 +1070,55 @@ mod tests {
     }
 
     #[test]
+    fn recover_puts_back_speech_off_with_the_level_it_had() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // the rule turned speech on at level 3, from off with level 4
+        sp.edit(|s| s.speech = crate::domain::Speech::High);
+        let note = Note { job: Job::Auto { before: vec![(Setting::Speech, Value::Speech(crate::domain::Speech::OffAt(4)))], wrote: vec![(Setting::Speech, Value::Speech(crate::domain::Speech::High))], group: None, played: None }, ..auto_note() };
+        // through the file form, as a note really comes back
+        let note = Note::from_text(&note.to_text()).unwrap();
+        store.save_note(&note).unwrap();
+        let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("the note is put back") };
+        assert!(said.contains("Put back: speech enhancement to off"), "{said}");
+        assert_eq!(sp.state().speech.kept_level(), Some(4));
+        assert_eq!(sp.state().speech, crate::domain::Speech::Off);
+    }
+
+    #[test]
+    fn recover_after_a_level_write_that_failed_halfway_puts_the_level_back() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // the switch went off and the level write failed: off, at the level the rule had written
+        sp.edit(|s| s.speech = crate::domain::Speech::OffAt(3));
+        let note = Note { job: Job::Auto { before: vec![(Setting::Speech, Value::Speech(crate::domain::Speech::OffAt(4)))], wrote: vec![(Setting::Speech, Value::Speech(crate::domain::Speech::High))], group: None, played: None }, ..auto_note() };
+        store.save_note(&note).unwrap();
+        let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("the level is put back") };
+        assert!(said.contains("Put back"), "{said}");
+        assert_eq!(sp.state().speech.kept_level(), Some(4));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    /// A note of a rule that wrote `wrote` over speech off at level 4; they left it off at level 2.
+    fn level_after_recover_when_they_changed_it(wrote: crate::domain::Speech) -> (Option<u8>, usize) {
+        use crate::domain::Speech;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(2));
+        store.save_note(&Note { job: Job::Auto { before: vec![(Setting::Speech, Value::Speech(Speech::OffAt(4)))], wrote: vec![(Setting::Speech, Value::Speech(wrote))], group: None, played: None }, ..auto_note() }).unwrap();
+        let _ = recover_locked(&sp, &store);
+        (sp.state().speech.kept_level(), sp.values_written(Setting::Speech).len())
+    }
+
+    #[test]
+    fn recover_leaves_a_speech_level_they_set_after_a_rule_wrote_speech_on() {
+        // the rule wrote high (level 3), they left speech off at level 2: nothing is written over it
+        assert_eq!(level_after_recover_when_they_changed_it(crate::domain::Speech::High), (Some(2), 0));
+    }
+
+    #[test]
+    fn recover_leaves_a_speech_level_they_set_after_a_rule_wrote_speech_off() {
+        assert_eq!(level_after_recover_when_they_changed_it(crate::domain::Speech::Off), (Some(2), 0));
+    }
+
+    #[test]
     fn a_rule_that_could_not_read_the_light_keeps_only_the_light_and_never_writes_what_went_back_again() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         // the rule switched the sub from 4 to 0 and the light from on to off

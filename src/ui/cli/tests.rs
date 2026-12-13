@@ -12,6 +12,28 @@ fn get_prints_the_fixed_key_in_every_language() {
     assert!(xx.contains("vol is "), "the key is not translated: {xx}");
 }
 
+#[test]
+fn get_says_speech_off_without_the_level_the_speaker_keeps() {
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
+    let sp = FakeSpeaker::new();
+    sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+    let line = get_line(&sp.read().unwrap(), Setting::Speech);
+    assert_eq!(line, "speech is off", "scripts read this line");
+}
+
+#[test]
+fn status_says_speech_off_without_the_level_the_speaker_keeps() {
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
+    let sp = FakeSpeaker::new();
+    sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+    let st = sp.read().unwrap();
+    let lines = super::status_view::status_lines(&st);
+    assert!(lines.iter().all(|(_, v)| !v.contains("off:")), "{lines:?}");
+    assert!(lines.iter().any(|(_, v)| v == "off"), "{lines:?}");
+}
+
 #[cfg(feature = "measure")]
 #[test]
 fn the_sub_helper_has_its_own_command_with_a_range_and_a_step() {

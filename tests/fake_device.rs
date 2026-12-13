@@ -757,6 +757,11 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             if !s.contains_key(&t) {
                 return Err(402);
             }
+            // the order of the speech switch's writes, so a test can see it was never switched on
+            if t == "SpeechEnhanceEnabled" || t == "DialogLevel" {
+                let v = arg("DesiredValue")?;
+                s.entry("history:speech".into()).or_default().push_str(&format!("{t}={v};"));
+            }
             put(s, &t, arg("DesiredValue")?)
         }
         "SetRoomCalibrationStatus" => {
@@ -1128,6 +1133,36 @@ fn undo_puts_the_whole_previous_sound_back() {
     assert_eq!(f.get("HeightChannelLevel"), "2");
     assert_eq!(f.get("RoomCalibrationEnabled"), "1");
     assert_eq!(f.get("Volume"), "12");
+}
+
+#[test]
+fn undo_puts_the_speech_level_back_when_speech_is_off_and_never_switches_speech_on() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("undo-speech-level"));
+    f.set("DialogLevel", "4");
+    assert_eq!(sp.read().unwrap().speech.kept_level(), Some(4));
+    control::apply_profile(&sp, &*st, "late").unwrap();
+    assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("1", "3"));
+    f.set("history:speech", "");
+    control::undo(&sp, &*st).unwrap();
+    assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("0", "4"), "off, at the level from before");
+    assert_eq!(f.get("history:speech"), "SpeechEnhanceEnabled=0;DialogLevel=4;", "off first, then the level, never on");
+    // and a profile that says off leaves the level where it is
+    control::apply_profile(&sp, &*st, "film").unwrap();
+    assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("0", "4"));
+}
+
+#[test]
+fn a_speaker_without_a_dialog_level_keeps_working_as_before() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("undo-no-dialog"));
+    f.store.lock().unwrap().remove("DialogLevel");
+    let speech = sp.read().unwrap().speech;
+    assert_eq!((speech, speech.kept_level()), (Speech::Off, None));
+    control::change_text(&sp, &*st, "speech", "high", true).unwrap_err();
+    control::apply_profile(&sp, &*st, "film").unwrap();
+    assert_eq!(f.get("SpeechEnhanceEnabled"), "0", "switching off writes only the switch");
+    assert!(sp.read().unwrap().speech.kept_level().is_none());
 }
 
 #[test]

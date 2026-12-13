@@ -188,9 +188,10 @@ pub fn rule_fits(line: &str) -> bool {
 /// The text of the file.
 pub fn encode(b: &Backup) -> String {
     let mut t = format!("{MAGIC} {VERSION}\ncreated = {}\n", b.created);
-    let sets = |t: &mut String, sound: &Sound| {
+    // a room's settings may keep a speech level (`off:4`); a profile says plain `off`
+    let sets = |t: &mut String, sound: &Sound, own: bool| {
         for (s, v) in sound.iter().filter(|(s, _)| *s != Setting::TvVolume) {
-            t.push_str(&format!("set {} = {}\n", s.key(), v.text()));
+            t.push_str(&format!("set {} = {}\n", s.key(), if own { v.kept_text() } else { v.text() }));
         }
     };
     for r in &b.rooms {
@@ -200,11 +201,11 @@ pub fn encode(b: &Backup) -> String {
             Grouping::Alone => "group = alone\n".to_string(),
             Grouping::Follows(lead) => format!("group = {}\n", plain(lead)),
         });
-        sets(&mut t, &r.settings);
+        sets(&mut t, &r.settings, true);
     }
     for (name, sound) in &b.profiles {
         t.push_str(&format!("\n[profile]\nname = {}\n", plain(name)));
-        sets(&mut t, sound);
+        sets(&mut t, sound, false);
     }
     for a in &b.alarms {
         t.push_str(&format!(
@@ -319,11 +320,11 @@ pub fn decode(text: &str) -> Result<Backup, String> {
                         _ => return Err(bad()),
                     }
                 }
-                _ => setting_line(key, value, &mut r.settings).map_err(|_| bad())?,
+                _ => setting_line(key, value, &mut r.settings, true).map_err(|_| bad())?,
             },
             Section::Profile(name, sound) => match key {
                 "name" => *name = Some(value.into()),
-                _ => setting_line(key, value, sound).map_err(|_| bad())?,
+                _ => setting_line(key, value, sound, false).map_err(|_| bad())?,
             },
             Section::Alarm(a) => match key {
                 "room" => a.room = value.into(),
@@ -370,10 +371,11 @@ pub fn decode(text: &str) -> Result<Backup, String> {
 }
 
 /// A "set key = value" line. A setting this version doesn't know is skipped; a value that makes no sense is an error.
-fn setting_line(key: &str, value: &str, into: &mut Sound) -> Result<(), ()> {
+/// The settings of a room are our own memory of it and may keep a speech level (`off:4`); a profile may not.
+fn setting_line(key: &str, value: &str, into: &mut Sound, own: bool) -> Result<(), ()> {
     let Some(k) = key.strip_prefix("set ") else { return Ok(()) };
     let Some(s) = Setting::from_key(k).filter(|s| *s != Setting::TvVolume) else { return Ok(()) };
-    let v: Value = s.parse(value).map_err(|_| ())?;
+    let v: Value = if own { s.parse_kept(value) } else { s.parse(value) }.map_err(|_| ())?;
     if !into.iter().any(|(have, _)| *have == s) {
         into.push((s, v));
     }
@@ -431,6 +433,18 @@ mod tests {
             pins: Some(vec!["Kitchen".into()]),
             rules: Some(RulesEntry { on: true, lines: vec!["tv 22:00-07:00 late".into()] }),
         }
+    }
+
+    #[test]
+    fn a_kept_speech_level_is_read_in_a_room_but_not_in_a_profile() {
+        let room = SNAPSHOT.replace("set speech = high", "set speech = off:4");
+        let b = decode(&room).unwrap();
+        let speech = b.rooms[0].settings.iter().find(|(s, _)| *s == Setting::Speech).unwrap().1;
+        assert_eq!(speech.kept_text(), "off:4");
+        assert!(encode(&b).contains("set speech = off:4\n"), "the file keeps it for the next restore");
+        assert_eq!(speech.text(), "off");
+        let profile = SNAPSHOT.replace("[profile]\nname = evening\nset bass = 2", "[profile]\nname = evening\nset speech = off:4");
+        assert!(decode(&profile).is_err(), "a profile says plain off");
     }
 
     /// The file as people see it, so a change to the format shows up here and in the version.

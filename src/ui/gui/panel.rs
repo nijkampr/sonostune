@@ -3720,7 +3720,7 @@ fn music_mode_label(m: MusicMode) -> String {
 /// One strength of the speech setting.
 fn speech_label(s: Speech) -> String {
     match s {
-        Speech::Off => msg!("window-speech-off"),
+        Speech::Off | Speech::OffAt(_) => msg!("window-speech-off"),
         Speech::Low => msg!("window-speech-low"),
         Speech::Medium => msg!("window-speech-med"),
         Speech::High => msg!("window-speech-high"),
@@ -4224,6 +4224,7 @@ mod tests {
         // English is unchanged
         assert_eq!(setting_label(Setting::Bass), "bass");
         assert_eq!(speech_label(Speech::Medium), "med");
+        assert_eq!(speech_label(Speech::OffAt(4)), speech_label(Speech::Off), "the window never shows the level kept while off");
         assert_eq!(trigger_label(Trigger::LineIn), "line-in");
         assert_eq!(msg!("window-auto-rule", number = 1_i64, rule = "x"), "1. x");
     }

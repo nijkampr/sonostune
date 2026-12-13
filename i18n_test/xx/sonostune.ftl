@@ -3676,6 +3676,9 @@ backup-some-missing = xx: The backup was saved, but not everything could be read
 
 # One setting of one room. { $from } and { $to } are the old and the new value.
 backup-line-set = xx: { $room }: { $name } from { $from } to { $to }
+# A setting of one room that is off now and stays off, but the backup kept another level for it (speech enhancement keeps
+# one while it is off). { $name } is the setting.
+backup-line-speech-level = xx: { $room }: { $name } stays off, and gets back the level the backup kept
 # { $summary } is one alarm in words: its time, days, volume and room.
 backup-line-alarm = xx: Add the alarm: { $summary }
 # { $summary } is one alarm in words. { $plays } is what it played, for example a playlist name.

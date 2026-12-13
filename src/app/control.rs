@@ -114,7 +114,8 @@ pub fn profile_sound(store: &dyn Store, name: &str) -> R<Sound> {
 pub fn save_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
     profile::check_name(name)?;
     let st = sp.read()?;
-    store.save_profile(name, &st.sound())?;
+    // a profile says "speech off", not the level somebody left in the speaker
+    store.save_profile(name, &st.sound().into_iter().map(|(s, v)| (s, v.plain())).collect())?;
     Ok(msg!("control-saved", name = name))
 }
 
@@ -471,6 +472,80 @@ mod tests {
         assert!(profiles(&store).contains(&("movie night".to_string(), true)));
         assert!(save_profile(&sp, &store, "../escape").is_err());
         assert!(apply_profile(&sp, &store, "does-not-exist").unwrap_err().to_string().contains("no profile"));
+    }
+
+    #[test]
+    fn undo_puts_the_speech_level_back_when_speech_is_off_and_never_switches_it_on() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        apply_profile(&sp, &store, "late").unwrap();
+        assert_eq!(sp.state().speech, Speech::High, "late turns speech on at level 3");
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "off, and the level from before");
+        assert_eq!(sp.state().speech, Speech::Off);
+        let written: Vec<String> = sp.values_written(Setting::Speech).iter().map(|v| v.kept_text()).collect();
+        assert_eq!(written, ["high", "off:4"], "one write puts it back, with the level");
+    }
+
+    #[test]
+    fn what_a_person_reads_never_has_the_level_kept_while_speech_is_off() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        let mut said = vec![switch(&sp, &store, Setting::Speech, false).unwrap()];
+        said.push(Setting::Speech.describe(Value::Speech(Speech::OffAt(4))));
+        said.push(Setting::Speech.shown(Value::Speech(Speech::OffAt(4))));
+        said.push(Setting::Speech.set_to(Value::Speech(Speech::OffAt(4))));
+        said.push(profile_sound(&store, "film").unwrap().iter().map(|(_, v)| v.text()).collect());
+        assert!(said.iter().all(|s| !s.contains("off:")), "{said:?}");
+        assert!(said[0].contains("already off"), "{said:?}");
+    }
+
+    #[test]
+    fn an_undo_whose_level_write_fails_halfway_can_be_run_again() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        apply_profile(&sp, &store, "late").unwrap();
+        sp.fail_level_write(true);
+        assert!(undo(&sp, &store).unwrap_err().to_string().contains("speech enhancement"));
+        assert_eq!(sp.state().speech.kept_level(), Some(3), "off, but the level is still the rule's");
+        sp.fail_level_write(false);
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "the step is still there for a second try");
+    }
+
+    #[test]
+    fn the_command_line_refuses_a_kept_level_and_says_the_usual_thing() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let e = change_text(&sp, &store, "speech", "off:4", false).unwrap_err().to_string();
+        assert!(e.contains("off | low"), "{e}");
+        assert!(sp.values_written(Setting::Speech).is_empty());
+    }
+
+    #[test]
+    fn an_undo_step_from_before_the_level_was_kept_still_works() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        apply_profile(&sp, &store, "late").unwrap();
+        // the step an older version wrote: plain off
+        store.save_undo(&sp.player().uuid, &vec![(Setting::Speech, Value::Speech(Speech::Off))]).unwrap();
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().speech, Speech::Off, "off, and the speaker keeps the level it has");
+        assert_eq!(sp.state().speech.kept_level(), Some(3));
+    }
+
+    #[test]
+    fn a_saved_profile_says_speech_off_without_a_level_and_switching_off_keeps_the_level() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        save_profile(&sp, &store, "quiet").unwrap();
+        let saved = store.load_profile("quiet").unwrap().unwrap();
+        let speech = saved.iter().find(|(s, _)| *s == Setting::Speech).unwrap().1;
+        assert_eq!(speech.text(), "off", "somebody else's level is not part of a profile");
+        sp.edit(|s| s.speech = Speech::Max);
+        switch(&sp, &store, Setting::Speech, false).unwrap();
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "the level stays when the switch goes off");
+        assert!(apply_profile(&sp, &store, "quiet").is_ok());
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "applying a profile that says off leaves the level alone");
     }
 
     #[test]
