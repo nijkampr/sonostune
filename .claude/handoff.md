@@ -49,12 +49,13 @@ The owner sets the cap in the kickoff message. Without one, ask before starting 
   - `engineering/security-reviewer.md` for anything near the speaker, its notices, account tokens and the network.
   - `engineering/meticulous-qa.md` for tests, and the rule that the speaker is put back on every way out.
   - `product/customer-voice.md` for the window, the command line text and every message (people who are not technical).
+- **Planners** (`docs/personas/planning/`: architect, product lead, UX designer): used at the start of something new. They return their output and post nothing; the coordinator posts it on the issue and creates the sub-issues.
 - **Reading and lookups:** `scout` or `analyst` when the material is big and only the conclusion matters.
 
 ## Review and merge
 
 1. A builder reports "pushed, PR open". The coordinator posts `PR open: #N. In review now.` on the issue (the builder does not).
-2. `.claude/ci-green.sh <pr>` runs in the background. When it prints `GREEN`, `.claude/gate.sh <pr> <head-sha>` confirms the head SHA. Pass the SHA the reviewer saw (and again before merging): it fails when the PR head has moved. Both scripts pass only when at least one `ci-ok` entry exists and every `ci-ok` entry is SUCCESS.
+2. `.claude/ci-green.sh <pr>` runs in the background. When it prints `GREEN`, `.claude/gate.sh <pr> <head-sha>` confirms the head SHA (7 or more characters). Both scripts fail on a PR that is not OPEN, so run them before merging, never after. Pass the SHA the reviewer saw (and again before merging): it fails when the PR head has moved. Both scripts pass only when at least one `ci-ok` entry exists and every `ci-ok` entry is SUCCESS.
 3. A fresh reviewer per round. If any lens fails, the builder (or a new one) fixes it, CI goes green again on the new head, and a new reviewer starts. Repeat until every lens passes.
 4. The coordinator merges when `ci-ok` is green and the review passed, no separate go needed. Never on red or pending CI, never with `--admin`. Use `gh pr merge <pr> --squash --delete-branch`, as the history is squash merges.
 5. Post the resolution comment, close the issue, update the ledger.
