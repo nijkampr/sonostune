@@ -1545,6 +1545,9 @@ pub struct MemStore {
     left: Mutex<Vec<crate::domain::left::Left>>,
     /// The list of what could not be put back can't be written.
     pub fail_left: AtomicBool,
+    /// Run once, right after the note under this key was read: another process getting in between a read and what follows.
+    #[allow(clippy::type_complexity)]
+    pub after_load: Mutex<Option<(String, Box<dyn FnOnce(&MemStore) + Send>)>>,
     recorded: crate::domain::left::Recorded,
     service_stop: Mutex<Option<u64>>,
     service_asks: Arc<Mutex<Vec<String>>>,
@@ -1818,7 +1821,12 @@ impl Store for MemStore {
         if self.fail_note_reads.load(Ordering::SeqCst) {
             return Err("the note can't be read right now".into());
         }
-        let Some(text) = self.notes.lock().unwrap().get(room).cloned() else { return Ok(None) };
+        let found = self.notes.lock().unwrap().get(room).cloned();
+        let hook = { let mut h = self.after_load.lock().unwrap(); if h.as_ref().is_some_and(|(k, _)| k == room && found.is_some()) { h.take() } else { None } };
+        if let Some((_, run)) = hook {
+            run(self);
+        }
+        let Some(text) = found else { return Ok(None) };
         let broken = |why: String| -> Box<dyn std::error::Error + Send + Sync> { Box::new(crate::app::ports::BrokenNote(why)) };
         if text.len() as u64 > crate::domain::note::MAX_NOTE {
             return Err(broken("the note is too big".into()));

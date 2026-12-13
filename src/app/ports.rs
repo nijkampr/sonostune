@@ -352,6 +352,13 @@ pub fn stale_slot(room: &str) -> String {
     format!("{room}-stale")
 }
 
+/// The name of the short lock for a room's place aside (`stale_slot`). Taken with `locked`, by whoever reads, fills or clears
+/// that slot. The order of locks, always: the room's lock, then this one, then the list's (`service-left`). It is not the room's
+/// lock, because a running loop holds that for as long as it lives.
+pub fn aside_lock(room: &str) -> String {
+    format!("{room}-aside")
+}
+
 /// The answer when the loop for a room asks for its lock.
 pub enum LockOutcome {
     /// Ours; dropping this lets go of it.

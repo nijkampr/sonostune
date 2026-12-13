@@ -12,7 +12,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::announce::put_source_back;
-use super::ports::{job_slot, stale_slot, BrokenNote, Identity, LockOutcome, Speaker, Store};
+use super::ports::{aside_lock, job_slot, locked, stale_slot, BrokenNote, Identity, LockOutcome, Speaker, Store};
 use super::rulegroup::{self, Undone};
 use super::retry::retry;
 use crate::domain::left::{Left, Why};
@@ -224,25 +224,29 @@ fn forget_entered(store: &dyn Store, entry: &Left) {
 }
 
 /// Enter the message of a note that waits aside (see `recover_slot`), and take the note away once it is kept. Needs not the
-/// speaker: nothing is ever put back from it. Takes no lock, on purpose: a running loop holds the room's lock for as long as it
-/// lives, so a lock here would never be got. It is safe without: nothing writes a note aside while one is there (`recover_slot`),
-/// the entry is the same entry however often it is made, and a `forget` at the same moment at worst gives the message once.
+/// speaker: nothing is ever put back from it. It holds the room's short aside lock (`aside_lock`) from the read to the clear,
+/// so no other note can be set aside in between and then be removed in its place. It does not take the room's own lock, because
+/// a running loop holds that for as long as it lives. The order of locks, everywhere: the room's lock, then the aside lock,
+/// then the list's lock (inside `add_left`). When the aside lock can't be got, nothing is entered or removed and the service
+/// tries again in 30 seconds. The lock is a file lock, so a process that dies lets go of it.
 /// A note that is damaged is told as a note that could not be read.
 pub fn deliver_aside(store: &dyn Store, room: &str, name: &str) {
     let key = stale_slot(room);
-    let entry = match store.load_note(&key) {
-        Ok(None) => return,
-        Ok(Some(note)) => {
-            let age = note.age(unix_now()).unwrap_or(STALE_AFTER);
-            Left::new(room, &clean_text(&note.name), Why::TooOld, unix_now(), age, &note.held()).of_note(note.since.max(1))
+    locked(store, &aside_lock(room), || {
+        let entry = match store.load_note(&key) {
+            Ok(None) => return,
+            Ok(Some(note)) => {
+                let age = note.age(unix_now()).unwrap_or(STALE_AFTER);
+                Left::new(room, &clean_text(&note.name), Why::TooOld, unix_now(), age, &note.held()).of_note(note.since.max(1))
+            }
+            Err(e) if e.downcast_ref::<BrokenNote>().is_some() => Left::new(room, &clean_text(name), Why::Unusable, unix_now(), 0, "").of_note(1),
+            // can't be read right now: it stays and is tried again
+            Err(_) => return,
+        };
+        if store.add_left(&entry) && store.clear_note(&key).is_ok() {
+            store.forget_left(&entry);
         }
-        Err(e) if e.downcast_ref::<BrokenNote>().is_some() => Left::new(room, &clean_text(name), Why::Unusable, unix_now(), 0, "").of_note(1),
-        // can't be read right now: it stays and is tried again
-        Err(_) => return,
-    };
-    if store.add_left(&entry) && store.clear_note(&key).is_ok() {
-        store.forget_left(&entry);
-    }
+    });
 }
 
 /// What a recovery says when the message for the person could not be kept: the note stays and it is tried again.
@@ -340,9 +344,14 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             // the list can't take the message now: the note moves aside, so the room is free for its loops, and the service
             // keeps trying to enter the message from there. Only a note that can't be moved stays and holds the room.
             // One place aside per room: when it is taken (by a note, a damaged one too), this note stays and the room waits, so
-            // no message is replaced. The room's lock is held here, so nobody else puts a note there meanwhile.
-            let aside = Note { room: stale_slot(uuid.strip_suffix("-job").unwrap_or(&uuid)), ..note.clone() };
-            if matches!(store.load_note(&aside.room), Ok(None)) && store.save_note(&aside).is_ok() && store.clear_note(&uuid).is_ok() {
+            // no message is replaced. The room's lock is held here, and the aside lock too, so the service can't read the slot
+            // and clear it after this note was put there (lock order: room, aside, list). No aside lock: the note stays.
+            let base = uuid.strip_suffix("-job").unwrap_or(&uuid);
+            let aside = Note { room: stale_slot(base), ..note.clone() };
+            let moved = locked(store, &aside_lock(base), || {
+                matches!(store.load_note(&aside.room), Ok(None)) && store.save_note(&aside).is_ok() && store.clear_note(&uuid).is_ok()
+            });
+            if moved == Some(true) {
                 return Recovery::Done(None);
             }
             return not_kept(store, &uuid, &room);
@@ -489,24 +498,28 @@ pub fn forget(player: &Player, store: &dyn Store) -> R<String> {
         return Err(msg!("recover-forget-busy", room = room.as_str()).into());
     };
     // all slots: the room's own, the one of a job that worked on a room a loop lent it, and an old note that waits aside.
-    // (A room a live loop lent to a job is refused by the lock above: its note is live.)
-    let (mut helds, mut stays) = (Vec::new(), Vec::new());
-    for key in [player.uuid.clone(), job_slot(&player.uuid), stale_slot(&player.uuid)] {
-        match store.load_note(&key) {
-            Ok(None) => continue,
-            Ok(Some(n)) => helds.push(msg!("recover-held", held = n.held().to_string())),
-            Err(e) => helds.push(msg!("recover-held-unreadable", why = e.to_string())),
+    // (A room a live loop lent to a job is refused by the lock above: its note is live.) The aside lock goes with the room's
+    // (order: room, aside, list), so the service can't enter and clear a note aside while this removes it.
+    let done = locked(store, &aside_lock(&player.uuid), || -> R<String> {
+        let (mut helds, mut stays) = (Vec::new(), Vec::new());
+        for key in [player.uuid.clone(), job_slot(&player.uuid), stale_slot(&player.uuid)] {
+            match store.load_note(&key) {
+                Ok(None) => continue,
+                Ok(Some(n)) => helds.push(msg!("recover-held", held = n.held().to_string())),
+                Err(e) => helds.push(msg!("recover-held-unreadable", why = e.to_string())),
+            }
+            // "removed" only when it is gone
+            stays.extend(clear(store, &key));
         }
-        // "removed" only when it is gone
-        stays.extend(clear(store, &key));
-    }
-    if helds.is_empty() {
-        return Ok(msg!("recover-forget-none", room = room.as_str()));
-    }
-    if !stays.is_empty() {
-        return Err(together(stays.into_iter().chain([msg!("recover-forget-nothing-back")]).chain(helds)).into());
-    }
-    Ok(together(std::iter::once(msg!("recover-forget-done", room = room.as_str())).chain(helds).chain([msg!("recover-forget-check", room = room.as_str())])))
+        if helds.is_empty() {
+            return Ok(msg!("recover-forget-none", room = room.as_str()));
+        }
+        if !stays.is_empty() {
+            return Err(together(stays.into_iter().chain([msg!("recover-forget-nothing-back")]).chain(helds)).into());
+        }
+        Ok(together(std::iter::once(msg!("recover-forget-done", room = room.as_str())).chain(helds).chain([msg!("recover-forget-check", room = room.as_str())])))
+    });
+    done.unwrap_or_else(|| Err(msg!("recover-forget-busy", room = room.as_str()).into()))
 }
 
 fn describe(s: Setting, v: Value) -> String {
@@ -1198,6 +1211,67 @@ mod tests {
         store.save_note(&Note { room: stale_slot(ME), ..aged(auto_note(), STALE_AFTER + 60) }).unwrap();
         forget(sp.player(), &store).unwrap();
         assert!(store.note_text(&stale_slot(ME)).is_none());
+    }
+
+    #[test]
+    fn a_note_set_aside_between_a_read_and_the_clear_of_the_note_read_is_not_removed() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // N1 waits aside. Between the read of N1 and its clear, another run entered N1 and cleared the slot, and an old note
+        // N2 could not be entered and wants the slot.
+        store.save_note(&Note { room: stale_slot(ME), name: "N1".into(), ..aged(auto_note(), STALE_AFTER + 600) }).unwrap();
+        store.save_note(&Note { name: "N2".into(), ..aged(auto_note(), STALE_AFTER + 60) }).unwrap();
+        *store.after_load.lock().unwrap() = Some((stale_slot(ME), Box::new(|store: &MemStore| {
+            let n1 = store.load_note(&stale_slot(ME)).unwrap().unwrap();
+            assert!(store.add_left(&Left::new(ME, "N1", Why::TooOld, unix_now(), 1, "").of_note(n1.since.max(1))));
+            store.clear_note(&stale_slot(ME)).unwrap();
+            store.fail_left.store(true, std::sync::atomic::Ordering::SeqCst);
+            recover_noting(&FakeSpeaker::new(), store);
+            store.fail_left.store(false, std::sync::atomic::Ordering::SeqCst);
+        })));
+        deliver_aside(&store, ME, "Fake Room");
+        let (main, aside) = (store.load_note(ME).unwrap(), store.load_note(&stale_slot(ME)).unwrap());
+        assert!(main.is_some() || aside.is_some(), "N2 is still somewhere");
+        // later rounds deliver it
+        deliver_aside(&store, ME, "Fake Room");
+        recover_noting(&sp, &store);
+        deliver_aside(&store, ME, "Fake Room");
+        assert_eq!(store.load_left().len(), 2, "{:?}", store.load_left());
+        assert!(store.load_note(ME).unwrap().is_none() && store.load_note(&stale_slot(ME)).unwrap().is_none());
+    }
+
+    fn hold_aside(store: &MemStore) -> Box<dyn Send> {
+        match store.lock_raw(&crate::app::ports::aside_lock(ME)).unwrap() {
+            LockOutcome::Got(g) => g,
+            _ => panic!("the lock is free"),
+        }
+    }
+
+    #[test]
+    fn while_the_aside_lock_is_held_nothing_is_moved_or_cleared() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        store.fail_left.store(true, std::sync::atomic::Ordering::SeqCst);
+        let lock = hold_aside(&store);
+        assert!(matches!(recover_noting(&sp, &store), Recovery::Pending(_)), "waits, does not hang");
+        assert!(store.load_note(ME).unwrap().is_some() && store.load_note(&stale_slot(ME)).unwrap().is_none());
+        drop(lock);
+        assert_eq!(recover_noting(&sp, &store), Recovery::Done(None), "and moves aside once the lock is free");
+        store.fail_left.store(false, std::sync::atomic::Ordering::SeqCst);
+        let lock = hold_aside(&store);
+        deliver_aside(&store, ME, "Fake Room");
+        assert!(store.load_left().is_empty() && store.load_note(&stale_slot(ME)).unwrap().is_some(), "not entered, not cleared");
+        drop(lock);
+        deliver_aside(&store, ME, "Fake Room");
+        assert_eq!(store.load_left().len(), 1);
+    }
+
+    #[test]
+    fn forgetting_waits_for_nobody_when_the_aside_lock_is_held() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&Note { room: stale_slot(ME), ..aged(auto_note(), STALE_AFTER + 60) }).unwrap();
+        let _lock = hold_aside(&store);
+        assert!(forget(sp.player(), &store).is_err());
+        assert!(store.note_text(&stale_slot(ME)).is_some(), "nothing was removed");
     }
 
     fn aged(n: Note, secs_ago: u64) -> Note {
