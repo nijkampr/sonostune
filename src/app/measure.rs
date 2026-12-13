@@ -261,6 +261,8 @@ pub fn measure_staged(
             null: o.null,
             media: None,
             named: None,
+            open_setting: false,
+            only_setting: false,
             fallback: fallback.clone(),
             ours: ours.clone(),
             group: layout.clone(),
@@ -388,7 +390,8 @@ pub fn measure_staged(
     }
     // The speaker answered but not about this setting: it is not known to be back, so the note stays and the next start
     // tries again. (A test without a change never wrote it.)
-    if !o.null && after.as_ref().is_some_and(|a| a.value(setting).is_none()) {
+    let unread_after = !o.null && after.as_ref().is_some_and(|a| a.value(setting).is_none());
+    if unread_after {
         problems.push(msg!("measure-cant-read-setting-after", name = setting.name()));
     }
     // the group last: joining takes on what the other room plays, so nothing after it may touch this room
@@ -415,6 +418,14 @@ pub fn measure_staged(
             c.file = Some(store.save_curve(&c)?);
         }
         return Ok(c);
+    }
+    // Only the setting could not be read: everything else is back, so the note shrinks to the setting. The next start
+    // reads it and puts it back while it still has one of our two values; the volume, the source and the group are never
+    // looked at again. (`since` stays, so the day limit counts from the start.)
+    if unread_after && problems.len() == 1 && by_hand.is_none() {
+        if let Job::Measure(m) = &note.job {
+            let _ = notes.save_note(&Note { job: Job::Measure(Box::new(m.left_open())), ..note.clone() });
+        }
     }
     // something is not back: say what, with the way to fix it, and keep the result
     let problems_empty = problems.is_empty();
@@ -2353,21 +2364,117 @@ mod tests {
         assert_eq!(store.note_count(), 1, "kept, so the next start tries again");
     }
 
-    #[test]
-    fn a_killed_run_whose_trueplay_cannot_be_read_keeps_the_note_until_it_can() {
+    /// A killed run whose Trueplay could not be read at the first start: the volume and the source are back, and the
+    /// note holds only Trueplay.
+    fn killed_with_trueplay_unread() -> (FakeSpeaker, MemStore) {
         let d = die_in_first_pass(&tuned_off(60), &quick());
+        assert_eq!(d.state.trueplay, Trueplay::On, "the run had switched it on");
         let (dead, store) = left_behind(&d, FakeSpeaker::new());
         dead.fail_reading(&[Setting::Trueplay]);
         let Recovery::Pending(m) = recover::recover_locked(&dead, &store) else { panic!("it is not back, so it is pending") };
         assert!(m.contains("couldn't read Trueplay") && m.contains("recover --forget"), "{m}");
-        assert_eq!(store.note_count(), 1);
-        assert_eq!(dead.state().volume, 60, "what could be put back was");
-        // read again: the volume and the source went back the first time, so Trueplay is now said, as with any setting
-        // that did not go back, and the note goes
+        assert_eq!((dead.state().volume, dead.media().unwrap().uri), (60, dead.player().tv_uri()), "what could be put back was");
+        let text = store.note_text(ME).expect("the note stays");
+        assert!(text.contains("\"only\": true") && text.contains("\"media\": null") && text.contains("\"group\": null"), "{text}");
+        (dead, store)
+    }
+
+    #[test]
+    fn a_trueplay_that_could_not_be_read_is_put_back_at_the_next_start_when_it_still_has_our_value() {
+        let (dead, store) = killed_with_trueplay_unread();
         dead.fail_reading(&[]);
+        let writes = dead.writes().len();
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("Left alone") && m.contains("Trueplay is on"), "{m}");
+        assert!(m.contains("Trueplay off"), "{m}");
+        assert_eq!((dead.state().trueplay, store.note_count()), (Trueplay::Off, 0));
+        assert_eq!(dead.writes().len(), writes + 1, "only Trueplay was written: {:?}", dead.writes());
+    }
+
+    #[test]
+    fn what_the_person_did_in_between_is_theirs_and_trueplay_still_goes_back() {
+        let (dead, store) = killed_with_trueplay_unread();
+        dead.fail_reading(&[]);
+        dead.edit(|s| s.volume = 45);
+        let writes = dead.writes().len();
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("Trueplay off") && !m.contains("volume"), "{m}");
+        assert_eq!((dead.state().volume, dead.state().trueplay, store.note_count()), (45, Trueplay::Off, 0));
+        assert_eq!(dead.writes().len(), writes + 1, "the volume was never written again: {:?}", dead.writes());
+    }
+
+    #[test]
+    fn a_setting_the_person_changed_themselves_is_left_alone_and_the_note_goes() {
+        // the measured setting is a sub level here: 2 before, switched between 0 and 4, and the person set it to 3
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.sub = 3);
+        let store = MemStore::default();
+        let m = Measure { volume: 60, set_volume: 40, change: sub_0_to_4(), was: Value::Level(2), null: false, media: None, named: None, open_setting: true, only_setting: true, fallback: sp.player().tv_uri(), ours: None, group: None };
+        store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
+        let said = said(recover::recover_locked(&sp, &store));
+        assert!(said.contains("Left alone") && said.contains("sub"), "{said}");
+        assert!(sp.writes().is_empty(), "{:?}", sp.writes());
         assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_setting_that_stays_unread_ends_with_a_message_after_a_day_and_the_smaller_note_keeps_its_date() {
+        let (dead, store) = killed_with_trueplay_unread();
+        let since = Note::from_text(&store.note_text(ME).unwrap()).unwrap().since;
+        assert!(matches!(recover::recover_locked(&dead, &store), Recovery::Pending(_)), "unread again: still open");
+        assert_eq!(Note::from_text(&store.note_text(ME).unwrap()).unwrap().since, since, "the clock does not restart");
+        let old = Note { since: recover::unix_now() - crate::domain::note::STALE_AFTER - 60, ..Note::from_text(&store.note_text(ME).unwrap()).unwrap() };
+        store.save_note(&old).unwrap();
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("too long ago") && m.contains("Trueplay"), "{m}");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_run_that_cannot_read_trueplay_at_its_end_keeps_a_note_with_only_trueplay() {
+        let sp = tuned_off(60);
+        let store = MemStore::default();
+        let mut m = mic;
+        let _ = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |l| {
+            if l.starts_with("pass 1/") {
+                sp.fail_reading(&[Setting::Trueplay]);
+            }
+        });
+        let text = store.note_text(ME).unwrap();
+        assert!(text.contains("\"only\": true"), "{text}");
+        // the person turns the volume; the next start still puts Trueplay back and leaves the volume alone
+        sp.fail_reading(&[]);
+        sp.edit(|s| {
+            s.volume = 45;
+            s.trueplay = Trueplay::On;
+        });
+        let _ = recover::recover_locked(&sp, &store);
+        assert_eq!((sp.state().volume, sp.state().trueplay, store.note_count()), (45, Trueplay::Off, 0));
+    }
+
+    #[test]
+    fn a_source_that_cannot_be_read_after_leaving_the_group_leaves_the_group_as_it_was_even_when_joining_fails() {
+        let sp = follower();
+        let store = MemStore::default();
+        let mut m = mic;
+        let mut flipped = false;
+        let e = measure(&sp, &FakeHost::default(), &store, &mut m, &ungrouping(), &AtomicBool::new(false), &mut |l| {
+            if l.contains("out of its group") && !flipped {
+                flipped = true;
+                sp.fail_media(true);
+                sp.fail_join(true);
+            }
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("couldn't read what") && e.contains("sonostune --room"), "the way to join again is said: {e}");
+        assert!(sp.actions().is_empty() && sp.writes().is_empty(), "no noise, no change");
+        // the note stays, with the group in it, so the next start joins again
+        assert_eq!(store.note_count(), 1);
+        sp.fail_join(false);
+        sp.fail_media(false);
+        let _ = recover::recover_locked(&sp, &store);
+        assert_eq!(sp.grouped_with().unwrap(), names(&["Kitchen", "Office"]), "back in the group");
+        assert_eq!((sp.state().volume, store.note_count()), (60, 0));
     }
 
     #[test]

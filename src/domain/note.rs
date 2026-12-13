@@ -82,6 +82,25 @@ pub struct Measure {
     pub ours: Option<String>,
     /// The group the room left, if it was in one.
     pub group: Option<Layout>,
+    /// The measured setting could not be read when it was put back: it is ours while it has one of its two values, whatever
+    /// the volume and the source say now (they may be back already). Saved before anything is put back.
+    pub open_setting: bool,
+    /// Everything else is back: only the measured setting is open (see `left_open`). Volume, source and group are not
+    /// looked at again, so what the person did to them since is never touched.
+    pub only_setting: bool,
+}
+
+impl Measure {
+    /// The same note with the setting marked open, to be saved before the put-back starts.
+    pub fn with_setting_open(&self) -> Measure {
+        Measure { open_setting: true, ..self.clone() }
+    }
+
+    /// What is left of the note once everything but the setting is back: the setting, what it was and the two values
+    /// the run switched between. `since` stays on the note around it, so the day limit still counts from the start.
+    pub fn left_open(&self) -> Measure {
+        Measure { media: None, named: None, ours: None, group: None, open_setting: true, only_setting: true, ..self.clone() }
+    }
 }
 
 /// What a fade changed: the volume the person had, and the range the fade moves the volume in.
@@ -248,6 +267,11 @@ enum WireJob {
         fallback: String,
         ours: Option<String>,
         group: Option<WireGroup>,
+        /// See `Measure::open_setting` and `only_setting`. Left out when false, so a note reads as before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        only: bool,
     },
     Fade {
         before: i64,
@@ -392,6 +416,8 @@ impl Note {
                 fallback: m.fallback.clone(),
                 ours: m.ours.clone(),
                 group: m.group.as_ref().map(wire_layout),
+                open: m.open_setting,
+                only: m.only_setting,
             },
             Job::Fade(f) => WireJob::Fade { before: f.before, low: f.low, high: f.high, started: f.started, restore: f.restore },
             Job::Announce(a) => WireJob::Announce {
@@ -433,7 +459,7 @@ impl Note {
                 // a hand-edited number is never clamped into something we would then write to the speaker
                 return Err(msg!("note-bad-volume", volume = volume, set_volume = set_volume));
             }
-            WireJob::Measure { volume, set_volume, trueplay, setting, null, media, named, fallback, ours, group } => {
+            WireJob::Measure { volume, set_volume, trueplay, setting, null, media, named, fallback, ours, group, open, only } => {
                 let (change, was) = measured(trueplay, setting.map(|w| *w))?;
                 Job::Measure(Box::new(Measure {
                 volume,
@@ -446,6 +472,8 @@ impl Note {
                 fallback,
                 ours,
                 group: group.map(layout),
+                open_setting: open || only,
+                only_setting: only,
             }))
             }
             WireJob::Fade { before, low, high, started, restore } => {
@@ -699,11 +727,30 @@ pub fn layout_intact(layout: &Layout, mates: &[String]) -> bool {
     }
 }
 
+/// A note that holds only the measured setting: read, and put back only while it still has one of the two values the run
+/// switched between. Another value is the person's choice. A setting that can't be read is kept open.
+fn plan_setting_only(m: &Measure, now: &State) -> MeasurePlan {
+    let mut plan = MeasurePlan::default();
+    if now.unread.contains(&m.change.setting) {
+        plan.unread = Some(m.change.setting);
+    } else if let Some(cur) = now.value(m.change.setting).filter(|c| *c != m.was) {
+        if cur == m.change.first || cur == m.change.second {
+            plan.setting = Some(m.was);
+        } else {
+            plan.theirs.push(msg!("note-theirs-setting", name = m.change.setting.name(), now = m.change.shown(cur), was = m.change.shown(m.was)));
+        }
+    }
+    plan
+}
+
 /// Only what still looks like ours is put back. The volume is ours while it is the noise volume; the source
 /// while it is our noise; the measured setting (which the run switches between two values) while it has one of
 /// those two values and either of the other two still is ours.
 pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePlan {
     let mut plan = MeasurePlan::default();
+    if m.only_setting {
+        return plan_setting_only(m, now);
+    }
     let vol_ours = now.volume == m.set_volume;
     let src_ours = m.ours.as_deref().is_some_and(|o| !o.is_empty() && uri.starts_with(o));
     if vol_ours && m.set_volume != m.volume {
@@ -716,7 +763,7 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
         plan.unread = Some(m.change.setting);
     }
     if let Some(cur) = now.value(m.change.setting).filter(|c| *c != m.was && !m.null) {
-        if (cur == m.change.first || cur == m.change.second) && (vol_ours || src_ours) {
+        if (cur == m.change.first || cur == m.change.second) && (m.open_setting || vol_ours || src_ours) {
             plan.setting = Some(m.was);
         } else {
             plan.theirs.push(msg!("note-theirs-setting", name = m.change.setting.name(), now = m.change.shown(cur), was = m.change.shown(m.was)));
@@ -815,6 +862,8 @@ mod tests {
             null: false,
             media: Some(Media { uri: "x-sonos-htastream:RINCON_A:spdif".into(), meta: String::new() }),
             named: None,
+            open_setting: false,
+            only_setting: false,
             fallback: "x-rincon-queue:RINCON_A#0".into(),
             ours: Some("http://192.0.2.5:4000/".into()),
             group: Some(Layout::Leads(vec![p("Kitchen", "RINCON_K")])),
