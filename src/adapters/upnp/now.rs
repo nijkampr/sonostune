@@ -6,7 +6,7 @@ use super::http::{endpoint, SoapError};
 use crate::app::ports::SaidNo;
 use super::xml::{attr, elements, tag};
 use crate::domain::now::Quality;
-use crate::domain::now::{art_from_speaker, art_url, parse_clock};
+use crate::domain::now::{art_from_speaker, art_url, parse_clock, spotify_art_on_web};
 use crate::domain::{NowPlaying, Play, Source};
 use crate::i18n::msg;
 
@@ -43,13 +43,15 @@ pub fn now_playing(position: &str, transport: &str, media: &str, base: &str) -> 
     if artist.is_empty() {
         artist = field(&meta, "r:streamContent");
     }
+    let art_field = field(&meta, "upnp:albumArtURI");
     let nothing = Duration::ZERO;
     let length = |name: &str| tag(position, name).and_then(|v| parse_clock(&v)).filter(|d| *d > nothing);
     NowPlaying {
         title,
         artist,
         album: field(&meta, "upnp:album"),
-        art: art_from_speaker(&source, art_url(&field(&meta, "upnp:albumArtURI"), base), &track_uri, base),
+        art: art_from_speaker(&source, art_url(&art_field, base), &track_uri, base),
+        art_web: spotify_art_on_web(&source, &art_field),
         uri: if track_uri.is_empty() { current_uri } else { track_uri },
         state: Play::from_transport(transport),
         position: tag(position, "RelTime").and_then(|v| parse_clock(&v)),
@@ -150,10 +152,12 @@ mod tests {
         let n = now_playing(&p, "PLAYING", &media(uri, ""), BASE);
         assert_eq!(n.source, Source::Spotify);
         assert_eq!(n.art.as_deref(), Some("http://192.0.2.49:1400/getaa?s=1&u=x-sonos-vli%3ARINCON_X01400%3A2%2Cspotify%3A6f3a9c"));
+        assert_eq!(n.art_web.as_deref(), Some("https://i.scdn.co/image/ab67616d"), "the internet address is kept for when the speaker has no picture");
         // the speaker's own address for the art, with the & written as &amp; in the DIDL, stays as it is
         let didl = item("<dc:title>Song</dc:title><upnp:albumArtURI>/getaa?s=1&amp;u=x-sonos-vli%3aR</upnp:albumArtURI>");
         let p = position(uri, &didl, "0:00:10", "0:03:00");
-        assert_eq!(now_playing(&p, "PLAYING", &media(uri, ""), BASE).art.as_deref(), Some("http://192.0.2.49:1400/getaa?s=1&u=x-sonos-vli%3aR"));
+        let n = now_playing(&p, "PLAYING", &media(uri, ""), BASE);
+        assert_eq!((n.art.as_deref(), n.art_web), (Some("http://192.0.2.49:1400/getaa?s=1&u=x-sonos-vli%3aR"), None));
         // a speaker with no track address has nothing to ask for
         let p = position("", &didl_none(), "0:00:10", "0:03:00");
         assert_eq!(now_playing(&p, "PLAYING", &media(uri, ""), BASE).art, None);
@@ -235,7 +239,15 @@ mod tests {
         assert_eq!(now_playing(&p, "PLAYING", &media("x-rincon-queue:RINCON_X#0", ""), BASE).art, None);
         let didl = item("<upnp:albumArtURI>https://i.scdn.co/image/abc</upnp:albumArtURI>");
         let p = position("x-rincon-queue:RINCON_X#0", &didl, "0:00:01", "0:03:00");
-        assert_eq!(now_playing(&p, "PLAYING", &media("x-rincon-queue:RINCON_X#0", ""), BASE).art.as_deref(), Some("https://i.scdn.co/image/abc"));
+        let n = now_playing(&p, "PLAYING", &media("x-rincon-queue:RINCON_X#0", ""), BASE);
+        assert_eq!(n.art.as_deref(), Some("https://i.scdn.co/image/abc"));
+        assert_eq!(n.art_web, None, "only Spotify's own art is taken from the internet");
+        // a Spotify track whose art is on another host, or http, has no internet picture either
+        let uri = "x-sonos-vli:RINCON_X01400:2,spotify:6f3a9c";
+        for art in ["https://i.scdn.co.evil.example/a", "http://i.scdn.co/a"] {
+            let p = position(uri, &item(&format!("<upnp:albumArtURI>{art}</upnp:albumArtURI>")), "0:00:01", "0:03:00");
+            assert_eq!(now_playing(&p, "PLAYING", &media(uri, ""), BASE).art_web, None, "{art}");
+        }
     }
 
     #[test]

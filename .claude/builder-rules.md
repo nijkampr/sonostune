@@ -36,6 +36,7 @@ Run all of it, redirect the output to a file and read the tail:
 
 ## Stop line
 - Stop at "pushed, PR open, local checks green". Report: PR number, head SHA, test count, anything unfinished.
+- The coordinator decides when the review starts. A fix after a review or a red CI is a new head: push it and report the new SHA.
 - Never poll CI (no `gh pr checks --watch`, no `gh run watch`), never merge, never `--admin`, never push to `main`. The coordinator waits for CI and merges.
 - If a push is rejected, retry once normally, then stop and report the error.
 - Stop only processes you started, by PID.

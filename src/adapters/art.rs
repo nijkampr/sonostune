@@ -1,13 +1,20 @@
-//! Album art: one plain HTTP GET from the speaker (or whoever it names), with
-//! a short deadline and a size limit. Only `http://` to the speaker's own IP
-//! number: no name lookups, no TLS, no redirects. Art anywhere else is left
-//! out and the window shows a plain square.
+//! Album art. First one plain HTTP GET from the speaker, with a short deadline and a size limit: only `http://` to the
+//! speaker's own IP number, no name lookups, no TLS, no redirects. When the speaker has no picture and the music is
+//! from Spotify, the one picture the track details name on Spotify's own server (`https://i.scdn.co`) is fetched
+//! instead, over https, with no redirects, no cookies and nothing about the person or the speaker. Art anywhere
+//! else is left out and the window shows a plain square. The picture is kept in memory only.
 
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ureq::tls::{TlsConfig, TlsProvider};
+use ureq::Agent;
+
 use super::upnp::http::{body_bytes, endpoint, ip_of, status_code, PORT};
+use crate::domain::now::{spotify_art_on_web, ArtAddress};
+use crate::domain::Source;
 use crate::R;
 
 /// How long the whole fetch may take.
@@ -77,6 +84,76 @@ pub fn fetch(url: &str, speaker: SocketAddr, timeout: Duration, max: u64) -> R<V
         return Err("no picture, or too big".into());
     }
     Ok(body)
+}
+
+/// The https part of fetching a picture, so a test can stand in for the internet.
+pub trait WebPicture: Send + Sync {
+    /// The bytes at `url`, which has passed `spotify_art_on_web`. Within `within`, at most `max` bytes.
+    fn get(&self, url: &str, within: Duration, max: u64) -> R<Vec<u8>>;
+}
+
+/// Spotify's picture server, for real.
+pub struct SpotifyServer;
+
+/// The agent: https only, no redirect, no cookies (the feature is not built), no referrer, a plain name for a
+/// user agent. `https_only` is false only in the tests, which talk to a stand-in on this computer.
+fn agent(within: Duration, https_only: bool) -> Agent {
+    // ring, like the web link check and the version check (see adapters/web.rs)
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let tls = TlsConfig::builder().provider(TlsProvider::Rustls).unversioned_rustls_crypto_provider(Arc::new(provider)).build();
+    let config = Agent::config_builder().timeout_global(Some(within)).https_only(https_only).max_redirects(0).http_status_as_error(false).user_agent("sonostune").tls_config(tls).build();
+    Agent::new_with_config(config)
+}
+
+/// One GET with `agent`: only a 200 with a body of at most `max` bytes is a picture. The deadline is the agent's, and
+/// covers the connection, the handshake and the whole body. The errors say nothing of the address: they may be logged.
+fn get_with(agent: &Agent, url: &str, max: u64) -> R<Vec<u8>> {
+    let mut answer = agent.get(url).call().map_err(|e| if matches!(e, ureq::Error::Timeout(_)) { "took too long" } else { "no answer" })?;
+    if answer.status().as_u16() != 200 {
+        return Err("the server has no picture".into());
+    }
+    let body = answer.body_mut().with_config().limit(max).read_to_vec().map_err(|e| if matches!(e, ureq::Error::Timeout(_)) { "took too long" } else { "no picture, or too big" })?;
+    if body.is_empty() {
+        return Err("no picture".into());
+    }
+    Ok(body)
+}
+
+impl WebPicture for SpotifyServer {
+    fn get(&self, url: &str, within: Duration, max: u64) -> R<Vec<u8>> {
+        crate::adapters::demo::refuse()?;
+        let url = spotify_art_on_web(&Source::Spotify, url).ok_or("not Spotify's picture server")?;
+        get_with(&agent(within, true), &url, max)
+    }
+}
+
+/// The picture for the first address that gives one, tried in the order given. One deadline holds for all of them, and the
+/// limit for each. `speaker` is None when the speaker's address is a name: its own pictures are then skipped.
+pub fn fetch_first(addresses: &[ArtAddress], speaker: Option<SocketAddr>, web: &dyn WebPicture, timeout: Duration, max: u64) -> R<Vec<u8>> {
+    crate::adapters::demo::refuse()?;
+    let deadline = Instant::now() + timeout;
+    let mut last: Box<dyn std::error::Error + Send + Sync> = "no picture address".into();
+    for address in addresses {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("took too long".into());
+        }
+        let got = match address {
+            ArtAddress::Speaker(url) => match speaker {
+                Some(ip) => fetch(url, ip, left, max),
+                None => Err("the speaker has no IP number".into()),
+            },
+            // checked again here, so nothing but Spotify's picture host is ever asked, whatever the caller built
+            ArtAddress::Web(url) if spotify_art_on_web(&Source::Spotify, url).is_some() => web.get(url, left, max),
+            ArtAddress::Web(_) => Err("not Spotify's picture server".into()),
+        };
+        match got {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 /// A decoded picture: RGBA pixels, four bytes each, and its width and height.
@@ -269,6 +346,158 @@ mod tests {
         let t = Instant::now();
         assert!(fetch(&url, own(&url), Duration::from_millis(300), MAX_BYTES).is_err());
         assert!(t.elapsed() < Duration::from_secs(2), "the deadline holds");
+    }
+
+    // the https part: tests talk to a stand-in on this computer with an agent that allows http, and to a fake for the rest
+
+    fn web_get(url: &str, within: Duration, max: u64) -> R<Vec<u8>> {
+        get_with(&agent(within, false), url, max)
+    }
+
+    #[test]
+    fn the_web_agent_is_https_only_and_follows_no_redirect() {
+        let a = agent(TIMEOUT, true);
+        assert!(a.config().https_only());
+        assert_eq!(a.config().max_redirects(), 0);
+        // a plain http address is refused without a connection, the real getter checks the host too
+        let t = Instant::now();
+        assert!(get_with(&a, "http://127.0.0.1:1/image/a", MAX_BYTES).is_err());
+        assert!(SpotifyServer.get("http://i.scdn.co/image/a", TIMEOUT, MAX_BYTES).is_err());
+        assert!(SpotifyServer.get("https://i.scdn.co.evil.example/image/a", TIMEOUT, MAX_BYTES).is_err());
+        assert!(t.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_web_picture_is_taken_when_the_answer_is_200() {
+        let url = serve(ok(b"pic"), NOW);
+        assert_eq!(web_get(&url, TIMEOUT, MAX_BYTES).unwrap(), b"pic");
+    }
+
+    #[test]
+    fn a_web_answer_that_is_not_a_picture_is_refused() {
+        for reply in [&b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"[..], b"HTTP/1.1 500 Oops\r\nContent-Length: 2\r\n\r\nno"] {
+            let url = serve(reply.to_vec(), NOW);
+            assert!(web_get(&url, TIMEOUT, MAX_BYTES).is_err());
+        }
+        let url = serve(ok(b""), NOW);
+        assert!(web_get(&url, TIMEOUT, MAX_BYTES).is_err(), "an empty body is no picture");
+    }
+
+    #[test]
+    fn a_web_redirect_is_not_followed() {
+        // a second server stands in for the place it points at: it must never be asked
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let to = other.local_addr().unwrap();
+        let url = serve(format!("HTTP/1.1 302 Found\r\nLocation: http://{to}/x\r\nContent-Length: 0\r\n\r\n").into_bytes(), NOW);
+        assert!(web_get(&url, TIMEOUT, MAX_BYTES).is_err());
+        thread::sleep(Duration::from_millis(100));
+        assert!(other.accept().is_err(), "nobody knocked on the place the redirect named");
+    }
+
+    #[test]
+    fn a_web_picture_over_the_limit_is_refused() {
+        let url = serve(ok(&vec![7u8; 10_000]), NOW);
+        assert!(web_get(&url, TIMEOUT, 9_999).is_err());
+        let url = serve(ok(&vec![7u8; 10_000]), NOW);
+        assert_eq!(web_get(&url, TIMEOUT, 10_000).unwrap().len(), 10_000, "exactly the limit is fine");
+        // no length given and no end: it stops at the limit
+        let url = serve(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".iter().copied().chain(std::iter::repeat_n(7u8, 100_000)).collect(), NOW);
+        assert!(web_get(&url, TIMEOUT, 1_000).is_err());
+    }
+
+    #[test]
+    fn a_web_host_that_goes_quiet_is_given_up_on() {
+        let url = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab".to_vec(), Duration::from_secs(3));
+        let t = Instant::now();
+        assert!(web_get(&url, Duration::from_millis(300), MAX_BYTES).is_err());
+        assert!(t.elapsed() < Duration::from_secs(2), "the deadline holds for the body too");
+        // and a host that never answers at all
+        let silent = serve(Vec::new(), Duration::from_secs(3));
+        let t = Instant::now();
+        assert!(web_get(&silent, Duration::from_millis(300), MAX_BYTES).is_err());
+        assert!(t.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_errors_never_hold_the_address() {
+        let url = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(), NOW);
+        let secret = format!("{url}?sn=SECRET");
+        for r in [web_get(&secret, TIMEOUT, MAX_BYTES), web_get("http://127.0.0.1:1/x?sn=SECRET", Duration::from_millis(300), MAX_BYTES)] {
+            assert!(!r.unwrap_err().to_string().contains("SECRET"));
+        }
+    }
+
+    use std::sync::Mutex;
+
+    /// Stands in for the internet: gives `reply` and notes every address it was asked for.
+    struct FakeWeb {
+        reply: Result<Vec<u8>, &'static str>,
+        asked: Mutex<Vec<String>>,
+    }
+    impl FakeWeb {
+        fn new(reply: Result<Vec<u8>, &'static str>) -> FakeWeb {
+            FakeWeb { reply, asked: Mutex::new(Vec::new()) }
+        }
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+    impl WebPicture for FakeWeb {
+        fn get(&self, url: &str, _: Duration, _: u64) -> R<Vec<u8>> {
+            self.asked.lock().unwrap().push(url.to_string());
+            self.reply.clone().map_err(|e| e.into())
+        }
+    }
+
+    const SPOTIFY: &str = "https://i.scdn.co/image/ab67616d";
+
+    #[test]
+    fn a_404_from_the_speaker_is_followed_by_spotifys_picture() {
+        let gone = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(), NOW);
+        let web = FakeWeb::new(Ok(b"cover".to_vec()));
+        let got = fetch_first(&[ArtAddress::Speaker(gone.clone()), ArtAddress::Web(SPOTIFY.into())], Some(own(&gone)), &web, TIMEOUT, MAX_BYTES);
+        assert_eq!(got.unwrap(), b"cover");
+        assert_eq!(web.asked(), vec![SPOTIFY.to_string()]);
+    }
+
+    #[test]
+    fn a_picture_from_the_speaker_means_the_internet_is_not_asked() {
+        let url = serve(ok(b"own"), NOW);
+        let web = FakeWeb::new(Ok(b"cover".to_vec()));
+        assert_eq!(fetch_first(&[ArtAddress::Speaker(url.clone()), ArtAddress::Web(SPOTIFY.into())], Some(own(&url)), &web, TIMEOUT, MAX_BYTES).unwrap(), b"own");
+        assert!(web.asked().is_empty());
+    }
+
+    #[test]
+    fn both_failing_is_an_error_and_a_speaker_without_an_ip_number_goes_straight_to_the_web() {
+        let gone = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(), NOW);
+        let web = FakeWeb::new(Err("no answer"));
+        assert!(fetch_first(&[ArtAddress::Speaker(gone.clone()), ArtAddress::Web(SPOTIFY.into())], Some(own(&gone)), &web, TIMEOUT, MAX_BYTES).is_err());
+        assert_eq!(web.asked().len(), 1);
+        assert!(fetch_first(&[], None, &web, TIMEOUT, MAX_BYTES).is_err());
+        let web = FakeWeb::new(Ok(b"cover".to_vec()));
+        assert_eq!(fetch_first(&[ArtAddress::Speaker("http://192.168.1.20:1400/x".into()), ArtAddress::Web(SPOTIFY.into())], None, &web, TIMEOUT, MAX_BYTES).unwrap(), b"cover");
+    }
+
+    #[test]
+    fn a_web_address_that_is_not_spotifys_never_reaches_the_getter() {
+        let web = FakeWeb::new(Ok(b"cover".to_vec()));
+        for u in ["http://i.scdn.co/image/a", "https://i.scdn.co.evil.example/image/a", "https://example.com/a", "https://user@i.scdn.co/image/a", "https://i.scdn.co:8443/image/a", "http://127.0.0.1:1400/x"] {
+            assert!(fetch_first(&[ArtAddress::Web(u.into())], None, &web, TIMEOUT, MAX_BYTES).is_err(), "{u}");
+        }
+        assert!(web.asked().is_empty());
+    }
+
+    #[test]
+    fn one_deadline_holds_for_every_address() {
+        let slow = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab".to_vec(), Duration::from_secs(3));
+        let web = FakeWeb::new(Ok(b"cover".to_vec()));
+        let t = Instant::now();
+        // the speaker eats the whole time, so the internet is not asked at all
+        assert!(fetch_first(&[ArtAddress::Speaker(slow.clone()), ArtAddress::Web(SPOTIFY.into())], Some(own(&slow)), &web, Duration::from_millis(300), MAX_BYTES).is_err());
+        assert!(t.elapsed() < Duration::from_secs(2));
+        assert!(web.asked().is_empty());
     }
 
     #[test]
