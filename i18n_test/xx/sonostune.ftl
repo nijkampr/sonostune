@@ -1570,9 +1570,17 @@ measure-cant-check-group = xx: Couldn't check whether { $room } is grouped with 
 measure-internal-group = xx: sonostune hit an internal error while taking the room out of its group
 measure-internal = xx: sonostune hit an internal error during the measurement
 measure-in-group = xx: { $room } is in its group.
-# { $label } is what played before, for example "TV" or a file name.
-measure-not-back-source = xx: The speaker is not back on { $label }. Switch it back in the Sonos app.
-measure-still-noise = xx: The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+measure-not-back-source = { $kind ->
+    [session] xx: The speaker is not back on { $label }. Start it again in its app. If it does not start, choose the speaker again in that app.
+   *[other] xx: The speaker is not back on { $label }. Switch it back in the Sonos app.
+  }
+
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+measure-still-noise = { $kind ->
+    [session] xx: The speaker is still on the test noise. Start { $label } again in its app. If it does not start, choose the speaker again in that app.
+   *[other] xx: The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
+  }
 # { $name } is the name of a setting. { $got } is how it is now and { $want } how it was.
 measure-setting-differs = xx: The { $name } setting is { $got }, and it was { $want }. Set it back to { $want }.
 measure-volume-differs = xx: The volume is { $got }, and it was { $want }. Set it back to { $want }.
@@ -2318,6 +2326,22 @@ measure-log-stop-unconfirmed = { $kind ->
    *[other] xx: The speaker was asked to stop what played, but sonostune could not check that it did. If it is stopped, start it again yourself, in the Sonos app.
   }
 
+# Said after everything is put back, only when the speaker was seen to stop, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-stopped = { $kind ->
+    [queue] xx: The queue is stopped.
+    [line-in] xx: The line-in is stopped.
+    [radio] xx: The radio is stopped.
+    [session] xx: { $source } is stopped.
+    [other] xx: What played before ({ $source }) is stopped.
+   *[unknown] xx: What played before is stopped.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unchecked = { $kind ->
+    [session] xx: The speaker was asked to stop { $source }, but sonostune could not check that it did.
+   *[other] xx: The speaker was asked to stop what played, but sonostune could not check that it did.
+  }
+
 # { $secs } is a number of seconds.
 measure-log-silence = xx: listening to the room for { $secs } s (silence)
 
@@ -2340,10 +2364,10 @@ measure-item-not-restored = xx: { $what } NOT restored (is { $got }, was { $want
 measure-item-unverified = xx: { $what } unverified (couldn't read the speaker)
 
 # { $why } is the reason from the computer.
-measure-source-not-restored = xx: NOT restored ({ $why }): switch it back in the Sonos app
+measure-source-not-restored = xx: NOT restored ({ $why })
 
 # { $label } is the name of a source.
-measure-source-still = xx: NOT restored (still on { $label }): switch it back in the Sonos app
+measure-source-still = xx: NOT restored (still on { $label })
 
 # { $label } is the name of a source.
 measure-source-unverified = xx: { $label } (unverified: couldn't read it back)
@@ -3453,8 +3477,8 @@ recover-announce-start-by-hand = xx: { $what } was playing before the announceme
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
 recover-measure-start-by-hand = xx: { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. The speaker is now set to { $now }. Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
 
-# { $room } is a room name. Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement.
-recover-measure-stopped = xx: The measurement of { $room } was cut short. If music was playing, it was stopped for the quiet part, and it stays stopped. Start it again yourself, in the Sonos app. If it is music from an app like Spotify, start it in that app. If it does not start, choose the speaker again in that app.
+# Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement. It follows the sentence that says the measurement ended early, so it does not say that again.
+recover-measure-stopped = xx: If music was playing, it was stopped for the quiet part, and it stays stopped. Start it again yourself, in the Sonos app. If it is music from an app like Spotify, start it in that app. If it does not start, choose the speaker again in that app.
 
 # Said after a measurement was cut short during the noise, when the speaker is on its source again but it is not started. { $kind } is a key the program picks (queue, line-in, radio, or any other): keep the keys.
 recover-measure-source-stopped = { $kind ->

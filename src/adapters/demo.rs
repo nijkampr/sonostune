@@ -805,6 +805,12 @@ mod tests {
         assert!(super::switch_on(Some(OsStr::new("yes"))));
     }
 
+    #[test]
+    fn the_dutch_demo_room_is_called_demokamer() {
+        crate::i18n::tests::in_language("nl", || assert_eq!(player().room, "Demokamer"));
+        crate::i18n::tests::in_language("en", || assert_eq!(player().room, "Demo room"));
+    }
+
     use super::*;
     use crate::app::{control, volume};
     use crate::domain::{Setting, Value};

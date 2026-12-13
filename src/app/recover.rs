@@ -701,7 +701,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
         if tv_stopped && sp.play().is_ok() && sp.transport().is_ok_and(|t| t == "PLAYING") {
             restored.push(msg!("recover-item-tv-start"));
         } else {
-            info.push(msg!("recover-measure-stopped", room = clean_text(room)));
+            info.push(msg!("recover-measure-stopped"));
         }
     }
     Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info }
@@ -1465,6 +1465,18 @@ mod tests {
 
     fn fade_note(started: bool) -> Note {
         Note { job: Job::Fade(crate::domain::note::Fade { before: 30, low: 0, high: 30, started, restore: true }), ..auto_note() }
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_words_for_a_source_selected_again_but_not_started_are_exact_for_every_kind() {
+        let said = |uri: &str| source_not_started(uri);
+        assert_eq!(said("x-sonosapi-stream:s1?sid=254&sn=7"), "The radio is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.");
+        assert_eq!(said("x-rincon-queue:RINCON_FAKE01400#0"), "The queue is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.");
+        assert_eq!(said("x-rincon-stream:RINCON_FAKE01400"), "The line-in is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.");
+        assert_eq!(said("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c"), "What played before is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.");
+        // no address is ever part of the words
+        assert!(!said("x-sonosapi-stream:s1?sid=254&sn=7").contains("sid="));
     }
 
     #[test]

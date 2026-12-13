@@ -381,12 +381,16 @@ pub fn measure_staged(
     let label = clean_text(&plain_source_label(&target.uri));
     // what is not back, in words for the person, each with what to do; the log line below keeps the short form
     let mut problems: Vec<String> = Vec::new();
+    // when the source is not back the error below has the advice, so the log only says what happened
+    let mut source_problem = false;
     let source = if let Err(e) = set {
         // the cause is for the log; the person gets plain words
-        problems.push(msg!("measure-not-back-source", label = label.as_str()));
+        source_problem = true;
+        problems.push(msg!("measure-not-back-source", kind = was_kind, label = label.as_str()));
         msg!("measure-source-not-restored", why = e.to_string())
     } else if stuck {
-        problems.push(msg!("measure-still-noise", label = label.as_str()));
+        source_problem = true;
+        problems.push(msg!("measure-still-noise", kind = was_kind, label = label.as_str()));
         msg!("measure-source-still", label = clean_text(&plain_source_label(&now)))
     } else if now.is_empty() {
         msg!("measure-source-unverified", label = label.as_str())
@@ -430,11 +434,13 @@ pub fn measure_staged(
     // be stopped when the speaker was seen to stop it and says so after the put-back too.
     if stopped_it.get() != Stop::Not && (was_session || !needs_play(&target.uri)) {
         let still_stopped = sp.transport().is_ok_and(|t| t != "PLAYING" && t != "TRANSITIONING");
-        if stopped_it.get() == Stop::Seen && still_stopped {
-            log(&msg!("measure-log-start-again", kind = was_kind, source = was_name.as_str()));
-        } else {
-            log(&msg!("measure-log-stop-unconfirmed", kind = was_kind, source = was_name.as_str()));
-        }
+        let seen = stopped_it.get() == Stop::Seen && still_stopped;
+        log(&match (seen, source_problem) {
+            (true, false) => msg!("measure-log-start-again", kind = was_kind, source = was_name.as_str()),
+            (true, true) => msg!("measure-log-stopped", kind = was_kind, source = was_name.as_str()),
+            (false, false) => msg!("measure-log-stop-unconfirmed", kind = was_kind, source = was_name.as_str()),
+            (false, true) => msg!("measure-log-stop-unchecked", kind = was_kind, source = was_name.as_str()),
+        });
     }
     let by_hand = match group {
         Some(Err(by_hand)) => Some(by_hand),
@@ -1956,7 +1962,12 @@ mod tests {
         let fresh = MemStore::default();
         fresh.put_note_text(ME, &note);
         let said = said(recover::recover_locked(&base, &fresh));
-        assert!(said.contains("cut short") && said.contains("Start it again yourself") && said.contains("choose the speaker again in that app"), "{said}");
+        assert!(said.contains("stopped for the quiet part") && said.contains("Start it again yourself") && said.contains("choose the speaker again in that app"), "{said}");
+        // it is said once that the run ended early: the first sentence says it, the second does not say it again
+        assert_eq!(
+            said,
+            "Last time the measurement of Fake Room ended before it finished (sonostune was closed or the computer lost power). If music was playing, it was stopped for the quiet part, and it stays stopped. Start it again yourself, in the Sonos app. If it is music from an app like Spotify, start it in that app. If it does not start, choose the speaker again in that app."
+        );
         assert_eq!((base.media().unwrap().uri.as_str(), base.state().volume), (QUEUE, 30));
         assert_eq!(fresh.note_count(), 0, "the note is gone");
     }
@@ -1984,7 +1995,7 @@ mod tests {
         let fresh = MemStore::default();
         fresh.put_note_text(ME, &note);
         let said = said(recover::recover_locked(&base, &fresh));
-        assert!(said.contains("cut short") && said.contains("stays stopped") && said.contains("Start it again yourself"), "{said}");
+        assert!(said.contains("stopped for the quiet part") && said.contains("stays stopped") && said.contains("Start it again yourself"), "{said}");
         assert!(!said.contains("before it changed anything"), "{said}");
         assert_eq!(fresh.note_count(), 0);
     }
@@ -2012,7 +2023,7 @@ mod tests {
         let fresh = MemStore::default();
         fresh.put_note_text(ME, &note);
         let said = said(recover::recover_locked(&base, &fresh));
-        assert!(!said.contains("cut short"), "{said}");
+        assert!(!said.contains("stopped for the quiet part"), "{said}");
         assert_eq!(base.state().volume, 45, "their volume is left alone");
     }
 
@@ -2676,11 +2687,11 @@ mod tests {
         let (dead, store) = killed_in_the_quiet_room(&tuned_off(60), &quick(), FakeSpeaker::new());
         dead.fail_reading(&[Setting::Trueplay]);
         let Recovery::Pending(m) = recover::recover_locked(&dead, &store) else { panic!("an unread setting is pending") };
-        assert!(m.contains("couldn't read Trueplay") && !m.contains("cut short"), "{m}");
+        assert!(m.contains("couldn't read Trueplay") && !m.contains("stopped for the quiet part"), "{m}");
         // read again, the music line is the only thing left to say
         dead.fail_reading(&[]);
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("cut short"), "{m}");
+        assert!(m.contains("stopped for the quiet part"), "{m}");
     }
 
     #[test]
@@ -2689,7 +2700,7 @@ mod tests {
         base.leave().unwrap();
         let (dead, store) = killed_in_the_quiet_room(&follower(), &ungrouping(), base);
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("group back") && !m.contains("cut short"), "{m}");
+        assert!(m.contains("group back") && !m.contains("stopped for the quiet part"), "{m}");
         assert_eq!(dead.grouped_with().unwrap(), names(&["Kitchen", "Office"]));
     }
 
@@ -2700,7 +2711,7 @@ mod tests {
         let (dead, store) = killed_in_the_quiet_room(&follower(), &ungrouping(), base);
         dead.fail_group_check(true);
         let Recovery::Pending(m) = recover::recover_locked(&dead, &store) else { panic!("the group is not known to be back: pending") };
-        assert!(m.contains("couldn't check which rooms Fake Room plays with") && m.contains("sonostune --room") && !m.contains("cut short"), "{m}");
+        assert!(m.contains("couldn't check which rooms Fake Room plays with") && m.contains("sonostune --room") && !m.contains("stopped for the quiet part"), "{m}");
     }
 
     #[test]
@@ -3113,11 +3124,100 @@ mod tests {
         sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
         let mut mic = mic;
         let o = Opts { force: true, anyway: true, ..quick() };
-        let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("not back on Spotify"), "{e}");
+        let mut lines = Vec::new();
+        let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap_err().to_string();
+        assert!(!lines.iter().any(|l| l.to_lowercase().contains("switch it back")), "the log does not give the other advice: {lines:?}");
+        assert!(e.contains("The speaker is not back on Spotify. Start it again in its app. If it does not start, choose the speaker again in that app."), "{e}");
+        assert!(!e.contains("Sonos app"), "one advice, not two: {e}");
         assert!(!e.contains("6f3a9c") && !e.contains("vli"), "the address is never shown: {e}");
     }
 
+
+    /// Everything a person reads from a run: the log lines, then the error.
+    fn all_said(sp: &Arc<FakeSpeaker>, o: &Opts) -> String {
+        let (lines, e) = told(sp, o);
+        lines.into_iter().chain(e).collect::<Vec<_>>().join("\n")
+    }
+
+    const SESSION: &str = "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c";
+    const APP_ADVICE: &str = "choose the speaker again in that app";
+
+    #[test]
+    fn app_music_that_is_not_back_gives_its_advice_once_in_everything_the_person_reads() {
+        let anyway = || Opts { force: true, anyway: true, ..quick() };
+        // the speaker refuses the source: the error has the advice, the log only says it stopped
+        let sp = room_playing(SESSION);
+        let said = all_said(&sp, &anyway());
+        assert_eq!(said.matches(APP_ADVICE).count(), 1, "{said}");
+        assert!(said.contains("Spotify is stopped."), "the log still says the music was stopped: {said}");
+        assert!(said.contains("The speaker is not back on Spotify. Start it again in its app."), "{said}");
+        // the speaker says yes and stays on the noise (the stuck branch, with a session source)
+        let sp = room_playing(SESSION);
+        sp.ignore_set_media(true);
+        let said = all_said(&sp, &anyway());
+        assert_eq!(said.matches(APP_ADVICE).count(), 1, "{said}");
+        assert!(said.contains("The speaker is still on the test noise. Start Spotify again in its app."), "{said}");
+        assert!(said.contains("Spotify is stopped."), "{said}");
+        // the stop was not seen: the log says so without advice, the error has it
+        let sp = room_playing(SESSION);
+        sp.fail_transport(true);
+        let said = all_said(&sp, &anyway());
+        assert_eq!(said.matches(APP_ADVICE).count(), 1, "{said}");
+        assert!(said.contains("could not check that it did"), "the log still says it could not check: {said}");
+        assert!(said.contains("The speaker is not back on Spotify."), "{said}");
+    }
+
+    #[test]
+    fn music_that_is_back_in_order_gives_its_advice_once_in_the_log() {
+        // the queue is put back fine: the log line is the only place with the advice
+        let said = all_said(&room_playing(QUEUE), &forced());
+        assert_eq!(said.matches("Start it again yourself, in the Sonos app.").count(), 1, "{said}");
+        assert!(!said.contains("Switch it back"), "{said}");
+        // the stop was not seen, and nothing else is wrong: the log line has the advice, once
+        let sp = room_playing(QUEUE);
+        sp.fail_transport(true);
+        let said = all_said(&sp, &forced());
+        assert_eq!(said.matches("start it again yourself, in the Sonos app").count(), 1, "{said}");
+        assert!(said.contains("could not check that it did"), "{said}");
+    }
+
+    #[test]
+    fn a_room_with_nothing_selected_ends_on_the_tv_input_or_the_queue_because_a_source_cannot_be_unselected() {
+        // A speaker that was never given anything has an empty address. The put-back can only select something, so it
+        // takes the TV input (silent until the TV talks) or, without a TV, the queue (the speaker's own, empty at first).
+        // Selecting an empty address has not been tried on a real speaker, so nothing tries it.
+        for (tv, ends_on) in [(true, "x-sonos-htastream:"), (false, "x-rincon-queue:")] {
+            let sp = FakeSpeaker::new();
+            sp.edit(|s| {
+                s.volume = 30;
+                s.format = AudioFormat(0);
+                s.caps = Capabilities { tv, ..s.caps };
+                s.transport = "STOPPED".into();
+            });
+            sp.set_media(&crate::domain::Media { uri: String::new(), meta: String::new() }).unwrap();
+            let (host, store) = (FakeHost::default(), MemStore::default());
+            let mut mic = mic;
+            let mut lines = Vec::new();
+            measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+            let after = sp.media().unwrap().uri;
+            assert!(after.starts_with(ends_on), "tv {tv}: {after}");
+            assert_eq!((sp.state().volume, store.note_count()), (30, 0));
+            // the log names where it ended, so the person can see it
+            assert!(lines.iter().any(|l| l.starts_with("put back:") && l.ends_with(if tv { "source TV" } else { "source queue" })), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_that_is_still_on_the_noise_gets_the_app_advice_and_the_rest_the_sonos_app() {
+        assert_eq!(
+            msg!("measure-still-noise", kind = "session", label = "Spotify"),
+            "The speaker is still on the test noise. Start Spotify again in its app. If it does not start, choose the speaker again in that app."
+        );
+        for kind in ["tv", "queue", "radio", "other"] {
+            assert_eq!(msg!("measure-still-noise", kind = kind, label = "TV"), "The speaker is still on the test noise. Switch it back to TV in the Sonos app.", "{kind}");
+            assert_eq!(msg!("measure-not-back-source", kind = kind, label = "TV"), "The speaker is not back on TV. Switch it back in the Sonos app.", "{kind}");
+        }
+    }
 
     fn radio() -> crate::domain::Media {
         crate::domain::Media { uri: "x-sonosapi-stream:s1?sid=254&sn=7".into(), meta: "<DIDL-Lite>SECRET-ACCOUNT-TOKEN</DIDL-Lite>".into() }

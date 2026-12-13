@@ -25,9 +25,9 @@ If the computer is offline, or GitHub does not answer, the message says so and w
 
 The download has `sonostune.desktop` and `sonostune.png` next to the program. To get sonostune in your app menu with its icon, run this in the unpacked folder:
 
-`mkdir -p ~/.local/share/applications && sed "s|^Exec=.*|Exec=$PWD/sonostune|; s|^Icon=.*|Icon=$PWD/sonostune.png|" sonostune.desktop > ~/.local/share/applications/sonostune.desktop`
+`mkdir -p ~/.local/share/applications && sed "s|^Exec=.*|Exec=\"$PWD/sonostune\"|; s|^Icon=.*|Icon=$PWD/sonostune.png|" sonostune.desktop > ~/.local/share/applications/sonostune.desktop`
 
-Run it again if you move the folder.
+The path is in quotes so a folder name with a space in it works. Run it again if you move the folder.
 
 ## Building it yourself
 

@@ -191,6 +191,18 @@ pub fn has_back_button(shell: Shell, screen: Screen, running: Running) -> bool {
     shell == Shell::Phone && parts(screen, running).contains(&Part::Back)
 }
 
+/// One turn of the window for the phone's Back: tell `back` whether the screen has a BACK button, and when Back came in
+/// since the last turn, do what the button does. True when it did. Nothing about the speaker is read here, so a lost
+/// connection (the room screen keeps the last state it read and says the connection is gone) changes nothing about Back.
+pub fn take_back(nav: &mut Nav, shell: Shell, running: Running, ctx: Option<&eframe::egui::Context>) -> bool {
+    super::back::set_can_go_back(has_back_button(shell, nav.screen(), running), ctx);
+    let asked = super::back::take();
+    if asked {
+        nav.back();
+    }
+    asked
+}
+
 /// What the window is doing to the speaker right now, which the phone screens must leave a way to stop.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Running {
@@ -486,7 +498,7 @@ pub(super) mod narrow {
 
     /// What may be cut short with "...": the titles and names of other people's things, whose length no message can know. Every other text
     /// (a button, a heading, a sentence) has to fit, or wrap.
-    const TITLES: [&str; 8] = ["A name that goes", "A favourite with", "Another very long", "Lantern Club", "Marit Okoye", "A room with a name", "Demo room", "Democamer"];
+    const TITLES: [&str; 8] = ["A name that goes", "A favourite with", "Another very long", "Lantern Club", "Marit Okoye", "A room with a name", "Demo room", "Demokamer"];
 
     /// Say if a text that is not a title or a name was cut short.
     /// A hint in a box as wide as the screen may be cut too, at the largest text size (`points` under 250): there is no room for more.
@@ -628,6 +640,45 @@ mod tests {
         }
         // the phone turned sideways: the wide window has no screens and no BACK button, whatever screen was kept
         assert!(!has_back_button(Shell::Wide, Screen::Sound, Running::default()));
+    }
+
+    #[test]
+    fn one_back_press_on_the_sound_screen_goes_to_the_room_whatever_the_connection_does() {
+        let _one_at_a_time = super::super::back::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use super::super::back;
+        let mut nav = Nav::default();
+        nav.open_sound();
+        // the window turns once (the connection may be lost by then: nothing here reads it) and Back comes in
+        assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert!(back::press(), "the phone's Back is taken");
+        assert!(take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(nav.screen(), Screen::Room, "one press is enough");
+        // the next press has no screen to go back to: the app leaves, as for any app (once the window has turned and knows it)
+        assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert!(!back::press(), "Back on the room screen is left to the phone");
+        assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(nav.screen(), Screen::Room);
+        back::set_can_go_back(false, None);
+    }
+
+    #[test]
+    fn a_back_press_that_comes_in_before_the_window_turned_is_still_taken_once_the_screen_is_known() {
+        let _one_at_a_time = super::super::back::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use super::super::back;
+        let mut nav = Nav::default();
+        nav.open_sound();
+        // the window turned once and knows the screen has a BACK button; the press comes in; the next turn does the work
+        take_back(&mut nav, Shell::Phone, Running::default(), None);
+        assert!(back::press());
+        // the press waits for the window's next turn
+        assert_eq!(nav.screen(), Screen::Sound);
+        assert!(take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(nav.screen(), Screen::Room);
+        // the same on a wide window: it has no screens and no BACK button, so Back is not taken
+        nav.open_sound();
+        take_back(&mut nav, Shell::Wide, Running::default(), None);
+        assert!(!back::press());
+        back::set_can_go_back(false, None);
     }
 
     #[test]
