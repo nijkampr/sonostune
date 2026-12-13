@@ -10,7 +10,8 @@ Only the standard library; the emulator test runs it as `python3 -I scripts/andr
                                        tree does not say on which side)
   text  <ui.xml> <package>             print the text of the first text box
   above-ime <ui.xml> <window.txt> <package>
-                                       fail when the text box lies under the keyboard
+                                       fail when the text box lies under the keyboard, or the keyboard is showing and has no frame;
+                                       2 while no keyboard shows yet
   edges <ui.xml> <window.txt> <package> <portrait|landscape> [density]
                                        fail when a control is drawn under the status bar or the navigation bar
 
@@ -134,7 +135,7 @@ def without_last_anr(window_dump):
     """dumpsys window starts with a copy of the system as it was at the last ANR (an app that did not answer, often the launcher
     while the emulator boots): the windows, then the display contents, policy and sessions, all upright, whatever the screen does
     now. The live state starts at the last display contents header."""
-    if window_dump.lstrip().startswith("WINDOW MANAGER LAST ANR") and LIVE in window_dump:
+    if window_dump.lstrip().startswith("WINDOW MANAGER LAST ANR"):
         return LIVE + window_dump.rpartition(LIVE)[2]
     return window_dump
 
@@ -219,20 +220,31 @@ def edges(ui, window, package, orientation, density):
     return 1 if bad else 0
 
 
-IME = re.compile(r"ITYPE_IME|InputMethod|imeInsets")
+# The keyboard as the system's insets list it: "InsetsSource id=3 type=ime frame=[..] visibleFrame=[..] visible=true" (Android 13 and
+# later; Android 12 and older say type=ITYPE_IME). The input method's own window is not used: it can cover the whole screen.
+IME = re.compile(r"\btype=(?:ime|ITYPE_IME)\b")
+VISIBLE_FRAME = re.compile(r"visibleFrame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+IME_SHOWING = re.compile(r"\bm(?:Is)?ImeShowing=true")
 
 
-def ime_frames(window_dump, height):
-    """The frames the system gives the keyboard: in the lower half of the screen, and not the whole width of nothing."""
+def ime_frames(window_dump):
+    """The part of the screen the keyboard covers now: the frames of the keyboard's insets that are visible (the visible part when
+    the system gives one), as [rect]. An empty frame, or one that is not visible, is a keyboard that is not up."""
     out = []
     for line in without_last_anr(window_dump).splitlines():
-        if not IME.search(line):
+        if not IME.search(line) or "visible=true" not in line:
             continue
-        for m in FRAME.finditer(line):
+        m = VISIBLE_FRAME.search(line) or FRAME.search(line)
+        if m:
             r = tuple(int(g) for g in m.groups())
-            if r[2] > r[0] and r[3] > r[1] and r[1] > height // 2 and r not in out:
+            if r[2] > r[0] and r[3] > r[1] and r not in out:
                 out.append(r)
     return out
+
+
+def ime_showing(window_dump):
+    """Does the system say the keyboard is showing (as it is now, not as it was at the last ANR)?"""
+    return bool(IME_SHOWING.search(without_last_anr(window_dump)))
 
 
 def above_ime(ui, window, package):
@@ -247,20 +259,22 @@ def above_ime(ui, window, package):
     if not boxes:
         print("not ready: no text box in the tree")
         return 2
-    height = max(r[3] for n in found for r in [rect(n.get("bounds"))] if r)
     try:
         with open(window, errors="replace") as f:
-            frames = ime_frames(f.read(), height)
+            dump = f.read()
     except OSError:
-        frames = []
+        dump = ""
+    frames = ime_frames(dump)
     if not frames:
-        print("WARNING: the system did not give the keyboard's frame, so the box was not checked against it")
-        print("::warning::android-ui above-ime: no keyboard frame in dumpsys window, the box was not checked against the keyboard")
-        return 0
+        if ime_showing(dump):
+            print("the system says the keyboard is showing but gave no frame for it, so the box could not be checked against it")
+            return 1
+        print("not ready: the system does not show a keyboard yet")
+        return 2
     bad = [(b, f) for b in boxes for f in frames if meets(b, f)]
     for b, f in bad:
         print(f"the text box at {b} lies under the keyboard at {f}")
-    print(f"{len(boxes)} text box(es) {boxes}, checked against the keyboard frame(s) {frames}: all above")
+    print(f"{len(boxes)} text box(es) {boxes}, checked against the keyboard frame(s) {frames}: {'under it' if bad else 'all above'}")
     return 1 if bad else 0
 
 
