@@ -62,8 +62,9 @@ The owner sets the cap in the kickoff message. Without one, ask before starting 
    - Both fail on a PR that is not open, so run them before merging, never after.
    - They print the merge state but do not judge it. A PR that is `DIRTY` (conflicts) or `BEHIND` (out of date with `main`) is not merged until it is fixed.
 3. A fresh reviewer per round. If any lens fails, or CI is red, the builder (or a new one) fixes it and pushes; a new reviewer starts at once on the new head, in parallel with CI again. Repeat until every lens passes and CI is green on the same SHA.
-4. The coordinator merges when `ci-ok` is green and the review passed on the same SHA, no separate go needed. Never on red or pending CI, never with `--admin`. Use `gh pr merge <pr> --squash --delete-branch --match-head-commit <full sha the reviewer saw>`: the history is squash merges, and the merge itself then refuses a newer head.
-5. Post the resolution comment, close the issue, update the ledger.
+4. A PR that changes phone screens runs `android-e2e` on its branch (`gh workflow run android-e2e.yml --ref <branch>`) and waits for green on both Android versions before the merge: that test is not part of `ci-ok` and does not run on PRs.
+5. The coordinator merges when `ci-ok` is green and the review passed on the same SHA, no separate go needed. Never on red or pending CI, never with `--admin`. Use `gh pr merge <pr> --squash --delete-branch --match-head-commit <full sha the reviewer saw>`: the history is squash merges, and the merge itself then refuses a newer head.
+6. Post the resolution comment, close the issue, update the ledger.
 
 If CI is red, send the failure to the builder, who fixes it, runs the checks and pushes. Never push to `main`.
 
