@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon/icon.svg" alt="The sonostune icon: five level bars on a near black square, the middle one light blue" width="96"></p>
+
 <p align="center"><img src="docs/hero.svg" alt="sonostune: tune a Sonos speaker from your computer, and see what Trueplay changed in your room" width="880"></p>
 
 sonostune is a small Sonos client for your computer. It talks to the speaker directly on your own network, with no account, no cloud and no app store. You get one program with a window and a command line.
