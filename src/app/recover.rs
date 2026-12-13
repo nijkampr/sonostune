@@ -1018,6 +1018,21 @@ mod tests {
     }
 
     #[test]
+    fn recover_puts_back_speech_off_with_the_level_it_had() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // the rule turned speech on at level 3, from off with level 4
+        sp.edit(|s| s.speech = crate::domain::Speech::High);
+        let note = Note { job: Job::Auto { before: vec![(Setting::Speech, Value::Speech(crate::domain::Speech::OffAt(4)))], wrote: vec![(Setting::Speech, Value::Speech(crate::domain::Speech::High))], group: None, played: None }, ..auto_note() };
+        // through the file form, as a note really comes back
+        let note = Note::from_text(&note.to_text()).unwrap();
+        store.save_note(&note).unwrap();
+        let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("the note is put back") };
+        assert!(said.contains("Put back: speech enhancement to off"), "{said}");
+        assert_eq!(sp.state().speech.kept_level(), Some(4));
+        assert_eq!(sp.state().speech, crate::domain::Speech::Off);
+    }
+
+    #[test]
     fn a_rule_that_could_not_read_the_light_keeps_only_the_light_and_never_writes_what_went_back_again() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         // the rule switched the sub from 4 to 0 and the light from on to off

@@ -945,7 +945,7 @@ impl Speaker for FakeSpeaker {
             (Setting::Night, Value::On(b)) => st.night = b,
             (Setting::Light, Value::On(b)) => st.light = Some(b),
             (Setting::Lock, Value::On(b)) => st.lock = Some(b),
-            (Setting::Speech, Value::Speech(s)) => st.speech = s,
+            (Setting::Speech, Value::Speech(s)) => st.speech = st.speech.after_write(s),
             (Setting::Trueplay, Value::On(_)) if st.trueplay == Trueplay::NotTuned => {
                 return Err("SetRoomCalibrationStatus failed (HTTP 500, UPnP 800)".into())
             }

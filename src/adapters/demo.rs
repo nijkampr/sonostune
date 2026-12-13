@@ -354,7 +354,7 @@ impl Speaker for DemoSpeaker {
             (Setting::Night, Value::On(b)) => st.night = b,
             (Setting::Light, Value::On(b)) => st.light = Some(b),
             (Setting::Lock, Value::On(b)) => st.lock = Some(b),
-            (Setting::Speech, Value::Speech(s)) => st.speech = s,
+            (Setting::Speech, Value::Speech(s)) => st.speech = st.speech.after_write(s),
             (Setting::Trueplay, Value::On(b)) => st.trueplay = if b { Trueplay::On } else { Trueplay::Off },
             (Setting::TvVolume, Value::TvVolume(_)) => {}
             // the demo has no surround speakers and no amp: like a real soundbar, it has nothing to write these to

@@ -58,11 +58,16 @@ pub enum Needs {
     Tuning,
 }
 
-/// Speech enhancement. Sonos stores it as a switch plus a dialog level 1 to 4.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Speech enhancement. Sonos stores it as a switch plus a dialog level 1 to 4, and the level stays when the switch
+/// is off. `Off` is off with no level to keep. `OffAt` is off with the level that is still in the speaker, so
+/// an undo can put it back (the person who switches speech on in the Sonos app later gets that level).
+/// Two offs are equal whatever level they keep: the level is memory, not a setting anyone hears.
+#[derive(Clone, Copy, Debug, Default, Eq)]
 pub enum Speech {
     #[default]
     Off,
+    /// Off, with this dialog level (1 to 4) kept in the speaker.
+    OffAt(u8),
     Low,
     Medium,
     High,
@@ -255,12 +260,47 @@ fn switch(t: &str) -> Option<bool> {
     }
 }
 
+impl PartialEq for Speech {
+    fn eq(&self, other: &Speech) -> bool {
+        std::mem::discriminant(&self.plain()) == std::mem::discriminant(&other.plain())
+    }
+}
+
 impl Speech {
     pub const ALL: [Speech; 5] = [Speech::Off, Speech::Low, Speech::Medium, Speech::High, Speech::Max];
 
+    /// Without the kept level: what a saved profile or a shared one says.
+    pub fn plain(self) -> Speech {
+        match self {
+            Speech::OffAt(_) => Speech::Off,
+            other => other,
+        }
+    }
+
+    /// The level kept in the speaker while it is off.
+    pub fn kept_level(self) -> Option<u8> {
+        match self {
+            Speech::OffAt(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Both off, and each keeping a different level.
+    pub fn keeps_other_level(self, other: Speech) -> bool {
+        matches!((self.kept_level(), other.kept_level()), (Some(a), Some(b)) if a != b)
+    }
+
+    /// What the speaker holds after `new` is written over `self`: switching off keeps the level it had, as the speaker does.
+    pub fn after_write(self, new: Speech) -> Speech {
+        match (new, self.dialog_level().map(|n| n as u8).or(self.kept_level())) {
+            (Speech::Off, Some(n)) => Speech::OffAt(n),
+            (new, _) => new,
+        }
+    }
+
     pub fn word(self) -> &'static str {
         match self {
-            Speech::Off => "off",
+            Speech::Off | Speech::OffAt(_) => "off",
             Speech::Low => "low",
             Speech::Medium => "med",
             Speech::High => "high",
@@ -271,6 +311,11 @@ impl Speech {
     pub fn parse(t: &str) -> Option<Speech> {
         Some(match t {
             "off" | "0" => Speech::Off,
+            // the form the undo file, the notes and a backup keep: off, with the level still in the speaker
+            "off:1" => Speech::OffAt(1),
+            "off:2" => Speech::OffAt(2),
+            "off:3" => Speech::OffAt(3),
+            "off:4" => Speech::OffAt(4),
             "low" | "1" => Speech::Low,
             "med" | "medium" | "2" => Speech::Medium,
             "high" | "on" | "3" => Speech::High,
@@ -282,6 +327,7 @@ impl Speech {
     /// From the speaker's two values: the switch and the dialog level.
     pub fn from_device(enabled: bool, level: i64) -> Speech {
         match (enabled, level) {
+            (false, 1..=4) => Speech::OffAt(level as u8),
             (false, _) => Speech::Off,
             (true, 1) => Speech::Low,
             (true, 2) => Speech::Medium,
@@ -290,10 +336,10 @@ impl Speech {
         }
     }
 
-    /// The dialog level to write, or None for off.
+    /// The dialog level to write for a speech that is on, or None for off.
     pub fn dialog_level(self) -> Option<i64> {
         match self {
-            Speech::Off => None,
+            Speech::Off | Speech::OffAt(_) => None,
             Speech::Low => Some(1),
             Speech::Medium => Some(2),
             Speech::High => Some(3),
@@ -336,11 +382,20 @@ impl MusicMode {
 }
 
 impl Value {
+    /// Without a speech level kept while off: what a profile holds.
+    pub fn plain(self) -> Value {
+        match self {
+            Value::Speech(s) => Value::Speech(s.plain()),
+            other => other,
+        }
+    }
+
     /// The text form used on the command line and in profile files.
     pub fn text(self) -> String {
         match self {
             Value::Level(n) => n.to_string(),
             Value::On(b) => if b { "on" } else { "off" }.to_string(),
+            Value::Speech(Speech::OffAt(n)) => format!("off:{n}"),
             Value::Speech(s) => s.word().to_string(),
             Value::TvVolume(None) => "off".to_string(),
             Value::TvVolume(Some(n)) => n.to_string(),
@@ -409,6 +464,38 @@ mod tests {
         }
         let e = Setting::Speech.parse("loud").unwrap_err();
         assert!(e.contains("off | low"), "a bad speech level explains itself: {e}");
+    }
+
+    #[test]
+    fn the_level_kept_while_speech_is_off_is_read_written_and_compared_as_off() {
+        assert_eq!(Speech::from_device(false, 4), Speech::OffAt(4));
+        assert_eq!(Speech::from_device(false, 0), Speech::Off, "a speaker without a dialog level keeps none");
+        assert_eq!(Speech::from_device(false, 9), Speech::Off, "a level outside 1 to 4 is not kept");
+        // still off to everything that only asks if it is on, and still the same word
+        assert_eq!(Speech::OffAt(4), Speech::Off);
+        assert_ne!(Speech::OffAt(4), Speech::High);
+        assert_eq!(Speech::OffAt(4).word(), "off");
+        assert_eq!(Speech::OffAt(4).dialog_level(), None);
+        assert_eq!((Speech::OffAt(4).kept_level(), Speech::Off.kept_level(), Speech::Max.kept_level()), (Some(4), None, None));
+        // the text kept in files round-trips, and a file from before the level still reads as plain off
+        let v = Value::Speech(Speech::OffAt(4));
+        assert_eq!(v.text(), "off:4");
+        assert_eq!(Setting::Speech.parse("off:4").map(|v| v.text()), Ok("off:4".to_string()));
+        assert_eq!(Setting::Speech.parse("off").map(|v| v.text()), Ok("off".to_string()));
+        assert!(Setting::Speech.parse("off:5").is_err() && Setting::Speech.parse("off:0").is_err());
+        assert_eq!(v.plain().text(), "off");
+        assert_eq!(Value::Speech(Speech::Max).plain().text(), "max");
+        assert_eq!(v.shown(), Value::Speech(Speech::Off).shown(), "a person reads the same word");
+    }
+
+    #[test]
+    fn switching_speech_off_keeps_the_level_the_speaker_had() {
+        assert_eq!(Speech::Max.after_write(Speech::Off).kept_level(), Some(4));
+        assert_eq!(Speech::OffAt(2).after_write(Speech::Off).kept_level(), Some(2));
+        assert_eq!(Speech::Off.after_write(Speech::Off).kept_level(), None);
+        assert_eq!(Speech::Max.after_write(Speech::OffAt(1)).kept_level(), Some(1));
+        assert_eq!(Speech::OffAt(2).after_write(Speech::Low).kept_level(), None);
+        assert_eq!(Speech::OffAt(2).after_write(Speech::Low).dialog_level(), Some(1));
     }
 
     #[test]

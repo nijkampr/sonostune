@@ -30,7 +30,7 @@ pub struct Shared {
 pub fn encode(name: &str, sound: &Sound) -> String {
     let mut body = format!("{}\n", name.trim());
     for (s, v) in sound.iter().filter(|(s, _)| is_shared(*s)) {
-        body.push_str(&format!("{}={}\n", s.key(), v.text()));
+        body.push_str(&format!("{}={}\n", s.key(), v.plain().text()));
     }
     format!("{PREFIX}{}.{:08x}", base64url(body.as_bytes()), crc32(body.as_bytes()))
 }
@@ -142,6 +142,12 @@ mod tests {
         let text = encode("Movie night", &sample());
         assert!(text.starts_with("sonostune1:") && text.len() < 200, "{text}");
         assert_eq!(decode(&text), Ok(Shared { name: Some("Movie night".into()), sound: sample() }));
+    }
+
+    #[test]
+    fn a_shared_profile_carries_no_speech_level_from_somebodys_speaker() {
+        let sound = vec![(Setting::Speech, Value::Speech(Speech::OffAt(4)))];
+        assert_eq!(decode(&encode("x", &sound)).unwrap().sound[0].1.text(), "off");
     }
 
     #[test]

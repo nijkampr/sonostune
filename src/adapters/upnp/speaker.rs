@@ -638,7 +638,14 @@ impl Speaker for UpnpSpeaker {
             (Setting::AudioDelay, Value::Level(v)) => self.set_eq("AudioDelay", v),
             (Setting::Crossover, Value::Level(v)) => self.set_eq("SubCrossover", v),
             (Setting::Speech, Value::Speech(s)) => match s.dialog_level() {
-                None => self.set_eq("SpeechEnhanceEnabled", 0),
+                None => {
+                    // off first, so putting a level back never switches speech on, not even for a moment
+                    self.set_eq("SpeechEnhanceEnabled", 0)?;
+                    match s.kept_level() {
+                        Some(level) => self.set_eq("DialogLevel", level as i64),
+                        None => Ok(String::new()),
+                    }
+                }
                 Some(level) => self.set_eq("DialogLevel", level).and_then(|_| self.set_eq("SpeechEnhanceEnabled", 1)),
             },
             (Setting::Light, Value::On(b)) => {

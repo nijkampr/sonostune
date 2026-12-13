@@ -1675,6 +1675,21 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_that_ends_puts_back_the_speech_level_kept_while_speech_was_off() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+        let mut auto = Auto::default();
+        let r = rules(&["tv late"]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        assert_eq!(sp.state().speech, crate::domain::Speech::High);
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, MIN, at(10)).unwrap();
+        auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap();
+        assert!(!auto.switched());
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "off, and the level from before the rule");
+    }
+
+    #[test]
     fn the_same_rule_does_not_switch_again() {
         let (sp, store) = rig();
         let mut auto = Auto::default();

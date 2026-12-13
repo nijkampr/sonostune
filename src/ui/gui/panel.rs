@@ -3679,7 +3679,7 @@ fn music_mode_label(m: MusicMode) -> String {
 /// One strength of the speech setting.
 fn speech_label(s: Speech) -> String {
     match s {
-        Speech::Off => msg!("window-speech-off"),
+        Speech::Off | Speech::OffAt(_) => msg!("window-speech-off"),
         Speech::Low => msg!("window-speech-low"),
         Speech::Medium => msg!("window-speech-med"),
         Speech::High => msg!("window-speech-high"),

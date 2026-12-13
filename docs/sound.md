@@ -3,7 +3,7 @@
 - **Every sound setting** the speaker has. Settings for hardware you don't have stay hidden: if there is no sub, we hide the sub slider. The full list:
   - volume, bass, treble and loudness
   - sub level, surround level, and height level (the up-firing speakers for Dolby Atmos)
-  - night sound and speech enhancement
+  - night sound and speech enhancement (the speaker keeps a level for speech even when it is off; undo and the rules put that level back too)
   - home theatre extras: surround speakers on or off, ambient or full surround for music, the surround level for music, the TV delay (dialog sync), and the sub crossover on a Sonos Amp. Each one shows only when the speaker has it and gives a value Sonos allows. Sub polarity and the rear delays are not here: we looked in the SoCo project, which lists the Sonos settings, and found no names or ranges for them, and a wrong guess could leave a speaker sounding wrong
   - the status light and the button lock
   - Trueplay on or off

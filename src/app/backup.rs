@@ -395,7 +395,7 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
                 (_, to) => to,
             };
             match st.value(s) {
-                Some(from) if from != to => sets.push(Step::Set { room: index, name: name.clone(), setting: s, from, to }),
+                Some(from) if from != to || matches!((from, to), (Value::Speech(a), Value::Speech(b)) if a.keeps_other_level(b)) => sets.push(Step::Set { room: index, name: name.clone(), setting: s, from, to }),
                 _ => {}
             }
         }
@@ -916,7 +916,7 @@ mod tests {
     use crate::app::fakes::{FakeSpeaker, MemFiles, MemStore};
     use crate::domain::alarm::{Alarm, TimeOfDay};
     use crate::domain::backup::{decode, encode};
-    use crate::domain::{Player, Setting, Value};
+    use crate::domain::{Player, Setting, Speech, Value};
 
     fn apply_now(p: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store) -> Report {
         apply(p, rooms, clock, store, &Stopper::default())
@@ -1270,6 +1270,24 @@ mod tests {
         let (l, k, store) = wrecked();
         let p = plan(&b, &[&l, &k], &l, &store);
         assert!(p.text().contains("Living room: volume from 50 to 80"), "{}", p.text());
+    }
+
+    #[test]
+    fn a_restore_puts_back_the_speech_level_kept_while_off_even_when_the_room_is_off_too() {
+        let (mut b, _) = made();
+        let speech = |b: &mut Backup, v: Speech| match b.rooms[0].settings.iter_mut().find(|(s, _)| *s == Setting::Speech) {
+            Some(slot) => slot.1 = Value::Speech(v),
+            None => b.rooms[0].settings.push((Setting::Speech, Value::Speech(v))),
+        };
+        let (l, k, store) = wrecked();
+        l.edit(|s| s.speech = Speech::OffAt(2));
+        speech(&mut b, Speech::OffAt(4));
+        let p = plan(&b, &[&l, &k], &l, &store);
+        assert!(p.steps.iter().any(|s| matches!(s, Step::Set { setting: Setting::Speech, .. })), "{}", p.text());
+        // a backup that says plain off has no level to put back
+        speech(&mut b, Speech::Off);
+        let p = plan(&b, &[&l, &k], &l, &store);
+        assert!(!p.steps.iter().any(|s| matches!(s, Step::Set { setting: Setting::Speech, .. })), "{}", p.text());
     }
 
     #[test]
