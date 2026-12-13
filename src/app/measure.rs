@@ -120,6 +120,10 @@ pub fn preflight_null(st: &State, room: &str, force: bool, ungroup: bool) -> Res
 
 fn preflight_with(st: &State, room: &str, force: bool, ungroup: bool, refused: Option<String>) -> Result<(), Blocked> {
     let hard = |why: &str| Err(Blocked { why: why.into(), can_force: false, can_ungroup: false });
+    // a layout that could not be read is not "on its own": noise in a group nobody chose is worse than a refusal. Not even --force
+    if st.layout_unread {
+        return hard(&msg!("measure-cant-check-group", room = room));
+    }
     // not even --force gets past this
     if !st.grouped_with.is_empty() && !ungroup {
         return Err(Blocked { why: grouped_why(room, &st.grouped_with), can_force: false, can_ungroup: true });
@@ -348,7 +352,9 @@ pub fn measure_staged(
         if let Job::Measure(m) = &mut note.job {
             m.open_setting = true;
         }
-        let _ = notes.save_note(&note);
+        if let Err(e) = notes.save_note(&note) {
+            log(&msg!("measure-log-open-mark", why = e.to_string()));
+        }
     }
     stage(Stage::PuttingBack);
     // volume first: that's the one that matters if the speaker stops answering
@@ -399,8 +405,11 @@ pub fn measure_staged(
     }
     // The speaker answered but not about this setting: it is not known to be back, so the note stays and the next start
     // tries again. (A test without a change never wrote it.)
-    let unread_after = !o.null && after.as_ref().is_some_and(|a| a.value(setting).is_none());
-    if unread_after {
+    // Only a read that failed (it is on `unread`) shrinks the note: a speaker that answers and has no value for it (Trueplay no
+    // longer tuned) has nothing the next start could read back, so the note stays whole and the person is told.
+    let unread_after = !o.null && after.as_ref().is_some_and(|a| a.unread.contains(&setting));
+    let setting_missing = unread_after || (!o.null && after.as_ref().is_some_and(|a| a.value(setting).is_none()));
+    if setting_missing {
         problems.push(msg!("measure-cant-read-setting-after", name = setting.name()));
     }
     // the group last: joining takes on what the other room plays, so nothing after it may touch this room
@@ -964,6 +973,19 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_that_could_not_be_read_is_refused_not_taken_for_a_room_on_its_own() {
+        let unknown = State { trueplay: Trueplay::On, layout_unread: true, ..Default::default() };
+        for (force, ungroup) in [(false, false), (true, false), (false, true), (true, true)] {
+            let b = preflight(&unknown, "Living Room", force, ungroup, &Change::trueplay()).unwrap_err();
+            assert_eq!(b.why, "Couldn't check whether Living Room is grouped with other rooms. Check the network, then try again.");
+            assert!(!b.can_force && !b.can_ungroup, "neither --force nor --ungroup is the way out: it is the network");
+            assert!(preflight_null(&unknown, "Living Room", force, ungroup).is_err());
+        }
+        let alone = State { trueplay: Trueplay::On, ..Default::default() };
+        assert!(preflight(&alone, "Living Room", false, false, &Change::trueplay()).is_ok(), "a room that is alone is fine");
+    }
+
+    #[test]
     fn a_grouped_room_is_refused_even_with_force() {
         let room = "Living Room";
         let grouped = |n: &[&str]| State { trueplay: Trueplay::On, grouped_with: names(n), ..Default::default() };
@@ -1157,7 +1179,8 @@ mod tests {
         let mut lines = Vec::new();
         let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap_err().to_string();
         assert_eq!(e, "Couldn't check whether Fake Room is grouped with other rooms. Check the network, then try again.");
-        assert!(lines.iter().any(|l| l.contains("GetZoneGroupState failed (HTTP 500)")), "the cause is in the log: {lines:?}");
+        // the read already says the layout is unknown, so the refusal comes before the second question and its log line
+        assert!(!lines.iter().any(|l| l.starts_with("pass")), "no pass was run: {lines:?}");
         assert!(!e.contains("HTTP"), "the cause stays out of the sentence for the person");
         assert_untouched(&sp, &store, &uri);
     }
@@ -1854,6 +1877,25 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_that_cannot_be_read_at_the_next_start_neither_groups_nor_ungroups_and_keeps_the_note() {
+        let d = die_in_first_pass(&follower(), &ungrouping());
+        let base = follower();
+        base.leave().unwrap();
+        let (dead, store) = left_behind(&d, base);
+        dead.fail_group_check(true);
+        let Recovery::Pending(m) = recover::recover_locked(&dead, &store) else { panic!("the group is not known to be back: pending") };
+        assert!(m.contains("couldn't check which rooms Fake Room plays with") && m.contains("sonostune --room"), "{m}");
+        assert_eq!(dead.changes(), ["leave"], "nothing was joined or left on a guess (the one leave is the setup's)");
+        assert_eq!(dead.state().volume, 60, "the volume is put back all the same");
+        assert_eq!(store.note_count(), 1, "the note stays, so the next start looks again");
+        dead.fail_group_check(false);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("group back"), "{m}");
+        assert_eq!(dead.changes(), ["leave", "join RINCON_K"]);
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
     fn a_room_that_was_grouped_elsewhere_since_is_not_pulled_back() {
         let d = die_in_first_pass(&follower(), &ungrouping());
         let base = follower();
@@ -2373,6 +2415,51 @@ mod tests {
         .to_string();
         assert!(e.contains("couldn't read Trueplay afterwards"), "{e}");
         assert_eq!(store.note_count(), 1, "kept, so the next start tries again");
+    }
+
+    #[test]
+    fn a_speaker_that_answers_without_the_setting_keeps_the_whole_note_and_one_that_failed_to_answer_shrinks_it() {
+        let run = |setting_failed: bool| {
+            let sp = tuned_off(60);
+            let store = MemStore::default();
+            let mut m = mic;
+            let e = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |l| {
+                if l.starts_with("pass 1/") {
+                    if setting_failed {
+                        sp.fail_reading(&[Setting::Trueplay]);
+                    } else {
+                        // answers, but says the room has no tuning now: nothing was unread, and the write is refused
+                        sp.fail_writes_of(Setting::Trueplay);
+                        sp.edit(|s| s.trueplay = Trueplay::NotTuned);
+                    }
+                }
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(e.contains("couldn't read Trueplay afterwards"), "{e}");
+            store.note_text(ME).expect("the note stays")
+        };
+        let failed = run(true);
+        assert!(failed.contains("\"only\": true"), "a read that failed: the note shrinks to the setting: {failed}");
+        let answered = run(false);
+        assert!(!answered.contains("\"only\": true"), "an answer with no value is not a failed read: the note stays whole: {answered}");
+    }
+
+    #[test]
+    fn a_note_that_cannot_take_the_open_mark_is_said_and_the_run_still_puts_everything_back() {
+        let (sp, store) = (tuned_off(60), MemStore::default());
+        let mut lines = Vec::new();
+        let mut m = mic;
+        let r = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |l| {
+            lines.push(l.to_string());
+            if l.starts_with("pass 1/") {
+                store.fail_note_saves.store(true, Ordering::SeqCst);
+            }
+        });
+        assert!(r.is_ok(), "{:?}", r.err().map(|e| e.to_string()));
+        let said = lines.iter().find(|l| l.contains("update the note")).unwrap_or_else(|| panic!("said: {lines:?}"));
+        assert!(said.contains("check it in the Sonos app"), "{said}");
+        assert_eq!((sp.state().volume, sp.state().trueplay, store.note_count()), (60, Trueplay::Off, 0), "everything is back all the same");
     }
 
     /// A killed run whose Trueplay could not be read at the first start: the volume and the source are back, and the
