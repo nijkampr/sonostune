@@ -597,9 +597,11 @@ paused_before=$(fake_count 'TransportState=PAUSED_PLAYBACK')
 adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused before the widget's turn" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused_before ]"
 playing=$(fake_count 'TransportState=PLAYING')
+plays=$(fake_count 'asked Play$')
 widget play
 wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
-fake_said "asked Play" || fail "the fake went to playing without being sent Play"
+# the fake logs the state and the ask from different threads, so the state line can come first (seen on API 36): wait for the ask itself
+wait_for 60 "the fake was sent Play" sh -c "[ \$(grep -c 'asked Play\$' '$FAKE_LOG') -gt $plays ]"
 # a Play button that was drawn before the room started playing sends nothing: the room plays now, so a second Play is stale
 plays=$(fake_count 'asked Play$')
 widget play
