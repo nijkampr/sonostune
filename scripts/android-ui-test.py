@@ -13,6 +13,33 @@ UPRIGHT = {"the status bar": [(0, 0, 1080, 128)], "the navigation bar": [(0, 233
 SIDEWAYS = {"the status bar": [(0, 0, 2400, 63)], "the navigation bar": [(0, 1017, 2400, 1080)]}
 
 
+ANR = """WINDOW MANAGER LAST ANR (dumpsys window lastanr)
+  Reason: Input dispatching timed out
+    InsetsSource id=1 type=navigationBars frame=[0,2337][1080,2400] visible=true
+    InsetsSource id=2 type=statusBars frame=[0,0][1080,128] visible=true
+Last ANR continued
+WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+    InsetsSource id=5 type=navigationBars frame=[0,2337][1080,2400] visible=true
+WINDOW MANAGER SESSIONS (dumpsys window sessions)
+WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+    InsetsSource id=3 type=navigationBars frame=[0,1017][2400,1080] visible=true
+    InsetsSource id=4 type=statusBars frame=[0,0][2400,63] visible=true
+"""
+
+
+class LastAnr(unittest.TestCase):
+    def test_the_frames_kept_from_the_last_anr_are_left_out(self):
+        self.assertEqual(ui.bars(ANR), SIDEWAYS)
+
+    def test_a_dump_without_an_anr_is_read_whole(self):
+        text = ANR.split("SESSIONS (dumpsys window sessions)\n")[1]
+        self.assertEqual(ui.bars(text), SIDEWAYS)
+
+    def test_the_words_alone_in_the_middle_of_a_dump_cut_nothing(self):
+        text = "WINDOW MANAGER DISPLAY CONTENTS\n  frame=[0,0][1080,128] statusBars\nWINDOW MANAGER DISPLAY CONTENTS\n"
+        self.assertEqual(ui.bars(text), {"the status bar": [(0, 0, 1080, 128)]})
+
+
 class OtherOrientation(unittest.TestCase):
     def test_fresh_frames_are_not_old(self):
         self.assertEqual(ui.other_orientation(UPRIGHT, 1080, 2400, "portrait"), [])
