@@ -67,6 +67,7 @@ pub struct FakeSpeaker {
     volume_at_join: Mutex<Vec<(String, i64)>>,
     /// Stopping answers yes and does nothing.
     ignore_stop: AtomicBool,
+    ignore_set_media: AtomicBool,
     /// A stop also silences the TV input, as a speaker that drops the HDMI sound would.
     stop_silences_tv: AtomicBool,
     /// The TV format can't be read while the speaker is stopped.
@@ -293,6 +294,7 @@ impl FakeSpeaker {
             volume_history: Mutex::new(Vec::new()),
             volume_at_join: Mutex::new(Vec::new()),
             ignore_stop: AtomicBool::new(false),
+            ignore_set_media: AtomicBool::new(false),
             stop_silences_tv: AtomicBool::new(false),
             fail_format_when_stopped: AtomicBool::new(false),
             break_volume: Mutex::new(None),
@@ -652,6 +654,10 @@ impl FakeSpeaker {
     pub fn stop_silences_tv(&self, on: bool) {
         self.stop_silences_tv.store(on, Ordering::SeqCst)
     }
+    /// The speaker says yes to a new source and stays on the one it had (a source that sticks).
+    pub fn ignore_set_media(&self, on: bool) {
+        self.ignore_set_media.store(on, Ordering::SeqCst)
+    }
     /// Stopping says yes and does nothing.
     pub fn ignore_stop(&self, on: bool) {
         self.ignore_stop.store(on, Ordering::SeqCst)
@@ -1005,6 +1011,9 @@ impl Speaker for FakeSpeaker {
         let from = self.fail_set_media_from.load(Ordering::SeqCst);
         if from != 0 && nth >= from {
             return Err(Box::new(super::ports::SaidNo("The speaker said no to that source right now.".into())));
+        }
+        if self.ignore_set_media.load(Ordering::SeqCst) {
+            return Ok(());
         }
         // a session another app started is a link the speaker can't load again (see `plays_session`)
         if crate::domain::Session::of(&media.uri).is_some() {

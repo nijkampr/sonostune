@@ -129,19 +129,23 @@ impl WebPicture for SpotifyServer {
 }
 
 /// The picture for the first address that gives one, tried in the order given. One deadline holds for all of them, and the
-/// limit for each. `speaker` is None when the speaker's address is a name: its own pictures are then skipped.
+/// limit for each. The speaker may use at most half of it when a web address follows, so Spotify's picture server still gets
+/// its time when the speaker is slow. `speaker` is None when the speaker's address is a name: its own pictures are then skipped.
 pub fn fetch_first(addresses: &[ArtAddress], speaker: Option<SocketAddr>, web: &dyn WebPicture, timeout: Duration, max: u64) -> R<Vec<u8>> {
     crate::adapters::demo::refuse()?;
     let deadline = Instant::now() + timeout;
     let mut last: Box<dyn std::error::Error + Send + Sync> = "no picture address".into();
-    for address in addresses {
+    for (i, address) in addresses.iter().enumerate() {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err("took too long".into());
         }
+        // half of the whole time, and never more than what is left; the whole of it when nothing comes after
+        let web_follows = addresses[i + 1..].iter().any(|a| matches!(a, ArtAddress::Web(_)));
+        let mine = if web_follows { left.min(timeout / 2) } else { left };
         let got = match address {
             ArtAddress::Speaker(url) => match speaker {
-                Some(ip) => fetch(url, ip, left, max),
+                Some(ip) => fetch(url, ip, mine, max),
                 None => Err("the speaker has no IP number".into()),
             },
             // checked again here, so nothing but Spotify's picture host is ever asked, whatever the caller built
@@ -434,18 +438,24 @@ mod tests {
     struct FakeWeb {
         reply: Result<Vec<u8>, &'static str>,
         asked: Mutex<Vec<String>>,
+        /// The time each of those was given.
+        within: Mutex<Vec<Duration>>,
     }
     impl FakeWeb {
         fn new(reply: Result<Vec<u8>, &'static str>) -> FakeWeb {
-            FakeWeb { reply, asked: Mutex::new(Vec::new()) }
+            FakeWeb { reply, asked: Mutex::new(Vec::new()), within: Mutex::new(Vec::new()) }
+        }
+        fn given(&self) -> Vec<Duration> {
+            self.within.lock().unwrap().clone()
         }
         fn asked(&self) -> Vec<String> {
             self.asked.lock().unwrap().clone()
         }
     }
     impl WebPicture for FakeWeb {
-        fn get(&self, url: &str, _: Duration, _: u64) -> R<Vec<u8>> {
+        fn get(&self, url: &str, within: Duration, _: u64) -> R<Vec<u8>> {
             self.asked.lock().unwrap().push(url.to_string());
+            self.within.lock().unwrap().push(within);
             self.reply.clone().map_err(|e| e.into())
         }
     }
@@ -490,14 +500,56 @@ mod tests {
     }
 
     #[test]
-    fn one_deadline_holds_for_every_address() {
+    fn a_slow_speaker_gets_half_the_time_and_spotify_gets_the_rest() {
         let slow = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab".to_vec(), Duration::from_secs(3));
         let web = FakeWeb::new(Ok(b"cover".to_vec()));
         let t = Instant::now();
-        // the speaker eats the whole time, so the internet is not asked at all
+        let got = fetch_first(&[ArtAddress::Speaker(slow.clone()), ArtAddress::Web(SPOTIFY.into())], Some(own(&slow)), &web, Duration::from_millis(600), MAX_BYTES);
+        assert_eq!(got.unwrap(), b"cover", "the speaker gave up and the picture server was asked");
+        let spent = t.elapsed();
+        assert!(spent >= Duration::from_millis(250) && spent < Duration::from_millis(500), "the speaker had about half of 600 ms: {spent:?}");
+        assert_eq!(web.asked(), vec![SPOTIFY.to_string()]);
+        let given = web.given()[0];
+        assert!(given > Duration::from_millis(150) && given <= Duration::from_millis(350), "the picture server got what was left, about half: {given:?}");
+    }
+
+    #[test]
+    fn a_speaker_with_nothing_after_it_may_use_the_whole_time() {
+        let slow = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab".to_vec(), Duration::from_secs(3));
+        let web = FakeWeb::new(Ok(b"cover".to_vec()));
+        let t = Instant::now();
+        assert!(fetch_first(&[ArtAddress::Speaker(slow.clone())], Some(own(&slow)), &web, Duration::from_millis(600), MAX_BYTES).is_err());
+        let spent = t.elapsed();
+        assert!(spent >= Duration::from_millis(500) && spent < Duration::from_secs(2), "all 600 ms, then it gives up: {spent:?}");
+        assert!(web.asked().is_empty());
+    }
+
+    #[test]
+    fn one_deadline_holds_for_every_address() {
+        let slow = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab".to_vec(), Duration::from_secs(3));
+        let web = FakeWeb::new(Err("no answer"));
+        let t = Instant::now();
+        // the speaker eats half and the picture server fails at once: the whole is never more than the one deadline
         assert!(fetch_first(&[ArtAddress::Speaker(slow.clone()), ArtAddress::Web(SPOTIFY.into())], Some(own(&slow)), &web, Duration::from_millis(300), MAX_BYTES).is_err());
         assert!(t.elapsed() < Duration::from_secs(2));
-        assert!(web.asked().is_empty());
+        assert_eq!(web.asked(), vec![SPOTIFY.to_string()]);
+    }
+
+    #[test]
+    fn only_https_addresses_are_used_as_the_fallback_after_the_speaker() {
+        let web = FakeWeb::new(Ok(b"cover".to_vec()));
+        let gone = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(), Duration::ZERO);
+        // the same host and path, with the scheme changed or hidden: none of these may reach the getter
+        for u in ["http://i.scdn.co/image/ab67616d", "HTTP://i.scdn.co/image/ab67616d", "ftp://i.scdn.co/image/ab67616d", "//i.scdn.co/image/ab67616d", "i.scdn.co/image/ab67616d", " http://i.scdn.co/image/ab67616d"] {
+            assert!(fetch_first(&[ArtAddress::Speaker(gone.clone()), ArtAddress::Web(u.into())], Some(own(&gone)), &web, TIMEOUT, MAX_BYTES).is_err(), "{u}");
+        }
+        assert!(web.asked().is_empty(), "{:?}", web.asked());
+        // https, in any case, is the one that is asked
+        for u in [SPOTIFY, "HTTPS://I.SCDN.CO/image/ab67616d"] {
+            let web = FakeWeb::new(Ok(b"cover".to_vec()));
+            assert_eq!(fetch_first(&[ArtAddress::Speaker(gone.clone()), ArtAddress::Web(u.into())], Some(own(&gone)), &web, TIMEOUT, MAX_BYTES).unwrap(), b"cover", "{u}");
+            assert_eq!(web.asked().len(), 1, "{u}");
+        }
     }
 
     #[test]

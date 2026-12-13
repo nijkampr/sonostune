@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(Setting::from_key(" Volume "), Some(Setting::Volume));
         assert_eq!(Setting::from_key("led"), Some(Setting::Light));
         assert_eq!(Setting::from_key("musicsurround"), Some(Setting::MusicSurround));
-        assert_eq!(Setting::from_key("subpolarity"), None, "SoCo has no such setting, so there is none here");
+        assert_eq!(Setting::from_key("subpolarity"), None, "the speaker has SubPolarity (0 and 1), but its effect is not measured yet, so there is no setting for it");
         assert_eq!(Setting::from_key("reardelay"), None);
     }
 

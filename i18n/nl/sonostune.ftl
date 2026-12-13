@@ -369,7 +369,7 @@ window-session-title = Onderbreken?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = doorgaan
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
-window-measure-session = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
+window-measure-session = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 window-measure-session-box = Toch doorgaan. Ik start het zelf opnieuw in de app.
 
 window-replace-title = De wachtrij vervangen?
@@ -853,17 +853,17 @@ session-word = { $app ->
    *[other] Muziek van een andere app
   }
 # The question before something interrupts a session another app started. { $what } is the session-word text and { $room } a room name.
-session-ask = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker. Doorgaan?
+session-ask = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker. Doorgaan?
 # The same question for moving the music to another room, which may stop it.
-session-ask-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, en dan start je het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker. Doorgaan?
+session-ask-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, en dan start je het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker. Doorgaan?
 # For a script or a person who can't be asked. { $what } is the session-word text, { $room } a room name and { $flag } a command flag: keep it as it is.
-session-refused = { $what } speelt in { $room } en sonostune kan het niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het daarna zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
+session-refused = { $what } speelt in { $room } en sonostune kan het niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het daarna zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 # The same for moving the music to another room.
-session-refused-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het zelf opnieuw in de app als het stopt. Lukt het starten niet, kies dan in die app opnieuw de speaker.
+session-refused-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het zelf opnieuw in de app als het stopt. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 # One room in a list of rooms that play a session. { $what } is the session-word text and { $room } a room name, for example "Spotify in Den".
 session-item = { $what } in { $room }
 # { $items } is a list of session-item texts joined with "and". { $flag } is a command flag: keep it as it is.
-session-refused-many = { $items } kan sonostune niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start ze daarna zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
+session-refused-many = { $items } kan sonostune niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start ze daarna zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 
 # The name of a source of sound (src/domain/now.rs). { $source } is a key the program picks: keep the keys.
 source-word = { $source ->
@@ -1566,9 +1566,17 @@ measure-cant-check-group = Kon niet nagaan of { $room } met andere kamers is geg
 measure-internal-group = sonostune kreeg een interne fout bij het uit de groep halen van de kamer
 measure-internal = sonostune kreeg een interne fout tijdens de meting
 measure-in-group = { $room } zit in zijn groep.
-# { $label } is what played before, for example "TV" or a file name.
-measure-not-back-source = De speaker staat niet terug op { $label }. Zet hem terug in de Sonos-app.
-measure-still-noise = De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op { $label }.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+measure-not-back-source = { $kind ->
+    [session] De speaker staat niet terug op { $label }. Start het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+   *[other] De speaker staat niet terug op { $label }. Zet hem terug in de Sonos-app.
+  }
+
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+measure-still-noise = { $kind ->
+    [session] De speaker staat nog op de testruis. Start { $label } zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+   *[other] De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op { $label }.
+  }
 # { $name } is the name of a setting. { $got } is how it is now and { $want } how it was.
 measure-setting-differs = De instelling { $name } staat op { $got } en stond op { $want }. Zet hem terug op { $want }.
 measure-volume-differs = Het volume is { $got } en was { $want }. Zet het terug op { $want }.
@@ -2303,15 +2311,31 @@ measure-log-start-again = { $kind ->
     [queue] De wachtrij is gestopt. Start hem zelf opnieuw, in de Sonos-app.
     [line-in] De line-in is gestopt. Start hem zelf opnieuw, in de Sonos-app.
     [radio] De radio is gestopt. Start hem zelf opnieuw, in de Sonos-app.
-    [session] { $source } is gestopt. Start het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
+    [session] { $source } is gestopt. Start het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
     [other] Wat eerder speelde ({ $source }) is gestopt. Start het zelf opnieuw, in de Sonos-app.
    *[unknown] Wat eerder speelde is gestopt. Start het zelf opnieuw, in de Sonos-app.
   }
 
 # Said after everything is put back when the speaker was asked to stop but was not seen to, for example because it could not be read. { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
 measure-log-stop-unconfirmed = { $kind ->
-    [session] De speaker kreeg de opdracht om { $source } te stoppen, maar sonostune kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
-   *[other] De speaker kreeg de opdracht om te stoppen met wat speelde, maar sonostune kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app.
+    [session] sonostune heeft { $source } gestopt, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+   *[other] sonostune heeft de muziek gestopt, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app.
+  }
+
+# Said after everything is put back, only when the speaker was seen to stop, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-stopped = { $kind ->
+    [queue] De wachtrij is gestopt.
+    [line-in] De line-in is gestopt.
+    [radio] De radio is gestopt.
+    [session] { $source } is gestopt.
+    [other] Wat eerder speelde ({ $source }) is gestopt.
+   *[unknown] Wat eerder speelde is gestopt.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unchecked = { $kind ->
+    [session] sonostune heeft { $source } gestopt, maar kon niet controleren of dat gelukt is.
+   *[other] sonostune heeft de muziek gestopt, maar kon niet controleren of dat gelukt is.
   }
 
 # { $secs } is a number of seconds.
@@ -2336,10 +2360,10 @@ measure-item-not-restored = { $what } NIET teruggezet (is { $got }, was { $want 
 measure-item-unverified = { $what } niet gecontroleerd (kon de speaker niet lezen)
 
 # { $why } is the reason from the computer.
-measure-source-not-restored = NIET teruggezet ({ $why }): zet het terug in de Sonos-app
+measure-source-not-restored = NIET teruggezet ({ $why })
 
 # { $label } is the name of a source.
-measure-source-still = NIET teruggezet (staat nog op { $label }): zet het terug in de Sonos-app
+measure-source-still = NIET teruggezet (staat nog op { $label })
 
 # { $label } is the name of a source.
 measure-source-unverified = { $label } (niet gecontroleerd: kon het niet teruglezen)
@@ -3197,7 +3221,7 @@ window-clock-over = De tijd is voorbij.
 window-clock-dismiss = begrepen
 
 # The one room of the demo, a made-up speaker.
-demo-room-name = Democamer
+demo-room-name = Demokamer
 # Said at the top of every command in the demo (sonostune --demo).
 demo-banner = DEMO: een verzonnen speaker. Er wordt niets naar een echte speaker gestuurd en niets bewaard.
 # Said when something in the demo tries to reach the network.
@@ -3454,8 +3478,8 @@ recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostu
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
 recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. De speaker staat nu op { $now }. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
-# { $room } is a room name. Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement.
-recover-measure-stopped = De meting van { $room } is afgebroken. Als er muziek speelde, is die gestopt voor het stille deel en blijft die gestopt. Start het zelf opnieuw, in de Sonos-app. Is het muziek uit een app zoals Spotify, start het dan in die app. Start het niet, kies dan in die app opnieuw de speaker.
+# Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement. It follows the sentence that says the measurement ended early, so it does not say that again.
+recover-measure-stopped = Als er muziek speelde, is die gestopt voor het stille deel van de meting. Start de muziek zelf weer, in de Sonos-app of in de app waar die vandaan kwam, zoals Spotify. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 
 # Said after a measurement was cut short during the noise, when the speaker is on its source again but it is not started. { $kind } is a key the program picks (queue, line-in, radio, or any other): keep the keys.
 recover-measure-source-stopped = { $kind ->
