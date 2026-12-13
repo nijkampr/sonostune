@@ -483,7 +483,7 @@ edges_check() {
     sleep 2
   done
   adb exec-out screencap -p > "$OUT/edges-$label.png" 2>/dev/null || true
-  fail "could not check the screen edges, $label: it was still not ready after 30 tries, see the last line of $OUT/edges-$label.txt for what was missing (the window's controls, or the system still listing the bars of the other orientation)"
+  fail "could not check the screen edges, $label: the window's controls never showed (see $OUT/edges-$label.txt)"
 }
 edges_check upright portrait
 adb shell settings put system user_rotation 1
