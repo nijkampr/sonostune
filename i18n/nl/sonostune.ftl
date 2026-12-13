@@ -3456,8 +3456,13 @@ recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewa
 # { $room } is a room name. Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement.
 recover-measure-stopped = De meting van { $room } is afgebroken. Als er muziek speelde, is die gestopt voor het stille deel en blijft die gestopt. Start het zelf opnieuw, in de Sonos-app. Is het muziek uit een app zoals Spotify, start het dan in die app. Start het niet, kies dan in die app opnieuw de speaker.
 
-# { $label } is the name of the source the speaker was put back on, for example "queue". Said after a measurement was cut short during the noise, when that source is selected again but not started.
-recover-measure-source-stopped = { $label } is weer gekozen, maar niet gestart. Als het speelde, start het dan zelf opnieuw, in de Sonos-app.
+# Said after a measurement was cut short during the noise, when the speaker is on its source again but it is not started. { $kind } is a key the program picks (queue, line-in, radio, or any other): keep the keys.
+recover-measure-source-stopped = { $kind ->
+    [queue] De wachtrij is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+    [line-in] De line-in is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+    [radio] De radio is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+   *[other] Wat eerder speelde is weer gekozen, maar niet gestart. Als het speelde, start het dan zelf opnieuw, in de Sonos-app.
+  }
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = het volume in { $room } was { $volume }

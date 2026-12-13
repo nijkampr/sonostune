@@ -2098,6 +2098,26 @@ mod tests {
     }
 
     #[test]
+    fn music_started_again_before_the_put_back_is_done_is_never_said_to_be_stopped() {
+        for transport in ["PLAYING", "TRANSITIONING"] {
+            let sp = room_playing(QUEUE);
+            let (host, store) = (FakeHost::default(), MemStore::default());
+            let mut open = mic;
+            let mut lines = Vec::new();
+            // somebody presses play after the music was stopped for the quiet room, while the put-back is finishing
+            measure(sp.as_ref(), &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| {
+                if l.starts_with("put back:") {
+                    sp.edit(|s| s.transport = transport.into());
+                }
+                lines.push(l.to_string());
+            })
+            .unwrap();
+            assert!(lines.iter().any(|l| l.starts_with("stopping the queue")), "{transport}: {lines:?}");
+            assert!(!lines.iter().any(|l| l.contains(" is stopped. Start it again")), "{transport}: {lines:?}");
+        }
+    }
+
+    #[test]
     fn a_speaker_that_cannot_be_read_is_asked_to_stop_and_never_said_to_be_stopped() {
         let sp = room_playing(QUEUE);
         sp.fail_transport(true);
@@ -2635,6 +2655,20 @@ mod tests {
         dead.fail_next_plays(1);
         let text = said(recover::recover_locked(&dead, &store));
         assert!(text.contains("stays stopped") && !text.contains("playing again"), "{text}");
+    }
+
+    #[test]
+    fn a_tv_input_that_does_not_start_at_the_next_start_is_said_to_stay_stopped() {
+        let sp = tv_room(33554434);
+        sp.stop_silences_tv(true);
+        let d = die_in_quiet_room(&sp, &forced());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        dead.edit(|s| s.transport = "STOPPED".into());
+        // play is accepted and the speaker stays stopped: the answer to play alone does not say it started
+        dead.stays_stopped(true);
+        let text = said(recover::recover_locked(&dead, &store));
+        assert!(text.contains("stays stopped") && !text.contains("playing again"), "{text}");
+        assert_eq!(dead.state().transport, "STOPPED");
     }
 
     #[test]

@@ -676,7 +676,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
             // a queue or a line-in is selected again, and only the TV starts by itself
             None => {
                 if set.is_ok() && !needs_play(&target.uri) {
-                    info.push(msg!("recover-measure-source-stopped", label = label.clone()));
+                    info.push(source_not_started(&target.uri));
                 }
                 step(msg!("recover-item-source", label = label), set)
             }
@@ -705,6 +705,12 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
         }
     }
     Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info }
+}
+
+/// Said after a measurement was cut short in the noise: the speaker is on this source again but it was not started.
+#[cfg(feature = "measure")]
+fn source_not_started(uri: &str) -> String {
+    msg!("recover-measure-source-stopped", kind = crate::domain::player::source_kind(uri).0)
 }
 
 /// An announcement that was cut short: the volumes still at what we set, and the source while the speaker still holds
@@ -808,6 +814,32 @@ mod tests {
     use crate::domain::note::Note;
 
     const ME: &str = "RINCON_FAKE01400";
+
+    /// Every kind of source says a whole sentence that starts with a capital, in English and in Dutch.
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_source_that_is_not_started_is_said_as_a_whole_sentence_for_every_kind() {
+        let uris = [
+            ("queue", "x-rincon-queue:RINCON_X#0"),
+            ("line-in", "x-rincon-stream:RINCON_X"),
+            ("radio", "x-rincon-mp3radio://s.example/live"),
+            ("session", "x-sonos-vli:RINCON_X01400:2,spotify:6f3a9c"),
+            ("unknown", ""),
+        ];
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                for (kind, uri) in uris {
+                    let said = source_not_started(uri);
+                    assert!(said.chars().next().is_some_and(char::is_uppercase), "{language} {kind}: {said}");
+                    assert!(said.ends_with('.') && !said.contains('{') && !said.contains("  "), "{language} {kind}: {said}");
+                }
+            });
+        }
+        crate::i18n::tests::in_language("en", || {
+            assert!(source_not_started("x-rincon-queue:RINCON_X#0").starts_with("The queue is selected again, but it is not started."));
+            assert!(source_not_started("x-rincon-stream:RINCON_X").starts_with("The line-in is selected again, but it is not started."));
+        });
+    }
 
     fn auto_note() -> Note {
         Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None, played: None } }
