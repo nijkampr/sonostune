@@ -91,6 +91,7 @@ pub fn source_kind(uri: &str) -> (&'static str, String) {
 pub fn plain_source_label(uri: &str) -> String {
     match source_kind(uri) {
         ("queue", _) => crate::i18n::msg!("source-queue-label"),
+        ("radio", _) => crate::i18n::msg!("source-radio-label"),
         ("unknown", _) => String::new(),
         ("session" | "other", name) => name,
         _ => Source::classify(uri, None).word(),
@@ -229,6 +230,18 @@ mod tests {
         assert_eq!(plain_source_label("x-rincon-queue:RINCON_X#0"), "queue");
         assert_eq!(plain_source_label("x-sonos-htastream:RINCON_X:spdif"), "TV");
         assert_eq!(plain_source_label(""), "");
+    }
+
+    #[test]
+    fn the_radio_and_the_queue_have_labels_of_their_own_so_a_language_can_add_an_article() {
+        let radio = "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0";
+        crate::i18n::tests::in_language("xx", || assert_eq!(plain_source_label(radio), "xx: the radio"));
+        // Dutch says "terug op de radio" and "terug op de wachtrij", but "terug op tv"
+        crate::i18n::tests::in_language("nl", || {
+            assert_eq!(plain_source_label(radio), "de radio");
+            assert_eq!(plain_source_label("x-rincon-queue:RINCON_X#0"), "de wachtrij");
+            assert_eq!(plain_source_label("x-sonos-htastream:RINCON_X:spdif"), "tv");
+        });
     }
 
     #[test]

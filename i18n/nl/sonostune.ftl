@@ -934,7 +934,9 @@ setting-needs-amp = Alleen een Sonos Amp heeft deze instelling.
 setting-not-said = deze speaker gaf geen bruikbare waarde voor { $name }. Probeer het zo meteen opnieuw of gebruik de Sonos-app.
 setting-not-tuned = Deze kamer heeft nog geen Trueplay-afstemming. Stem hem eerst af in de Sonos-app (Instellingen > Systeem > de kamer > Trueplay). Voor Trueplay heb je een iPhone of iPad nodig.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
-source-queue-label = wachtrij
+source-queue-label = de wachtrij
+# Where the speaker's sound comes from in a note about a run, when it is a radio station. A language that needs an article puts it here ("the radio"), so the label fits after a word like "on".
+source-radio-label = de radio
 
 # A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
 setting-value = { $value ->
@@ -2318,8 +2320,8 @@ measure-log-start-again = { $kind ->
 
 # Said after everything is put back when the speaker was asked to stop but was not seen to, for example because it could not be read. { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
 measure-log-stop-unconfirmed = { $kind ->
-    [session] sonostune heeft { $source } gestopt, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
-   *[other] sonostune heeft de muziek gestopt, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app.
+    [session] sonostune probeerde { $source } te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+   *[other] sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app.
   }
 
 # Said after everything is put back, only when the speaker was seen to stop, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
@@ -2334,8 +2336,8 @@ measure-log-stopped = { $kind ->
 
 # Said after everything is put back when the speaker was asked to stop but was not seen to, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
 measure-log-stop-unchecked = { $kind ->
-    [session] sonostune heeft { $source } gestopt, maar kon niet controleren of dat gelukt is.
-   *[other] sonostune heeft de muziek gestopt, maar kon niet controleren of dat gelukt is.
+    [session] sonostune probeerde { $source } te stoppen, maar kon niet controleren of dat gelukt is.
+   *[other] sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is.
   }
 
 # { $secs } is a number of seconds.

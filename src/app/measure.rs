@@ -3219,6 +3219,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn in_dutch_the_label_after_terug_op_has_its_article_where_a_noun_needs_one() {
+        crate::i18n::tests::in_language("nl", || {
+            for (uri, tail) in [("x-rincon-queue:RINCON_X#0", "de wachtrij"), ("x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", "de radio"), ("x-sonos-htastream:RINCON_X:spdif", "tv")] {
+                let label = plain_source_label(uri);
+                assert_eq!(msg!("measure-not-back-source", kind = source_kind(uri).0, label = label.as_str()), format!("De speaker staat niet terug op {tail}. Zet hem terug in de Sonos-app."));
+                assert_eq!(msg!("measure-still-noise", kind = source_kind(uri).0, label = label.as_str()), format!("De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op {tail}."));
+            }
+        });
+    }
+
     fn radio() -> crate::domain::Media {
         crate::domain::Media { uri: "x-sonosapi-stream:s1?sid=254&sn=7".into(), meta: "<DIDL-Lite>SECRET-ACCOUNT-TOKEN</DIDL-Lite>".into() }
     }

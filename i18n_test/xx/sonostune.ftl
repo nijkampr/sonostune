@@ -936,6 +936,8 @@ setting-not-said = xx: this speaker did not give a usable value for { $name }. T
 setting-not-tuned = xx: This room has no Trueplay tuning yet. Tune it in the Sonos app first (Settings > System > the room > Trueplay). Trueplay tuning needs an iPhone or iPad.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
 source-queue-label = xx: queue
+# Where the speaker's sound comes from in a note about a run, when it is a radio station. A language that needs an article puts it here ("the radio"), so the label fits after a word like "on".
+source-radio-label = xx: the radio
 
 # A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
 setting-value = { $value ->
