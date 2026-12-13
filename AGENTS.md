@@ -27,7 +27,7 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 
 ## Working with agents
 
-`.claude/handoff.md` says how a multi-PR run is organised (GitHub issues as the tracker, the gitignored `PROGRESS.md` as the ledger, the comment rhythm, review and merge). `.claude/builder-rules.md` is for the agents that build, `.claude/ci-green.sh` and `.claude/gate.sh` check a PR on the `ci-ok` check. The reviewer roles are in `docs/personas/`. This file wins where they differ.
+`.claude/handoff.md` says how a multi-PR run is organised (GitHub issues as the tracker, the gitignored `PROGRESS.md` as the ledger, the comment rhythm, review and merge). `.claude/builder-rules.md` is for the agents that build, `.claude/ci-green.sh` and `.claude/gate.sh` check a PR on the `ci-ok` check (named in `.claude/gate.conf`). The reviewer roles are in `docs/personas/`. This file wins where they differ.
 
 ## Rules
 
@@ -44,7 +44,7 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 
 ## Messages and languages
 
-Every text a person reads is a message in `i18n/en/sonostune.ftl`, made with `msg!("id", name = value)` from `src/i18n.rs`. Full rules, how the language is chosen and how to test a converted use case: `docs/messages-and-languages.md`. Read it before you add or change a message or touch a `.ftl` file. The short form:
+Every text a person reads is a message in `i18n/en/sonostune.ftl`, made with `msg!("id", name = value)` from `src/i18n.rs`. Full rules, how the language is chosen and how to test a converted use case: `docs/messages-and-languages.md`. Read it before you add or change a message or touch `src/i18n.rs`, `src/ui/json.rs` or a `.ftl` file. The short form:
 
 - **A new message goes in three files**, with the same id and in the same order: `i18n/en/sonostune.ftl`, `i18n/nl/sonostune.ftl` and `i18n_test/xx/sonostune.ftl` (the made-up test language). Tests fail when one lacks a message or fills in different `{ $values }`, selector keys or references. Dutch uses "je", the same plain style, and no em or en dashes.
 - **A message is whole sentences with named values.** No sentence glued from parts, no plural made by adding an "s" (use a Fluent plural), no `join(", ")` of text a person reads (use `i18n::list_comma` and `i18n::list_and`).

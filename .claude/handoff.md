@@ -43,7 +43,7 @@ The owner sets the cap in the kickoff message. Without one, ask before starting 
 ## Roles
 
 - **Review starts: in parallel with CI.** The reviewer starts right after the push, on the pushed SHA, and does not wait for CI. CI here can take more than 10 minutes, and waiting for it first would idle the review. A red CI costs one wasted review, because the fix needs a new reviewer, and that is the price. A merge still needs CI green and the review passed on the same SHA.
-- **Coordinator:** plans, keeps the ledger and the issue comments, runs `CI_CHECK=ci-ok .claude/ci-green.sh <pr> <pushed-sha>` in the background (once per push), runs `CI_CHECK=ci-ok .claude/gate.sh <pr> <head-sha>`, starts the reviewers (right after the push, not after CI), and merges (below).
+- **Coordinator:** plans, keeps the ledger and the issue comments, runs `.claude/ci-green.sh <pr> <pushed-sha>` in the background (once per push), runs `.claude/gate.sh <pr> <head-sha>`, starts the reviewers (right after the push, not after CI), and merges (below).
 - **Builders** (`implementer`): one issue each, own worktree, follow `.claude/builder-rules.md`, stop at "pushed, PR open".
 - **Reviewers** (`reviewer`): a fresh one for every round, read-only, seeing only the diff, `AGENTS.md` and the issue. Pick two or three lenses from `docs/personas/` that fit the change and get a verdict per lens.
   - `engineering/skeptical-architect.md` for ports and adapters, the `--json` contract and the Android bridge.
@@ -56,9 +56,9 @@ The owner sets the cap in the kickoff message. Without one, ask before starting 
 ## Review and merge
 
 1. A builder reports "pushed, PR open". The coordinator posts `PR open: #N. In review now.` on the issue (the builder does not).
-2. Right after the push, start the reviewer on the pushed SHA, and run `CI_CHECK=ci-ok .claude/ci-green.sh <pr> <pushed-sha>` in the background. The two run in parallel: the review does not wait for `GREEN`. Always give the script the SHA that was pushed, or it can report on the commit before. Before merging, run `CI_CHECK=ci-ok .claude/gate.sh <pr> <sha the reviewer saw>` (7 or more characters): it fails when the PR head has moved.
-   - **Always set `CI_CHECK=ci-ok`.** Without it every check counts, and the `changes` check can stay in progress for ever. With it, only the newest `ci-ok` run counts, and it has to be SUCCESS.
-   - Exit codes of both scripts: 0 green, 1 red, closed or the head moved, 2 a usage, tool or `gh` error, 3 not finished yet.
+2. Right after the push, start the reviewer on the pushed SHA, and run `.claude/ci-green.sh <pr> <pushed-sha>` in the background. The two run in parallel: the review does not wait for `GREEN`. Always give the script the SHA that was pushed, or it can report on the commit before. Before merging, run `.claude/gate.sh <pr> <sha the reviewer saw>` (7 or more characters): it fails when the PR head has moved.
+   - `.claude/gate.conf` sets `CI_CHECK=ci-ok` for both scripts, so there is nothing to export. Without it every check counts, and the `changes` check can stay in progress for ever. With it, only the newest `ci-ok` run counts, and it has to be SUCCESS. A variable set in the environment wins over the file.
+   - Exit codes of both scripts: 0 green, 1 red, closed or the head moved, 2 a usage, tool, `gh` or `gate.conf` error, 3 not finished yet (including `CHECK_NOT_FOUND`: the head has checks but none is called `ci-ok`, which can mean it registers late).
    - Both fail on a PR that is not open, so run them before merging, never after.
    - They print the merge state but do not judge it. A PR that is `DIRTY` (conflicts) or `BEHIND` (out of date with `main`) is not merged until it is fixed.
 3. A fresh reviewer per round. If any lens fails, or CI is red, the builder (or a new one) fixes it and pushes; a new reviewer starts at once on the new head, in parallel with CI again. Repeat until every lens passes and CI is green on the same SHA.
@@ -77,5 +77,5 @@ If CI is red, send the failure to the builder, who fixes it, runs the checks and
 ## Lessons from earlier runs
 
 - macOS runners can sit in a queue for a long time. That is GitHub, not the workflow.
-- The `changes` check can stay in progress for ever. Gate on `ci-ok` only (`CI_CHECK=ci-ok`).
+- The `changes` check can stay in progress for ever. Gate on `ci-ok` only (set in `.claude/gate.conf`).
 - `gh` prints a hint line on stderr. The scripts drop stderr; do the same when you read `gh` output into a variable.
