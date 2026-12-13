@@ -170,16 +170,6 @@ def tree_bars(found):
     return out
 
 
-def other_orientation(frames, width, height, orientation):
-    """The bars' frames that belong to the other orientation, as [(name, rect)]. Only the short side of the screen tells: upright,
-    nothing is wider than the screen's width; sideways, nothing is taller than its height. (The long side is no sign: turned the
-    other way the window's tree can be shorter than the bars' frames.) The system's text can still hold the old frames for a moment
-    after the window's tree has turned."""
-    if orientation == "landscape":
-        return [(name, f) for name, fs in frames.items() for f in fs if f[3] > height]
-    return [(name, f) for name, fs in frames.items() for f in fs if f[2] > width]
-
-
 def edges(ui, window, package, orientation, density):
     found = nodes(ui, package)
     if not found:
@@ -197,11 +187,6 @@ def edges(ui, window, package, orientation, density):
             frames = bars(f.read())
     except OSError:
         frames = {}
-    old = other_orientation(frames, width, height, orientation)
-    if old:
-        seen = ", ".join(f"{name} {f}" for name, f in old)
-        print(f"not ready: the system still lists frames of the other orientation on a {width}x{height} screen: {seen}")
-        return 2
     for name, fs in tree_bars(found).items():
         for f in fs:
             if f not in frames.setdefault(name, []):
