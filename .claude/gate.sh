@@ -35,7 +35,11 @@
 #   lines and lines that start with #. It is read as text, never run. A variable that is set in the environment wins over the file,
 #   an empty one too (CI_APPROVAL_LABEL set but empty still fails with exit 2). An unknown key, a line that does not parse or a
 #   key given twice is an error: exit 2 and a message, so a typo cannot switch a rule off. The file is read from the checkout the
-#   script runs in: run the gate from the main checkout, not from the PR's branch, or a PR could change its own gate.
+#   script runs in. Keep a small detached worktree of the default branch for the gate and run ci-green.sh and gate.sh from there
+#   (git worktree add --detach <folder> origin/<default branch>; before each use: git -C <folder> fetch origin and
+#   git -C <folder> checkout --detach origin/<default branch>). Waiting with ci-green.sh from the PR's worktree is fine for
+#   convenience, but the gate call that decides the merge runs from the default branch's copy, or a PR that changes gate.sh
+#   or gate.conf would be judged by its own version.
 #   ci-green.sh reads it through this script (CI_CHECK only: it never applies the approval label).
 #   A CI_CHECK that is set but empty is an error too, exit 2, like an empty CI_APPROVAL_LABEL: it would make every check count.
 #
@@ -131,12 +135,10 @@ approval() {
   if ! jq -e --arg l "$label" '[.labels[]?.name] | index($l) != null' <<<"$j" >/dev/null 2>&1; then
     jq -nc --arg l "$label" '{label: $l, state: "missing"}'; return 0
   fi
-  case "$pr" in *[!0-9]*) ;; *)
-    br=$(jq -r '.headRefName // empty' <<<"$j")
-    ev=$(gh api -X GET "repos/{owner}/{repo}/issues/$pr/events" -F per_page=100 --paginate 2>/dev/null) || ev=""
-    ac=$(gh api -X GET "repos/{owner}/{repo}/activity" -f ref="refs/heads/$br" -F per_page=100 2>/dev/null) || ac=""
-    evs=$(jq -sc 'add' <<<"$ev" 2>/dev/null) || evs="" ;;
-  esac
+  br=$(jq -r '.headRefName // empty' <<<"$j")
+  ev=$(gh api -X GET "repos/{owner}/{repo}/issues/$pr/events" -F per_page=100 --paginate 2>/dev/null) || ev=""
+  ac=$(gh api -X GET "repos/{owner}/{repo}/activity" -f ref="refs/heads/$br" -F per_page=100 2>/dev/null) || ac=""
+  evs=$(jq -sc 'add' <<<"$ev" 2>/dev/null) || evs=""
   # The feeds go to jq through files: one command line argument is capped at 128 KB on Linux, and a busy PR is bigger.
   td=$(mktemp -d "${TMPDIR:-/tmp}/gate.XXXXXX" 2>/dev/null) || { jq -nc --arg l "$label" '{label: $l, state: "unknown"}'; return 0; }
   trap 'rm -rf "$td"' EXIT
@@ -168,7 +170,6 @@ if [ -n "${SONAR_PROJECT:-}" ] && [ -n "${SONAR_TOKEN:-}" ]; then
   nl=$'\n'
   case "$SONAR_TOKEN" in *'"'*|*'\'*|*"$nl"*) safe=0 ;; *) safe=1 ;; esac
   case "$SONAR_PROJECT" in *[!A-Za-z0-9._:-]*) safe=0 ;; esac
-  case "$pr" in *[!0-9]*) safe=0 ;; esac
   if [ "$safe" = 1 ] && command -v curl >/dev/null 2>&1; then
     sonar=$(printf 'user = "%s:"\n' "$SONAR_TOKEN" | curl -s --max-time 20 -K - "https://sonarcloud.io/api/qualitygates/project_status?projectKey=$SONAR_PROJECT&pullRequest=$pr" | jq -r '.projectStatus.status // empty' 2>/dev/null)
   fi

@@ -27,7 +27,7 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 
 ## Working with agents
 
-`.claude/handoff.md` says how a multi-PR run is organised (GitHub issues as the tracker, the gitignored `PROGRESS.md` as the ledger, the comment rhythm, review and merge). `.claude/builder-rules.md` is for the agents that build, `.claude/ci-green.sh` and `.claude/gate.sh` check a PR on the `ci-ok` check (named in `.claude/gate.conf`). The reviewer roles are in `docs/personas/`. This file wins where they differ.
+`.claude/handoff.md` says how a multi-PR run is organised (GitHub issues as the tracker, the gitignored `PROGRESS.md` as the ledger, the comment rhythm, review and merge). `.claude/builder-rules.md` is for the agents that build, `.claude/ci-green.sh` and `.claude/gate.sh` check a PR on the `ci-ok` check (named in `.claude/gate.conf`); `gate.sh` also wants the `approved` label, which the coordinator puts on after the review passed on the current head. The reviewer roles are in `docs/personas/`. This file wins where they differ.
 
 ## Rules
 
