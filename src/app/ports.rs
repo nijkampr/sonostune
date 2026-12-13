@@ -779,11 +779,15 @@ pub trait Store: Send + Sync {
     fn load_left(&self) -> Vec<crate::domain::left::Left> {
         Vec::new()
     }
-    /// Keep one more. It replaces the entry of the same room and kind. Not being able to keep it is not an error for the caller:
-    /// the message was said as well.
-    fn add_left(&self, _left: &crate::domain::left::Left) {}
-    /// Take these away, once they were shown. An entry added since stays.
-    fn clear_left(&self, _seen: &[crate::domain::left::Left]) {}
+    /// Keep one more. It replaces the entry of the same room, kind and note. False when it could not be kept (the list is
+    /// locked by another program for too long, or can't be written): the caller must not count on a person being told.
+    fn add_left(&self, _left: &crate::domain::left::Left) -> bool {
+        true
+    }
+    /// Take these away, once they were shown. An entry added since stays. False when it could not be done.
+    fn clear_left(&self, _seen: &[crate::domain::left::Left]) -> bool {
+        true
+    }
     /// Is the history of what played switched on? Off until the person turns it on. Read each time it matters,
     /// never kept, so turning it off stops the writing at once, in every running copy.
     fn history_enabled(&self) -> bool {

@@ -4802,7 +4802,7 @@ guard-not-confirmed = xx: { $room } did not say which speaker it is, so nothing 
 # { $room } is a room name.
 guard-room-not-found = xx: Sonostune could not check which speaker { $room } is, so nothing is changed there. Check that it is on and on the same Wi-Fi.
 # { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
-recover-other-speaker = xx: Sonostune changed the sound in { $room } and stopped before it was put back. Another speaker answers at the address it has for { $room } now, so nothing was put back. What it changed is kept, and sonostune tries again by itself. Open the sonostune window, or type { $command }, so that it finds { $room } again.
+recover-other-speaker = xx: Sonostune changed the sound in { $room } and stopped before it was put back. Another speaker answers at the address it has for { $room } now, so nothing was put back. What it changed is kept, and it is put back as soon as { $room } answers there again. Open the sonostune window, or type { $command }, so that sonostune finds { $room } again.
 # { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
 service-moved = xx: Another speaker answers at the address sonostune has for { $room }, so the background service changes nothing there. It looks for { $room } by itself. If that does not work, open the sonostune window, or type { $command }.
 # What the background service could not put back, shown until a person has seen it. { $room } is a room name.
@@ -4818,3 +4818,5 @@ service-left-title = xx: The background service needs you to look at this:
 service-left-once = xx: This is shown once. It is gone the next time you look.
 # The button in the window that takes one of these away.
 window-service-left-ok = xx: Got it
+# { $room } is a room name.
+recover-left-not-kept = xx: Sonostune could not save a message for you about { $room }, so it keeps what it found and tries again by itself.

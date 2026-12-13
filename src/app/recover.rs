@@ -210,10 +210,15 @@ pub fn recover_noting(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
     recover_locked(sp, store)
 }
 
-fn keep_for_person(store: &dyn Store, left: Left) {
-    if NOTING.with(|n| n.get()) {
-        store.add_left(&left);
-    }
+/// Keep it for a person, when this is the service. False when it could not be kept: the caller then leaves the note where it
+/// is, so what happened is found again at the next look and nobody is left without the message.
+fn keep_for_person(store: &dyn Store, left: Left) -> bool {
+    !NOTING.with(|n| n.get()) || store.add_left(&left)
+}
+
+/// What a recovery says when the message for the person could not be kept: the note stays and it is tried again.
+fn not_kept(store: &dyn Store, uuid: &str, room: &str) -> Recovery {
+    Recovery::Pending(stuck(store, uuid, room, vec![msg!("recover-left-not-kept", room = room)]))
 }
 
 /// Like [recover], for a caller that holds the room's lock already. A room has two note slots: the one of a job that
@@ -270,12 +275,12 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     let uuid = key.to_string();
     let room = clean_text(&sp.player().room);
     let unusable = |store: &dyn Store, why: &str| {
-        let stays = clear(store, &uuid);
-        // kept for a person only once the note is gone: a note that can't be removed is found again at every look, and the
-        // entry would come back after the person has seen it
-        if stays.is_none() {
-            keep_for_person(store, Left::new(&sp.player().uuid, &room, Why::Unusable, unix_now(), 0, ""));
+        // kept for a person first, then the note goes: a kill in between gives the message twice, never not at all. A note of
+        // which nothing can be read has no date: it counts as one note, so a note that can't be removed is not entered again
+        if !keep_for_person(store, Left::new(&uuid, &room, Why::Unusable, unix_now(), 0, "").of_note(1)) {
+            return not_kept(store, &uuid, &room);
         }
+        let stays = clear(store, &uuid);
         let said = match stays {
             None => msg!("recover-unusable", room = room.as_str(), why = why),
             Some(_) => msg!("recover-unusable-kept", room = room.as_str(), why = why),
@@ -296,10 +301,11 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     };
     if age > STALE_AFTER {
         // too long ago to know what is ours: told what it held, and nothing is written
-        let stays = clear(store, &uuid);
-        if stays.is_none() {
-            keep_for_person(store, Left::new(&sp.player().uuid, &room, Why::TooOld, unix_now(), age, &note.held()));
+        // the same order: kept first, then the note goes. The note's own date makes it one entry however often it is found
+        if !keep_for_person(store, Left::new(&uuid, &room, Why::TooOld, unix_now(), age, &note.held()).of_note(note.since.max(1))) {
+            return not_kept(store, &uuid, &room);
         }
+        let stays = clear(store, &uuid);
         let (room, age, held) = (room.as_str(), ago(age), note.held().to_string());
         let said = match stays {
             None => msg!("recover-too-old", room = room, age = age, held = held),
@@ -992,17 +998,53 @@ mod tests {
     }
 
     #[test]
-    fn a_note_that_cannot_be_removed_is_not_kept_for_the_person_again_and_again() {
+    fn the_message_is_kept_before_the_note_goes_so_a_failure_or_a_kill_never_loses_it() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        // the list can't be written: the note stays, and it is said that it is tried again
+        store.fail_left.store(true, std::sync::atomic::Ordering::SeqCst);
+        let Recovery::Pending(said) = recover_noting(&sp, &store) else { panic!("pending") };
+        assert!(said.contains("could not save a message"), "{said}");
+        assert_eq!((store.note_count(), store.load_left().len()), (1, 0));
+        // it can again: kept, then the note goes
+        store.fail_left.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(recover_noting(&sp, &store), Recovery::Done(Some(_))));
+        assert_eq!((store.note_count(), store.load_left().len()), (0, 1));
+        // a kill between the two: the message is there and the note too; the next look finds the same note, so it is one entry
+        let again = aged(auto_note(), STALE_AFTER + 60);
+        let kept = Left::new(ME, "Fake Room", Why::TooOld, unix_now(), STALE_AFTER + 60, "sub was 4").of_note(again.since);
+        let other = MemStore::default();
+        other.add_left(&kept);
+        other.save_note(&again).unwrap();
+        recover_noting(&sp, &other);
+        assert_eq!((other.note_count(), other.load_left().len()), (0, 1), "at worst the same entry again, never two and never none");
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_removed_does_not_bring_the_entry_back_after_got_it() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         store.fail_note_clears.store(true, std::sync::atomic::Ordering::SeqCst);
         store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        recover_noting(&sp, &store);
+        let seen = store.load_left();
+        assert_eq!(seen.len(), 1);
+        store.clear_left(&seen);
         for _ in 0..3 {
             recover_noting(&sp, &store);
         }
-        assert!(store.load_left().is_empty(), "the note is found at every look, and it would be kept every time");
+        assert!(store.load_left().is_empty(), "the same note is found again and again, and is not entered again");
         store.fail_note_clears.store(false, std::sync::atomic::Ordering::SeqCst);
         recover_noting(&sp, &store);
-        assert_eq!(store.load_left().len(), 1, "once it is gone, once");
+        assert_eq!((store.note_count(), store.load_left().len()), (0, 0));
+    }
+
+    #[test]
+    fn two_old_notes_of_one_room_are_both_kept_for_the_person() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        store.save_note(&Note { room: job_slot(ME), ..aged(auto_note(), STALE_AFTER + 120) }).unwrap();
+        recover_noting(&sp, &store);
+        assert_eq!(store.load_left().len(), 2, "{:?}", store.load_left());
     }
 
     fn aged(n: Note, secs_ago: u64) -> Note {

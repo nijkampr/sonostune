@@ -2,7 +2,7 @@
 //! own output goes nowhere, so a message it says there reaches nobody.
 //!
 //! An entry holds facts, not text: which room, what happened, when, and the names of what stayed changed. The words are
-//! made when it is shown. It never holds account data or a notice, and the list is short: one entry per room and kind,
+//! made when it is shown (only what stayed changed is kept as words, in the language it was written in). It never holds account data or a notice, and the list is short: one entry per room, kind and note (two old notes of one room are two entries),
 //! a few rooms, and old ones go.
 
 /// The most entries kept. The oldest go first.
@@ -50,6 +50,9 @@ pub struct Left {
     pub age: u64,
     /// What stayed changed, in words (the settings' names), for `TooOld`; empty otherwise.
     pub held: String,
+    /// The date of the note this is about (seconds since 1970), 0 when it is about no note. The same note is the same entry,
+    /// however often it is found.
+    pub since: u64,
 }
 
 fn clean(s: &str, max: usize) -> String {
@@ -58,20 +61,52 @@ fn clean(s: &str, max: usize) -> String {
 
 impl Left {
     pub fn new(uuid: &str, room: &str, why: Why, at: u64, age: u64, held: &str) -> Left {
-        Left { uuid: clean(uuid, 80), room: clean(room, 80), why, at, age, held: clean(held, 300) }
+        Left { uuid: clean(uuid, 80), room: clean(room, 80), why, at, age, held: clean(held, 300), since: 0 }
+    }
+
+    /// The same, about the note dated `since`.
+    pub fn of_note(self, since: u64) -> Left {
+        Left { since, ..self }
     }
 
     fn line(&self) -> String {
-        format!("{}\t{}\t{}\t{}\t{}\t{}\n", self.uuid, self.room, self.why.key(), self.at, self.age, self.held)
+        format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\n", self.uuid, self.room, self.why.key(), self.at, self.age, self.held, self.since)
     }
 
     fn parse(line: &str) -> Option<Left> {
         let mut f = line.split('\t');
-        let (uuid, room, why, at, age, held) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+        let (uuid, room, why, at, age, held, since) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
         if f.next().is_some() || uuid.is_empty() {
             return None;
         }
-        Some(Left::new(uuid, room, Why::from_key(why)?, at.parse().ok()?, age.parse().ok()?, held))
+        Some(Left::new(uuid, room, Why::from_key(why)?, at.parse().ok()?, age.parse().ok()?, held).of_note(since.parse().ok()?))
+    }
+}
+
+/// The notes a store has entered already, so a note that can't be removed is not entered again at every look (which would bring
+/// the entry back after a person has pressed "Got it"). Kept in memory for as long as the store lives: a restart enters it
+/// once more, at worst a second message.
+#[derive(Default)]
+pub struct Recorded(std::sync::Mutex<std::collections::HashSet<(String, u8, u64)>>);
+
+impl Recorded {
+    fn key(l: &Left) -> (String, u8, u64) {
+        (l.uuid.clone(), l.why as u8, l.since)
+    }
+
+    /// Was this one entered already? Only an entry about a note (a date) is remembered.
+    pub fn has(&self, l: &Left) -> bool {
+        l.since != 0 && self.0.lock().unwrap().contains(&Self::key(l))
+    }
+
+    pub fn note(&self, l: &Left) {
+        if l.since != 0 {
+            let mut set = self.0.lock().unwrap();
+            if set.len() >= 200 {
+                set.clear();
+            }
+            set.insert(Self::key(l));
+        }
     }
 }
 
@@ -85,9 +120,9 @@ pub fn to_text(list: &[Left]) -> String {
     list.iter().map(Left::line).collect()
 }
 
-/// `new` added to `list`: it replaces the entry of the same room and kind, old entries go, and only the newest `MAX` stay.
+/// `new` added to `list`: it replaces the entry of the same room, kind and note, old entries go, and only the newest `MAX` stay.
 pub fn add(mut list: Vec<Left>, new: Left, now: u64) -> Vec<Left> {
-    list.retain(|l| !(l.uuid == new.uuid && l.why == new.why) && now.saturating_sub(l.at) <= KEEP);
+    list.retain(|l| !(l.uuid == new.uuid && l.why == new.why && l.since == new.since) && now.saturating_sub(l.at) <= KEEP);
     list.push(new);
     let extra = list.len().saturating_sub(MAX);
     list.drain(..extra);
@@ -136,6 +171,16 @@ mod tests {
         assert!(list.iter().any(|l| l.uuid == "R39") && !list.iter().any(|l| l.uuid == "A"), "the newest stay");
         let list = add(list, left("Z", Why::TooOld, now + KEEP + 1), now + KEEP + 1);
         assert_eq!(list.len(), 1, "a month later the rest is gone");
+    }
+
+    #[test]
+    fn two_old_notes_of_one_room_are_two_entries_and_the_same_note_is_one() {
+        let now = 10_000;
+        let (a, b) = (left("A", Why::TooOld, now).of_note(100), left("A", Why::TooOld, now).of_note(200));
+        let list = add(add(Vec::new(), a.clone(), now), b.clone(), now);
+        assert_eq!(list.len(), 2);
+        assert_eq!(add(list, a, now).len(), 2, "the same note again is the same entry");
+        assert_eq!(from_text(&to_text(std::slice::from_ref(&b))), vec![b], "and the note's date is kept in the file");
     }
 
     #[test]

@@ -1327,7 +1327,7 @@ fn what_the_service_could_not_put_back_and_the_speaker_check_say_everything_in_t
             assert!(marked(&said) && said.contains("Den"), "{said}");
         }
         let report = crate::app::service::left_report(&[Left::new("RINCON_A", "Den", Why::Moved, 1, 0, "")]).unwrap();
-        assert!(report.lines().all(marked), "{report}");
+        assert!(report.lines().all(marked) && marked(&crate::app::service::left_once()), "{report}");
         // a speaker that is another room now, and one that does not answer, each say so in the language
         let sp = std::sync::Arc::new(FakeSpeaker::new());
         let guarded = Guarded::new(sp.clone(), std::time::Duration::ZERO);

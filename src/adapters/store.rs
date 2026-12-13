@@ -29,6 +29,8 @@ use crate::R;
 pub struct FileStore {
     /// `None` when there is no home folder and no SONOSTUNE_CONFIG: nothing is saved, nothing is found.
     dir: Option<PathBuf>,
+    /// The notes entered in the list of what could not be put back (see `domain::left::Recorded`).
+    recorded: crate::domain::left::Recorded,
 }
 
 /// Said when something needs the settings folder and there is none.
@@ -113,13 +115,13 @@ impl FileStore {
         if let Some(d) = &dir {
             tighten_root(d, std::env::var_os("SONOSTUNE_CONFIG").is_none_or(|v| v.is_empty()));
         }
-        FileStore { dir }
+        FileStore { dir, recorded: Default::default() }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> FileStore {
         let dir = dir.into();
         tighten_root(&dir, false);
-        FileStore { dir: Some(dir) }
+        FileStore { dir: Some(dir), recorded: Default::default() }
     }
 
     /// The settings folder, `None` when there is no home folder.
@@ -825,23 +827,32 @@ impl Store for FileStore {
 
     // read, change and write again under a lock file: the service and the window are separate programs, and the rooms of the
     // service start together
-    fn add_left(&self, left: &crate::domain::left::Left) {
-        crate::app::ports::locked(self, "service-left", || {
+    fn add_left(&self, left: &crate::domain::left::Left) -> bool {
+        if self.recorded.has(left) {
+            return true;
+        }
+        let kept = crate::app::ports::locked(self, "service-left", || {
             let list = crate::domain::left::add(self.load_left(), left.clone(), left.at);
-            let _ = self.file("service-left").and_then(|p| self.write(p, &crate::domain::left::to_text(&list)));
-        });
+            self.file("service-left").and_then(|p| self.write(p, &crate::domain::left::to_text(&list))).is_ok()
+        })
+        .unwrap_or(false);
+        if kept {
+            self.recorded.note(left);
+        }
+        kept
     }
 
-    fn clear_left(&self, seen: &[crate::domain::left::Left]) {
+    fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
         crate::app::ports::locked(self, "service-left", || {
-            let Ok(path) = self.file("service-left") else { return };
+            let Ok(path) = self.file("service-left") else { return false };
             let list = crate::domain::left::without(self.load_left(), seen);
             if list.is_empty() {
-                let _ = fs::remove_file(&path);
+                !path.exists() || fs::remove_file(&path).is_ok()
             } else {
-                let _ = self.write(path, &crate::domain::left::to_text(&list));
+                self.write(path, &crate::domain::left::to_text(&list)).is_ok()
             }
-        });
+        })
+        .unwrap_or(false)
     }
 
     fn history_enabled(&self) -> bool {
@@ -1905,7 +1916,7 @@ mod tests {
         let e = store.load_soft().unwrap_err().to_string();
         assert!(e.contains("soft_alarms.txt") && e.contains("Delete that file"), "{e}");
         // no settings folder: nothing can be kept, and that is said
-        let nowhere = FileStore { dir: None };
+        let nowhere = FileStore { dir: None, recorded: Default::default() };
         assert!(nowhere.load_soft().unwrap().is_empty());
         assert!(nowhere.save_soft(&list).is_err());
         let _ = fs::remove_dir_all(store.dir().unwrap());
@@ -2220,7 +2231,7 @@ mod tests {
         }
         assert_eq!(platform_dir("windows", |k: &str| (k == "USERPROFILE").then(|| OsString::from("C:/Users/x"))), Some(PathBuf::from("C:/Users/x/AppData/Roaming/sonostune")));
         assert_eq!(platform_dir("linux", |k: &str| (k == "HOME").then(|| OsString::from(""))), None, "an empty HOME is no HOME");
-        let s = FileStore { dir: None };
+        let s = FileStore { dir: None, recorded: Default::default() };
         let say = s.save_undo("RINCON_A", &vec![(Setting::Sub, Value::Level(1))]).unwrap_err().to_string();
         assert!(say.contains("SONOSTUNE_CONFIG"), "{say}");
         assert!(s.save_profile("mine", &vec![(Setting::Sub, Value::Level(1))]).is_err());
@@ -2722,7 +2733,7 @@ mod tests {
         let store = temp_store("notes-file");
         let said = store.note_file("RINCON_A").unwrap();
         assert!(said.ends_with("RINCON_A.json") && said.contains("notes"), "{said}");
-        assert_eq!(FileStore { dir: None }.note_file("RINCON_A"), None);
+        assert_eq!(FileStore { dir: None, recorded: Default::default() }.note_file("RINCON_A"), None);
     }
 
     #[test]
@@ -2736,7 +2747,7 @@ mod tests {
 
     #[test]
     fn without_a_settings_folder_there_is_no_note_and_saying_so_is_plain() {
-        let store = FileStore { dir: None };
+        let store = FileStore { dir: None, recorded: Default::default() };
         assert_eq!(store.load_note("RINCON_A").unwrap(), None);
         store.clear_note("RINCON_A").unwrap();
         assert_eq!(store.save_note(&a_note("RINCON_A")).unwrap_err().to_string(), no_folder());

@@ -44,7 +44,7 @@ A room is stored with an address. After a router restart two speakers can swap a
 
 ## What the service could not put back
 
-The output of the service goes nowhere on a Mac (it is sent to `/dev/null`) and on Windows (the task is hidden), so a message it says there reaches nobody. What a person has to know is kept in `service-left` in the settings folder, a short list kept under a lock file, so the service and the window can both change it: one entry per room and kind, at most 12 entries, and an entry older than 30 days goes. The window shows the list above its sections, so a folded section can't hide it, each with a **Got it** button. `sonostune service status` prints it, and takes it away only when the print worked and a person reads the terminal (piped to a file it stays). An entry you have seen does not come back for the same situation while the service keeps running.
+The output of the service goes nowhere on a Mac (it is sent to `/dev/null`) and on Windows (the task is hidden), so a message it says there reaches nobody. What a person has to know is kept in `service-left` in the settings folder, a short list kept under a lock file, so the service and the window can both change it: one entry per room, kind and note, at most 12 entries, and an entry older than 30 days goes. The window shows the list above its sections, so a folded section can't hide it, each with a **Got it** button. `sonostune service status` prints it, and takes it away only when the print worked and a person reads the terminal (piped to a file it stays, and it does not say it is shown once). An entry you have seen does not come back for the same situation while the service keeps running.
 
 An entry is kept when:
 
@@ -52,7 +52,7 @@ An entry is kept when:
 - a note could not be used (damaged, or from another version).
 - a room's address answers as another speaker and the room could not be found.
 
-The last one goes by itself when the room answers as itself again, also after the service was started over. An entry holds the room's name and id, the time, and the names of what stayed changed. It holds no account data and no part of a notice.
+The last one goes by itself when the room answers as itself again, also after the service was started over. An entry holds the room's name and id, the time, the date of the note it is about, and for an old note a short description of what stayed changed (the settings' names, in the language of the day it was written). The other texts are made when the entry is shown. It holds no account data and no part of a notice. Two old notes of one room are two entries. The entry is kept before the note is deleted, so a stop in between can give the message twice and never not at all.
 
 ## One owner per room
 

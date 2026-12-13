@@ -275,8 +275,14 @@ pub fn status_text(item: &dyn LoginItem, store: &dyn Store, exe: &Path, now: u64
 }
 
 /// The person has seen these: take them away. An entry the service added since stays.
-pub fn seen(store: &dyn Store, left: &[Left]) {
-    store.clear_left(left);
+/// True when they are gone.
+pub fn seen(store: &dyn Store, left: &[Left]) -> bool {
+    store.clear_left(left)
+}
+
+/// Said after the list, once it was really taken away.
+pub fn left_once() -> String {
+    msg!("service-left-once")
 }
 
 /// One thing the service could not put back, in whole sentences that name the room, what stayed changed and what to do.
@@ -295,7 +301,7 @@ pub fn left_report(list: &[Left]) -> Option<String> {
         return None;
     }
     let lines: Vec<String> = list.iter().map(left_text).collect();
-    Some(format!("{}\n{}\n{}", msg!("service-left-title"), lines.join("\n"), msg!("service-left-once")))
+    Some(format!("{}\n{}", msg!("service-left-title"), lines.join("\n")))
 }
 
 /// Look in each of these rooms for a note that is left and put the sound back. A speaker that is not the room answers nothing:
@@ -919,9 +925,14 @@ fn check_room(guard: &Guarded, room: &Player, house: &[Player], make: &dyn Make,
         return;
     }
     let name = clean_text(&room.room);
-    if relocate(room, house, make, store).is_some() {
-        found();
-        return;
+    match relocate(room, house, make, store) {
+        Relocated::Found(_) => {
+            found();
+            return;
+        }
+        // not known yet: no message, the next look asks again
+        Relocated::Busy => return,
+        Relocated::NotFound => {}
     }
     // said and kept once, when it starts: not again at every look, and not again after the person has seen it
     if !told.swap(true, Ordering::SeqCst) {
@@ -935,7 +946,7 @@ pub const FIND: &str = "sonostune rooms";
 
 /// Where is this room now? Another room's speaker lists every room with its address, and the new address must answer as the
 /// room. The kept list of rooms gets the new address, and the service picks it up at its next reading.
-pub fn relocate(room: &Player, house: &[Player], make: &dyn Make, store: &dyn Store) -> Option<Player> {
+pub fn relocate(room: &Player, house: &[Player], make: &dyn Make, store: &dyn Store) -> Relocated {
     for other in house.iter().filter(|o| o.uuid != room.uuid) {
         let asked = make.speaker(other);
         let Ok(layout) = asked.layout_rooms() else { continue };
@@ -957,10 +968,24 @@ pub fn relocate(room: &Player, house: &[Player], make: &dyn Make, store: &dyn St
                 store.remember(&picked);
             }
         };
-        super::ports::locked(store, "service-house", || keep(&found))?;
-        return Some(found);
+        // the list is busy for too long: nothing is known yet, and the next look tries again (not "not found")
+        if super::ports::locked(store, "service-house", || keep(&found)).is_none() {
+            return Relocated::Busy;
+        }
+        return Relocated::Found(found);
     }
-    None
+    Relocated::NotFound
+}
+
+/// What looking for a room's new address found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Relocated {
+    /// The room answers at this address, and it is kept.
+    Found(Player),
+    /// No other room knows where it is.
+    NotFound,
+    /// It was found, but the list of rooms could not be changed now (another program holds it): try again at the next look.
+    Busy,
 }
 
 /// How long the recovery of a room waits before it asks again: the first retry soon, then less and less often (a speaker
@@ -1485,10 +1510,24 @@ mod tests {
             let make = Arc::new(Fakes { speakers: BTreeMap::from([(den().uuid, den_sp.clone()), (kitchen.uuid.clone(), kitchen_sp.clone())]), waits: Arc::default(), stuck: Arc::default(), panics: Arc::default() });
             let house = vec![den(), kitchen.clone()];
             let (a, b) = (thread::spawn({ let (m, s, h) = (make.clone(), r.store.clone(), house.clone()); move || relocate(&den(), &h, &*m, &*s) }), thread::spawn({ let (m, s, h) = (make.clone(), r.store.clone(), house.clone()); let k = kitchen.clone(); move || relocate(&k, &h, &*m, &*s) }));
-            assert!(a.join().unwrap().is_some() && b.join().unwrap().is_some());
+            assert!(matches!(a.join().unwrap(), Relocated::Found(_)) && matches!(b.join().unwrap(), Relocated::Found(_)));
             let kept: Vec<String> = r.store.remembered_house().into_iter().map(|p| p.address).collect();
             assert_eq!(kept, ["192.0.2.63", "192.0.2.64"], "one of the two changes was lost");
         }
+    }
+
+    #[test]
+    fn a_house_list_that_is_busy_is_not_a_room_that_was_not_found() {
+        let (r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
+        let moved = Player::new("192.0.2.63", "RINCON_DEN", "Den");
+        kitchen_sp.set_layout_rooms(vec![moved.clone(), kitchen.clone()]);
+        kitchen_sp.knows("192.0.2.63", "RINCON_DEN");
+        let make = Fakes { speakers: BTreeMap::from([(den().uuid, den_sp), (kitchen.uuid.clone(), kitchen_sp)]), waits: Arc::default(), stuck: Arc::default(), panics: Arc::default() };
+        let held = r.store.lock_raw("service-house").unwrap().got().unwrap();
+        assert_eq!(relocate(&den(), &[den(), kitchen.clone()], &make, &*r.store), Relocated::Busy);
+        assert_eq!(r.store.remembered_house()[0].address, "192.0.2.60", "nothing changed");
+        drop(held);
+        assert_eq!(relocate(&den(), &[den(), kitchen], &make, &*r.store), Relocated::Found(moved));
     }
 
     #[test]
@@ -1515,10 +1554,10 @@ mod tests {
         let make = Fakes { speakers: BTreeMap::from([(den().uuid, den_sp.clone()), (kitchen.uuid.clone(), kitchen_sp.clone())]), waits: Arc::default(), stuck: Arc::default(), panics: Arc::default() };
         // the kitchen says the den is at .63, but nothing there answers as the den yet
         kitchen_sp.set_layout_rooms(vec![moved.clone(), kitchen.clone(), office]);
-        assert_eq!(relocate(&den(), &[den(), kitchen.clone()], &make, &*r.store), None);
+        assert_eq!(relocate(&den(), &[den(), kitchen.clone()], &make, &*r.store), Relocated::NotFound);
         assert_eq!(r.store.remembered_house()[0].address, "192.0.2.60");
         kitchen_sp.knows("192.0.2.63", "RINCON_DEN");
-        assert_eq!(relocate(&den(), &[den(), kitchen], &make, &*r.store), Some(moved));
+        assert_eq!(relocate(&den(), &[den(), kitchen.clone()], &make, &*r.store), Relocated::Found(moved));
         assert_eq!(r.store.remembered_house()[0].address, "192.0.2.63");
         assert_eq!(r.store.remembered().unwrap().address, "192.0.2.63", "the picked room too");
     }
@@ -1569,7 +1608,8 @@ mod tests {
         assert!(text.contains("needs you to look at this") && text.contains("Den") && text.contains("25 hours") && text.contains("Sonos app"), "{text}");
         assert!(!text.contains("note") && !text.contains(" run "), "{text}");
         assert_eq!(r.store.load_left().len(), 1, "looking does not take it away: the output may not have reached anyone");
-        seen(&*r.store, &shown);
+        assert!(!text.contains("shown once"), "that is said only once they are taken away: {text}");
+        assert!(seen(&*r.store, &shown));
         assert!(r.store.load_left().is_empty());
         let (text, _) = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
         assert!(!text.contains("needs you to look at this"), "{text}");

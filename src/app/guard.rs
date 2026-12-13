@@ -76,8 +76,14 @@ impl Guarded {
     /// Ask the device now, and keep the answer.
     pub fn check(&self) -> Identity {
         let now = self.inner.identity();
-        if now == Identity::Same {
-            *self.last_same.lock().unwrap() = Some(Instant::now());
+        // another speaker at the address ends the forgiveness: only a fresh "same" allows a change again
+        {
+            let mut same = self.last_same.lock().unwrap();
+            match now {
+                Identity::Same => *same = Some(Instant::now()),
+                Identity::Other => *same = None,
+                Identity::Silent => {}
+            }
         }
         *self.seen.lock().unwrap() = Some((Instant::now(), now));
         now
@@ -113,9 +119,17 @@ impl Guarded {
                 return Ok(p.clone());
             }
         }
-        let found = confirm_other(&*self.inner, room)?;
-        self.others.lock().unwrap().insert(room.uuid.clone(), (Instant::now(), found.clone()));
-        Ok(found)
+        match confirm_other(&*self.inner, room) {
+            Ok(found) => {
+                self.others.lock().unwrap().insert(room.uuid.clone(), (Instant::now(), found.clone()));
+                Ok(found)
+            }
+            Err(e) => {
+                // an address that did not answer as the room: no remembered address of any room is trusted until it is asked again
+                self.others.lock().unwrap().clear();
+                Err(e)
+            }
+        }
     }
 
     /// A read is refused only when the address is known to belong to another speaker.
@@ -409,6 +423,44 @@ mod tests {
         sp.go_silent(true);
         assert!(g.pause().unwrap_err().to_string().contains("did not say which speaker"));
         assert_eq!(sp.actions(), ["play"]);
+    }
+
+    #[test]
+    fn after_another_speaker_answered_only_a_fresh_same_allows_a_change_again() {
+        let (sp, _) = den();
+        let g = Guarded::new(sp.clone(), Duration::ZERO);
+        g.play().unwrap();
+        sp.knows(&sp.player().address, "RINCON_KITCHEN");
+        assert!(g.pause().is_err());
+        // the address goes silent right after: the minute of forgiveness is over, it belongs to the time before the other speaker
+        sp.go_silent(true);
+        assert!(g.pause().unwrap_err().to_string().contains("did not say which speaker"));
+        assert!(g.stop().is_err());
+        assert_eq!(sp.actions(), ["play"], "nothing reached the speaker");
+        // the room answers as itself again: allowed, and forgiven for a minute again
+        sp.go_silent(false);
+        sp.knows(&sp.player().address, &sp.player().uuid);
+        g.pause().unwrap();
+        sp.go_silent(true);
+        g.pause().unwrap();
+        assert_eq!(sp.actions(), ["play", "pause", "pause"]);
+    }
+
+    #[test]
+    fn a_remembered_address_of_another_room_goes_when_an_address_answers_as_someone_else() {
+        let sp = Arc::new(FakeSpeaker::with_player(room("Den", 60)));
+        let g = Guarded::new(sp.clone(), Duration::from_secs(60));
+        let (office, kitchen) = (room("Office", 62), room("Kitchen", 61));
+        sp.set_layout_rooms(vec![sp.player().clone(), office.clone(), kitchen.clone()]);
+        sp.knows(&office.address, &office.uuid);
+        sp.knows(&kitchen.address, &kitchen.uuid);
+        g.set_room_volume(&office, 10).unwrap();
+        g.set_room_volume(&kitchen, 10).unwrap();
+        // the kitchen's address now answers as someone else: refused, and the office is asked again too, not trusted from before
+        sp.knows(&kitchen.address, "RINCON_STRANGER");
+        sp.knows(&office.address, "RINCON_STRANGER2");
+        assert!(g.set_room_volume(&Player { uuid: "RINCON_NEW".into(), ..kitchen.clone() }, 10).is_err());
+        assert!(g.set_room_volume(&office, 10).is_err(), "the answer remembered for the office is gone");
     }
 
     #[test]

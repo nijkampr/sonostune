@@ -27,8 +27,9 @@ pub(super) fn service_cmd(cmd: ServiceCmd, store: &FileStore) -> R<()> {
             let (text, left) = service::status_text(&*login_item::for_this_system()?, store, &program()?, now())?;
             // what was shown is taken away only when it reached a person: the print worked and a terminal reads it
             let shown = writeln!(std::io::stdout(), "{text}").is_ok() && std::io::stdout().is_terminal();
-            if shown {
-                service::seen(store, &left);
+            // "shown once" is said only when it is true: they are really gone
+            if shown && !left.is_empty() && service::seen(store, &left) {
+                println!("{}", service::left_once());
             }
         }
         ServiceCmd::Pause { minutes } => println!("{}", service::pause(store, minutes.unwrap_or(service::PAUSE_MINUTES), now())?),

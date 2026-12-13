@@ -119,9 +119,17 @@ impl UpnpSpeaker {
                 return Ok(p.clone());
             }
         }
-        let found = crate::app::guard::confirm_other(self, room)?;
-        self.confirmed.lock().unwrap().insert(room.uuid.clone(), (Instant::now(), found.clone()));
-        Ok(found)
+        match crate::app::guard::confirm_other(self, room) {
+            Ok(found) => {
+                self.confirmed.lock().unwrap().insert(room.uuid.clone(), (Instant::now(), found.clone()));
+                Ok(found)
+            }
+            Err(e) => {
+                // an address that did not answer as its room: none of the answers kept for the other rooms is trusted either
+                self.confirmed.lock().unwrap().clear();
+                Err(e)
+            }
+        }
     }
 
     pub fn new(player: Player) -> Self {

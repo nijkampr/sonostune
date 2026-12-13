@@ -1543,6 +1543,9 @@ pub struct MemStore {
     history_on: AtomicBool,
     service_pause: Mutex<Option<u64>>,
     left: Mutex<Vec<crate::domain::left::Left>>,
+    /// The list of what could not be put back can't be written.
+    pub fail_left: AtomicBool,
+    recorded: crate::domain::left::Recorded,
     service_stop: Mutex<Option<u64>>,
     service_asks: Arc<Mutex<Vec<String>>>,
     service_serving: Arc<Mutex<Vec<String>>>,
@@ -1932,13 +1935,22 @@ impl Store for MemStore {
     fn load_left(&self) -> Vec<crate::domain::left::Left> {
         self.left.lock().unwrap().clone()
     }
-    fn add_left(&self, left: &crate::domain::left::Left) {
+    fn add_left(&self, left: &crate::domain::left::Left) -> bool {
+        if self.fail_left.load(Ordering::SeqCst) {
+            return false;
+        }
+        if self.recorded.has(left) {
+            return true;
+        }
         let mut list = self.left.lock().unwrap();
         *list = crate::domain::left::add(std::mem::take(&mut list), left.clone(), left.at);
+        self.recorded.note(left);
+        true
     }
-    fn clear_left(&self, seen: &[crate::domain::left::Left]) {
+    fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
         let mut list = self.left.lock().unwrap();
         *list = crate::domain::left::without(std::mem::take(&mut list), seen);
+        true
     }
     fn service_pause_until(&self) -> Option<u64> {
         *self.service_pause.lock().unwrap()
