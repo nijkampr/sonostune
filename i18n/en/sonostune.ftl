@@ -2322,6 +2322,22 @@ measure-log-stop-unconfirmed = { $kind ->
    *[other] The speaker was asked to stop what played, but sonostune could not check that it did. If it is stopped, start it again yourself, in the Sonos app.
   }
 
+# Said after everything is put back, only when the speaker was seen to stop, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-stopped = { $kind ->
+    [queue] The queue is stopped.
+    [line-in] The line-in is stopped.
+    [radio] The radio is stopped.
+    [session] { $source } is stopped.
+    [other] What played before ({ $source }) is stopped.
+   *[unknown] What played before is stopped.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unchecked = { $kind ->
+    [session] The speaker was asked to stop { $source }, but sonostune could not check that it did.
+   *[other] The speaker was asked to stop what played, but sonostune could not check that it did.
+  }
+
 # { $secs } is a number of seconds.
 measure-log-silence = listening to the room for { $secs } s (silence)
 

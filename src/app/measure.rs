@@ -381,11 +381,15 @@ pub fn measure_staged(
     let label = clean_text(&plain_source_label(&target.uri));
     // what is not back, in words for the person, each with what to do; the log line below keeps the short form
     let mut problems: Vec<String> = Vec::new();
+    // when the source is not back the error below has the advice, so the log only says what happened
+    let mut source_problem = false;
     let source = if let Err(e) = set {
         // the cause is for the log; the person gets plain words
+        source_problem = true;
         problems.push(msg!("measure-not-back-source", kind = was_kind, label = label.as_str()));
         msg!("measure-source-not-restored", why = e.to_string())
     } else if stuck {
+        source_problem = true;
         problems.push(msg!("measure-still-noise", kind = was_kind, label = label.as_str()));
         msg!("measure-source-still", label = clean_text(&plain_source_label(&now)))
     } else if now.is_empty() {
@@ -430,11 +434,13 @@ pub fn measure_staged(
     // be stopped when the speaker was seen to stop it and says so after the put-back too.
     if stopped_it.get() != Stop::Not && (was_session || !needs_play(&target.uri)) {
         let still_stopped = sp.transport().is_ok_and(|t| t != "PLAYING" && t != "TRANSITIONING");
-        if stopped_it.get() == Stop::Seen && still_stopped {
-            log(&msg!("measure-log-start-again", kind = was_kind, source = was_name.as_str()));
-        } else {
-            log(&msg!("measure-log-stop-unconfirmed", kind = was_kind, source = was_name.as_str()));
-        }
+        let seen = stopped_it.get() == Stop::Seen && still_stopped;
+        log(&match (seen, source_problem) {
+            (true, false) => msg!("measure-log-start-again", kind = was_kind, source = was_name.as_str()),
+            (true, true) => msg!("measure-log-stopped", kind = was_kind, source = was_name.as_str()),
+            (false, false) => msg!("measure-log-stop-unconfirmed", kind = was_kind, source = was_name.as_str()),
+            (false, true) => msg!("measure-log-stop-unchecked", kind = was_kind, source = was_name.as_str()),
+        });
     }
     let by_hand = match group {
         Some(Err(by_hand)) => Some(by_hand),
@@ -3126,6 +3132,54 @@ mod tests {
         assert!(!e.contains("6f3a9c") && !e.contains("vli"), "the address is never shown: {e}");
     }
 
+
+    /// Everything a person reads from a run: the log lines, then the error.
+    fn all_said(sp: &Arc<FakeSpeaker>, o: &Opts) -> String {
+        let (lines, e) = told(sp, o);
+        lines.into_iter().chain(e).collect::<Vec<_>>().join("\n")
+    }
+
+    const SESSION: &str = "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c";
+    const APP_ADVICE: &str = "choose the speaker again in that app";
+
+    #[test]
+    fn app_music_that_is_not_back_gives_its_advice_once_in_everything_the_person_reads() {
+        let anyway = || Opts { force: true, anyway: true, ..quick() };
+        // the speaker refuses the source: the error has the advice, the log only says it stopped
+        let sp = room_playing(SESSION);
+        let said = all_said(&sp, &anyway());
+        assert_eq!(said.matches(APP_ADVICE).count(), 1, "{said}");
+        assert!(said.contains("Spotify is stopped."), "the log still says the music was stopped: {said}");
+        assert!(said.contains("The speaker is not back on Spotify. Start it again in its app."), "{said}");
+        // the speaker says yes and stays on the noise (the stuck branch, with a session source)
+        let sp = room_playing(SESSION);
+        sp.ignore_set_media(true);
+        let said = all_said(&sp, &anyway());
+        assert_eq!(said.matches(APP_ADVICE).count(), 1, "{said}");
+        assert!(said.contains("The speaker is still on the test noise. Start Spotify again in its app."), "{said}");
+        assert!(said.contains("Spotify is stopped."), "{said}");
+        // the stop was not seen: the log says so without advice, the error has it
+        let sp = room_playing(SESSION);
+        sp.fail_transport(true);
+        let said = all_said(&sp, &anyway());
+        assert_eq!(said.matches(APP_ADVICE).count(), 1, "{said}");
+        assert!(said.contains("could not check that it did"), "the log still says it could not check: {said}");
+        assert!(said.contains("The speaker is not back on Spotify."), "{said}");
+    }
+
+    #[test]
+    fn music_that_is_back_in_order_gives_its_advice_once_in_the_log() {
+        // the queue is put back fine: the log line is the only place with the advice
+        let said = all_said(&room_playing(QUEUE), &forced());
+        assert_eq!(said.matches("Start it again yourself, in the Sonos app.").count(), 1, "{said}");
+        assert!(!said.contains("Switch it back"), "{said}");
+        // the stop was not seen, and nothing else is wrong: the log line has the advice, once
+        let sp = room_playing(QUEUE);
+        sp.fail_transport(true);
+        let said = all_said(&sp, &forced());
+        assert_eq!(said.matches("start it again yourself, in the Sonos app").count(), 1, "{said}");
+        assert!(said.contains("could not check that it did"), "{said}");
+    }
 
     #[test]
     fn a_room_with_nothing_selected_ends_on_the_tv_input_or_the_queue_because_a_source_cannot_be_unselected() {
