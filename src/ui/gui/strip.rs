@@ -30,6 +30,7 @@ use crate::app::recover::unix_now;
 use crate::app::{fade, sleep};
 use crate::domain::fade as fading;
 use crate::domain::history::Heard;
+use crate::domain::now::ArtAddress;
 use crate::domain::sleep as when;
 use crate::domain::strip;
 use crate::domain::{NowPlaying, Player, Source};
@@ -236,11 +237,11 @@ pub struct Strip {
 /// One picture: the one for the track that plays now. One worker fetches them,
 /// one at a time; asking for a new one while it is busy replaces the waiting one.
 struct ArtCache {
-    url: Option<String>,
+    url: Option<Vec<ArtAddress>>,
     retry: strip::ArtRetry,
     texture: Option<egui::TextureHandle>,
-    ask: Sender<String>,
-    rx: Receiver<(String, Option<art::Picture>)>,
+    ask: Sender<Vec<ArtAddress>>,
+    rx: Receiver<(Vec<ArtAddress>, Option<art::Picture>)>,
 }
 
 /// How our own file server's addresses start, as this speaker sees them.
@@ -394,7 +395,7 @@ impl Strip {
                 SleepAnswer::Failed => {}
             }
         }
-        self.art.follow(ctx, self.now.as_ref().and_then(|n| n.art.clone()));
+        self.art.follow(ctx, self.now.as_ref().map(|n| n.art_addresses()).filter(|a| !a.is_empty()));
         let mut said: Vec<_> = self.msg_rx.try_iter().collect();
         said.append(&mut self.notices);
         let mut ended = false;
@@ -833,9 +834,9 @@ self.sleep_chosen(ui.ctx(), after);
 }
 
 impl ArtCache {
-    /// `speaker`: the speaker's IP number and port. Pictures come from there and nowhere else.
+    /// `speaker`: the speaker's IP number and port. Pictures come from there, and for Spotify from Spotify's own picture server.
     fn start(ctx: &egui::Context, speaker: Option<std::net::SocketAddr>) -> ArtCache {
-        let (ask, asked) = channel::<String>();
+        let (ask, asked) = channel::<Vec<ArtAddress>>();
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         // ends when the strip is dropped and the sender with it
@@ -844,7 +845,7 @@ impl ArtCache {
                 while let Ok(newer) = asked.try_recv() {
                     url = newer;
                 }
-                let picture = speaker.ok_or("the speaker has no IP number").and_then(|ip| art::fetch(&url, ip, art::TIMEOUT, art::MAX_BYTES).map_err(|_| "no picture")).ok().and_then(|b| art::decode(&b));
+                let picture = art::fetch_first(&url, speaker, &art::SpotifyServer, art::TIMEOUT, art::MAX_BYTES).ok().and_then(|b| art::decode(&b));
                 if tx.send((url, picture)).is_err() {
                     break;
                 }
@@ -855,7 +856,7 @@ impl ArtCache {
     }
 
     /// Keep the picture for `want`: ask for it when the address changes, take a finished one.
-    fn follow(&mut self, ctx: &egui::Context, want: Option<String>) {
+    fn follow(&mut self, ctx: &egui::Context, want: Option<Vec<ArtAddress>>) {
         if self.url != want {
             self.url = want.clone();
             self.retry.reset();
@@ -866,7 +867,7 @@ impl ArtCache {
         }
         while let Ok((url, picture)) = self.rx.try_recv() {
             // a late answer for a track that has moved on is dropped
-            if self.url.as_deref() == Some(url.as_str()) {
+            if self.url.as_ref() == Some(&url) {
                 if picture.is_none() {
                     // once more after a while: the speaker or the network may have been busy
                     self.retry.failed(Instant::now());
@@ -892,6 +893,32 @@ mod tests {
     use crate::app::fakes::FakeSpeaker;
     use crate::app::ports::Speaker;
     use crate::ui::gui::phone::narrow;
+
+    #[test]
+    fn a_late_picture_for_an_earlier_track_is_dropped() {
+        let ctx = egui::Context::default();
+        let (ask, asked) = channel::<Vec<ArtAddress>>();
+        let (tx, rx) = channel();
+        let mut cache = ArtCache { url: None, retry: strip::ArtRetry::default(), texture: None, ask, rx };
+        let one = vec![ArtAddress::Speaker("http://192.0.2.1:1400/getaa?s=1&u=a".into()), ArtAddress::Web("https://i.scdn.co/image/a".into())];
+        let two = vec![ArtAddress::Speaker("http://192.0.2.1:1400/getaa?s=1&u=b".into()), ArtAddress::Web("https://i.scdn.co/image/b".into())];
+        let picture = || Some(art::Picture { size: [1, 1], rgba: vec![255; 4] });
+        cache.follow(&ctx, Some(one.clone()));
+        cache.follow(&ctx, Some(two.clone()));
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), vec![one.clone(), two.clone()]);
+        tx.send((one.clone(), picture())).unwrap();
+        cache.follow(&ctx, Some(two.clone()));
+        assert!(cache.texture.is_none(), "the answer for the first track is not shown for the second");
+        // the same speaker address with another web address is another picture, too
+        let mut other = two.clone();
+        other[1] = ArtAddress::Web("https://i.scdn.co/image/c".into());
+        tx.send((other, picture())).unwrap();
+        cache.follow(&ctx, Some(two.clone()));
+        assert!(cache.texture.is_none());
+        tx.send((two.clone(), picture())).unwrap();
+        cache.follow(&ctx, Some(two));
+        assert!(cache.texture.is_some());
+    }
 
     /// A strip that has read what the fake speaker plays (or that nothing does).
     fn strip_of(sp: &Arc<FakeSpeaker>) -> Strip {
