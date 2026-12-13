@@ -1523,6 +1523,24 @@ fn a_room_grouped_with_another_says_so() {
 }
 
 #[test]
+fn a_layout_that_could_not_be_read_is_not_a_room_on_its_own() {
+    let f = Fake::start();
+    let alone = f.speaker();
+    let st = alone.read().unwrap();
+    assert!(st.grouped_with.is_empty() && !st.layout_unread, "alone is an answer");
+    f.set("Layout", &grouped_layout(&f.addr));
+    let st = f.speaker().read().unwrap();
+    assert!(st.grouped_with == ["Kitchen"] && !st.layout_unread);
+    // the layout fails now: empty, and marked as not read
+    f.set("fail:GetZoneGroupState", "1");
+    let st = f.speaker().read().unwrap();
+    assert!(st.grouped_with.is_empty() && st.layout_unread, "not read is not alone");
+    f.set("fail:GetZoneGroupState", "");
+    f.set("Layout", "<ZoneGroupState><ZoneGroups></ZoneGroups></ZoneGroupState>");
+    assert!(f.speaker().read().unwrap().layout_unread, "a layout that does not list the speaker says nothing either");
+}
+
+#[test]
 fn a_layout_that_does_not_list_the_speaker_is_not_an_answer() {
     let f = Fake::start();
     let sp = f.speaker();

@@ -332,7 +332,8 @@ impl Auto {
         match (chosen, in_charge) {
             (Some(rule), Some(cur)) if cur == *rule => {
                 self.quiet_since = None;
-                let group_changed = self.grouped.as_ref().is_some_and(|g| plan_group(g, &st.grouped_with) != GroupPlan::Undo);
+                // a layout that could not be read says nothing: it is not a group the person changed
+                let group_changed = !st.layout_unread && self.grouped.as_ref().is_some_and(|g| plan_group(g, &st.grouped_with) != GroupPlan::Undo);
                 if let Some(a) = self.active.as_mut().filter(|a| !a.held) {
                     if group_changed || a.left.iter().any(|(s, v)| st.value(*s).is_some_and(|now| now != *v)) {
                         a.held = true;
@@ -426,6 +427,10 @@ impl Auto {
     /// Look at the group the room is in, for a TV rule that puts it back. Sonos may take the soundbar out of its
     /// group before we see it, so the group from the last look is what counts.
     fn watch_group(&mut self, sp: &dyn Speaker, st: &State, chosen: Option<&Rule>, now: Duration) {
+        // a layout that could not be read is not "on its own": what was seen and how long the room has been alone stay as they were
+        if st.layout_unread {
+            return;
+        }
         rulegroup::look(sp, st, &mut self.seen);
         if !st.grouped_with.is_empty() {
             self.alone_since = None;
@@ -1635,6 +1640,26 @@ mod tests {
     }
     fn at(secs: u64) -> Duration {
         Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_layout_that_cannot_be_read_is_not_a_group_the_person_changed() {
+        let r = rules(&["any 06:00-18:00 +join Kitchen"]);
+        let held_after = |layout_failing: bool| {
+            let (sp, store) = rig();
+            tv_off(&sp);
+            let mut auto = Auto {
+                grouped: Some(GroupJob { was: None, joined: true, moved: Vec::new(), ours: vec!["Kitchen".into()] }),
+                active: Some(Active { rule: r[0].clone(), left: Vec::new(), held: false, since: at(0) }),
+                ..Auto::default()
+            };
+            // the room is on its own now: when that is read, someone took it out of the group the rule made
+            sp.fail_group_check(layout_failing);
+            auto.tick(&sp, &store, &r, MIN, at(10)).unwrap();
+            auto.active.as_ref().expect("the rule is still in charge").held
+        };
+        assert!(held_after(false), "read as alone: changed by someone, left alone from now on");
+        assert!(!held_after(true), "not read: nothing is known, so nothing is held back");
     }
 
     #[test]

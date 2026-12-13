@@ -78,9 +78,12 @@ pub struct State {
     pub caps: Capabilities,
     /// The model name from the speaker's description ("Sonos Arc"), empty when it could not be read. Matched, never shown.
     pub model: String,
-    /// The names of the other rooms in this room's Sonos group. Empty when
-    /// the room is on its own, or when the layout didn't say.
+    /// The names of the other rooms in this room's Sonos group. Empty when the room is on its own, and also empty when
+    /// the layout could not be read: `layout_unread` tells those two apart, so check it before reading an empty list as "alone".
     pub grouped_with: Vec<String>,
+    /// The room layout could not be read this time (or does not list this speaker), so `grouped_with` says nothing. A
+    /// put-back must never group or ungroup rooms, or skip a step, on the strength of this. False for a room that is alone.
+    pub layout_unread: bool,
     /// Settings the speaker has but whose read failed this time. Not the same as a setting the speaker does not have
     /// (that one answers and says so): a put-back that finds a setting here does not know what it is, so it is not done.
     pub unread: Vec<Setting>,

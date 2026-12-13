@@ -903,6 +903,11 @@ impl Speaker for FakeSpeaker {
             return Err("GetBass failed (HTTP 500)".into());
         }
         let mut st = self.state();
+        // a layout that can't be read says nothing about the group, like the real speaker
+        if self.fail_group_check.load(Ordering::SeqCst) {
+            st.grouped_with = Vec::new();
+            st.layout_unread = true;
+        }
         for &s in self.unread.lock().unwrap().iter() {
             match s {
                 Setting::Trueplay => st.trueplay = Trueplay::NotTuned,

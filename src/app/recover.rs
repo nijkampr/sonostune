@@ -644,6 +644,10 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     if let Some(setting) = plan.unread {
         by_hand.push(msg!("recover-unread", name = setting.name()));
     }
+    // the room layout could not be read: nobody is joined or taken out on a guess, and the note stays for the next start
+    if let (true, Some(l)) = (plan.group_unread, &m.group) {
+        by_hand.push(msg!("recover-group-unread", room = room, hint = super::regroup::join_hint(room, l)));
+    }
     if let Some(v) = plan.setting {
         let setting = m.change.setting;
         step(msg!("recover-item-setting", name = setting.name(), value = setting.shown(v)), retry(|| sp.write(setting, v)));

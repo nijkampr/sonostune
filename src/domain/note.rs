@@ -713,6 +713,9 @@ pub struct MeasurePlan {
     pub source: bool,
     /// The room is still alone: put the group back.
     pub group: bool,
+    /// The room layout could not be read, so it is not known whether the room is alone: nothing is joined or left, and the
+    /// note stays so the next start looks again.
+    pub group_unread: bool,
     /// Things that changed since and are left alone, in words.
     pub theirs: Vec<String>,
     /// The measured setting could not be read, so what it is now is not known: the note stays and it is tried again.
@@ -771,7 +774,9 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
     }
     plan.source = src_ours;
     if let Some(l) = &m.group {
-        if now.grouped_with.is_empty() && !group_fresh(age) {
+        if now.layout_unread {
+            plan.group_unread = true;
+        } else if now.grouped_with.is_empty() && !group_fresh(age) {
             plan.theirs.push(msg!("note-theirs-group-old"));
         } else if now.grouped_with.is_empty() {
             plan.group = true;
@@ -935,7 +940,7 @@ mod tests {
     #[test]
     fn what_is_still_ours_is_put_back() {
         let plan = plan_measure(&measure(), &state(20, Trueplay::Off, &[]), NOISE, 0);
-        assert_eq!(plan, MeasurePlan { volume: Some(33), setting: Some(Value::On(true)), source: true, group: true, theirs: vec![], unread: None });
+        assert_eq!(plan, MeasurePlan { volume: Some(33), setting: Some(Value::On(true)), source: true, group: true, group_unread: false, theirs: vec![], unread: None });
     }
 
     #[test]
@@ -1250,5 +1255,20 @@ mod tests {
         assert_eq!(plan_measure(&m, &back, "x-sonos-htastream:RINCON_A:spdif", 0).setting, None, "not open: it reads as a choice");
         let open = Measure { open_setting: true, ..m.clone() };
         assert_eq!(plan_measure(&open, &back, "x-sonos-htastream:RINCON_A:spdif", 0).setting, Some(Value::On(false)));
+    }
+
+    #[test]
+    fn a_layout_that_could_not_be_read_is_not_a_room_on_its_own() {
+        let m = measure();
+        let alone = state(33, Trueplay::On, &[]);
+        assert!(plan_measure(&m, &alone, NOISE, 0).group, "alone and fresh: the group goes back");
+        let unknown = State { layout_unread: true, ..alone.clone() };
+        for age in [0, 3600 * 24 * 30] {
+            let plan = plan_measure(&m, &unknown, NOISE, age);
+            assert!(!plan.group && plan.group_unread, "age {age}: nothing is joined, and it is said why: {plan:?}");
+            assert!(plan.theirs.is_empty(), "age {age}: not called someone else's choice either: {:?}", plan.theirs);
+        }
+        let none = Measure { group: None, ..m };
+        assert!(!plan_measure(&none, &unknown, NOISE, 0).group_unread, "a run that took no group has nothing to say about it");
     }
 }

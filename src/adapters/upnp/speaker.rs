@@ -600,6 +600,7 @@ impl Speaker for UpnpSpeaker {
         if lock.is_err() {
             st.unread.push(Setting::Lock);
         }
+        st.layout_unread = layout.mates.is_none();
         st.grouped_with = layout.mates.unwrap_or_default();
         st.transport = self.transport().unwrap_or_default();
         (st.now, st.now_is_tv) = self.now_text().unwrap_or_default();

@@ -94,6 +94,9 @@ recover-unread = We konden { $name } van de speaker niet lezen, dus we weten nie
 recover-group-other = { $room } is niet terug in zijn groep gezet, want het apparaat op het oude adres van { $other } is niet meer { $other }. { $hint }
 recover-group-silent = { $room } is niet terug in zijn groep gezet, want er antwoordde niets op het oude adres van { $other }. { $hint }
 
+# { $hint } is a whole sentence that says how to join the group by hand.
+recover-group-unread = We konden niet nagaan met welke kamers { $room } speelt, dus we hebben de kamer niet terug in zijn groep gezet. Bij de volgende start kijken we opnieuw. { $hint }
+
 # { $volume } is a number. { $name } is the name of the setting the measurement switched and { $value } what it was.
 recover-cannot-measure = Deze versie van sonostune kan niet meten, dus het kan { $room } niet zelf terugzetten. Vóór de meting was het volume { $volume } en stond { $name } op { $value }. Zet ze terug in de Sonos-app.
 
@@ -2261,6 +2264,9 @@ measure-log-leaving-group = { $room } voor de meting uit zijn groep halen
 
 # { $why } is the reason from the computer.
 measure-log-note-stays = Kon de notitie over deze meting niet verwijderen ({ $why }). Hij wordt bij de volgende start opnieuw bekeken en vindt dan niets om terug te zetten.
+
+# { $why } is the reason from the computer.
+measure-log-open-mark = Kon de notitie over deze meting niet bijwerken ({ $why }). Als het terugzetten halverwege stopt, kan de volgende start de veranderde instelling voor jouw eigen keuze aanzien. Controleer hem daarna dus in de Sonos-app.
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz.
 measure-log-mic = microfoon: { $name } @ { $rate } Hz
