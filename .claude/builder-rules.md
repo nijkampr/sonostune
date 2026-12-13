@@ -1,13 +1,13 @@
 # Builder rules: sonostune
 
-Read `AGENTS.md` first. It is the rulebook and wins over this file. The base branch is `main`. Worktrees go in `/Users/nijkampr/projects/sonostune-worktrees/`, one per issue.
+Read `AGENTS.md` first. It is the rulebook and wins over this file. The base branch is `main`. Worktrees go in `<repo>-worktrees/` next to the repo (`<repo>` is your checkout of this repo), one per issue.
 
-Repo: `/Users/nijkampr/projects/sonostune` (the main checkout stays on whatever René has open; touch it only for `git worktree add`).
+The main checkout `<repo>` stays on whatever the owner has open; touch it only for `git worktree add`.
 
 ## Setup
-- `git -C /Users/nijkampr/projects/sonostune fetch -q origin && git -C /Users/nijkampr/projects/sonostune worktree add /Users/nijkampr/projects/sonostune-worktrees/i<issue> -b <slug>-<issue> origin/main`, for example `scaffold-239`.
+- `git -C <repo> fetch -q origin && git -C <repo> worktree add <repo>-worktrees/i<issue> -b <slug>-<issue> origin/main`, for example the branch `scaffold-239`.
 - Read the issue first (`gh issue view <issue>`): its list is the bar. Check git log and the code, it may be partly done.
-- Post a short start comment on the issue.
+- The coordinator owns the issue comments (start, `PR open`, resolution). Do not post them yourself unless the coordinator asks.
 
 ## Build
 - Tests first. Negative paths and boundaries. No test that cannot fail.
@@ -32,7 +32,7 @@ Run all of it, redirect the output to a file and read the tail:
 ## PR
 - `gh pr create --base main`. Write the body to a file first and fill in every section of `.github/pull_request_template.md` (what changes and why, how you tested it, the real-speaker line). Say what the PR does, how it was tested, and a short note for the reviewer.
 - Put `Closes #<issue>` in the body, and end the body with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
-- Then post `PR open: #N. In review now.` on the issue.
+- Do not comment on the issue. The coordinator posts `PR open: #N. In review now.` from your report.
 
 ## Stop line
 - Stop at "pushed, PR open, local checks green". Report: PR number, head SHA, test count, anything unfinished.

@@ -2,9 +2,9 @@
 
 Coordinator = your main Claude Code session. Builders are `implementer` agents, each in its own worktree (a second checkout made with `git worktree add`) so they do not collide.
 
-Kickoff: `Read .claude/handoff.md and execute it. Start now.` Name the issues to work in the same message. Without a list, run `gh issue list --state open` and ask René which ones.
+Kickoff: `Read .claude/handoff.md and execute it. Start now.` Name the issues to work in the same message. Without a list, run `gh issue list --state open` and ask the owner which ones.
 
-Rules of the repo are in `AGENTS.md`, and René's own notes in `CLAUDE.local.md`. They win over anything here. This file only says how a multi-PR run is organised.
+Rules of the repo are in `AGENTS.md`, and the owner's own notes in `CLAUDE.local.md` (not in git). They win over anything here. This file only says how a multi-PR run is organised.
 
 ## Where the work is tracked
 
@@ -17,6 +17,8 @@ Rules of the repo are in `AGENTS.md`, and René's own notes in `CLAUDE.local.md`
   | #239 | #241 | 1a2b3c4d | in review, round 1 | fix findings |
 
 ## Comment rhythm on each issue
+
+The coordinator posts all of these. Builders only open the PR and report; they post nothing on the issue.
 
 1. **Work starts:** a short comment saying who is on it and the plan in a line or two.
 2. **PR opens:** `PR open: #N. In review now.`
@@ -36,7 +38,7 @@ Every issue in the kickoff list is merged to `main` with CI green and the review
 
 ## Budget
 
-René sets the cap in the kickoff message. Without one, ask before starting more than three builders at once. Take a cost baseline at the start, stop new work when the cap is near, and say so.
+The owner sets the cap in the kickoff message. Without one, ask before starting more than three builders at once. Take a cost baseline at the start, stop new work when the cap is near, and say so.
 
 ## Roles
 
@@ -51,8 +53,8 @@ René sets the cap in the kickoff message. Without one, ask before starting more
 
 ## Review and merge
 
-1. A builder reports "pushed, PR open". The coordinator posts the `PR open` comment.
-2. `.claude/ci-green.sh <pr>` runs in the background. When it prints `GREEN`, `.claude/gate.sh <pr>` confirms the head SHA.
+1. A builder reports "pushed, PR open". The coordinator posts `PR open: #N. In review now.` on the issue (the builder does not).
+2. `.claude/ci-green.sh <pr>` runs in the background. When it prints `GREEN`, `.claude/gate.sh <pr> <head-sha>` confirms the head SHA. Pass the SHA the reviewer saw (and again before merging): it fails when the PR head has moved. Both scripts pass only when at least one `ci-ok` entry exists and every `ci-ok` entry is SUCCESS.
 3. A fresh reviewer per round. If any lens fails, the builder (or a new one) fixes it, CI goes green again on the new head, and a new reviewer starts. Repeat until every lens passes.
 4. The coordinator merges when `ci-ok` is green and the review passed, no separate go needed. Never on red or pending CI, never with `--admin`. Use `gh pr merge <pr> --squash --delete-branch`, as the history is squash merges.
 5. Post the resolution comment, close the issue, update the ledger.
@@ -61,7 +63,7 @@ If CI is red, send the failure to the builder, who fixes it, runs the checks and
 
 ## Rules that bite in this repo
 
-- Never touch a real speaker, and no noise on one (measuring, `play`, `say`) without René's say-so each time. Tests never reach the network.
+- Never touch a real speaker. No noise on one (measuring, `play`, `say`) without the owner's say-so each time. Tests never reach the network.
 - Never leave a speaker changed: anything that changes it puts it back on every way out, each with a test.
 - Never read, log or store account tokens, and never write a raw notice to disk.
 - No `cargo fmt`, no em or en dashes, every text through `msg!` with entries in `en`, `nl` and `xx`.
