@@ -25,6 +25,10 @@ cargo clippy --all-features --all-targets -- -D warnings
 
 CI also builds every feature combination on Linux, so a missing `#[cfg(feature = ...)]` shows up there.
 
+## Working with agents
+
+`.claude/handoff.md` says how a multi-PR run is organised (GitHub issues as the tracker, the gitignored `PROGRESS.md` as the ledger, the comment rhythm, review and merge). `.claude/builder-rules.md` is for the agents that build, `.claude/ci-green.sh` and `.claude/gate.sh` check a PR on the `ci-ok` check. The reviewer roles are in `docs/personas/`. This file wins where they differ.
+
 ## Rules
 
 - **Never leave someone's speaker changed.** Anything that changes the speaker to do its job puts it back on every way out: finished, stopped, failed, panicked. Each way out has a test. See `app/measure.rs`.
