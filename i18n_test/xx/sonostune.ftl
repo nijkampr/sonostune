@@ -85,6 +85,8 @@ recover-item-volume = xx: volume { $level }
 recover-item-setting = xx: { $name } { $value }
 # { $label } is the name of a source, for example "TV".
 recover-item-source = xx: the source ({ $label })
+# Said in the list of what was put back: a run was cut short while the TV input was stopped for the quiet room, and it was started again.
+recover-item-tv-start = xx: the TV input, playing again
 # The group a rule made, in the list of what was put back.
 recover-item-group = xx: the group
 
@@ -368,7 +370,7 @@ window-session-title = xx: Interrupt it?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = xx: go on
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
-window-measure-session = xx: { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app.
+window-measure-session = xx: { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. If it does not start, choose the speaker again in that app.
 window-measure-session-box = xx: Go on anyway. I start it again in the app myself.
 
 window-replace-title = xx: Replace the queue?
@@ -852,17 +854,17 @@ session-word = { $app ->
    *[other] xx: Music from another app
   }
 # The question before something interrupts a session another app started. { $what } is the session-word text and { $room } a room name.
-session-ask = xx: { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. Go on?
+session-ask = xx: { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. If it does not start, choose the speaker again in that app. Go on?
 # The same question for moving the music to another room, which may stop it.
-session-ask-move = xx: { $what } is playing in { $room }. Moving it may stop it, and then you start it again in the app. Go on?
+session-ask-move = xx: { $what } is playing in { $room }. Moving it may stop it, and then you start it again in the app. If it does not start, choose the speaker again in that app. Go on?
 # For a script or a person who can't be asked. { $what } is the session-word text, { $room } a room name and { $flag } a command flag: keep it as it is.
-session-refused = xx: { $what } is playing in { $room }, and sonostune can't put it back, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app afterwards.
+session-refused = xx: { $what } is playing in { $room }, and sonostune can't put it back, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app afterwards. If it does not start, choose the speaker again in that app.
 # The same for moving the music to another room.
-session-refused-move = xx: { $what } is playing in { $room }. Moving it may stop it, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app if it stops.
+session-refused-move = xx: { $what } is playing in { $room }. Moving it may stop it, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app if it stops. If it does not start, choose the speaker again in that app.
 # One room in a list of rooms that play a session. { $what } is the session-word text and { $room } a room name, for example "Spotify in Den".
 session-item = xx: { $what } in { $room }
 # { $items } is a list of session-item texts joined with "and". { $flag } is a command flag: keep it as it is.
-session-refused-many = xx: { $items } can't be put back by sonostune, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start them again in the app afterwards.
+session-refused-many = xx: { $items } can't be put back by sonostune, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start them again in the app afterwards. If it does not start, choose the speaker again in that app.
 
 # The name of a source of sound (src/domain/now.rs). { $source } is a key the program picks: keep the keys.
 source-word = { $source ->
@@ -1421,7 +1423,9 @@ rooms-not-pinned = xx: '{ $wanted }' isn't pinned. Pinned rooms: { $pins }
 rooms-unpinned = xx: Unpinned { $room }. It is back among the rooms in A to Z order.
 # Finding the speaker (src/app/connect.rs). { $address } is what the person typed.
 connect-not-a-speaker = xx: { $address } answered, but it isn't a Sonos speaker. Check the address in the Sonos app under Settings > System > About My System, then try again.
-connect-no-answer = xx: no Sonos speaker answered at { $address }. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System), then try again. If it keeps failing, allow sonostune in your firewall.
+connect-no-answer = xx: no Sonos speaker answered at { $address }. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System). Then try again. If it keeps failing, allow sonostune in your firewall.
+# Added after connect-no-answer on a Mac only, as its own sentences.
+connect-no-answer-mac = xx: Also check that sonostune may look around your network: System Settings > Privacy & Security > Local Network, then switch on sonostune (or the terminal app you started it from).
 # { $count } is how many rooms have the name (two or more). { $name } is the name. { $address } is an address to type after --room.
 connect-several = xx: There are { $count } rooms called '{ $name }'. Say which one with --room <address or id>, for example --room { $address }.
 # One room in that list. { $address } and { $id } are what to type after --room.
@@ -2253,7 +2257,18 @@ measure-mic-blocked = xx: We heard only silence from the microphone, so it is pr
 measure-short-quiet = xx: The microphone stopped listening before the quiet part was done, so the result would be meaningless. Check that the microphone is still connected, then try again.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
-measure-too-quiet = xx: The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered, then try again.
+measure-too-quiet = xx: The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered. The room may also be too noisy: switch off fans and other sounds, move the microphone closer to the speaker, then try again.
+
+# The speaker still plays after it was asked to stop, so the quiet room would have sound in it. { $kind } is a key the program picks (tv, queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what plays, for session and other.
+measure-wont-stop = { $kind ->
+    [tv] xx: The TV is still sending sound after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Turn the TV sound off or switch the TV off, then try again.
+    [queue] xx: The queue was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.
+    [line-in] xx: The line-in was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Switch off what is plugged into the line-in, then try again.
+    [radio] xx: The radio was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.
+    [session] xx: { $source } was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in that app, then try again.
+    [other] xx: What played ({ $source }) was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.
+   *[unknown] xx: The speaker was still playing after it was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.
+  }
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz. { $db } is a level in dBFS.
 measure-mic-works = xx: the microphone works: { $name } at { $rate } Hz, room noise { $db } dBFS
@@ -2272,6 +2287,33 @@ measure-log-open-mark = xx: Couldn't update the note about this measurement ({ $
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz.
 measure-log-mic = xx: mic: { $name } @ { $rate } Hz
+
+# Said before the speaker is asked to stop what plays for the quiet room, so it only says what sonostune does afterwards. { $kind } is a key the program picks (tv, queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what plays, for session and other.
+measure-log-stopping = { $kind ->
+    [tv] xx: stopping the TV sound for the quiet room (the TV input is started again afterwards)
+    [queue] xx: stopping the queue for the quiet room. sonostune does not start it again afterwards
+    [line-in] xx: stopping the line-in for the quiet room. sonostune does not start it again afterwards
+    [radio] xx: stopping the radio for the quiet room. sonostune does not start it again afterwards
+    [session] xx: stopping { $source } for the quiet room. sonostune can't start it again afterwards
+    [other] xx: stopping { $source } for the quiet room. sonostune does not start it again afterwards
+   *[unknown] xx: stopping what plays for the quiet room. sonostune does not start it again afterwards
+  }
+
+# Said after everything is put back, only when the speaker was seen to stop. { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-start-again = { $kind ->
+    [queue] xx: The queue is stopped. Start it again yourself, in the Sonos app.
+    [line-in] xx: The line-in is stopped. Start it again yourself, in the Sonos app.
+    [radio] xx: The radio is stopped. Start it again yourself, in the Sonos app.
+    [session] xx: { $source } is stopped. Start it again in its app. If it does not start, choose the speaker again in that app.
+    [other] xx: What played before ({ $source }) is stopped. Start it again yourself, in the Sonos app.
+   *[unknown] xx: What played before is stopped. Start it again yourself, in the Sonos app.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, for example because it could not be read. { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unconfirmed = { $kind ->
+    [session] xx: The speaker was asked to stop { $source }, but sonostune could not check that it did. If it is stopped, start it again in its app. If it does not start, choose the speaker again in that app.
+   *[other] xx: The speaker was asked to stop what played, but sonostune could not check that it did. If it is stopped, start it again yourself, in the Sonos app.
+  }
 
 # { $secs } is a number of seconds.
 measure-log-silence = xx: listening to the room for { $secs } s (silence)
@@ -3403,10 +3445,21 @@ recover-item-announce-volume = xx: volume in { $room } { $level }
 recover-item-announce-source = xx: what was playing
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
-recover-announce-start-by-hand = xx: { $what } was playing before the announcement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue come back by themselves. Start it again in the Sonos app.
+recover-announce-start-by-hand = xx: { $what } was playing before the announcement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
-recover-measure-start-by-hand = xx: { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue come back by themselves. The speaker is now set to { $now }. Start it again in the Sonos app.
+recover-measure-start-by-hand = xx: { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. The speaker is now set to { $now }. Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
+
+# { $room } is a room name. Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement.
+recover-measure-stopped = xx: The measurement of { $room } was cut short. If music was playing, it was stopped for the quiet part, and it stays stopped. Start it again yourself, in the Sonos app. If it is music from an app like Spotify, start it in that app. If it does not start, choose the speaker again in that app.
+
+# Said after a measurement was cut short during the noise, when the speaker is on its source again but it is not started. { $kind } is a key the program picks (queue, line-in, radio, or any other): keep the keys.
+recover-measure-source-stopped = { $kind ->
+    [queue] xx: The queue is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.
+    [line-in] xx: The line-in is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.
+    [radio] xx: The radio is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.
+   *[other] xx: What played before is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.
+  }
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = xx: the volume in { $room } was { $volume }
@@ -3500,7 +3553,7 @@ announce-cant-check-volume = xx: Couldn't check the volume of { $room }. Look at
 announce-changed = xx: Someone started something else in { $room } while the announcement played, so we left it alone.
 
 # { $room } is a room name, { $label } what it played and { $why } the reason from the speaker.
-announce-not-back-source = xx: { $room } did not go back to { $label } ({ $why }). Start it again in the Sonos app.
+announce-not-back-source = xx: { $room } did not go back to { $label } ({ $why }). Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
 
 # { $room } is a room name.
 announce-still-ours = xx: { $room } still holds the announcement. Press stop, then start your music in the Sonos app.

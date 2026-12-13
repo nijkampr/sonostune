@@ -84,6 +84,8 @@ recover-item-volume = volume { $level }
 recover-item-setting = { $name } { $value }
 # { $label } is the name of a source, for example "TV".
 recover-item-source = de bron ({ $label })
+# Said in the list of what was put back: a run was cut short while the TV input was stopped for the quiet room, and it was started again.
+recover-item-tv-start = de tv-ingang, weer aan het spelen
 # The group a rule made, in the list of what was put back.
 recover-item-group = de groep
 
@@ -367,7 +369,7 @@ window-session-title = Onderbreken?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = doorgaan
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
-window-measure-session = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app.
+window-measure-session = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
 window-measure-session-box = Toch doorgaan. Ik start het zelf opnieuw in de app.
 
 window-replace-title = De wachtrij vervangen?
@@ -851,17 +853,17 @@ session-word = { $app ->
    *[other] Muziek van een andere app
   }
 # The question before something interrupts a session another app started. { $what } is the session-word text and { $room } a room name.
-session-ask = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Doorgaan?
+session-ask = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker. Doorgaan?
 # The same question for moving the music to another room, which may stop it.
-session-ask-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, en dan start je het zelf opnieuw in de app. Doorgaan?
+session-ask-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, en dan start je het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker. Doorgaan?
 # For a script or a person who can't be asked. { $what } is the session-word text, { $room } a room name and { $flag } a command flag: keep it as it is.
-session-refused = { $what } speelt in { $room } en sonostune kan het niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het daarna zelf opnieuw in de app.
+session-refused = { $what } speelt in { $room } en sonostune kan het niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het daarna zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
 # The same for moving the music to another room.
-session-refused-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het zelf opnieuw in de app als het stopt.
+session-refused-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het zelf opnieuw in de app als het stopt. Lukt het starten niet, kies dan in die app opnieuw de speaker.
 # One room in a list of rooms that play a session. { $what } is the session-word text and { $room } a room name, for example "Spotify in Den".
 session-item = { $what } in { $room }
 # { $items } is a list of session-item texts joined with "and". { $flag } is a command flag: keep it as it is.
-session-refused-many = { $items } kan sonostune niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start ze daarna zelf opnieuw in de app.
+session-refused-many = { $items } kan sonostune niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start ze daarna zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
 
 # The name of a source of sound (src/domain/now.rs). { $source } is a key the program picks: keep the keys.
 source-word = { $source ->
@@ -1420,7 +1422,9 @@ rooms-not-pinned = '{ $wanted }' is niet vastgezet. Vastgezette kamers: { $pins 
 rooms-unpinned = { $room } is losgemaakt. Hij staat weer tussen de andere kamers, op alfabet.
 # Finding the speaker (src/app/connect.rs). { $address } is what the person typed.
 connect-not-a-speaker = { $address } antwoordde, maar is geen Sonos-speaker. Controleer het adres in de Sonos-app onder Instellingen > Systeem > Over mijn systeem en probeer het opnieuw.
-connect-no-answer = er antwoordde geen Sonos-speaker op { $address }. Controleer of de speaker aanstaat en op hetzelfde netwerk zit als deze computer, en of het adres klopt (de Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem), en probeer het opnieuw. Blijft het misgaan, sta sonostune dan toe in je firewall.
+connect-no-answer = er antwoordde geen Sonos-speaker op { $address }. Controleer of de speaker aanstaat en op hetzelfde netwerk zit als deze computer, en of het adres klopt (de Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem). Probeer het daarna opnieuw. Blijft het misgaan, sta sonostune dan toe in je firewall.
+# Added after connect-no-answer on a Mac only, as its own sentences.
+connect-no-answer-mac = Controleer ook of sonostune het netwerk mag bekijken: Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk, en zet sonostune aan (of de terminal-app waarmee je het hebt gestart).
 # { $count } is how many rooms have the name (two or more). { $name } is the name. { $address } is an address to type after --room.
 connect-several = Er zijn { $count } kamers die '{ $name }' heten. Zeg welke je bedoelt met --room <adres of id>, bijvoorbeeld --room { $address }.
 # One room in that list. { $address } and { $id } are what to type after --room.
@@ -2252,7 +2256,18 @@ measure-mic-blocked = We hoorden alleen stilte van de microfoon, dus die wordt w
 measure-short-quiet = De microfoon stopte met luisteren voordat het stille deel klaar was, dus de uitkomst zou niets betekenen. Controleer of de microfoon nog is aangesloten en probeer het opnieuw.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
-measure-too-quiet = De microfoon hoorde de testruis in een van de rondes nauwelijks, dus de uitkomst zou niets betekenen. Controleer of de speaker speelt en de microfoon niet is afgedekt en probeer het opnieuw.
+measure-too-quiet = De microfoon hoorde de testruis in een van de rondes nauwelijks, dus de uitkomst zou niets betekenen. Controleer of de speaker speelt en de microfoon niet is afgedekt. Misschien is het ook te rumoerig in de kamer: zet ventilatoren en andere geluiden uit, zet de microfoon dichter bij de speaker en probeer het opnieuw.
+
+# The speaker still plays after it was asked to stop, so the quiet room would have sound in it. { $kind } is a key the program picks (tv, queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what plays, for session and other.
+measure-wont-stop = { $kind ->
+    [tv] De tv stuurt nog geluid nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het tv-geluid uit of zet de tv uit en probeer het opnieuw.
+    [queue] De wachtrij speelde nog nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet hem op pauze in de Sonos-app en probeer het opnieuw.
+    [line-in] De line-in speelde nog nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet uit wat op de line-in is aangesloten en probeer het opnieuw.
+    [radio] De radio speelde nog nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet hem op pauze in de Sonos-app en probeer het opnieuw.
+    [session] { $source } speelde nog nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het op pauze in die app en probeer het opnieuw.
+    [other] Wat eerder speelde ({ $source }) bleef spelen nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het op pauze in de Sonos-app en probeer het opnieuw.
+   *[unknown] De speaker speelde nog nadat hij de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het op pauze in de Sonos-app en probeer het opnieuw.
+  }
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz. { $db } is a level in dBFS.
 measure-mic-works = de microfoon werkt: { $name } op { $rate } Hz, kamerruis { $db } dBFS
@@ -2271,6 +2286,33 @@ measure-log-open-mark = Kon de notitie over deze meting niet bijwerken ({ $why }
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz.
 measure-log-mic = microfoon: { $name } @ { $rate } Hz
+
+# Said before the speaker is asked to stop what plays for the quiet room, so it only says what sonostune does afterwards. { $kind } is a key the program picks (tv, queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what plays, for session and other.
+measure-log-stopping = { $kind ->
+    [tv] het tv-geluid stoppen voor het stille deel (de tv-ingang wordt daarna weer gestart)
+    [queue] de wachtrij stoppen voor het stille deel. sonostune start die daarna niet opnieuw
+    [line-in] de line-in stoppen voor het stille deel. sonostune start die daarna niet opnieuw
+    [radio] de radio stoppen voor het stille deel. sonostune start die daarna niet opnieuw
+    [session] { $source } stoppen voor het stille deel. sonostune kan het daarna niet opnieuw starten
+    [other] { $source } stoppen voor het stille deel. sonostune start het daarna niet opnieuw
+   *[unknown] wat speelt stoppen voor het stille deel. sonostune start het daarna niet opnieuw
+  }
+
+# Said after everything is put back, only when the speaker was seen to stop. { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-start-again = { $kind ->
+    [queue] De wachtrij is gestopt. Start hem zelf opnieuw, in de Sonos-app.
+    [line-in] De line-in is gestopt. Start hem zelf opnieuw, in de Sonos-app.
+    [radio] De radio is gestopt. Start hem zelf opnieuw, in de Sonos-app.
+    [session] { $source } is gestopt. Start het zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
+    [other] Wat eerder speelde ({ $source }) is gestopt. Start het zelf opnieuw, in de Sonos-app.
+   *[unknown] Wat eerder speelde is gestopt. Start het zelf opnieuw, in de Sonos-app.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, for example because it could not be read. { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unconfirmed = { $kind ->
+    [session] De speaker kreeg de opdracht om { $source } te stoppen, maar sonostune kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Lukt het starten niet, kies dan in die app opnieuw de speaker.
+   *[other] De speaker kreeg de opdracht om te stoppen met wat speelde, maar sonostune kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app.
+  }
 
 # { $secs } is a number of seconds.
 measure-log-silence = { $secs } s luisteren naar de kamer (stilte)
@@ -3407,10 +3449,21 @@ recover-item-announce-volume = volume in { $room } { $level }
 recover-item-announce-source = wat er speelde
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
-recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij komen vanzelf terug. Start het opnieuw in de Sonos-app.
+recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
-recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij komen vanzelf terug. De speaker staat nu op { $now }. Start het opnieuw in de Sonos-app.
+recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. De speaker staat nu op { $now }. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
+
+# { $room } is a room name. Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement.
+recover-measure-stopped = De meting van { $room } is afgebroken. Als er muziek speelde, is die gestopt voor het stille deel en blijft die gestopt. Start het zelf opnieuw, in de Sonos-app. Is het muziek uit een app zoals Spotify, start het dan in die app. Start het niet, kies dan in die app opnieuw de speaker.
+
+# Said after a measurement was cut short during the noise, when the speaker is on its source again but it is not started. { $kind } is a key the program picks (queue, line-in, radio, or any other): keep the keys.
+recover-measure-source-stopped = { $kind ->
+    [queue] De wachtrij is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+    [line-in] De line-in is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+    [radio] De radio is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+   *[other] Wat eerder speelde is weer gekozen, maar niet gestart. Als het speelde, start het dan zelf opnieuw, in de Sonos-app.
+  }
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = het volume in { $room } was { $volume }
@@ -3504,7 +3557,7 @@ announce-cant-check-volume = Kon het volume van { $room } niet controleren. Beki
 announce-changed = Iemand startte iets anders in { $room } terwijl de aankondiging speelde, dus we hebben het met rust gelaten.
 
 # { $room } is a room name, { $label } what it played and { $why } the reason from the speaker.
-announce-not-back-source = { $room } is niet teruggegaan naar { $label } ({ $why }). Start het opnieuw in de Sonos-app.
+announce-not-back-source = { $room } is niet teruggegaan naar { $label } ({ $why }). Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
 # { $room } is a room name.
 announce-still-ours = { $room } houdt de aankondiging nog vast. Druk op stop en start dan je muziek in de Sonos-app.

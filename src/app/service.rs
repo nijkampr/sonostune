@@ -126,9 +126,9 @@ pub fn install(item: &dyn LoginItem, exe: &Path) -> R<String> {
     let said = install_item(item, exe, command)?;
     let command = "sonostune service install";
     Ok(match unsteady_place(exe) {
-        Some(Unsteady::Volume) => format!("{said} {}", msg!("service-install-unsteady-volume", command = command)),
-        Some(Unsteady::Downloads) => format!("{said} {}", msg!("service-install-unsteady-downloads", command = command)),
-        Some(Unsteady::Build) => format!("{said} {}", msg!("service-install-unsteady-build", command = command)),
+        Some(Unsteady::Volume) => format!("{} {}", crate::i18n::sentence(&said), msg!("service-install-unsteady-volume", command = command)),
+        Some(Unsteady::Downloads) => format!("{} {}", crate::i18n::sentence(&said), msg!("service-install-unsteady-downloads", command = command)),
+        Some(Unsteady::Build) => format!("{} {}", crate::i18n::sentence(&said), msg!("service-install-unsteady-build", command = command)),
         None => said,
     })
 }
@@ -2341,6 +2341,11 @@ mod tests {
         let said = install(&item, Path::new("/Volumes/x/sonostune")).unwrap();
         assert!(said.contains("installed and running") && said.contains("disk image or an outside drive") && said.contains("sonostune service install"), "{said}");
         assert!(!install(&Item(Mutex::new(None)), Path::new("/Applications/sonostune")).unwrap().contains("Careful"));
+        // the first sentence ends before the warning starts, in a build folder as everywhere else
+        for place in ["/Volumes/x/sonostune", "/Users/me/Downloads/sonostune", "/h/target/debug/sonostune"] {
+            let said = install(&Item(Mutex::new(None)), Path::new(place)).unwrap();
+            assert!(said.contains("sonostune service remove. Careful:"), "{place}: {said}");
+        }
         assert_eq!(unsteady_place(Path::new("/Users/me/Downloads/x")), Some(Unsteady::Downloads));
         assert_eq!(unsteady_place(Path::new("/h/target/debug/x")), Some(Unsteady::Build));
         let bad = Item(Mutex::new(None));
