@@ -173,16 +173,22 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         return &[Measurement, Status];
     }
     match (screen, running.automatic, running.clock) {
-        (Screen::Room, false, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Measurement, Undo, Status],
-        (Screen::Room, true, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Automatic, Measurement, Undo, Status],
-        (Screen::Room, false, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Clock, Measurement, Undo, Status],
-        (Screen::Room, true, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Automatic, Clock, Measurement, Undo, Status],
-        (Screen::Sound, _, _) => &[Back, Eq, Modes, Status],
+        (Screen::Room, false, false) => &[Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Measurement, Status],
+        (Screen::Room, true, false) => &[Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Automatic, Measurement, Status],
+        (Screen::Room, false, true) => &[Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Clock, Measurement, Status],
+        (Screen::Room, true, true) => &[Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Automatic, Clock, Measurement, Status],
+        (Screen::Sound, _, _) => &[Back, Eq, Modes, Undo, Status],
         (Screen::Favourites, _, _) => &[Back, FavouritesList, Status],
         (Screen::Sleep, _, _) => &[Back, SleepTimer, Status],
         (Screen::Alarms, _, _) => &[Back, AlarmList, Status],
         (Screen::Queue, _, _) => &[Back, QueueList, Status],
     }
+}
+
+/// Does this screen have its own BACK button, so the phone's Back goes to the room screen? Not the room screen itself, not
+/// the wide window (it has no screens), and not while a measurement takes the window over (the screen shows only that).
+pub fn has_back_button(shell: Shell, screen: Screen, running: Running) -> bool {
+    shell == Shell::Phone && parts(screen, running).contains(&Part::Back)
 }
 
 /// What the window is doing to the speaker right now, which the phone screens must leave a way to stop.
@@ -222,20 +228,37 @@ pub fn share_width(available: f32, n: usize, gap: f32) -> f32 {
     ((available - gap * (n as f32 - 1.0)) / n as f32).max(0.0)
 }
 
-/// A button `width` wide and [TOUCH] tall, for a row that holds more than one.
+/// A button exactly `width` wide and [TOUCH] tall, with its text in the middle. A text that does not fit wraps (two lines fit) instead of
+/// making the button wider: a button that grows with its text pushes the screen past the edge, and its neighbours with it.
 pub fn button_of_width(ui: &mut egui::Ui, label: &str, width: f32, on: bool) -> egui::Response {
+    sized_button(ui, label, width, on, false, false)
+}
+
+/// A button exactly `width` wide and [TOUCH] tall, with its text at the left, for a row of a list (a track, a favourite): the text is a
+/// title or a name, so one that does not fit ends in "...". Every text starts at the same place, whatever its length.
+pub fn list_button(ui: &mut egui::Ui, label: &str, width: f32, on: bool) -> egui::Response {
+    sized_button(ui, label, width, on, true, true)
+}
+
+/// A button the whole width of the screen and [TOUCH] tall, for the things a thumb reaches for. The text is at the left, and wraps
+/// when it does not fit.
+pub fn wide_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let width = ui.available_width();
+    sized_button(ui, label, width, false, true, false)
+}
+
+fn sized_button(ui: &mut egui::Ui, label: &str, width: f32, on: bool, left: bool, cut: bool) -> egui::Response {
     let colour = if on { super::theme::ACCENT } else { super::theme::PAPER };
-    let mut b = egui::Button::new(super::theme::mono_sized(label, 13.0).color(colour)).fill(super::theme::INK).corner_radius(2).min_size(egui::vec2(width, TOUCH));
+    let text = super::theme::mono_sized(label, 13.0).color(colour);
+    // a grow after the text pushes it to the left of the button
+    let mut b = if left { egui::Button::new((text, egui::Atom::grow())) } else { egui::Button::new(text) };
+    // a name or a title is cut short; a word of ours wraps, so none of it is lost
+    b = b.fill(super::theme::INK).corner_radius(2);
+    b = if cut { b.truncate() } else { b.wrap() };
     if on {
         b = b.stroke(egui::Stroke::new(1.0, super::theme::ACCENT));
     }
-    ui.add(b)
-}
-
-/// A button the whole width of the screen and [TOUCH] tall, for the things a thumb reaches for.
-pub fn wide_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let text = super::theme::mono_sized(label, 13.0).color(super::theme::PAPER);
-    ui.add(egui::Button::new(text).fill(super::theme::INK).corner_radius(2).min_size(egui::vec2(ui.available_width(), TOUCH)))
+    ui.add_sized(egui::vec2(width.max(0.0), TOUCH), b)
 }
 
 /// Room for a finger: every button, slider and box is at least [TOUCH] tall, with space between them.
@@ -298,6 +321,18 @@ pub(super) mod narrow {
         pub used: egui::Rect,
         /// All the text drawn, one piece after the other.
         pub text: String,
+        /// Where each piece of text landed.
+        pub texts: Vec<egui::Rect>,
+        /// The same texts, each with its place.
+        pub words: Vec<(egui::Rect, String)>,
+        /// How wide the window was, in points.
+        pub width: f32,
+        /// The right edge of everything that was drawn (text, boxes, lines), whether or not the window cuts it off.
+        pub reach: f32,
+        /// The texts that were cut short with "..." because they did not fit (the text in full).
+        pub cut: Vec<String>,
+        /// Everything that was drawn, in the order of drawing, with its text when it is text.
+        pub drawn: Vec<(egui::Rect, Option<String>)>,
     }
 
     pub struct Window {
@@ -307,25 +342,49 @@ pub(super) mod narrow {
     impl Window {
         pub fn new() -> Window {
             let ctx = egui::Context::default();
+            // the program's own fonts, text sizes and spacing: with egui's defaults every text is another width than on a
+            // screen, and a test of the layout says nothing (the fonts take effect from the next pass)
+            super::super::theme::install(&ctx);
+            ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
             // text you can select senses presses too: only what is made to be pressed is counted
             ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
             Window { ctx }
         }
 
+        pub fn context(&self) -> &egui::Context {
+            &self.ctx
+        }
+
         /// One frame of the screen in a window [WIDTH] wide, drawn with the phone's spacing, as the window does.
         pub fn frame(&self, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(WIDTH, 2000.0))), events, ..Default::default() };
+            self.frame_at(WIDTH, events, add)
+        }
+
+        /// The same in a window `width` wide: 180 is what 360 dp is at the largest text size (a zoom of 2).
+        pub fn frame_at(&self, width: f32, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 8000.0))), events, ..Default::default() };
             let mut seen = None;
             let mut out = self.ctx.run_ui(input, |ui| {
                 super::touch_spacing(ui.spacing_mut());
                 add(ui);
                 let layer = ui.layer_id();
                 let pressable = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive()).map(|w| w.rect).collect::<Vec<_>>());
-                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new() });
+                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new() });
             });
             out.textures_delta.clear();
             let text: String = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
-            seen.map(|f| Frame { text, ..f }).expect("the frame was drawn")
+            let texts = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.visual_bounding_rect()) } else { None }).collect();
+            let words: Vec<(egui::Rect, String)> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect();
+            // the page's own ground is as wide as what is on it, so what is on it is what to look at
+            let drawn: Vec<(egui::Rect, Option<String>)> = out
+                .shapes
+                .iter()
+                .map(|c| (c.shape.visual_bounding_rect(), if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }))
+                .filter(|(r, _)| r.is_finite() && r.width() >= 0.0 && r.height() < 1000.0)
+                .collect();
+            let reach = drawn.iter().map(|(r, _)| r.right()).fold(f32::MIN, f32::max);
+            let cut: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { t.galley.elided.then(|| t.galley.text().to_string()) } else { None }).collect();
+            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, ..f }).expect("the frame was drawn")
         }
 
         /// Press and let go at a point, drawing a frame for each step as a finger does.
@@ -338,13 +397,103 @@ pub(super) mod narrow {
         }
     }
 
+    /// The margin on both sides of the page (the window's `page`), in points.
+    pub const PAGE_MARGIN: f32 = 22.0;
+
+    /// The widths of the window the screens are drawn for, in points: a small phone, a phone, and the window on a computer when it is first opened.
+    pub const WIDTHS: [f32; 3] = [360.0, 400.0, 640.0];
+
+    /// What the phone's text size setting does to the window: everything is drawn in points, so a setting of 2 leaves half as many
+    /// points to draw in.
+    pub const ZOOMS: [f32; 2] = [1.0, 2.0];
+
+    /// Every width at every text size: `(the width of the window, the text size, the points left to draw in)`.
+    pub fn sizes() -> Vec<(f32, f32, f32)> {
+        WIDTHS.iter().flat_map(|w| ZOOMS.iter().map(move |z| (*w, *z, *w / *z))).collect()
+    }
+
+    /// Draw a few frames, so sizes that take two passes to settle have settled, and return the last.
+    pub fn settled(window: &Window, width: f32, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
+        let mut frame = window.frame_at(width, vec![], add);
+        for _ in 0..3 {
+            frame = window.frame_at(width, vec![], add);
+        }
+        frame
+    }
+
+    /// Draw a screen in English and in Dutch, in every window of [sizes], and say what is drawn past the right edge, one line for each
+    /// size. Nothing is wrong when this is empty.
+    pub fn everywhere(what: &str, add: &mut dyn FnMut(&mut egui::Ui)) -> Vec<String> {
+        let mut problems = Vec::new();
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                for (width, zoom, points) in sizes() {
+                    let frame = settled(&Window::new(), points, add);
+                    if let Some(p) = off_the_edge(&frame).or_else(|| cut_label(&frame, points)) {
+                        problems.push(format!("{language} {width} (text size {zoom}, {points} points) {what}: {p}"));
+                    }
+                }
+            });
+        }
+        problems
+    }
+
     /// Say what is wrong with a frame of a phone screen, if anything: a thing too small for a finger, or a screen wider than the window.
     pub fn problem(f: &Frame) -> Option<String> {
         if let Some(r) = f.pressable.iter().find(|r| r.height() < super::TOUCH - 0.5) {
             return Some(format!("{:?} is only {} points tall", r, r.height()));
         }
-        if f.used.right() > WIDTH + 0.5 {
-            return Some(format!("the screen reaches {} in a window {WIDTH} wide", f.used.right()));
+        off_the_edge(f).or_else(|| overlap(f))
+    }
+
+    /// Say if anything was drawn past the right edge of the window, or the page is wider than the window.
+    pub fn off_the_edge(f: &Frame) -> Option<String> {
+        off_the_edge_within(f, f.width)
+    }
+
+    /// The same for a page with a margin: nothing may be drawn past `limit`, the right edge of what is inside the margin.
+    pub fn off_the_edge_within(f: &Frame, limit: f32) -> Option<String> {
+        // a box or a piece of text drawn past the edge is cut off by the window, so it can't be read or pressed
+        if f.reach > limit + 1.5 {
+            // what comes after the first one that is too far out is only as wide as the page is by then: that one is the cause
+            let first = f.drawn.iter().find(|(r, _)| r.height() > 2.0 && r.right() > limit + 1.5);
+            let what = match first {
+                Some((_, Some(text))) => format!("the text \"{text}\""),
+                Some((r, None)) => format!("a box at {r:?} around {:?}", f.words.iter().filter(|(w, _)| (w.center().y - r.center().y).abs() < 30.0).map(|(_, t)| t.as_str()).take(4).collect::<Vec<_>>()),
+                None => "a line".to_string(),
+            };
+            return Some(format!("{what} is drawn up to {} where the page ends at {limit} (the window is {} wide)", f.reach, f.width));
+        }
+        if let Some(r) = f.pressable.iter().find(|r| r.right() > limit + 1.5) {
+            return Some(format!("{r:?} runs off the edge of the page, which ends at {limit} (the window is {} wide)", f.width));
+        }
+        if f.used.right() > f.width + 1.5 {
+            return Some(format!("the screen reaches {} in a window {} wide", f.used.right(), f.width));
+        }
+        None
+    }
+
+    /// What may be cut short with "...": the titles and names of other people's things, whose length no message can know. Every other text
+    /// (a button, a heading, a sentence) has to fit, or wrap.
+    const TITLES: [&str; 8] = ["A name that goes", "A favourite with", "Another very long", "Lantern Club", "Marit Okoye", "A room with a name", "Demo room", "Democamer"];
+
+    /// Say if a text that is not a title or a name was cut short.
+    /// A hint in a box as wide as the screen may be cut too, at the largest text size (`points` under 250): there is no room for more.
+    pub fn cut_label(f: &Frame, points: f32) -> Option<String> {
+        let hints = [crate::i18n::msg!("window-profiles-name-hint"), crate::i18n::msg!("window-share-name-hint"), crate::i18n::msg!("window-share-paste-hint")];
+        f.cut
+            .iter()
+            .find(|t| !TITLES.iter().any(|title| t.to_lowercase().contains(&title.to_lowercase())) && !(points < 250.0 && hints.contains(t)))
+            .map(|t| format!("the text \"{t}\" is cut short"))
+    }
+
+    /// Say if two texts are printed over each other.
+    fn overlap(f: &Frame) -> Option<String> {
+        // two texts printed over each other (a sliver of touching edges does not count)
+        for (i, a) in f.texts.iter().enumerate() {
+            if let Some(b) = f.texts[i + 1..].iter().find(|b| a.shrink(1.5).intersects(b.shrink(1.5))) {
+                return Some(format!("texts over each other: {a:?} and {b:?}"));
+            }
         }
         None
     }
@@ -385,10 +534,10 @@ mod tests {
     fn the_room_screen_has_what_the_issue_lists_and_nothing_from_this_computer() {
         use Part::*;
         let idle = Running::default();
-        assert_eq!(parts(Screen::Room, idle), [Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Measurement, Undo, Status]);
+        assert_eq!(parts(Screen::Room, idle), [Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Measurement, Status]);
         // sound is one tap from now playing, and back is one tap from sound
         assert!(parts(Screen::Room, idle).contains(&SoundButton));
-        assert_eq!(parts(Screen::Sound, idle), [Back, Eq, Modes, Status]);
+        assert_eq!(parts(Screen::Sound, idle), [Back, Eq, Modes, Undo, Status]);
     }
 
     #[test]
@@ -409,6 +558,49 @@ mod tests {
         for screen in [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
             assert_eq!(parts(screen, measuring), [Measurement, Status]);
         }
+    }
+
+    #[test]
+    fn undo_is_on_the_screen_where_the_sliders_are_and_close_to_the_volume() {
+        use Part::*;
+        for running in [Running::default(), Running { measuring: false, automatic: true, clock: true }] {
+            for screen in [Screen::Room, Screen::Sound] {
+                assert!(parts(screen, running).contains(&Undo), "{screen:?}: a change made here is undone from here");
+            }
+            // on the room screen it comes right after the volume, not at the bottom of the long page
+            let room = parts(Screen::Room, running);
+            let at = |p: Part| room.iter().position(|x| *x == p).unwrap();
+            assert_eq!(at(Undo), at(Volume) + 1);
+            // and on the sound screen right after the sliders and the modes
+            let sound = parts(Screen::Sound, running);
+            assert_eq!(sound.iter().position(|x| *x == Undo), sound.iter().position(|x| *x == Modes).map(|i| i + 1));
+        }
+        // while a measurement runs, only it is shown: it puts the sound back itself
+        assert!(!parts(Screen::Sound, Running { measuring: true, ..Running::default() }).contains(&Undo));
+    }
+
+    #[test]
+    fn the_phones_back_goes_to_the_room_from_every_screen_that_has_a_back_button() {
+        let idle = Running::default();
+        for screen in [Screen::Sound, Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
+            assert!(has_back_button(Shell::Phone, screen, idle), "{screen:?} has a BACK button, so Back goes to the room");
+        }
+        assert!(!has_back_button(Shell::Phone, Screen::Room, idle), "Back on the room screen leaves the app");
+        // the same with automatic profiles and clock rules on the room screen
+        let busy = Running { measuring: false, automatic: true, clock: true };
+        assert!(!has_back_button(Shell::Phone, Screen::Room, busy));
+        assert!(has_back_button(Shell::Phone, Screen::Sound, busy));
+    }
+
+    #[test]
+    fn the_phones_back_leaves_where_there_is_no_back_button_to_press() {
+        // a measurement takes the window over: no BACK button, so Back leaves as it did
+        let measuring = Running { measuring: true, ..Running::default() };
+        for screen in [Screen::Sound, Screen::Favourites, Screen::Alarms] {
+            assert!(!has_back_button(Shell::Phone, screen, measuring), "{screen:?}");
+        }
+        // the phone turned sideways: the wide window has no screens and no BACK button, whatever screen was kept
+        assert!(!has_back_button(Shell::Wide, Screen::Sound, Running::default()));
     }
 
     #[test]
@@ -477,6 +669,30 @@ mod tests {
     }
 
     #[test]
+    fn a_list_button_is_as_wide_as_asked_whatever_its_text_and_the_text_starts_at_the_left() {
+        let long = "A text that is much too long for a button on any phone screen, and then some more";
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            list_button(ui, "short", 300.0, false);
+            list_button(ui, long, 300.0, true);
+            wide_button(ui, "Mid length");
+            button_of_width(ui, long, 140.0, false);
+        });
+        assert_eq!(frame.pressable.len(), 4);
+        for (i, want) in [300.0, 300.0, frame.pressable[2].width(), 140.0].into_iter().enumerate() {
+            assert!((frame.pressable[i].width() - want).abs() < 0.5, "button {i} is {} wide, not {want}", frame.pressable[i].width());
+        }
+        assert_eq!(narrow::problem(&frame), None);
+        // a text that does not fit ends in "...": it never reaches past its button
+        for (i, (word, _)) in frame.words.iter().enumerate() {
+            assert!(word.right() <= frame.pressable[i].right() + 0.5, "{word:?} runs out of its button {:?}", frame.pressable[i]);
+        }
+        // the three list buttons start their text at the same place; the centred one does not have to
+        let starts: Vec<f32> = frame.words[..3].iter().map(|(r, _)| r.left() - frame.pressable[0].left()).collect();
+        assert!(starts.iter().all(|x| (x - starts[0]).abs() < 0.5), "{starts:?}");
+    }
+
+    #[test]
     fn the_buttons_for_a_row_and_the_whole_width_are_as_tall_as_a_finger() {
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| {
@@ -491,9 +707,9 @@ mod tests {
         assert_eq!(narrow::problem(&frame), None);
         assert!(frame.pressable.iter().all(|r| r.height() >= TOUCH));
         // a screen that is too wide is noticed
-        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new() };
+        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![] };
         assert!(narrow::problem(&wide).is_some());
-        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new() };
+        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![] };
         assert!(narrow::problem(&small).is_some());
     }
 
@@ -501,7 +717,7 @@ mod tests {
     fn automatic_profiles_can_be_switched_off_while_they_are_on() {
         use Part::*;
         let auto = Running { measuring: false, automatic: true, clock: false };
-        assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Automatic, Measurement, Undo, Status]);
+        assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Automatic, Measurement, Status]);
         // off: no switch on the phone, nothing to stop
         assert!(!parts(Screen::Room, Running::default()).contains(&Automatic));
         // the sound screen is only sound
@@ -512,9 +728,9 @@ mod tests {
     fn clock_rules_are_on_the_room_screen_only_where_the_phone_has_alarms() {
         use Part::*;
         let clock = Running { measuring: false, automatic: false, clock: true };
-        assert_eq!(parts(Screen::Room, clock), [Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Clock, Measurement, Undo, Status]);
+        assert_eq!(parts(Screen::Room, clock), [Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Clock, Measurement, Status]);
         let both = Running { measuring: false, automatic: true, clock: true };
-        assert_eq!(parts(Screen::Room, both), [Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Automatic, Clock, Measurement, Undo, Status]);
+        assert_eq!(parts(Screen::Room, both), [Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Automatic, Clock, Measurement, Status]);
         assert!(!parts(Screen::Room, Running::default()).contains(&Clock), "not on a computer");
         assert!(!parts(Screen::Sound, clock).contains(&Clock), "the sound screen is only sound");
     }

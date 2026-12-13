@@ -32,6 +32,8 @@ mod shown;
 mod strip;
 mod theme;
 mod version;
+#[cfg(test)]
+mod fit;
 
 /// What the window decides to draw for what a speaker says: the box at the top, its word, and the TV's card. Made public so a
 /// test can walk from a fake speaker's answer to what the window shows without drawing it; the window uses the same functions.
@@ -64,7 +66,7 @@ use crate::domain::Player;
 use crate::R;
 use panel::{Leave, Session};
 pub use phone::set_text_scale;
-use theme::{big, mono, mono_sized, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
+use theme::{prose, prose_sized, big, mono, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
 
 pub fn run(room: Option<String>) -> R<()> {
     run_with(room, native_options())
@@ -626,7 +628,7 @@ impl eframe::App for App {
         let mut next = if take_look_again() && matches!(self.phase, Phase::Problem(_)) { Some(search(&ctx, None, false)) } else { None };
         let mut open_check = false;
         let mut start_demo = false;
-        egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
+        page(ui, |ui| {
             if crate::adapters::demo::active() {
                 demo_banner(ui);
             }
@@ -719,7 +721,8 @@ fn kept_rooms() -> Vec<Player> {
 /// whether that speaker is still there, and starts with it when it is. `checking` is the id of the one being asked.
 fn searching(ui: &mut egui::Ui, kept: &[Player], checking: Option<&str>, notice: Option<&str>) -> Option<Player> {
     title(ui);
-    ui.horizontal(|ui| {
+    // wraps: the sentence is longer than a phone's width
+    ui.horizontal_wrapped(|ui| {
         ui.spinner();
         ui.label(RichText::new(msg!("window-searching")).color(PAPER));
     });
@@ -737,13 +740,22 @@ fn searching(ui: &mut egui::Ui, kept: &[Player], checking: Option<&str>, notice:
             job.append(&p.room, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(16.0), color: PAPER, ..Default::default() });
             let line = if checking == Some(p.uuid.as_str()) { msg!("window-kept-checking") } else { p.address.clone() };
             job.append(&format!("\n{line}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: ACCENT, ..Default::default() });
-            let b = egui::Button::new(job).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
+            let b = egui::Button::new(job).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2).wrap();
             if ui.add_enabled(checking.is_none(), b).clicked() {
                 chosen = Some(p.clone());
             }
         }
     }
     chosen
+}
+
+/// The page every screen of the window is drawn on: the colour of the window all the way to its edges. A frame is only as big
+/// as what is in it, and a short screen (the list of rooms) left a strip on the right and below in another colour.
+fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
+        ui.set_min_size(ui.available_size());
+        add(ui)
+    })
 }
 
 /// `Some(Some(p))`: that room. `Some(None)`: look again. The pin next to a room moves it to the top (or back down)
@@ -759,14 +771,17 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
     let mut pin = None;
     for l in list.iter() {
         let p = &l.player;
-        ui.horizontal(|ui| {
+        // the pin goes under the room's name when there is no room for it beside the name
+        ui.horizontal_wrapped(|ui| {
             let text = RichText::new(&p.room).size(16.0).color(PAPER);
-            let b = egui::Button::new(text).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
-            let room_width = (ui.available_width() - 84.0).max(120.0);
+            let b = egui::Button::new(text).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2).truncate();
+            let pin_text = if l.pinned { msg!("window-pinned") } else { msg!("window-pin") };
+            let beside = ui.available_width() - theme::button_room(ui, &pin_text);
+            let room_width = if beside >= 80.0 { beside } else { ui.available_width() };
             if ui.add_sized([room_width, ui.spacing().interact_size.y.max(40.0)], b).on_hover_text(&p.address).clicked() {
                 chosen = Some(Some(p.clone()));
             }
-            let r = toggle(ui, &if l.pinned { msg!("window-pinned") } else { msg!("window-pin") }, l.pinned)
+            let r = toggle(ui, &pin_text, l.pinned)
                 .on_hover_text(if l.pinned { msg!("window-pinned-tip") } else { msg!("window-pin-tip") });
             if r.clicked() {
                 pin = Some(p.clone());
@@ -791,7 +806,7 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
         ui.label(RichText::new(n).color(PAPER));
     }
     ui.add_space(10.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if toggle(ui, &msg!("window-look-again"), false).clicked() {
             chosen = Some(None);
         }
@@ -815,11 +830,12 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
         });
     }
     ui.add_space(14.0);
-    ui.label(mono(msg!("window-address-prompt")));
+    ui.label(prose(msg!("window-address-prompt")));
     let mut go = None;
-    ui.horizontal(|ui| {
+    // the button goes under the box when the screen has no room for both
+    ui.horizontal_wrapped(|ui| {
         let field = ui.add(
-            egui::TextEdit::singleline(address).hint_text("192.168.1.20").desired_width((ui.available_width() - 110.0).max(120.0)),
+            theme::line_edit(address).hint_text("192.168.1.20").desired_width(phone::field_width(ui.available_width(), theme::button_room(ui, &msg!("window-connect")))),
         );
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if (primary(ui, &msg!("window-connect"), true).clicked() || entered) && !address.trim().is_empty() {
@@ -827,7 +843,7 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
         }
     });
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if toggle(ui, &msg!("window-look-again"), false).clicked() {
             go = Some(None);
         }
@@ -837,7 +853,7 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
         }
     });
     ui.add_space(14.0);
-    ui.label(mono(msg!("window-try-demo-intro")));
+    ui.label(prose(msg!("window-try-demo-intro")));
     if toggle(ui, &msg!("window-try-demo"), false).on_hover_text(msg!("window-try-demo-tip")).clicked() {
         *start_demo = true;
     }
@@ -915,7 +931,7 @@ fn write_bmp(path: &std::path::Path, img: &egui::ColorImage) -> std::io::Result<
 fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
     match status.as_ref().map(|s| &s.result) {
         Some(Ok(m)) => {
-            ui.label(mono_sized(m, 10.5));
+            ui.label(prose_sized(m, 12.0));
         }
         Some(Err(e)) => {
             ui.label(RichText::new(e).color(PAPER));
@@ -926,6 +942,18 @@ fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_short_screen_still_has_the_colour_of_the_window_to_the_right_and_below() {
+        use crate::ui::gui::phone::narrow;
+        let mut rect = None;
+        narrow::Window::new().frame(vec![], &mut |ui| {
+            let screen = ui.max_rect();
+            rect = Some((page(ui, |ui| ui.label("short")).response.rect, screen));
+        });
+        let (page, screen) = rect.unwrap();
+        assert_eq!(page.max, screen.max, "the page reaches the right edge and the bottom, not just its own text");
+    }
+
     use super::*;
     use crate::i18n::tests::in_language;
 

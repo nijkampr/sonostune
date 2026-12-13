@@ -29,8 +29,8 @@ Choices made for this spike:
   the window library uses, so there is one copy.
 - **Back.** The manifest still turns the new Back callback off (`enableOnBackInvokedCallback="false"`). `MainActivity` takes
   Back both ways, `onBackPressed` (when the opt-out is honoured) and the system's callback (Android 13 and newer, in case it is
-  not), and asks the Rust side first: on the sound screen Back goes to the room screen, anywhere else the app leaves as it
-  would for any app (`Bridge.backPressed`, `ui/gui/back.rs`). See "The core without the window" below for the rest of why the callback has to change.
+  not), and asks the Rust side first: on every screen that has its own BACK button (sound, favourites, the sleep timer, alarms, the queue) Back goes to the room screen, and on the
+  room screen the app leaves as it would for any app (`Bridge.backPressed`, `ui/gui/back.rs`). See "The core without the window" below for the rest of why the callback has to change.
 - **Keyboard and screen edges.** winit shows the keyboard but never reads what it types, so `ui/gui/ime.rs` reads the activity's
   text buffer while a box wants typing (the keyboard runs in its plain mode, which sends keys). Since Android 15 an app is drawn
   under the status bar, the gesture bar and the keyboard, so `MainActivity.keepClearOfTheBars` gives the window those spaces as padding.

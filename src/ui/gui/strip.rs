@@ -18,7 +18,7 @@ use eframe::egui::{self, RichText};
 
 use crate::i18n::msg;
 
-use super::theme::{big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -497,7 +497,8 @@ impl Strip {
                             // a row is as tall as a button by default: this one holds only small text, so no blank line under it
                             ui.scope(|ui| {
                                 ui.spacing_mut().interact_size.y = 0.0;
-                                ui.horizontal(|ui| {
+                                // wraps: a narrow card has no room for the source and the chips on one line
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(mono_sized(n.source.word(), 10.5));
                                     chips(ui, &card.status, false, 10.5);
                                 });
@@ -596,17 +597,17 @@ self.sleep_chosen(ui.ctx(), after);
             return;
         }
         let Some(n) = self.now.clone().filter(strip::visible) else {
-            ui.label(mono(msg!("window-phone-sleep-nothing")));
+            ui.label(prose(msg!("window-phone-sleep-nothing")));
             return;
         };
         self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
         if self.sleep_refused.is_some() {
-            ui.label(mono(sleep::refused()));
+            ui.label(prose(sleep::refused()));
             return;
         }
         match self.sleep {
             Some(left) => ui.label(mono(msg!("window-sleep-left", time = when::left(left))).color(ACCENT)),
-            None => ui.label(mono(msg!("window-phone-sleep-none"))),
+            None => ui.label(prose(msg!("window-phone-sleep-none"))),
         };
         ui.add_space(6.0);
         // the same rules as the computer's menu: no fade next to one by hand, and while one waits only Off changes it
@@ -621,7 +622,7 @@ self.sleep_chosen(ui.ctx(), after);
             }
         });
         let fade_on = &mut self.sleep_fade;
-        let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
+        let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, super::theme::checkbox_text(msg!("window-sleep-fade", time = when::left(SLEEP_FADE)))));
         box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
         if waiting {
             ui.label(mono_sized(msg!("window-sleep-fade-waiting"), 11.5));
@@ -660,7 +661,7 @@ self.sleep_chosen(ui.ctx(), after);
                         ui.close();
                     }
                 }
-                let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
+                let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, super::theme::checkbox_text(msg!("window-sleep-fade", time = when::left(SLEEP_FADE)))));
                 box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
                 if ui.button(msg!("window-sleep-off")).clicked() {
                     chosen = Some(None);

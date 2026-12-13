@@ -260,7 +260,7 @@ public class MainActivity extends GameActivity {
     }
 
     /**
-     * Back (#205). On the sound screen it goes one screen back to the room; anywhere else it does what Back does for any app. Both
+     * Back (#205). On every screen that has its own BACK button (sound, favourites, the sleep timer, alarms, the queue) it goes back to the room screen; on the room screen it does what Back does for any app. Both
      * ways in end here: the system's Back callback (Android 13 and newer, when it is on) and onBackPressed (when the manifest turns it off).
      */
     @Override

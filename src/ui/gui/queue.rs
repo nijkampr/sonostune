@@ -16,15 +16,16 @@ use std::thread;
 
 use eframe::egui;
 
-use super::theme::{mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
 use crate::i18n::msg;
 use crate::R;
 
-/// The width of the button that takes a track out, on the phone.
-const REMOVE_WIDTH: f32 = 96.0;
+
+/// The least a track's button is worth next to the remove button. With less room the remove button goes under the track.
+const MIN_TRACK_WIDTH: f32 = 140.0;
 
 enum Job {
     Reload,
@@ -138,6 +139,12 @@ impl QueuePanel {
     }
 
     /// Take what the worker found. Returns what each change said, for the status line.
+    /// Has the list been read (or said why it can't be)?
+    #[cfg(test)]
+    pub fn has_read(&self) -> bool {
+        self.shown.is_some() || self.problem.is_some()
+    }
+
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
         let mut notes = Vec::new();
         let (said, gone) = super::take_all(&self.said_rx);
@@ -186,7 +193,7 @@ impl QueuePanel {
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
         super::theme::section(ui, &msg!("window-section-queue"), self.shown.as_ref().map(|s| mono(&s.snap.room)));
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-queue-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {
                 self.send(Job::Reload);
             }
@@ -199,27 +206,34 @@ impl QueuePanel {
         };
         let snap = shown.snap.clone();
         if let Some(lead) = &shown.lead {
-            ui.label(mono_sized(lead, 10.0).color(MUTED));
+            ui.label(prose_sized(lead, 12.0).color(MUTED));
         }
         let mut job = None;
         ui.add_enabled_ui(!self.busy, |ui| {
             if snap.tracks.is_empty() {
                 ui.label(mono(msg!("window-queue-empty")));
-                ui.label(mono_sized(msg!("window-queue-empty-hint"), 10.0).color(MUTED));
+                ui.label(prose_sized(msg!("window-queue-empty-hint"), 12.0).color(MUTED));
             }
             for (i, t) in snap.tracks.iter().enumerate() {
                 let n = i + 1;
                 let playing = snap.current == Some(n);
                 let text = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let gap = ui.spacing().item_spacing.x;
-                    let remove = REMOVE_WIDTH.min(ui.available_width() / 2.0);
-                    let width = (ui.available_width() - remove - gap).max(0.0);
-                    if super::phone::button_of_width(ui, &text, width, playing).on_hover_text(msg!("window-queue-play-tip")).clicked() {
+                    let full = ui.available_width();
+                    // the remove button is as wide as its word, whole; the track gets what is left, and when that is too little for a
+                    // title the button goes under it
+                    let remove_text = msg!("window-queue-remove");
+                    let remove = super::theme::width_of(ui, mono_sized(&remove_text, 13.0)) + 2.0 * ui.spacing().button_padding.x + 2.0;
+                    let beside = full - remove - gap;
+                    let stacked = beside < MIN_TRACK_WIDTH;
+                    let width = if stacked { full } else { beside };
+                    if super::phone::list_button(ui, &text, width, playing).on_hover_text(msg!("window-queue-play-tip")).clicked() {
                         job = Some(Job::Play(snap.clone(), n));
                     }
                     // a finger lands on this one by accident: the first press asks
-                    if super::phone::button_of_width(ui, &msg!("window-queue-remove"), remove, self.confirm_remove == Some(n)).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
+                    let width = if stacked { full } else { remove };
+                    if super::phone::button_of_width(ui, &remove_text, width, self.confirm_remove == Some(n)).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
                         self.confirm_remove = Some(n);
                     }
                 });
@@ -248,7 +262,7 @@ impl QueuePanel {
             return;
         }
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-queue-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if toggle(ui, &msg!("window-try-again"), false).clicked() {
                 self.send(Job::Reload);
             }
@@ -261,13 +275,13 @@ impl QueuePanel {
         };
         let snap = shown.snap.clone();
         if let Some(lead) = &shown.lead {
-            ui.label(mono_sized(lead, 10.0).color(MUTED));
+            ui.label(prose_sized(lead, 12.0).color(MUTED));
         }
         let mut job = None;
         ui.add_enabled_ui(!self.busy, |ui| {
             if snap.tracks.is_empty() {
                 ui.label(mono(msg!("window-queue-empty")));
-                ui.label(mono_sized(msg!("window-queue-empty-hint"), 10.0).color(MUTED));
+                ui.label(prose_sized(msg!("window-queue-empty-hint"), 12.0).color(MUTED));
             }
             egui::ScrollArea::vertical().id_salt("queue_rows").max_height(240.0).show(ui, |ui| {
                 for (i, t) in snap.tracks.iter().enumerate() {
@@ -288,8 +302,14 @@ impl QueuePanel {
                         }
                         let text = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
                         let line = if playing { mono(text).color(ACCENT) } else { mono(text).color(PAPER) };
-                        ui.add(egui::Label::new(line).truncate());
-                        ui.label(mono_sized(pq::length(t), 10.0).color(MUTED));
+                        // the title is cut short to leave room for the length after it, which stays on the row
+                        let length = mono_sized(pq::length(t), 10.0).color(MUTED);
+                        let room = (ui.available_width() - super::theme::width_of(ui, length.clone()) - ui.spacing().item_spacing.x).max(40.0);
+                        ui.scope(|ui| {
+                            ui.set_max_width(room);
+                            ui.add(egui::Label::new(line).truncate());
+                        });
+                        ui.label(length);
                     });
                 }
             });
@@ -303,7 +323,7 @@ impl QueuePanel {
             });
             if self.confirm_clear {
                 let ask = Emptying { room: snap.room.clone(), tracks: snap.tracks.len() };
-                ui.label(mono(ask.notice()).color(ACCENT));
+                ui.label(prose(ask.notice()).color(ACCENT));
                 ui.horizontal(|ui| {
                     if primary(ui, &msg!("window-queue-empty-it"), false).clicked() {
                         job = Some(Job::Clear(snap.room.clone()));
@@ -315,14 +335,14 @@ impl QueuePanel {
             }
             if !snap.tracks.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width(140.0));
+                    ui.add(super::theme::line_edit(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width(140.0_f32.max(super::theme::hint_room(ui, &msg!("window-queue-name-hint")))));
                     let ready = !self.name.trim().is_empty();
                     if ui.add_enabled(ready, egui::Button::new(mono(msg!("window-queue-save")))).on_hover_text(msg!("window-queue-save-tip")).clicked() {
                         job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), false));
                     }
                 });
                 if let Some(ask) = &self.taken {
-                    ui.label(mono(ask).color(ACCENT));
+                    ui.label(prose(ask).color(ACCENT));
                     ui.horizontal(|ui| {
                         if primary(ui, &msg!("window-queue-save-another"), false).clicked() {
                             job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), true));

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::theme::{mono, mono_sized, folded, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose_sized, mono, mono_sized, folded, toggle, ACCENT, MUTED, PAPER};
 use crate::app::history as hist;
 use crate::domain::history::{self, Entry};
 use crate::i18n::msg;
@@ -157,7 +157,7 @@ impl History {
         let enabled = kept.enabled;
         // a song that could not be kept: say so, with what to do (the message comes with it)
         if let Some(why) = KEEPING.lock().ok().and_then(|p| p.clone()).filter(|_| enabled) {
-            ui.label(mono_sized(why, 10.5).color(ACCENT));
+            ui.label(prose_sized(why, 12.0).color(ACCENT));
         }
         if toggle(ui, &msg!("window-history-on"), enabled).on_hover_text(msg!("window-history-on-tip")).clicked() {
             let _ = self.job_tx.send(Job::On(!enabled));
@@ -165,18 +165,18 @@ impl History {
         let list = match &kept.list {
             Ok(l) => l,
             Err(why) => {
-                ui.label(mono_sized(why, 10.5).color(PAPER));
+                ui.label(prose_sized(why, 12.0).color(PAPER));
                 self.clear_button(ui);
                 return;
             }
         };
         if list.is_empty() {
             let text = if enabled { msg!("window-history-empty-on") } else { msg!("window-history-empty-off") };
-            ui.label(mono_sized(text, 10.5).color(MUTED));
+            ui.label(prose_sized(text, 12.0).color(MUTED));
             return;
         }
         ui.add_space(4.0);
-        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(msg!("window-history-search")).desired_width(f32::INFINITY)).on_hover_text(msg!("window-history-search-tip"));
+        ui.add(super::theme::line_edit(&mut self.query).hint_text(msg!("window-history-search")).desired_width(f32::INFINITY)).on_hover_text(msg!("window-history-search-tip"));
         ui.add_space(4.0);
         // searched again only when the words or the list changed, not on every repaint
         if self.matches.as_ref().is_none_or(|(q, _, _)| *q != self.query) {
@@ -185,14 +185,14 @@ impl History {
         }
         let (_, shown, total) = self.matches.as_ref().expect("just made");
         if *total == 0 {
-            ui.label(mono_sized(msg!("window-history-no-match"), 10.5).color(MUTED));
+            ui.label(prose_sized(msg!("window-history-no-match"), 12.0).color(MUTED));
         }
         let offset = crate::adapters::clock::local_offset();
         for e in shown {
             ui.add(egui::Label::new(mono_sized(e.text(offset), 10.5).color(PAPER)).truncate());
         }
         if *total > SHOWN {
-            ui.label(mono_sized(msg!("window-history-more", shown = SHOWN, total = (*total)), 10.0).color(MUTED));
+            ui.label(prose_sized(msg!("window-history-more", shown = SHOWN, total = (*total)), 12.0).color(MUTED));
         }
         self.clear_button(ui);
     }

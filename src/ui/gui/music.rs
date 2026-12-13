@@ -15,7 +15,7 @@ use std::thread;
 use eframe::egui;
 
 use super::panel::direct;
-use super::theme::{mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
 use crate::adapters::upnp::UpnpServers;
 use crate::app::library::{self as music, Children, Started, Target};
 use crate::app::ports::Servers;
@@ -182,7 +182,7 @@ impl Music {
             return;
         }
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(p, 10.5).color(PAPER));
+            ui.label(prose_sized(p, 12.0).color(PAPER));
         }
         if self.open.is_some() {
             self.folder_ui(ui);
@@ -209,7 +209,7 @@ impl Music {
         let mut open = None;
         match &self.servers {
             None => {
-                ui.label(mono_sized(msg!("window-music-explain"), 10.0).color(MUTED));
+                ui.label(prose_sized(msg!("window-music-explain"), 12.0).color(MUTED));
             }
             Some(list) => {
                 for s in list {
@@ -283,13 +283,13 @@ impl Music {
                 o.shown += SHORT;
             }
             if c.truncated {
-                ui.label(mono_sized(msg!("window-music-showing-first", shown = (c.nodes.len() as i64), total = (c.total as i64)), 10.0).color(MUTED));
+                ui.label(prose_sized(msg!("window-music-showing-first", shown = (c.nodes.len() as i64), total = (c.total as i64)), 12.0).color(MUTED));
             }
             if c.elsewhere > 0 {
-                ui.label(mono_sized(musicserver::elsewhere_note(c.elsewhere, &server), 10.0).color(MUTED));
+                ui.label(prose_sized(musicserver::elsewhere_note(c.elsewhere, &server), 12.0).color(MUTED));
             }
             if c.skipped > 0 {
-                ui.label(mono_sized(msg!("window-music-left-out", count = (c.skipped as i64)), 10.0).color(MUTED));
+                ui.label(prose_sized(msg!("window-music-left-out", count = (c.skipped as i64)), 12.0).color(MUTED));
             }
         }
         if back {
@@ -312,7 +312,7 @@ impl Music {
         let mut agreed = None;
         if let Some((what, r)) = self.ask.as_ref().filter(|_| !self.working) {
             ui.add_space(4.0);
-            ui.label(mono(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(what.1.title()))).color(ACCENT));
+            ui.label(prose(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(what.1.title()))).color(ACCENT));
             ui.horizontal(|ui| {
                 if primary(ui, &msg!("window-replace-and-play"), false).clicked() {
                     agreed = Some(true);

@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, RichText};
 
-use super::theme::{mono, toggle, ACCENT, PAPER};
+use super::theme::{prose, toggle, ACCENT, PAPER};
 use crate::app::incoming::{self, Answer, Tap, Thing};
 use crate::i18n::msg;
 
@@ -34,7 +34,7 @@ pub fn dialog(ctx: &egui::Context, room: &str, busy: bool) -> Answer {
             ui.label(RichText::new(msg!("window-measuring-link")).color(ACCENT));
         } else {
             let question = if profile { msg!("incoming-profile-question", name = thing.label(), room = room) } else { msg!("incoming-question", what = thing.label(), room = room) };
-            ui.label(mono(question).color(PAPER));
+            ui.label(prose(question).color(PAPER));
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {

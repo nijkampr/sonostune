@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use super::panel::direct;
-use super::theme::{mono, mono_sized, section, toggle, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono_sized, section, toggle, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -257,7 +257,7 @@ impl Announcer {
                 let stopping = self.state() == State::Stopping;
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(mono(if stopping { msg!("window-announce-stopping") } else { msg!("window-announce-working") }).color(PAPER));
+                    ui.label(prose(if stopping { msg!("window-announce-stopping") } else { msg!("window-announce-working") }).color(PAPER));
                     if ui.add_enabled(!stopping, egui::Button::new(mono_sized(msg!("window-announce-stop"), 11.5).color(PAPER))).clicked() {
                         self.stop();
                     }
@@ -266,8 +266,8 @@ impl Announcer {
             }
             State::Idle => {}
         }
-        ui.label(mono_sized(msg!("window-announce-hint"), 10.0).color(MUTED));
-        ui.add(egui::TextEdit::singleline(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(f32::INFINITY));
+        ui.label(prose_sized(msg!("window-announce-hint"), 12.0).color(MUTED));
+        ui.add(super::theme::line_edit(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(f32::INFINITY));
         ui.horizontal(|ui| {
             if toggle(ui, &msg!("window-announce-here"), !self.everywhere).clicked() {
                 self.everywhere = false;
@@ -302,7 +302,7 @@ impl Announcer {
             }
         });
         if let Some(hint) = wait.and_then(Wait::hint) {
-            ui.label(mono_sized(hint, 10.0).color(MUTED));
+            ui.label(prose_sized(hint, 12.0).color(MUTED));
         }
     }
 

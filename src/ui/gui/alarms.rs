@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::theme::{mono, mono_sized, primary, folded, toggle, MUTED, PAPER};
+use super::theme::{prose_sized, mono, mono_sized, primary, folded, toggle, MUTED, PAPER};
 use crate::app::alarms::{self, Listing};
 use crate::app::fade::{Pace, Waiting};
 use crate::app::favourites;
@@ -285,7 +285,7 @@ impl Alarms {
         super::theme::section(ui, &msg!("window-section-alarms"), None);
         self.shown.drawn();
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-alarms-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-alarms-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
         }
         let Some(listing) = self.listing.clone() else {
             if self.problem.is_none() {
@@ -303,9 +303,9 @@ impl Alarms {
             let colour = if on { PAPER } else { MUTED };
             ui.label(mono(a.time_words()).color(colour));
             ui.label(mono_sized(a.days().words(), 11.5).color(colour));
-            ui.label(mono_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 10.0).color(MUTED));
+            ui.label(prose_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 12.0).color(MUTED));
             if let Some(also) = also_in(r) {
-                ui.label(mono_sized(also, 10.0).color(MUTED));
+                ui.label(prose_sized(also, 12.0).color(MUTED));
             }
             ui.horizontal(|ui| {
                 let half = super::phone::share_width(ui.available_width(), 2, ui.spacing().item_spacing.x);
@@ -330,14 +330,14 @@ impl Alarms {
             ui.add_space(8.0);
         }
         if listing.unreadable > 0 {
-            ui.label(mono_sized(unreadable_note(listing.unreadable), 10.0).color(MUTED));
+            ui.label(prose_sized(unreadable_note(listing.unreadable), 12.0).color(MUTED));
         }
 
         let mut said = None;
         let presets = Recurrence::presets();
         ui.add_space(4.0);
         let wide = ui.available_width();
-        ui.add(egui::TextEdit::singleline(&mut self.time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
+        ui.add(super::theme::line_edit(&mut self.time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
         egui::ComboBox::from_id_salt("alarm_days").width(wide).selected_text(mono_sized(presets[self.days].words(), 13.0)).show_ui(ui, |ui| {
             for (i, p) in presets.iter().enumerate() {
                 ui.selectable_value(&mut self.days, i, p.words());
@@ -360,7 +360,7 @@ impl Alarms {
                 let picked = egui::ComboBox::from_id_salt("alarm_with").width(wide).selected_text(mono_sized(shown, 13.0)).show_ui(ui, |ui| {
                     for room in &listing.rooms {
                         let mut on = self.with.contains(room);
-                        if ui.checkbox(&mut on, clean_text(room)).changed() {
+                        if ui.checkbox(&mut on, super::theme::checkbox_text(clean_text(room))).changed() {
                             if on {
                                 self.with.push(room.clone());
                             } else {
@@ -380,11 +380,11 @@ impl Alarms {
             }
         }
         let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
-        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 13.0))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, super::theme::checkbox_text(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH))))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
         if self.soft {
-            ui.label(mono_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 10.0).color(MUTED));
+            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
         }
-        ui.label(mono_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 10.0).color(MUTED));
+        ui.label(prose_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 12.0).color(MUTED));
         if let Some(j) = job {
             let _ = self.job_tx.send(j);
         }
@@ -399,7 +399,7 @@ impl Alarms {
         // only a part that is open is on the screen: the worker reads for it then
         self.shown.drawn();
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-alarms-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-alarms-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
         }
         let Some(listing) = self.listing.clone() else {
             if self.problem.is_none() {
@@ -434,21 +434,21 @@ impl Alarms {
                     }
                 });
             });
-            ui.label(mono_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 10.0).color(MUTED));
+            ui.label(prose_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 12.0).color(MUTED));
             if let Some(also) = also_in(r) {
-                ui.label(mono_sized(also, 10.0).color(MUTED));
+                ui.label(prose_sized(also, 12.0).color(MUTED));
             }
             ui.add_space(4.0);
         }
         if listing.unreadable > 0 {
-            ui.label(mono_sized(unreadable_note(listing.unreadable), 10.0).color(MUTED));
+            ui.label(prose_sized(unreadable_note(listing.unreadable), 12.0).color(MUTED));
         }
 
         let mut said = None;
         let presets = Recurrence::presets();
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.time).hint_text("07:30").desired_width(52.0));
+            super::theme::time_box(ui, &mut self.time, "07:30");
             egui::ComboBox::from_id_salt("alarm_days").selected_text(mono_sized(presets[self.days].words(), 11.0)).show_ui(ui, |ui| {
                 for (i, p) in presets.iter().enumerate() {
                     ui.selectable_value(&mut self.days, i, p.words());
@@ -472,7 +472,7 @@ impl Alarms {
                 let picked = egui::ComboBox::from_id_salt("alarm_with").width(150.0).selected_text(mono_sized(shown, 11.0)).show_ui(ui, |ui| {
                     for room in &listing.rooms {
                         let mut on = self.with.contains(room);
-                        if ui.checkbox(&mut on, clean_text(room)).changed() {
+                        if ui.checkbox(&mut on, super::theme::checkbox_text(clean_text(room))).changed() {
                             if on {
                                 self.with.push(room.clone());
                             } else {
@@ -493,11 +493,11 @@ impl Alarms {
             }
         });
         let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
-        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 11.0))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, super::theme::checkbox_text(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH))))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
         if self.soft {
-            ui.label(mono_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 10.0).color(MUTED));
+            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
         }
-        ui.label(mono_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 10.0).color(MUTED));
+        ui.label(prose_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 12.0).color(MUTED));
         if let Some(j) = job {
             let _ = self.job_tx.send(j);
         }
@@ -565,6 +565,17 @@ mod tests {
         }
         assert!(done(a), "it did not happen in time");
         said
+    }
+
+    #[test]
+    fn the_alarm_screen_with_rooms_to_ring_in_stays_inside_the_window() {
+        let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
+        a.listing = Some(Listing { rows: a.listing.take().map(|l| l.rows).unwrap_or_default(), unreadable: 2, rooms: vec!["Kitchen".into(), "A room with a name that goes on and on, much longer than the screen".into()] });
+        a.days = 1;
+        let problems = narrow::everywhere("alarms", &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
     #[test]
@@ -736,7 +747,7 @@ mod tests {
 
     #[test]
     fn the_footnote_names_the_volume() {
-        assert_eq!(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), format!("times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume {DEFAULT_VOLUME}."));
+        assert_eq!(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), format!("times are the speaker's own clock. New alarms play the Sonos chime or the favourite you pick, at volume {DEFAULT_VOLUME}."));
     }
 
     fn rig() -> (Arc<crate::app::fakes::FakeSpeaker>, Arc<crate::app::fakes::MemStore>, Alarms) {

@@ -6,7 +6,7 @@ use std::thread;
 
 use eframe::egui;
 
-use super::theme::{mono, toggle};
+use super::theme::{prose, toggle};
 use crate::app::ports::Releases;
 use crate::app::version::{self, Found};
 use crate::i18n::msg;
@@ -84,23 +84,23 @@ impl VersionCheck {
         match &*self.lock() {
             State::Idle => {}
             State::Asking => {
-                ui.label(mono(msg!("window-version-asking")));
+                ui.label(prose(msg!("window-version-asking")));
             }
             State::Failed(why) => {
-                ui.label(mono(why));
+                ui.label(prose(why));
             }
             State::Found(found) => {
-                ui.label(mono(found.headline()));
+                ui.label(prose(found.headline()));
                 if found.is_newer() {
                     if !found.notes.is_empty() {
                         ui.add_space(4.0);
-                        ui.label(mono(found.notes_title()));
+                        ui.label(prose(found.notes_title()));
                         egui::ScrollArea::vertical().id_salt("version-notes").max_height(180.0).show(ui, |ui| {
-                            ui.label(mono(&found.notes));
+                            ui.label(prose(&found.notes));
                         });
                     }
                     ui.add_space(4.0);
-                    ui.label(mono(found.download_text()));
+                    ui.label(prose(found.download_text()));
                     // a phone has no way to open a page from here: the address above is there to copy
                     #[cfg(not(target_os = "android"))]
                     if toggle(ui, &msg!("window-version-open"), false).clicked() {

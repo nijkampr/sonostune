@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 
 use super::plot;
-use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, mono_sized, primary, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::mic::CpalMic;
 use crate::app::measure::{measure_staged, preflight, Stage};
@@ -457,24 +457,24 @@ impl Room {
     /// speaker's dials have moved, so the same measurement is not offered again by itself.
     fn suggestion(&mut self, ui: &mut egui::Ui, st: &State, here: &Player) {
         if let Some(said) = self.refusal(here) {
-            ui.add(egui::Label::new(mono_sized(said, 10.0)).wrap());
+            ui.add(egui::Label::new(prose_sized(said, 12.0)).wrap());
             return;
         }
         match self.verdict(st, here) {
             Some(Verdict::Try(s)) => {
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(RichText::new(s.sentence()).color(PAPER)).wrap());
-                ui.add(egui::Label::new(mono_sized(s.confidence(), 10.0)).wrap());
+                ui.add(egui::Label::new(prose_sized(s.confidence(), 12.0)).wrap());
                 if toggle(ui, &msg!("window-suggest-try"), false).clicked() {
                     self.try_wanted = Some(s);
                 }
             }
             // flat or too noisy: a short line, not the long explanation
             Some(Verdict::Flat | Verdict::Noisy) => {
-                ui.add(egui::Label::new(mono_sized(msg!("window-suggest-none"), 10.0)).wrap());
+                ui.add(egui::Label::new(prose_sized(msg!("window-suggest-none"), 12.0)).wrap());
             }
             Some(other) => {
-                ui.add(egui::Label::new(mono_sized(other.say_window(), 10.0)).wrap());
+                ui.add(egui::Label::new(prose_sized(other.say_window(), 12.0)).wrap());
             }
             None => {}
         }
@@ -489,7 +489,7 @@ impl Room {
             }
         });
         if let Some(old) = note {
-            ui.add(egui::Label::new(mono_sized(old, 10.0)).wrap());
+            ui.add(egui::Label::new(prose_sized(old, 12.0)).wrap());
         }
     }
 
@@ -633,7 +633,7 @@ impl Room {
     /// `blind`: a blind test has the room. Nothing that measures or sets the sub can start then, and each button says why.
     pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool) {
         let ctx = ui.ctx().clone();
-        section(ui, &msg!("window-section-measure"), Some(mono(msg!("window-measure-what-changed"))));
+        section(ui, &msg!("window-section-measure"), Some(prose(msg!("window-measure-what-changed"))));
         self.chart(ui);
         self.suggestion(ui, st, sp.player());
         ui.add_space(6.0);
@@ -757,7 +757,7 @@ impl Room {
                 if setting == Setting::Trueplay {
                     ui.horizontal(|ui| {
                         ui.label(mono(msg!("window-measure-seat")));
-                        ui.add(egui::TextEdit::singleline(&mut self.seat).hint_text(msg!("window-measure-seat-hint")).desired_width(140.0)).on_hover_text(msg!("window-measure-seat-tip"));
+                        ui.add(super::theme::line_edit(&mut self.seat).hint_text(msg!("window-measure-seat-hint")).desired_width(140.0_f32.max(super::theme::hint_room(ui, &msg!("window-measure-seat-hint"))))).on_hover_text(msg!("window-measure-seat-tip"));
                     });
                     if let Err(why) = &seat {
                         ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
@@ -771,19 +771,19 @@ impl Room {
                         )
                         .wrap(),
                     );
-                    ui.checkbox(&mut self.ungroup, msg!("window-measure-ungroup-box"));
+                    ui.checkbox(&mut self.ungroup, super::theme::checkbox_text(msg!("window-measure-ungroup-box")));
                 }
                 let session_ok = self.session_settled(&ctx, sp);
                 if let Some(c) = self.session.clone() {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(msg!("window-measure-session", what = c.what(), room = c.room.as_str())).color(PAPER)).wrap());
-                    ui.checkbox(&mut self.anyway, msg!("window-measure-session-box"));
+                    ui.checkbox(&mut self.anyway, super::theme::checkbox_text(msg!("window-measure-session-box")));
                 }
                 if let Some(b) = blocked.as_ref().filter(|b| !b.can_ungroup) {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(&b.why).color(PAPER)).wrap());
                     if b.can_force {
-                        ui.checkbox(&mut self.force, msg!("window-measure-force-box"));
+                        ui.checkbox(&mut self.force, super::theme::checkbox_text(msg!("window-measure-force-box")));
                     }
                 }
                 ui.add_space(4.0);
@@ -860,7 +860,7 @@ impl Room {
         if !f.hz.is_empty() && !lines.is_empty() {
             plot::lines(ui, &f.hz, &lines, 130.0);
             plot::legend_for(ui, &lines);
-            ui.add(egui::Label::new(mono(msg!("window-subfit-chart")).color(MUTED)).wrap());
+            ui.add(egui::Label::new(prose(msg!("window-subfit-chart")).color(MUTED)).wrap());
         }
         ui.add(egui::Label::new(RichText::new(&f.verdict).color(PAPER)).wrap());
         // the result is about the sub as it was: if it was moved since, it no longer fits
@@ -992,7 +992,7 @@ impl Room {
             self.against = None;
         }
         let Some(old) = self.against.and_then(|i| self.curves.get(i)) else { return };
-        ui.checkbox(&mut self.room_only, msg!("window-compare-room-only"));
+        ui.checkbox(&mut self.room_only, super::theme::checkbox_text(msg!("window-compare-room-only")));
         let which = if self.room_only { Which::RoomOnly } else { Which::TrueplayOn };
         let key = (self.against.unwrap_or(0), self.room_only, self.curves[0].when, old.when);
         if self.shown.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -1005,23 +1005,23 @@ impl Room {
             ui.add(egui::Label::new(RichText::new(note).color(PAPER)).wrap());
         }
         if let Some(note) = cmp.overall_note() {
-            ui.add(egui::Label::new(mono_sized(note, 10.0)).wrap());
+            ui.add(egui::Label::new(prose_sized(note, 12.0)).wrap());
         }
         for line in wobble_lines() {
-            ui.add(egui::Label::new(mono_sized(line, 10.0)).wrap());
+            ui.add(egui::Label::new(prose_sized(line, 12.0)).wrap());
         }
     }
 
     fn chart(&mut self, ui: &mut egui::Ui) {
         let Some(c) = self.curves.get(self.sel) else {
             ui.label(
-                RichText::new(msg!("window-room-intro")).color(PAPER),
+                RichText::new(room_intro(cfg!(target_os = "android"))).color(PAPER),
             );
             return;
         };
         let ghosts: Vec<&Curve> = self.curves.iter().enumerate().filter(|(i, other)| *i != self.sel && other.change == c.change).map(|(_, c)| c).take(3).collect();
         plot::curve(ui, c, &ghosts, 210.0);
-        ui.label(mono_sized(chart_summary(c), 10.0));
+        ui.label(prose_sized(chart_summary(c), 12.0));
         if let Some(line) = extremes_line(plot::extremes(c)) {
             ui.label(RichText::new(line).color(PAPER));
         }
@@ -1040,7 +1040,7 @@ impl Room {
                 }
             }
             if let Some(note) = &self.picture_note {
-                ui.label(mono_sized(note.clone(), 10.0));
+                ui.label(prose_sized(note.clone(), 12.0));
             }
         }
         if self.curves.len() > 1 {
@@ -1094,6 +1094,15 @@ fn extremes_line((cut, lift): (Option<plot::Point>, Option<plot::Point>)) -> Opt
         (None, Some((lift, lift_hz))) => msg!("window-chart-extremes-lift", lift = lift, lift_hz = lift_hz),
         (None, None) => return None,
     })
+}
+
+/// What the measure part says before there is a chart. The microphone is the phone's on a phone, and the computer's on a computer.
+fn room_intro(on_phone: bool) -> String {
+    if on_phone {
+        msg!("window-room-intro-phone")
+    } else {
+        msg!("window-room-intro")
+    }
 }
 
 #[cfg(test)]
@@ -1308,6 +1317,17 @@ mod tests {
             assert!(msg!("window-measure-explain", quiet = "6", noise = "30", volume = 25).starts_with("xx: First 6 seconds"));
         });
     }
+    #[test]
+    fn a_phone_is_told_about_its_own_microphone_and_a_computer_about_its_own() {
+        let (computer, phone) = (room_intro(false), room_intro(true));
+        assert!(computer.contains("this computer's microphone") && !computer.contains("this phone"), "{computer}");
+        assert!(phone.contains("this phone's microphone") && !phone.contains("computer"), "{phone}");
+        in_language("nl", || {
+            assert!(room_intro(false).contains("deze computer") && !room_intro(false).contains("deze telefoon"));
+            assert!(room_intro(true).contains("deze telefoon") && !room_intro(true).contains("computer"));
+        });
+    }
+
     #[test]
     fn the_picker_offers_what_the_speaker_has_and_a_new_level_or_switch_without_a_change() {
         use crate::domain::{Capabilities, Trueplay};

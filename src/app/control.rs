@@ -244,6 +244,20 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_bass_treble_sub_and_height_changed_one_after_the_other_are_one_undo_step() {
+        // what a person does with the sliders on the phone: the first change keeps the step, the rest of the burst does not
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let before = sp.state().sound();
+        change_text(&sp, &store, "volume", "41", true).unwrap();
+        for (key, value) in [("bass", "3"), ("treble", "-2"), ("sub", "6"), ("height", "-4")] {
+            change_text(&sp, &store, key, value, false).unwrap();
+        }
+        assert_ne!(sp.state().sound(), before, "the sliders moved the speaker");
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().sound(), before, "one Undo puts all of it back");
+    }
+
+    #[test]
     fn a_fixed_volume_is_refused_in_plain_words_and_nothing_is_written() {
         for undoable in [true, false] {
             let (sp, store) = (FakeSpeaker::new().with_fixed_volume(), MemStore::default());
