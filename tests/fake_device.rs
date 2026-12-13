@@ -845,6 +845,42 @@ fn the_fake_is_found_through_either_encoding() {
 }
 
 #[test]
+fn a_change_to_another_room_goes_only_to_an_address_that_answers_as_that_room() {
+    // the first fake is the speaker we talk to, the second is "the office" at the address a note remembers
+    let (me, office) = (Fake::start(), Fake::start());
+    office.set("UDN", "RINCON_OFFICE");
+    let sp = me.speaker();
+    let at_the_office = Player { address: office.addr.clone(), uuid: "RINCON_OFFICE".into(), room: "Office".into() };
+    sp.set_room_volume(&at_the_office, 33).unwrap();
+    assert_eq!(office.get("Volume"), "33", "the address answers as the office");
+    // the office and another speaker swapped addresses: that address answers as the office no more
+    office.set("UDN", "RINCON_KITCHEN");
+    office.set("Volume", "12");
+    // a speaker that asks afresh (this one keeps an answer for a few seconds)
+    let fresh = me.speaker();
+    let refused = fresh.set_room_volume(&at_the_office, 80).unwrap_err().to_string();
+    assert!(refused.contains("could not check which speaker Office is"), "{refused}");
+    assert_eq!(office.get("Volume"), "12", "nothing was sent to the other speaker");
+    let results = [
+        ("leave_room", fresh.leave_room(&at_the_office)),
+        ("join_room", fresh.join_room(&at_the_office, "RINCON_FAKE01400")),
+        ("hand_over", fresh.hand_over(&at_the_office, "RINCON_FAKE01400")),
+        ("snapshot_group_volume", fresh.snapshot_group_volume(&at_the_office)),
+        ("set_group_volume", fresh.set_group_volume(&at_the_office, 10)),
+        ("step_room_volume", fresh.step_room_volume(&at_the_office, 5).map(|_| ())),
+        ("step_group_volume", fresh.step_group_volume(&at_the_office, 5).map(|_| ())),
+    ];
+    for (name, r) in results {
+        assert!(r.is_err(), "{name}");
+    }
+    // and the other speaker really did not change: no call of any of them reached it
+    for key in ["body:SetAVTransportURI", "body:BecomeCoordinatorOfStandaloneGroup", "body:DelegateGroupCoordinationTo", "snapshot"] {
+        assert_eq!(office.get(key), "", "{key} reached the other speaker");
+    }
+    assert_eq!(office.get("Volume"), "12");
+}
+
+#[test]
 fn a_read_gets_every_setting() {
     let f = Fake::start();
     let st = f.speaker().read().unwrap();

@@ -1317,6 +1317,37 @@ mod dutch {
 }
 
 #[test]
+fn what_the_service_could_not_put_back_and_the_speaker_check_say_everything_in_the_language() {
+    use crate::app::guard::Guarded;
+    use crate::app::ports::{Speaker, Store};
+    use crate::domain::left::{Left, Why};
+    in_language("xx", || {
+        for why in [Why::TooOld, Why::Unusable, Why::Moved] {
+            let said = crate::app::service::left_text(&Left::new("RINCON_A", "Den", why, 1, 90_000, "sub was 4"));
+            assert!(marked(&said) && said.contains("Den"), "{said}");
+        }
+        let report = crate::app::service::left_report(&[Left::new("RINCON_A", "Den", Why::Moved, 1, 0, "")]).unwrap();
+        assert!(report.lines().all(marked) && marked(&crate::app::service::left_once()), "{report}");
+        // a speaker that is another room now, and one that does not answer, each say so in the language
+        let sp = std::sync::Arc::new(FakeSpeaker::new());
+        let guarded = Guarded::new(sp.clone(), std::time::Duration::ZERO);
+        sp.knows(&sp.player().address, "RINCON_OTHER");
+        let e = guarded.play().unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        sp.knows(&sp.player().address, &sp.player().uuid);
+        sp.go_silent(true);
+        let e = guarded.play().unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        sp.go_silent(false);
+        sp.knows(&sp.player().address, "RINCON_OTHER");
+        let store = MemStore::default();
+        store.save_note(&crate::domain::note::Note { room: sp.player().uuid.clone(), name: "Fake Room".into(), since: crate::app::recover::unix_now(), job: crate::domain::note::Job::Auto { before: vec![], wrote: vec![], group: None, played: None } }).unwrap();
+        let crate::app::recover::Recovery::Pending(said) = crate::app::recover::recover_locked(&*sp, &store) else { panic!("pending") };
+        assert!(said.contains("xx: "), "{said}");
+    });
+}
+
+#[test]
 fn the_background_service_says_everything_in_the_language() {
     use crate::app::service::{self, Installed, LoginItem, Status};
     use crate::R;

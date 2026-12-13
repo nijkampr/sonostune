@@ -670,6 +670,9 @@ pub struct Session {
     /// Does the background service run? Looked at every few seconds, not every frame: it is a look at a lock file.
     service_on: bool,
     service_room: Option<String>,
+    /// What the service could not put back, until the person has pressed the button.
+    service_left: Vec<crate::domain::left::Left>,
+    service_left_at: Option<Instant>,
     service_seen: Instant,
     /// The earliest the rules' loop is started again after it was turned away by something in this sonostune.
     rules_retry: Instant,
@@ -1228,6 +1231,8 @@ impl Session {
             ceiling_retry: Instant::now(),
             service_on: false,
             service_room: None,
+            service_left: Vec::new(),
+            service_left_at: None,
             service_seen: Instant::now() - Duration::from_secs(60),
             rules_retry: Instant::now(),
             auto_refused: false,
@@ -1772,6 +1777,7 @@ impl Session {
                 });
                 return;
             }
+            self.service_left_ui(ui);
             if shell == Shell::Phone {
                 self.phone_parts(ui, busy);
                 return;
@@ -3006,6 +3012,33 @@ impl Session {
         if let Some(n) = pick {
             self.start_hold(&ui.ctx().clone(), n);
         }
+    }
+
+    /// What the background service could not put back, above the sections so a folded one can't hide it. It stays until the
+    /// person presses **Got it**: nobody sees what the service says on its own.
+    fn service_left_ui(&mut self, ui: &mut egui::Ui) {
+        if self.service_left_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+            self.service_left_at = Some(Instant::now());
+            self.service_left = self.auto_store.load_left();
+        }
+        if self.service_left.is_empty() {
+            return;
+        }
+        ui.label(mono(msg!("service-left-title")));
+        let mut seen = None;
+        for (i, l) in self.service_left.iter().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono(crate::app::service::left_text(l)));
+                if ui.button(msg!("window-service-left-ok")).clicked() {
+                    seen = Some(i);
+                }
+            });
+        }
+        if let Some(i) = seen {
+            let l = self.service_left.remove(i);
+            self.auto_store.clear_left(&[l]);
+        }
+        ui.add_space(8.0);
     }
 
     fn automatic(&mut self, ui: &mut egui::Ui) {

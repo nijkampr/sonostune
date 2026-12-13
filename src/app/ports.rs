@@ -98,6 +98,11 @@ pub trait Speaker: Send + Sync {
     fn identify(&self, _address: &str) -> R<String> {
         Err(msg!("speaker-cant-identify").into())
     }
+    /// Does the device at this speaker's own address still answer as this room? A speaker that has no address of its own (the
+    /// demo) is always the room. The service asks before it writes, because two speakers can swap addresses.
+    fn identity(&self) -> Identity {
+        Identity::Same
+    }
     /// Make this room play together with the group led by `coordinator_uuid`.
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.
@@ -172,6 +177,35 @@ pub trait Speaker: Send + Sync {
         self.set_media(item)?;
         self.play()
     }
+}
+
+/// Run `f` while holding the lock called `name` (a lock file, like a room's, so another sonostune on this computer waits too).
+/// Waits up to 3 seconds for it; None when it could not be had, and `f` did not run. For a small change to a shared file
+/// that is read, changed and written again.
+pub fn locked<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> T) -> Option<T> {
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        match store.lock_raw(name) {
+            Ok(LockOutcome::Got(lock)) => {
+                let out = f();
+                drop(lock);
+                return Some(out);
+            }
+            Ok(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+            _ => return None,
+        }
+    }
+}
+
+/// Who answers at a speaker's address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Identity {
+    /// The room we mean.
+    Same,
+    /// Another speaker: the address changed hands.
+    Other,
+    /// Nothing answered, so it can't be told.
+    Silent,
 }
 
 /// Everything the window asks of a speaker: the buttons and settings, the queue and the alarms. The UPnP speaker is
@@ -310,6 +344,19 @@ impl std::error::Error for NotASpeaker {}
 /// The key of the note slot of a job that works on a room a loop lent it. The loop's own note keeps the room's key.
 pub fn job_slot(room: &str) -> String {
     format!("{room}-job")
+}
+
+/// The key of the note slot where a note that is too old to put back waits until the message about it is kept for a person
+/// (the list could not be written when it was found). Nothing is ever put back from it.
+pub fn stale_slot(room: &str) -> String {
+    format!("{room}-stale")
+}
+
+/// The name of the short lock for a room's place aside (`stale_slot`). Taken with `locked`, by whoever reads, fills or clears
+/// that slot. The order of locks, always: the room's lock, then this one, then the list's (`service-left`). It is not the room's
+/// lock, because a running loop holds that for as long as it lives.
+pub fn aside_lock(room: &str) -> String {
+    format!("{room}-aside")
 }
 
 /// The answer when the loop for a room asks for its lock.
@@ -740,6 +787,21 @@ pub trait Store: Send + Sync {
     /// Pause the background service until then, or end the pause (None). Fails when there is nowhere to keep it.
     fn set_service_pause(&self, _until: Option<u64>) -> R<()> {
         Err(msg!("store-no-folder").into())
+    }
+    /// What the service could not put back and nobody has seen yet. A short list (see `domain::left`).
+    fn load_left(&self) -> Vec<crate::domain::left::Left> {
+        Vec::new()
+    }
+    /// Keep one more. It replaces the entry of the same room, kind and note. False when it could not be kept (the list is
+    /// locked by another program for too long, or can't be written): the caller must not count on a person being told.
+    fn add_left(&self, _left: &crate::domain::left::Left) -> bool {
+        true
+    }
+    /// This note is gone for good: forget that it was entered, so a later note with the same date counts as a new one.
+    fn forget_left(&self, _left: &crate::domain::left::Left) {}
+    /// Take these away, once they were shown. An entry added since stays. False when it could not be done.
+    fn clear_left(&self, _seen: &[crate::domain::left::Left]) -> bool {
+        true
     }
     /// Is the history of what played switched on? Off until the person turns it on. Read each time it matters,
     /// never kept, so turning it off stops the writing at once, in every running copy.

@@ -141,6 +141,8 @@ pub struct FakeSpeaker {
     refuse_queue: AtomicBool,
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
+    silent: AtomicBool,
+    reached: Mutex<Vec<String>>,
     /// The volume of the other rooms of the house, by unit id (this room's own is in `state`).
     room_volumes: Mutex<BTreeMap<String, i64>>,
     /// The volume of each room when the group last made a snapshot, by unit id.
@@ -335,6 +337,8 @@ impl FakeSpeaker {
             refuse_library: AtomicBool::new(false),
             refuse_queue: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
+            silent: AtomicBool::new(false),
+            reached: Mutex::new(Vec::new()),
             room_volumes: Mutex::new(BTreeMap::new()),
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
@@ -355,6 +359,14 @@ impl FakeSpeaker {
     /// No device answers at any address.
     pub fn nobody_answers(&self) {
         self.identities.lock().unwrap().clear();
+    }
+    /// The addresses that changes to other rooms were sent to, as "method address", in order.
+    pub fn reached(&self) -> Vec<String> {
+        self.reached.lock().unwrap().clone()
+    }
+    /// Nothing answers at this speaker's own address (for the check of who is there).
+    pub fn go_silent(&self, on: bool) {
+        self.silent.store(on, Ordering::SeqCst)
     }
     /// The device at `address` answers as unit `uuid`.
     pub fn knows(&self, address: &str, uuid: &str) {
@@ -1095,6 +1107,16 @@ impl Speaker for FakeSpeaker {
         }
         Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
     }
+    fn identity(&self) -> super::ports::Identity {
+        use super::ports::Identity;
+        if self.silent.load(Ordering::SeqCst) {
+            return Identity::Silent;
+        }
+        match self.identities.lock().unwrap().get(&self.player.address) {
+            Some(uuid) if *uuid != self.player.uuid => Identity::Other,
+            _ => Identity::Same,
+        }
+    }
     fn identify(&self, address: &str) -> R<String> {
         self.identities.lock().unwrap().get(address).cloned().ok_or_else(|| format!("nothing answered at {address}").into())
     }
@@ -1134,6 +1156,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn hand_over(&self, lead: &Player, new_lead_uuid: &str) -> R<()> {
+        self.reached.lock().unwrap().push(format!("hand_over {}", lead.address));
         assert!(!self.panic_hand_over.load(Ordering::SeqCst), "the fake speaker was told to panic");
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_hand_over.load(Ordering::SeqCst) {
             return Err("DelegateGroupCoordinationTo failed (HTTP 500)".into());
@@ -1185,6 +1208,7 @@ impl Speaker for FakeSpeaker {
         Some(if room.uuid == self.player.uuid { self.state.lock().unwrap().caps.fixed_volume } else { self.fixed_rooms.lock().unwrap().contains(&room.uuid) })
     }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        self.reached.lock().unwrap().push(format!("set_room_volume {}", room.address));
         let _running = self.running();
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
@@ -1216,6 +1240,7 @@ impl Speaker for FakeSpeaker {
         Ok(all.iter().map(|u| self.volume_of(u)).sum::<i64>() / all.len().max(1) as i64)
     }
     fn snapshot_group_volume(&self, lead: &Player) -> R<()> {
+        self.reached.lock().unwrap().push(format!("snapshot_group_volume {}", lead.address));
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("snapshot {}", lead.uuid));
         let seen = self.members_of(&lead.uuid).into_iter().map(|u| (u.clone(), self.volume_of(&u))).collect();
@@ -1224,6 +1249,7 @@ impl Speaker for FakeSpeaker {
     }
     // like the speaker: every room moves by the same factor, from the volumes at the last snapshot
     fn step_room_volume(&self, room: &Player, delta: i64) -> R<i64> {
+        self.reached.lock().unwrap().push(format!("step_room_volume {}", room.address));
         let _running = self.running();
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
@@ -1238,6 +1264,7 @@ impl Speaker for FakeSpeaker {
     }
     // like the speaker: the whole group moves by `delta` from the snapshot, every room by the same factor
     fn step_group_volume(&self, lead: &Player, delta: i64) -> R<i64> {
+        self.reached.lock().unwrap().push(format!("step_group_volume {}", lead.address));
         let _running = self.running();
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("step {} {delta:+}", lead.uuid));
@@ -1252,6 +1279,7 @@ impl Speaker for FakeSpeaker {
         Ok(want)
     }
     fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
+        self.reached.lock().unwrap().push(format!("set_group_volume {}", lead.address));
         let _running = self.running();
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("set {} {volume}", lead.uuid));
@@ -1264,6 +1292,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        self.reached.lock().unwrap().push(format!("join_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
@@ -1285,6 +1314,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn leave_room(&self, room: &Player) -> R<()> {
+        self.reached.lock().unwrap().push(format!("leave_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_leave_room.load(Ordering::SeqCst) {
             return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
         }
@@ -1512,6 +1542,13 @@ pub struct MemStore {
     pins: Mutex<Vec<String>>,
     history_on: AtomicBool,
     service_pause: Mutex<Option<u64>>,
+    left: Mutex<Vec<crate::domain::left::Left>>,
+    /// The list of what could not be put back can't be written.
+    pub fail_left: AtomicBool,
+    /// Run once, right after the note under this key was read: another process getting in between a read and what follows.
+    #[allow(clippy::type_complexity)]
+    pub after_load: Mutex<Option<(String, Box<dyn FnOnce(&MemStore) + Send>)>>,
+    recorded: crate::domain::left::Recorded,
     service_stop: Mutex<Option<u64>>,
     service_asks: Arc<Mutex<Vec<String>>>,
     service_serving: Arc<Mutex<Vec<String>>>,
@@ -1784,7 +1821,12 @@ impl Store for MemStore {
         if self.fail_note_reads.load(Ordering::SeqCst) {
             return Err("the note can't be read right now".into());
         }
-        let Some(text) = self.notes.lock().unwrap().get(room).cloned() else { return Ok(None) };
+        let found = self.notes.lock().unwrap().get(room).cloned();
+        let hook = { let mut h = self.after_load.lock().unwrap(); if h.as_ref().is_some_and(|(k, _)| k == room && found.is_some()) { h.take() } else { None } };
+        if let Some((_, run)) = hook {
+            run(self);
+        }
+        let Some(text) = found else { return Ok(None) };
         let broken = |why: String| -> Box<dyn std::error::Error + Send + Sync> { Box::new(crate::app::ports::BrokenNote(why)) };
         if text.len() as u64 > crate::domain::note::MAX_NOTE {
             return Err(broken("the note is too big".into()));
@@ -1897,6 +1939,29 @@ impl Store for MemStore {
     fn set_service_stop_request(&self, at: Option<u64>) -> R<()> {
         *self.service_stop.lock().unwrap() = at;
         Ok(())
+    }
+    fn load_left(&self) -> Vec<crate::domain::left::Left> {
+        self.left.lock().unwrap().clone()
+    }
+    fn add_left(&self, left: &crate::domain::left::Left) -> bool {
+        if self.fail_left.load(Ordering::SeqCst) {
+            return false;
+        }
+        if self.recorded.has(left) {
+            return true;
+        }
+        let mut list = self.left.lock().unwrap();
+        *list = crate::domain::left::add(std::mem::take(&mut list), left.clone(), left.at);
+        self.recorded.note(left);
+        true
+    }
+    fn forget_left(&self, left: &crate::domain::left::Left) {
+        self.recorded.forget(left);
+    }
+    fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
+        let mut list = self.left.lock().unwrap();
+        *list = crate::domain::left::without(std::mem::take(&mut list), seen);
+        true
     }
     fn service_pause_until(&self) -> Option<u64> {
         *self.service_pause.lock().unwrap()
@@ -2287,6 +2352,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
     fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
+    fn identity(&self) -> super::ports::Identity { (**self).identity() }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
     fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }

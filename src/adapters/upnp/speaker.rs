@@ -33,6 +33,8 @@ pub struct UpnpSpeaker {
     fixed: Mutex<FixedKnown>,
     /// The same for the other rooms this speaker is asked about (by unit id), so a room's answer is kept between questions.
     rooms_fixed: Mutex<std::collections::HashMap<String, RoomFixed>>,
+    /// The other rooms (by unit id) that answered as themselves a moment ago, so a change to several rooms asks each once.
+    confirmed: Mutex<std::collections::HashMap<String, (Instant, Player)>>,
     /// The model name (is it a Sonos Amp, does it play Atmos): asked once, the answer does not change.
     amp: Mutex<AmpKnown>,
     /// How long a kept answer about a fixed volume is believed (this room's and the other rooms').
@@ -108,8 +110,30 @@ pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)>
 }
 
 impl UpnpSpeaker {
+    /// The room a change is meant for, at the address it answers at now. A stored room (from the layout, or an old note) may
+    /// have its address in the hands of another speaker: nothing is sent until the address answers as the room (see
+    /// `app::guard::confirm_other`). One answer counts for a few seconds, so a change to several rooms asks each once.
+    fn other(&self, room: &Player) -> R<Player> {
+        if let Some((at, p)) = self.confirmed.lock().unwrap().get(&room.uuid) {
+            if at.elapsed() < crate::app::guard::CONFIRM_FOR {
+                return Ok(p.clone());
+            }
+        }
+        match crate::app::guard::confirm_other(self, room) {
+            Ok(found) => {
+                self.confirmed.lock().unwrap().insert(room.uuid.clone(), (Instant::now(), found.clone()));
+                Ok(found)
+            }
+            Err(e) => {
+                // an address that did not answer as its room: none of the answers kept for the other rooms is trusted either
+                self.confirmed.lock().unwrap().clear();
+                Err(e)
+            }
+        }
+    }
+
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown), fixed_for: FIXED_FOR }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), confirmed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown), fixed_for: FIXED_FOR }
     }
 
     /// The same, believing a kept answer about a fixed volume for this long (a test does not wait a minute).
@@ -771,6 +795,15 @@ impl Speaker for UpnpSpeaker {
         Ok(super::discovery::describe(address)?.uuid)
     }
 
+    fn identity(&self) -> crate::app::ports::Identity {
+        use crate::app::ports::Identity;
+        match self.identify(&self.player.address) {
+            Ok(uuid) if uuid == self.player.uuid => Identity::Same,
+            Ok(_) => Identity::Other,
+            Err(_) => Identity::Silent,
+        }
+    }
+
     fn join(&self, coordinator_uuid: &str) -> R<()> {
         let r = self.set_media(&Media { uri: format!("x-rincon:{coordinator_uuid}"), meta: String::new() });
         self.forget_layout();
@@ -778,13 +811,13 @@ impl Speaker for UpnpSpeaker {
     }
 
     fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
-        let r = UpnpSpeaker::new(room.clone()).join(coordinator_uuid);
+        let r = self.other(room).and_then(|room| UpnpSpeaker::new(room).join(coordinator_uuid));
         self.forget_layout();
         r
     }
 
     fn leave_room(&self, room: &Player) -> R<()> {
-        let r = UpnpSpeaker::new(room.clone()).leave();
+        let r = self.other(room).and_then(|room| UpnpSpeaker::new(room).leave());
         self.forget_layout();
         r
     }
@@ -792,7 +825,7 @@ impl Speaker for UpnpSpeaker {
     // asked of the room that leads; RejoinGroup 0 makes it leave, so it ends up on its own and quiet
     fn hand_over(&self, lead: &Player, new_lead_uuid: &str) -> R<()> {
         let args = format!("<InstanceID>0</InstanceID><NewCoordinator>{}</NewCoordinator><RejoinGroup>0</RejoinGroup>", escape(new_lead_uuid));
-        let r = UpnpSpeaker::new(lead.clone()).call(AVT, "DelegateGroupCoordinationTo", &args);
+        let r = self.other(lead).and_then(|lead| UpnpSpeaker::new(lead).call(AVT, "DelegateGroupCoordinationTo", &args));
         self.forget_layout();
         r.map(|_| ())
     }
@@ -816,7 +849,7 @@ impl Speaker for UpnpSpeaker {
     }
 
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
-        UpnpSpeaker::new(room.clone()).write(Setting::Volume, Value::Level(volume.clamp(0, 100)))
+        UpnpSpeaker::new(self.other(room)?).write(Setting::Volume, Value::Level(volume.clamp(0, 100)))
     }
 
     // the group's own volume lives on the room that leads it, and only there
@@ -825,19 +858,19 @@ impl Speaker for UpnpSpeaker {
     }
 
     fn snapshot_group_volume(&self, lead: &Player) -> R<()> {
-        UpnpSpeaker::new(lead.clone()).call(GROUP_RENDER, "SnapshotGroupVolume", "<InstanceID>0</InstanceID>").map(|_| ())
+        UpnpSpeaker::new(self.other(lead)?).call(GROUP_RENDER, "SnapshotGroupVolume", "<InstanceID>0</InstanceID>").map(|_| ())
     }
 
     fn step_room_volume(&self, room: &Player, delta: i64) -> R<i64> {
-        UpnpSpeaker::new(room.clone()).int(RENDER, "SetRelativeVolume", &format!("<InstanceID>0</InstanceID><Channel>Master</Channel><Adjustment>{}</Adjustment>", delta.clamp(-100, 100)), "NewVolume")
+        UpnpSpeaker::new(self.other(room)?).int(RENDER, "SetRelativeVolume", &format!("<InstanceID>0</InstanceID><Channel>Master</Channel><Adjustment>{}</Adjustment>", delta.clamp(-100, 100)), "NewVolume")
     }
 
     fn step_group_volume(&self, lead: &Player, delta: i64) -> R<i64> {
-        UpnpSpeaker::new(lead.clone()).int(GROUP_RENDER, "SetRelativeGroupVolume", &format!("<InstanceID>0</InstanceID><Adjustment>{}</Adjustment>", delta.clamp(-100, 100)), "NewVolume")
+        UpnpSpeaker::new(self.other(lead)?).int(GROUP_RENDER, "SetRelativeGroupVolume", &format!("<InstanceID>0</InstanceID><Adjustment>{}</Adjustment>", delta.clamp(-100, 100)), "NewVolume")
     }
 
     fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
-        UpnpSpeaker::new(lead.clone())
+        UpnpSpeaker::new(self.other(lead)?)
             .call(GROUP_RENDER, "SetGroupVolume", &format!("<InstanceID>0</InstanceID><DesiredVolume>{}</DesiredVolume>", volume.clamp(0, 100)))
             .map(|_| ())
     }

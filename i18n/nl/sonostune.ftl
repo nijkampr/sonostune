@@ -4894,3 +4894,18 @@ service-install-unsteady-build = Let op: sonostune staat in een bouwmap. Een nie
 
 # Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
 service-asking = De achtergronddienst wordt gevraagd ruimte te maken. Een moment.
+
+# De dienst kijkt wie er op het adres van een kamer antwoordt voordat hij iets verandert (#244).
+guard-other-speaker = Waar { $room } eerst was antwoordt nu een andere speaker, dus daar wordt niets veranderd.
+guard-not-confirmed = { $room } zei niet welke speaker het is, dus er wordt voorlopig niets veranderd.
+guard-room-not-found = Sonostune kon niet nagaan welke speaker { $room } is, dus er wordt niets veranderd. Kijk of de speaker aan staat en op hetzelfde wifi zit.
+recover-other-speaker = Sonostune had het geluid in { $room } veranderd en stopte voordat het teruggezet was. Waar { $room } eerst was antwoordt nu een andere speaker, dus er is niets teruggezet. Wat veranderd is wordt bewaard en teruggezet zodra { $room } daar weer antwoordt. Open het sonostune-venster, of typ { $command }, zodat sonostune { $room } opnieuw vindt.
+service-moved = Waar { $room } eerst was antwoordt nu een andere speaker, dus de achtergronddienst verandert daar niets. De dienst zoekt { $room } zelf op. Lukt dat niet, open dan het sonostune-venster, of typ { $command }.
+# Wat de achtergronddienst niet kon terugzetten, getoond tot iemand het gezien heeft.
+service-left-old = { $room }: sonostune veranderde het geluid { $age } geleden en kon het niet terugzetten. Veranderd was: { $held }. Dat is te lang geleden om zelf iets terug te zetten, dus { $room } blijft zoals het is. Open de Sonos-app en stel { $room } in zoals je het wilt hebben.
+service-left-unusable = { $room }: sonostune had bewaard wat het veranderde, maar dat was niet te lezen, dus er is niets teruggezet. Klinkt { $room } niet zoals je het achterliet, open dan de Sonos-app en kijk het na.
+service-left-moved = { $room }: waar { $room } eerst was antwoordt nu een andere speaker, en sonostune kon niet vinden waar { $room } nu is. De achtergronddienst verandert daar niets tot het wel gevonden is. Open het sonostune-venster, of typ { $command }, zodat het je kamers opnieuw zoekt. Had sonostune het geluid in { $room } veranderd, kijk dan in de Sonos-app.
+service-left-title = De achtergronddienst heeft je nodig bij dit:
+service-left-once = Dit zie je maar één keer. De volgende keer dat je kijkt is het weg.
+window-service-left-ok = Begrepen
+recover-left-not-kept = Sonostune kon geen bericht voor je bewaren over { $room }. Misschien is de schijf vol, of mag sonostune niet schrijven in zijn instellingenmap. Maak ruimte vrij of kijk de rechten van die map na. Sonostune houdt vast wat het vond en probeert het zelf opnieuw.
