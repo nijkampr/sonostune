@@ -670,6 +670,8 @@ pub struct Session {
     /// Does the background service run? Looked at every few seconds, not every frame: it is a look at a lock file.
     service_on: bool,
     service_room: Option<String>,
+    /// What the service could not put back, until the person has pressed the button.
+    service_left: Vec<crate::domain::left::Left>,
     service_seen: Instant,
     /// The earliest the rules' loop is started again after it was turned away by something in this sonostune.
     rules_retry: Instant,
@@ -1228,6 +1230,7 @@ impl Session {
             ceiling_retry: Instant::now(),
             service_on: false,
             service_room: None,
+            service_left: Vec::new(),
             service_seen: Instant::now() - Duration::from_secs(60),
             rules_retry: Instant::now(),
             auto_refused: false,
@@ -3013,6 +3016,7 @@ impl Session {
             self.service_seen = Instant::now();
             self.service_on = crate::app::service::running(&*self.auto_store);
             self.service_room = crate::app::service::rules_room(&*self.auto_store);
+            self.service_left = self.auto_store.load_left();
         }
         let kept = if self.service_on { msg!("window-auto-by-service") } else { msg!("window-auto-only-open") };
         if !folded(ui, "automatic", &msg!("window-section-auto"), Some(mono(kept))) {
@@ -3020,6 +3024,23 @@ impl Session {
         }
         // one line: does the background service run, so the rules, ceilings and soft alarms outlive this window
         ui.label(mono(crate::app::service::window_line(self.service_on, self.service_room.as_deref())));
+        // what the service could not put back stays here until it is pressed away (nobody sees the service's own words)
+        if !self.service_left.is_empty() {
+            ui.label(mono(msg!("service-left-title")));
+            let mut seen = None;
+            for (i, l) in self.service_left.iter().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(mono(crate::app::service::left_text(l)));
+                    if ui.button(msg!("window-service-left-ok")).clicked() {
+                        seen = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = seen {
+                let l = self.service_left.remove(i);
+                self.auto_store.clear_left(&[l]);
+            }
+        }
         let caps = self.mirror.caps;
         let mut result: Option<crate::R<String>> = None;
         let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();

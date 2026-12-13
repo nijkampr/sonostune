@@ -9,6 +9,7 @@ pub mod service;
 pub mod session;
 pub mod atmos;
 pub mod ceiling;
+pub mod guard;
 pub mod backup;
 pub mod blind;
 pub mod check;

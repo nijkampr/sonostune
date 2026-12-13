@@ -19,6 +19,7 @@ pub mod format;
 pub mod library;
 pub mod musicserver;
 pub mod note;
+pub mod left;
 pub mod link;
 pub mod history;
 pub mod hold;

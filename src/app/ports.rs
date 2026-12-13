@@ -98,6 +98,11 @@ pub trait Speaker: Send + Sync {
     fn identify(&self, _address: &str) -> R<String> {
         Err(msg!("speaker-cant-identify").into())
     }
+    /// Does the device at this speaker's own address still answer as this room? A speaker that has no address of its own (the
+    /// demo) is always the room. The service asks before it writes, because two speakers can swap addresses.
+    fn identity(&self) -> Identity {
+        Identity::Same
+    }
     /// Make this room play together with the group led by `coordinator_uuid`.
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.
@@ -172,6 +177,17 @@ pub trait Speaker: Send + Sync {
         self.set_media(item)?;
         self.play()
     }
+}
+
+/// Who answers at a speaker's address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Identity {
+    /// The room we mean.
+    Same,
+    /// Another speaker: the address changed hands.
+    Other,
+    /// Nothing answered, so it can't be told.
+    Silent,
 }
 
 /// Everything the window asks of a speaker: the buttons and settings, the queue and the alarms. The UPnP speaker is
@@ -741,6 +757,15 @@ pub trait Store: Send + Sync {
     fn set_service_pause(&self, _until: Option<u64>) -> R<()> {
         Err(msg!("store-no-folder").into())
     }
+    /// What the service could not put back and nobody has seen yet. A short list (see `domain::left`).
+    fn load_left(&self) -> Vec<crate::domain::left::Left> {
+        Vec::new()
+    }
+    /// Keep one more. It replaces the entry of the same room and kind. Not being able to keep it is not an error for the caller:
+    /// the message was said as well.
+    fn add_left(&self, _left: &crate::domain::left::Left) {}
+    /// Take these away, once they were shown. An entry added since stays.
+    fn clear_left(&self, _seen: &[crate::domain::left::Left]) {}
     /// Is the history of what played switched on? Off until the person turns it on. Read each time it matters,
     /// never kept, so turning it off stops the writing at once, in every running copy.
     fn history_enabled(&self) -> bool {

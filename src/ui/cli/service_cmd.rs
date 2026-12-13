@@ -17,23 +17,14 @@ pub(super) fn service_cmd(cmd: ServiceCmd, store: &FileStore) -> R<()> {
         }
         ServiceCmd::Remove => {
             crate::adapters::demo::refuse()?;
-            let mut after_kill = || {
-                // the service did not end by itself: look in every room for what it left, and put it back
-                let mut lines = Vec::new();
-                for p in store.remembered_house() {
-                    use crate::app::recover::{recover, Looked};
-                    if let Looked::Said(said) | Looked::Stuck(said) | Looked::LockFailed(said) = recover(&UpnpSpeaker::new(p), store) {
-                        lines.push(said);
-                    }
-                }
-                lines
-            };
+            // the service did not end by itself: look in every room for what it left, and put it back (only into the room itself)
+            let mut after_kill = || service::put_back_rooms(store, &|p| Box::new(UpnpSpeaker::new(p.clone())), &store.remembered_house());
             println!("{}", service::remove(&*login_item::for_this_system()?, store, &program()?, service::REMOVE_WAIT, &mut after_kill)?);
         }
         ServiceCmd::Status => {
             // it asks the system's own tools: not in a demo, and not in a test that runs the program
             crate::adapters::demo::refuse()?;
-            println!("{}", service::status(&*login_item::for_this_system()?, store, &program()?, now())?.text());
+            println!("{}", service::status_text(&*login_item::for_this_system()?, store, &program()?, now())?);
         }
         ServiceCmd::Pause { minutes } => println!("{}", service::pause(store, minutes.unwrap_or(service::PAUSE_MINUTES), now())?),
         ServiceCmd::Resume => println!("{}", service::resume(store, now())?),

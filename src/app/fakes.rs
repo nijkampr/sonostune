@@ -139,6 +139,7 @@ pub struct FakeSpeaker {
     refuse_queue: AtomicBool,
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
+    silent: AtomicBool,
     /// The volume of the other rooms of the house, by unit id (this room's own is in `state`).
     room_volumes: Mutex<BTreeMap<String, i64>>,
     /// The volume of each room when the group last made a snapshot, by unit id.
@@ -332,6 +333,7 @@ impl FakeSpeaker {
             refuse_library: AtomicBool::new(false),
             refuse_queue: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
+            silent: AtomicBool::new(false),
             room_volumes: Mutex::new(BTreeMap::new()),
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
@@ -352,6 +354,10 @@ impl FakeSpeaker {
     /// No device answers at any address.
     pub fn nobody_answers(&self) {
         self.identities.lock().unwrap().clear();
+    }
+    /// Nothing answers at this speaker's own address (for the check of who is there).
+    pub fn go_silent(&self, on: bool) {
+        self.silent.store(on, Ordering::SeqCst)
     }
     /// The device at `address` answers as unit `uuid`.
     pub fn knows(&self, address: &str, uuid: &str) {
@@ -1077,6 +1083,16 @@ impl Speaker for FakeSpeaker {
         }
         Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
     }
+    fn identity(&self) -> super::ports::Identity {
+        use super::ports::Identity;
+        if self.silent.load(Ordering::SeqCst) {
+            return Identity::Silent;
+        }
+        match self.identities.lock().unwrap().get(&self.player.address) {
+            Some(uuid) if *uuid != self.player.uuid => Identity::Other,
+            _ => Identity::Same,
+        }
+    }
     fn identify(&self, address: &str) -> R<String> {
         self.identities.lock().unwrap().get(address).cloned().ok_or_else(|| format!("nothing answered at {address}").into())
     }
@@ -1494,6 +1510,7 @@ pub struct MemStore {
     pins: Mutex<Vec<String>>,
     history_on: AtomicBool,
     service_pause: Mutex<Option<u64>>,
+    left: Mutex<Vec<crate::domain::left::Left>>,
     service_stop: Mutex<Option<u64>>,
     service_asks: Arc<Mutex<Vec<String>>>,
     service_serving: Arc<Mutex<Vec<String>>>,
@@ -1879,6 +1896,17 @@ impl Store for MemStore {
     fn set_service_stop_request(&self, at: Option<u64>) -> R<()> {
         *self.service_stop.lock().unwrap() = at;
         Ok(())
+    }
+    fn load_left(&self) -> Vec<crate::domain::left::Left> {
+        self.left.lock().unwrap().clone()
+    }
+    fn add_left(&self, left: &crate::domain::left::Left) {
+        let mut list = self.left.lock().unwrap();
+        *list = crate::domain::left::add(std::mem::take(&mut list), left.clone(), left.at);
+    }
+    fn clear_left(&self, seen: &[crate::domain::left::Left]) {
+        let mut list = self.left.lock().unwrap();
+        *list = crate::domain::left::without(std::mem::take(&mut list), seen);
     }
     fn service_pause_until(&self) -> Option<u64> {
         *self.service_pause.lock().unwrap()
@@ -2269,6 +2297,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
     fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
+    fn identity(&self) -> super::ports::Identity { (**self).identity() }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
     fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }

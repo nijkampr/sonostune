@@ -760,6 +760,15 @@ impl Speaker for UpnpSpeaker {
         Ok(super::discovery::describe(address)?.uuid)
     }
 
+    fn identity(&self) -> crate::app::ports::Identity {
+        use crate::app::ports::Identity;
+        match self.identify(&self.player.address) {
+            Ok(uuid) if uuid == self.player.uuid => Identity::Same,
+            Ok(_) => Identity::Other,
+            Err(_) => Identity::Silent,
+        }
+    }
+
     fn join(&self, coordinator_uuid: &str) -> R<()> {
         let r = self.set_media(&Media { uri: format!("x-rincon:{coordinator_uuid}"), meta: String::new() });
         self.forget_layout();

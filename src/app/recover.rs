@@ -12,9 +12,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::announce::put_source_back;
-use super::ports::{job_slot, BrokenNote, LockOutcome, Speaker, Store};
+use super::ports::{job_slot, BrokenNote, Identity, LockOutcome, Speaker, Store};
 use super::rulegroup::{self, Undone};
 use super::retry::retry;
+use crate::domain::left::{Left, Why};
 use crate::domain::note::{plan_announce, plan_sound, Announce, Back, Job, Note, STALE_AFTER};
 use crate::domain::now::clean_text;
 use crate::domain::player::source_label;
@@ -155,7 +156,7 @@ fn clear(store: &dyn Store, uuid: &str) -> Option<String> {
 }
 
 /// "3 hours", "2 days".
-fn ago(secs: u64) -> String {
+pub fn ago(secs: u64) -> String {
     let (hours, days) = (secs / 3600, secs / 86_400);
     if days >= 2 {
         msg!("recover-age-days", count = days)
@@ -186,6 +187,26 @@ pub fn recover(sp: &dyn Speaker, store: &dyn Store) -> Looked {
         Recovery::Nothing | Recovery::Done(None) => Looked::Nothing,
         Recovery::Done(Some(m)) => Looked::Said(m),
         Recovery::Pending(m) => Looked::Stuck(m),
+    }
+}
+
+thread_local! {
+    /// Set while the background service looks for a note: what it can't put back is kept for a person (`domain::left`),
+    /// because nobody reads what the service says. A command or the window says it to the person itself.
+    static NOTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [recover_locked] for the background service: what a note says and could not be put back is also kept for a person.
+pub fn recover_noting(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
+    NOTING.with(|n| n.set(true));
+    let outcome = recover_locked(sp, store);
+    NOTING.with(|n| n.set(false));
+    outcome
+}
+
+fn keep_for_person(store: &dyn Store, left: Left) {
+    if NOTING.with(|n| n.get()) {
+        store.add_left(&left);
     }
 }
 
@@ -243,6 +264,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     let uuid = key.to_string();
     let room = clean_text(&sp.player().room);
     let unusable = |store: &dyn Store, why: &str| {
+        keep_for_person(store, Left::new(&sp.player().uuid, &room, Why::Unusable, unix_now(), 0, ""));
         let stays = clear(store, &uuid);
         let said = match stays {
             None => msg!("recover-unusable", room = room.as_str(), why = why),
@@ -264,6 +286,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     };
     if age > STALE_AFTER {
         // too long ago to know what is ours: told what it held, and nothing is written
+        keep_for_person(store, Left::new(&sp.player().uuid, &room, Why::TooOld, unix_now(), age, &note.held()));
         let stays = clear(store, &uuid);
         let (room, age, held) = (room.as_str(), ago(age), note.held().to_string());
         let said = match stays {
@@ -271,6 +294,11 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             Some(_) => msg!("recover-too-old-kept", room = room, age = age, held = held),
         };
         return Recovery::Done(Some(together(std::iter::once(said).chain(stays))));
+    }
+    // the address may belong to another speaker now: nothing is read or written there, and the note stays
+    if sp.identity() == Identity::Other {
+        let command = "sonostune rooms";
+        return Recovery::Pending(stuck(store, &uuid, &room, vec![msg!("recover-other-speaker", room = room.as_str(), address = sp.player().address.as_str(), command = command)]));
     }
     let (st, media) = match (sp.read(), sp.media()) {
         (Ok(st), Ok(m)) => (st, m),
@@ -819,6 +847,32 @@ mod tests {
         assert_eq!(sp.state().volume, if cfg!(feature = "measure") { 33 } else { 20 }, "{said}");
         assert!(sp.values_written(Setting::Trueplay).is_empty(), "the placeholder was written: {:?}", sp.writes());
         assert!(!said.contains("Trueplay"), "{said}");
+    }
+
+    #[test]
+    fn a_note_is_not_put_back_into_a_speaker_that_is_another_room_now_and_the_note_stays() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.save_note(&auto_note()).unwrap();
+        sp.knows(&sp.player().address, "RINCON_SOMEONE_ELSE");
+        let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
+        assert!(said.contains("another speaker answers") && said.contains("sonostune rooms"), "{said}");
+        assert!(sp.writes().is_empty() && store.note_count() == 1);
+        sp.knows(&sp.player().address, &sp.player().uuid);
+        assert!(matches!(recover_locked(&sp, &store), Recovery::Done(_)));
+        assert_eq!((sp.state().sub, store.note_count()), (4, 0));
+    }
+
+    #[test]
+    fn what_could_not_be_put_back_is_kept_for_a_person_only_by_the_service() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        recover_locked(&sp, &store);
+        assert!(store.load_left().is_empty(), "a command says it to the person itself");
+        store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        recover_noting(&sp, &store);
+        let left = store.load_left();
+        assert_eq!((left.len(), left[0].why, left[0].age > STALE_AFTER, left[0].held.contains("sub was 4")), (1, Why::TooOld, true, true), "{left:?}");
     }
 
     fn aged(n: Note, secs_ago: u64) -> Note {

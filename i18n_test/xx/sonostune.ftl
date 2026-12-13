@@ -4782,3 +4782,25 @@ service-install-unsteady-build = xx: Careful: sonostune is in a build folder. A 
 
 # Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
 service-asking = xx: Asking the background service to make room. One moment.
+
+# The service looks at who answers at a room's address before it changes anything (#244). { $room } is a room name. { $address } is the address of the room.
+guard-other-speaker = xx: Another speaker answers at { $address } now, so nothing is changed in { $room }.
+# { $room } is a room name.
+guard-not-confirmed = xx: { $room } did not say which speaker it is, so nothing is changed there for now.
+# { $room } is a room name. { $address } is the address of the room. { $command } is a command to type: keep it exactly as it is.
+recover-other-speaker = xx: A run for { $room } ended halfway, but another speaker answers at { $address } now. We put nothing back and keep the note. Open the window, or type { $command }, so that sonostune finds { $room } again. We try again by itself.
+# { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
+service-moved = xx: Another speaker answers at the address of { $room }, so the background service changes nothing there. It looks for { $room } by itself. If it can't find it, open the window, or type { $command }.
+# What the background service could not put back, shown until a person has seen it. { $room } is a room name.
+# { $age } is a length of time made by the recover-age messages, for example "3 days". { $held } says what the note held, for example "sub was 4".
+service-left-old = xx: { $room }: a rule had changed the sound, and a note about it was still there { $age } later. It said { $held }. That is too long ago to put anything back by itself, so { $room } stays as it is. Open the Sonos app and set { $room } the way you want it.
+# { $room } is a room name.
+service-left-unusable = xx: { $room }: a note about a run that ended halfway could not be used, so it was removed and nothing was put back. If a rule had changed the sound, open the Sonos app and check { $room }.
+# { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
+service-left-moved = xx: { $room }: another speaker answers at the address sonostune has for { $room }, and sonostune could not find where { $room } is now. The background service changes nothing there until it does. Open the window, or type { $command }, so that it looks for your rooms again. If a rule had changed the sound in { $room }, check it in the Sonos app.
+# The title above the list of what the background service could not put back. In the window and in the status.
+service-left-title = xx: The background service could not put these back:
+# In the status, below the list. It is shown once.
+service-left-once = xx: This is shown once. It is gone the next time you look.
+# The button in the window that takes one of these away.
+window-service-left-ok = xx: Got it

@@ -818,6 +818,26 @@ impl Store for FileStore {
         }
     }
 
+    fn load_left(&self) -> Vec<crate::domain::left::Left> {
+        let text = self.file("service-left").ok().and_then(|p| read_capped(&p, MAX_SMALL_FILE).ok().flatten());
+        text.map(|t| crate::domain::left::from_text(&t)).unwrap_or_default()
+    }
+
+    fn add_left(&self, left: &crate::domain::left::Left) {
+        let list = crate::domain::left::add(self.load_left(), left.clone(), left.at);
+        let _ = self.file("service-left").and_then(|p| self.write(p, &crate::domain::left::to_text(&list)));
+    }
+
+    fn clear_left(&self, seen: &[crate::domain::left::Left]) {
+        let Ok(path) = self.file("service-left") else { return };
+        let list = crate::domain::left::without(self.load_left(), seen);
+        if list.is_empty() {
+            let _ = fs::remove_file(&path);
+        } else {
+            let _ = self.write(path, &crate::domain::left::to_text(&list));
+        }
+    }
+
     fn history_enabled(&self) -> bool {
         self.file("history-on").is_ok_and(|p| p.exists())
     }

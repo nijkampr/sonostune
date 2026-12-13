@@ -22,8 +22,8 @@ Installing twice changes nothing. If you moved the app, `service status` says th
 
 ## What it does
 
-- **Rules.** For the room you used last, when the rules are switched on (the switch in the window, or `sonostune auto on` and `auto off`). A rule has no room of its own, so the service follows the same room `sonostune auto` would.
-- **Volume ceilings.** For every room that has one, rules on or off.
+- **Rules.** For the room you used last, when the rules are switched on (the switch in the window, or `sonostune auto on` and `auto off`). A rule has no room of its own, so the service follows the same room `sonostune auto` would. Only that room: a clock rule, a `+play` rule or a `+join` rule never touches another room. When you pick another room, the rules move there and the first room's sound is put back.
+- **Volume ceilings.** For every room that has one, rules on or off. A room that is not the picked one gets its ceiling and nothing else.
 - **Soft alarms.** The climb of every room that has a soft alarm, the same as `alarm soft`.
 - **The history.** What every room plays, while the history is on.
 
@@ -31,7 +31,27 @@ It opens no port and serves no page. It is reached through the lock files and th
 
 **How often it looks.** The settings are read every 2 seconds. A room with soft alarms is asked every 30 seconds, and every 5 seconds from 3 minutes before an alarm until it has rung. The history asks a room that plays nothing every 20 seconds. A speaker that does not answer after a kill is asked again after 5, 15 and then every 60 seconds. The window does not climb a soft alarm while the service runs: the service does it.
 
-**Rules and the service.** The service runs the rules for the room you picked last. An alarm with `--with` that is made in another room groups its rooms only while that room is the picked one, or while `sonostune --room "<room>" auto` runs. Two rules that lead the same room are refused: the second says which rule moved it already.
+**Rules and the service.** The service runs the rules for the room you picked last, and for that room only. An alarm with `--with` that is made in another room groups its rooms only while that room is the picked one, or while `sonostune --room "<room>" auto` runs. Two rules that lead the same room are refused: the second says which rule moved it already.
+
+## Which speaker answers
+
+A room is stored with an address. After a router restart two speakers can swap addresses, and then the address belongs to another room. The service asks the speaker at the address for its id before it changes anything, and a speaker that answers as another room is left alone.
+
+- **When it asks.** Before a room's loops start, then every 30 seconds in the background, and before a change when the last answer is more than 5 seconds old. A look that only reads costs nothing extra, so the 2 second look is not slowed down. The put-back when a loop ends is a change, so it asks too. The gap that stays is those 5 seconds: a swap in the 5 seconds after an answer is seen at the next change.
+- **When another speaker answers.** Nothing is written there, the loops of that room let go, and the note stays. The service asks the other rooms where the room is now (every room reports the whole house) and keeps the new address. When it can't find it, it says so in the window and in `service status`, and tries again every 30 seconds. When the address answers as the room again, the put-back happens from the note.
+- **`service remove`, `sonostune recover` and the start of the service** do the same check before they put anything back. A note that can't be put back for this reason stays.
+
+## What the service could not put back
+
+The output of the service goes nowhere on a Mac (it is sent to `/dev/null`) and on Windows (the task is hidden), so a message it says there reaches nobody. What a person has to know is kept in `service-left` in the settings folder, a short list: one entry per room and kind, at most 12 entries, and an entry older than 30 days goes. The window shows the list under the service line, each with a **Got it** button, and `sonostune service status` prints it once and then takes it away.
+
+An entry is kept when:
+
+- a note was older than 24 hours when the service found it. The service changes nothing then, because the sound may have been changed on purpose since. The entry names the room, what the note said had changed, and says to set the room in the Sonos app.
+- a note could not be used (damaged, or from another version).
+- a room's address answers as another speaker and the room could not be found.
+
+The last one goes by itself when the room answers as itself again. An entry holds the room's name and id, the time, and the names of what stayed changed. It holds no account data and no part of a notice.
 
 ## One owner per room
 
