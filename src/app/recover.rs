@@ -284,6 +284,8 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     let done = match &note.job {
         Job::Auto { before, wrote, group, played } => {
             let mut plan = plan_sound(before, wrote, &st);
+            // what the plan would write, before the music or the ceiling holds the volume back
+            let wanted: Vec<Setting> = plan.write.iter().map(|&(s, _)| s).collect();
             // the music a rule started is paused first, when it is still that, so the volume does not go back up under it.
             // When it can't be paused the volume stays where it is.
             let music = played.as_ref().map(|d| super::ruleplay::pause_if_ours(sp, d));
@@ -308,15 +310,15 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             }
             let mut failed: Sound = Vec::new();
             let mut restored: Vec<String> = Vec::new();
-            let wanted: Vec<Setting> = plan.write.iter().map(|&(s, _)| s).collect();
             for &(s, v) in &plan.write {
                 match retry(|| sp.write(s, v)) {
                     Ok(()) => restored.push(describe(s, v)),
                     Err(_) => failed.push((s, v)),
                 }
             }
-            // A setting that was not read, or not written, or the volume that was held back, is still open. What went back
-            // is not: a later start never writes it again, even when the person set it to what we had set.
+            // Still open: a setting that was not read, one that failed to write, and the volume when it was held back (the
+            // music would not pause, or the ceiling could not be read). What went back is not open: the note no longer holds
+            // it, so a later start never writes it again, not even when the person has set it to the value we had set.
             open = plan.unread.clone();
             open.extend(wanted.iter().copied().filter(|s| !plan.write.iter().any(|(w, _)| w == s) || failed.iter().any(|(f, _)| f == s)));
             let mut theirs: Vec<String> = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
@@ -554,9 +556,9 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
             // person is told what was playing
             Some(what) => {
                 if set.is_err() {
-                    failed.push(msg!("recover-item-source", label = label));
+                    failed.push(msg!("recover-item-source", label = label.clone()));
                 }
-                info.push(msg!("recover-measure-start-by-hand", what = clean_text(what)));
+                info.push(msg!("recover-measure-start-by-hand", what = clean_text(what), now = label.clone()));
             }
             None => step(msg!("recover-item-source", label = label), set),
         }

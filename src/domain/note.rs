@@ -536,7 +536,7 @@ impl Note {
                 if let Some(x) = &m.media {
                     parts.push(msg!("note-held-source", label = super::player::source_label(&x.uri)));
                 } else if let Some(what) = &m.named {
-                    parts.push(msg!("note-held-source", label = what.as_str()));
+                    parts.push(msg!("note-held-source", label = super::now::clean_text(what)));
                 }
                 match &m.group {
                     Some(Layout::Follows(p)) => parts.push(msg!("note-held-follows", room = p.room.as_str())),
@@ -1240,5 +1240,15 @@ mod tests {
         let tv = Measure { media: Some(Media { uri: "x-sonos-htastream:RINCON_A:spdif".into(), meta: "SECRET".into() }), ..measure() };
         let text = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(tv)) }.to_text();
         assert!(!text.contains("SECRET") && text.contains("x-sonos-htastream:"), "{text}");
+    }
+
+    #[test]
+    fn a_setting_marked_open_is_ours_whatever_the_volume_and_the_source_say() {
+        // the volume and the source are back (or the person changed them): only the open mark makes Trueplay ours
+        let back = state(33, Trueplay::On, &[]);
+        let m = Measure { was: Value::On(false), group: None, ..measure() };
+        assert_eq!(plan_measure(&m, &back, "x-sonos-htastream:RINCON_A:spdif", 0).setting, None, "not open: it reads as a choice");
+        let open = Measure { open_setting: true, ..m.clone() };
+        assert_eq!(plan_measure(&open, &back, "x-sonos-htastream:RINCON_A:spdif", 0).setting, Some(Value::On(false)));
     }
 }

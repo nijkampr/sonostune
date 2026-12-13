@@ -489,7 +489,7 @@ mod tests {
         let (sp, store, host) = (bar(), MemStore::default(), FakeHost::default());
         sp.fail_media(true);
         let e = fit(&sp, &host, &store, &mut mic, &plan(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("couldn't read what") && e.contains("try again"), "{e}");
+        assert!(e.contains("can't read what") && e.contains("try again"), "{e}");
         assert!(sp.writes().is_empty() && sp.actions().is_empty(), "{:?}", sp.actions());
         assert_eq!(store.curve_count() + store.note_count(), 0);
     }

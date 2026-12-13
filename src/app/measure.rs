@@ -341,6 +341,15 @@ pub fn measure_staged(
         c
     });
 
+    // Saved before the put-back writes, for every run that changes a setting: the setting is then ours whatever the volume
+    // and the source say, so a kill after some of the writes (or a read that fails at the end) can't leave a note that
+    // reads the setting as the person's choice. A normal finish still clears the note below.
+    if !o.null {
+        if let Job::Measure(m) = &mut note.job {
+            m.open_setting = true;
+        }
+        let _ = notes.save_note(&note);
+    }
     stage(Stage::PuttingBack);
     // volume first: that's the one that matters if the speaker stops answering
     let _ = sp.stop();
@@ -2091,10 +2100,12 @@ mod tests {
             assert!(said.contains(&format!("The {} setting is", field.name())) && said.contains("Set it back to"), "{said}");
             assert_eq!(store.note_count(), 1, "the note stays, so the next start can try again");
             sp.clear_write_failures();
-            // the volume and the source are back, so nobody can tell the setting from a choice: it is said, not changed
+            // the volume and the source are back, but the note was saved with the setting open before the put-back: it
+            // still has one of our two values, so it goes back now
             let m = said_by(recover::recover_locked(&sp, &store));
-            assert!(m.contains("Left alone") && m.contains(&format!("{} is", field.name())), "{m}");
-            assert_eq!(store.note_count(), 0, "the person has been told");
+            assert!(m.contains("Put back") && m.contains(&field.name().to_lowercase()), "{m}");
+            assert_eq!((sp.state().loudness, sp.state().sub), (false, 2), "{change:?}");
+            assert_eq!(store.note_count(), 0);
         }
     }
 
@@ -2250,14 +2261,14 @@ mod tests {
         let store = MemStore::default();
         let mut m = mic;
         let e = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("couldn't read what Fake Room is playing") && e.contains("try again"), "{e}");
+        assert!(e.contains("can't read what Fake Room is playing") && e.contains("try again"), "{e}");
         assert!(sp.writes().is_empty() && sp.actions().is_empty(), "no sound, no change: {:?}", sp.actions());
         assert_eq!((sp.state().volume, sp.state().trueplay, store.note_count()), (60, Trueplay::Off, 0));
         // a room in a group stays in it: nothing is regrouped either
         let sp = follower();
         sp.fail_media(true);
         let e = measure(&sp, &FakeHost::default(), &store, &mut m, &ungrouping(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("couldn't read what"), "{e}");
+        assert!(e.contains("can't read what"), "{e}");
         assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{:?}", sp.changes());
         assert_eq!(store.note_count(), 0);
     }
@@ -2277,7 +2288,7 @@ mod tests {
         });
         // the log line comes before the group is left: the next media read fails
         let e = r.unwrap_err().to_string();
-        assert!(e.contains("couldn't read what"), "{e}");
+        assert!(e.contains("can't read what"), "{e}");
         assert!(sp.actions().is_empty(), "no noise: {:?}", sp.actions());
         assert_eq!(sp.grouped_with().unwrap(), names(&["Kitchen", "Office"]), "the group is back");
         assert_eq!((sp.state().volume, store.note_count()), (60, 0));
@@ -2309,7 +2320,7 @@ mod tests {
         assert!(!d.note.contains("SECRET") && !d.note.contains("sid="), "{}", d.note);
         let (dead, store) = left_behind(&d, tuned_off(60));
         let Recovery::Done(Some(m)) = recover::recover_locked(&dead, &store) else { panic!("it is done, not stuck") };
-        assert!(m.contains("was playing before the measurement") && m.contains("Start it again in the Sonos app"), "{m}");
+        assert!(m.contains("was playing before the measurement") && m.contains("The speaker is now set to TV") && m.contains("Start it again in the Sonos app"), "{m}");
         assert!(!m.contains("SECRET") && !m.contains("sid="), "{m}");
         assert_eq!((dead.state().volume, dead.state().trueplay, store.note_count()), (60, Trueplay::Off, 0));
         assert_ne!(dead.media().unwrap().uri, d.media.uri, "the noise is gone");
@@ -2466,7 +2477,7 @@ mod tests {
         })
         .unwrap_err()
         .to_string();
-        assert!(e.contains("couldn't read what") && e.contains("sonostune --room"), "the way to join again is said: {e}");
+        assert!(e.contains("can't read what") && e.contains("sonostune --room"), "the way to join again is said: {e}");
         assert!(sp.actions().is_empty() && sp.writes().is_empty(), "no noise, no change");
         // the note stays, with the group in it, so the next start joins again
         assert_eq!(store.note_count(), 1);
@@ -2495,5 +2506,74 @@ mod tests {
         let m = said(recover::recover_locked(&dead, &store));
         assert!(m.contains("too long ago"), "{m}");
         assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_kill_between_the_put_back_and_the_smaller_note_does_not_lose_trueplay() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        dead.fail_reading(&[Setting::Trueplay]);
+        // the first save is the note with the setting open, before the put-back; the smaller note after it never lands
+        store.fail_note_saves_from.store(2, Ordering::SeqCst);
+        assert!(matches!(recover::recover_locked(&dead, &store), Recovery::Pending(_)));
+        let text = store.note_text(ME).unwrap();
+        assert!(text.contains("\"open\": true") && !text.contains("\"only\""), "{text}");
+        assert_eq!((dead.state().volume, dead.media().unwrap().uri), (60, dead.player().tv_uri()), "volume and source went back");
+        // the next start: the volume is the person's now, Trueplay is still ours and goes back
+        store.fail_note_saves_from.store(0, Ordering::SeqCst);
+        dead.fail_reading(&[]);
+        dead.edit(|s| s.volume = 45);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("Trueplay off"), "{m}");
+        assert_eq!((dead.state().volume, dead.state().trueplay, store.note_count()), (45, Trueplay::Off, 0));
+    }
+
+    #[test]
+    fn the_note_is_open_before_the_put_back_writes_and_a_kill_after_them_writes_over_nothing() {
+        let sp = tuned_off(60);
+        let store = MemStore::default();
+        let mut m = mic;
+        let mut at_put_back = None;
+        measure_staged(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}, &mut |st| {
+            if st == Stage::PuttingBack {
+                at_put_back = Some(store.note_text(ME).unwrap());
+            }
+        })
+        .unwrap();
+        assert_eq!(store.note_count(), 0, "a normal finish still clears the note");
+        let text = at_put_back.expect("the put-back stage was reached");
+        assert!(text.contains("\"open\": true") && !text.contains("\"only\""), "{text}");
+        // killed right after the volume and the source were put back and before Trueplay was: the person has since
+        // turned the volume and started something else
+        let dead = tuned_off(60);
+        dead.edit(|s| {
+            s.volume = 45;
+            s.trueplay = Trueplay::On;
+        });
+        dead.set_media(&radio()).unwrap();
+        let store = MemStore::default();
+        store.put_note_text(ME, &text);
+        let writes = dead.writes().len();
+        let _ = recover::recover_locked(&dead, &store);
+        assert_eq!((dead.state().volume, dead.media().unwrap(), dead.state().trueplay), (45, radio(), Trueplay::Off));
+        assert_eq!(dead.writes().len(), writes + 1, "only Trueplay was written: {:?}", dead.writes());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_read_that_fails_at_the_end_keeps_the_note_open_so_the_next_start_can_finish() {
+        let sp = tuned_off(60);
+        let store = MemStore::default();
+        let mut m = mic;
+        let r = measure_staged(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}, &mut |st| {
+            if st == Stage::PuttingBack {
+                sp.fail_next_reads(1);
+            }
+        });
+        assert!(r.is_err(), "not said to be back");
+        let text = store.note_text(ME).expect("the note stays");
+        assert!(text.contains("\"open\": true"), "{text}");
+        let _ = recover::recover_locked(&sp, &store);
+        assert_eq!((sp.state().trueplay, sp.state().volume, store.note_count()), (Trueplay::Off, 60, 0));
     }
 }

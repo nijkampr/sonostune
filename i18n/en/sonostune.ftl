@@ -88,7 +88,7 @@ recover-item-source = the source ({ $label })
 recover-item-group = the group
 
 # { $name } is the name of a setting the speaker has but could not be read. Whole sentence for the person, said when a put-back can't tell if the setting is back.
-recover-unread = We couldn't read { $name } on the speaker, so we don't know if it is back. Check it in the Sonos app. The next start tries again.
+recover-unread = We couldn't read { $name } on the speaker, so we don't know if it is back. Check it in the Sonos app. The next start looks again, and clears this by itself once it can read the setting.
 
 # { $other } is the name of a room. { $hint } is a whole sentence that says how to join the group by hand.
 recover-group-other = { $room } was not put back in its group, because the device at { $other }'s old address is not { $other } any more. { $hint }
@@ -1544,7 +1544,7 @@ measure-setting-missing = Can't measure { $name }: { $why }. Pick another settin
 measure-cant-read-setting = We couldn't read what { $name } is now, so we couldn't put it back afterwards, and nothing was changed. Try again in a moment, or check the speaker in the Sonos app.
 
 # { $room } is a room name.
-measure-cant-read-source = We couldn't read what { $room } is playing, so we couldn't put it back afterwards. Nothing was changed and no sound was made. Check that the speaker is on and on this network, then try again.
+measure-cant-read-source = We can't read what { $room } is playing, so we don't start. Nothing was changed and no sound was made. Check that the speaker is on and on this network, then try again.
 # { $room } is a room name. { $names } is a list of room names.
 measure-grouped = { $room } is grouped with { $names }. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.
 measure-muted = The speaker is muted. Unmute it, then try again.
@@ -3399,8 +3399,8 @@ recover-item-announce-source = what was playing
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
 recover-announce-start-by-hand = { $what } was playing before the announcement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue come back by themselves. Start it again in the Sonos app.
 
-# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
-recover-measure-start-by-hand = { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue come back by themselves. Start it again in the Sonos app.
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
+recover-measure-start-by-hand = { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue come back by themselves. The speaker is now set to { $now }. Start it again in the Sonos app.
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = the volume in { $room } was { $volume }
