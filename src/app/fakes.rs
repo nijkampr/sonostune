@@ -29,6 +29,8 @@ pub struct FakeSpeaker {
     now: Mutex<NowPlaying>,
     actions: Mutex<Vec<String>>,
     fail_buttons: AtomicBool,
+    /// Writing a speech level kept while off fails after the switch went off, as a lost packet would leave it.
+    fail_level_write: AtomicBool,
     upnp_off: AtomicBool,
     cut_buttons: AtomicBool,
     /// Play is accepted and the speaker stays stopped (it never fetched what it was given).
@@ -264,6 +266,7 @@ impl FakeSpeaker {
             now: Mutex::new(NowPlaying { uri: tv.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Tv)),
             actions: Mutex::new(Vec::new()),
             fail_buttons: AtomicBool::new(false),
+            fail_level_write: AtomicBool::new(false),
             upnp_off: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
             stays_stopped: AtomicBool::new(false),
@@ -835,6 +838,9 @@ impl FakeSpeaker {
     pub fn upnp_off(&self, on: bool) {
         self.upnp_off.store(on, Ordering::SeqCst)
     }
+    pub fn fail_level_write(&self, on: bool) {
+        self.fail_level_write.store(on, Ordering::SeqCst)
+    }
     pub fn fail_buttons(&self, on: bool) {
         self.fail_buttons.store(on, Ordering::SeqCst)
     }
@@ -945,6 +951,10 @@ impl Speaker for FakeSpeaker {
             (Setting::Night, Value::On(b)) => st.night = b,
             (Setting::Light, Value::On(b)) => st.light = Some(b),
             (Setting::Lock, Value::On(b)) => st.lock = Some(b),
+            (Setting::Speech, Value::Speech(crate::domain::Speech::OffAt(_))) if self.fail_level_write.load(Ordering::SeqCst) => {
+                st.speech = st.speech.after_write(crate::domain::Speech::Off);
+                return Err("SetEQ DialogLevel failed (HTTP 500)".into());
+            }
             (Setting::Speech, Value::Speech(s)) => st.speech = st.speech.after_write(s),
             (Setting::Trueplay, Value::On(_)) if st.trueplay == Trueplay::NotTuned => {
                 return Err("SetRoomCalibrationStatus failed (HTTP 500, UPnP 800)".into())

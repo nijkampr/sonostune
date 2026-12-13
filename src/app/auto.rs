@@ -900,7 +900,7 @@ impl Auto {
             self.undo_kept = true;
         }
         let before = self.before.as_mut()?;
-        let theirs: Vec<Setting> = before.wrote.iter().filter(|(s, v)| current.value(*s).is_some_and(|c| c != *v)).map(|(s, _)| *s).collect();
+        let theirs: Vec<Setting> = before.wrote.iter().filter(|(s, v)| current.value(*s).is_some_and(|c| c != *v && !before.sound.iter().any(|&(b, was)| b == *s && c.level_left_behind(was)))).map(|(s, _)| *s).collect();
         let mut left: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s) && !theirs.contains(s)).copied().collect();
         // the volume from before comes back, but never above the room's ceiling. When the ceilings can't be read the
         // volume is left where it is (it was held under the ceiling when the rule started), and we say so.
@@ -1687,6 +1687,26 @@ mod tests {
         auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap();
         assert!(!auto.switched());
         assert_eq!(sp.state().speech.kept_level(), Some(4), "off, and the level from before the rule");
+    }
+
+    #[test]
+    fn a_level_write_that_fails_after_the_switch_went_off_is_tried_again_and_not_taken_for_their_change() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+        let mut auto = Auto::default();
+        let r = rules(&["tv late"]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, MIN, at(10)).unwrap();
+        sp.fail_level_write(true);
+        auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap();
+        assert_eq!(sp.state().speech, crate::domain::Speech::Off);
+        assert_eq!(sp.state().speech.kept_level(), Some(3), "the switch is off, the level write failed");
+        assert!(auto.switched(), "still holding the sound from before");
+        sp.fail_level_write(false);
+        auto.tick(&sp, &store, &r, MIN, at(10) + GRACE + RETRY * 2).unwrap();
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "the retry puts the level back");
+        assert!(!auto.switched());
     }
 
     #[test]

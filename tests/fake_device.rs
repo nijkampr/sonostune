@@ -758,9 +758,9 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
                 return Err(402);
             }
             // the order of the speech switch's writes, so a test can see it was never switched on
-            if t == "SpeechEnhanceEnabled" {
+            if t == "SpeechEnhanceEnabled" || t == "DialogLevel" {
                 let v = arg("DesiredValue")?;
-                s.entry("history:SpeechEnhanceEnabled".into()).or_default().push_str(&format!("{v};"));
+                s.entry("history:speech".into()).or_default().push_str(&format!("{t}={v};"));
             }
             put(s, &t, arg("DesiredValue")?)
         }
@@ -1143,10 +1143,10 @@ fn undo_puts_the_speech_level_back_when_speech_is_off_and_never_switches_speech_
     assert_eq!(sp.read().unwrap().speech.kept_level(), Some(4));
     control::apply_profile(&sp, &*st, "late").unwrap();
     assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("1", "3"));
-    f.set("history:SpeechEnhanceEnabled", "");
+    f.set("history:speech", "");
     control::undo(&sp, &*st).unwrap();
     assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("0", "4"), "off, at the level from before");
-    assert_eq!(f.get("history:SpeechEnhanceEnabled"), "0;", "switched off once, never on");
+    assert_eq!(f.get("history:speech"), "SpeechEnhanceEnabled=0;DialogLevel=4;", "off first, then the level, never on");
     // and a profile that says off leaves the level where it is
     control::apply_profile(&sp, &*st, "film").unwrap();
     assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("0", "4"));

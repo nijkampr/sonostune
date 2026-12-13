@@ -145,6 +145,13 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_made_text_with_a_kept_speech_level_is_read_without_it() {
+        let body = "x\nbass=2\nspeech=off:4\n";
+        let forged = format!("{PREFIX}{}.{:08x}", base64url(body.as_bytes()), crc32(body.as_bytes()));
+        assert_eq!(decode(&forged).unwrap().sound, vec![(Setting::Bass, Value::Level(2))]);
+    }
+
+    #[test]
     fn a_shared_profile_carries_no_speech_level_from_somebodys_speaker() {
         let sound = vec![(Setting::Speech, Value::Speech(Speech::OffAt(4)))];
         assert_eq!(decode(&encode("x", &sound)).unwrap().sound[0].1.text(), "off");

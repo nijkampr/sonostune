@@ -474,6 +474,27 @@ mod tests {
     }
 
     #[test]
+    fn an_undo_whose_level_write_fails_halfway_can_be_run_again() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        apply_profile(&sp, &store, "late").unwrap();
+        sp.fail_level_write(true);
+        assert!(undo(&sp, &store).unwrap_err().to_string().contains("speech enhancement"));
+        assert_eq!(sp.state().speech.kept_level(), Some(3), "off, but the level is still the rule's");
+        sp.fail_level_write(false);
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "the step is still there for a second try");
+    }
+
+    #[test]
+    fn the_command_line_refuses_a_kept_level_and_says_the_usual_thing() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let e = change_text(&sp, &store, "speech", "off:4", false).unwrap_err().to_string();
+        assert!(e.contains("off | low"), "{e}");
+        assert!(sp.values_written(Setting::Speech).is_empty());
+    }
+
+    #[test]
     fn an_undo_step_from_before_the_level_was_kept_still_works() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.speech = Speech::OffAt(4));

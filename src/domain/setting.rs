@@ -193,6 +193,14 @@ impl Setting {
         })
     }
 
+    /// Like `parse`, for our own files: a speech value may also say the level kept while off (`off:4`).
+    pub fn parse_kept(self, raw: &str) -> Result<Value, String> {
+        match (self.kind(), Speech::parse_kept(raw.trim().to_lowercase().as_str())) {
+            (Kind::Speech, Some(s)) => Ok(Value::Speech(s)),
+            _ => self.parse(raw),
+        }
+    }
+
     /// Read a value for this setting. Numbers outside the range are pulled
     /// into it; anything that isn't a number or a known word is refused,
     /// never read as 0 (`vol loud` must not mute the room).
@@ -311,17 +319,21 @@ impl Speech {
     pub fn parse(t: &str) -> Option<Speech> {
         Some(match t {
             "off" | "0" => Speech::Off,
-            // the form the undo file, the notes and a backup keep: off, with the level still in the speaker
-            "off:1" => Speech::OffAt(1),
-            "off:2" => Speech::OffAt(2),
-            "off:3" => Speech::OffAt(3),
-            "off:4" => Speech::OffAt(4),
             "low" | "1" => Speech::Low,
             "med" | "medium" | "2" => Speech::Medium,
             "high" | "on" | "3" => Speech::High,
             "max" | "4" => Speech::Max,
             _ => return None,
         })
+    }
+
+    /// The same, and the form our own files keep (the undo step, the notes and a backup): `off:4` is off with the level
+    /// still in the speaker. Never for what a person types or a profile holds.
+    pub fn parse_kept(t: &str) -> Option<Speech> {
+        match t.strip_prefix("off:") {
+            Some(n) => n.parse::<u8>().ok().filter(|n| (1..=4).contains(n)).map(Speech::OffAt),
+            None => Speech::parse(t),
+        }
     }
 
     /// From the speaker's two values: the switch and the dialog level.
@@ -382,6 +394,12 @@ impl MusicMode {
 }
 
 impl Value {
+    /// Speech is off in both, and the speaker keeps another level than `was` had: the switch went off and the level
+    /// did not follow (or somebody left another one). It is put back like any other change of ours.
+    pub fn level_left_behind(self, was: Value) -> bool {
+        matches!((self, was), (Value::Speech(a), Value::Speech(b)) if a.keeps_other_level(b))
+    }
+
     /// Without a speech level kept while off: what a profile holds.
     pub fn plain(self) -> Value {
         match self {
@@ -460,6 +478,7 @@ mod tests {
         for s in Speech::ALL {
             let (on, lvl) = (s.dialog_level().is_some(), s.dialog_level().unwrap_or(0));
             assert_eq!(Speech::from_device(on, lvl), s);
+            assert_eq!(Speech::from_device(on, lvl).dialog_level(), s.dialog_level());
             assert_eq!(Speech::parse(s.word()), Some(s));
         }
         let e = Setting::Speech.parse("loud").unwrap_err();
@@ -468,9 +487,12 @@ mod tests {
 
     #[test]
     fn the_level_kept_while_speech_is_off_is_read_written_and_compared_as_off() {
-        assert_eq!(Speech::from_device(false, 4), Speech::OffAt(4));
-        assert_eq!(Speech::from_device(false, 0), Speech::Off, "a speaker without a dialog level keeps none");
-        assert_eq!(Speech::from_device(false, 9), Speech::Off, "a level outside 1 to 4 is not kept");
+        // == ignores the kept level, so the level is looked at on its own
+        assert_eq!(Speech::from_device(false, 4).kept_level(), Some(4));
+        assert_eq!(Speech::from_device(false, 1).kept_level(), Some(1));
+        assert_eq!(Speech::from_device(false, 0).kept_level(), None, "a speaker without a dialog level keeps none");
+        assert_eq!(Speech::from_device(false, 9).kept_level(), None, "a level outside 1 to 4 is not kept");
+        assert_eq!(Speech::from_device(true, 4).kept_level(), None, "on keeps nothing: the level is the setting");
         // still off to everything that only asks if it is on, and still the same word
         assert_eq!(Speech::OffAt(4), Speech::Off);
         assert_ne!(Speech::OffAt(4), Speech::High);
@@ -480,12 +502,33 @@ mod tests {
         // the text kept in files round-trips, and a file from before the level still reads as plain off
         let v = Value::Speech(Speech::OffAt(4));
         assert_eq!(v.text(), "off:4");
-        assert_eq!(Setting::Speech.parse("off:4").map(|v| v.text()), Ok("off:4".to_string()));
         assert_eq!(Setting::Speech.parse("off").map(|v| v.text()), Ok("off".to_string()));
-        assert!(Setting::Speech.parse("off:5").is_err() && Setting::Speech.parse("off:0").is_err());
+        // "off:4" is for our own files: what a person types or a profile holds is refused with the usual message
+        for raw in ["off:4", "off:0", "off:5"] {
+            assert!(Speech::parse(raw).is_none(), "{raw}");
+            let e = Setting::Speech.parse(raw).unwrap_err();
+            assert!(e.contains("off | low"), "{raw}: {e}");
+        }
         assert_eq!(v.plain().text(), "off");
         assert_eq!(Value::Speech(Speech::Max).plain().text(), "max");
         assert_eq!(v.shown(), Value::Speech(Speech::Off).shown(), "a person reads the same word");
+    }
+
+    #[test]
+    fn our_own_files_may_keep_the_level_that_stays_while_speech_is_off() {
+        assert_eq!(Setting::Speech.parse_kept("off:4").map(|v| v.text()), Ok("off:4".to_string()));
+        assert_eq!(Setting::Speech.parse_kept(" OFF:2 ").map(|v| v.text()), Ok("off:2".to_string()));
+        assert_eq!(Setting::Speech.parse_kept("off").map(|v| v.text()), Ok("off".to_string()), "an older file");
+        assert_eq!(Setting::Speech.parse_kept("high").map(|v| v.text()), Ok("high".to_string()));
+        for bad in ["off:0", "off:5", "off:", "off:x", "off:-1", "high:3"] {
+            assert!(Setting::Speech.parse_kept(bad).is_err(), "{bad}");
+        }
+        assert!(Setting::Sub.parse_kept("off:4").is_err(), "only speech takes it");
+        assert_eq!(Setting::Sub.parse_kept("3"), Ok(Value::Level(3)));
+        assert!(Value::Speech(Speech::OffAt(3)).level_left_behind(Value::Speech(Speech::OffAt(4))));
+        assert!(!Value::Speech(Speech::OffAt(4)).level_left_behind(Value::Speech(Speech::OffAt(4))));
+        assert!(!Value::Speech(Speech::OffAt(3)).level_left_behind(Value::Speech(Speech::Off)), "no level to put back");
+        assert!(!Value::Speech(Speech::High).level_left_behind(Value::Speech(Speech::OffAt(4))));
     }
 
     #[test]

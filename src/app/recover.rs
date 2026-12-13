@@ -1033,6 +1033,19 @@ mod tests {
     }
 
     #[test]
+    fn recover_after_a_level_write_that_failed_halfway_puts_the_level_back() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // the switch went off and the level write failed: off, at the level the rule had written
+        sp.edit(|s| s.speech = crate::domain::Speech::OffAt(3));
+        let note = Note { job: Job::Auto { before: vec![(Setting::Speech, Value::Speech(crate::domain::Speech::OffAt(4)))], wrote: vec![(Setting::Speech, Value::Speech(crate::domain::Speech::High))], group: None, played: None }, ..auto_note() };
+        store.save_note(&note).unwrap();
+        let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("the level is put back") };
+        assert!(said.contains("Put back"), "{said}");
+        assert_eq!(sp.state().speech.kept_level(), Some(4));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
     fn a_rule_that_could_not_read_the_light_keeps_only_the_light_and_never_writes_what_went_back_again() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         // the rule switched the sub from 4 to 0 and the light from on to off
