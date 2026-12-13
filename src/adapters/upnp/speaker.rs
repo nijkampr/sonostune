@@ -126,12 +126,20 @@ impl UpnpSpeaker {
                 return known.clone();
             }
         }
-        let known = match topology(&self.player.address) {
-            Ok(l) => Layout::of(&l, &self.player.uuid),
-            Err(_) => Layout { wired: None, mates: None },
-        };
-        *cache = Some((Instant::now(), known.clone()));
-        known
+        // only an answer is kept: a read that failed is asked again by the next call, not believed for 30 seconds.
+        // The reading below still falls back to "a setting that answers counts" (see `read`), which put-back and
+        // restore rely on, so a failed read never hides a sub or surround setting that has to be written back.
+        match topology(&self.player.address) {
+            Ok(l) => {
+                let known = Layout::of(&l, &self.player.uuid);
+                *cache = Some((Instant::now(), known.clone()));
+                known
+            }
+            Err(_) => {
+                *cache = None;
+                Layout { wired: None, mates: None }
+            }
+        }
     }
 
     /// Does this speaker have a line-in? A speaker that answers no (it has no such

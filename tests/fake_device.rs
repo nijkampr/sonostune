@@ -35,7 +35,7 @@ use sonostune::domain::playqueue::parse_block;
 use sonostune::app::sleep;
 use sonostune::domain::tracklist::TrackInfo;
 use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription, Tags};
-use sonostune::domain::setting::MusicMode;
+use sonostune::domain::setting::{MusicMode, Setting, Value};
 use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
 type Store = Arc<Mutex<HashMap<String, String>>>;
@@ -226,16 +226,23 @@ impl Fake {
 }
 
 /// The room layout the fake reports: itself as the main unit, with a sub and
-/// two surrounds as hidden satellites (or none).
+/// two surrounds as hidden satellites nested in it, the way a speaker lists them (or none).
 fn layout(addr: &str, satellites: bool) -> String {
     let map = if satellites { r#" HTSatChanMapSet="RINCON_FAKE01400:LF,RF;RINCON_SUB:SW;RINCON_L:LR;RINCON_R:RR""# } else { "" };
     let sats = if satellites {
-        r#"<Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/>"#
+        r#"<Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_L" Location="http://192.0.2.51:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_R" Location="http://192.0.2.52:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/>"#
     } else {
         ""
     };
     format!(
         r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room" WifiEnabled="0" EthLink="1"{map}>{sats}</ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+    )
+}
+
+/// Two Era 300s as a stereo pair: the fake is the left one, the right one is a hidden member with its own address.
+fn pair_layout(addr: &str) -> String {
+    format!(
+        r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room" ChannelMapSet="RINCON_FAKE01400:LF,LF;RINCON_ERA_R:RF,RF" EthLink="1"/><ZoneGroupMember UUID="RINCON_ERA_R" Location="http://192.0.2.53:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#
     )
 }
 
@@ -1473,6 +1480,37 @@ fn a_layout_that_does_not_list_the_speaker_is_not_an_answer() {
     f.set("Layout", &layout(&f.addr, true));
     f.set("fail:GetZoneGroupState", "1");
     assert!(sp.grouped_with().is_err());
+}
+
+#[test]
+fn a_layout_that_failed_to_read_is_asked_again_at_once_and_not_trusted_for_30_seconds() {
+    let f = Fake::start();
+    f.set("Layout", &layout(&f.addr, false));
+    let sp = f.speaker();
+    f.set("fail:GetZoneGroupState", "1");
+    // no layout: a setting that answers still counts, so a put-back never skips one
+    let blind = sp.read().unwrap();
+    assert!(blind.caps.sub && blind.caps.surrounds, "the fallback stays");
+    f.unset("fail:GetZoneGroupState");
+    let seen = sp.read().unwrap();
+    assert!(!seen.caps.sub && !seen.caps.surrounds, "the failed read was not kept as an answer");
+}
+
+#[test]
+fn the_sub_and_surround_levels_go_back_when_the_layout_cannot_be_read_at_put_back() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    let before = sp.read().unwrap();
+    let (sub, surround) = (before.sub, before.surround);
+    f.set("SubGain", "-3");
+    f.set("SurroundLevel", "5");
+    f.set("fail:GetZoneGroupState", "1");
+    let now = sp.read().unwrap();
+    for (setting, value) in [(Setting::Sub, sub), (Setting::Surround, surround)] {
+        assert!(now.supports(setting), "{setting:?} is still offered when the layout is unreadable");
+        sp.write(setting, Value::Level(value)).unwrap();
+    }
+    assert_eq!((f.get("SubGain"), f.get("SurroundLevel")), (sub.to_string(), surround.to_string()));
 }
 
 /// Fake Room alone, and Kitchen leading a group with Den.
@@ -4293,6 +4331,45 @@ mod system_check {
         assert_eq!(p, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: true, group: vec![], pair_half: false, pair_partner: None });
         assert!(UpnpSurvey.pairing(&f.addr, "RINCON_SUB").unwrap().satellite, "the sub is part of the room");
         assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    #[test]
+    fn rears_nested_in_the_main_unit_are_one_room_with_a_sub_and_surrounds() {
+        let f = Fake::start();
+        let sp = f.speaker();
+        // the rooms to offer as a target (join, move, regroup, say, play): the main unit only, never the sub or a rear
+        let rooms = sp.layout_rooms().unwrap();
+        assert_eq!(rooms.iter().map(|p| p.room.as_str()).collect::<Vec<_>>(), ["Fake Room"], "{rooms:?}");
+        let st = sp.read().unwrap();
+        assert!(st.caps.sub && st.caps.surrounds);
+        for rear in ["RINCON_SUB", "RINCON_L", "RINCON_R"] {
+            let p = UpnpSurvey.pairing(&f.addr, rear).unwrap();
+            assert!(p.satellite && !p.sub && !p.surrounds && !p.stereo_pair, "{rear}: {p:?}");
+        }
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(200));
+        assert_eq!(report.speakers.len(), 1, "the sub and the rears are not speakers of their own");
+        let text = report.text();
+        assert!(text.contains("Has a sub.") && text.contains("Has surround speakers."), "{text}");
+        assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    #[test]
+    fn two_era_300_as_a_stereo_pair_are_one_room() {
+        let f = Fake::start();
+        f.set("Layout", &pair_layout(&f.addr));
+        let sp = f.speaker();
+        let rooms = sp.layout_rooms().unwrap();
+        assert_eq!(rooms.iter().map(|p| p.room.as_str()).collect::<Vec<_>>(), ["Fake Room"], "{rooms:?}");
+        let left = UpnpSurvey.pairing(&f.addr, "RINCON_FAKE01400").unwrap();
+        assert!(left.stereo_pair && !left.satellite && !left.sub && !left.surrounds, "{left:?}");
+        assert_eq!(left.pair_partner.as_deref(), Some("RINCON_ERA_R"));
+        let right = UpnpSurvey.pairing(&f.addr, "RINCON_ERA_R").unwrap();
+        assert!(right.satellite && right.pair_half && !right.stereo_pair, "{right:?}");
+        let st = sp.read().unwrap();
+        assert!(!st.caps.sub && !st.caps.surrounds, "a pair is not a sub or surrounds");
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(200));
+        assert_eq!(report.speakers.len(), 1);
+        assert!(report.text().contains("stereo pair"), "{}", report.text());
     }
 
     #[test]

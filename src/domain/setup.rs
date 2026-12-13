@@ -291,6 +291,18 @@ mod tests {
     }
 
     #[test]
+    fn new_surround_speakers_say_to_run_trueplay_again_as_advice_and_a_new_sub_does_not() {
+        let mut now = den();
+        now.surrounds.insert("Kitchen".into());
+        now.subs.insert("Kitchen".into());
+        let lines = SetupReport { state: SetupState::Changed { when: "today".into(), changes: compare(&den(), &now) }, not_kept: None }.lines().join("\n");
+        let surrounds: Vec<&str> = lines.lines().filter(|l| l.contains("surround")).collect();
+        assert_eq!(surrounds.len(), 1, "{lines}");
+        assert!(surrounds[0].contains("run Trueplay again in the Sonos app") && surrounds[0].contains("may not fit"), "advice, not a claim of a reset: {lines}");
+        assert!(!lines.lines().filter(|l| l.contains("has a sub now")).any(|l| l.contains("Trueplay")), "{lines}");
+    }
+
+    #[test]
     fn a_pair_that_came_apart_and_a_sub_that_is_gone_are_found() {
         let mut now = den();
         now.pairs.clear();

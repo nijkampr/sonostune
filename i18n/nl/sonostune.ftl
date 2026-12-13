@@ -3019,7 +3019,7 @@ check-setup-room-new = { $room } is nieuw.
 check-setup-pair-gone = Het stereopaar in { $room } is uit elkaar gegaan. Controleer beide speakers en zet ze in de Sonos-app weer bij elkaar.
 check-setup-pair-new = { $room } is nu een stereopaar.
 check-setup-surrounds-gone = De surroundspeakers van { $room } zijn weg. Controleer of ze in het stopcontact zitten en aanstaan.
-check-setup-surrounds-new = { $room } heeft nu surroundspeakers.
+check-setup-surrounds-new = { $room } heeft nu surroundspeakers. Heb je hiervoor eerder een Trueplay-afstelling bewaard, doe Trueplay dan opnieuw in de Sonos-app, want de oude past misschien niet meer met de surroundspeakers.
 check-setup-sub-gone = De sub van { $room } is weg. Controleer of hij in het stopcontact zit en aanstaat.
 check-setup-sub-new = { $room } heeft nu een sub.
 # { $rooms } is the names of the rooms whose UPnP setting is off, for example "Den and Attic".
@@ -3595,7 +3595,16 @@ backup-alarms-unread = De wekkers konden niet worden gelezen, dus ze zitten niet
 backup-pins-unread = De vastgezette kamers konden niet worden gelezen, dus ze zitten niet in de back-up.
 backup-rules-unread = De automatische regels konden niet worden gelezen, dus ze zitten niet in de back-up.
 # { $command } is a command to type. Keep it exactly as it is.
-backup-saved = { $file } is bewaard: { $rooms } kamers, { $profiles } profielen en { $alarms } wekkers. Zet hem terug met: { $command }
+backup-saved = { $file } is bewaard: { $rooms ->
+    [one] { $rooms } kamer
+   *[other] { $rooms } kamers
+  }, { $profiles ->
+    [one] { $profiles } profiel
+   *[other] { $profiles } profielen
+  } en { $alarms ->
+    [one] { $alarms } wekker
+   *[other] { $alarms } wekkers
+  }. Zet hem terug met: { $command }
 backup-some-missing = De back-up is bewaard, maar niet alles kon worden gelezen (zie hierboven). Los dat op en maak een nieuwe back-up.
 
 # One setting of one room. { $from } and { $to } are the old and the new value.
