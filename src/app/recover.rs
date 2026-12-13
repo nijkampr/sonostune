@@ -314,7 +314,8 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             }
             let mut theirs: Vec<String> = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
             let mut failed: Vec<String> = failed.iter().map(|&(s, v)| describe(s, v)).collect();
-            let mut by_hand = Vec::new();
+            // a setting that could not be read is not known to be back: the note stays and the next start tries again
+            let mut by_hand: Vec<String> = plan.unread.iter().map(|s| msg!("recover-unread", name = s.name())).collect();
             match music {
                 Some(Ok(super::ruleplay::Paused::Done)) => restored.push(msg!("recover-item-pause")),
                 Some(Ok(super::ruleplay::Paused::Theirs)) => {
@@ -486,7 +487,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     use crate::domain::player::source_label;
 
     let mut plan = crate::domain::note::plan_measure(m, st, uri, age);
-    let (mut restored, mut failed, mut by_hand) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut restored, mut failed, mut by_hand, mut info) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // the addresses in the note are from earlier: a room is only joined when the device there is still that room
     if let (true, Some(l)) = (plan.group, &m.group) {
         if let Some(gone) = unconfirmed(sp, l) {
@@ -509,6 +510,9 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     if let Some(v) = plan.volume {
         step(msg!("recover-item-volume", level = v), retry(|| sp.write(Setting::Volume, Value::Level(v))));
     }
+    if let Some(setting) = plan.unread {
+        by_hand.push(msg!("recover-unread", name = setting.name()));
+    }
     if let Some(v) = plan.setting {
         let setting = m.change.setting;
         step(msg!("recover-item-setting", name = setting.name(), value = setting.shown(v)), retry(|| sp.write(setting, v)));
@@ -520,7 +524,17 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
         if set.is_ok() && needs_play(&target.uri) {
             let _ = sp.play();
         }
-        step(msg!("recover-item-source", label = label), set);
+        match &m.named {
+            // a source the note could not keep is not started again: the speaker is only left off our noise, and the
+            // person is told what was playing
+            Some(what) => {
+                if set.is_err() {
+                    failed.push(msg!("recover-item-source", label = label));
+                }
+                info.push(msg!("recover-measure-start-by-hand", what = clean_text(what)));
+            }
+            None => step(msg!("recover-item-source", label = label), set),
+        }
     }
     if plan.group {
         if let Some(l) = &m.group {
@@ -530,7 +544,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
             }
         }
     }
-    Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info: Vec::new() }
+    Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info }
 }
 
 /// An announcement that was cut short: the volumes still at what we set, and the source while the speaker still holds
@@ -795,7 +809,7 @@ mod tests {
     fn a_measurement_note_in_a_build_that_cannot_measure_says_what_the_speaker_had() {
         use crate::domain::note::Measure;
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: false, media: None, named: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
         assert!(said.contains("volume was 33") && said.contains("Trueplay was on"), "{said}");
@@ -807,7 +821,7 @@ mod tests {
         use crate::domain::note::Measure;
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         // the room was tuned after the killed run began: the placeholder (Trueplay on) is not what it had
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: true, media: None, fallback: String::new(), ours: None, group: None };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: true, media: None, named: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         // the run was killed with the noise volume still on: that does go back
         sp.edit(|s| s.volume = 20);
@@ -819,6 +833,22 @@ mod tests {
         assert_eq!(sp.state().volume, if cfg!(feature = "measure") { 33 } else { 20 }, "{said}");
         assert!(sp.values_written(Setting::Trueplay).is_empty(), "the placeholder was written: {:?}", sp.writes());
         assert!(!said.contains("Trueplay"), "{said}");
+    }
+
+    #[test]
+    fn a_rule_setting_that_cannot_be_read_keeps_the_note_and_is_not_called_fine() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let note = Note { job: Job::Auto { before: vec![(Setting::Trueplay, Value::On(true))], wrote: vec![(Setting::Trueplay, Value::On(false))], group: None, played: None }, ..auto_note() };
+        store.save_note(&note).unwrap();
+        sp.fail_reading(&[Setting::Trueplay]);
+        let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("an unread setting is not back") };
+        assert!(said.contains("couldn't read Trueplay") && said.contains("recover --forget"), "{said}");
+        assert_eq!(store.note_count(), 1);
+        // a speaker that answered and has no Trueplay: nothing to put back
+        sp.fail_reading(&[]);
+        sp.edit(|s| s.trueplay = crate::domain::Trueplay::NotTuned);
+        assert_eq!(recover_locked(&sp, &store), Recovery::Done(None));
+        assert_eq!(store.note_count(), 0);
     }
 
     fn aged(n: Note, secs_ago: u64) -> Note {

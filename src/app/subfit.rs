@@ -471,6 +471,7 @@ mod tests {
             was: Value::Level(3),
             null: false,
             media: None,
+            named: None,
             fallback: sp.player().tv_uri(),
             ours: None,
             group: None,
@@ -479,6 +480,16 @@ mod tests {
         let out = fit(&sp, &host, &store, &mut mic, &plan(), &AtomicBool::new(false), &mut |_| {}).unwrap();
         assert_eq!(out.was, 3, "what the sub was is read after the old note is dealt with, never the stepped level");
         assert_untouched(&sp, &store);
+    }
+
+    #[test]
+    fn a_source_that_cannot_be_read_stops_the_helper_before_any_noise() {
+        let (sp, store, host) = (bar(), MemStore::default(), FakeHost::default());
+        sp.fail_media(true);
+        let e = fit(&sp, &host, &store, &mut mic, &plan(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("couldn't read what") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "{:?}", sp.actions());
+        assert_eq!(store.curve_count() + store.note_count(), 0);
     }
 
     #[test]
@@ -625,6 +636,7 @@ mod tests {
             was: Value::Level(3),
             null: false,
             media: None,
+            named: None,
             fallback: sp.player().tv_uri(),
             ours: None,
             group: None,

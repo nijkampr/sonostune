@@ -429,7 +429,7 @@ pub fn pairing_in(layout: &str, uuid: &str) -> Pairing {
     let satellite = hidden_member || elements(layout, "Satellite").iter().any(|s| attr(s, "UUID").as_deref() == Some(uuid));
     let (sub, surrounds) = satellites(layout, uuid).unwrap_or((false, false));
     // "RINCON_A:LF,LF;RINCON_B:RF,RF": two units share the room's two channels
-    let stereo_pair = member.and_then(|m| attr(m, "ChannelMapSet")).is_some_and(|map| map.split(';').filter(|e| e.contains(':')).count() >= 2);
+    let stereo_pair = member.and_then(|m| attr(m, "ChannelMapSet")).is_some_and(|map| pair_units(&map).len() >= 2);
     // the second half of a pair is a hidden unit that holds a channel of a pair, in the map of whichever unit carries it
     // the second half of a pair is a hidden unit that holds the right channel in the map of a pair (a sub in the same map is not a half)
     let pair_half = satellite && members.iter().filter_map(|m| attr(m, "ChannelMapSet")).any(|map| pair_units(&map).len() >= 2 && pair_units(&map).contains(&uuid));
@@ -515,6 +515,24 @@ mod tests {
         // two units with one room name: the partner is named by id, not by the room
         assert_eq!(pair_units("A:LF,LF;B:RF,RF;S:SW,SW"), ["A", "B"]);
         assert!(pair_units("S:SW").is_empty() && pair_units("").is_empty());
+    }
+
+    #[test]
+    fn a_pair_needs_two_units_that_each_play_a_side_and_a_sub_never_counts() {
+        let layout = |map: &str| format!(r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="A" ID="A:1"><ZoneGroupMember UUID="A" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Den" ChannelMapSet="{map}"/><ZoneGroupMember UUID="S" Location="http://192.168.1.62:1400/xml/device_description.xml" ZoneName="Den" Invisible="1"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#);
+        // one speaker with a sub (MADE UP, in both spellings of the sub): not a pair
+        for map in ["A:LF,RF;S:SW", "A:LF,RF;S:SW,SW"] {
+            let one = pairing_in(&layout(map), "A");
+            assert!(!one.stereo_pair && one.pair_partner.is_none() && one.sub, "{map}: {one:?}");
+            assert!(!pairing_in(&layout(map), "S").pair_half, "{map}");
+        }
+        // a pair, and a pair with a sub
+        for map in ["A:LF,LF;B:RF,RF", "A:LF,LF;B:RF,RF;S:SW,SW"] {
+            let pair = pairing_in(&layout(map), "A");
+            assert!(pair.stereo_pair && pair.pair_partner.as_deref() == Some("B"), "{map}: {pair:?}");
+        }
+        // two entries that are not two sides
+        assert!(!pairing_in(&layout("A:LF,LF;S:SW,SW"), "A").stereo_pair);
     }
 
     #[test]
