@@ -539,7 +539,7 @@ impl Note {
                     parts.push(msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was)));
                 }
                 if let Some(x) = &m.media {
-                    parts.push(msg!("note-held-source", label = super::player::source_label(&x.uri)));
+                    parts.push(msg!("note-held-source", label = super::player::plain_source_label(&x.uri)));
                 } else if let Some(what) = &m.named {
                     parts.push(msg!("note-held-source", label = super::now::clean_text(what)));
                 }

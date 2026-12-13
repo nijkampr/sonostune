@@ -171,8 +171,15 @@ fn keep_house(store: &dyn Store, house: &[Player], make_default: bool) {
 
 /// What to say when the address someone gave doesn't answer.
 fn no_answer(address: &str, why: &(dyn std::error::Error + 'static)) -> String {
+    no_answer_on(address, why, cfg!(target_os = "macos"))
+}
+
+/// The same for a Mac or not: only a Mac has the Local Network setting, so only a Mac is pointed to it.
+fn no_answer_on(address: &str, why: &(dyn std::error::Error + 'static), mac: bool) -> String {
     if why.downcast_ref::<NotASpeaker>().is_some() {
         msg!("connect-not-a-speaker", address = address)
+    } else if mac {
+        format!("{} {}", msg!("connect-no-answer", address = address), msg!("connect-no-answer-mac"))
     } else {
         msg!("connect-no-answer", address = address)
     }
@@ -540,8 +547,19 @@ mod tests {
         let e = connect(&net, &store, Some("Garage")).unwrap_err().to_string();
         assert!(e.contains("no room called 'Garage'") && e.contains("Den, Kitchen"), "{e}");
         let e = connect(&net, &store, Some("192.0.2.99")).unwrap_err().to_string();
-        assert!(e.contains("no Sonos speaker answered at 192.0.2.99") && e.contains("try again") && e.contains("firewall"), "{e}");
+        assert!(e.contains("no Sonos speaker answered at 192.0.2.99") && e.contains("try again") && e.contains("firewall") && e.contains("Local Network") == cfg!(target_os = "macos"), "{e}");
         assert!(!e.contains("connection refused"), "no raw socket error: {e}");
+    }
+
+    #[test]
+    fn the_local_network_setting_is_named_on_a_mac_only() {
+        let why: Box<dyn std::error::Error> = "timed out".into();
+        let (mac, other) = (no_answer_on("192.0.2.99", &*why, true), no_answer_on("192.0.2.99", &*why, false));
+        assert!(mac.contains("no Sonos speaker answered at 192.0.2.99") && mac.contains("System Settings > Privacy & Security > Local Network") && mac.contains("firewall"), "{mac}");
+        assert!(other.contains("no Sonos speaker answered at 192.0.2.99") && other.contains("firewall"), "{other}");
+        assert!(!other.contains("Local Network") && !other.contains("Mac"), "{other}");
+        let not: Box<dyn std::error::Error> = Box::new(NotASpeaker("x".into()));
+        assert!(!no_answer_on("192.0.2.99", &*not, true).contains("Local Network"), "an address that answered needs no network setting");
     }
 
     /// A network that finds nothing by search but still has the speaker at its address.

@@ -620,7 +620,7 @@ fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &c
 #[cfg(feature = "measure")]
 fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, st: &crate::domain::State, uri: &str, age: u64) -> Outcome {
     use crate::domain::measurement::{needs_play, restore_target};
-    use crate::domain::player::source_label;
+    use crate::domain::player::{is_tv, plain_source_label};
 
     let mut plan = crate::domain::note::plan_measure(m, st, uri, age);
     let (mut restored, mut failed, mut by_hand, mut info) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -659,7 +659,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     }
     if plan.source {
         let target = restore_target(m.media.clone(), m.ours.as_deref(), m.fallback.clone());
-        let label = clean_text(&source_label(&target.uri));
+        let label = clean_text(&plain_source_label(&target.uri));
         let set = retry(|| sp.set_media(&target));
         if set.is_ok() && needs_play(&target.uri) {
             let _ = sp.play();
@@ -673,7 +673,13 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
                 }
                 info.push(msg!("recover-measure-start-by-hand", what = clean_text(what), now = label.clone()));
             }
-            None => step(msg!("recover-item-source", label = label), set),
+            // a queue or a line-in is selected again, and only the TV starts by itself
+            None => {
+                if set.is_ok() && !needs_play(&target.uri) {
+                    info.push(source_not_started(&target.uri));
+                }
+                step(msg!("recover-item-source", label = label), set)
+            }
         }
     }
     if plan.group {
@@ -684,7 +690,27 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
             }
         }
     }
+    // A run killed while the quiet room was recorded (or after everything was put back, before the note went) has stopped
+    // what played: the speaker is not on our noise and nothing of ours is left to put back, but the person is told what
+    // to do about the silence. Not said next to a line about something that is still changed.
+    if !plan.source && plan.volume.is_none() && plan.setting.is_none() && plan.unread.is_none() && !plan.group && !plan.group_unread && plan.theirs.is_empty() && st.transport != "PLAYING" {
+        // The TV input is started again, as a run that ends by itself does: it is still the TV input and the speaker is
+        // stopped, not paused (a pause is the person's) and not playing something else. If it does not start, the
+        // person is told it stays stopped.
+        let tv_stopped = st.transport == "STOPPED" && is_tv(uri) && m.media.as_ref().is_some_and(|x| is_tv(&x.uri));
+        if tv_stopped && sp.play().is_ok() && sp.transport().is_ok_and(|t| t == "PLAYING") {
+            restored.push(msg!("recover-item-tv-start"));
+        } else {
+            info.push(msg!("recover-measure-stopped", room = clean_text(room)));
+        }
+    }
     Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info }
+}
+
+/// Said after a measurement was cut short in the noise: the speaker is on this source again but it was not started.
+#[cfg(feature = "measure")]
+fn source_not_started(uri: &str) -> String {
+    msg!("recover-measure-source-stopped", kind = crate::domain::player::source_kind(uri).0)
 }
 
 /// An announcement that was cut short: the volumes still at what we set, and the source while the speaker still holds
@@ -788,6 +814,32 @@ mod tests {
     use crate::domain::note::Note;
 
     const ME: &str = "RINCON_FAKE01400";
+
+    /// Every kind of source says a whole sentence that starts with a capital, in English and in Dutch.
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_source_that_is_not_started_is_said_as_a_whole_sentence_for_every_kind() {
+        let uris = [
+            ("queue", "x-rincon-queue:RINCON_X#0"),
+            ("line-in", "x-rincon-stream:RINCON_X"),
+            ("radio", "x-rincon-mp3radio://s.example/live"),
+            ("session", "x-sonos-vli:RINCON_X01400:2,spotify:6f3a9c"),
+            ("unknown", ""),
+        ];
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                for (kind, uri) in uris {
+                    let said = source_not_started(uri);
+                    assert!(said.chars().next().is_some_and(char::is_uppercase), "{language} {kind}: {said}");
+                    assert!(said.ends_with('.') && !said.contains('{') && !said.contains("  "), "{language} {kind}: {said}");
+                }
+            });
+        }
+        crate::i18n::tests::in_language("en", || {
+            assert!(source_not_started("x-rincon-queue:RINCON_X#0").starts_with("The queue is selected again, but it is not started."));
+            assert!(source_not_started("x-rincon-stream:RINCON_X").starts_with("The line-in is selected again, but it is not started."));
+        });
+    }
 
     fn auto_note() -> Note {
         Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None, played: None } }
