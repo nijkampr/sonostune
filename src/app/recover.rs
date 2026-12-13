@@ -620,7 +620,7 @@ fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &c
 #[cfg(feature = "measure")]
 fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, st: &crate::domain::State, uri: &str, age: u64) -> Outcome {
     use crate::domain::measurement::{needs_play, restore_target};
-    use crate::domain::player::source_label;
+    use crate::domain::player::{is_tv, plain_source_label};
 
     let mut plan = crate::domain::note::plan_measure(m, st, uri, age);
     let (mut restored, mut failed, mut by_hand, mut info) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -659,7 +659,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     }
     if plan.source {
         let target = restore_target(m.media.clone(), m.ours.as_deref(), m.fallback.clone());
-        let label = clean_text(&source_label(&target.uri));
+        let label = clean_text(&plain_source_label(&target.uri));
         let set = retry(|| sp.set_media(&target));
         if set.is_ok() && needs_play(&target.uri) {
             let _ = sp.play();
@@ -694,7 +694,15 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     // what played: the speaker is not on our noise and nothing of ours is left to put back, but the person is told what
     // to do about the silence. Not said next to a line about something that is still changed.
     if !plan.source && plan.volume.is_none() && plan.setting.is_none() && plan.unread.is_none() && !plan.group && !plan.group_unread && plan.theirs.is_empty() && st.transport != "PLAYING" {
-        info.push(msg!("recover-measure-stopped", room = clean_text(room)));
+        // The TV input is started again, as a run that ends by itself does: it is still the TV input and the speaker is
+        // stopped, not paused (a pause is the person's) and not playing something else. If it does not start, the
+        // person is told it stays stopped.
+        let tv_stopped = st.transport == "STOPPED" && is_tv(uri) && m.media.as_ref().is_some_and(|x| is_tv(&x.uri));
+        if tv_stopped && sp.play().is_ok() && sp.transport().is_ok_and(|t| t == "PLAYING") {
+            restored.push(msg!("recover-item-tv-start"));
+        } else {
+            info.push(msg!("recover-measure-stopped", room = clean_text(room)));
+        }
     }
     Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info }
 }

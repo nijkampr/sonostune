@@ -18,7 +18,7 @@ use crate::domain::measurement::{
 use crate::domain::note::{back_of, kind_of, Back, Job, Layout, Measure, Note};
 use crate::domain::Change;
 use crate::domain::now::clean_text;
-use crate::domain::player::{is_tv, source_label};
+use crate::domain::player::{is_tv, plain_source_label, source_kind};
 use crate::domain::{Family, Media, Setting, State, Value};
 use crate::i18n::{list_and, msg};
 use crate::R;
@@ -334,12 +334,12 @@ pub fn measure_staged(
         }
     }
 
-    // set by the run when it told the speaker to stop what plays, so the closing words follow what was done
-    let stopped_it = Cell::new(false);
+    // set by the run: what it saw of the speaker stopping, so the closing words only claim what was seen
+    let stopped_it = Cell::new(Stop::Not);
     // whatever happens inside, including a bug that panics, we get here and
     // put the speaker back
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run(sp, host, open_mic, &before, o, cancel, log, stage, &stopped_it)
+        run(sp, host, open_mic, &before, &prev.uri, o, cancel, log, stage, &stopped_it)
     }))
     .unwrap_or_else(|_| Err(msg!("measure-internal").into()))
     // the seat is kept with the result on every way out, so a result that could not be saved shows it too
@@ -368,7 +368,8 @@ pub fn measure_staged(
         let _ = retry(|| sp.write(setting, was));
     }
     // what played before is said again at the end, with what to do: only the TV starts by itself
-    let (was_session, was_label) = (crate::domain::session::Session::of(&prev.uri).is_some(), clean_text(&source_label(&prev.uri)));
+    let (was_kind, was_name) = source_kind(&prev.uri);
+    let (was_session, was_name) = (was_kind == "session", clean_text(&was_name));
     let target = restore_target(Some(prev), ours.as_deref(), fallback);
     let set = retry(|| sp.set_media(&target));
     if set.is_ok() && needs_play(&target.uri) {
@@ -377,7 +378,7 @@ pub fn measure_staged(
     // read it back rather than trust the write
     let now = sp.media().map(|x| x.uri).unwrap_or_default();
     let stuck = ours.as_deref().is_some_and(|o| now.starts_with(o));
-    let label = clean_text(&source_label(&target.uri));
+    let label = clean_text(&plain_source_label(&target.uri));
     // what is not back, in words for the person, each with what to do; the log line below keeps the short form
     let mut problems: Vec<String> = Vec::new();
     let source = if let Err(e) = set {
@@ -386,7 +387,7 @@ pub fn measure_staged(
         msg!("measure-source-not-restored", why = e.to_string())
     } else if stuck {
         problems.push(msg!("measure-still-noise", label = label.as_str()));
-        msg!("measure-source-still", label = clean_text(&source_label(&now)))
+        msg!("measure-source-still", label = clean_text(&plain_source_label(&now)))
     } else if now.is_empty() {
         msg!("measure-source-unverified", label = label.as_str())
     } else {
@@ -425,8 +426,15 @@ pub fn measure_staged(
         Some(Err(_)) => log(&msg!("measure-put-back-group", setting = tp, volume = vol, source = source, group = msg!("measure-group-not-restored"))),
     }
 
-    if stopped_it.get() && (was_session || !needs_play(&target.uri)) {
-        log(&msg!("measure-log-start-again", source = was_label.as_str(), kind = if was_session { "session" } else { "other" }));
+    // Only what was seen is said. The TV input is started again by the put-back, so it needs no words. The music is said to
+    // be stopped when the speaker was seen to stop it and says so after the put-back too.
+    if stopped_it.get() != Stop::Not && (was_session || !needs_play(&target.uri)) {
+        let still_stopped = sp.transport().is_ok_and(|t| t != "PLAYING" && t != "TRANSITIONING");
+        if stopped_it.get() == Stop::Seen && still_stopped {
+            log(&msg!("measure-log-start-again", kind = was_kind, source = was_name.as_str()));
+        } else {
+            log(&msg!("measure-log-stop-unconfirmed", kind = was_kind, source = was_name.as_str()));
+        }
     }
     let by_hand = match group {
         Some(Err(by_hand)) => Some(by_hand),
@@ -513,11 +521,12 @@ fn run(
     host: &dyn MediaHost,
     open_mic: &mut dyn FnMut() -> R<Box<dyn Microphone>>,
     before: &State,
+    prev_uri: &str,
     o: &Opts,
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
     stage: &mut dyn FnMut(Stage),
-    stopped_it: &Cell<bool>,
+    stopped_it: &Cell<Stop>,
 ) -> R<Curve> {
     let stopped = || -> R<()> {
         if cancel.load(Ordering::SeqCst) {
@@ -533,7 +542,7 @@ fn run(
     // The microphone is open first, so one that won't open never costs the person their music. What plays is stopped before
     // the quiet room is recorded: music in it would count as the room's noise. The note a killed run needs, with the
     // source in it, was saved before `run` was called.
-    quiet_the_room(sp, before, stopped_it, cancel, log)?;
+    quiet_the_room(sp, before, prev_uri, stopped_it, cancel, log)?;
     log(&msg!("measure-log-silence", secs = format!("{:.0}", o.secs)));
     stage(Stage::Quiet);
     let floor = mic.capture_or_stop(o.secs, cancel);
@@ -617,45 +626,72 @@ fn run(
     })
 }
 
+/// What the run saw of the speaker stopping, for the words at the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// Nothing was stopped: the source was not playing, or it is a TV that sends no sound.
+    Not,
+    /// The speaker was asked to stop and it was not seen to: the state could not be read, or the run was stopped first.
+    Unconfirmed,
+    /// The speaker was asked to stop and was seen to be stopped (or the TV sound was seen to be gone).
+    Seen,
+}
+
 /// Stop what plays, so the quiet room is recorded without it. A source that goes on after the stop is refused: a floor
 /// with sound in it would be taken for a quiet room. On the TV input the speaker says PLAYING whether or not the TV
 /// sends sound, so there it is the format the TV sends that counts (read again: the state from the start can be old):
 /// a silent TV needs no stop and is never refused. Anywhere else it is the transport. A speaker that can't be asked
-/// is asked to stop anyway, and not refused, because it is not known to be playing.
-fn quiet_the_room(sp: &dyn Speaker, before: &State, stopped_it: &Cell<bool>, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> R<()> {
+/// (before or after the stop, the transport or the TV format) is asked to stop anyway and not refused, because it is not
+/// known to be playing; `stopped_it` then says it was not seen. `prev_uri` is what played when the run started, for the
+/// words when the source can't be read again.
+fn quiet_the_room(sp: &dyn Speaker, before: &State, prev_uri: &str, stopped_it: &Cell<Stop>, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> R<()> {
     let media = sp.media().ok();
     let on_tv = before.caps.tv && media.as_ref().map_or(before.now_is_tv, |m| is_tv(&m.uri));
-    // Some(true): sound still comes in. None: the speaker can't say.
-    let sounding = || -> Option<bool> {
+    // Some(true): sound still comes in. None: the speaker can't say. Before the stop the state from the start stands in
+    // for a TV format that can't be read; after it, what is not read is not known.
+    let sounding = |first: bool| -> Option<bool> {
         if on_tv {
-            let format = sp.input_format().unwrap_or(before.format);
+            let format = match sp.input_format() {
+                Ok(f) => f,
+                Err(_) if first => before.format,
+                Err(_) => return None,
+            };
             Some(!matches!(format.family(), Family::Silent))
         } else {
             sp.transport().ok().map(|t| t == "PLAYING" || t == "TRANSITIONING")
         }
     };
-    let known = match sounding() {
+    let known = match sounding(true) {
         Some(false) => return Ok(()),
         other => other.is_some(),
     };
-    let label = media.map(|m| clean_text(&source_label(&m.uri))).unwrap_or_default();
-    log(&msg!("measure-log-stopping", source = label.as_str(), kind = if on_tv { "tv" } else { "other" }));
+    let uri = media.map(|m| m.uri).unwrap_or_else(|| prev_uri.to_string());
+    let (kind, name) = source_kind(&uri);
+    let name = clean_text(&name);
+    log(&msg!("measure-log-stopping", kind = kind, source = name.as_str()));
     // a stop that fails is judged by what the speaker does next, not by the answer
     let _ = sp.stop();
-    stopped_it.set(true);
+    stopped_it.set(Stop::Unconfirmed);
     if !known {
         return Ok(());
     }
     let end = Instant::now() + stop_wait();
     loop {
-        if sounding() != Some(true) {
-            return Ok(());
+        match sounding(false) {
+            Some(false) => {
+                stopped_it.set(Stop::Seen);
+                return Ok(());
+            }
+            None => return Ok(()),
+            Some(true) => {}
         }
         if cancel.load(Ordering::SeqCst) {
             return Ok(());
         }
         if Instant::now() >= end {
-            return Err(msg!("measure-wont-stop", source = label.as_str()).into());
+            // refused: the words are the error's, not the closing lines'
+            stopped_it.set(Stop::Not);
+            return Err(msg!("measure-wont-stop", kind = kind, source = name.as_str()).into());
         }
         sleep(Duration::from_millis(100));
     }
@@ -1761,9 +1797,9 @@ mod tests {
             let mut lines = Vec::new();
             measure(&sp, &host, &store, &mut open, &o, &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
             let before = lines.iter().position(|l| l.starts_with("stopping ")).expect("it says it stops the music");
-            assert!(lines[before].contains("stays stopped afterwards") && lines[before].contains("start it again yourself"), "{}", lines[before]);
+            assert_eq!(lines[before], "stopping the queue for the quiet room. sonostune does not start it again afterwards");
             let after = lines.iter().find(|l| l.contains("is stopped. Start it again")).expect("it says the music is stopped, after the run");
-            assert!(after.contains("Sonos app"), "{after}");
+            assert_eq!(after, "The queue is stopped. Start it again yourself, in the Sonos app.");
             let seen = seen.lock().unwrap().clone();
             assert_eq!(seen.first().map(String::as_str), Some("open PLAYING"), "the microphone opens before anything is stopped (null {null}): {seen:?}");
             assert_eq!(seen.get(1).map(String::as_str), Some("capture STOPPED"), "the quiet room is recorded with nothing playing (null {null}): {seen:?}");
@@ -1826,8 +1862,12 @@ mod tests {
         let tv = sp.media().unwrap().uri;
         let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
         let mut open = spy(&sp, &seen, false);
-        let e = measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("would not stop") && e.contains("turn the TV sound off"), "{e}");
+        let mut lines = Vec::new();
+        let e = measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap_err().to_string();
+        assert_eq!(e, "The TV is still sending sound after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Turn the TV sound off or switch the TV off, then try again.");
+        // the whole of what the person reads: the microphone, the stop, the put-back, and nothing that says the TV is stopped
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].starts_with("mic: ") && lines[1] == "stopping the TV sound for the quiet room (the TV input is started again afterwards)" && lines[2].starts_with("put back: "), "{lines:?}");
         assert_eq!(*seen.lock().unwrap(), vec!["open PLAYING".to_string()], "nothing was recorded");
         assert_eq!((sp.media().unwrap().uri, sp.state().volume, store.note_count()), (tv, 30, 0));
     }
@@ -1838,8 +1878,12 @@ mod tests {
         sp.ignore_stop(true);
         let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
         let mut open = spy(&sp, &seen, false);
-        let e = measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("would not stop") && e.contains("Pause it in the Sonos app") && e.contains("try again"), "{e}");
+        let mut lines = Vec::new();
+        let e = measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap_err().to_string();
+        assert_eq!(e, "The queue was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.");
+        // the whole of what the person reads: it never says the queue is stopped, and the put-back line is the last one
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].starts_with("mic: ") && lines[1] == "stopping the queue for the quiet room. sonostune does not start it again afterwards" && lines[2].starts_with("put back: "), "{lines:?}");
         assert_eq!(*seen.lock().unwrap(), vec!["open PLAYING".to_string()], "nothing was recorded");
         assert!(sp.volumes_written().iter().all(|&v| v == 30), "no noise volume was set: {:?}", sp.volumes_written());
         assert_eq!((sp.media().unwrap().uri.as_str(), sp.state().volume, store.note_count(), store.curve_count()), (QUEUE, 30, 0, 0));
@@ -2001,6 +2045,233 @@ mod tests {
         assert!(!lines.iter().any(|l| l.starts_with("stopping ") || l.contains("is stopped. Start it again")), "{lines:?}");
     }
 
+    // ---- what a person is told, for every source and every ending
+
+    /// Run with this speaker and return the lines and the error.
+    fn told(sp: &Arc<FakeSpeaker>, o: &Opts) -> (Vec<String>, Option<String>) {
+        let (host, store) = (FakeHost::default(), MemStore::default());
+        let mut lines = Vec::new();
+        let mut open = mic;
+        let r = measure(sp.as_ref(), &host, &store, &mut open, o, &AtomicBool::new(false), &mut |l| lines.push(l.to_string()));
+        (lines, r.err().map(|e| e.to_string()))
+    }
+
+    #[test]
+    fn a_radio_station_is_named_as_the_radio_and_its_address_is_never_shown() {
+        let sp = room_playing(RADIO);
+        let (lines, e) = told(&sp, &forced());
+        assert!(e.is_none(), "{e:?}");
+        assert!(lines.iter().any(|l| l == "stopping the radio for the quiet room. sonostune does not start it again afterwards"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "The radio is stopped. Start it again yourself, in the Sonos app."), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "put back: Trueplay on, volume 30, source radio"), "{lines:?}");
+        let sp = room_playing(RADIO);
+        sp.ignore_stop(true);
+        let (_, e) = told(&sp, &forced());
+        let e = e.expect("a station that will not stop is refused");
+        assert!(e.starts_with("The radio was still playing") && !e.contains("x-sonosapi") && !e.contains("sid="), "{e}");
+    }
+
+    #[test]
+    fn each_source_that_will_not_stop_gets_its_own_advice() {
+        for (uri, want) in [
+            (QUEUE, "Pause it in the Sonos app"),
+            (RADIO, "Pause it in the Sonos app"),
+            (LINE_IN, "Switch off what is plugged into the line-in"),
+            (WEB, "What played (an internet stream) was still playing"),
+            ("", "The speaker was still playing after it was asked to stop"),
+        ] {
+            let sp = room_playing(uri);
+            sp.ignore_stop(true);
+            let (_, e) = told(&sp, &forced());
+            let e = e.unwrap_or_else(|| panic!("{uri} is refused"));
+            assert!(e.contains(want) && !e.contains("TV"), "{uri}: {e}");
+        }
+        let sp = room_playing(SPOTIFY);
+        sp.ignore_stop(true);
+        let (_, e) = told(&sp, &Opts { anyway: true, ..forced() });
+        let e = e.expect("Spotify that will not stop is refused");
+        assert!(e.starts_with("Spotify was still playing") && e.contains("Pause it in that app, then try again."), "{e}");
+        let tv = tv_room(33554434);
+        tv.ignore_stop(true);
+        let (_, e) = told(&tv, &forced());
+        assert!(e.unwrap().contains("Turn the TV sound off"), "the TV keeps its own advice");
+    }
+
+    #[test]
+    fn a_speaker_that_cannot_be_read_is_asked_to_stop_and_never_said_to_be_stopped() {
+        let sp = room_playing(QUEUE);
+        sp.fail_transport(true);
+        let (lines, _) = told(&sp, &forced());
+        assert!(lines.iter().any(|l| l.starts_with("stopping the queue")), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "The speaker was asked to stop what played, but sonostune could not check that it did. If it is stopped, start it again yourself, in the Sonos app."), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains(" is stopped. Start it again")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_tv_format_that_cannot_be_read_after_the_stop_is_not_taken_for_sound_that_stays() {
+        // before the fix the format from the start (sound coming in) was used, and the run was refused for sound it never heard
+        let sp = tv_room(33554434);
+        sp.fail_format_when_stopped(true);
+        let (lines, e) = told(&sp, &forced());
+        assert!(e.is_none(), "not refused on a guess: {e:?}");
+        assert!(lines.iter().any(|l| l.starts_with("stopping the TV sound")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("is stopped") || l.contains("would not stop")), "the TV comes back by itself and nothing is claimed: {lines:?}");
+        assert_eq!(sp.media().unwrap().uri, sp.player().tv_uri());
+    }
+
+    #[test]
+    fn a_person_who_stops_before_the_speaker_was_seen_to_stop_is_not_told_it_is_stopped() {
+        // the stop is asked and the speaker goes on playing: the person stops the run before the speaker gave in
+        let sp = room_playing(QUEUE);
+        sp.ignore_stop(true);
+        let (host, store, cancel) = (FakeHost::default(), MemStore::default(), AtomicBool::new(false));
+        let mut lines = Vec::new();
+        let mut open = mic;
+        let _ = measure(sp.as_ref(), &host, &store, &mut open, &forced(), &cancel, &mut |l| {
+            if l.starts_with("stopping ") {
+                cancel.store(true, Ordering::SeqCst);
+            }
+            lines.push(l.to_string());
+        });
+        assert!(!lines.iter().any(|l| l.contains(" is stopped. Start it again")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("could not check that it did")), "{lines:?}");
+    }
+
+    const RADIO: &str = "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0";
+    const SPOTIFY: &str = "x-sonos-vli:RINCON_FAKE01400:2,spotify:secret-account-1234";
+    const AIRPLAY: &str = "x-sonos-vli:RINCON_FAKE01400:2,airplay:secret-account-1234";
+    const LINE_IN: &str = "x-rincon-stream:RINCON_FAKE01400";
+    const SERVICE_TRACK: &str = "x-sonos-http:song%3a123.mp4?sid=204&flags=8224&sn=1";
+    const WEB: &str = "http://192.0.2.50:5000/stream?token=secret-account-1234";
+
+    /// A room that plays this address.
+    fn room_playing(uri: &str) -> Arc<FakeSpeaker> {
+        let sp = music_room();
+        if crate::domain::Session::of(uri).is_some() {
+            sp.plays_session(uri);
+        } else {
+            sp.set_media(&crate::domain::Media { uri: uri.into(), meta: "<DIDL-Lite>SECRET</DIDL-Lite>".into() }).unwrap();
+        }
+        sp.edit(|s| s.transport = "PLAYING".into());
+        sp
+    }
+
+    /// Every source a room can be on, and how the speaker is told to behave. The TV rows are the TV input with and without sound.
+    fn every_source() -> Vec<(&'static str, Arc<FakeSpeaker>)> {
+        let tv_sound = tv_room(33554434);
+        tv_sound.stop_silences_tv(true);
+        let tv_stuck = tv_room(33554434);
+        tv_stuck.ignore_stop(true);
+        let tv_unreadable = tv_room(33554434);
+        tv_unreadable.fail_format_when_stopped(true);
+        let transport_unreadable = room_playing(SERVICE_TRACK);
+        transport_unreadable.fail_transport(true);
+        vec![
+            ("silent TV", tv_room(0)),
+            ("TV with sound that stops", tv_sound),
+            ("TV with sound that stays", tv_stuck),
+            ("TV format unreadable after the stop", tv_unreadable),
+            ("queue", room_playing(QUEUE)),
+            ("track from a music service", room_playing(SERVICE_TRACK)),
+            ("radio", room_playing(RADIO)),
+            ("Spotify app", room_playing(SPOTIFY)),
+            ("AirPlay", room_playing(AIRPLAY)),
+            ("line-in", room_playing(LINE_IN)),
+            ("web stream", room_playing(WEB)),
+            ("following another room", room_playing("x-rincon:RINCON_OTHER01400")),
+            ("nothing", room_playing("")),
+            ("transport unreadable", transport_unreadable),
+        ]
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Finished,
+        StoppedByPerson,
+        StopRefused,
+        Failed,
+        KilledAndRecovered,
+    }
+
+    /// Everything a person reads from one run: the lines, the error, and what the next start says after a kill.
+    struct Told {
+        lines: Vec<String>,
+        error: Option<String>,
+        recovered: Option<String>,
+        transport: String,
+    }
+
+    impl Told {
+        fn all(&self) -> Vec<&str> {
+            self.lines.iter().map(String::as_str).chain(self.error.as_deref()).chain(self.recovered.as_deref()).collect()
+        }
+        fn says(&self, part: &str) -> bool {
+            self.all().iter().any(|l| l.contains(part))
+        }
+    }
+
+    fn run_to(sp: &Arc<FakeSpeaker>, end: End) -> Told {
+        let (host, store) = (FakeHost { fail: matches!(end, End::Failed), ..FakeHost::default() }, MemStore::default());
+        let cancel = AtomicBool::new(false);
+        let mut lines = Vec::new();
+        let mut open = mic;
+        if matches!(end, End::StopRefused) {
+            sp.ignore_stop(true);
+        }
+        if matches!(end, End::KilledAndRecovered) {
+            // a run that ends before the quiet room (it was refused) leaves nothing to recover
+            let Some(d) = try_die_in_quiet_room(sp, &Opts { anyway: true, ..forced() }) else {
+                return Told { lines: Vec::new(), error: None, recovered: None, transport: sp.state().transport };
+            };
+            let (dead, store) = left_behind(&d, FakeSpeaker::new());
+            dead.edit(|s| s.transport = d.state.transport.clone());
+            let recovered = match recover::recover_locked(&dead, &store) {
+                Recovery::Done(m) => m,
+                Recovery::Pending(m) => Some(m),
+                Recovery::Nothing => None,
+            };
+            return Told { lines: Vec::new(), error: None, recovered, transport: dead.state().transport };
+        }
+        let r = measure(sp.as_ref(), &host, &store, &mut open, &Opts { anyway: true, ..forced() }, &cancel, &mut |l| {
+            if matches!(end, End::StoppedByPerson) && l.contains("(silence)") {
+                cancel.store(true, Ordering::SeqCst);
+            }
+            lines.push(l.to_string());
+        });
+        Told { lines, error: r.err().map(|e| e.to_string()), recovered: None, transport: sp.state().transport }
+    }
+
+    /// The table: every source against every ending, read as a person would. Nothing may show an address or an account
+    /// name, and nothing may say the music is stopped in the same breath as it would not stop.
+    #[test]
+    fn every_source_and_every_ending_tells_the_truth_and_shows_no_address() {
+        let ends = [End::Finished, End::StoppedByPerson, End::StopRefused, End::Failed, End::KilledAndRecovered];
+        for end in ends {
+            for (name, _) in every_source() {
+                // each run gets its own speaker, built again
+                let sp = every_source().into_iter().find(|(n, _)| *n == name).unwrap().1;
+                let told = run_to(&sp, end);
+                println!("\n=== {name} / {end:?}");
+                for l in told.all() {
+                    println!("  | {l}");
+                }
+                for l in told.all() {
+                    for bad in ["x-", "://", "sid=", "RINCON", "secret", "flags=", "token", "DIDL", "spotify:", "airplay:"] {
+                        assert!(!l.contains(bad), "{name} / {end:?} shows {bad}: {l}");
+                    }
+                }
+                let stopped = told.says(" is stopped. Start it again");
+                let refused = told.error.as_deref().is_some_and(|e| e.contains("still playing") || e.contains("still sending"));
+                let unsure = told.says("could not check that it did");
+                assert!(!(stopped && refused) && !(stopped && unsure), "{name} / {end:?} contradicts itself: {:?}", told.all());
+                assert!(!(refused && told.says("stays stopped")), "{name} / {end:?}: {:?}", told.all());
+                if stopped && !matches!(end, End::KilledAndRecovered) {
+                    assert_ne!(told.transport, "PLAYING", "{name} / {end:?} says it is stopped, and it plays");
+                }
+            }
+        }
+    }
+
     // ---- a run that is killed: the note, and the next start
 
     /// What a run that is killed in its first pass leaves behind: the note it kept, and the speaker as it stood.
@@ -2026,6 +2297,11 @@ mod tests {
 
     /// The same for a run killed while the quiet room is recorded: the music is stopped and nothing else is changed.
     fn die_in_quiet_room(sp: &FakeSpeaker, o: &Opts) -> Died {
+        try_die_in_quiet_room(sp, o).expect("it reached the quiet room")
+    }
+
+    /// The same, or none when the run ended before the quiet room.
+    fn try_die_in_quiet_room(sp: &FakeSpeaker, o: &Opts) -> Option<Died> {
         let (host, store) = (FakeHost::default(), MemStore::default());
         let mut died = None;
         let mut mic = mic;
@@ -2034,7 +2310,7 @@ mod tests {
                 died = Some(Died { note: store.note_text(ME).expect("a note while measuring"), state: sp.state(), media: sp.media().unwrap() });
             }
         });
-        died.expect("it reached the quiet room")
+        died
     }
 
     /// \`base\` as the killed run left it, with its note in a fresh store.
@@ -2044,7 +2320,11 @@ mod tests {
             s.trueplay = d.state.trueplay;
             (s.loudness, s.night, s.sub, s.surround, s.height, s.bass, s.treble) = (d.state.loudness, d.state.night, d.state.sub, d.state.surround, d.state.height, d.state.bass, d.state.treble);
         });
-        base.set_media(&d.media).unwrap();
+        if crate::domain::Session::of(&d.media.uri).is_some() {
+            base.plays_session(&d.media.uri);
+        } else {
+            base.set_media(&d.media).unwrap();
+        }
         let store = MemStore::default();
         store.put_note_text(ME, &d.note);
         (base, store)
@@ -2275,6 +2555,86 @@ mod tests {
         let (dead, store) = left_behind(&d, base);
         dead.edit(|s| s.transport = "STOPPED".into());
         (dead, store)
+    }
+
+    /// The killed run's note with one thing changed in it.
+    fn with_note(d: &Died, f: impl FnOnce(&mut crate::domain::note::Measure)) -> Died {
+        let mut note = crate::domain::note::Note::from_text(&d.note).unwrap();
+        let crate::domain::note::Job::Measure(m) = &mut note.job else { panic!("a measurement note") };
+        f(m);
+        Died { note: note.to_text(), state: d.state.clone(), media: d.media.clone() }
+    }
+
+    fn measure_of(d: &Died) -> crate::domain::note::Measure {
+        let crate::domain::note::Job::Measure(m) = crate::domain::note::Note::from_text(&d.note).unwrap().job else { panic!("a measurement note") };
+        *m
+    }
+
+    /// What the next start says when only one of the volume, the source and the measured setting is still ours and the
+    /// speaker is stopped. The music line ("it stays stopped") must not be said next to a line about what was put back.
+    #[test]
+    fn the_music_line_is_not_said_next_to_something_that_is_still_changed() {
+        let d = die_in_quiet_room(&music_room(), &Opts { vol: Some(40), ..forced() });
+        let m = measure_of(&d);
+        assert_ne!(m.volume, m.set_volume, "the noise volume differs, so the volume can be ours");
+        let ours = m.ours.clone().expect("the note knows what our noise looks like");
+        let (volume, setting) = (m.set_volume, if m.change.first != m.was { m.change.first } else { m.change.second });
+        // only the volume is still ours
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        dead.edit(|s| {
+            s.volume = volume;
+            s.transport = "STOPPED".into();
+        });
+        let text = said(recover::recover_locked(&dead, &store));
+        assert!(text.contains("volume") && !text.contains("stays stopped"), "volume: {text}");
+        // only the source is still ours
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        dead.edit(|s| s.transport = "STOPPED".into());
+        dead.set_media(&crate::domain::Media { uri: format!("{ours}pink.wav"), meta: String::new() }).unwrap();
+        let text = said(recover::recover_locked(&dead, &store));
+        assert!(text.contains("source") && !text.contains("stays stopped"), "source: {text}");
+        // only the measured setting is still ours: the note says it is open, and the volume and the source are back
+        let open = with_note(&d, |m| m.open_setting = true);
+        let (dead, store) = left_behind(&open, FakeSpeaker::new());
+        dead.edit(|s| {
+            s.transport = "STOPPED".into();
+            s.trueplay = if setting == Value::On(true) { Trueplay::On } else { Trueplay::Off };
+        });
+        assert_ne!(dead.read().unwrap().value(Setting::Trueplay), Some(m.was), "the setting is not what it was");
+        let text = said(recover::recover_locked(&dead, &store));
+        assert!(text.contains("Trueplay") && !text.contains("stays stopped"), "setting: {text}");
+    }
+
+    #[test]
+    fn a_tv_input_stopped_in_the_quiet_room_is_started_again_at_the_next_start() {
+        let sp = tv_room(33554434);
+        sp.stop_silences_tv(true);
+        let d = die_in_quiet_room(&sp, &forced());
+        assert_eq!(d.state.transport, "STOPPED");
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        dead.edit(|s| s.transport = "STOPPED".into());
+        let text = said(recover::recover_locked(&dead, &store));
+        assert!(text.contains("the TV input, playing again") && !text.contains("stays stopped"), "{text}");
+        assert_eq!(dead.state().transport, "PLAYING");
+        assert_eq!(store.note_count(), 0);
+        // the TV comes back only when nobody else took the speaker: another source, or a pause, is the person's
+        let other = |uri: &str, transport: &str| {
+            let (dead, store) = left_behind(&d, FakeSpeaker::new());
+            dead.set_media(&crate::domain::Media { uri: uri.into(), meta: String::new() }).unwrap();
+            dead.edit(|s| s.transport = transport.into());
+            let shown = recover::recover_locked(&dead, &store);
+            (dead.state().transport, format!("{shown:?}"))
+        };
+        let (transport, shown) = other(QUEUE, "STOPPED");
+        assert_eq!(transport, "STOPPED", "the person put the queue on: {shown}");
+        let (transport, shown) = other(&sp.player().tv_uri(), "PAUSED_PLAYBACK");
+        assert_eq!(transport, "PAUSED_PLAYBACK", "the person paused the TV: {shown}");
+        // a TV that does not start is said to stay stopped
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        dead.edit(|s| s.transport = "STOPPED".into());
+        dead.fail_next_plays(1);
+        let text = said(recover::recover_locked(&dead, &store));
+        assert!(text.contains("stays stopped") && !text.contains("playing again"), "{text}");
     }
 
     #[test]
