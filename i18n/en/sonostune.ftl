@@ -4411,7 +4411,7 @@ subfit-column-now = sub { $level } (now)
 subfit-uneven-label = uneven
 
 # { $from } and { $to } are frequencies in Hz.
-subfit-heading = How even the sound is from { $from } to { $to } Hz for each sub level, in dB, with the average of those bands taken out. The number after the plus or minus is how far to trust it. The last row is how uneven each level is: lower is flatter.
+subfit-heading = How even the sound is from { $from } to { $to } Hz for each sub level, in dB, with the average and the slope of those bands taken out. The number after the plus or minus is how far to trust it. The last row is how uneven each level is: lower is flatter.
 
 # { $level } is a sub level like +4. { $from } and { $to } are frequencies in Hz. { $better } is a number of dB.
 subfit-winner = The sub at { $level } is the flattest between { $from } and { $to } Hz. It is { $better } dB smoother than the next best.
@@ -4419,8 +4419,7 @@ subfit-winner = The sub at { $level } is the flattest between { $from } and { $t
 # { $level } is a sub level like +4.
 subfit-winner-now = The sub is already at the flattest level, { $level }. Nothing to change.
 
-# { $flag } is an option: keep it as it is.
-subfit-no-winner = No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or measure again with more rounds ({ $flag }).
+subfit-no-winner = No clear winner. The sub levels differ by less than this measurement can tell apart. A microphone on a computer or phone is not reliable this low, so more rounds will not help. Trust your ears, or run it again with the room as quiet as you can.
 
 # { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
 subfit-too-few = The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the microphone closer to the sub, or measure a little louder ({ $flag }), then try again.
@@ -4863,7 +4862,7 @@ window-subfit-button = find the best sub level
 window-subfit-tip = Plays the noise at a few sub levels, one after the other, and says which one blends best with the bar. The sub goes back to where it was at the end.
 # Heading above the chart of the sub at each level.
 window-subfit-title = the sub at each level
-window-subfit-chart = Each line is the sound across the bass at one sub level, with its average taken out. The flatter the line, the better the sub and the bar blend.
+window-subfit-chart = Each line is the sound across the bass at one sub level, with its average and slope taken out. The flatter the line, the better the sub and the bar blend.
 # Said when no sub level is clearly the flattest. There is no option to type in it.
 window-subfit-no-winner = No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or run the helper again with the room as quiet as you can.
 window-subfit-too-few = The microphone did not hear enough of the bass to judge. Move the computer closer to the sub, or turn the volume up a little, then try again.

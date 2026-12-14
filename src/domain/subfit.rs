@@ -3,6 +3,10 @@
 //! Each step is one measurement of the room with the sub at its current level (the baseline, `off_db`) and at one other
 //! level (`diff_db` louder or quieter than the baseline, with its own confidence band). Levels from separate runs are
 //! never compared raw: they drift between runs. Every candidate is the one baseline plus the difference its own run saw.
+//!
+//! The microphone is not to be trusted in this range (a laptop or phone microphone rolls off in the bass, the same at every
+//! level), and a roll-off is a slope. A level is judged on what is left when the average and the slope of the zone are taken
+//! out, so a level cannot win by cancelling the microphone's roll-off.
 
 use std::collections::HashMap;
 
@@ -25,7 +29,7 @@ pub struct Row {
     pub level: i64,
     /// The level the sub was at when we started.
     pub now: bool,
-    /// The response in each band of the zone, the zone's own average taken out (dB).
+    /// The response in each band of the zone, the zone's own average and slope taken out (dB).
     pub shape_db: Vec<f64>,
     /// The confidence band of each of those, the same one the measurement shows (dB).
     pub wobble_db: Vec<f64>,
@@ -81,10 +85,21 @@ pub fn judge(now: i64, runs: &[(i64, Curve)]) -> Report {
     keys.sort_by(|a, b| base[a].0.total_cmp(&base[b].0));
     let hz: Vec<f64> = keys.iter().map(|k| base[k].0).collect();
 
+    // The shape of a level: its average and its overall slope (against the octave) taken out, and what is left is how
+    // uneven it is. The microphone of a computer or phone rolls off in this range, the same at every level, and it reads as
+    // a slope. A slope is not the microphone's to tell, so it is not judged: a level wins by its bumps and dips.
+    let octave: Vec<f64> = hz.iter().map(|h| h.log2()).collect();
     let spread = |xs: &[f64]| -> (Vec<f64>, f64) {
-        let mean = xs.iter().sum::<f64>() / xs.len().max(1) as f64;
-        let shape: Vec<f64> = xs.iter().map(|x| x - mean).collect();
-        let sd = (shape.iter().map(|d| d * d).sum::<f64>() / xs.len().max(1) as f64).sqrt();
+        let n = xs.len().max(1) as f64;
+        let (mean_x, mean_y) = (octave.iter().sum::<f64>() / n, xs.iter().sum::<f64>() / n);
+        let (mut sxy, mut sxx) = (0.0, 0.0);
+        for (x, y) in octave.iter().zip(xs) {
+            sxy += (x - mean_x) * (y - mean_y);
+            sxx += (x - mean_x) * (x - mean_x);
+        }
+        let slope = if sxx > 0.0 { sxy / sxx } else { 0.0 };
+        let shape: Vec<f64> = octave.iter().zip(xs).map(|(x, y)| y - mean_y - slope * (x - mean_x)).collect();
+        let sd = (shape.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
         (shape, sd)
     };
     let typical = |xs: &[f64]| (xs.iter().map(|x| x * x).sum::<f64>() / xs.len().max(1) as f64).sqrt();
@@ -181,6 +196,45 @@ mod tests {
         // the shape has the zone's average taken out
         for row in &r.rows {
             assert!(row.shape_db.iter().sum::<f64>().abs() < 1e-9);
+        }
+    }
+
+    /// The same curve as heard by a microphone that rolls off below `corner` Hz (second order), the same at every level.
+    fn rolled(corner: f64, mut c: Curve) -> Curve {
+        for b in c.bands.iter_mut() {
+            let m = -10.0 * (1.0 + (corner / b.hz).powi(4)).log10();
+            b.on_db += m;
+            b.off_db += m;
+        }
+        c
+    }
+
+    #[test]
+    fn a_level_that_only_cancels_the_microphones_roll_off_is_not_a_winner() {
+        // a flat room at the starting level (0); the other levels are 4 dB apart, each moving the bass 4 dB per step
+        let steps = [-8, -4, 4, 8];
+        for corner in [60.0, 100.0, 150.0] {
+            let runs: Vec<(i64, Curve)> = steps.iter().map(|&l| (l, rolled(corner, curve(0.0, l as f64, 0.2, 20.0)))).collect();
+            let v = judge(0, &runs).verdict;
+            assert!(!matches!(v, Verdict::Clear { index, .. } if judge(0, &runs).rows[index].level != 0), "corner {corner}: {v:?}");
+        }
+    }
+
+    #[test]
+    fn a_real_difference_is_still_found_through_a_rolled_off_microphone() {
+        // the sub sits 8 dB high at the starting level; at -8 it is right. The microphone rolls off, and still -8 wins.
+        let steps = [-8, -4, 4, 8];
+        for corner in [0.0, 60.0, 100.0] {
+            let make = |l: i64| {
+                let c = curve(8.0, l as f64, 0.2, 20.0);
+                if corner > 0.0 { rolled(corner, c) } else { c }
+            };
+            let runs: Vec<(i64, Curve)> = steps.iter().map(|&l| (l, make(l))).collect();
+            let r = judge(0, &runs);
+            match r.verdict {
+                Verdict::Clear { index, .. } => assert_eq!(r.rows[index].level, -8, "corner {corner}"),
+                v => panic!("corner {corner}: {v:?}"),
+            }
         }
     }
 

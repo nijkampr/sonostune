@@ -178,7 +178,7 @@ impl Outcome {
         }
     }
 
-    /// The curves side by side, then what they say. `flag_pairs` and `flag_volume` are the options a person can add.
+    /// The curves side by side, then what they say.
     pub fn text(&self) -> String {
         let r = &self.report;
         let mut out = vec![msg!("subfit-heading", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"))];
@@ -210,7 +210,7 @@ impl Outcome {
     /// What the result says, for the command line: the same answer as `window_verdict`, with the options to try.
     pub fn verdict_text(&self) -> String {
         match &self.report.verdict {
-            Verdict::NoClear => msg!("subfit-no-winner", flag = "--pairs"),
+            Verdict::NoClear => msg!("subfit-no-winner"),
             Verdict::TooFew => msg!("subfit-too-few", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"), flag = "--volume"),
             _ => self.found_text(),
         }
@@ -567,7 +567,7 @@ mod tests {
     fn a_wobble_bigger_than_the_gap_says_no_clear_winner() {
         let out = run_with(6.0);
         assert_eq!(out.better_level(), None);
-        assert!(out.text().contains("No clear winner") && out.text().contains("--pairs"), "{}", out.text());
+        assert!(out.text().contains("No clear winner") && !out.text().contains("--pairs") && !out.text().contains("more rounds do"), "{}", out.text());
     }
 
     #[test]

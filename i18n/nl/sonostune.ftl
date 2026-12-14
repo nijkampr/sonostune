@@ -4421,7 +4421,7 @@ subfit-column-now = sub { $level } (nu)
 subfit-uneven-label = oneffen
 
 # { $from } and { $to } are frequencies in Hz.
-subfit-heading = Hoe gelijkmatig het geluid is van { $from } tot { $to } Hz bij elk sub-niveau, in dB, met het gemiddelde van die banden eraf. Het getal achter de plus of min zegt hoe ver je het kunt vertrouwen. De laatste rij is hoe oneffen elk niveau is: lager is vlakker.
+subfit-heading = Hoe gelijkmatig het geluid is van { $from } tot { $to } Hz bij elk sub-niveau, in dB, met het gemiddelde en de helling van die banden eraf. Het getal achter de plus of min zegt hoe ver je het kunt vertrouwen. De laatste rij is hoe oneffen elk niveau is: lager is vlakker.
 
 # { $level } is a sub level like +4. { $from } and { $to } are frequencies in Hz. { $better } is a number of dB.
 subfit-winner = De sub op { $level } is het vlakst tussen { $from } en { $to } Hz. Hij is { $better } dB egaler dan de beste daarna.
@@ -4429,8 +4429,7 @@ subfit-winner = De sub op { $level } is het vlakst tussen { $from } en { $to } H
 # { $level } is a sub level like +4.
 subfit-winner-now = De sub staat al op het vlakste niveau, { $level }. Er valt niets te veranderen.
 
-# { $flag } is an option: keep it as it is.
-subfit-no-winner = Geen duidelijke winnaar. De sub-niveaus verschillen minder dan deze meting kan onderscheiden. Vertrouw op je oren, of meet opnieuw met meer rondes ({ $flag }).
+subfit-no-winner = Geen duidelijke winnaar. De sub-niveaus verschillen minder dan deze meting kan onderscheiden. Een microfoon van een computer of telefoon is zo laag niet betrouwbaar, dus meer rondes helpen niet. Vertrouw op je oren, of probeer het opnieuw met de kamer zo stil mogelijk.
 
 # { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
 subfit-too-few = De microfoon hoorde niet genoeg van { $from } tot { $to } Hz om te kunnen oordelen. Zet de microfoon dichter bij de sub, of meet iets harder ({ $flag }), en probeer het opnieuw.
@@ -4913,7 +4912,7 @@ window-subfit-button = zoek het beste subniveau
 window-subfit-tip = Speelt de ruis op een paar subniveaus na elkaar af en zegt welk niveau het best bij de balk past. De sub gaat aan het eind terug naar waar hij stond.
 # Heading above the chart of the sub at each level.
 window-subfit-title = de sub op elk niveau
-window-subfit-chart = Elke lijn is het geluid over de bas op één subniveau, met het gemiddelde eruit gehaald. Hoe vlakker de lijn, hoe beter de sub en de balk bij elkaar passen.
+window-subfit-chart = Elke lijn is het geluid over de bas op één subniveau, met het gemiddelde en de helling eruit gehaald. Hoe vlakker de lijn, hoe beter de sub en de balk bij elkaar passen.
 # Said when no sub level is clearly the flattest. There is no option to type in it.
 window-subfit-no-winner = Geen duidelijke winnaar. De subniveaus verschillen minder dan deze meting kan onderscheiden. Vertrouw op je oren, of draai de hulp opnieuw met de kamer zo stil mogelijk.
 window-subfit-too-few = De microfoon hoorde te weinig van de bas om te kunnen oordelen. Zet de computer dichter bij de sub, of zet het volume iets harder, en probeer het opnieuw.
