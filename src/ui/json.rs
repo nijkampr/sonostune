@@ -1174,6 +1174,8 @@ struct Compare {
     bands_too_quiet: usize,
     bands_without_wobble: usize,
     bands_in_one_file: usize,
+    /// True when some bands changed, but no more than luck alone gives with this many bands: one or two can be chance.
+    changes_within_chance: bool,
     bands: Vec<BandItem>,
     skipped_files: Vec<String>,
 }
@@ -1208,6 +1210,7 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
         bands_too_quiet: r.too_quiet,
         bands_without_wobble: r.no_wobble,
         bands_in_one_file: r.only_in_one,
+        changes_within_chance: r.changes_within_chance(),
         bands: r
             .bands
             .iter()
@@ -2141,6 +2144,7 @@ mod tests {
             assert_eq!((v["before_volume"].as_i64(), v["after_volume"].as_i64()), (Some(12), Some(14)));
             assert_eq!(v["summary"], "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
             assert_eq!(v["bands_judged"], 6);
+            assert_eq!(v["changes_within_chance"], true, "one band of six is what luck gives");
             assert_eq!(v["bands"].as_array().unwrap().len(), 6);
             assert!(said.contains(r#""bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true},{"hz":100.0,"#), "{said}");
             assert_eq!(v["bands"][1]["changed"], false);

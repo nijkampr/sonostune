@@ -608,6 +608,11 @@ window-chart-summary = { $bands ->
     [one] { $real } van { $bands } band is echt veranderd. De meetruis is ±{ $noise } dB.
    *[other] { $real } van { $bands } banden zijn echt veranderd. De meetruis is ±{ $noise } dB.
   }
+# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when that many bands is what luck alone gives. Shown with the next message.
+window-chart-summary-chance = { $bands ->
+    [one] Geen duidelijke verandering. { $real } van { $bands } band bewoog met meer dan de meetruis (±{ $noise } dB), en dat kan toeval zijn.
+   *[other] Geen duidelijke verandering. { $real } van { $bands } banden bewogen met meer dan de meetruis (±{ $noise } dB), en dat een of twee banden bewegen kan toeval zijn.
+  }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
     [one] { $pairs } paar van { $secs } s op volume { $volume }.
@@ -3198,6 +3203,8 @@ cli-curve-quiet = te zacht om te zeggen
 
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = { $changed } van { $total } banden veranderden met meer dan de eigen ruis van de meting (±{ $db } dB, uit twee keer dezelfde instelling spelen)
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when that many bands is what luck alone gives.
+cli-curve-summary-chance = Geen duidelijke verandering: { $changed } van { $total } banden bewogen met meer dan de eigen ruis van de meting (±{ $db } dB), en bij zoveel banden kan het toeval zijn dat er een of twee bewegen.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = verandering van het totale niveau { $db } dB

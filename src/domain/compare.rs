@@ -200,6 +200,11 @@ impl Comparison {
         out
     }
 
+    /// True when some bands count but no more than luck gives among the bands that could be judged: one or two can be chance.
+    pub fn changes_within_chance(&self) -> bool {
+        super::chance::bands_changed(self.bands.iter().filter(|b| b.counts).count(), self.judged) == super::chance::BandsChanged::Chance
+    }
+
     /// True when no band has a wobble to judge by (a file from the first version): nothing can count.
     pub fn cannot_judge(&self) -> bool {
         self.bands.iter().all(|b| !b.wobble_db.is_finite())

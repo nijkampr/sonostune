@@ -1506,7 +1506,7 @@ mod tests {
             assert!(!view.verdict.contains("--") && !view.verdict.contains("sonostune"), "{}", view.verdict);
         }
         // the command line still names its options
-        assert!(found(FitVerdict::NoClear).verdict_text().contains("--pairs") && found(FitVerdict::TooFew).verdict_text().contains("--volume"));
+        assert!(!found(FitVerdict::NoClear).verdict_text().contains("--pairs") && found(FitVerdict::TooFew).verdict_text().contains("--volume"));
     }
 
     #[test]

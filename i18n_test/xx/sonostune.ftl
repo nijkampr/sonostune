@@ -609,6 +609,11 @@ window-chart-summary = { $bands ->
     [one] xx: { $real } of { $bands } band changed for real. Measurement noise is ±{ $noise } dB.
    *[other] xx: { $real } of { $bands } bands changed for real. Measurement noise is ±{ $noise } dB.
   }
+# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when that many bands is what luck alone gives. Shown with the next message.
+window-chart-summary-chance = xx: { $bands ->
+    [one] No clear change. { $real } of { $bands } band moved by more than the measurement noise (±{ $noise } dB), which can be chance.
+   *[other] xx: No clear change. { $real } of { $bands } bands moved by more than the measurement noise (±{ $noise } dB), and one or two moving can be chance.
+  }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
     [one] xx: { $pairs } pair of { $secs } s at volume { $volume }.
@@ -3202,6 +3207,8 @@ cli-curve-quiet = xx: too quiet to tell
 
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = xx: { $changed } of { $total } bands changed by more than the measurement's own noise (±{ $db } dB, from playing the same setting twice)
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when that many bands is what luck alone gives.
+cli-curve-summary-chance = xx: No clear change: { $changed } of { $total } bands moved by more than the measurement's own noise (±{ $db } dB), and with this many bands, one or two moving can be chance.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = xx: overall level change { $db } dB

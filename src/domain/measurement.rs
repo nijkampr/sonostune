@@ -145,6 +145,12 @@ impl Curve {
         self.trusted().map(|t| t.from_hz)
     }
 
+    /// How many bands changed by more than the measurement's own noise, and whether that many is more than luck gives.
+    pub fn bands_changed(&self) -> (usize, super::chance::BandsChanged) {
+        let sig = self.bands.iter().filter(|b| b.significant(self.offset_db)).count();
+        (sig, super::chance::bands_changed(sig, self.bands.len()))
+    }
+
     /// Median null-test error across bands with usable signal.
     pub fn typical_null_db(&self) -> f64 {
         let mut v: Vec<f64> = self.bands.iter().filter(|b| b.snr_db >= 6.0).map(|b| b.null_db).collect();

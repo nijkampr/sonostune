@@ -151,7 +151,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `sleep` (no time) | `active`, `seconds_left` |
 | `suggest` | `result`, `message`, `measured_at`, `age_days`, `note`, `setting`, `from`, `to`, `hz`, `from_hz`, `to_hz`, `db`, `wobble_db`, `tried`, `tried_message` |
 | `version`, `version --check` | `sonostune` (the version you run), `checked` (false for plain `version`, which asks nobody), and, for `--check` only, `latest`, `standing` (`newer`, `same` or `ahead`), `newer` (true or false), `page` (where to download) and `notes` (what is new, null when there are none); all null without `--check`, and `text`, the same sentences the plain output shows. `version --check` asks GitHub once; with `SONOSTUNE_NO_NETWORK=1` it refuses at once |
-| `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files`, and `before_software`, `after_software` and `software_note` (null when a file has no version, or both are the same) |
+| `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `changes_within_chance` (true when some bands changed, but no more than luck alone gives with this many bands: one or two can be chance), `bands`, `skipped_files`, and `before_software`, `after_software` and `software_note` (null when a file has no version, or both are the same) |
 
 **Examples**
 
@@ -184,7 +184,7 @@ $ sonostune --json sleep
 {"version":1,"active":true,"seconds_left":5400}
 
 $ sonostune --json compare
-{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.","note":null,"before_software":null,"after_software":null,"software_note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
+{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.","note":null,"before_software":null,"after_software":null,"software_note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"changes_within_chance":true,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
 ```
 
 **What the fields mean**
