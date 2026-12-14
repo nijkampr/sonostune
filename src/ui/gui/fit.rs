@@ -232,6 +232,19 @@ fn the_modes_follow_the_speaker(window: &narrow::Window, session: &mut Session, 
             problems.push(format!("{language}: a tap on the other music mode queued {:?}", session.waiting(Setting::MusicMode)));
         }
     }
+    // the speech: a tap on the one that is on sends nothing, a tap on another one does
+    let (medium, max) = (msg!("window-speech-med"), msg!("window-speech-max"));
+    session.pretend(|s| s.speech = crate::domain::setting::Speech::Medium);
+    let frame = settled_with_names(window, session, 400.0, Screen::Sound);
+    let before = session.waiting(Setting::Speech);
+    tap_named(window, session, &medium, &frame);
+    if session.waiting(Setting::Speech) != before {
+        problems.push(format!("{language}: a tap on the speech that is already on queued {:?}", session.waiting(Setting::Speech)));
+    }
+    tap_named(window, session, &max, &frame);
+    if session.waiting(Setting::Speech) != Some(Value::Speech(crate::domain::setting::Speech::Max)) {
+        problems.push(format!("{language}: a tap on another speech queued {:?}", session.waiting(Setting::Speech)));
+    }
     problems
 }
 
