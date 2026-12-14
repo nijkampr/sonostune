@@ -21,6 +21,7 @@ mod keys;
 mod music;
 mod panel;
 mod phone;
+mod phone_widgets;
 mod profile_remove;
 mod queue;
 #[cfg(feature = "measure")]
@@ -275,14 +276,26 @@ impl eframe::App for Shared {
     }
 }
 
+/// The window's size and its smallest size, from `SONOSTUNE_SIZE` (like `480x1200`). The window opens 640 by 860 when it is not set: wide enough
+/// for the whole column, since a window narrower than `phone::PHONE_MAX_WIDTH` shows the phone layout. It can't be made narrower than
+/// 400 points, except for a picture (`SONOSTUNE_SHOT`), which may be as narrow as the small phones are, 360.
+fn window_size(asked: Option<&str>, picture: bool) -> ([f32; 2], [f32; 2]) {
+    let smallest = [if picture { 360.0 } else { 400.0 }, 560.0];
+    let size = asked.and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([640.0, 860.0]);
+    // a size that is not a size (not a number, or under the smallest) is the smallest the window may be, which is what it would get anyway
+    let fit = |v: f32, least: f32| if v.is_finite() { v.max(least) } else { least };
+    ([fit(size[0], smallest[0]), fit(size[1], smallest[1])], smallest)
+}
+
 fn native_options() -> eframe::NativeOptions {
-    // SONOSTUNE_SIZE=480x1200 for a tall screenshot; otherwise a phone-ish column
-    let size = std::env::var("SONOSTUNE_SIZE")
-        .ok()
-        .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
-        // wide enough for the whole column: a window narrower than `phone::PHONE_MAX_WIDTH` shows the phone layout
-        .unwrap_or([640.0, 860.0]);
-    let viewport = egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([400.0, 560.0]).with_title("sonostune");
+    // SONOSTUNE_SIZE=480x1200 for a tall screenshot; SONOSTUNE_TEXT_SIZE=2 (0.8 to 2, as the phone's setting) for large text. Both
+    // only for a picture, which is also what `SONOSTUNE_SHOT` is for.
+    let picture = std::env::var_os("SONOSTUNE_SHOT").is_some();
+    if let Some(scale) = picture.then(|| phone::text_size_asked(std::env::var("SONOSTUNE_TEXT_SIZE").ok().as_deref())).flatten() {
+        phone::set_text_scale(scale);
+    }
+    let (size, smallest) = window_size(std::env::var("SONOSTUNE_SIZE").ok().as_deref(), picture);
+    let viewport = egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size(smallest).with_title("sonostune");
     #[cfg(not(target_os = "android"))]
     let viewport = match icon::window_icon() {
         Some(icon_data) => viewport.with_icon(icon_data),
@@ -957,6 +970,17 @@ mod tests {
 
     use super::*;
     use crate::i18n::tests::in_language;
+
+    #[test]
+    fn a_picture_can_be_as_narrow_as_a_small_phone_and_a_window_cannot() {
+        assert_eq!(window_size(Some("360x800"), true), ([360.0, 800.0], [360.0, 560.0]));
+        assert_eq!(window_size(Some("360x800"), false), ([400.0, 800.0], [400.0, 560.0]), "without a picture the window is never under 400");
+        assert_eq!(window_size(Some("300x800"), true).0, [360.0, 800.0], "and not under 360 for a picture either");
+        assert_eq!(window_size(Some("480x1200"), true).0, [480.0, 1200.0]);
+        assert_eq!(window_size(None, false), ([640.0, 860.0], [400.0, 560.0]));
+        assert_eq!(window_size(Some("wide"), true).0, [640.0, 860.0], "something that is not a size is the usual one");
+        assert_eq!(window_size(Some("nanx800"), true).0, [360.0, 800.0]);
+    }
 
     #[test]
     fn a_look_again_from_the_phone_counts_once() {

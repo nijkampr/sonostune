@@ -256,6 +256,9 @@ window-level-all = elke kamer even hard
 window-level-all-tip = Zet elke kamer van de groep op het niveau van de schuifbalk hierboven.
 window-volume-down = Volume zachter
 window-volume-up = Volume harder
+# What a screen reader says for the minus and the plus beside a sound slider. { $name } is the name of the setting, for example "bass".
+window-slider-lower = { $name } lager
+window-slider-higher = { $name } hoger
 window-keys-limit = volumetoetsen begrenzen
 window-keys-limit-tip = De volumetoetsen van de telefoon zetten het volume niet hoger dan dit niveau. Uit betekent geen grens.
 window-keys-at-limit = De volumetoetsen stoppen bij { $limit }. Zet de grens hoger of uit onder de volumeschuif om harder te gaan.
@@ -942,6 +945,12 @@ setting-not-said = deze speaker gaf geen bruikbare waarde voor { $name }. Probee
 setting-not-tuned = Deze kamer heeft nog geen Trueplay-afstemming. Stem hem eerst af in de Sonos-app (Instellingen > Systeem > de kamer > Trueplay). Voor Trueplay heb je een iPhone of iPad nodig.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
 source-queue-label = wachtrij
+# A source's name as it reads after a word like "on", "to" or "was playing". { $kind } is a key the program picks (queue, radio or other): keep the keys. { $label } is the plain name. A language that needs an article puts it in the queue and radio parts ("the queue"); the other parts keep { $label }.
+source-label-after = { $kind ->
+    [queue] de wachtrij
+    [radio] de radio
+   *[other] { $label }
+  }
 
 # A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
 setting-value = { $value ->
@@ -1189,7 +1198,7 @@ note-future = hij is gedateerd in de toekomst, dus hij wordt niet gebruikt
 # What a note says the speaker had. The pieces are joined by the list-comma message. { $volume } is a number.
 note-held-volume = het volume was { $volume }
 # { $label } is a source, for example "TV" or a file name.
-note-held-source = er speelde { $label }
+note-held-source = { $label } speelde
 # { $room } is the name of a room.
 note-held-follows = hij speelde samen met { $room }
 # { $rooms } is a list of room names, for example "Den and Kitchen".
@@ -1588,14 +1597,16 @@ measure-cant-check-group = Kon niet nagaan of { $room } met andere kamers is geg
 measure-internal-group = sonostune kreeg een interne fout bij het uit de groep halen van de kamer
 measure-internal = sonostune kreeg een interne fout tijdens de meting
 measure-in-group = { $room } zit in zijn groep.
-# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
 measure-not-back-source = { $kind ->
+    [queue] De wachtrij is niet teruggezet. Kies hem weer in de Sonos-app.
     [session] De speaker staat niet terug op { $label }. Start het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
    *[other] De speaker staat niet terug op { $label }. Zet hem terug in de Sonos-app.
   }
 
-# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
 measure-still-noise = { $kind ->
+    [queue] De speaker staat nog op de testruis. Kies de wachtrij weer in de Sonos-app.
     [session] De speaker staat nog op de testruis. Start { $label } zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
    *[other] De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op { $label }.
   }
@@ -2343,8 +2354,8 @@ measure-log-start-again = { $kind ->
 
 # Said after everything is put back when the speaker was asked to stop but was not seen to, for example because it could not be read. { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
 measure-log-stop-unconfirmed = { $kind ->
-    [session] sonostune heeft { $source } gestopt, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
-   *[other] sonostune heeft de muziek gestopt, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app.
+    [session] sonostune probeerde { $source } te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+   *[other] sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app.
   }
 
 # Said after everything is put back, only when the speaker was seen to stop, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
@@ -2359,8 +2370,8 @@ measure-log-stopped = { $kind ->
 
 # Said after everything is put back when the speaker was asked to stop but was not seen to, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
 measure-log-stop-unchecked = { $kind ->
-    [session] sonostune heeft { $source } gestopt, maar kon niet controleren of dat gelukt is.
-   *[other] sonostune heeft de muziek gestopt, maar kon niet controleren of dat gelukt is.
+    [session] sonostune probeerde { $source } te stoppen, maar kon niet controleren of dat gelukt is.
+   *[other] sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is.
   }
 
 # { $secs } is a number of seconds.
@@ -2388,7 +2399,7 @@ measure-item-unverified = { $what } niet gecontroleerd (kon de speaker niet leze
 measure-source-not-restored = NIET teruggezet ({ $why })
 
 # { $label } is the name of a source.
-measure-source-still = NIET teruggezet (staat nog op { $label })
+measure-source-still = NIET teruggezet (de bron is nog { $label })
 
 # { $label } is the name of a source.
 measure-source-unverified = { $label } (niet gecontroleerd: kon het niet teruglezen)
@@ -3500,8 +3511,14 @@ recover-item-announce-source = wat er speelde
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
 recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
-# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
-recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. De speaker staat nu op { $now }. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is the plain name of where the speaker is now, for example "TV" or "queue". { $kind } is a key the program picks (tv, line-in, queue, radio or any other): keep the keys.
+recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. { $kind ->
+    [tv] Nu is de tv gekozen.
+    [line-in] Nu is de line-in gekozen.
+    [queue] Nu is de wachtrij gekozen.
+    [radio] Nu is de radio gekozen.
+   *[other] Nu is { $now } gekozen.
+  } Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
 # Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement. It follows the sentence that says the measurement ended early, so it does not say that again.
 recover-measure-stopped = Als er muziek speelde, is die gestopt voor het stille deel van de meting. Start de muziek zelf weer, in de Sonos-app of in de app waar die vandaan kwam, zoals Spotify. Speelt het dan nog niet, kies in die app opnieuw de speaker.
@@ -3817,7 +3834,7 @@ backup-join-skipped = { $room } is niet aangesloten bij { $lead }, omdat de groe
 
 cli-restore-ask = Deze terugzetten? Typ yes om door te gaan:
 cli-restore-cancelled = Er is niets veranderd.
-# { $name } is the name of a profile. Type yes is what to type: keep it as it is.
+# { $name } is the name of a profile. The person types yes to go ahead: keep the word yes as it is.
 cli-remove-ask = Het profiel '{ $name }' verwijderen? Je krijgt het niet terug. Typ yes om door te gaan:
 cli-remove-cancelled = Er is niets veranderd.
 # { $why } is the reason from the computer.

@@ -63,9 +63,36 @@ pub fn source_label(uri: &str) -> String {
     match Source::classify(uri, None) {
         s @ (Source::Tv | Source::LineIn) => s.word(),
         // only the queue itself; a track in it (x-file-cifs:, x-sonos-http:) shows its own name
-        Source::Queue if uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:") => crate::i18n::msg!("source-queue-label"),
+        Source::Queue if is_queue_itself(uri) => crate::i18n::msg!("source-queue-label"),
         _ => uri.rsplit('/').next().unwrap_or(uri).to_string(),
     }
+}
+
+/// The queue itself, not a track in it (x-file-cifs:, x-sonos-http:).
+fn is_queue_itself(uri: &str) -> bool {
+    uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:")
+}
+
+fn label_after(kind: &str, label: String) -> String {
+    crate::i18n::msg!("source-label-after", kind = kind, label = label.as_str())
+}
+
+/// `plain_source_label` as it reads after "on", "to" or "was playing": some languages put an article before the queue and
+/// the radio. Bare places (the log line, the window, `--json`) keep `plain_source_label`.
+pub fn plain_label_after(uri: &str) -> String {
+    label_after(source_kind(uri).0, plain_source_label(uri))
+}
+
+/// The same for `source_label`, which names a track in the queue by its file, so only the queue itself gets the queue key.
+pub fn label_after_word(uri: &str) -> String {
+    // a track in the queue is named by its file
+    if source_kind(uri).0 == "queue" && !is_queue_itself(uri) {
+        return label_after("other", source_label(uri));
+    }
+    // a radio station or a web stream is never named by its address (it can carry account details): its plain word is
+    let kind = source_kind(uri).0;
+    let label = if matches!(kind, "radio" | "other") { plain_source_label(uri) } else { source_label(uri) };
+    label_after(kind, label)
 }
 
 /// What an address plays, for a message: a fixed key the message picks its sentence by (tv, line-in, queue, radio,

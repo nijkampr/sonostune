@@ -18,7 +18,7 @@ use crate::domain::measurement::{
 use crate::domain::note::{back_of, kind_of, Back, Job, Layout, Measure, Note};
 use crate::domain::Change;
 use crate::domain::now::clean_text;
-use crate::domain::player::{is_tv, plain_source_label, source_kind};
+use crate::domain::player::{is_tv, plain_label_after, plain_source_label, source_kind};
 use crate::domain::{Family, Media, Setting, State, Value};
 use crate::i18n::{list_and, msg};
 use crate::R;
@@ -379,6 +379,8 @@ pub fn measure_staged(
     let now = sp.media().map(|x| x.uri).unwrap_or_default();
     let stuck = ours.as_deref().is_some_and(|o| now.starts_with(o));
     let label = clean_text(&plain_source_label(&target.uri));
+    // the same name for a sentence that puts it after "on" or "to"
+    let said = clean_text(&plain_label_after(&target.uri));
     // what is not back, in words for the person, each with what to do; the log line below keeps the short form
     let mut problems: Vec<String> = Vec::new();
     // when the source is not back the error below has the advice, so the log only says what happened
@@ -386,11 +388,11 @@ pub fn measure_staged(
     let source = if let Err(e) = set {
         // the cause is for the log; the person gets plain words
         source_problem = true;
-        problems.push(msg!("measure-not-back-source", kind = was_kind, label = label.as_str()));
+        problems.push(msg!("measure-not-back-source", kind = was_kind, label = said.as_str()));
         msg!("measure-source-not-restored", why = e.to_string())
     } else if stuck {
         source_problem = true;
-        problems.push(msg!("measure-still-noise", kind = was_kind, label = label.as_str()));
+        problems.push(msg!("measure-still-noise", kind = was_kind, label = said.as_str()));
         msg!("measure-source-still", label = clean_text(&plain_source_label(&now)))
     } else if now.is_empty() {
         msg!("measure-source-unverified", label = label.as_str())
@@ -3219,6 +3221,69 @@ mod tests {
         }
     }
 
+    #[test]
+    fn in_dutch_a_source_after_op_or_naar_has_its_article_but_a_bare_name_does_not() {
+        use crate::domain::player::{label_after_word, plain_label_after};
+        crate::i18n::tests::in_language("nl", || {
+            let (queue, radio, tv) = ("x-rincon-queue:RINCON_X#0", "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", "x-sonos-htastream:RINCON_X:spdif");
+            for (uri, tail, bare, not_back, noise) in [
+                (queue, "de wachtrij", "wachtrij", "De wachtrij is niet teruggezet. Kies hem weer in de Sonos-app.", "De speaker staat nog op de testruis. Kies de wachtrij weer in de Sonos-app."),
+                (radio, "de radio", "radio", "De speaker staat niet terug op de radio. Zet hem terug in de Sonos-app.", "De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op de radio."),
+                (tv, "tv", "tv", "De speaker staat niet terug op tv. Zet hem terug in de Sonos-app.", "De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op tv."),
+            ] {
+                let said = plain_label_after(uri);
+                assert_eq!(said, tail);
+                assert_eq!(plain_source_label(uri), bare, "the bare name stays for the log, the window and --json");
+                assert_eq!(msg!("measure-not-back-source", kind = source_kind(uri).0, label = said.as_str()), not_back);
+                assert_eq!(msg!("measure-still-noise", kind = source_kind(uri).0, label = said.as_str()), noise);
+            }
+            let by_file = label_after_word(queue);
+            assert_eq!(by_file, "de wachtrij");
+            assert_eq!(msg!("announce-not-back-source", room = "Woonkamer", label = by_file.as_str(), why = "geen antwoord"), "Woonkamer is niet teruggegaan naar de wachtrij (geen antwoord). Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.");
+            // a track in the queue is named by its file, so it gets no article
+            assert_eq!(label_after_word("x-file-cifs://nas/muziek/lied.mp3"), "lied.mp3");
+        });
+    }
+
+    #[test]
+    fn in_dutch_a_measure_that_cannot_put_the_source_back_names_it_with_its_article() {
+        let radio_uri = radio().uri;
+        let tv = "x-sonos-htastream:RINCON_FAKE01400:spdif";
+        for (uri, not_back, noise) in [
+            (QUEUE, "De wachtrij is niet teruggezet. Kies hem weer in de Sonos-app.", "De speaker staat nog op de testruis. Kies de wachtrij weer in de Sonos-app."),
+            (radio_uri.as_str(), "De speaker staat niet terug op de radio. Zet hem terug in de Sonos-app.", "De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op de radio."),
+            (tv, "De speaker staat niet terug op tv. Zet hem terug in de Sonos-app.", "De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op tv."),
+        ] {
+            // the speaker refuses to switch back
+            let sp = room_playing(uri);
+            sp.fail_set_media_from(1);
+            let said = crate::i18n::tests::in_language("nl", || all_said(&sp, &forced()));
+            assert!(said.contains(not_back), "{uri}: {said}");
+            // the speaker says yes and stays on the noise; the log names what it is on, bare
+            let sp = room_playing(uri);
+            sp.ignore_set_media(true);
+            let said = crate::i18n::tests::in_language("nl", || all_said(&sp, &forced()));
+            assert!(said.contains(noise), "{uri}: {said}");
+            assert!(said.contains("NIET teruggezet (de bron is nog een internetstream)"), "{uri}: {said}");
+        }
+    }
+
+    #[test]
+    fn the_dutch_stop_sentences_say_sonostune_tried() {
+        crate::i18n::tests::in_language("nl", || {
+            assert_eq!(msg!("measure-log-stop-unchecked", kind = "session", source = "Spotify"), "sonostune probeerde Spotify te stoppen, maar kon niet controleren of dat gelukt is.");
+            assert_eq!(msg!("measure-log-stop-unchecked", kind = "other", source = ""), "sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is.");
+            assert_eq!(
+                msg!("measure-log-stop-unconfirmed", kind = "session", source = "Spotify"),
+                "sonostune probeerde Spotify te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker."
+            );
+            assert_eq!(
+                msg!("measure-log-stop-unconfirmed", kind = "other", source = ""),
+                "sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app."
+            );
+        });
+    }
+
     fn radio() -> crate::domain::Media {
         crate::domain::Media { uri: "x-sonosapi-stream:s1?sid=254&sn=7".into(), meta: "<DIDL-Lite>SECRET-ACCOUNT-TOKEN</DIDL-Lite>".into() }
     }
@@ -3293,6 +3358,27 @@ mod tests {
         assert!(!m.contains("SECRET") && !m.contains("sid="), "{m}");
         assert_eq!((dead.state().volume, dead.state().trueplay, store.note_count()), (60, Trueplay::Off, 0));
         assert_ne!(dead.media().unwrap().uri, d.media.uri, "the noise is gone");
+    }
+
+    #[test]
+    fn in_dutch_after_a_kill_the_speaker_is_said_to_be_on_the_tv_or_the_queue_with_its_article() {
+        for (tv, now) in [(true, "Nu is de tv gekozen."), (false, "Nu is de wachtrij gekozen.")] {
+            let make = || {
+                let sp = tuned_off(60);
+                sp.edit(|s| s.caps = Capabilities { tv, ..s.caps });
+                sp
+            };
+            let sp = make();
+            sp.set_media(&radio()).unwrap();
+            let d = die_in_first_pass(&sp, &quick());
+            let (dead, store) = left_behind(&d, make());
+            let m = crate::i18n::tests::in_language("nl", || {
+                let Recovery::Done(Some(m)) = recover::recover_locked(&dead, &store) else { panic!("it is done, not stuck") };
+                m
+            });
+            assert!(m.contains(now), "{m}");
+            assert!(!m.contains("op de wachtrij") && !m.contains("op wachtrij"), "{m}");
+        }
     }
 
     #[test]

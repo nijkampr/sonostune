@@ -1,0 +1,1052 @@
+//! The phone's own controls, painted by hand: a slider with a minus and a plus, a switch that says On or Off, a joined
+//! row of choices, a text action and a button. The sizes follow the phone design (a finger is at least 48 points tall).
+//!
+//! Only the phone's screens use them (see `Session::phone_parts`): the window on a computer draws its own
+//! controls, and nothing here is reached from there. Each control is drawn from numbers that the tests below check
+//! without a window: where the thumb sits for a value, which value a finger asks for, what one tap changes.
+
+use std::sync::Arc;
+
+use eframe::egui::{self, epaint::StrokeKind, Color32, FocusDirection, Key, Pos2, Rect, Response, RichText, Role, Sense, Stroke, Vec2, WidgetInfo};
+
+use super::phone::TOUCH;
+use super::theme::{mono_sized, prose_sized, width_of, DIM, EDGE, INK, INK_2, LINE, MUTED, PAPER};
+use crate::i18n::msg;
+
+/// The line the thumb slides on.
+const RAIL: f32 = 4.0;
+/// The thumb: narrow and tall, so it is easy to see and does not cover the line.
+const THUMB: Vec2 = egui::vec2(12.0, 28.0);
+/// Between the minus (or the plus) and the end of the line. The thumb at the lowest value stands this far from the minus, plus
+/// the dark edge it is drawn with, which is 2 points: never under 8 of white to the button.
+const GAP: f32 = 10.0;
+/// A finger that moves less than this has not said yet whether it wants to slide the thumb or scroll the page.
+const SLOP: f32 = 6.0;
+/// The mark at zero on a slider that has its zero in the middle.
+const ZERO_MARK: Vec2 = egui::vec2(2.0, 16.0);
+/// How far above the thumb the value stands while the thumb is held: a finger never covers it.
+const BUBBLE_RISE: f32 = 52.0;
+/// The switch itself, and the room between it and the word On or Off.
+const SWITCH: Vec2 = egui::vec2(44.0, 28.0);
+const SIDE: f32 = 12.0;
+/// The value in the header of a slider, and above the finger: mono 16, over the 14 the design asks for at the least.
+const VALUE_SIZE: f32 = 16.0;
+/// The room above a slider's name, and below it before its row: the name sits with its own row, not with the one above.
+const ABOVE_NAME: f32 = 10.0;
+const BELOW_NAME: f32 = 4.0;
+
+/// Where the parts of a slider's row are: the minus, the plus, the line between them, and the two ends the thumb's centre moves between.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    pub minus: Rect,
+    pub plus: Rect,
+    pub track: Rect,
+    /// The centre of the thumb at the lowest value, and at the highest.
+    pub left: f32,
+    pub right: f32,
+}
+
+/// The row of a slider in a box that is as wide as the screen and [TOUCH] tall.
+pub fn row(rect: Rect) -> Row {
+    let side = egui::vec2(TOUCH, TOUCH);
+    let minus = Rect::from_min_size(rect.min, side);
+    let plus = Rect::from_min_size(egui::pos2(rect.right() - TOUCH, rect.top()), side);
+    // a window too narrow for anything between the buttons still gets a line the thumb fits on
+    let right_end = (plus.left() - GAP).max(minus.right() + GAP + THUMB.x);
+    let track = Rect::from_min_max(egui::pos2(minus.right() + GAP, rect.top()), egui::pos2(right_end, rect.bottom()));
+    Row { minus, plus, track, left: track.left() + THUMB.x / 2.0, right: track.right() - THUMB.x / 2.0 }
+}
+
+/// Where the centre of the thumb is for a value, between its two ends.
+pub fn x_of(value: i64, min: i64, max: i64, left: f32, right: f32) -> f32 {
+    if max <= min {
+        return left;
+    }
+    let t = (value.clamp(min, max) - min) as f64 / (max - min) as f64;
+    left + t as f32 * (right - left)
+}
+
+/// The value a finger at x asks for: the nearest whole value, and never outside the range.
+pub fn value_at(x: f32, min: i64, max: i64, left: f32, right: f32) -> i64 {
+    if max <= min || right <= left || !x.is_finite() {
+        return min;
+    }
+    let t = (((x - left) / (right - left)) as f64).clamp(0.0, 1.0);
+    (min as f64 + t * (max - min) as f64).round() as i64
+}
+
+/// One tap on the minus or the plus: one step, and not past the ends.
+pub fn stepped(value: i64, delta: i64, min: i64, max: i64) -> i64 {
+    (value + delta).clamp(min, max)
+}
+
+/// A slider with its zero in the middle fills from a mark there; every other one fills from its left end.
+pub fn zero_in_the_middle(min: i64, max: i64) -> bool {
+    min < 0 && max > 0
+}
+
+/// What a finger that went down on the thumb is doing.
+#[derive(Clone, Copy, Debug)]
+enum Grab {
+    /// Not moved far enough to say. Nothing changes yet. 'offset' is how far from the thumb's centre the finger went down, so the thumb
+    /// never jumps to the finger.
+    Undecided { start: Pos2, offset: f32 },
+    /// Mostly sideways: the thumb follows the finger.
+    Slide { offset: f32 },
+    /// Mostly up or down: the page scrolls, and the value stays as it was.
+    Scroll,
+}
+
+fn galley(ui: &egui::Ui, text: RichText, wrap: Option<f32>) -> Arc<egui::Galley> {
+    let mode = if wrap.is_some() { egui::TextWrapMode::Wrap } else { egui::TextWrapMode::Extend };
+    egui::WidgetText::from(text).into_galley(ui, Some(mode), wrap.unwrap_or(f32::INFINITY), egui::TextStyle::Body)
+}
+
+/// A ring around what has the keyboard focus (not after a tap: only when it got there with Tab or the arrow keys).
+fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
+    if response.has_focus() && response.focused_via().is_some_and(|via| via != FocusDirection::None) {
+        ui.painter().rect_stroke(around.expand(2.0), 2, Stroke::new(2.0, PAPER), StrokeKind::Outside);
+    }
+}
+
+/// A slider with a minus and a plus at its ends. The name and the value stand above it in one style. While the thumb is held, a ring
+/// stands around it and the value stands again above the finger. The thumb stays white: blue only means that something is playing.
+///
+/// `show` is how a value is written (with its sign, say). The returned response is the thumb's, marked changed when the value
+/// changed in any way (drag, a tap on the line, the minus or the plus, an arrow key, a screen reader).
+///
+/// A finger that goes down on the line (not on the thumb) only counts when it goes up again without moving, so a page that is swiped
+/// from there scrolls. A finger on the thumb that moves up or down (more than sideways) scrolls the page too and changes nothing.
+pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> Response {
+    let id = ui.make_persistent_id(("phone-slider", name));
+    let width = ui.available_width();
+    let text = |v: i64| mono_sized(show(v), VALUE_SIZE).color(PAPER);
+    // the name takes what the widest value leaves, and wraps; the value is at the right end
+    let widest = [min, max, *value].into_iter().map(|v| width_of(ui, text(v))).fold(0.0, f32::max);
+    let name_galley = galley(ui, mono_sized(name, 12.0), Some((width - widest - 2.0 * SIDE).max(24.0)));
+    // the name belongs to its own row: twice the room above it that there is below it
+    ui.add_space(ABOVE_NAME);
+    let value_height = galley(ui, text(*value), None).size().y;
+    let header_height = name_galley.size().y.max(value_height);
+    let (header, _) = ui.allocate_exact_size(egui::vec2(width, header_height), Sense::hover());
+    ui.add_space(BELOW_NAME - ui.spacing().item_spacing.y);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
+    let lay = row(rect);
+    let cy = rect.center().y;
+    let old = *value;
+
+    let minus = ui.interact(lay.minus, id.with("minus"), Sense::click());
+    let rail = ui.interact(lay.track, id.with("rail"), Sense::CLICK);
+    let x = x_of(*value, min, max, lay.left, lay.right);
+    let thumb_box = Rect::from_center_size(egui::pos2(x, cy), egui::vec2(TOUCH, TOUCH)).intersect(lay.track);
+    let thumb = ui.interact(thumb_box, id.with("thumb"), Sense::drag());
+    let plus = ui.interact(lay.plus, id.with("plus"), Sense::click());
+
+    if minus.clicked() {
+        *value = stepped(*value, -1, min, max);
+    }
+    if plus.clicked() {
+        *value = stepped(*value, 1, min, max);
+    }
+    // a tap on the line (down and up without moving): the thumb goes there, as it does with the slider of the computer's window
+    if rail.clicked() {
+        if let Some(at) = rail.interact_pointer_pos() {
+            *value = value_at(at.x, min, max, lay.left, lay.right);
+        }
+    }
+    let mut grab = ui.data(|d| d.get_temp::<Grab>(thumb.id));
+    if thumb.drag_started() {
+        if let Some(at) = thumb.interact_pointer_pos() {
+            grab = Some(Grab::Undecided { start: at, offset: at.x - x });
+        }
+    }
+    if thumb.dragged() {
+        if let (Some(at), Some(state)) = (thumb.interact_pointer_pos(), grab) {
+            let mut scrolled = None;
+            let state = match state {
+                Grab::Undecided { start, offset } if (at - start).length() >= SLOP => {
+                    let moved = at - start;
+                    if moved.y.abs() > moved.x.abs() {
+                        scrolled = Some(moved.y);
+                        Grab::Scroll
+                    } else {
+                        Grab::Slide { offset }
+                    }
+                }
+                other => other,
+            };
+            match state {
+                Grab::Slide { offset } => *value = value_at(at.x - offset, min, max, lay.left, lay.right),
+                // the page follows the finger point for point, with no easing that would make it lag behind
+                Grab::Scroll => ui.scroll_with_delta_animation(egui::vec2(0.0, scrolled.unwrap_or_else(|| thumb.drag_delta().y)), egui::style::ScrollAnimation::none()),
+                Grab::Undecided { .. } => {}
+            }
+            grab = Some(state);
+        }
+    }
+    if thumb.drag_stopped() || (!thumb.dragged() && !thumb.drag_started()) {
+        grab = None;
+    }
+    ui.data_mut(|d| match grab {
+        Some(g) => {
+            d.insert_temp(thumb.id, g);
+        }
+        None => {
+            d.remove::<Grab>(thumb.id);
+        }
+    });
+    // the keyboard: an arrow moves the focused thumb one step; a screen reader steps and sets the value too
+    if thumb.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(thumb.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() });
+        });
+        let steps = ui.input(|i| {
+            (i.num_presses(Key::ArrowRight) + i.num_presses(Key::ArrowUp)) as i64 - (i.num_presses(Key::ArrowLeft) + i.num_presses(Key::ArrowDown)) as i64
+        });
+        *value = stepped(*value, steps, min, max);
+    }
+    let asked = ui.input(|i| {
+        use egui::accesskit::{Action, ActionData};
+        let steps = i.num_accesskit_action_requests(thumb.id, Action::Increment) as i64 - i.num_accesskit_action_requests(thumb.id, Action::Decrement) as i64;
+        let set = i.accesskit_action_requests(thumb.id, Action::SetValue).filter_map(|r| if let Some(ActionData::NumericValue(v)) = r.data { Some(v) } else { None }).last();
+        (steps, set)
+    });
+    *value = stepped(*value, asked.0, min, max);
+    if let Some(v) = asked.1 {
+        *value = (v.round() as i64).clamp(min, max);
+    }
+
+    let held = matches!(ui.data(|d| d.get_temp::<Grab>(thumb.id)), Some(Grab::Slide { .. }));
+    let x = x_of(*value, min, max, lay.left, lay.right);
+    let shown = show(*value);
+
+    // the header: the name at the left, the value at the right, in one style
+    let painter = ui.painter();
+    painter.galley(egui::pos2(header.left(), header.center().y - name_galley.size().y / 2.0), name_galley, MUTED);
+    let value_galley = galley(ui, text(*value), None);
+    painter.galley(egui::pos2(header.right() - value_galley.size().x, header.center().y - value_galley.size().y / 2.0), value_galley, PAPER);
+
+    // the line, what is filled, and the mark at zero
+    painter.rect_filled(Rect::from_min_max(egui::pos2(lay.track.left(), cy - RAIL / 2.0), egui::pos2(lay.track.right(), cy + RAIL / 2.0)), 2, EDGE);
+    let zero = zero_in_the_middle(min, max);
+    let origin = if zero { x_of(0, min, max, lay.left, lay.right) } else { lay.track.left() };
+    if (x - origin).abs() > 0.0 {
+        painter.rect_filled(Rect::from_min_max(egui::pos2(origin.min(x), cy - RAIL / 2.0), egui::pos2(origin.max(x), cy + RAIL / 2.0)), 0, PAPER);
+    }
+    if zero {
+        painter.rect_filled(Rect::from_center_size(egui::pos2(origin, cy), ZERO_MARK), 0, MUTED);
+    }
+    // the thumb: white with a dark edge, whatever the finger does. Held, a ring stands around it.
+    let thumb_rect = Rect::from_center_size(egui::pos2(x, cy), THUMB);
+    if held {
+        painter.circle_stroke(thumb_rect.center(), 26.0, Stroke::new(2.0, EDGE));
+    }
+    painter.rect(thumb_rect, 2, PAPER, Stroke::new(2.0, INK), StrokeKind::Outside);
+    focus_ring(ui, &thumb, thumb_rect.expand(2.0));
+    step_button(ui, &minus, false, *value <= min);
+    step_button(ui, &plus, true, *value >= max);
+
+    // the value above the finger, on top of everything else, so that nothing it reaches over hides it
+    if held {
+        let bubble = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, id.with("bubble")));
+        let g = galley(ui, mono_sized(&shown, VALUE_SIZE).color(PAPER), None);
+        let size = egui::vec2((g.size().x + 20.0).max(44.0), 32.0);
+        let screen = ui.ctx().content_rect();
+        let cx = x.clamp(screen.left() + size.x / 2.0 + 4.0, screen.right() - size.x / 2.0 - 4.0);
+        let at = Rect::from_center_size(egui::pos2(cx, (cy - BUBBLE_RISE).max(screen.top() + size.y / 2.0 + 4.0)), size);
+        bubble.rect(at, 2, INK_2, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+        bubble.galley(at.center() - g.size() / 2.0, g, PAPER);
+    }
+
+    let lower = msg!("window-slider-lower", name = name);
+    let higher = msg!("window-slider-higher", name = name);
+    let enabled = ui.is_enabled();
+    minus.widget_info(|| WidgetInfo::labeled(Role::Button, enabled && *value > min, &lower));
+    plus.widget_info(|| WidgetInfo::labeled(Role::Button, enabled && *value < max, &higher));
+    thumb.widget_info(|| WidgetInfo::slider(enabled, *value as f64, name));
+    let at = *value;
+    ui.ctx().accesskit_node_builder(thumb.id, |b| {
+        use egui::accesskit::Action;
+        b.set_min_numeric_value(min as f64);
+        b.set_max_numeric_value(max as f64);
+        b.set_numeric_value_step(1.0);
+        b.set_value(shown.clone());
+        b.add_action(Action::SetValue);
+        if at < max {
+            b.add_action(Action::Increment);
+        }
+        if at > min {
+            b.add_action(Action::Decrement);
+        }
+    });
+    minus.on_hover_text(lower);
+    plus.on_hover_text(higher);
+    let mut out = thumb;
+    if *value != old {
+        out.mark_changed();
+    }
+    out
+}
+
+/// The square minus or plus: an outline in EDGE and a sign painted from two bars, dim when there is nowhere left to go.
+fn step_button(ui: &egui::Ui, r: &Response, plus: bool, at_limit: bool) {
+    let painter = ui.painter();
+    let down = r.is_pointer_button_down_on();
+    // at the end of the range the button stays where it is and only dims: the sign is MUTED instead of PAPER and the outline is the faint one
+    let stroke = if at_limit { DIM } else if r.hovered() { MUTED } else { EDGE };
+    painter.rect(r.rect, 2, if down && !at_limit { LINE } else { INK }, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    let sign = if at_limit { MUTED } else { PAPER };
+    let c = r.rect.center();
+    painter.rect_filled(Rect::from_center_size(c, egui::vec2(16.0, 2.0)), 0, sign);
+    if plus {
+        painter.rect_filled(Rect::from_center_size(c, egui::vec2(2.0, 16.0)), 0, sign);
+    }
+    focus_ring(ui, r, r.rect);
+}
+
+/// A row of a list with a switch at the right and the word On or Off in front of it: the word is the second cue next to the fill, so a
+/// person who sees no difference between two colours still reads the state. Returns the response of the whole row.
+pub fn switch(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
+    let width = ui.available_width();
+    let word = |on: bool| mono_sized(if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, 12.0).color(MUTED);
+    let word_room = width_of(ui, word(true)).max(width_of(ui, word(false)));
+    let label = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - word_room - SWITCH.x - 3.0 * SIDE).max(24.0)));
+    let height = (label.size().y + 16.0).max(TOUCH);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
+    let painter = ui.painter();
+    painter.galley(egui::pos2(rect.left(), rect.center().y - label.size().y / 2.0), label, PAPER);
+    let track = Rect::from_center_size(egui::pos2(rect.right() - SWITCH.x / 2.0, rect.center().y), SWITCH);
+    let word = galley(ui, word(on), None);
+    painter.galley(egui::pos2(track.left() - SIDE - word.size().x, rect.center().y - word.size().y / 2.0), word, MUTED);
+    painter.rect(track, 2, if on { PAPER } else { INK }, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+    let knob = Vec2::splat(SWITCH.y - 8.0);
+    let knob_x = if on { track.right() - 4.0 - knob.x / 2.0 } else { track.left() + 4.0 + knob.x / 2.0 };
+    painter.rect_filled(Rect::from_center_size(egui::pos2(knob_x, track.center().y), knob), 1, if on { INK } else { MUTED });
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    focus_ring(ui, &r, track);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, name));
+    r
+}
+
+/// A joined row of choices, one of them selected (white, with dark text). Returns the one that was tapped. When the words do not fit
+/// side by side the row breaks into rows of choices that are as wide as the screen, never narrower than their longest word.
+pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize) -> Option<usize> {
+    let width = ui.available_width();
+    let label = galley(ui, mono_sized(name, 12.0), Some(width));
+    let (at, _) = ui.allocate_exact_size(label.size(), Sense::hover());
+    ui.painter().galley(at.min, label, MUTED);
+    let word = |o: &str, colour: Color32| prose_sized(o, 14.0).color(colour);
+    let longest = options.iter().map(|o| width_of(ui, word(o, PAPER))).fold(0.0, f32::max);
+    let per_row = ((width / (longest + 16.0).max(TOUCH)).floor() as usize).clamp(1, options.len().max(1));
+    let rows = options.len().div_ceil(per_row);
+    let per_row = options.len().div_ceil(rows.max(1)).max(1);
+    let id = ui.make_persistent_id(("phone-choices", name));
+    let mut tapped = None;
+    for (n, chunk) in options.chunks(per_row).enumerate() {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
+        let each = width / chunk.len() as f32;
+        for (k, option) in chunk.iter().enumerate() {
+            let i = n * per_row + k;
+            let seg = Rect::from_min_size(egui::pos2(rect.left() + k as f32 * each, rect.top()), egui::vec2(each, TOUCH));
+            let r = ui.interact(seg, id.with(i), Sense::click());
+            let on = i == selected;
+            let painter = ui.painter();
+            painter.rect(seg, 0, if on { PAPER } else { INK }, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+            let g = galley(ui, word(option, if on { INK } else { PAPER }), Some((each - 2.0 * 4.0).max(8.0)));
+            painter.galley(seg.center() - g.size() / 2.0, g, PAPER);
+            focus_ring(ui, &r, seg);
+            let enabled = ui.is_enabled();
+            r.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, on, option));
+            ui.ctx().accesskit_node_builder(r.id, |b| b.set_description(name));
+            if r.clicked() {
+                tapped = Some(i);
+            }
+        }
+    }
+    tapped
+}
+
+/// Words with a line under them, for what is not the main thing on the screen (Undo, Save): 48 points tall, as wide as the words.
+pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
+    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), None);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(TOUCH), TOUCH), Sense::click());
+    let painter = ui.painter();
+    let at = egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0);
+    let line = at.y + g.size().y + 3.0;
+    painter.hline(at.x..=at.x + g.size().x, line, Stroke::new(1.0, if r.is_pointer_button_down_on() { PAPER } else { EDGE }));
+    painter.galley(at, g, PAPER);
+    focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    r
+}
+
+/// A button as wide as the screen with its words at the left: outlined in EDGE, so the outline is a line a person can see.
+pub fn button(ui: &mut egui::Ui, label: &str) -> Response {
+    let width = ui.available_width();
+    let g = galley(ui, mono_sized(label, 13.0).color(PAPER), Some((width - 28.0).max(24.0)));
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
+    let painter = ui.painter();
+    painter.rect(rect, 2, if r.is_pointer_button_down_on() { LINE } else { INK }, Stroke::new(1.0, if r.hovered() { MUTED } else { EDGE }), StrokeKind::Inside);
+    painter.galley(egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, PAPER);
+    focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{accesskit, epaint::Shape, Event, Modifiers, PointerButton, RawInput};
+
+    use crate::ui::gui::theme::ACCENT;
+
+    const SHOW: &dyn Fn(i64) -> String = &|v| if v == 0 { "0".into() } else { format!("{v:+}") };
+
+    /// A window with one control in a page that scrolls, drawn frame by frame with the input a finger makes.
+    struct Bench {
+        ctx: egui::Context,
+        width: f32,
+        value: i64,
+        changed: bool,
+        offset: f32,
+        /// The slider's row, as the last frame drew it.
+        row: Rect,
+        out: Option<egui::FullOutput>,
+    }
+
+    impl Bench {
+        fn new(width: f32, value: i64) -> Bench {
+            let ctx = egui::Context::default();
+            crate::ui::gui::theme::install(&ctx);
+            ctx.run_ui(RawInput::default(), |_| {}).textures_delta.clear();
+            ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
+            ctx.enable_accesskit();
+            Bench { ctx, width, value, changed: false, offset: 0.0, row: Rect::NOTHING, out: None }
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(self.width, 600.0))), events, ..Default::default() };
+            let (mut value, mut changed, mut row, mut offset) = (self.value, false, self.row, self.offset);
+            let mut out = self.ctx.run_ui(input, |ui| {
+                crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
+                let area = egui::ScrollArea::vertical().id_salt("page").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource::DRAG).show(ui, |ui| {
+                    ui.add_space(30.0);
+                    let at = ui.cursor().min;
+                    let r = slider(ui, "bass", &mut value, -10, 10, SHOW);
+                    changed |= r.changed();
+                    row = Rect::from_min_size(egui::pos2(at.x, r.rect.top()), egui::vec2(ui.available_width(), TOUCH));
+                    ui.add_space(2000.0);
+                });
+                offset = area.state.clamped_offset().y;
+            });
+            out.textures_delta.clear();
+            (self.value, self.row, self.offset) = (value, row, offset);
+            // sticky: a change is announced in one frame and the next one is quiet again
+            self.changed |= changed;
+            self.out = Some(out);
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.frame(vec![]);
+            }
+        }
+
+        fn lay(&self) -> Row {
+            row(self.row)
+        }
+
+        fn thumb(&self) -> Pos2 {
+            let lay = self.lay();
+            egui::pos2(x_of(self.value, -10, 10, lay.left, lay.right), self.row.center().y)
+        }
+
+        fn press(&mut self, at: Pos2) {
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.frame(vec![pointer(at, true)]);
+        }
+
+        fn moved(&mut self, to: Pos2) {
+            self.frame(vec![Event::PointerMoved(to)]);
+        }
+
+        fn release(&mut self, at: Pos2) {
+            self.frame(vec![pointer(at, false)]);
+            self.frame(vec![]);
+        }
+
+        fn tap(&mut self, at: Pos2) {
+            self.press(at);
+            self.release(at);
+        }
+
+        /// All the texts of the last frame.
+        fn text(&self) -> Vec<String> {
+            let out = self.out.as_ref().unwrap();
+            out.shapes.iter().flat_map(|c| texts(&c.shape)).collect()
+        }
+
+        fn shapes(&self) -> Vec<Shape> {
+            self.out.as_ref().unwrap().shapes.iter().map(|c| c.shape.clone()).collect()
+        }
+
+        fn nodes(&self) -> Vec<accesskit::Node> {
+            let out = self.out.as_ref().unwrap();
+            out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.iter().map(|(_, n)| n.clone()).collect()).unwrap_or_default()
+        }
+    }
+
+    fn pointer(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    fn key(key: Key) -> Vec<Event> {
+        vec![Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE }, Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers: Modifiers::NONE }]
+    }
+
+    fn texts(shape: &Shape) -> Vec<String> {
+        match shape {
+            Shape::Text(t) => vec![t.galley.text().to_string()],
+            Shape::Vec(v) => v.iter().flat_map(texts).collect(),
+            _ => vec![],
+        }
+    }
+
+    fn uses(shape: &Shape, colour: Color32) -> bool {
+        match shape {
+            Shape::Rect(r) => r.fill == colour || r.stroke.color == colour,
+            Shape::Circle(c) => c.fill == colour || c.stroke.color == colour,
+            Shape::LineSegment { stroke, .. } => stroke.color == colour,
+            Shape::Text(t) => t.fallback_color == colour || t.galley.job.sections.iter().any(|s| s.format.color == colour),
+            Shape::Vec(v) => v.iter().any(|s| uses(s, colour)),
+            _ => false,
+        }
+    }
+
+    fn named(nodes: &[accesskit::Node], label: &str) -> accesskit::Node {
+        nodes.iter().find(|n| n.label() == Some(label)).unwrap_or_else(|| panic!("nothing is called {label:?} in {:?}", nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>())).clone()
+    }
+
+    // the maths
+
+    #[test]
+    fn the_thumb_stands_at_the_ends_for_the_lowest_and_the_highest_value() {
+        assert_eq!(x_of(-10, -10, 10, 20.0, 120.0), 20.0);
+        assert_eq!(x_of(10, -10, 10, 20.0, 120.0), 120.0);
+        assert_eq!(x_of(0, -10, 10, 20.0, 120.0), 70.0);
+        // a value outside the range stands at the end, and a range of one value at the start
+        assert_eq!(x_of(99, -10, 10, 20.0, 120.0), 120.0);
+        assert_eq!(x_of(-99, -10, 10, 20.0, 120.0), 20.0);
+        assert_eq!(x_of(3, 3, 3, 20.0, 120.0), 20.0);
+    }
+
+    #[test]
+    fn a_finger_asks_for_the_nearest_value_and_never_one_outside_the_range() {
+        for v in -10..=10 {
+            assert_eq!(value_at(x_of(v, -10, 10, 20.0, 120.0), -10, 10, 20.0, 120.0), v, "{v} comes back from where it stands");
+        }
+        assert_eq!(value_at(-500.0, -10, 10, 20.0, 120.0), -10);
+        assert_eq!(value_at(500.0, -10, 10, 20.0, 120.0), 10);
+        // half a step either side of a value is still that value
+        assert_eq!(value_at(70.0 + 2.4, -10, 10, 20.0, 120.0), 0);
+        assert_eq!(value_at(70.0 + 2.6, -10, 10, 20.0, 120.0), 1);
+        // what can't be read gives the lowest value, not a made-up one
+        assert_eq!(value_at(f32::NAN, -10, 10, 20.0, 120.0), -10);
+        assert_eq!(value_at(50.0, 5, 5, 20.0, 120.0), 5);
+        assert_eq!(value_at(50.0, 0, 10, 120.0, 120.0), 0);
+    }
+
+    #[test]
+    fn one_tap_is_one_step_and_stops_at_the_ends() {
+        assert_eq!(stepped(3, 1, -10, 10), 4);
+        assert_eq!(stepped(3, -1, -10, 10), 2);
+        assert_eq!(stepped(10, 1, -10, 10), 10);
+        assert_eq!(stepped(-10, -1, -10, 10), -10);
+        assert_eq!(stepped(0, 1, 0, 0), 0);
+    }
+
+    #[test]
+    fn only_a_slider_with_its_zero_in_the_middle_has_a_mark_there() {
+        assert!(zero_in_the_middle(-10, 10));
+        assert!(zero_in_the_middle(-1, 5));
+        assert!(!zero_in_the_middle(0, 5), "the delay starts at zero: it fills from the left");
+        assert!(!zero_in_the_middle(50, 300), "so does the crossover");
+        assert!(!zero_in_the_middle(-10, 0));
+    }
+
+    #[test]
+    fn there_are_at_least_8_points_between_the_minus_and_the_thumb_at_the_lowest_value() {
+        // at every width a phone has, also at the largest text size (360 points are 180 then, and 44 of them are margin)
+        for width in (136..=560).step_by(8) {
+            let lay = row(Rect::from_min_size(Pos2::ZERO, egui::vec2(width as f32, TOUCH)));
+            let thumb_left = lay.left - THUMB.x / 2.0;
+            assert!(thumb_left - lay.minus.right() >= 8.0 + 2.0, "{width} wide: {} between the minus and the thumb's edge", thumb_left - lay.minus.right());
+            assert!(lay.plus.left() - (lay.right + THUMB.x / 2.0) >= 8.0 + 2.0, "{width} wide: the same at the plus");
+            assert!(lay.right > lay.left, "{width} wide: the thumb has some line to move on");
+            assert_eq!((lay.minus.size(), lay.plus.size()), (egui::vec2(TOUCH, TOUCH), egui::vec2(TOUCH, TOUCH)), "square, and big enough for a finger");
+            assert!(lay.minus.right() <= lay.track.left() && lay.track.right() <= lay.plus.left(), "nothing overlaps");
+        }
+    }
+
+    // a finger
+
+    #[test]
+    fn pressing_the_thumb_does_not_move_it_and_dragging_moves_it_by_as_much_as_the_finger_moved() {
+        let mut b = Bench::new(400.0, 0);
+        b.settle();
+        let lay = b.lay();
+        let grab = b.thumb() + egui::vec2(4.0, 3.0);
+        b.press(grab);
+        assert_eq!(b.value, 0, "going down a little beside the middle of the thumb is no jump");
+        b.moved(grab);
+        assert_eq!(b.value, 0);
+        let to = egui::pos2(grab.x + x_of(5, -10, 10, lay.left, lay.right) - b.thumb().x, grab.y);
+        b.moved(to);
+        assert_eq!(b.value, 5);
+        assert!(b.changed, "the slider says it changed");
+        b.release(to);
+        assert_eq!(b.value, 5, "letting go keeps it");
+    }
+
+    #[test]
+    fn dragging_past_either_end_stops_at_the_end() {
+        let mut b = Bench::new(400.0, 0);
+        b.settle();
+        let at = b.thumb();
+        b.press(at);
+        b.moved(egui::pos2(at.x + 20.0, at.y));
+        b.moved(egui::pos2(900.0, at.y));
+        assert_eq!(b.value, 10);
+        b.moved(egui::pos2(-300.0, at.y));
+        assert_eq!(b.value, -10);
+        b.release(egui::pos2(-300.0, at.y));
+        assert_eq!(b.value, -10);
+    }
+
+    #[test]
+    fn a_tap_on_the_line_puts_the_thumb_there_as_the_slider_of_the_window_does() {
+        // the slider of the computer's window goes to the finger the moment it goes down: its tap lands on the value under it
+        let ctx = egui::Context::default();
+        let mut today = 0.0f64;
+        let at = egui::pos2(260.0, 20.0);
+        for events in [vec![Event::PointerMoved(at)], vec![pointer(at, true)], vec![pointer(at, false)]] {
+            ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 100.0))), events, ..Default::default() }, |ui| {
+                ui.spacing_mut().slider_width = 300.0;
+                ui.add(egui::Slider::new(&mut today, -10.0..=10.0).show_value(false));
+            })
+            .textures_delta
+            .clear();
+        }
+        assert_ne!(today, 0.0, "today's slider jumps to a tap");
+        let mut b = Bench::new(400.0, 0);
+        b.settle();
+        let lay = b.lay();
+        let want = egui::pos2(x_of(7, -10, 10, lay.left, lay.right), b.row.center().y + 10.0);
+        b.press(want);
+        assert_eq!(b.value, 0, "going down on the line changes nothing yet, so a swipe from here can still scroll");
+        b.release(want);
+        assert_eq!(b.value, 7, "and a tap that goes up where it went down puts the thumb there");
+        assert!(b.changed);
+    }
+
+    #[test]
+    fn a_swipe_up_or_down_from_the_line_scrolls_the_page_and_leaves_the_value() {
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let lay = b.lay();
+        let from = egui::pos2(x_of(-8, -10, 10, lay.left, lay.right), b.row.center().y);
+        b.press(from);
+        for step in 1..=10 {
+            b.moved(egui::pos2(from.x, from.y - 12.0 * step as f32));
+        }
+        b.release(egui::pos2(from.x, from.y - 120.0));
+        assert_eq!(b.value, 2, "the value stayed");
+        assert!(b.offset > 40.0, "the page scrolled: {}", b.offset);
+    }
+
+    #[test]
+    fn a_swipe_up_or_down_from_the_thumb_scrolls_the_page_too_and_a_swipe_sideways_does_not() {
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let from = b.thumb();
+        b.press(from);
+        for step in 1..=10 {
+            b.moved(egui::pos2(from.x + 1.0, from.y - 12.0 * step as f32));
+        }
+        assert_eq!(b.value, 2, "the value stayed, though the finger started on the thumb");
+        let up = b.offset;
+        assert!(up > 100.0, "the page followed the finger up, point for point: {up}");
+        for step in 1..=10 {
+            b.moved(egui::pos2(from.x + 1.0, from.y - 120.0 + 12.0 * step as f32));
+        }
+        b.release(from);
+        assert_eq!(b.value, 2);
+        assert!(b.offset < up - 100.0, "and back down with it: {} after {up}", b.offset);
+
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let from = b.thumb();
+        b.press(from);
+        for step in 1..=10 {
+            b.moved(egui::pos2(from.x + 8.0 * step as f32, from.y + 2.0));
+        }
+        b.release(from);
+        assert_ne!(b.value, 2, "sideways moves the thumb");
+        assert_eq!(b.offset, 0.0, "and leaves the page");
+    }
+
+    #[test]
+    fn minus_and_plus_move_one_step_each_and_do_nothing_at_the_ends() {
+        let mut b = Bench::new(400.0, 3);
+        b.settle();
+        let (minus, plus) = (b.lay().minus.center(), b.lay().plus.center());
+        b.tap(plus);
+        assert_eq!(b.value, 4);
+        b.tap(plus);
+        b.tap(minus);
+        b.tap(minus);
+        b.tap(minus);
+        assert_eq!(b.value, 2, "one step for every tap");
+        let mut b = Bench::new(400.0, 10);
+        b.settle();
+        b.tap(b.lay().plus.center());
+        assert_eq!(b.value, 10);
+        assert!(!b.changed, "a tap that changes nothing is not a change: nothing is sent");
+        let mut b = Bench::new(400.0, -10);
+        b.settle();
+        b.tap(b.lay().minus.center());
+        assert_eq!(b.value, -10);
+        assert!(!b.changed);
+    }
+
+    #[test]
+    fn a_tap_beside_the_buttons_and_the_line_does_nothing() {
+        let mut b = Bench::new(400.0, 1);
+        b.settle();
+        // the name and the value above the row, and the gap under it, are not controls
+        b.tap(egui::pos2(100.0, b.row.top() - 12.0));
+        b.tap(egui::pos2(100.0, b.row.bottom() + 6.0));
+        assert_eq!(b.value, 1);
+    }
+
+    // the keyboard and the screen reader
+
+    #[test]
+    fn the_arrow_keys_move_a_focused_thumb_one_step() {
+        let mut b = Bench::new(400.0, 0);
+        b.settle();
+        // Tab goes minus, thumb
+        b.frame(key(Key::Tab));
+        b.frame(key(Key::Tab));
+        b.settle();
+        b.frame(key(Key::ArrowRight));
+        assert_eq!(b.value, 1);
+        b.frame(key(Key::ArrowRight));
+        b.frame(key(Key::ArrowLeft));
+        b.frame(key(Key::ArrowLeft));
+        b.frame(key(Key::ArrowLeft));
+        assert_eq!(b.value, -1);
+        b.frame(key(Key::ArrowUp));
+        assert_eq!(b.value, 0);
+        for _ in 0..30 {
+            b.frame(key(Key::ArrowLeft));
+        }
+        assert_eq!(b.value, -10, "and stops at the end");
+        assert!(b.changed, "going from 0 down to the end is a change");
+    }
+
+    #[test]
+    fn an_arrow_key_moves_nothing_while_the_slider_is_not_focused() {
+        let mut b = Bench::new(400.0, 0);
+        b.settle();
+        b.frame(key(Key::ArrowRight));
+        assert_eq!(b.value, 0);
+    }
+
+    #[test]
+    fn a_focused_thumb_shows_a_ring_and_a_tapped_one_does_not() {
+        let ring = |b: &Bench| b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).any(|s| matches!(s, Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == PAPER && r.fill == Color32::TRANSPARENT));
+        let mut b = Bench::new(400.0, 0);
+        b.settle();
+        assert!(!ring(&b));
+        b.frame(key(Key::Tab));
+        b.frame(key(Key::Tab));
+        b.settle();
+        assert!(ring(&b), "Tab to it, and there is a ring");
+        let mut b = Bench::new(400.0, 0);
+        b.settle();
+        b.tap(b.thumb());
+        b.settle();
+        assert!(!ring(&b), "a finger on it is not a keyboard");
+    }
+
+    #[test]
+    fn a_screen_reader_hears_the_name_the_value_and_what_the_buttons_do() {
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let nodes = b.nodes();
+        let thumb = named(&nodes, "bass");
+        assert_eq!(thumb.role(), Role::Slider);
+        assert_eq!(thumb.numeric_value(), Some(2.0));
+        assert_eq!(thumb.value(), Some("+2"));
+        assert_eq!((thumb.min_numeric_value(), thumb.max_numeric_value()), (Some(-10.0), Some(10.0)));
+        assert!(thumb.supports_action(accesskit::Action::Increment) && thumb.supports_action(accesskit::Action::Decrement));
+        assert_eq!(named(&nodes, "bass lower").role(), Role::Button);
+        assert_eq!(named(&nodes, "bass higher").role(), Role::Button);
+    }
+
+    #[test]
+    fn a_screen_reader_can_step_the_value_and_the_ends_say_so() {
+        let mut b = Bench::new(400.0, 10);
+        b.settle();
+        let nodes = b.nodes();
+        assert!(named(&nodes, "bass higher").is_disabled(), "nowhere higher to go at the top");
+        assert!(!named(&nodes, "bass lower").is_disabled());
+        assert!(!named(&nodes, "bass").supports_action(accesskit::Action::Increment));
+        // an action request from the screen reader moves it one step, and the one it names sets it
+        let id = b.out.as_ref().unwrap().platform_output.accesskit_update.as_ref().unwrap().nodes.iter().find(|(_, n)| n.label() == Some("bass")).unwrap().0;
+        let request = |action, data| Event::AccessKitActionRequest(accesskit::ActionRequest { action, target_tree: accesskit::TreeId::ROOT, target_node: id, data });
+        b.frame(vec![request(accesskit::Action::Decrement, None)]);
+        assert_eq!(b.value, 9);
+        b.frame(vec![request(accesskit::Action::SetValue, Some(accesskit::ActionData::NumericValue(-4.0)))]);
+        assert_eq!(b.value, -4);
+        b.frame(vec![request(accesskit::Action::SetValue, Some(accesskit::ActionData::NumericValue(400.0)))]);
+        assert_eq!(b.value, 10, "never outside the range");
+    }
+
+    // what is drawn
+
+    #[test]
+    fn while_the_thumb_is_held_the_value_stands_twice_and_there_is_a_ring_and_the_thumb_stays_white() {
+        let mut b = Bench::new(400.0, 3);
+        b.settle();
+        let count = |b: &Bench| b.text().iter().filter(|t| t.as_str() == "+3").count();
+        assert_eq!(count(&b), 1, "above the row: once");
+        let ring = |b: &Bench| b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).any(|s| matches!(s, Shape::Circle(c) if c.stroke.color == EDGE));
+        let thumb = |b: &Bench| b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).any(|s| matches!(s, Shape::Rect(r) if r.fill == PAPER && (r.rect.size() - THUMB).abs().max_elem() < 0.01 && r.stroke.color == INK));
+        assert!(!ring(&b));
+        assert!(thumb(&b), "white, 12 by 28, with a dark edge");
+        let at = b.thumb();
+        b.press(at);
+        b.moved(egui::pos2(at.x + 1.0, at.y));
+        b.moved(egui::pos2(at.x + 2.0, at.y));
+        assert_eq!(b.value, 3, "so far it has not moved");
+        b.moved(egui::pos2(at.x + 12.0, at.y));
+        let held = b.value;
+        let text = format!("{held:+}");
+        assert!(held > 3);
+        assert_eq!(b.text().iter().filter(|t| **t == text).count(), 2, "the row's value, and the one above the finger, written the same");
+        assert!(ring(&b), "a ring in EDGE");
+        assert!(thumb(&b), "the thumb is white while it is held");
+        assert!(!b.shapes().iter().any(|s| uses(s, ACCENT)), "no blue: blue only means that something is playing");
+        let bubble = b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).find_map(|s| match s { Shape::Text(t) if t.galley.text() == text && t.pos.y < b.row.top() - 20.0 => Some(t.pos), _ => None });
+        assert!(bubble.is_some(), "the number above the finger stands above the row, not under the finger");
+        b.release(at);
+        assert_eq!(b.text().iter().filter(|t| **t == format!("{:+}", b.value)).count(), 1, "and goes when the finger does");
+        assert!(!ring(&b));
+    }
+
+    #[test]
+    fn the_name_and_the_value_are_both_mono_and_the_value_is_16() {
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let fonts: Vec<(String, f32, egui::FontFamily)> = b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).filter_map(|s| match s { Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.job.sections[0].format.font_id.size, t.galley.job.sections[0].format.font_id.family.clone())), _ => None }).collect();
+        let font = |what: &str| fonts.iter().find(|(t, ..)| t == what).unwrap_or_else(|| panic!("{what} is not drawn: {fonts:?}")).clone();
+        assert_eq!(font("BASS").2, font("+2").2, "one font for both");
+        assert!(font("BASS").1 >= 12.0, "the smallest text anywhere is 12");
+        assert_eq!(font("+2").1, 16.0, "the value is mono 16");
+    }
+
+    #[test]
+    fn a_slider_name_sits_closer_to_its_own_row_than_to_the_row_above() {
+        let ctx = fresh();
+        let (out, rows) = in_window(400.0, vec![], &ctx, |ui| {
+            let (mut a, mut b) = (0, 0);
+            let first = slider(ui, "bass", &mut a, -10, 10, SHOW).rect;
+            let second = slider(ui, "treble", &mut b, -10, 10, SHOW).rect;
+            (first, second)
+        });
+        let (first, second) = rows.unwrap();
+        let name = out.shapes.iter().flat_map(|c| match &c.shape { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).find_map(|s| match s { Shape::Text(t) if t.galley.text() == "TREBLE" => Some(t.visual_bounding_rect()), _ => None }).expect("the second name is drawn");
+        let (above, below) = (name.top() - first.bottom(), second.top() - name.bottom());
+        assert!(below > 0.0 && above >= 1.6 * below, "{above} above the name and {below} below it");
+        assert!(above <= 2.6 * below, "about two to one, not far apart: {above} and {below}");
+    }
+
+    #[test]
+    fn minus_and_plus_at_the_end_of_the_range_stay_in_view_and_only_dim() {
+        let signs = |value: i64| {
+            let mut b = Bench::new(400.0, value);
+            b.settle();
+            let lay = b.lay();
+            let shapes: Vec<Shape> = b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).collect();
+            let at = |button: Rect| -> (bool, Option<Color32>) {
+                let outline = shapes.iter().any(|s| matches!(s, Shape::Rect(r) if (r.rect.size() - button.size()).abs().max_elem() < 0.01 && (r.rect.center() - button.center()).length() < 0.5));
+                let sign = shapes.iter().find_map(|s| match s { Shape::Rect(r) if (r.rect.center() - button.center()).length() < 0.5 && r.rect.width() == 16.0 && r.rect.height() == 2.0 => Some(r.fill), _ => None });
+                (outline, sign)
+            };
+            (at(lay.minus), at(lay.plus))
+        };
+        let (minus, plus) = signs(-10);
+        assert_eq!(minus, (true, Some(MUTED)), "the minus at the bottom is still drawn, dimmed");
+        assert_eq!(plus, (true, Some(PAPER)), "the plus is as bright as ever");
+        let (minus, plus) = signs(10);
+        assert_eq!((minus, plus), ((true, Some(PAPER)), (true, Some(MUTED))));
+        let (minus, plus) = signs(0);
+        assert_eq!((minus.1, plus.1), (Some(PAPER), Some(PAPER)));
+    }
+
+    #[test]
+    fn a_slider_fits_a_window_a_little_wider_than_its_buttons() {
+        for width in [180.0, 200.0, 360.0, 599.0] {
+            let mut b = Bench::new(width, -10);
+            b.settle();
+            let out = b.out.as_ref().unwrap();
+            let right = out.shapes.iter().map(|c| c.shape.visual_bounding_rect().right()).filter(|r| r.is_finite()).fold(0.0, f32::max);
+            assert!(right <= width + 1.5, "{width} wide: something reaches {right}");
+            b.tap(b.lay().plus.center());
+            assert_eq!(b.value, -9, "{width} wide: the plus is where the row says it is");
+        }
+    }
+
+    // the other controls
+
+    /// One control in a window, drawn with the input a finger makes.
+    fn in_window<R>(width: f32, events: Vec<Event>, ctx: &egui::Context, mut add: impl FnMut(&mut egui::Ui) -> R) -> (egui::FullOutput, Option<R>) {
+        let mut result = None;
+        let mut out = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 600.0))), events, ..Default::default() }, |ui| {
+            crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
+            result = Some(add(ui));
+        });
+        out.textures_delta.clear();
+        (out, result)
+    }
+
+    fn fresh() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::ui::gui::theme::install(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {}).textures_delta.clear();
+        ctx.enable_accesskit();
+        ctx
+    }
+
+    fn texts_of(out: &egui::FullOutput) -> Vec<String> {
+        out.shapes.iter().flat_map(|c| texts(&c.shape)).collect()
+    }
+
+    #[test]
+    fn a_switch_prints_on_or_off_and_a_tap_on_the_row_turns_it() {
+        let ctx = fresh();
+        for (on, word) in [(true, "ON"), (false, "OFF")] {
+            let (out, rect) = in_window(400.0, vec![], &ctx, |ui| switch(ui, "loudness", on).rect);
+            let words = texts_of(&out);
+            assert!(words.iter().any(|t| t == word), "{on}: {words:?}");
+            assert!(words.iter().any(|t| t == "Loudness"));
+            let rect = rect.unwrap();
+            assert!(rect.height() >= TOUCH, "the whole row is a target");
+            let node = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).find(|n| n.label() == Some("loudness")).unwrap();
+            assert_eq!(node.role(), Role::Switch);
+            assert_eq!(node.toggled(), Some(if on { accesskit::Toggled::True } else { accesskit::Toggled::False }));
+            // a tap at the far left of the row, where the words are, turns it
+            let at = rect.left_center() + egui::vec2(6.0, 0.0);
+            let mut clicked = false;
+            for events in [vec![Event::PointerMoved(at)], vec![pointer(at, true)], vec![pointer(at, false)]] {
+                clicked |= in_window(400.0, events, &ctx, |ui| switch(ui, "loudness", on).clicked()).1.unwrap();
+            }
+            assert!(clicked, "{on}: a tap turns it");
+        }
+    }
+
+    #[test]
+    fn a_switch_that_is_off_limits_does_not_turn() {
+        let ctx = fresh();
+        let (_, rect) = in_window(400.0, vec![], &ctx, |ui| ui.add_enabled_ui(false, |ui| switch(ui, "trueplay", false)).inner.rect);
+        let at = rect.unwrap().center();
+        let mut clicked = false;
+        for events in [vec![Event::PointerMoved(at)], vec![pointer(at, true)], vec![pointer(at, false)]] {
+            clicked |= in_window(400.0, events, &ctx, |ui| ui.add_enabled_ui(false, |ui| switch(ui, "trueplay", false)).inner.clicked()).1.unwrap();
+        }
+        assert!(!clicked);
+    }
+
+    #[test]
+    fn a_long_name_wraps_beside_a_switch_instead_of_pushing_it_out() {
+        let ctx = fresh();
+        let name = "a name that is a good deal longer than any row of a phone could hold on one line";
+        for width in [180.0, 360.0] {
+            let (out, rect) = in_window(width, vec![], &ctx, |ui| switch(ui, name, true).rect);
+            let (out2, _) = in_window(width, vec![], &ctx, |ui| switch(ui, name, true).rect);
+            let _ = out;
+            let right = out2.shapes.iter().map(|c| c.shape.visual_bounding_rect().right()).filter(|r| r.is_finite()).fold(0.0, f32::max);
+            assert!(right <= width + 1.5, "{width}: {right}");
+            assert!(rect.unwrap().height() > TOUCH, "{width}: the row grew to hold the lines");
+        }
+    }
+
+    #[test]
+    fn choices_show_one_selected_and_say_which_was_tapped() {
+        let ctx = fresh();
+        let options: Vec<String> = ["off", "low", "medium", "high", "max"].map(String::from).to_vec();
+        let (out, _) = in_window(400.0, vec![], &ctx, |ui| choices(ui, "speech", &options, 2));
+        let nodes: Vec<accesskit::Node> = out.platform_output.accesskit_update.clone().unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+        for (i, o) in options.iter().enumerate() {
+            let n = named(&nodes, o);
+            assert_eq!(n.role(), Role::RadioButton);
+            assert_eq!(n.toggled(), Some(if i == 2 { accesskit::Toggled::True } else { accesskit::Toggled::False }), "{o}");
+            assert_eq!(n.description(), Some("speech"), "the group's name is said with each choice");
+        }
+        assert!(texts_of(&out).iter().any(|t| t == "SPEECH"));
+        // the selected one is filled white: the fill is a cue besides the colour of its words
+        let white = out.shapes.iter().flat_map(|c| match &c.shape { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).filter(|s| matches!(s, Shape::Rect(r) if r.fill == PAPER)).count();
+        assert_eq!(white, 1);
+        // five equal choices in one row: a tap on the fourth is the fourth
+        let at = egui::pos2(400.0 * 0.7, 40.0);
+        let mut tapped = None;
+        for events in [vec![Event::PointerMoved(at)], vec![pointer(at, true)], vec![pointer(at, false)]] {
+            tapped = tapped.or(in_window(400.0, events, &ctx, |ui| choices(ui, "speech", &options, 2)).1.unwrap());
+        }
+        assert_eq!(tapped, Some(3));
+    }
+
+    #[test]
+    fn a_row_of_choices_that_does_not_fit_breaks_into_rows_that_do() {
+        let ctx = fresh();
+        let options: Vec<String> = ["Uit", "Laag", "Gemiddeld", "Hoog", "Maximaal"].map(String::from).to_vec();
+        for width in [136.0, 200.0, 320.0, 400.0] {
+            let (out, _) = in_window(width, vec![], &ctx, |ui| choices(ui, "spraak", &options, 0));
+            let (out2, _) = in_window(width, vec![], &ctx, |ui| choices(ui, "spraak", &options, 0));
+            let _ = out;
+            for word in ["Uit", "Laag", "Gemiddeld", "Hoog", "Maximaal"] {
+                assert!(texts_of(&out2).iter().any(|t| t == word), "{width}: {word} is drawn");
+            }
+            assert!(out2.shapes.iter().all(|c| c.shape.visual_bounding_rect().right() <= width + 1.5), "{width}: nothing past the edge");
+            let boxes = out2.shapes.iter().flat_map(|c| match &c.shape { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).filter_map(|s| match s { Shape::Rect(r) if r.rect.height() == TOUCH => Some(r.rect), _ => None }).collect::<Vec<_>>();
+            assert_eq!(boxes.len(), 5, "{width}: five choices");
+            assert!(boxes.iter().all(|r| r.width() >= 48.0), "{width}: each wide enough for a finger: {boxes:?}");
+            assert!(out2.shapes.iter().all(|c| texts(&c.shape).iter().all(|t| !t.is_empty())));
+        }
+    }
+
+    #[test]
+    fn a_text_action_and_a_button_answer_a_tap_and_have_their_words() {
+        let ctx = fresh();
+        let (out, rect) = in_window(400.0, vec![], &ctx, |ui| (text_action(ui, "undo").rect, button(ui, "back").rect));
+        let (action, wide) = rect.unwrap();
+        assert!(action.height() >= TOUCH && action.width() >= TOUCH && wide.height() >= TOUCH && wide.width() >= 399.0);
+        let nodes: Vec<accesskit::Node> = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+        assert_eq!(named(&nodes, "undo").role(), Role::Button);
+        assert_eq!(named(&nodes, "back").role(), Role::Button);
+        for (at, want) in [(action.center(), (true, false)), (wide.center(), (false, true))] {
+            let mut got = (false, false);
+            for events in [vec![Event::PointerMoved(at)], vec![pointer(at, true)], vec![pointer(at, false)]] {
+                let (_, r) = in_window(400.0, events, &ctx, |ui| (text_action(ui, "undo").clicked(), button(ui, "back").clicked()));
+                let r = r.unwrap();
+                got = (got.0 || r.0, got.1 || r.1);
+            }
+            assert_eq!(got, want);
+        }
+    }
+}

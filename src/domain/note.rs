@@ -539,7 +539,7 @@ impl Note {
                     parts.push(msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was)));
                 }
                 if let Some(x) = &m.media {
-                    parts.push(msg!("note-held-source", label = super::player::plain_source_label(&x.uri)));
+                    parts.push(msg!("note-held-source", label = super::player::plain_label_after(&x.uri)));
                 } else if let Some(what) = &m.named {
                     parts.push(msg!("note-held-source", label = super::now::clean_text(what)));
                 }
@@ -554,7 +554,7 @@ impl Note {
             Job::Announce(a) => {
                 let mut parts: Vec<String> = a.volumes.iter().map(|r| msg!("note-held-announce-volume", room = r.room.room.as_str(), volume = r.was)).collect();
                 match &a.back {
-                    Back::Source { uri, .. } => parts.push(msg!("note-held-source", label = super::player::source_label(uri))),
+                    Back::Source { uri, .. } => parts.push(msg!("note-held-source", label = super::player::label_after_word(uri))),
                     Back::Named(what) => parts.push(msg!("note-held-source", label = what.as_str())),
                     Back::Nothing => {}
                 }
@@ -1054,6 +1054,22 @@ mod tests {
         assert_eq!(n.age(1_600), Ok(600));
         assert_eq!(n.age(1_000 - CLOCK_SLACK), Ok(0), "a clock a little behind is fine");
         assert!(n.age(1_000 - CLOCK_SLACK - 1).is_err());
+    }
+
+    #[test]
+    fn in_dutch_the_source_a_note_held_has_its_article_and_a_radio_never_shows_its_address() {
+        let (queue, radio, tv) = ("x-rincon-queue:RINCON_A#0", "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", "x-sonos-htastream:RINCON_A:spdif");
+        let measured = |uri: &str| Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { media: Some(Media { uri: uri.into(), meta: String::new() }), group: None, ..measure() })) }.held();
+        let announced = |uri: &str| Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Announce(Box::new(Announce { volumes: vec![], ours: None, back: Back::Source { uri: uri.into(), track: None, position: None }, playing: true })) }.held();
+        crate::i18n::tests::in_language("nl", || {
+            for (uri, said) in [(queue, "de wachtrij speelde"), (radio, "de radio speelde"), (tv, "tv speelde")] {
+                assert!(measured(uri).ends_with(said), "{uri}: {}", measured(uri));
+                assert_eq!(announced(uri), said, "{uri}");
+            }
+        });
+        assert_eq!(announced(radio), "it was playing the radio");
+        assert_eq!(announced(queue), "it was playing the queue");
+        assert!(!announced(radio).contains("x-sonos") && !announced(radio).contains("sid="));
     }
 
     #[test]
