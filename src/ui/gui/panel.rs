@@ -576,6 +576,7 @@ pub struct Session {
     /// The most the phone's volume keys may reach (None: no limit).
     key_limit: Option<i64>,
     /// The language chosen in this window and kept in the settings (None: follow the computer's language).
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     language_saved: Option<String>,
     /// The highest volume this room may have while sonostune runs (None: no ceiling).
     ceiling: Option<i64>,
@@ -3920,6 +3921,7 @@ impl Session {
         ui.add_space(14.0);
         hairline(ui);
         ui.add_space(10.0);
+        #[cfg_attr(target_os = "android", allow(unused_variables))]
         ui.horizontal(|ui| {
             // no file picker on a phone (picking files comes later)
             #[cfg(not(target_os = "android"))]

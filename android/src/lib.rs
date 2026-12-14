@@ -79,7 +79,7 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_textScale<'a>(mut env: EnvUno
 #[no_mangle]
 pub extern "system" fn Java_nl_itsrene_tune_Bridge_animations<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, on: jni::sys::jboolean) {
     env.with_env(|_env| -> jni::errors::Result<()> {
-        sonostune::ui::gui::set_animations(on != 0);
+        sonostune::ui::gui::set_animations(on);
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()

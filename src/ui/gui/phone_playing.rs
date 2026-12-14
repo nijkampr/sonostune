@@ -181,9 +181,12 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
         match word.as_str() {
             "tv" => {
                 m.look = Look::Tv;
-                if m.source_line.is_empty() || m.source_line == m.by {
-                    m.source_line = "Dolby Atmos".into();
-                }
+                // the demo plays a song from the queue; a TV says its own format where the source stood
+                let rest = m.source_line.split_once("  ").map(|(_, rest)| rest.to_string());
+                m.source_line = match rest {
+                    Some(rest) => format!("Dolby Atmos  {rest}"),
+                    None => "Dolby Atmos".into(),
+                };
                 m.progress = None;
                 m.transport = None;
             }
@@ -206,7 +209,7 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
                 }
             }
             "own" => m.profiles.extend(["Evening", "Cooking", "Friends round", "Sunday morning", "Late film"].map(String::from)),
-            "notice" => m.notice = Some(msg!("window-profile-changed", name = "Film")),
+            "notice" => m.notice = Some(msg!("window-profile-changed", name = "Sunday morning")),
             _ => {}
         }
     }
@@ -278,22 +281,47 @@ fn sentence(ui: &mut egui::Ui, text: &str, strong: bool) {
     ui.add_space(4.0);
 }
 
+/// An underlined action that wraps when the text is large and the room is small (the one in phone_widgets stays on a line).
+fn wrapped_action(ui: &mut egui::Ui, text: &str) -> bool {
+    let width = ui.available_width();
+    let g = galley(ui, prose_sized(text, 16.0).color(PAPER), Some(width));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, TOUCH.max(g.size().y)), Sense::click());
+    let at = pos2(rect.left(), rect.center().y - g.size().y / 2.0);
+    let line = at.y + g.size().y + 3.0;
+    ui.painter().hline(rect.left()..=rect.left() + g.size().x, line, Stroke::new(1.0, if response.is_pointer_button_down_on() { PAPER } else { EDGE }));
+    ui.painter().galley(at, g, PAPER);
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, text));
+    response.clicked()
+}
+
 /// "Sound changed to Film." and Undo beside it. A screen reader hears it when it comes.
 fn notice(ui: &mut egui::Ui, text: &str, r: &mut Reply) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, TOUCH), Sense::hover());
-    ui.painter().rect(rect, 2, INK_2, Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let undo = msg!("window-undo");
     let ug = galley(ui, prose_sized(&undo, 16.0).color(PAPER), None);
-    let undo_rect = Rect::from_min_max(pos2(rect.right() - ug.size().x - 24.0, rect.top()), rect.max);
-    let tg = egui::WidgetText::from(prose_sized(text, 14.0).color(PAPER)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (undo_rect.left() - rect.left() - 24.0).max(8.0), egui::TextStyle::Body);
-    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - tg.size().y / 2.0), tg, PAPER);
+    // the name of the profile is the word that matters: the sentence takes as many lines as it needs, and the band grows with it
+    let beside = width - ug.size().x - 24.0 - 12.0 - 12.0;
+    // very large text leaves no room beside Undo: it goes under the sentence then, on the right
+    let stacked = beside < width * 0.5;
+    let room = if stacked { (width - 24.0).max(40.0) } else { beside.max(40.0) };
+    let tg = galley(ui, prose_sized(text, 14.0).color(PAPER), Some(room));
+    let height = if stacked { tg.size().y + 16.0 + TOUCH } else { TOUCH.max(tg.size().y + 16.0) };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    ui.painter().rect(rect, 2, INK_2, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+    let undo_rect = if stacked {
+        Rect::from_min_max(pos2(rect.right() - ug.size().x - 24.0, rect.bottom() - TOUCH), rect.max)
+    } else {
+        Rect::from_min_max(pos2(rect.right() - ug.size().x - 24.0, rect.top()), rect.max)
+    };
+    let text_at = if stacked { pos2(rect.left() + 12.0, rect.top() + 8.0) } else { pos2(rect.left() + 12.0, rect.center().y - tg.size().y / 2.0) };
+    ui.painter().galley(text_at, tg, PAPER);
     let id = ui.make_persistent_id("player-notice");
     let said = ui.interact(rect, id, Sense::hover());
     said.widget_info(|| WidgetInfo::labeled(Role::Status, true, text));
     ui.ctx().accesskit_node_builder(id, |b| b.set_live(egui::accesskit::Live::Polite));
     let press = ui.interact(undo_rect, id.with("undo"), Sense::click());
-    let at = pos2(undo_rect.left() + 12.0, rect.center().y - ug.size().y / 2.0);
+    let at = pos2(undo_rect.left() + 12.0, undo_rect.center().y - ug.size().y / 2.0);
     let line = at.y + ug.size().y + 3.0;
     ui.painter().hline(at.x..=at.x + ug.size().x, line, Stroke::new(1.0, if press.is_pointer_button_down_on() { PAPER } else { EDGE }));
     ui.painter().galley(at, ug, PAPER);
@@ -322,7 +350,13 @@ fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
         }
         Look::Song | Look::Gone if rect.width() < 100.0 => {
             let initials: String = m.title.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect();
-            let g = galley(ui, big(initials, rect.height() * 0.4), None);
+            // the letters are wide: the size comes down until both fit inside the plate
+            let mut size = rect.height() * 0.4;
+            let mut g = galley(ui, big(&initials, size), None);
+            while g.size().x > rect.width() - 12.0 && size > 8.0 {
+                size -= 2.0;
+                g = galley(ui, big(&initials, size), None);
+            }
             ui.painter().galley(pos2(rect.left() + 6.0, rect.bottom() - 6.0 - g.size().y), g, PAPER);
         }
         Look::Song | Look::Gone => {
@@ -513,7 +547,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
         }
         if let Some(lost) = &m.lost {
             sentence(ui, lost, true);
-            if phone_widgets::text_action(ui, &msg!("window-lost-choose")).clicked() {
+            if wrapped_action(ui, &msg!("window-lost-choose")) {
                 r.choose_room = true;
             }
         }
@@ -801,6 +835,53 @@ mod tests {
         // a tap beside everything does nothing
         let r = tap(egui::pos2(380.0, 500.0));
         assert!(!r.toggle && r.profile.is_none() && !r.queue);
+    }
+
+    fn texts(out: &egui::FullOutput) -> Vec<(String, egui::Vec2)> {
+        fn walk(s: &egui::epaint::Shape, into: &mut Vec<(String, egui::Vec2)>) {
+            match s {
+                egui::epaint::Shape::Text(t) => into.push((t.galley.text().to_string(), t.galley.size())),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let mut into = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut into));
+        into
+    }
+
+    #[test]
+    fn the_name_in_the_notice_is_never_cut_even_when_it_is_long_and_the_room_is_small() {
+        let window = narrow::Window::new();
+        for said in ["Geluid veranderd naar Zondagochtend met de hele familie.", "Sound changed to Friends round for the long Sunday morning."] {
+            let mut m = song();
+            m.notice = Some(said.into());
+            let (out, _) = settled(&window, 240.0, 520.0, &m);
+            // (240 points is a phone of 360 at the largest text size: Undo goes under the sentence there, and the sentence has the width)
+            let text = texts(&out).into_iter().find(|(t, _)| t.contains("hele familie") || t.contains("Sunday morning")).expect("the notice is drawn");
+            assert_eq!(text.0, said, "all of it, no dots");
+            assert!(text.1.y > 17.0 && text.1.x > 100.0, "it takes more than one line, and a whole line is wide at this width: {:?}", text.1);
+        }
+    }
+
+    #[test]
+    fn the_tv_picture_says_the_format_where_the_source_stood() {
+        let mut m = song();
+        m.source_line = "queue  Trueplay on".into();
+        look_for_picture(&mut m, &["tv".to_string()]);
+        assert_eq!(m.source_line, "Dolby Atmos  Trueplay on");
+    }
+
+    #[test]
+    fn the_letters_on_a_small_plate_stay_inside_it() {
+        let window = narrow::Window::new();
+        let mut m = song();
+        m.title = "Wide Wonderful".into();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 300.0))), ..Default::default() };
+        let mut out = window.context().run_ui(input, |ui| plate(ui, Rect::from_min_size(pos2(10.0, 10.0), vec2(64.0, 64.0)), &m));
+        out.textures_delta.clear();
+        let initials = texts(&out).into_iter().find(|(t, _)| t == "WW").expect("the letters are drawn");
+        assert!(initials.1.x <= 64.0 - 12.0 + 0.5, "inside the plate: {:?}", initials.1);
     }
 
     #[test]
