@@ -2096,7 +2096,7 @@ impl Session {
         let mut reply = phone_chrome::MiniReply::Nothing;
         if let (Some(mini), Some(rect)) = (song, layout.mini) {
             // the speaker is not touched while it is being put back or measured, or while an announcement holds the room
-            let enabled = !self.closing && !self.measuring() && !self.restoring() && !self.announcer.holds_room();
+            let enabled = shell::mini_enabled(self.closing, self.measuring(), self.restoring(), self.announcer.holds_room());
             egui::Panel::bottom("phone-mini").exact_size(rect.height()).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
                 reply = phone_chrome::mini_player(ui, egui::Rect::from_min_max(egui::pos2(from, ui.max_rect().top()), egui::pos2(to, ui.max_rect().bottom())), &mini, enabled);
             });

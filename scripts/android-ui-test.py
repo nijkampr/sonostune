@@ -216,6 +216,11 @@ class Screens(unittest.TestCase):
         # a bar with another place selected and no heading is not Playing
         self.assertEqual(run_ui(ui.which_screen, room + bar("sound")), (1, ""))
 
+    def test_a_button_with_the_name_of_a_page_does_not_make_it_that_page(self):
+        # Playing has a button called queue: it is pressable, the queue's heading is not
+        room = [("Evening Drive", HEAD, True, False), ("queue", (40, 1500, 1040, 1620), True, False)]
+        self.assertEqual(run_ui(ui.which_screen, room + bar("playing")), (0, "playing"))
+
     def test_the_queue_has_its_own_heading_though_Playing_is_selected(self):
         page = [("queue", HEAD, False, False)]
         self.assertEqual(run_ui(ui.which_screen, page + bar("playing") + MINI), (0, "queue"))

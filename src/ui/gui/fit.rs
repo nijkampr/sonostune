@@ -480,6 +480,10 @@ fn the_bar_and_the_small_player(session: &mut Session) -> Vec<String> {
                                 problems.push(format!("{what}: the page is drawn under the bar or the small player: {text:?} at {rect:?}, which starts at {fixed_top}"));
                             }
                         }
+                        // the page's own ground ends where the fixed area starts, and starts at the top of the window
+                        if !frame.drawn.iter().any(|(r, t)| t.is_none() && (r.bottom() - fixed_top).abs() < 0.5 && r.top().abs() < 0.5 && r.width() >= area.width() - 0.5) {
+                            problems.push(format!("{what}: the page does not end where the fixed area starts ({fixed_top})"));
+                        }
                         // the bar reaches the bottom edge, and its words are above the gesture bar
                         let bar = layout.bar.unwrap();
                         if (bar.bottom() - area.bottom()).abs() > 0.5 || (bar.left() - area.left()).abs() > 0.5 || (bar.right() - area.right()).abs() > 0.5 {

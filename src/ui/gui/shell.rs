@@ -118,6 +118,12 @@ pub fn chrome(shell: Shell, measuring: bool, keyboard: bool, on_playing: bool, s
     Chrome { bar, mini: bar && !on_playing && song }
 }
 
+/// May the small player's button touch the speaker? Not while the sound is being put back (the window is closing, or a restore runs), not while a
+/// measurement plays, and not while an announcement holds the room: the same gates as the buttons on the card of what plays.
+pub fn mini_enabled(closing: bool, measuring: bool, restoring: bool, announcing: bool) -> bool {
+    !(closing || measuring || restoring || announcing)
+}
+
 /// Where everything goes, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
@@ -219,6 +225,14 @@ mod tests {
         assert_eq!(chrome(Shell::Wide, false, false, false, true), Chrome { bar: false, mini: false }, "the computer's window has none");
         assert_eq!(chrome(Shell::Phone, true, false, false, true), Chrome { bar: false, mini: false }, "a measurement takes the window over");
         assert_eq!(chrome(Shell::Phone, false, true, false, true), Chrome { bar: false, mini: false }, "not on top of the keyboard");
+    }
+
+    #[test]
+    fn the_small_players_button_waits_while_the_speaker_must_not_be_touched() {
+        assert!(mini_enabled(false, false, false, false));
+        for (closing, measuring, restoring, announcing) in [(true, false, false, false), (false, true, false, false), (false, false, true, false), (false, false, false, true)] {
+            assert!(!mini_enabled(closing, measuring, restoring, announcing), "{closing} {measuring} {restoring} {announcing}");
+        }
     }
 
     #[test]
