@@ -198,6 +198,24 @@ window-phone-alarms = alarms
 window-phone-alarms-tip = See, switch on or off, and add alarms.
 window-phone-queue = queue
 window-phone-queue-tip = See the songs lined up, play one or take one out.
+# The names of the four places in the bar at the bottom of the phone are short labels: playing, sound, sleep, more.
+window-phone-playing = playing
+window-phone-playing-tip = The player: what plays, the volume and the sound profiles.
+window-phone-more = more
+window-phone-more-tip = Rooms, alarms, favourites and the rest.
+# The hover texts of two rows in the list under "more".
+window-phone-rooms-tip = Group rooms, move the music, pause everywhere, set the volume of each room and switch room.
+window-phone-measure-tip = Measure how the room sounds, map your seats and run the blind test.
+# The way back at the top of a page under "more" and of the queue: the name for a screen reader and the hover text. One message for each page it goes back to.
+window-phone-back-to-playing = Back to Playing
+window-phone-back-to-more = Back to More
+# What a screen reader adds to the room's name at the top of the player, which opens the list of rooms.
+window-phone-room-open = Tap to switch room or group rooms.
+# The small player above the bar: a tap beside its pause button opens the player. The first is the name for a screen reader, short.
+window-mini-open = open the player
+window-mini-open-tip = Go to the player.
+# The heading over the fade buttons on the sleep screen.
+window-phone-fade = fade the volume
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Nothing is playing, so there is nothing to stop. Start some music, then set the timer.
 # Said on the sleep timer screen while no timer is set.
@@ -205,7 +223,7 @@ window-phone-sleep-none = No sleep timer is set. Pick how long the music should 
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = switch automatic profiles off
 window-phone-auto-on = switch automatic profiles on
-# { $rooms } is the names of the other rooms, separated by commas, for example "Kitchen, Den".
+# { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = plays together with { $rooms }
 window-leave-group = leave group
 window-leave-group-tip = Play on this room's own again.

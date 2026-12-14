@@ -29,11 +29,11 @@ Choices made for this spike:
   the window library uses, so there is one copy.
 - **Back.** The manifest still turns the new Back callback off (`enableOnBackInvokedCallback="false"`). `MainActivity` takes
   Back both ways, `onBackPressed` (when the opt-out is honoured) and the system's callback (Android 13 and newer, in case it is
-  not), and asks the Rust side first: on every screen that has its own BACK button (sound, favourites, the sleep timer, alarms, the queue) Back goes to the room screen, and on the
-  room screen the app leaves as it would for any app (`Bridge.backPressed`, `ui/gui/back.rs`). See "The core without the window" below for the rest of why the callback has to change.
+  not), and asks the Rust side first: a page under More goes back to More, Sound, Sleep, More and the queue go back to Playing (`phone::Screen::back_to`), and on
+  Playing the app leaves as it would for any app (`Bridge.backPressed`, `ui/gui/back.rs`). See "The core without the window" below for the rest of why the callback has to change.
 - **Keyboard and screen edges.** winit shows the keyboard but never reads what it types, so `ui/gui/ime.rs` reads the activity's
   text buffer while a box wants typing (the keyboard runs in its plain mode, which sends keys). Since Android 15 an app is drawn
-  under the status bar, the gesture bar and the keyboard, so `MainActivity.keepClearOfTheBars` gives the window those spaces as padding.
+  under the status bar, the gesture bar and the keyboard, so `MainActivity.keepClearOfTheBars` gives the window those spaces as numbers in dp (`Bridge.insets`: the bars and the camera hole on each side, and how much of the bottom the keyboard takes). Nothing pads the view: the window draws edge to edge and keeps clear of them itself (`ui/gui/shell.rs`), so its bar at the bottom reaches the edge of the screen with its words above the gesture bar, and the bar is left out while the keyboard is up.
 - Android 8 or newer (API 26), built for Android 17 (API 37, Android Gradle plugin 9.5, Gradle 9.6). Phones
   (arm64-v8a) and the emulator (x86_64).
 - The window draws with OpenGL ES (glow), not Vulkan. The desktop app keeps wgpu.
@@ -42,7 +42,7 @@ Choices made for this spike:
 
 - Works: the library builds and the APK is produced by the android-spike workflow.
 - Not tried yet, so unknown: everything in the list below, on a real phone.
-- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. With `SONOSTUNE_SHOT` the window can be 360 wide (otherwise 400 at the least), and `SONOSTUNE_TEXT_SIZE=2` draws it at the largest text size (0.8 to 2, the value Java passes; only with `SONOSTUNE_SHOT`). Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles. Measuring is there since [#38] (see below).
+- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it, up to 1.5 for the layout; the text takes the rest. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. With `SONOSTUNE_SHOT` the window can be 360 wide (otherwise 400 at the least), and `SONOSTUNE_TEXT_SIZE=2` draws it at the largest text size (0.8 to 2, the value Java passes; only with `SONOSTUNE_SHOT`). Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles. Measuring is there since [#38] (see below).
 - Not built on purpose: picking files.
   Expect a short search (see "Finding speakers" below), then either the speakers or a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.

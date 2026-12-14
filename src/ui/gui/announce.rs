@@ -170,6 +170,17 @@ impl Announcer {
         self.running()
     }
 
+    /// Make the announcement hold the room, as one that is running does, without starting one (tests of the window around it). The channel
+    /// is left open on purpose: a worker that has ended would end the hold at the next draw.
+    #[cfg(test)]
+    pub(super) fn pretend_running(&mut self, on: bool) {
+        self.run = on.then(|| {
+            let (tx, rx) = channel();
+            std::mem::forget(tx);
+            Run { stop: Arc::new(AtomicBool::new(false)), over: Arc::new(AtomicBool::new(false)), rx }
+        });
+    }
+
     /// Start a request. Nothing starts while another announcement runs.
     pub(super) fn begin(&mut self, req: Request) {
         if self.run.is_some() {

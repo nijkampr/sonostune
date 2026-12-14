@@ -198,6 +198,24 @@ window-phone-alarms = wekkers
 window-phone-alarms-tip = Bekijk wekkers, zet ze aan of uit en voeg er een toe.
 window-phone-queue = wachtrij
 window-phone-queue-tip = Bekijk de nummers die klaarstaan, speel er een af of haal er een weg.
+# The names of the four places in the bar at the bottom of the phone are short labels: playing, sound, sleep, more.
+window-phone-playing = afspelen
+window-phone-playing-tip = De speler: wat er speelt, het volume en de geluidsprofielen.
+window-phone-more = meer
+window-phone-more-tip = Kamers, wekkers, favorieten en de rest.
+# The hover texts of two rows in the list under "more".
+window-phone-rooms-tip = Groepeer kamers, verplaats de muziek, zet overal op pauze, stel het volume per kamer in en wissel van kamer.
+window-phone-measure-tip = Meet hoe de kamer klinkt, zet je zitplekken op de kaart en doe de blinde test.
+# The way back at the top of a page under "more" and of the queue: the name for a screen reader and the hover text. One message for each page it goes back to.
+window-phone-back-to-playing = Terug naar Afspelen
+window-phone-back-to-more = Terug naar Meer
+# What a screen reader adds to the room's name at the top of the player, which opens the list of rooms.
+window-phone-room-open = Tik om van kamer te wisselen of kamers te groeperen.
+# The small player above the bar: a tap beside its pause button opens the player. The first is the name for a screen reader, short.
+window-mini-open = open de speler
+window-mini-open-tip = Ga naar de speler.
+# The heading over the fade buttons on the sleep screen.
+window-phone-fade = volume laten uitfaden
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Start eerst wat muziek en zet dan de timer.
 # Said on the sleep timer screen while no timer is set.
@@ -205,7 +223,7 @@ window-phone-sleep-none = Er is geen slaaptimer ingesteld. Kies hoe lang de muzi
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
-# { $rooms } is the names of the other rooms, separated by commas, for example "Kitchen, Den".
+# { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = speelt samen met { $rooms }
 window-leave-group = groep verlaten
 window-leave-group-tip = Weer apart spelen in deze kamer.

@@ -75,6 +75,64 @@ class Edges(unittest.TestCase):
         self.assertEqual(run_edges(FINE + [("title", (200, 90, 600, 120))], ANR.split("DISPLAY CONTENTS", 1)[0]), 1)
 
 
+def clipped_tree(clip, inside, outside, kind="ListView"):
+    """A sideways window with a page that clips (a ListView in the tree) at `clip`: the controls of the page are in it; the others beside it."""
+    node = '<node text="%s" resource-id="" class="android.widget.Button" package="p" content-desc="" bounds="[%d,%d][%d,%d]"/>'
+    page = ('<node text="" resource-id="" class="android.widget.%s" package="p" content-desc="" bounds="[%d,%d][%d,%d]">' % ((kind,) + clip)
+            + "".join(node % ((name,) + box) for name, box in inside) + "</node>")
+    return ('<hierarchy rotation="1"><node text="" resource-id="" class="android.widget.FrameLayout" package="p" content-desc="" '
+            'bounds="[0,0][2400,1080]">' + "".join(node % ((name,) + box) for name, box in outside) + page + "</node></hierarchy>")
+
+
+def run_clipped(clip, inside, outside, *args, kind="ListView"):
+    with tempfile.TemporaryDirectory() as d:
+        paths = [os.path.join(d, "ui.xml"), os.path.join(d, "window.txt")]
+        for path, text in zip(paths, [clipped_tree(clip, inside, outside, kind), ANR]):
+            with open(path, "w") as f:
+                f.write(text)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = ui.edges(paths[0], paths[1], "p", "landscape", 420, *args)
+        return code, out.getvalue()
+
+
+PAGE = (183, 110, 2217, 970)
+ON_PAGE = [("one", (200, 300, 600, 360)), ("two", (200, 400, 600, 460)), ("pause", (200, 500, 600, 560))]
+PAST_THE_EDGE = ("Volume up", (2194, 971, 2278, 1055))
+
+
+class ClippingPage(unittest.TestCase):
+    def test_the_control_the_tree_lists_past_the_edge_of_the_page_is_not_drawn_there(self):
+        self.assertEqual(run_clipped(PAGE, ON_PAGE + [PAST_THE_EDGE], [])[0], 0)
+
+    def test_a_control_in_the_page_under_the_bar_still_fails(self):
+        # the same place, but the page's own edge is under the bar: it is drawn there
+        self.assertEqual(run_clipped((183, 110, 2217, 1060), ON_PAGE + [PAST_THE_EDGE], [])[0], 1)
+
+    def test_a_control_outside_the_page_is_checked_like_any_other(self):
+        # the bar of the window stands beside the page, not in it
+        self.assertEqual(run_clipped(PAGE, ON_PAGE, [("more", (2000, 1000, 2300, 1060))])[0], 1)
+
+    def test_only_a_clipping_view_cuts_what_is_in_it_a_plain_one_does_not(self):
+        # the same control past the page's edge, under the navigation bar: in a plain view it is drawn there, so it fails
+        # (a control of the window beside the page comes first, as the bar's places do: the drawing area is the window, not the page)
+        bar = [("more", (1800, 900, 2000, 960))]
+        self.assertEqual(run_clipped(PAGE, ON_PAGE + [PAST_THE_EDGE], bar)[0], 0)
+        self.assertEqual(run_clipped(PAGE, ON_PAGE + [PAST_THE_EDGE], bar, kind="View")[0], 1)
+        self.assertEqual(run_clipped(PAGE, ON_PAGE + [PAST_THE_EDGE], bar, kind="FrameLayout")[0], 1)
+
+    def test_a_page_with_too_few_controls_is_not_ready(self):
+        self.assertEqual(run_clipped(PAGE, ON_PAGE, [], (), 8)[0], 2)
+
+    def test_a_page_without_a_known_control_is_not_ready(self):
+        # still reading the speaker: a few controls, none of them the page's own
+        code, out = run_clipped(PAGE, [("one", (200, 300, 600, 360)), ("two", (200, 400, 600, 460)), ("READING THE SPEAKER", (200, 500, 600, 560))], [], ("pause", "play"), 3)
+        self.assertEqual(code, 2)
+        self.assertIn("pause", out)
+
+    def test_a_page_with_a_known_control_and_enough_controls_is_checked(self):
+        self.assertEqual(run_clipped(PAGE, ON_PAGE, [], ("PAUSE", "play"), 3)[0], 0)
+
+
 SHOWING = """    mIsImeShowing=true
     mImeHeight=820
         InsetsSource id=3 type=ime frame=[0,1517][1080,2400] visibleFrame=[0,1517][1080,2400] visible=true flags= insetsRoundedCornerFrame=false
@@ -177,6 +235,200 @@ class AboveIme(unittest.TestCase):
         window = SHOWING.replace("type=ime", "type=other")  # leaves only the window's own frame, which covers the screen
         self.assertEqual(run_above_ime((57, 856, 786, 982), window)[0], 1)  # shown, no frame: fails for that, not for the overlap
         self.assertNotIn("lies under", run_above_ime((57, 856, 786, 982), window)[1])
+
+
+# What the emulator's tree looks like (a real dump, shortened, with the made-up data of the fake speaker): clickable="false" on every node,
+# buttons are class android.widget.Button, the places of the bar and the headings are class android.view.View with a name, and the place
+# that is open has selected="true". Nodes that are out of the view have the bounds [0,0][0,0].
+REAL = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node text="" class="android.widget.FrameLayout" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][1080,2400]">
+    <node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="playing" clickable="false" selected="true" bounds="[0,2189][270,2336]" />
+    <node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="sound" clickable="false" selected="false" bounds="[270,2189][540,2336]" />
+    <node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="sleep" clickable="false" selected="false" bounds="[540,2189][810,2336]" />
+    <node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="more" clickable="false" selected="false" bounds="[810,2189][1080,2336]" />
+    <node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="Fake Room" clickable="false" selected="false" bounds="[57,173][1022,299]" />
+    <node text="Tom &amp; Jerry" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="Tom &amp; Jerry" clickable="false" selected="false" bounds="[281,359][507,407]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="PREVIOUS" clickable="false" selected="false" bounds="[92,726][327,852]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="PAUSE" clickable="false" selected="false" bounds="[348,726][522,852]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="NEXT" clickable="false" selected="false" bounds="[543,726][696,852]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="Volume down" clickable="false" selected="false" bounds="[685,1203][811,1329]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="Volume up" clickable="false" selected="false" bounds="[832,1203][958,1329]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="VOLUME CEILING" clickable="false" selected="false" bounds="[57,1529][416,1655]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="UNDO" clickable="false" selected="false" bounds="[57,1707][1022,1833]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="queue" clickable="false" selected="false" bounds="[57,1896][1022,2022]" />
+    <node text="" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="PROFILES" clickable="false" selected="false" bounds="[57,2179][212,2217]" />
+    <node text="" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="Undo puts the sound back" clickable="false" selected="false" bounds="[597,2178][1022,2219]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="FILM" clickable="false" selected="false" bounds="[57,2303][211,2400]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="MUSIC" clickable="false" selected="false" bounds="[232,2303][405,2400]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="SAVE" clickable="false" selected="false" bounds="[0,0][0,0]" />
+    <node text="" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="FOR A WHILE" clickable="false" selected="false" bounds="[0,0][0,0]" />
+    <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="30 MIN" clickable="false" selected="false" bounds="[0,0][0,0]" />
+</node></hierarchy>"""
+PKG = "nl.itsrene.tune.debug"
+KINDS = {"view": "android.view.View", "button": "android.widget.Button", "text": "android.widget.TextView"}
+
+
+def room_tree(controls):
+    """A phone upright, 1080x2400, as the emulator's tree is written: nothing is clickable. Each control: (name, (left, top, right, bottom),
+    kind, selected) with the kind view, button or text."""
+    node = '<node text="" class="%s" package="p" content-desc="%s" clickable="false" selected="%s" bounds="[%d,%d][%d,%d]" />'
+    inner = "".join(node % ((KINDS[kind], name, str(sel).lower()) + box) for name, box, kind, sel in controls)
+    return ('<hierarchy rotation="0"><node text="" resource-id="" class="android.widget.FrameLayout" package="p" content-desc="" '
+            'bounds="[0,0][1080,2400]">' + inner + "</node></hierarchy>")
+
+
+def bar(selected, top=2190):
+    """The bar: four places, each 270 wide and 147 tall (56 dp at 2.625), above the gesture bar."""
+    return [(name, (i * 270, top, (i + 1) * 270, top + 147), "view", name == selected) for i, name in enumerate(ui.BAR)]
+
+
+MINI = [("open the player", (0, 2043, 900, 2190), "button", False), ("Pause", (900, 2043, 1080, 2190), "button", False)]
+HEAD = (40, 150, 600, 230)
+
+
+def run_ui(command, controls, *args):
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ui.xml")
+        with open(path, "w") as f:
+            f.write(room_tree(controls))
+        return run_file(command, path, "p", *args)
+
+
+def run_file(command, path, package, *args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = command(path, package, *args)
+    return code, out.getvalue().strip()
+
+
+def run_real(command, *args, xml=REAL):
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ui.xml")
+        with open(path, "w") as f:
+            f.write(xml)
+        return run_file(command, path, PKG, *args)
+
+
+class RealDump(unittest.TestCase):
+    """The tree the emulator really gave (Playing, on API 34), where every node says clickable=false."""
+
+    def test_the_bar_is_found_by_its_names_and_its_row_not_by_a_click_listener(self):
+        self.assertEqual(run_real(ui.fixed_top_of), (0, "2189"))
+        self.assertEqual(run_real(ui.bar_place, "Sound"), (0, "405 2262"))
+        self.assertEqual(run_real(ui.bar_place, "More"), (0, "945 2262"))
+
+    def test_playing_is_known_by_its_selected_place_with_no_small_player(self):
+        self.assertEqual(run_real(ui.which_screen), (0, "playing"))
+
+    def test_a_button_of_the_page_is_found_by_its_name_and_its_middle(self):
+        self.assertEqual(run_real(ui.find, ["pause"]), (0, "435 789"))
+        self.assertEqual(run_real(ui.place, 2400, ["pause"]), (0, "435 789"))
+        self.assertEqual(run_real(ui.place, 2400, ["queue"]), (0, "539 1959"))
+
+    def test_what_is_under_the_bar_is_down_and_never_tapped(self):
+        # PROFILES starts above the bar and its middle (2198) is under it; FILM lies under the bar and the gesture bar
+        self.assertEqual(run_real(ui.place, 2400, ["profiles"]), (3, "down"))
+        self.assertEqual(run_real(ui.place, 2400, ["film"]), (3, "down"))
+        self.assertEqual(run_real(ui.find, ["film"]), (1, ""))
+        self.assertEqual(run_real(ui.find, ["profiles"]), (1, ""))
+
+    def test_what_is_out_of_the_view_has_empty_bounds_and_is_unknown(self):
+        self.assertEqual(run_real(ui.place, 2400, ["save"]), (3, "unknown"))
+        self.assertEqual(run_real(ui.find, ["save"]), (1, ""), "bounds that are not a place are not tapped")
+
+    def test_the_room_name_is_a_view_with_a_name_and_not_one_of_the_pages_headings(self):
+        # it is a view like the headings are, but its name is the room's: no screen is known by it, Playing is by the bar
+        self.assertEqual(run_real(ui.which_screen), (0, "playing"))
+
+
+class Screens(unittest.TestCase):
+    """The screen is known by its heading, not by a word that also stands in the bar."""
+
+    def test_sound_in_the_bar_and_in_the_heading_is_the_sound_screen_only_by_its_heading(self):
+        page = [("Sound", HEAD, "view", False), ("Bass", (40, 400, 1040, 520), "button", False)]
+        self.assertEqual(run_ui(ui.which_screen, page + bar("sound") + MINI), (0, "sound"))
+        # the bar alone says Sound too, and says nothing of which screen is up: the heading is what counts
+        self.assertEqual(run_ui(ui.which_screen, bar("sound")), (1, ""))
+
+    def test_the_selected_place_alone_tells_playing_apart(self):
+        room = [("Evening Drive", HEAD, "view", False), ("Lantern", (40, 400, 1040, 520), "text", False)]
+        self.assertEqual(run_ui(ui.which_screen, room + bar("playing")), (0, "playing"))
+        # a bar with another place selected and no heading is not Playing
+        self.assertEqual(run_ui(ui.which_screen, room + bar("sound")), (1, ""))
+
+    def test_a_button_with_the_name_of_a_page_does_not_make_it_that_page(self):
+        # Playing has a button called queue: it is a button, the queue's heading is a view
+        room = [("Evening Drive", HEAD, "view", False), ("queue", (40, 1500, 1040, 1620), "button", False)]
+        self.assertEqual(run_ui(ui.which_screen, room + bar("playing")), (0, "playing"))
+
+    def test_the_queue_has_its_own_heading_though_Playing_is_selected(self):
+        page = [("queue", HEAD, "view", False)]
+        self.assertEqual(run_ui(ui.which_screen, page + bar("playing") + MINI), (0, "queue"))
+
+    def test_the_queue_without_its_heading_is_never_taken_for_playing(self):
+        # the queue selects Playing in the bar too; it has the small player, and Playing has not. Not knowing is better than the wrong screen.
+        rows = [("Track one", (40, 400, 1040, 520), "button", False)]
+        self.assertEqual(run_ui(ui.which_screen, rows + bar("playing") + MINI), (1, ""))
+        # and the same page with its heading, and Playing with no small player, are what they are
+        self.assertEqual(run_ui(ui.which_screen, [("queue", HEAD, "view", False)] + rows + bar("playing") + MINI), (0, "queue"))
+        self.assertEqual(run_ui(ui.which_screen, [("Evening Drive", HEAD, "view", False)] + bar("playing")), (0, "playing"))
+
+    def test_a_small_player_with_no_bounds_is_not_one(self):
+        # out of the view: the tree lists it with empty bounds
+        gone = [("open the player", (0, 0, 0, 0), "button", False)]
+        self.assertEqual(run_ui(ui.which_screen, [("Evening Drive", HEAD, "view", False)] + bar("playing") + gone), (0, "playing"))
+
+    def test_a_row_of_more_that_has_the_name_of_a_page_is_not_that_page(self):
+        # the row is a button, the heading of the page is a view
+        more = [("more", HEAD, "view", False), ("alarms", (40, 400, 1040, 540), "button", False), ("rooms", (40, 540, 1040, 680), "button", False)]
+        self.assertEqual(run_ui(ui.which_screen, more + bar("more") + MINI), (0, "more"))
+        alarms = [("alarms", HEAD, "view", False)]
+        self.assertEqual(run_ui(ui.which_screen, alarms + bar("more") + MINI), (0, "alarms"))
+
+    def test_a_heading_in_the_fixed_area_does_not_count(self):
+        # the song in the small player is called Sound, say: it is under the fixed area's top
+        song = [("Sound", (200, 2060, 800, 2120), "view", False)]
+        self.assertEqual(run_ui(ui.which_screen, song + bar("sound") + MINI), (1, ""))
+
+    def test_without_a_bar_no_screen_is_known(self):
+        # the address screen, the list of rooms and a running measurement have no bar
+        self.assertEqual(run_ui(ui.which_screen, [("Sound", HEAD, "view", False), ("connect", (40, 900, 600, 1000), "button", False)]), (1, ""))
+        # four views that are not in one row are no bar
+        scattered = [(n, (0, 300 * i, 200, 300 * i + 100), "view", False) for i, n in enumerate(ui.BAR)]
+        self.assertEqual(run_ui(ui.which_screen, scattered), (1, ""))
+
+
+class FixedArea(unittest.TestCase):
+    def test_the_fixed_area_starts_at_the_small_player_or_at_the_bar(self):
+        self.assertEqual(run_ui(ui.fixed_top_of, bar("playing")), (0, "2190"))
+        self.assertEqual(run_ui(ui.fixed_top_of, bar("sound") + MINI), (0, "2043"))
+        self.assertEqual(run_ui(ui.fixed_top_of, [("connect", (40, 900, 600, 1000), "button", False)]), (0, "0"))
+
+    def test_find_skips_the_bar_and_the_small_player(self):
+        page = [("Sound", HEAD, "view", False)]
+        self.assertEqual(run_ui(ui.find, bar("sound") + MINI + page, ["sound"]), (0, "320 190"))
+        # the bar's own place is found by the bar command
+        self.assertEqual(run_ui(ui.bar_place, page + bar("playing"), "Sound"), (0, "405 2263"))
+        self.assertEqual(run_ui(ui.bar_place, page, "Sound"), (1, ""))
+        # only a control that is in the fixed area has nothing on the page to find
+        self.assertEqual(run_ui(ui.find, bar("sound"), ["sound"])[0], 1)
+
+    def test_the_small_players_open_button_is_found_by_its_own_command(self):
+        self.assertEqual(run_ui(ui.mini_place, bar("sound") + MINI), (0, "450 2116"))
+        self.assertEqual(run_ui(ui.mini_place, bar("sound")), (1, ""))
+
+    def test_a_control_scrolled_under_the_small_player_is_down_and_never_tapped(self):
+        # 2100 is about 87% of the height: the old rule would have tapped it, on the small player's pause button
+        under = [("30 min", (40, 2060, 1040, 2180), "button", False)]
+        self.assertEqual(run_ui(ui.place, under + bar("sleep") + MINI, 2400, ["30 min"]), (3, "down"))
+        above = [("30 min", (40, 1900, 1040, 2020), "button", False)]
+        self.assertEqual(run_ui(ui.place, above + bar("sleep") + MINI, 2400, ["30 min"]), (0, "540 1960"))
+        # without a small player the page reaches down to the bar
+        self.assertEqual(run_ui(ui.place, under + bar("sleep"), 2400, ["30 min"]), (0, "540 2120"))
+
+    def test_place_takes_the_pages_control_and_not_the_bars_of_the_same_name(self):
+        row = [("sound", (40, 700, 1040, 840), "button", False)]
+        self.assertEqual(run_ui(ui.place, bar("more") + row, 2400, ["sound"]), (0, "540 770"))
+        self.assertEqual(run_ui(ui.place, bar("more"), 2400, ["sound"]), (1, ""))
 
 
 if __name__ == "__main__":

@@ -2,18 +2,28 @@
 """Reads what the Android emulator test dumped: uiautomator's screen tree and the system's window dump.
 Only the standard library; the emulator test runs it as `python3 -I scripts/android-ui.py ...`.
 
-  find  <ui.xml> <package> <word>...   print "x y", the middle of the first control named by one of the words
+  find  <ui.xml> <package> <word>...   print "x y", the middle of the first control named by one of the words (on the page: not in
+                                       the fixed area at the bottom, where the bar and the small player are)
   place <ui.xml> <package> <screen height> <word>...
                                        say where the first control named by one of the words is: "x y" when it can be tapped
                                        (its middle is on the page), "down" or "up" when it must be scrolled into view,
                                        "unknown" when the tree lists it with empty bounds [0,0][0,0] (off the page, but the
-                                       tree does not say on which side)
+                                       tree does not say on which side). A control under the fixed area at the bottom is "down":
+                                       it is hidden there until the page is scrolled
+  bar   <ui.xml> <package> <word>      print "x y", the middle of that place of the bar at the bottom (playing, sound, sleep or more)
+  screen <ui.xml> <package>            print which screen is up (playing, sound, sleep, more, queue, rooms, favourites, alarms,
+                                       automatic or measure), known by its heading (a view named like the screen) and, for
+                                       Playing, by the selected place of the bar with no small player; the same word in the bar does not count
+  mini  <ui.xml> <package>             print "x y", the middle of the small player's open button (1 when there is no small player)
+  fixed-top <ui.xml> <package>         print the y where the fixed area at the bottom starts (0 when there is none)
   text  <ui.xml> <package>             print the text of the first text box
   above-ime <ui.xml> <window.txt> <package>
                                        fail when the text box lies under the keyboard, or the keyboard is showing and has no frame;
                                        2 while no keyboard shows yet
-  edges <ui.xml> <window.txt> <package> <portrait|landscape> [density]
-                                       fail when a control is drawn under the status bar or the navigation bar
+  edges <ui.xml> <window.txt> <package> <portrait|landscape> [density [least [word]...]]
+                                       fail when a control is drawn under the status bar or the navigation bar; 2 (not ready yet) while
+                                       fewer than <least> named controls show or none is named by one of the words (the page is not
+                                       filled in yet). What a clipping page lists past its edge is not counted as drawn
 
 Exit codes: 0 found or fine, 1 not found or a real problem, 2 not ready yet (try again: no tree, or not turned yet),
 3 (place only) the control is there but must be scrolled, so the word on stdout is down, up or unknown.
@@ -50,6 +60,31 @@ def nodes(path, package):
     return [n.attrib for n in tree.iter("node") if n.get("package") == package]
 
 
+def placed(path, package):
+    """Every control of the window as (attributes, rect). What lies in a clipping view (the page: a ScrollView, which the tree shows as a
+    ListView) is cut to that view: the tree also lists the first control past its edge, so a screen reader can scroll to it, and that one
+    is not drawn there. A control that lies wholly outside the view it is in has rect None."""
+    tree = load(path)
+    if tree is None:
+        return None
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    out = []
+    for n in tree.iter("node"):
+        if n.get("package") != package:
+            continue
+        r = rect(n.get("bounds"))
+        up = parents.get(n)
+        while r and up is not None:
+            c = rect(up.get("bounds"))
+            if c and "ListView" in up.get("class", "") and c[2] > c[0] and c[3] > c[1]:
+                r = (max(r[0], c[0]), max(r[1], c[1]), min(r[2], c[2]), min(r[3], c[3]))
+                if r[2] <= r[0] or r[3] <= r[1]:
+                    r = None
+            up = parents.get(up)
+        out.append((n.attrib, r))
+    return out
+
+
 def drawing_area(path, package):
     """The place the window draws in: the first view with a size above the first control with a name."""
     tree = load(path)
@@ -62,7 +97,8 @@ def drawing_area(path, package):
             up = parents.get(n)
             while up is not None:
                 r = rect(up.get("bounds"))
-                if r and r[2] > r[0] and r[3] > r[1]:
+                # (the page that clips is not the window: the bar of the window stands beside it)
+                if r and r[2] > r[0] and r[3] > r[1] and "ListView" not in up.get("class", ""):
                     return r
                 up = parents.get(up)
     return None
@@ -72,17 +108,156 @@ def name_of(n):
     return (n.get("text") or n.get("content-desc") or "").strip()
 
 
+# The window of a room has a fixed area at the bottom: the bar (Playing, Sound, Sleep, More) and, on every screen but Playing, the small
+# player above it. The page scrolls above it, and what is scrolled under it is hidden. The words are the English ones: the test runs in English.
+BAR = ("playing", "sound", "sleep", "more")
+OPEN_PLAYER = "open the player"
+# the name a screen has as a heading
+HEADINGS = {
+    "sound": "sound",
+    "sleep": "sleep",
+    "more": "more",
+    "queue": "queue",
+    "rooms": "rooms",
+    "favourites": "favourites",
+    "alarms": "alarms",
+    "automatic": "automatic profiles",
+    "measure": "measure",
+}
+
+
+# What the tree of this window says (read from a real dump of the emulator): every node has clickable="false", whatever it is, because the
+# screen reader's tree names what a control is by its role and not by a click listener. A button is a class android.widget.Button, a place
+# of the bar and a heading are both class android.view.View with a name (content-desc), and the place that is open has selected="true".
+# Nodes that are outside the view have the bounds [0,0][0,0].
+def is_button(n):
+    return n.get("class") == "android.widget.Button"
+
+
+def is_view(n):
+    return n.get("class") == "android.view.View"
+
+
+def bar_items(found):
+    """The four places of the bar: views named Playing, Sound, Sleep and More that stand in one row. {word: (node, rect)}, or None when
+    there is no such row (the screens before a room, a measurement). A word that is also a heading is not one of them: a heading is not in
+    that row, with the other three."""
+    rows = {}
+    for n in found:
+        r = rect(n.get("bounds"))
+        name = name_of(n).lower()
+        if is_view(n) and name in BAR and r and r != (0, 0, 0, 0):
+            rows.setdefault((r[1], r[3]), {}).setdefault(name, (n, r))
+    whole = [k for k, row in rows.items() if set(row) == set(BAR)]
+    if not whole:
+        return None
+    return rows[max(whole)]
+
+
+def fixed_top(found):
+    """Where the fixed area at the bottom starts: the top of the bar, or of the small player when there is one. None without a bar."""
+    items = bar_items(found)
+    if items is None:
+        return None
+    top = min(r[1] for _, r in items.values())
+    for n in found:
+        r = rect(n.get("bounds"))
+        if is_button(n) and name_of(n).lower() == OPEN_PLAYER and r and r != (0, 0, 0, 0):
+            top = min(top, r[1])
+    return top
+
+
+def on_the_page(n, r, top):
+    """Is this control above the fixed area? (Everything is, when there is none.)"""
+    return top is None or (r[1] + r[3]) // 2 < top
+
+
 def find(path, package, words):
     found = nodes(path, package)
     if not found:
         return 2
     wanted = [w.lower() for w in words]
+    top = fixed_top(found)
     for n in found:
         r = rect(n.get("bounds"))
-        if r and name_of(n).lower() in wanted:
+        # a node out of the view has the bounds [0,0][0,0]: that is no place to tap
+        if r and r != (0, 0, 0, 0) and name_of(n).lower() in wanted and on_the_page(n, r, top):
             print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
             return 0
     return 1
+
+
+def bar_place(path, package, word):
+    found = nodes(path, package)
+    if not found:
+        return 2
+    items = bar_items(found)
+    if items is None or word.lower() not in items:
+        return 1
+    r = items[word.lower()][1]
+    print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
+    return 0
+
+
+def mini_place(path, package):
+    """The small player's open button (the whole of it but its pause button): "x y" of its middle, 1 when there is none."""
+    found = nodes(path, package)
+    if not found:
+        return 2
+    for n in found:
+        r = rect(n.get("bounds"))
+        if is_button(n) and name_of(n).lower() == OPEN_PLAYER and r and r != (0, 0, 0, 0):
+            print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
+            return 0
+    return 1
+
+
+def has_small_player(found):
+    """Is the small player up? It is on every screen but Playing (the queue's page has it, though it selects Playing in the bar)."""
+    return any(is_button(n) and name_of(n).lower() == OPEN_PLAYER and rect(n.get("bounds")) not in (None, (0, 0, 0, 0)) for n in found)
+
+
+def screen_of(found):
+    """Which screen is up, from what the tree says: its heading (a view with the name of the screen, above the fixed area), and for Playing,
+    that the place of the bar named Playing is selected and the small player is not there. The queue's page selects Playing too, but it has
+    the small player, and its heading: a page that does not say what it is is not taken for Playing. None when there is no bar or nothing tells."""
+    items = bar_items(found)
+    if items is None:
+        return None
+    top = fixed_top(found)
+    # (the tree does not tell a heading from a view that has the same name: a room named exactly "Sound" or "Queue", shown as a name in a
+    # View on the page, is taken for that screen's heading. The demo and the fake speaker have no such rooms, and the test only looks for the screen it just opened)
+    names = {v: k for k, v in HEADINGS.items()}
+    best = None
+    for n in found:
+        r = rect(n.get("bounds"))
+        name = name_of(n).lower()
+        if r and r != (0, 0, 0, 0) and is_view(n) and name in names and on_the_page(n, r, top):
+            if best is None or r[1] < best[0]:
+                best = (r[1], names[name])
+    if best:
+        return best[1]
+    playing = items["playing"][0]
+    return "playing" if playing.get("selected") == "true" and not has_small_player(found) else None
+
+
+def which_screen(path, package):
+    found = nodes(path, package)
+    if not found:
+        return 2
+    shown = screen_of(found)
+    if shown is None:
+        return 1
+    print(shown)
+    return 0
+
+
+def fixed_top_of(path, package):
+    found = nodes(path, package)
+    if not found:
+        return 2
+    print(fixed_top(found) or 0)
+    return 0
 
 
 # the middle of a control must lie between these shares of the screen's height to be tapped: the status bar is above, the
@@ -96,17 +271,23 @@ def place(path, package, height, words):
     if not found:
         return 2
     wanted = [w.lower() for w in words]
+    items = bar_items(found)
+    top = fixed_top(found)
     for n in found:
         if name_of(n).lower() not in wanted:
             continue
         r = rect(n.get("bounds"))
         if r is None:
             continue
+        # a place of the bar is not a control of the page: the page's own control of that name is the one wanted ("sound" is in both)
+        if items is not None and r in [v[1] for v in items.values()]:
+            continue
         if r == (0, 0, 0, 0):
             print("unknown")
             return 3
         x, y = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-        if y > height * PAGE_BOTTOM // 100:
+        # under the fixed area at the bottom a control is hidden: it has to be scrolled up first, and is never tapped there
+        if (top is not None and y >= top) or (top is None and y > height * PAGE_BOTTOM // 100):
             print("down")
             return 3
         if y < height * PAGE_TOP // 100:
@@ -171,13 +352,17 @@ def tree_bars(found):
     return out
 
 
-def edges(ui, window, package, orientation, density):
-    found = nodes(ui, package)
-    if not found:
+def edges(ui, window, package, orientation, density, needs=(), least=0):
+    """needs: names of which at least one must be among the controls (the page is filled in: a known control is there); least: how many
+    named controls the page must have. Both are 'not ready yet' (2) while the page is not there, so a page that is still reading the
+    speaker is not taken for a checked one."""
+    placed_all = placed(ui, package)
+    if not placed_all:
         print("not ready: no window tree")
         return 2
-    rects = [(n, rect(n.get("bounds"))) for n in found]
-    rects = [(n, r) for n, r in rects if r]
+    found = [n for n, _ in placed_all]
+    # what is not drawn (outside the clip of the page, or empty bounds) is left out
+    rects = [(n, r) for n, r in placed_all if r and rect(n.get("bounds"))]
     width = max(r[2] for _, r in rects)
     height = max(r[3] for _, r in rects)
     if (width > height) != (orientation == "landscape"):
@@ -209,8 +394,12 @@ def edges(ui, window, package, orientation, density):
         r = (max(r[0], area[0]), max(r[1], area[1]), min(r[2], area[2]), min(r[3], area[3]))
         if name_of(n) and r[2] > r[0] and r[3] > r[1] and (r[2] - r[0]) * (r[3] - r[1]) < 0.9 * width * height:
             content.append((n, r))
-    if len(content) < 3:
-        print(f"not ready: only {len(content)} named controls in the tree")
+    if len(content) < max(3, least):
+        print(f"not ready: only {len(content)} named controls in the tree, the page has at least {max(3, least)}")
+        return 2
+    names = {name_of(n).lower() for n, _ in content}
+    if needs and not names & {w.lower() for w in needs}:
+        print(f"not ready: none of {', '.join(needs)} is among the controls yet")
         return 2
     bad = [(name_of(n), r, bar) for n, r in content for bar, fs in frames.items() for f in fs if meets(r, f)]
     for label, r, bar in bad:
@@ -248,8 +437,8 @@ def ime_showing(window_dump):
 
 
 def above_ime(ui, window, package):
-    """The focused text box must sit above the keyboard's frame, or what a person types is hidden. The window is padded by the
-    keyboard's height (MainActivity.keepClearOfTheBars), so a box under it means the padding did not arrive."""
+    """The focused text box must sit above the keyboard's frame, or what a person types is hidden. The window keeps clear of the
+    keyboard's height itself (MainActivity.keepClearOfTheBars gives it as a number), so a box under it means the number did not arrive."""
     found = nodes(ui, package)
     if not found:
         print("not ready: no window tree")
@@ -284,12 +473,20 @@ def main(argv):
             return find(argv[1], argv[2], argv[3:])
         if argv[0] == "place":
             return place(argv[1], argv[2], int(argv[3]), argv[4:])
+        if argv[0] == "bar":
+            return bar_place(argv[1], argv[2], argv[3])
+        if argv[0] == "mini":
+            return mini_place(argv[1], argv[2])
+        if argv[0] == "screen":
+            return which_screen(argv[1], argv[2])
+        if argv[0] == "fixed-top":
+            return fixed_top_of(argv[1], argv[2])
         if argv[0] == "text":
             return text(argv[1], argv[2])
         if argv[0] == "above-ime":
             return above_ime(argv[1], argv[2], argv[3])
         if argv[0] == "edges":
-            return edges(argv[1], argv[2], argv[3], argv[4], int(argv[5]) if len(argv) > 5 else 0)
+            return edges(argv[1], argv[2], argv[3], argv[4], int(argv[5]) if len(argv) > 5 else 0, tuple(argv[7:]), int(argv[6]) if len(argv) > 6 else 0)
     except IndexError:
         pass
     print(__doc__)

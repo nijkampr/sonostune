@@ -439,7 +439,8 @@ impl Strip {
         self.now.as_ref().is_some_and(|n| strip::visible(n) && n.source == Source::Tv)
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, card: &Card) {
+    /// The card of what plays. `phone`: the phone has no sleep or fade buttons here, they are on its sleep screen.
+    pub fn ui(&mut self, ui: &mut egui::Ui, card: &Card, phone: bool) {
         let Some(n) = self.now.clone().filter(strip::visible) else {
             self.drag = None;
             return;
@@ -528,8 +529,10 @@ impl Strip {
                     if b.next && toggle(ui, &msg!("window-strip-next"), false).clicked() {
                         press = Some(Action::Next);
                     }
-                    sleeping = self.sleep_menu(ui, sleep_button);
-                    fade_pick = self.fade_menu(ui);
+                    if !phone {
+                        sleeping = self.sleep_menu(ui, sleep_button);
+                        fade_pick = self.fade_menu(ui);
+                    }
                 });
         });
         ui.add_space(4.0);
@@ -539,8 +542,17 @@ impl Strip {
         if let Some(after) = sleeping {
 self.sleep_chosen(ui.ctx(), after);
         }
-        match fade_pick {
-            Some(Some((way, minutes))) => self.start_fade(ui.ctx(), way, Duration::from_secs(minutes * 60)),
+        self.fade_picked(ui.ctx(), fade_pick);
+        if n.state == crate::domain::Play::Playing && n.duration.is_some() {
+            // the bar moves between reads
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    /// A fade length (Some) or stop (None) was picked, in the menu or on the phone's sleep screen.
+    fn fade_picked(&mut self, ctx: &egui::Context, pick: Option<Option<(fading::Way, u64)>>) {
+        match pick {
+            Some(Some((way, minutes))) => self.start_fade(ctx, way, Duration::from_secs(minutes * 60)),
             Some(None) => {
                 if let Some(f) = &self.fade {
                     f.stop.store(true, Ordering::SeqCst);
@@ -548,9 +560,21 @@ self.sleep_chosen(ui.ctx(), after);
             }
             None => {}
         }
-        if n.state == crate::domain::Play::Playing && n.duration.is_some() {
-            // the bar moves between reads
-            ui.ctx().request_repaint_after(Duration::from_millis(500));
+    }
+
+    /// What the small player on the phone shows, when something plays that can be shown.
+    pub fn mini(&self) -> Option<super::phone_chrome::Mini> {
+        let n = self.now.as_ref().filter(|n| strip::visible(n))?;
+        let b = strip::buttons(n);
+        Some(super::phone_chrome::Mini { title: strip::headline(n), by: strip::byline(n), cover: self.art.texture.as_ref().map(|t| t.id()), playing: b.playing, can_toggle: b.play_pause })
+    }
+
+    /// The small player's button: pause what plays, play what waits. The same press as the card's button.
+    pub fn toggle_play(&mut self) {
+        let Some(n) = self.now.as_ref().filter(|n| strip::visible(n)) else { return };
+        let b = strip::buttons(n);
+        if b.play_pause {
+            self.press(if b.playing { Action::Pause } else { Action::Resume });
         }
     }
 
@@ -583,14 +607,9 @@ self.sleep_chosen(ui.ctx(), after);
             }
     }
 
-    /// Something plays and the speaker has not said no to a timer for it: the phone offers the sleep screen.
-    pub fn can_sleep(&self) -> bool {
-        self.now.as_ref().is_some_and(|n| strip::visible(n) && strip::still_refused(self.sleep_refused.clone(), &n.source).is_none())
-    }
-
     /// The phone's sleep screen: the time left, the same lengths as the computer's menu and off, each a full-width button.
     pub fn phone_sleep(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-sleep"), None);
+        super::phone_chrome::screen_title(ui, &msg!("window-sleep"));
         // the speaker has not been read yet: not the same as nothing playing
         if self.now.is_none() {
             ui.label(mono(msg!("window-reading-speaker")));
@@ -633,6 +652,48 @@ self.sleep_chosen(ui.ctx(), after);
         if let Some(after) = chosen {
             self.sleep_chosen(ui.ctx(), after);
         }
+    }
+
+    /// The fade by hand, under the sleep timer: the volume goes down (or up) over a while, or the fade that runs is stopped. The same
+    /// choices and the same rules as the computer's fade menu, each as a full-width row.
+    pub fn phone_fade(&mut self, ui: &mut egui::Ui) {
+        let pick = self.fade_rows(ui);
+        self.fade_picked(ui.ctx(), pick);
+    }
+
+    fn fade_rows(&self, ui: &mut egui::Ui) -> Option<Option<(fading::Way, u64)>> {
+        section(ui, &msg!("window-phone-fade"), None);
+        let mut chosen = None;
+        if let Some(f) = &self.fade {
+            let left = f.ends.saturating_duration_since(Instant::now());
+            let note = if f.sleep { if sleep_fading_now(f.ends, Instant::now()) { msg!("window-sleep-fade-now") } else { msg!("window-sleep-fade-waiting") } } else { msg!("window-fade-left", time = when::left(left)) };
+            ui.label(mono(note).color(ACCENT));
+            if super::phone::wide_button(ui, &msg!("window-fade-stop")).on_hover_text(if f.sleep { msg!("window-sleep-fade-stop-hover") } else { msg!("window-fade-stop-hover") }).clicked() {
+                chosen = Some(None);
+            }
+            // the time left counts down
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            return chosen;
+        }
+        if self.announcing {
+            ui.label(prose(msg!("window-announcing-hold")));
+            return chosen;
+        }
+        for m in fading::MENU_MINUTES {
+            if super::phone::wide_button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
+                chosen = Some(Some((fading::Way::Out, m)));
+            }
+        }
+        // a fade in on music that plays is always refused: greyed out, with the reason on hover
+        let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
+        ui.add_enabled_ui(!playing, |ui| {
+            for m in fading::MENU_MINUTES {
+                if super::phone::wide_button(ui, &msg!("window-fade-in", time = when::menu_label(m))).on_disabled_hover_text(msg!("window-fade-in-hover")).clicked() {
+                    chosen = Some(Some((fading::Way::In, m)));
+                }
+            }
+        });
+        chosen
     }
 
     fn press(&mut self, a: Action) {
@@ -895,6 +956,11 @@ mod tests {
     use crate::app::ports::Speaker;
     use crate::ui::gui::phone::narrow;
 
+    /// Something plays and the speaker has not said no to a timer for it: the phone offers the sleep screen.
+    fn can_sleep(s: &Strip) -> bool {
+        s.now.as_ref().is_some_and(|n| strip::visible(n) && strip::still_refused(s.sleep_refused.clone(), &n.source).is_none())
+    }
+
     #[test]
     fn a_late_picture_for_an_earlier_track_is_dropped() {
         let ctx = egui::Context::default();
@@ -949,7 +1015,7 @@ mod tests {
     fn the_sleep_screen_has_the_computers_lengths_and_off_as_big_buttons() {
         let sp = Arc::new(FakeSpeaker::new());
         let mut s = strip_of(&sp);
-        assert!(s.can_sleep());
+        assert!(can_sleep(&s));
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert_eq!(frame.pressable.len(), when::MENU_MINUTES.len() + 2, "each length, the fade box, and off");
@@ -1049,7 +1115,7 @@ mod tests {
         let mut s = strip_of(&sp);
         // the speaker went quiet since the screen was opened
         s.now = s.now.take().map(|n| NowPlaying { source: Source::Nothing, state: crate::domain::Play::Stopped, ..n });
-        assert!(!s.can_sleep());
+        assert!(!can_sleep(&s));
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert!(frame.pressable.is_empty(), "nothing to press");
@@ -1065,7 +1131,7 @@ mod tests {
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         window.tap(frame.pressable[0].center(), &mut |ui| s.phone_sleep(ui));
         wait_for(&mut s, |s| s.sleep_refused.is_some());
-        assert!(!s.can_sleep());
+        assert!(!can_sleep(&s));
         let after = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert!(after.pressable.is_empty(), "the buttons are gone and a sentence says why");
     }

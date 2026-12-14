@@ -35,6 +35,18 @@ pub fn display() -> FontFamily {
 }
 
 pub fn install(ctx: &egui::Context) {
+    install_at(ctx, 1.0);
+    set_text_style(ctx);
+}
+
+/// Draw every text `factor` times as big, with the layout as it is (the phone's text size beyond what the layout grows
+/// with, see `phone::text_factor_for`). It is done in the fonts, so no size in the code has to know about it, and a window
+/// with factor 1 is exactly what it was.
+pub fn set_text_factor(ctx: &egui::Context, factor: f32) {
+    install_at(ctx, factor);
+}
+
+fn install_at(ctx: &egui::Context, factor: f32) {
     let mut fonts = FontDefinitions::default();
     // Archivo at 125% width, weight 900
     let archivo = FontData::from_static(include_bytes!("../../../assets/fonts/Archivo-Variable.ttf")).tweak(FontTweak {
@@ -56,8 +68,17 @@ pub fn install(ctx: &egui::Context) {
     let mut disp = vec!["archivo".to_string()];
     disp.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
     fonts.families.insert(display(), disp);
+    if (factor - 1.0).abs() > f32::EPSILON {
+        for data in fonts.font_data.values_mut() {
+            let mut scaled = (**data).clone();
+            scaled.tweak.scale *= factor;
+            *data = Arc::new(scaled);
+        }
+    }
     ctx.set_fonts(fonts);
+}
 
+fn set_text_style(ctx: &egui::Context) {
     // always dark, whatever macOS is doing
     ctx.set_theme(egui::ThemePreference::Dark);
     ctx.style_mut_of(egui::Theme::Dark, |s| {
@@ -164,6 +185,22 @@ pub fn big(text: impl AsRef<str>, size: f32) -> RichText {
         .size(size)
         .extra_letter_spacing(-size * 0.02)
         .color(PAPER)
+}
+
+/// The size for a heading of Archivo that is as big as it can be, from `size` down to `least`, and still has its longest word in `width` (a
+/// word is never broken in two). The bool says whether it does: when even `least` is too big, the caller cuts that word short with "...".
+pub(super) fn heading_size(ui: &egui::Ui, text: &str, size: f32, least: f32, width: f32) -> (f32, bool) {
+    let mut at = size;
+    loop {
+        let widest = text.split_whitespace().map(|w| width_of(ui, big(w, at))).fold(0.0, f32::max);
+        if widest <= width {
+            return (at, true);
+        }
+        if at <= least {
+            return (least, false);
+        }
+        at = (at - 1.0).max(least);
+    }
 }
 
 /// How wide a text is when it is not wrapped.
@@ -520,8 +557,8 @@ mod tests {
         use crate::i18n::msg;
         for lang in ["en", "nl"] {
             in_language(lang, || {
-                for width in [360.0, 180.0] {
-                    let window = narrow::Window::new();
+                for (width, zoom) in [(360.0, 1.0), (240.0, 2.0)] {
+                    let window = narrow::Window::sized(zoom);
                     let (mut from, mut to) = ("03:00".to_string(), "23:59".to_string());
                     let frame = window.frame_at(width, vec![], &mut |ui| {
                         // the row of the phone's clock rule form

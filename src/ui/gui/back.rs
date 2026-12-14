@@ -1,21 +1,24 @@
-//! The phone's Back. On Android the activity hands each press to `press`, from its own thread: when the screen shown has
-//! its own BACK button (sound, favourites, the sleep timer, alarms, the queue), Back does what that button does and goes
-//! back to the room screen (`take` is asked on the window's next turn). On the room screen, and anywhere else with no
-//! BACK button, `press` says no and the activity does what Back does for any app: it leaves.
+//! The phone's Back. On Android the activity hands each press to `press`, from its own thread: when the window has a page to go
+//! back to (any page but Playing, see `phone::can_go_back`) or a question or menu open, it takes the press and acts on it on its next turn
+//! (`take`): it closes the question, or goes one page back. On Playing with nothing open, and while a measurement has the window,
+//! `press` says no and the activity does what Back does for any app: it leaves.
+//!
+//! This file also keeps the window to wake from other threads: Back, and the phone's insets (`shell::set_insets`) have no input
+//! of their own that would make the window draw.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use eframe::egui;
 
-/// Is a screen with its own BACK button showing right now?
+/// Is there something for Back to do right now (a page to go back to, a question to close)?
 static CAN_GO_BACK: AtomicBool = AtomicBool::new(false);
-/// Back was pressed on such a screen and the window has not looked yet.
+/// Back was pressed with something for it to do, and the window has not looked yet.
 static ASKED: AtomicBool = AtomicBool::new(false);
 /// To wake the window when Back comes in, so it does not wait for the next read of the speaker.
 static WINDOW: Mutex<Option<egui::Context>> = Mutex::new(None);
 
-/// Back was pressed. True when the window took it (back to the room screen), false when there is no screen to go back to.
+/// Back was pressed. True when the window took it, false when there is nothing to go back to or close.
 pub fn press() -> bool {
     if !CAN_GO_BACK.load(Ordering::SeqCst) {
         return false;
@@ -27,12 +30,27 @@ pub fn press() -> bool {
     true
 }
 
+/// The window to wake from now on, from its first frame: on every screen, also before a room is chosen (where nothing else says which
+/// window it is). The newest window wins: an activity that was recreated has a new context, and the old one is dead.
+pub fn register(ctx: &egui::Context) {
+    if let Ok(mut w) = WINDOW.lock() {
+        *w = Some(ctx.clone());
+    }
+}
+
+/// Wake the window, so it draws again (the insets changed, and no input came to do it).
+pub fn wake() {
+    if let Some(ctx) = WINDOW.lock().ok().and_then(|w| w.clone()) {
+        ctx.request_repaint();
+    }
+}
+
 /// Did Back come in since the last call? Asking starts the wait again.
 pub fn take() -> bool {
     ASKED.swap(false, Ordering::SeqCst)
 }
 
-/// The window says whether a screen with a BACK button is showing, and which window to wake.
+/// The window says whether Back has something to do, and which window to wake.
 pub fn set_can_go_back(can_go_back: bool, ctx: Option<&egui::Context>) {
     CAN_GO_BACK.store(can_go_back, Ordering::SeqCst);
     if !can_go_back {
@@ -77,6 +95,27 @@ mod tests {
         assert!(press());
         set_can_go_back(false, None);
         assert!(!take(), "the screen is gone, so a late Back must not act on the next one");
+    }
+
+    #[test]
+    fn a_registered_window_is_woken_and_the_newest_one_wins() {
+        let _one_at_a_time = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let woken = |ctx: &egui::Context| {
+            let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = n.clone();
+            ctx.set_repaint_observer(move |_| {
+                seen.fetch_add(1, Ordering::SeqCst);
+            });
+            n
+        };
+        let (old, new) = (egui::Context::default(), egui::Context::default());
+        let (old_wakes, new_wakes) = (woken(&old), woken(&new));
+        register(&old);
+        wake();
+        assert_eq!((old_wakes.load(Ordering::SeqCst), new_wakes.load(Ordering::SeqCst)), (1, 0));
+        register(&new);
+        wake();
+        assert_eq!((old_wakes.load(Ordering::SeqCst), new_wakes.load(Ordering::SeqCst)), (1, 1), "the window that was recreated gets them");
     }
 
     #[test]

@@ -191,7 +191,7 @@ impl QueuePanel {
     /// The phone's screen: each track is a button that plays it, with a button beside it that takes it out. What
     /// is read, and every change, is the same as in `ui`; moving, emptying and saving a playlist stay on the computer.
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
-        super::theme::section(ui, &msg!("window-section-queue"), self.shown.as_ref().map(|s| mono(&s.snap.room)));
+        super::phone_chrome::screen_title(ui, &msg!("window-phone-queue"));
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {

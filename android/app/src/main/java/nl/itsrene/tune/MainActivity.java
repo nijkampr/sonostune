@@ -240,27 +240,32 @@ public class MainActivity extends GameActivity {
     /**
      * Android 15 and newer draw every app edge to edge: under the status bar, the gesture bar and the camera hole, and under the keyboard
      * (the manifest's resize is gone). The window library draws where it is given and knows nothing of those, so its title and buttons
-     * landed under the clock (found by the emulator test on Android 16, #205). The view that holds the window gets the space as padding.
-     * Older Androids already keep the window clear of the bars: the padding is then nothing.
+     * landed under the clock (found by the emulator test on Android 16, #205). The window now gets the spaces as numbers (dp, {@link Bridge#insets})
+     * and keeps clear of them itself: its bar at the bottom reaches the edge of the screen with its words above the gesture bar, and the bar steps
+     * aside for the keyboard. Nothing pads the view. Older Androids already keep the window clear of the bars: the numbers are then zero.
      */
     private void keepClearOfTheBars() {
         // the strips the window does not draw on show the window's own colour, the app's dark one
         // The window is always dark, whatever the phone's theme is (see ui/gui/theme.rs), so the strips stay dark too and the clock and
         // the battery are drawn in light icons: on a phone in the light theme the system would draw dark ones, which vanish on this colour.
         getWindow().getDecorView().setBackgroundColor(0xFF0A0B0D);
-        androidx.core.view.WindowInsetsControllerCompat bars = androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        bars.setAppearanceLightStatusBars(false);
-        bars.setAppearanceLightNavigationBars(false);
+        androidx.core.view.WindowInsetsControllerCompat appearance = androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        appearance.setAppearanceLightStatusBars(false);
+        appearance.setAppearanceLightNavigationBars(false);
         View content = findViewById(android.R.id.content);
         ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
-            Insets space = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
-            view.setPadding(space.left, space.top, space.right, space.bottom);
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            // the keyboard's inset holds the gesture bar under it: the whole space the keyboard takes from the bottom, and 0 while it is hidden
+            int keyboard = insets.isVisible(WindowInsetsCompat.Type.ime()) ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
+            float density = getResources().getDisplayMetrics().density;
+            Bridge.insets(bars.left / density, bars.top / density, bars.right / density, bars.bottom / density, keyboard / density);
+            view.setPadding(0, 0, 0, 0);
             return WindowInsetsCompat.CONSUMED;
         });
     }
 
     /**
-     * Back (#205). On every screen that has its own BACK button (sound, favourites, the sleep timer, alarms, the queue) it goes back to the room screen; on the room screen it does what Back does for any app. Both
+     * Back (#205). When the window has a page to go back to (any page but Playing) it goes one page back, and an open question or menu is closed first; on Playing it does what Back does for any app. Both
      * ways in end here: the system's Back callback (Android 13 and newer, when it is on) and onBackPressed (when the manifest turns it off).
      */
     @Override

@@ -296,6 +296,12 @@ impl Room {
         self.running.is_some()
     }
 
+    /// Make the room measure, as one that is running does, without playing anything (tests of the window around it).
+    #[cfg(test)]
+    pub(super) fn pretend_running(&mut self, on: bool) {
+        self.running = on.then(|| (Instant::now(), 60.0));
+    }
+
     /// Is the sub being written ("use this level")? The blind test waits for that too, so the two never write at once.
     pub fn setting_sub(&self) -> bool {
         self.set_rx.is_some()
@@ -631,9 +637,14 @@ impl Room {
     }
 
     /// `blind`: a blind test has the room. Nothing that measures or sets the sub can start then, and each button says why.
-    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool) {
+    /// `titled`: the section starts with its heading. The phone's page has that heading already, as its title, so says only what it is for.
+    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool, titled: bool) {
         let ctx = ui.ctx().clone();
-        section(ui, &msg!("window-section-measure"), Some(prose(msg!("window-measure-what-changed"))));
+        if titled {
+            section(ui, &msg!("window-section-measure"), Some(prose(msg!("window-measure-what-changed"))));
+        } else {
+            ui.label(prose(msg!("window-measure-what-changed")));
+        }
         self.chart(ui);
         self.suggestion(ui, st, sp.player());
         ui.add_space(6.0);

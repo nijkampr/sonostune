@@ -367,6 +367,50 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
     tapped
 }
 
+/// The room's name at the top of Playing: Archivo, 20, as many lines as it needs (a name is never cut short), and a tap on it opens the
+/// page of the rooms. It has a chevron at the right, the same as the rows of a list, so it looks like something to tap. A heading for a
+/// screen reader, with a note that it can be pressed, and a thing to press.
+pub fn room_name(ui: &mut egui::Ui, name: &str) -> Response {
+    let width = ui.available_width();
+    let wrap = (width - 32.0).max(24.0);
+    // wraps between words; a word that does not fit gets a smaller size before it is broken, and only one that does not fit even then is cut
+    let (size, fits) = super::theme::heading_size(ui, name, 20.0, 12.0, wrap);
+    let g = if fits {
+        galley(ui, super::theme::big(name, size), Some(wrap))
+    } else {
+        egui::WidgetText::from(super::theme::big(name, size)).into_galley(ui, Some(egui::TextWrapMode::Truncate), wrap, egui::TextStyle::Body)
+    };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
+    ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
+    let c = egui::pos2(rect.right() - 10.0, rect.center().y);
+    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { MUTED });
+    ui.painter().line_segment([egui::pos2(c.x - 5.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y)], stroke);
+    ui.painter().line_segment([egui::pos2(c.x + 3.0, c.y), egui::pos2(c.x - 5.0, c.y + 8.0)], stroke);
+    focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Heading, enabled, name));
+    ui.ctx().accesskit_node_builder(r.id, |b| b.set_description(crate::i18n::msg!("window-phone-room-open")));
+    r
+}
+
+/// A row of a list of pages: its name at the left, a chevron at the right, a hairline under it, 52 points tall.
+pub fn list_row(ui: &mut egui::Ui, label: &str) -> Response {
+    let width = ui.available_width();
+    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some((width - 32.0).max(24.0)));
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(52.0)), Sense::click());
+    let painter = ui.painter();
+    painter.galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
+    let c = egui::pos2(rect.right() - 10.0, rect.center().y);
+    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { MUTED });
+    painter.line_segment([egui::pos2(c.x - 5.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y)], stroke);
+    painter.line_segment([egui::pos2(c.x + 3.0, c.y), egui::pos2(c.x - 5.0, c.y + 8.0)], stroke);
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    r
+}
+
 /// Words with a line under them, for what is not the main thing on the screen (Undo, Save): 48 points tall, as wide as the words.
 pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
     let g = galley(ui, prose_sized(label, 16.0).color(PAPER), None);
@@ -1012,6 +1056,16 @@ mod tests {
     }
 
     #[test]
+    fn at_the_largest_text_size_on_a_360_phone_the_slider_has_a_line_to_slide_on() {
+        // the page is 22 points in from each side; the layout stops at 1.5, so 360 dp is 240 points. It was 180 (zoom 2) and the line 20 long
+        let page = |dp: f32, zoom: f32| dp / super::super::phone::layout_zoom_for(zoom) - 44.0;
+        let track = |width: f32| row(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, TOUCH))).track.width();
+        assert!(track(page(360.0, 2.0)) >= 80.0, "{}", track(page(360.0, 2.0)));
+        assert!(track(page(360.0, 2.0)) >= 3.0 * track(360.0 / 2.0 - 44.0), "far better than the layout that grew to 2");
+        assert!(track(page(360.0, 1.0)) > track(page(360.0, 2.0)));
+    }
+
+    #[test]
     fn a_row_of_choices_that_does_not_fit_breaks_into_rows_that_do() {
         let ctx = fresh();
         let options: Vec<String> = ["Uit", "Laag", "Gemiddeld", "Hoog", "Maximaal"].map(String::from).to_vec();
@@ -1048,5 +1102,49 @@ mod tests {
             }
             assert_eq!(got, want);
         }
+    }
+
+    #[test]
+    fn the_room_name_looks_tappable_and_says_so_to_a_screen_reader() {
+        use crate::ui::gui::phone::narrow;
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = narrow::settled(&window, 360.0, &mut |ui| {
+            room_name(ui, "Living Room");
+        });
+        // a chevron at the right of the row: two short strokes, as a row of a list has
+        let strokes = frame.drawn.iter().filter(|(r, t)| t.is_none() && r.width() <= 10.0 && r.height() >= 10.0 && r.center().x > 360.0 - 24.0).count();
+        assert_eq!(strokes, 2, "{:?}", frame.drawn);
+        let node = frame.nodes.iter().find(|n| n.label() == Some("Living Room")).expect("the name is in the tree");
+        assert_eq!(node.description().map(str::to_string), Some(crate::i18n::msg!("window-phone-room-open")), "it says that a tap switches room");
+        assert!(frame.pressable.iter().any(|r| r.height() >= 48.0), "a finger can hit it: {:?}", frame.pressable);
+        // a long name wraps before the chevron and is never cut
+        let long = "A name that goes on and on and on and then some more, much longer than any screen";
+        let frame = narrow::settled(&window, 360.0, &mut |ui| {
+            room_name(ui, long);
+        });
+        assert!(frame.cut.is_empty(), "{:?}", frame.cut);
+        assert!(frame.words.iter().all(|(r, _)| r.right() <= 360.0 - 32.0 + 1.0), "the words stop before the chevron: {:?}", frame.words);
+    }
+
+    #[test]
+    fn at_the_largest_text_a_room_name_wraps_between_words_and_only_a_word_that_never_fits_is_cut() {
+        use crate::ui::gui::phone::narrow;
+        let window = narrow::Window::sized(2.0);
+        let points = 360.0 / crate::ui::gui::phone::layout_zoom_for(2.0);
+        let drawn = |name: &str| narrow::settled(&window, points - 44.0, &mut |ui| {
+            room_name(ui, name);
+        });
+        // a name of several words wraps between them, and a long word in it gets a smaller size before it is broken
+        for name in ["Living Room", "Master Bedroom Upstairs", "Kitchen", "Woonkamer beneden", "Slaapkamer", "Badkamer boven"] {
+            let frame = drawn(name);
+            assert!(frame.cut.is_empty(), "{name:?} is cut: {:?}", frame.cut);
+            for word in name.to_uppercase().split_whitespace() {
+                assert!(frame.rows.iter().any(|r| r.split_whitespace().any(|w| w == word)), "{word} is broken inside, the rows are {:?}", frame.rows);
+            }
+        }
+        // one word that is too long even at the least size is cut short, and that is the only case
+        let frame = drawn("Supercalifragilisticexpialidocious");
+        assert_eq!(frame.cut.len(), 1, "{:?}", frame.cut);
     }
 }

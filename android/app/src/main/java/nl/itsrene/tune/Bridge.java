@@ -26,6 +26,12 @@ final class Bridge {
     static native void textScale(float scale);
 
     /**
+     * The spaces the phone keeps for itself, in dp (not pixels): the status bar and the camera hole, the sides, the gesture bar or buttons, and how much of the bottom the keyboard
+     * takes (0 when there is none). The window is drawn edge to edge and keeps clear of them itself, so its bar can reach the bottom of the screen. Called when they change.
+     */
+    static native void insets(float left, float top, float right, float bottom, float keyboard);
+
+    /**
      * Another app shared something (#41): {@code kind} is "file" ({@code value} is the content address, {@code name} and {@code mime} what the
      * other app said about it) or "text". The Rust side checks it and keeps it until a room is picked and the person says yes; nothing plays.
      * Safe on the main thread: it only stores. The address is never logged.
@@ -77,8 +83,8 @@ final class Bridge {
     static native boolean volumeKey(int direction);
 
     /**
-     * Back was pressed (#205). True when the window went back to the room screen (from any screen with its own BACK button), so the activity stays open;
-     * false when there is no screen to go back to. Only sets a flag and wakes the window, so it is safe on the main thread.
+     * Back was pressed (#205). True when the window took it (it goes one page back, or closes an open question or menu), so the activity stays open;
+     * false when there is nothing to go back to or close. Only sets a flag and wakes the window, so it is safe on the main thread.
      */
     static native boolean backPressed();
 

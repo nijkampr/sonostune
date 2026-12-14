@@ -21,6 +21,7 @@ mod keys;
 mod music;
 mod panel;
 mod phone;
+mod phone_chrome;
 mod phone_widgets;
 mod profile_remove;
 mod queue;
@@ -30,6 +31,7 @@ mod plot;
 mod room;
 #[cfg(feature = "measure")]
 mod seats;
+mod shell;
 mod shown;
 mod strip;
 mod theme;
@@ -68,6 +70,7 @@ use crate::domain::Player;
 use crate::R;
 use panel::{Leave, Session};
 pub use phone::set_text_scale;
+pub use shell::set_insets;
 use theme::{prose, prose_sized, big, mono, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
 
 pub fn run(room: Option<String>) -> R<()> {
@@ -519,7 +522,20 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "{}", msg!("window-ctrlc-failed", why = e.to_string()));
         }
-        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: if crate::adapters::demo::active() { Phase::Ready(Box::new(Session::start(&cc.egui_ctx, crate::adapters::demo::player()))) } else { search(&cc.egui_ctx, room, false) }, address: String::new(), kept: kept_rooms(), checking: None, kept_notice: None, shot: Shot::from_env(), zoom_applied: 1.0, put_back_once: Once::default(), incoming_notice: None }
+        let phase = if crate::adapters::demo::active() { Phase::Ready(Box::new(Session::start(&cc.egui_ctx, crate::adapters::demo::player()))) } else { search(&cc.egui_ctx, room, false) };
+        App::in_phase(signal, phase, kept_rooms())
+    }
+
+    fn in_phase(signal: Arc<AtomicBool>, phase: Phase, kept: Vec<Player>) -> Self {
+        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase, address: String::new(), kept, checking: None, kept_notice: None, shot: Shot::from_env(), zoom_applied: 1.0, put_back_once: Once::default(), incoming_notice: None }
+    }
+
+    /// The window as the tests draw it: in this phase, with nothing kept and no signal handler.
+    #[cfg(test)]
+    fn for_test(phase: Phase) -> Self {
+        let mut app = App::in_phase(Arc::new(AtomicBool::new(false)), phase, Vec::new());
+        app.zoom_applied = phone::wanted_scale();
+        app
     }
 }
 
@@ -587,9 +603,21 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl App {
+    /// One frame of the window, whatever it shows. The tests draw through this, so what they see is what the app does.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        // Back and the phone's bars wake this window from their own threads: it is known from the first frame, on every screen
+        back::register(&ctx);
         // the phone's text size, and room for a finger on every screen of a narrow window
         phone::follow_text_size(&ctx, &mut self.zoom_applied);
+        // the phone's bars and keyboard as numbers, and no bar at the bottom until a room says it has one
+        shell::follow_insets(&ctx);
+        shell::set_chrome(&ctx, shell::Chrome { bar: false, mini: false });
         if phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone {
             phone::touch_spacing(ui.spacing_mut());
         }
@@ -642,6 +670,10 @@ impl eframe::App for App {
         let mut next = if take_look_again() && matches!(self.phase, Phase::Problem(_)) { Some(search(&ctx, None, false)) } else { None };
         let mut open_check = false;
         let mut start_demo = false;
+        // the bar at the bottom reaches the edges of the window: it goes in before the page, which is what is left
+        if let Phase::Ready(s) = &mut self.phase {
+            s.chrome(ui);
+        }
         page(ui, |ui| {
             if crate::adapters::demo::active() {
                 demo_banner(ui);
@@ -766,10 +798,26 @@ fn searching(ui: &mut egui::Ui, kept: &[Player], checking: Option<&str>, notice:
 /// The page every screen of the window is drawn on: the colour of the window all the way to its edges. A frame is only as big
 /// as what is in it, and a short screen (the list of rooms) left a strip on the right and below in another colour.
 fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
-    egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
-        ui.set_min_size(ui.available_size());
-        add(ui)
+    // keep clear of what the phone keeps for itself: the status bar and the camera hole, the sides in landscape, and the gesture bar or the
+    // keyboard at the bottom (when the bar of the window is there, it is what stands under the page)
+    let insets = shell::insets(ui.ctx());
+    let below = if shell::chrome_of(ui.ctx()).bar { 0.0 } else { insets.bottom.max(insets.keyboard) };
+    let margin = |base: f32, inset: f32| (base + inset).clamp(0.0, 127.0) as i8;
+    let margin = egui::Margin { left: margin(22.0, insets.left), right: margin(22.0, insets.right), top: margin(18.0, insets.top), bottom: margin(18.0, below) };
+    // a margin is at most 127 points: a keyboard is taller, and the rest is taken off the page's height
+    let more = (18.0 + below - 127.0).max(0.0);
+    // egui names a widget by the order its ui was made in (the count of the uis made before it in the same parent): a text box must keep its
+    // name, and so its focus and the keyboard with it, when the keyboard comes, the bar goes or the small player does. So the page has a
+    // name of its own whatever was drawn before it (a salt does not do that: the count is still in the name, a scope id is not), and
+    // what is in it is the same whatever the insets are: the room for the keyboard is always there, and is nothing when there is no keyboard
+    ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("sonostune-page")), |ui| {
+        egui::Frame::new().fill(INK).inner_margin(margin).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            egui::Panel::bottom("keyboard-room").exact_size(more).frame(egui::Frame::new()).show_separator_line(false).show(ui, |_| {});
+            add(ui)
+        })
     })
+    .inner
 }
 
 /// `Some(Some(p))`: that room. `Some(None)`: look again. The pin next to a room moves it to the top (or back down)
@@ -956,6 +1004,43 @@ fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
 
 #[cfg(test)]
 mod tests {
+    /// Counts the times the window is asked to draw again.
+    fn wakes_of(ctx: &egui::Context) -> Arc<AtomicUsize> {
+        let n = Arc::new(AtomicUsize::new(0));
+        let seen = n.clone();
+        // the observer hears every request, also one for a window that is already waiting to draw (a spinner asks every frame)
+        ctx.set_repaint_observer(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        n
+    }
+
+    #[test]
+    fn a_change_of_the_phones_insets_wakes_the_window_on_every_screen_before_a_room_is_open() {
+        use crate::ui::gui::phone::narrow;
+        let _one_at_a_time = back::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let trouble = || Trouble { why: "no speaker".into(), upnp_off: false, not_found: true, details: None };
+        let (_tx, rx) = channel();
+        let mut bottom = 10.0;
+        for (what, phase) in [("the search", Phase::Searching(rx)), ("the list of rooms", Phase::Pick(Vec::new(), None)), ("the problem screen", Phase::Problem(trouble()))] {
+            let window = narrow::Window::new();
+            let woken = wakes_of(window.context());
+            let mut app = App::for_test(phase);
+            for _ in 0..3 {
+                window.frame(vec![], &mut |ui| app.draw(ui));
+            }
+            // the keyboard comes up: Java says so from its own thread, and no input comes to make the window draw
+            woken.store(0, Ordering::SeqCst);
+            bottom += 1.0;
+            shell::set_insets(0.0, 24.0, 0.0, bottom, 300.0);
+            assert!(woken.load(Ordering::SeqCst) >= 1, "{what}: the window was not woken by the keyboard");
+            // and it draws with them
+            window.frame(vec![], &mut |ui| app.draw(ui));
+            assert_eq!(shell::insets(window.context()).keyboard, 300.0, "{what}");
+            shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+        }
+    }
+
     #[test]
     fn a_short_screen_still_has_the_colour_of_the_window_to_the_right_and_below() {
         use crate::ui::gui::phone::narrow;
@@ -970,6 +1055,7 @@ mod tests {
 
     use super::*;
     use crate::i18n::tests::in_language;
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn a_picture_can_be_as_narrow_as_a_small_phone_and_a_window_cannot() {

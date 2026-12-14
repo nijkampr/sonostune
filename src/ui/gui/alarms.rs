@@ -282,7 +282,7 @@ impl Alarms {
     /// (after a second press), and below them the row to add one, a box at a time. What is read and changed is the
     /// same as in `ui`.
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) -> Option<Result<String, String>> {
-        super::theme::section(ui, &msg!("window-section-alarms"), None);
+        super::phone_chrome::screen_title(ui, &msg!("window-phone-alarms"));
         self.shown.drawn();
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-alarms-cant-read"), 12.0).color(PAPER)).on_hover_text(p);

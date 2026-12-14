@@ -121,7 +121,7 @@ impl Favourites {
     /// The phone's screen: each favourite is one button the width of the screen, and a tap plays it. The reading, the
     /// replace question and the job are the same as in `ui`.
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-favourites"), None);
+        super::phone_chrome::screen_title(ui, &msg!("window-phone-favourites"));
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-favourites-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {
