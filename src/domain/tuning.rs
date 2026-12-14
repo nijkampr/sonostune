@@ -44,10 +44,8 @@ impl Tuning {
     /// Read a notice from the speaker (the body of its NOTIFY), and the names
     /// of the `RoomCalibration*` elements in it that had no value we could read.
     pub fn from_notice(body: &str) -> (Tuning, Vec<String>) {
-        let doc = between(body, "LastChange").map(unescape).unwrap_or_default();
-        let doc = if doc.is_empty() { body } else { &doc };
-        let (event, skipped) = calibration_fields(doc);
-        (Tuning { event, names: element_names(doc), ..Tuning::default() }, skipped)
+        let heard = hear(body);
+        (Tuning { event: heard.fields, names: heard.names.join(", "), ..Tuning::default() }, heard.unreadable)
     }
 
     fn first(&self, name: &str) -> Option<&Field> {
@@ -203,7 +201,7 @@ fn clean(s: &str) -> String {
 
 /// The names of the elements in a document, each once, in the order they first appear, with no values and no
 /// attributes. Enough to see what a notice holds without keeping what it says.
-fn element_names(xml: &str) -> String {
+fn element_names(xml: &str) -> Vec<String> {
     let mut seen: Vec<&str> = Vec::new();
     for part in xml.split('<').skip(1) {
         let name = part.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-'))).next().unwrap_or("");
@@ -211,7 +209,104 @@ fn element_names(xml: &str) -> String {
             seen.push(name);
         }
     }
-    seen.join(", ")
+    seen.into_iter().map(str::to_string).collect()
+}
+
+/// What one notice holds that is worth keeping: its `RoomCalibration*` values (as sent), the names of those that had
+/// no value we could read, and the names of every element it held. Nothing else of the notice is kept: its values
+/// (an account token among them) are dropped here and never reach a file, the screen or an error.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    pub fields: Vec<Field>,
+    pub unreadable: Vec<String>,
+    pub names: Vec<String>,
+}
+
+/// Read a notice from the speaker (the body of its NOTIFY).
+pub fn hear(body: &str) -> Heard {
+    let doc = between(body, "LastChange").map(unescape).unwrap_or_default();
+    let doc = if doc.is_empty() { body } else { &doc };
+    let (fields, unreadable) = calibration_fields(doc);
+    Heard { fields, unreadable, names: element_names(doc) }
+}
+
+/// Which part of a room a speaker is. The key is fixed (it goes in the file and is never translated); the name is
+/// for a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// The room's own speaker (the bar, or the one that leads a pair).
+    Main,
+    Sub,
+    LeftRear,
+    RightRear,
+    Left,
+    Right,
+    /// A speaker bonded to the room whose channel we don't know, numbered from 1 in the order the layout lists them.
+    Other(u8),
+}
+
+impl Role {
+    pub fn key(&self) -> String {
+        match self {
+            Role::Main => "main".into(),
+            Role::Sub => "sub".into(),
+            Role::LeftRear => "left-rear".into(),
+            Role::RightRear => "right-rear".into(),
+            Role::Left => "left".into(),
+            Role::Right => "right".into(),
+            Role::Other(n) => format!("other-{n}"),
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Role::Other(n) => msg!("tuning-role-other", number = i64::from(*n)),
+            r => msg!("tuning-role", role = r.key()),
+        }
+    }
+
+    /// The role a bonded speaker has from the channels the room layout gives it ("SW", "LR", "RR", "LF,LF", "RF,RF"),
+    /// or None when it names none we know.
+    pub fn of_channels(channels: &str) -> Option<Role> {
+        let has = |c: &str| channels.split(',').any(|x| x.trim() == c);
+        if has("SW") {
+            Some(Role::Sub)
+        } else if has("LR") {
+            Some(Role::LeftRear)
+        } else if has("RR") {
+            Some(Role::RightRear)
+        } else if has("LF") && has("RF") {
+            Some(Role::Main)
+        } else if has("LF") {
+            Some(Role::Left)
+        } else if has("RF") {
+            Some(Role::Right)
+        } else {
+            None
+        }
+    }
+}
+
+/// The start of a watch file. The speakers are named by role only: no address, no unit id.
+pub fn watch_header(started_unix: u64, room: &str, roles: &[String]) -> String {
+    let mut s = String::from("# sonostune tuning watch: what the speakers reported while Trueplay ran. Watching changed nothing on the speakers.\n# Each entry is one thing that came in. A value is kept exactly as sent (raw). A value that came before is not written again: \"again\" says which entry holds it.\n");
+    for (k, v) in [("watch_format", WATCH_FORMAT.to_string()), ("started", iso(started_unix)), ("started_unix", started_unix.to_string()), ("room", room.to_string()), ("speakers", roles.join(", "))] {
+        s += &format!("{k}={}\n", escape_line(&v));
+    }
+    s
+}
+
+/// The format version of a watch file.
+const WATCH_FORMAT: &str = "1";
+
+/// One entry of a watch file: the lines for `entry`, said at `at_unix` by the speaker `speaker` (its role key). The
+/// `lines` are key and value pairs; a value is written on one line.
+pub fn watch_entry(entry: usize, at_unix: u64, speaker: &str, kind: &str, lines: &[(&str, &str)]) -> String {
+    let mut s = format!("\nentry={entry}\nat={}\nat_unix={at_unix}\nspeaker={}\nkind={}\n", iso(at_unix), escape_line(speaker), escape_line(kind));
+    for (k, v) in lines {
+        s += &format!("{k}={}\n", escape_line(v));
+    }
+    s
 }
 
 /// Every element whose name starts with `RoomCalibration`, as fields: the
@@ -647,5 +742,48 @@ mod tests {
         assert!(!text.contains('\x1b') && text.contains("Den[2Jx"), "{text}");
         assert!(text.contains("2001-09-09T01:46:40Z") && text.contains("Made Up Bar") && text.contains("From asking the speaker"));
         assert!(Tuning::default().describe().contains("nothing"));
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+
+    #[test]
+    fn a_role_comes_from_the_channels_the_layout_gives_and_has_a_fixed_key() {
+        let of = |c: &str| Role::of_channels(c);
+        assert_eq!((of("SW"), of("SW,SW"), of("LR"), of("RR")), (Some(Role::Sub), Some(Role::Sub), Some(Role::LeftRear), Some(Role::RightRear)));
+        assert_eq!((of("LF,RF"), of("LF,LF"), of("RF,RF"), of("XX"), of("")), (Some(Role::Main), Some(Role::Left), Some(Role::Right), None, None));
+        let keys: Vec<String> = [Role::Main, Role::Sub, Role::LeftRear, Role::RightRear, Role::Left, Role::Right, Role::Other(2)].iter().map(Role::key).collect();
+        assert_eq!(keys, ["main", "sub", "left-rear", "right-rear", "left", "right", "other-2"]);
+        let names: Vec<String> = [Role::Main, Role::Sub, Role::LeftRear, Role::RightRear, Role::Left, Role::Right, Role::Other(2)].iter().map(Role::name).collect();
+        assert_eq!(names, ["Main speaker", "Sub", "Left rear speaker", "Right rear speaker", "Left speaker", "Right speaker", "Other speaker 2"]);
+    }
+
+    fn notice(inner: &str) -> String {
+        let doc = format!("<Event><InstanceID val=\"0\"><Volume channel=\"Master\" val=\"33\"/>{inner}</InstanceID></Event>");
+        format!("<e:propertyset><e:property><LastChange>{}</LastChange></e:property></e:propertyset>", doc.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;"))
+    }
+
+    #[test]
+    fn a_notice_gives_up_its_tuning_values_and_the_names_of_the_rest_and_nothing_else() {
+        let h = hear(&notice("<RoomCalibrationID val=\"X1\"/><AccountToken val=\"SECRET-TOKEN-1\"/><Owner>SECRET-TOKEN-2</Owner><RoomCalibrationCoefficients val=bare/>"));
+        assert_eq!(h.fields.iter().map(|f| (f.name.as_str(), f.value.as_str())).collect::<Vec<_>>(), [("RoomCalibrationID", "X1")]);
+        assert_eq!(h.unreadable, ["RoomCalibrationCoefficients"]);
+        assert_eq!(h.names, ["e:propertyset", "e:property", "LastChange", "Event", "InstanceID", "Volume", "RoomCalibrationID", "AccountToken", "Owner", "RoomCalibrationCoefficients"][3..].to_vec());
+        assert!(!format!("{h:?}").contains("SECRET"), "{h:?}");
+        // the same notice read as a saved tuning keeps nothing of it either
+        let (t, skipped) = Tuning::from_notice(&notice("<AccountToken val=\"SECRET-TOKEN-1\"/><RoomCalibrationID val=\"X1\"/>"));
+        assert!(skipped.is_empty() && !t.to_text().contains("SECRET"), "{}", t.to_text());
+        assert_eq!(t.names, "Event, InstanceID, Volume, AccountToken, RoomCalibrationID");
+    }
+
+    #[test]
+    fn a_watch_file_has_a_header_and_entries_with_every_value_on_one_line() {
+        let head = watch_header(1_000_000_000, "Living Room", &["main".to_string(), "sub".to_string()]);
+        assert!(head.starts_with("# sonostune tuning watch:") && head.contains("\nwatch_format=1\nstarted=2001-09-09T01:46:40Z\nstarted_unix=1000000000\nroom=Living Room\nspeakers=main, sub\n"), "{head}");
+        let e = watch_entry(3, 1_000_000_007, "sub", "event", &[("name", "RoomCalibrationID"), ("value", "a\nb\\c\rd"), ("raw", "a&#10;b")]);
+        assert_eq!(e, "\nentry=3\nat=2001-09-09T01:46:47Z\nat_unix=1000000007\nspeaker=sub\nkind=event\nname=RoomCalibrationID\nvalue=a\\nb\\\\c\\rd\nraw=a&#10;b\n");
+        assert_eq!(e.lines().filter(|l| l.starts_with("value=")).count(), 1, "a new line in a value does not start a new line in the file");
     }
 }

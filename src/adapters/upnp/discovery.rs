@@ -16,6 +16,7 @@ use crate::app::upnp_off::{is_off, UpnpOff};
 use crate::domain::check::Pairing;
 use crate::domain::dropoff::Link;
 use crate::domain::now::clean_text;
+use crate::domain::tuning::Role;
 use crate::domain::Player;
 use crate::i18n::msg;
 use crate::R;
@@ -387,6 +388,41 @@ pub fn satellites(layout: &str, uuid: &str) -> Option<(bool, bool)> {
     Some((chans.contains(&"SW"), chans.contains(&"LR") || chans.contains(&"RR")))
 }
 
+/// A speaker bonded to a room (a sub, a surround, the other half of a pair): its role in the room and where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bonded {
+    pub role: Role,
+    pub address: String,
+}
+
+/// The speakers bonded to the room whose main unit has `uuid`, in the order the room's own map lists them. The map
+/// ("RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR;RINCON_D:RR") says which channels each unit has; the unit itself is found
+/// among the layout's hidden members and satellites. A unit with no address on this network is left out (the layout
+/// comes from a device on the network), and one whose channels we don't know is still listed, as another speaker.
+pub fn bonded_in(layout: &str, uuid: &str) -> Vec<Bonded> {
+    let members = elements(layout, "ZoneGroupMember");
+    let Some(me) = members.iter().copied().find(|m| attr(m, "UUID").as_deref() == Some(uuid)) else { return Vec::new() };
+    let map = attr(me, "HTSatChanMapSet").or_else(|| attr(me, "ChannelMapSet")).unwrap_or_default();
+    let units: Vec<&str> = members.iter().copied().chain(elements(layout, "Satellite")).collect();
+    let (mut out, mut used, mut others): (Vec<Bonded>, Vec<Role>, u8) = (Vec::new(), vec![Role::Main], 0);
+    for (unit, channels) in map.split(';').filter_map(|e| e.split_once(':')) {
+        if unit == uuid {
+            continue;
+        }
+        let Some(address) = units.iter().find(|u| attr(u, "UUID").as_deref() == Some(unit)).and_then(|u| attr(u, "Location")).and_then(|l| address_of(&l)).filter(|a| is_local_address(a)) else { continue };
+        if out.iter().any(|b| b.address == address) {
+            continue;
+        }
+        let role = Role::of_channels(channels).filter(|r| !used.contains(r)).unwrap_or_else(|| {
+            others += 1;
+            Role::Other(others)
+        });
+        used.push(role);
+        out.push(Bonded { role, address });
+    }
+    out
+}
+
 /// The names of the other rooms in the same group as the room whose main
 /// unit has `uuid`, in layout order. Hidden units (a sub, surrounds, the
 /// second half of a stereo pair) are not rooms of their own. None when the
@@ -496,6 +532,52 @@ mod tests {
         let den = pairing_in(g, "A");
         assert!(den.surrounds && !den.sub && !den.stereo_pair);
         assert_eq!(den.group, ["Kitchen"]);
+    }
+
+    /// MADE UP: the room layout the way an Arc Ultra with a Sub 4 and two Era 300 rears reports itself.
+    const ARC_ROOM: &str = r#"<ZoneGroupState><ZoneGroups>
+<ZoneGroup Coordinator="RINCON_ARC01400" ID="RINCON_ARC01400:1">
+<ZoneGroupMember UUID="RINCON_ARC01400" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Living Room" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_SUB01400:SW;RINCON_ERAL01400:LR;RINCON_ERAR01400:RR">
+<Satellite UUID="RINCON_SUB01400" Location="http://192.168.1.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+<Satellite UUID="RINCON_ERAL01400" Location="http://192.168.1.51:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+<Satellite UUID="RINCON_ERAR01400" Location="http://192.168.1.52:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+</ZoneGroupMember></ZoneGroup>
+<ZoneGroup Coordinator="RINCON_K01400" ID="RINCON_K01400:2"><ZoneGroupMember UUID="RINCON_K01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>
+</ZoneGroups></ZoneGroupState>"#;
+
+    #[test]
+    fn the_speakers_bonded_to_a_room_are_listed_with_their_role_and_address() {
+        let b = bonded_in(ARC_ROOM, "RINCON_ARC01400");
+        assert_eq!(
+            b,
+            [
+                Bonded { role: Role::Sub, address: "192.168.1.50".into() },
+                Bonded { role: Role::LeftRear, address: "192.168.1.51".into() },
+                Bonded { role: Role::RightRear, address: "192.168.1.52".into() },
+            ]
+        );
+        // a room with nothing bonded, a speaker the layout doesn't list, and a bonded unit asked for itself
+        assert!(bonded_in(ARC_ROOM, "RINCON_K01400").is_empty());
+        assert!(bonded_in(ARC_ROOM, "RINCON_NOPE").is_empty());
+        assert!(bonded_in(ARC_ROOM, "RINCON_SUB01400").is_empty());
+    }
+
+    #[test]
+    fn a_bonded_unit_with_no_known_channel_or_an_address_off_the_network_is_dealt_with() {
+        let layout = r#"<ZoneGroups><ZoneGroup Coordinator="A" ID="A:1">
+<ZoneGroupMember UUID="A" Location="http://192.168.1.49:1400/x" ZoneName="Den" HTSatChanMapSet="A:LF,RF;B:XX;C:XY;D:SW;E:LR">
+<Satellite UUID="B" Location="http://192.168.1.51:1400/x"/><Satellite UUID="C" Location="http://192.168.1.52:1400/x"/>
+<Satellite UUID="D" Location="http://203.0.113.9:1400/x"/><Satellite UUID="E" Location="http://192.168.1.53:1400/x"/>
+</ZoneGroupMember></ZoneGroup></ZoneGroups>"#;
+        let b = bonded_in(layout, "A");
+        assert_eq!(b.iter().map(|b| b.role).collect::<Vec<_>>(), [Role::Other(1), Role::Other(2), Role::LeftRear], "unknown channels are still listened to, numbered; the unit off the network is not");
+        assert!(b.iter().all(|b| b.address.starts_with("192.168.1.")));
+        // a stereo pair with a sub: the other half is a hidden member
+        let pair = r#"<ZoneGroups><ZoneGroup Coordinator="L" ID="L:1">
+<ZoneGroupMember UUID="L" Location="http://192.168.1.60:1400/x" ZoneName="Den" ChannelMapSet="L:LF,LF;R:RF,RF;S:SW,SW"/>
+<ZoneGroupMember UUID="R" Location="http://192.168.1.61:1400/x" Invisible="1"/><ZoneGroupMember UUID="S" Location="http://192.168.1.62:1400/x" Invisible="1"/>
+</ZoneGroup></ZoneGroups>"#;
+        assert_eq!(bonded_in(pair, "L").iter().map(|b| (b.role, b.address.as_str())).collect::<Vec<_>>(), [(Role::Right, "192.168.1.61"), (Role::Sub, "192.168.1.62")]);
     }
 
     #[test]

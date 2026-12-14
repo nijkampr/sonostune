@@ -460,6 +460,18 @@ pub trait BackupFiles: Send + Sync {
 }
 
 /// Where saved room tunings are kept.
+/// Where a tuning watch keeps what it hears while it runs.
+pub trait TuningLog: Send + Sync {
+    /// Start a new file (never over an older one) and write `header` into it at once. The error names the file.
+    fn begin_watch(&self, started_unix: u64, header: &str) -> R<Box<dyn WatchFile>>;
+}
+
+/// One watch file, open. Each `append` is on the disk when it returns, so a crash loses nothing that came before.
+pub trait WatchFile: Send {
+    fn path(&self) -> &Path;
+    fn append(&mut self, text: &str) -> R<()>;
+}
+
 pub trait TuningStore: Send + Sync {
     /// Save one in a new file (never over an older one), and say where it went.
     fn save_tuning(&self, tuning: &Tuning) -> R<std::path::PathBuf>;

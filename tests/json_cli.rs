@@ -278,6 +278,25 @@ fn with_the_network_off_a_command_that_needs_a_speaker_fails_at_once() {
     }
 }
 
+/// `tuning watch` listens to speakers: with the network off it fails at once, and a length that can't be read is
+/// said before anything is looked for.
+#[test]
+fn tuning_watch_asks_the_network_guard_and_reads_its_length_first() {
+    let home = Home::new("watch-guard");
+    let t0 = std::time::Instant::now();
+    let o = home.run(&["--room", "192.0.2.1", "tuning", "watch"]);
+    assert!(t0.elapsed() < std::time::Duration::from_secs(5), "took {:?}", t0.elapsed());
+    assert_ne!(o.status.code(), Some(0));
+    let said = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(said.contains("SONOSTUNE_NO_NETWORK"), "{said}");
+    let o = home.run(&["tuning", "watch", "--for", "soon"]);
+    assert_ne!(o.status.code(), Some(0));
+    let said = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(said.contains("soon") && !said.contains("SONOSTUNE_NO_NETWORK"), "{said}");
+    // the files of a watch are never made when it could not start
+    assert!(!home.0.join("tuning").exists(), "no watch file");
+}
+
 /// With the switch on, the error says why, so a person who left it set knows what to do.
 #[test]
 fn the_switch_is_named_in_the_error() {

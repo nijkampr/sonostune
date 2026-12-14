@@ -139,6 +139,23 @@ sonostune tuning show "$HOME/Library/Application Support/sonostune/tuning/tuning
 
 The values are kept in two forms, as read and exactly as the speaker wrote them, so a copy can go back to the speaker byte for byte later. If the speaker leaves out one of the ID, the coefficients or the mode, or sends something we can't read, the command says so and still saves what it got. "none reported" in the summary means the speaker didn't send that value. A notice bigger than 1 MiB, or one that isn't text, is refused with a request to report it on #51.
 
+### Watching a Trueplay run
+
+`sonostune tuning save` only caught the two on and off flags on an Arc Ultra. The speaker may announce the real tuning values only while Trueplay runs. `sonostune tuning watch` listens for that. Start it, wait for "Now run Trueplay in the Sonos app", then run Trueplay in the Sonos app as you always do. Press Ctrl-C when the app says it is done.
+
+```
+sonostune tuning watch
+sonostune tuning watch --for 45m
+```
+
+**It only listens.** It asks each speaker for its sound settings notices, renews that for as long as it runs (a Trueplay run takes many minutes), asks for the Trueplay status about once a minute, and says goodbye to every speaker when it ends: Ctrl-C, the time set with `--for` (for example `30m` or `1h`, at most 12 hours), or an error. It sends nothing that changes a speaker and makes no sound. A speaker that drops out or restarts is subscribed to again.
+
+**It listens to the whole room.** The main speaker and every speaker bonded to it (a sub, surround speakers, the other half of a pair), because each may announce its own tuning. They are named by role in the output and the file: main, sub, left rear, right rear. No address or unit id is shown or saved. A speaker that refuses or does not answer is named, and the rest carries on.
+
+**What it keeps.** A new file in the `tuning` folder, named `watch-` and the date and time. It grows while it runs, so a crash loses nothing that came before. Every change of a RoomCalibration value is an entry with the time, the speaker and the value exactly as the speaker sent it. A value that comes back is not written twice: the entry says which earlier entry holds it. The answers to the tuning status question are kept the same way, and the names of parts that show up in a notice for the first time. Nothing else from a notice is kept or shown, never what the other parts say (an account token can be among them). The screen shows one short line for each thing that came in, with how long the value is, not the value.
+
+**If it sees nothing.** If no speaker sends a first notice within 5 seconds, it stops at once with the firewall advice from `tuning save`, so you don't find out after a whole Trueplay run. A notice over 1 MiB is refused and said so, with its size. When it ends it says what came in from which speaker, and says so plainly when no tuning values came in. The file then still holds the names of what the speakers did send.
+
 **Files from 0.3.0 and earlier** still hold the whole notice. Delete them (`sonostune paths` shows the folder) or save them again.
 
 If no notice comes, nothing is saved. Allow incoming connections for sonostune (on a Mac: System Settings, Network, Firewall) and try again, the same as for [live updates](window.md#live-updates).

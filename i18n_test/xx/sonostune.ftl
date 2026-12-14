@@ -2247,6 +2247,114 @@ tuning-cut = { $head }... ({ $count ->
    *[other] xx: { $count } characters
   })
 
+# { $role } is a key the program picks: main, sub, left-rear, right-rear, left or right. Keep the keys and translate only the text after them. Each is a label for one speaker, shown before a colon.
+tuning-role = { $role ->
+    [main] xx: Main speaker
+    [sub] xx: Sub
+    [left-rear] xx: Left rear speaker
+    [right-rear] xx: Right rear speaker
+    [left] xx: Left speaker
+   *[right] xx: Right speaker
+  }
+
+# { $number } is a whole number. A label for a speaker bonded to the room whose place we could not tell, shown before a colon.
+tuning-role-other = xx: Other speaker { $number }
+
+# { $speaker } is a label for one speaker.
+tuning-watch-listening = xx: { $speaker }: listening.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-listening-again = xx: { $speaker }: listening again.
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-cant = xx: { $speaker }: can't listen ({ $why }). The others carry on.
+
+# { $speaker } is a label for one speaker. { $why } is the reason.
+tuning-watch-lost = xx: { $speaker }: lost the connection ({ $why }). Trying again.
+
+# The reason given when a speaker stops sending notices without saying so.
+tuning-watch-why-dropped = xx: it stopped sending notices
+
+tuning-watch-ready = xx: Now run Trueplay in the Sonos app. Press Ctrl-C here when it is done.
+
+# { $time } is a length of time, for example 0:30:00.
+tuning-watch-ready-for = xx: Now run Trueplay in the Sonos app. This stops by itself after { $time }, or press Ctrl-C when it is done.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-silent = xx: { $speaker }: no notice yet. We keep listening.
+
+# { $speaker } is a label for one speaker. { $name } is the name of a tuning value, keep it as it is. { $length } is how long the value is, for example 120 characters.
+tuning-watch-value-new = xx: { $speaker }: { $name } came in ({ $length }).
+
+tuning-watch-value = xx: { $speaker }: { $name } changed ({ $length }).
+
+# { $speaker } is a label for one speaker. { $name } is the name of a tuning value, keep it as it is. { $length } is how long the value is.
+tuning-watch-value-again = xx: { $speaker }: { $name } went back to a value it had before ({ $length }).
+
+# { $speaker } is a label for one speaker. { $names } is a list of names of tuning values, keep them as they are.
+tuning-watch-status = xx: { $speaker }: tuning status now: { $names }.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names the speaker used for the first time, keep them as they are.
+tuning-watch-names = xx: { $speaker }: new parts in its notices: { $names }.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names of tuning values, keep them as they are.
+tuning-watch-unreadable = xx: { $speaker }: these tuning parts had no value we could read: { $names }.
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-status-failed = xx: { $speaker }: couldn't ask for its tuning status ({ $why }). We keep listening.
+
+# { $speaker } is a label for one speaker. { $size } and { $max } are sizes, for example 3 KB. { $report } is a whole sentence.
+tuning-watch-too-big = xx: { $speaker }: a notice of { $size } was turned away, more than the { $max } we accept. Nothing in it was kept. { $report }
+
+# { $speaker } is a label for one speaker. { $report } is a whole sentence.
+tuning-watch-not-text = xx: { $speaker }: a notice that isn't text we can read was turned away. Nothing in it was kept. { $report }
+
+# { $speaker } is a label for one speaker. { $count } is a whole number.
+tuning-watch-missed = { $count ->
+    [one] xx: { $speaker }: a notice came that we could not keep, so the file may miss something.
+   *[other] xx: { $speaker }: { $count } notices came that we could not keep, so the file may miss something.
+  }
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-problem = xx: { $speaker }: { $why }.
+
+# { $problems } is a few short sentences, one for each speaker. { $allow } is a whole sentence.
+tuning-watch-nobody = xx: Couldn't listen to any speaker. { $problems } { $allow }
+
+# { $seconds } is a whole number. { $allow } is a whole sentence.
+tuning-watch-no-notice = xx: No speaker sent a notice within { $seconds ->
+    [one] xx: { $seconds } second
+   *[other] xx: { $seconds } seconds
+  }, so a Trueplay run would not be seen. { $allow }
+
+# { $file } is a path. { $why } is the reason from the computer.
+tuning-watch-cant-keep = xx: Couldn't write to { $file }: { $why }. Watching stopped. What came in before is in that file. Check that you can write there and that the disk isn't full, then try again.
+
+# { $time } is a length of time, for example 0:12:05.
+tuning-watch-stopped = xx: Stopped after { $time }.
+
+# { $time } is a length of time, for example 0:30:00.
+tuning-watch-time-up = xx: The time you set is up. Stopped after { $time }.
+
+# { $speaker } is a label for one speaker. { $notices } and { $changes } are whole numbers.
+tuning-watch-unit-got = xx: { $speaker }: { $notices ->
+    [one] xx: 1 notice
+   *[other] xx: { $notices } notices
+  }, { $changes ->
+    [one] xx: 1 tuning value came in
+   *[other] xx: { $changes } tuning values came in
+  }.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-unit-silent = xx: { $speaker }: no notice came from it.
+
+tuning-watch-got-tuning = xx: Tuning values came in. They are kept exactly as the speakers sent them.
+
+tuning-watch-got-nothing = xx: No tuning values came in. Either Trueplay did not finish while we listened, or these speakers do not report a tuning this way. The names of what they did send are in the file, so we can see what was missing.
+
+# { $file } is a path.
+tuning-watch-file = xx: Written to { $file }
+
 format-no-input-connected = xx: No input connected
 
 format-stereo = xx: Stereo
@@ -2571,6 +2679,12 @@ cli-tuning-asking = xx: Asking { $room } for its room tuning. Nothing on the spe
 
 # { $file } is a path.
 cli-tuning-saved = xx: Saved to { $file }
+
+# { $room } is a room name.
+cli-tuning-watch-start = xx: Listening to { $room } and the speakers bonded to it. Nothing is sent to them and they make no sound.
+
+# { $room } is a room name. { $why } is the reason from the computer.
+cli-tuning-watch-no-bonded = xx: Couldn't read which speakers are bonded to { $room } ({ $why }). Listening to its main speaker only.
 
 # { $title } is the name of what plays. { $room } is a room name.
 cli-playing-on = xx: playing { $title } on { $room }

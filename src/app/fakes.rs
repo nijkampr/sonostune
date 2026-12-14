@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore, BackupFiles};
+use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningLog, TuningStore, WatchFile, BackupFiles};
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::note::Note;
@@ -1573,6 +1573,10 @@ impl RoomTuning for FakeTuning {
 #[derive(Default)]
 pub struct MemStore {
     tunings: Mutex<Vec<crate::domain::tuning::Tuning>>,
+    /// The text of each watch file, in the order they were begun.
+    watches: Mutex<Vec<Arc<Mutex<String>>>>,
+    /// How many appends a watch file takes before every next one fails (None: never fails).
+    watch_fails_after: Mutex<Option<usize>>,
     undo: Mutex<BTreeMap<String, Sound>>,
     group_undo: Mutex<BTreeMap<String, super::ports::GroupStep>>,
     /// Reading an undo step fails while this is set.
@@ -1746,6 +1750,47 @@ impl TuningStore for MemStore {
 impl MemStore {
     pub fn tuning_count(&self) -> usize {
         self.tunings.lock().unwrap().len()
+    }
+
+    /// The text of each watch file begun so far.
+    pub fn watch_files(&self) -> Vec<String> {
+        self.watches.lock().unwrap().iter().map(|w| w.lock().unwrap().clone()).collect()
+    }
+
+    /// From now on a watch file takes `n` more appends and then every append fails (a full disk).
+    pub fn watch_fails_after(&self, n: usize) {
+        *self.watch_fails_after.lock().unwrap() = Some(n);
+    }
+}
+
+struct MemWatch {
+    text: Arc<Mutex<String>>,
+    path: std::path::PathBuf,
+    left: Option<usize>,
+}
+
+impl WatchFile for MemWatch {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+    fn append(&mut self, text: &str) -> R<()> {
+        if let Some(left) = self.left.as_mut() {
+            if *left == 0 {
+                return Err("the disk is full".into());
+            }
+            *left -= 1;
+        }
+        self.text.lock().unwrap().push_str(text);
+        Ok(())
+    }
+}
+
+impl TuningLog for MemStore {
+    fn begin_watch(&self, _started_unix: u64, header: &str) -> R<Box<dyn WatchFile>> {
+        let mut all = self.watches.lock().unwrap();
+        let text = Arc::new(Mutex::new(header.to_string()));
+        all.push(text.clone());
+        Ok(Box::new(MemWatch { text, path: format!("memory/watch-{}.txt", all.len()).into(), left: *self.watch_fails_after.lock().unwrap() }))
     }
 }
 

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::coded::{Code, Coded};
 use crate::adapters::upnp::http::is_local_address;
-use crate::app::ports::{BackupFiles, GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
+use crate::app::ports::{BackupFiles, GroupStep, BrokenNote, LockOutcome, Store, TuningLog, TuningStore, WatchFile};
 use crate::domain::auto::AutoFile;
 use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::clock::ClockFile;
@@ -464,6 +464,52 @@ const MAX_CLOCK_FILE: u64 = 64 * 1024;
 
 /// A saved tuning is a few kilobytes. Anything much bigger is not one.
 const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
+
+/// A watch file that is open for appending. Every entry is flushed to the disk before `append` returns.
+struct OpenWatch {
+    file: fs::File,
+    path: PathBuf,
+}
+
+impl WatchFile for OpenWatch {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn append(&mut self, text: &str) -> R<()> {
+        std::io::Write::write_all(&mut self.file, text.as_bytes())
+            .and_then(|_| self.file.sync_data())
+            .map_err(|e| msg!("tuning-watch-cant-keep", file = self.path.display().to_string(), why = e.to_string()).into())
+    }
+}
+
+impl TuningLog for FileStore {
+    fn begin_watch(&self, started_unix: u64, header: &str) -> R<Box<dyn WatchFile>> {
+        let dir = self.tuning_dir().ok_or_else(no_folder)?;
+        self.mark_root();
+        let stamp = tuning::stamp(started_unix);
+        let folder = dir.display().to_string();
+        let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
+        make_private_dir(&dir).map_err(|e| cant(&dir, e.to_string()))?;
+        // like a saved tuning: created new, so a file from an earlier watch is never touched
+        for n in 1..1000 {
+            let path = dir.join(if n == 1 { format!("watch-{stamp}.txt") } else { format!("watch-{stamp}-{n}.txt") });
+            match private(fs::OpenOptions::new().append(true).create_new(true)).open(&path) {
+                Ok(mut file) => {
+                    // a header that can't be written takes the empty file away again
+                    if let Err(e) = std::io::Write::write_all(&mut file, header.as_bytes()).and_then(|_| file.sync_all()) {
+                        let _ = fs::remove_file(&path);
+                        return Err(cant(&path, e.to_string()).into());
+                    }
+                    return Ok(Box::new(OpenWatch { file, path }));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(cant(&path, e.to_string()).into()),
+            }
+        }
+        Err(msg!("store-too-many-tunings").into())
+    }
+}
 
 impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
@@ -2162,6 +2208,44 @@ mod tests {
             assert_eq!(fs::metadata(&second).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn a_watch_file_is_new_private_and_on_the_disk_after_every_entry() {
+        let store = temp_store("watch");
+        let mut one = store.begin_watch(1_000_000_000, "# header\n").unwrap();
+        let mut two = store.begin_watch(1_000_000_000, "# header 2\n").unwrap();
+        assert!(one.path().ends_with("tuning/watch-20010909-014640.txt"), "{:?}", one.path());
+        assert!(two.path().ends_with("tuning/watch-20010909-014640-2.txt"), "a second watch in the same second never takes the first one over: {:?}", two.path());
+        one.append("entry one\n").unwrap();
+        // read through another handle while the first is still open: what was appended is already there
+        assert_eq!(fs::read_to_string(one.path()).unwrap(), "# header\nentry one\n");
+        one.append("entry two\n").unwrap();
+        two.append("other\n").unwrap();
+        assert_eq!(fs::read_to_string(one.path()).unwrap(), "# header\nentry one\nentry two\n");
+        assert_eq!(fs::read_to_string(two.path()).unwrap(), "# header 2\nother\n");
+        assert!(tmp_files(&store.tuning_dir().unwrap()).is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(one.path()).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(store.tuning_dir().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
+
+    #[test]
+    fn a_watch_that_cannot_start_names_the_file_and_leaves_no_empty_one() {
+        let store = temp_store("watch-bad");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        // the name it wants is taken by a folder, and so is every other: it gives up with a plain message
+        for n in 1..1000 {
+            let name = if n == 1 { "watch-20010909-014640.txt".to_string() } else { format!("watch-20010909-014640-{n}.txt") };
+            fs::write(dir.join(name), "mine").unwrap();
+        }
+        let err = store.begin_watch(1_000_000_000, "h\n").err().unwrap().to_string();
+        assert!(err.contains("too many"), "{err}");
+        assert_eq!(fs::read_to_string(dir.join("watch-20010909-014640.txt")).unwrap(), "mine", "nothing of anyone's was touched");
     }
 
     #[test]

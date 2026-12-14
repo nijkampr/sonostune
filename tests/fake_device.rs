@@ -2601,6 +2601,106 @@ fn a_refusal_says_what_to_do_and_a_dead_speaker_is_not_a_refusal() {
     assert!(e.contains("can't reach"), "{e}");
 }
 
+mod tuning_watch {
+    use super::*;
+    use sonostune::app::tuning_watch::{self, Ended, Happened, Plan, Unit};
+    use sonostune::domain::tuning::Role;
+    use std::sync::atomic::AtomicBool;
+
+    const TOKEN: &str = "MADE-UP-TOKEN-5d2e71";
+
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+
+    /// MADE UP: a RenderingControl notice like the speaker's, with invented tuning values and an invented account token
+    /// in parts that are none of our business.
+    fn notice(fields: &[(&str, &str)]) -> String {
+        let mut doc = format!("<Event xmlns=\"urn:schemas-upnp-org:metadata-1-0/RCS/\"><InstanceID val=\"0\"><Volume channel=\"Master\" val=\"33\"/><AccountToken val=\"{TOKEN}\"/><Owner>{TOKEN}</Owner>");
+        for (k, v) in fields {
+            doc += &format!("<{k} val=\"{}\"/>", esc(v));
+        }
+        doc += "</InstanceID></Event>";
+        format!("<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>{}</LastChange></e:property></e:propertyset>", esc(&doc))
+    }
+
+    fn temp(tag: &str) -> FileStore {
+        let d = std::env::temp_dir().join(format!("sonostune-it-watch-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        FileStore::at(d)
+    }
+
+    fn state_of(f: &Fake) -> HashMap<String, String> {
+        f.store.lock().unwrap().clone()
+    }
+
+    fn plan(limit: Duration) -> Plan {
+        Plan { tick: Duration::from_millis(20), subscribe_wait: Duration::from_secs(5), first_notice: Duration::from_secs(3), status_every: Duration::from_millis(150), retry_every: Duration::from_millis(100), limit: Some(limit) }
+    }
+
+    /// Nothing but listening: the room's speakers are subscribed to, asked for the tuning status, and said goodbye
+    /// to. The list of what the fakes were asked is checked against what is allowed, not against what is forbidden.
+    #[test]
+    fn a_watch_of_a_bar_and_a_sub_only_subscribes_says_goodbye_and_reads() {
+        let (bar, sub) = (Fake::start(), Fake::start());
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID"), ("RoomCalibrationCoefficients", "0.1,0.2")]));
+        sub.first_rendering_notice(&notice(&[("RoomCalibrationID", "SUB-ID")]));
+        let store = temp("readonly");
+        let (bar_speaker, sub_speaker) = (bar.speaker(), sub.speaker());
+        let (bar_events, sub_events) = (UpnpEvents::new(&bar.addr), UpnpEvents::new(&sub.addr));
+        let units = [Unit { role: Role::Main, events: &bar_events, speaker: &bar_speaker }, Unit { role: Role::Sub, events: &sub_events, speaker: &sub_speaker }];
+        for f in [&bar, &sub] {
+            f.events.lock().unwrap().actions.clear();
+        }
+        let before = (state_of(&bar), state_of(&sub));
+        let mut told = Vec::new();
+        let stop = AtomicBool::new(false);
+        let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(900)), &stop, &mut |_, h| told.push(h)).unwrap();
+
+        assert_eq!(watched.ended, Ended::TimeUp);
+        assert!(told.iter().any(|h| matches!(h, Happened::Ready { .. })), "{told:?}");
+        for f in [&bar, &sub] {
+            let actions = f.events.lock().unwrap().actions.clone();
+            assert!(!actions.is_empty() && actions.iter().all(|a| a == "GetRoomCalibrationStatus"), "only the status question: {actions:?}");
+            let seen: Vec<(String, String)> = f.events.lock().unwrap().seen.iter().map(|(m, p, _)| (m.clone(), p.clone())).collect();
+            assert!(!seen.is_empty() && seen.iter().all(|(m, p)| matches!(m.as_str(), "SUBSCRIBE" | "UNSUBSCRIBE") && p == "/MediaRenderer/RenderingControl/Event"), "only sound notices: {seen:?}");
+            assert_eq!(seen.iter().filter(|(m, _)| m == "UNSUBSCRIBE").count(), 1, "and one goodbye each: {seen:?}");
+            assert_eq!(f.live_subs(), 0, "nobody is left subscribed");
+        }
+        assert_eq!((state_of(&bar), state_of(&sub)), before, "no setting moved on either speaker");
+
+        let text = std::fs::read_to_string(&watched.path).unwrap();
+        assert!(text.contains("speaker=main\nkind=event\nname=RoomCalibrationID\nvalue=BAR-ID\n") && text.contains("speaker=sub\nkind=event\nname=RoomCalibrationID\nvalue=SUB-ID\n"), "{text}");
+        assert!(text.contains("speaker=main\nkind=event\nname=RoomCalibrationCoefficients\nvalue=0.1,0.2\n"), "{text}");
+        assert!(text.contains("kind=status\nname=RoomCalibrationEnabled\nvalue=1\n"), "the status answer is in it: {text}");
+        let shown: String = told.iter().map(Happened::text).collect();
+        for place in [&text, &shown, &format!("{watched:?}", watched = watched.units)] {
+            assert!(!place.contains(TOKEN), "{place}");
+        }
+        assert!(text.contains("AccountToken") && !text.contains(&bar.addr) && !text.contains(&sub.addr), "names yes, addresses no: {text}");
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn a_speaker_that_does_not_answer_is_named_and_the_other_is_still_watched() {
+        let (bar, gone) = (Fake::start(), Fake::start());
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID")]));
+        gone.refuse_events("RenderingControl");
+        let store = temp("refuses");
+        let (bar_speaker, gone_speaker) = (bar.speaker(), gone.speaker());
+        let (bar_events, gone_events) = (UpnpEvents::new(&bar.addr), UpnpEvents::new(&gone.addr));
+        let units = [Unit { role: Role::Main, events: &bar_events, speaker: &bar_speaker }, Unit { role: Role::LeftRear, events: &gone_events, speaker: &gone_speaker }];
+        let mut told = Vec::new();
+        let stop = AtomicBool::new(false);
+        let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(600)), &stop, &mut |_, h| told.push(h)).unwrap();
+        let said: Vec<String> = told.iter().map(Happened::text).collect();
+        assert_eq!(said.iter().filter(|t| t.starts_with("Left rear speaker: can't listen")).count(), 1, "named once: {said:?}");
+        assert!(watched.tuning_came_in() && watched.units[0].heard && !watched.units[1].heard);
+        assert_eq!(bar.live_subs() + gone.live_subs(), 0);
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+}
+
 mod tuning_save {
     use super::*;
     use sonostune::app::ports::TuningStore;
