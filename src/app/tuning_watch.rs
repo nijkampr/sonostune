@@ -18,11 +18,11 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError}
 use std::time::{Duration, Instant};
 
 use super::live::FIRST_NOTICE;
-use super::ports::{EventService, Events, Refused, RoomTuning, TuningLog, WatchFile, MAX_NOTICE};
+use super::ports::{EventService, Events, Refused, RoomTuning, TuningLog, WatchFile, WontListen, MAX_WATCH_NOTICE};
 use super::tuning::{allow, report, size_text, Goodbye};
 use super::upnp_off::{is_off, UpnpOff};
 use crate::domain::now::clean_text;
-use crate::domain::tuning::{hear, watch_entry, watch_header, Field, Role};
+use crate::domain::tuning::{hear, is_watched_value, watch_entry, watch_header, Field, Role};
 use crate::i18n::msg;
 use crate::R;
 
@@ -46,6 +46,10 @@ pub struct Plan {
     pub status_every: Duration,
     /// How often a speaker that dropped out, or never answered, is asked again.
     pub retry_every: Duration,
+    /// How often a speaker that does not let us listen is asked to again: it may open up while Trueplay runs.
+    pub refused_every: Duration,
+    /// How often the tuning status is asked for once any speaker has reported a change.
+    pub status_fast: Duration,
     /// Stop by itself after this long.
     pub limit: Option<Duration>,
     /// Seconds since 1970 by the wall clock: it stamps the entries, and tells when the computer slept.
@@ -59,10 +63,12 @@ pub fn system_unix() -> u64 {
 
 /// The wall clock moving this far more than our own timer says the computer slept.
 const SLEPT: u64 = 5;
+/// A notice that was too big is asked for again at most this often.
+const BIG_AGAIN: Duration = Duration::from_secs(300);
 
 impl Plan {
     pub fn new(limit: Option<Duration>) -> Plan {
-        Plan { tick: Duration::from_millis(100), subscribe_wait: Duration::from_secs(15), first_notice: FIRST_NOTICE, status_every: Duration::from_secs(60), retry_every: Duration::from_secs(10), limit, clock: system_unix }
+        Plan { tick: Duration::from_millis(100), subscribe_wait: Duration::from_secs(15), first_notice: FIRST_NOTICE, status_every: Duration::from_secs(60), retry_every: Duration::from_secs(10), refused_every: Duration::from_secs(60), status_fast: Duration::from_secs(15), limit, clock: system_unix }
     }
 }
 
@@ -79,6 +85,12 @@ pub enum How {
 pub enum Happened {
     Listening { speaker: String, again: bool },
     CantListen { speaker: String, why: String },
+    /// The speaker turned the request to listen away: its status is asked for instead.
+    WontListen { speaker: String },
+    /// A part with a name we do not keep the value of: its name and the length of its value are kept.
+    Other { speaker: String, name: String, length: usize },
+    /// The service description holds calibration actions that were not there at the start.
+    NewActions { speaker: String, names: Vec<String> },
     Lost { speaker: String, why: String },
     /// Every speaker that can listen does, and a first notice came: the person can start Trueplay.
     Ready { limit: Option<Duration> },
@@ -114,6 +126,9 @@ impl Happened {
             Happened::Listening { speaker, again: false } => msg!("tuning-watch-listening", speaker = speaker.as_str()),
             Happened::Listening { speaker, again: true } => msg!("tuning-watch-listening-again", speaker = speaker.as_str()),
             Happened::CantListen { speaker, why } => msg!("tuning-watch-cant", speaker = speaker.as_str(), why = why.as_str()),
+            Happened::WontListen { speaker } => msg!("tuning-watch-wont-listen", speaker = speaker.as_str()),
+            Happened::Other { speaker, name: n, length } => msg!("tuning-watch-other", speaker = speaker.as_str(), name = name(n), length = msg!("tuning-characters", count = (*length as i64))),
+            Happened::NewActions { speaker, names } => msg!("tuning-watch-new-actions", speaker = speaker.as_str(), names = list(names)),
             Happened::Lost { speaker, why } => msg!("tuning-watch-lost", speaker = speaker.as_str(), why = why.as_str()),
             Happened::Ready { limit: None } => msg!("tuning-watch-ready"),
             Happened::Ready { limit: Some(l) } => msg!("tuning-watch-ready-for", time = hms(*l)),
@@ -130,7 +145,7 @@ impl Happened {
             Happened::NewNames { speaker, names } => msg!("tuning-watch-names", speaker = speaker.as_str(), names = list(names)),
             Happened::Unreadable { speaker, names } => msg!("tuning-watch-unreadable", speaker = speaker.as_str(), names = list(names)),
             Happened::StatusFailed { speaker, why } => msg!("tuning-watch-status-failed", speaker = speaker.as_str(), why = why.as_str()),
-            Happened::Refused { speaker, what: Refused::TooBig(n) } => msg!("tuning-watch-too-big", speaker = speaker.as_str(), size = size_text(*n), max = size_text(MAX_NOTICE), report = report()),
+            Happened::Refused { speaker, what: Refused::TooBig(n) } => msg!("tuning-watch-too-big", speaker = speaker.as_str(), size = size_text(*n), max = size_text(MAX_WATCH_NOTICE), report = report()),
             Happened::Refused { speaker, what: Refused::NotText } => msg!("tuning-watch-not-text", speaker = speaker.as_str(), report = report()),
             Happened::Missed { speaker, count } => msg!("tuning-watch-missed", speaker = speaker.as_str(), count = (*count as i64)),
             Happened::CantWrite { why } => msg!("tuning-watch-cant-write", why = why.as_str()),
@@ -158,6 +173,10 @@ pub struct UnitReport {
     /// Notices that came but could not be kept.
     pub missed: usize,
     pub heard: bool,
+    /// It did not let us listen to it, so its status was asked for.
+    pub refused: bool,
+    /// Names that start with Sonar or RoomCalibration that we do not keep the value of, with the length only.
+    pub others: Vec<String>,
 }
 
 pub struct Watched {
@@ -181,6 +200,8 @@ enum Why {
     Dropped,
     /// The computer was asleep: its clock moved on, ours did not.
     Slept,
+    /// It answered that it does not let us listen.
+    Refuses,
     Said(String),
 }
 
@@ -220,6 +241,9 @@ pub fn watch(units: &[Unit], log: &dyn TuningLog, started_unix: u64, room: &str,
         drop(tx);
         let mut run = Run::new(units, file, plan, stop, &pokes, said);
         let ended = run.drive(&rx);
+        if ended.is_ok() {
+            run.finish_actions();
+        }
         // the last try at the file, so what waited is in it if the disk is back
         run.flush();
         let unsaved = run.unsaved();
@@ -227,6 +251,50 @@ pub fn watch(units: &[Unit], log: &dyn TuningLog, started_unix: u64, room: &str,
     });
     let (ended, (elapsed, reports), unsaved) = result?;
     Ok(Watched { path, ended, elapsed, units: reports, unsaved })
+}
+
+/// What an error says, with any speaker address in it taken out: this command never shows or saves an address.
+fn shown(e: &(dyn std::error::Error + 'static)) -> String {
+    hide_addresses(&e.to_string())
+}
+
+/// Every IPv4 address in a text (with a port, if it has one) is replaced.
+fn hide_addresses(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let (mut out, mut i) = (String::new(), 0);
+    while i < chars.len() {
+        let start = i;
+        let mut groups = 0;
+        let mut j = i;
+        // not in the middle of a longer number or word
+        if i == 0 || !(chars[i - 1].is_ascii_alphanumeric() || chars[i - 1] == '.') {
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                let from = j;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                groups += 1;
+                if j - from > 3 || groups == 4 || !(j + 1 < chars.len() && chars[j] == '.' && chars[j + 1].is_ascii_digit()) {
+                    break;
+                }
+                j += 1;
+            }
+        }
+        if groups == 4 {
+            if j < chars.len() && chars[j] == ':' && j + 1 < chars.len() && chars[j + 1].is_ascii_digit() {
+                j += 1;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+            out.push_str(&msg!("tuning-watch-address-hidden"));
+            i = j;
+        } else {
+            out.push(chars[start]);
+            i = start + 1;
+        }
+    }
+    out
 }
 
 /// One speaker's thread: subscribe, pass on every notice, renew, and subscribe again when the speaker dropped out, when
@@ -241,6 +309,8 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
     let mut sub: Option<Goodbye> = None;
     let (mut renew_at, mut next_try) = (Instant::now(), Instant::now());
     let (mut told_down, mut last_up) = (false, None::<Instant>);
+    // a notice too big to take is asked for again only now and then: the full state may be that big as well
+    let mut big_asked: Option<Instant> = None;
     // notices that came (their wake-ups) and notices whose text we got: the wake-up comes after the text
     let (mut wakeups, mut kept) = (0usize, 0usize);
     let (mut last_wall, mut last_tick) = ((plan.clock)(), Instant::now());
@@ -271,9 +341,11 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
                     let _ = tx.send(Msg::Up(i));
                 }
                 Err(e) => {
-                    next_try = now + plan.retry_every;
+                    // a speaker that does not let us listen is tried again slowly: it may open up while Trueplay runs
+                    let refuses = e.downcast_ref::<WontListen>().is_some();
+                    next_try = now + if refuses { plan.refused_every } else { plan.retry_every };
                     if !std::mem::replace(&mut told_down, true) {
-                        let _ = tx.send(Msg::Down { i, off: is_off(&*e), why: Why::Said(e.to_string()) });
+                        let _ = tx.send(Msg::Down { i, off: is_off(&*e), why: if refuses { Why::Refuses } else { Why::Said(shown(&*e)) } });
                     }
                 }
             }
@@ -320,7 +392,11 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
         // (a wake-up can come after its text, so the text can be ahead)
         kept = kept.max(wakeups);
         // something was lost: ask again at once, because the new subscription starts with everything the speaker holds
-        let lost_notice = missed > 0 || too_big;
+        let big_again = too_big && big_asked.is_none_or(|t| t.elapsed() >= BIG_AGAIN);
+        if big_again {
+            big_asked = Some(Instant::now());
+        }
+        let lost_notice = missed > 0 || big_again;
         let mut lost: Option<(Why, Instant)> = None;
         if dead {
             lost = Some((Why::Dropped, Instant::now()));
@@ -330,7 +406,7 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
             // a failed status question is a hint that the speaker went away: renew now instead of at the usual time
             match s.renew() {
                 Ok(()) => renew_at = Instant::now() + (s.timeout() / 2).max(Duration::from_millis(1)),
-                Err(e) => lost = Some((Why::Said(e.to_string()), Instant::now() + plan.retry_every)),
+                Err(e) => lost = Some((Why::Said(shown(&*e)), Instant::now() + plan.retry_every)),
             }
         }
         if let Some((why, at)) = lost {
@@ -370,6 +446,16 @@ struct State {
     /// For each (kind, name): the value now, and every value so far with the entry that holds it in full.
     seen: HashMap<(&'static str, String), Values>,
     status_failed: bool,
+    /// A notice that was too big was said once; the next ones are only counted.
+    told_too_big: bool,
+    /// It turned the request to listen away, and has not let us in since.
+    refuses: bool,
+    ever_refused: bool,
+    /// (name, length) of the parts we keep no value of, so each is written once.
+    other_seen: BTreeSet<(String, usize)>,
+    other_names: BTreeSet<String>,
+    /// The calibration actions its service had at the start.
+    actions_at_start: Option<Vec<String>>,
     next_status: Instant,
 }
 
@@ -389,6 +475,8 @@ struct Run<'a, 'b> {
     /// Entries the file did not take yet, in order.
     pending: String,
     write_failed: bool,
+    /// A change was reported: the status is asked for more often from now on.
+    fast: bool,
 }
 
 /// The most names of other parts kept for one speaker.
@@ -421,14 +509,20 @@ impl<'a, 'b> Run<'a, 'b> {
                 told_unreadable: BTreeSet::new(),
                 seen: HashMap::new(),
                 status_failed: false,
+                told_too_big: false,
+                refuses: false,
+                ever_refused: false,
+                other_seen: BTreeSet::new(),
+                other_names: BTreeSet::new(),
+                actions_at_start: None,
                 next_status: now,
             })
             .collect();
-        Run { units, states, file, entries: 0, t0: now, plan, stop, pokes, said, ready: false, answered_at: None, first_refused: None, pending: String::new(), write_failed: false }
+        Run { units, states, file, entries: 0, t0: now, plan, stop, pokes, said, ready: false, answered_at: None, first_refused: None, pending: String::new(), write_failed: false, fast: false }
     }
 
     fn report(&self) -> (Duration, Vec<UnitReport>) {
-        (self.t0.elapsed(), self.states.iter().map(|s| UnitReport { speaker: s.label.clone(), notices: s.notices, values: s.values, missed: s.missed, heard: s.heard }).collect())
+        (self.t0.elapsed(), self.states.iter().map(|s| UnitReport { speaker: s.label.clone(), notices: s.notices, values: s.values, missed: s.missed, heard: s.heard, refused: s.ever_refused, others: s.other_names.iter().cloned().collect() }).collect())
     }
 
     fn say(&mut self, what: Happened) {
@@ -462,7 +556,7 @@ impl<'a, 'b> Run<'a, 'b> {
             Msg::Up(i) => {
                 let again = self.states[i].ever_up;
                 let st = &mut self.states[i];
-                (st.up, st.ever_up, st.answered, st.why) = (true, true, true, None);
+                (st.up, st.ever_up, st.answered, st.why, st.refuses) = (true, true, true, None, false);
                 if st.answered && self.states.iter().all(|s| s.answered) && self.answered_at.is_none() {
                     self.answered_at = Some(Instant::now());
                 }
@@ -471,18 +565,22 @@ impl<'a, 'b> Run<'a, 'b> {
             }
             Msg::Down { i, why, off } => {
                 let was_up = self.states[i].up;
+                let is_refusal = matches!(why, Why::Refuses);
                 let why = match why {
                     Why::Dropped => msg!("tuning-watch-why-dropped"),
                     Why::Slept => msg!("tuning-watch-why-slept"),
+                    Why::Refuses => msg!("tuning-watch-why-refuses"),
                     Why::Said(w) => w,
                 };
+                let refuses = is_refusal;
                 let st = &mut self.states[i];
+                (st.refuses, st.ever_refused) = (refuses, st.ever_refused || refuses);
                 (st.up, st.answered, st.off, st.why) = (false, true, off, Some(why.clone()));
                 let speaker = st.label.clone();
                 if self.states.iter().all(|s| s.answered) && self.answered_at.is_none() {
                     self.answered_at = Some(Instant::now());
                 }
-                self.say(if was_up { Happened::Lost { speaker, why } } else { Happened::CantListen { speaker, why } });
+                self.say(if is_refusal { Happened::WontListen { speaker } } else if was_up { Happened::Lost { speaker, why } } else { Happened::CantListen { speaker, why } });
             }
             Msg::Body(i, text) => self.heard(i, &text)?,
             Msg::Missed { i, count } => {
@@ -494,7 +592,10 @@ impl<'a, 'b> Run<'a, 'b> {
                 self.states[i].missed += 1;
                 let speaker = self.states[i].label.clone();
                 self.first_refused.get_or_insert((speaker.clone(), what));
-                self.say(Happened::Refused { speaker, what });
+                // too big is said once for a speaker: its full state may be that big every time it is asked
+                if !matches!(what, Refused::TooBig(_)) || !std::mem::replace(&mut self.states[i].told_too_big, true) {
+                    self.say(Happened::Refused { speaker, what });
+                }
             }
         }
         Ok(())
@@ -559,6 +660,14 @@ impl<'a, 'b> Run<'a, 'b> {
             }
             _ => self.write(i, kind, &[("name", &f.name), ("value", &f.value), ("raw", &f.raw)])?,
         };
+        if how != How::New {
+            // news: ask for the status more often from now on, for every speaker
+            self.fast = true;
+            let soon = Instant::now() + self.plan.status_fast;
+            for s in &mut self.states {
+                s.next_status = s.next_status.min(soon);
+            }
+        }
         let st = &mut self.states[i];
         let slot = st.seen.entry(key).or_insert_with(|| (String::new(), Vec::new()));
         slot.0 = f.raw.clone();
@@ -566,10 +675,60 @@ impl<'a, 'b> Run<'a, 'b> {
             slot.1.push((f.raw.clone(), entry));
         }
         // the flags that say whether Trueplay is on are not a tuning: only a change in them is news
-        if how != How::New || !matches!(f.name.as_str(), "RoomCalibrationEnabled" | "RoomCalibrationAvailable") {
+        if how != How::New || !matches!(f.name.as_str(), "RoomCalibrationEnabled" | "RoomCalibrationAvailable" | "SonarEnabled" | "SonarCalibrationAvailable") {
             st.values += 1;
         }
         Ok(Kept::Seen(how))
+    }
+
+    /// A part we do not keep the value of: its name and the length of its value, once for each length, and said once for
+    /// each name.
+    fn other(&mut self, i: usize, kind: &str, f: &Field) -> R<()> {
+        let length = f.value.chars().count();
+        if !self.states[i].other_seen.insert((f.name.clone(), length)) {
+            return Ok(());
+        }
+        self.write(i, "other", &[("from", kind), ("name", &f.name), ("length", &length.to_string())])?;
+        if self.states[i].other_names.insert(f.name.clone()) {
+            let speaker = self.states[i].label.clone();
+            self.say(Happened::Other { speaker, name: f.name.clone(), length });
+        }
+        Ok(())
+    }
+
+    /// The calibration actions in the speaker's service description, read (only read) at the start and the end.
+    /// Names only. An action that appears while we listen is news.
+    fn actions(&mut self, i: usize, at_end: bool) -> R<()> {
+        let Ok(names) = self.units[i].speaker.calibration_actions() else { return Ok(()) };
+        if names.is_empty() && !at_end {
+            self.states[i].actions_at_start = Some(Vec::new());
+            return Ok(());
+        }
+        let moment = if at_end { "end" } else { "start" };
+        let list = names.join(", ");
+        if !names.is_empty() {
+            self.write(i, "actions", &[("at", moment), ("names", &list)])?;
+        }
+        if at_end {
+            let before = self.states[i].actions_at_start.clone().unwrap_or_default();
+            let new: Vec<String> = names.into_iter().filter(|n| !before.contains(n)).collect();
+            if !new.is_empty() && self.states[i].actions_at_start.is_some() {
+                let speaker = self.states[i].label.clone();
+                self.say(Happened::NewActions { speaker, names: new });
+            }
+        } else {
+            self.states[i].actions_at_start = Some(names);
+        }
+        Ok(())
+    }
+
+    /// The end of the run: the same read of the service descriptions, for a speaker that answered at all.
+    fn finish_actions(&mut self) {
+        for i in 0..self.states.len() {
+            if self.states[i].actions_at_start.is_some() {
+                let _ = self.actions(i, true);
+            }
+        }
     }
 
     /// A notice came: keep its tuning values, the names of what else it held, and ask for the status when a value changed.
@@ -592,7 +751,9 @@ impl<'a, 'b> Run<'a, 'b> {
         }
         let mut changed = false;
         for f in &h.fields {
-            if let Kept::Seen(how) = self.keep(i, "event", f)? {
+            if !is_watched_value(&f.name) {
+                self.other(i, "event", f)?;
+            } else if let Kept::Seen(how) = self.keep(i, "event", f)? {
                 changed = true;
                 self.say(Happened::Value { speaker: speaker.clone(), name: f.name.clone(), length: f.value.chars().count(), how });
             }
@@ -607,14 +768,16 @@ impl<'a, 'b> Run<'a, 'b> {
     /// Ask a speaker for its tuning status and keep what is new in it. A speaker that does not answer is a hint that it
     /// went away: its listener renews at once.
     fn status(&mut self, i: usize) -> R<()> {
-        self.states[i].next_status = Instant::now() + self.plan.status_every;
+        self.states[i].next_status = Instant::now() + if self.fast { self.plan.status_fast } else { self.plan.status_every };
         let speaker = self.states[i].label.clone();
-        match self.units[i].speaker.calibration_status() {
+        match self.units[i].speaker.watch_status() {
             Ok(fields) => {
                 self.states[i].status_failed = false;
                 let mut names = Vec::new();
                 for f in &fields {
-                    if let Kept::Seen(_) = self.keep(i, "status", f)? {
+                    if !is_watched_value(&f.name) {
+                        self.other(i, "status", f)?;
+                    } else if let Kept::Seen(_) = self.keep(i, "status", f)? {
                         names.push(f.name.clone());
                     }
                 }
@@ -625,7 +788,7 @@ impl<'a, 'b> Run<'a, 'b> {
             Err(e) => {
                 self.pokes[i].store(true, Ordering::SeqCst);
                 if !std::mem::replace(&mut self.states[i].status_failed, true) {
-                    self.say(Happened::StatusFailed { speaker, why: e.to_string() });
+                    self.say(Happened::StatusFailed { speaker, why: shown(&*e) });
                 }
             }
         }
@@ -634,7 +797,8 @@ impl<'a, 'b> Run<'a, 'b> {
 
     fn poll_due(&mut self) -> R<()> {
         for i in 0..self.states.len() {
-            if self.states[i].up && self.states[i].heard && Instant::now() >= self.states[i].next_status {
+            // a speaker that does not let us listen is asked for its status all the same
+            if ((self.states[i].up && self.states[i].heard) || self.states[i].refuses) && Instant::now() >= self.states[i].next_status {
                 self.status(i)?;
             }
         }
@@ -661,7 +825,7 @@ impl<'a, 'b> Run<'a, 'b> {
         }
         if !self.states.iter().any(|s| s.heard) {
             return Err(match &self.first_refused {
-                Some((_, Refused::TooBig(n))) => msg!("tuning-notice-too-big", size = size_text(*n), max = size_text(MAX_NOTICE), report = report()),
+                Some((_, Refused::TooBig(n))) => msg!("tuning-notice-too-big", size = size_text(*n), max = size_text(MAX_WATCH_NOTICE), report = report()),
                 Some((_, Refused::NotText)) => msg!("tuning-notice-not-text", report = report()),
                 None => msg!("tuning-watch-no-notice", seconds = (self.plan.first_notice.as_secs().max(1) as i64), allow = allow()),
             }
@@ -669,6 +833,11 @@ impl<'a, 'b> Run<'a, 'b> {
         }
         let silent: Vec<String> = self.states.iter().filter(|s| s.up && !s.heard).map(|s| s.label.clone()).collect();
         self.ready = true;
+        for i in 0..self.states.len() {
+            if self.states[i].up || self.states[i].refuses {
+                self.actions(i, false)?;
+            }
+        }
         for speaker in silent {
             self.say(Happened::Silent { speaker });
         }
@@ -698,7 +867,7 @@ mod tests {
     }
 
     fn plan(limit: Option<Duration>) -> Plan {
-        Plan { tick: Duration::from_millis(10), subscribe_wait: Duration::from_secs(2), first_notice: Duration::from_millis(300), status_every: Duration::from_secs(600), retry_every: Duration::from_millis(40), limit, clock: system_unix }
+        Plan { tick: Duration::from_millis(10), subscribe_wait: Duration::from_secs(2), first_notice: Duration::from_millis(300), status_every: Duration::from_secs(600), retry_every: Duration::from_millis(40), refused_every: Duration::from_millis(400), status_fast: Duration::from_millis(100), limit, clock: system_unix }
     }
 
     /// A speaker whose answer to the tuning status question a test can change, and that counts the questions.
@@ -856,7 +1025,10 @@ mod tests {
         r.bar.first_notice(&notice(&tuning("A", "0.1")));
         r.sub.first_notice(&notice(""));
         let store = MemStore::default();
-        let (result, said) = run(&r.units(), &store, plan(None), |_, said| {
+        // a fixed clock: a time with "33" in it would be taken for the volume of the notice
+        let mut p = plan(None);
+        p.clock = fixed;
+        let (result, said) = run(&r.units(), &store, p, |_, said| {
             until("ready", || ready(said));
             r.bar.notify_with(&notice("<SomethingNew val=\"x\"/>"));
             until("the new name", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::NewNames { .. })));
@@ -955,8 +1127,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(600));
         });
         let err = result.err().expect("nothing could be kept").to_string();
-        assert!(err.contains("a notice of 1954 KB, more than the 1024 KB we accept") && !err.contains("firewall"), "{err}");
-        assert!(said.iter().any(|h| h.text() == "Main speaker: a notice of 1954 KB was turned away, more than the 1024 KB we accept. Nothing in it was kept. Please report this at https://github.com/nijkampr/sonostune/issues/51"), "{:?}", said.iter().map(Happened::text).collect::<Vec<_>>());
+        assert!(err.contains("a notice of 1954 KB, more than the 8192 KB we accept") && !err.contains("firewall"), "{err}");
+        assert!(said.iter().any(|h| h.text() == "Main speaker: a notice of 1954 KB was too big (we take up to 8192 KB). Nothing in it was kept. Please report this at https://github.com/nijkampr/sonostune/issues/51"), "{:?}", said.iter().map(Happened::text).collect::<Vec<_>>());
     }
 
     #[test]
@@ -1294,6 +1466,13 @@ mod tests {
         assert!(!file.contains("at_unix=1000000000"), "not the start time plus a timer: {file}");
     }
 
+    /// Asked again after a loss: no two subscriptions of one speaker are closer than this, whatever the load.
+    fn assert_paced(times: &[std::time::Instant], at_least: Duration) {
+        for pair in times.windows(2) {
+            assert!(pair[1] - pair[0] >= at_least, "two subscriptions {:?} apart, less than {at_least:?}", pair[1] - pair[0]);
+        }
+    }
+
     #[test]
     fn a_speaker_that_forgets_us_at_every_renewal_is_asked_at_the_retry_pace_and_not_in_a_loop() {
         // it wants a renewal every 10 ms and never takes one
@@ -1304,13 +1483,12 @@ mod tests {
         let mut p = plan(None);
         p.retry_every = Duration::from_millis(300);
         let store = MemStore::default();
-        let (result, said) = run(&r.units(), &store, p, |_, said| {
+        let (result, _) = run(&r.units(), &store, p, |_, said| {
             until("ready", || ready(said));
-            std::thread::sleep(Duration::from_millis(1200));
+            until("three subscriptions", || r.bar.subscribed_at().len() >= 3);
         });
         result.unwrap();
-        let lost = said.iter().filter(|h| matches!(h, Happened::Lost { speaker, .. } if speaker == "Main speaker")).count();
-        assert!((1..=6).contains(&lost), "lost {lost} times in about 1.2 s");
+        assert_paced(&r.bar.subscribed_at()[..3], Duration::from_millis(250));
     }
 
     #[test]
@@ -1323,15 +1501,180 @@ mod tests {
         let store = MemStore::default();
         let (result, _) = run(&r.units(), &store, p, |_, said| {
             until("ready", || ready(said));
-            let end = Instant::now() + Duration::from_millis(1200);
-            while Instant::now() < end {
+            while r.bar.subscribed_at().len() < 4 {
                 r.bar.hang_up();
                 std::thread::sleep(Duration::from_millis(15));
             }
         });
         result.unwrap();
-        let asked = r.bar.subscribes().len();
-        assert!((2..=7).contains(&asked), "subscribed {asked} times in about 1.2 s");
+        assert_paced(&r.bar.subscribed_at()[1..4], Duration::from_millis(250));
+    }
+
+    #[test]
+    fn a_speaker_that_does_not_let_us_listen_is_asked_for_its_status_instead_and_tried_again_slowly() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.wont_listen(true);
+        r.sub_says.answers(Ok(vec![field("RoomCalibrationEnabled", "0"), field("RoomCalibrationAvailable", "0")]));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            assert!(said.lock().unwrap().iter().all(|h| !matches!(h, Happened::CantListen { speaker, .. } if speaker == "Sub")), "not an outage");
+            until("its status was asked", || r.sub_says.asked() >= 1);
+            // Trueplay runs: the main speaker reports a change, and the status is asked for more often from then on
+            r.sub_says.answers(Ok(vec![field("RoomCalibrationEnabled", "1"), field("RoomCalibrationAvailable", "0")]));
+            r.bar.notify_with(&notice(&tuning("v1", "0.1")));
+            until("the change of its status", || store.watch_files()[0].contains("speaker=sub\nkind=status\nname=RoomCalibrationEnabled\nvalue=1\n"));
+            // and from then on it is asked often (the usual pace is 10 minutes in this test)
+            let asked = r.sub_says.asked();
+            until("it keeps asking", || r.sub_says.asked() >= asked + 2);
+            // it is tried again, slowly, and when it lets us in it is listened to
+            until("tried again", || r.sub.subscribes().len() >= 2);
+            assert_paced(&r.sub.subscribed_at()[..2], Duration::from_millis(300));
+            r.sub.wont_listen(false);
+            until("listening", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::Listening { speaker, .. } if speaker == "Sub")));
+        });
+        let watched = result.unwrap();
+        let texts: Vec<String> = said.iter().map(Happened::text).collect();
+        assert_eq!(texts.iter().filter(|t| t.starts_with("Sub: does not let us listen, so we ask it for its status instead.")).count(), 1, "said once: {texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("503") || t.contains("HTTP")), "no HTTP text: {texts:?}");
+        assert!(watched.units[1].refused && !watched.units[1].heard || watched.units[1].heard, "{:?}", watched.units[1]);
+        let file = &store.watch_files()[0];
+        assert!(file.contains("speaker=sub\nkind=status\nname=RoomCalibrationEnabled\nvalue=0\n"), "the first answer is kept too: {file}");
+    }
+
+    #[test]
+    fn the_summary_does_not_say_a_speaker_that_refused_sent_no_notice() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.wont_listen(true);
+        let store = MemStore::default();
+        let (result, _) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            until("its status was asked", || r.sub_says.asked() >= 1);
+        });
+        let w = result.unwrap();
+        assert!(w.units[1].refused && !w.units[1].heard, "{:?}", w.units[1]);
+    }
+
+    #[test]
+    fn other_sonar_and_calibration_names_keep_their_name_and_length_and_the_two_sonar_flags_keep_their_value() {
+        let r = room();
+        r.bar.first_notice(&notice(&format!("{}<SonarEnabled val=\"1\"/><SonarCalibrationAvailable val=\"0\"/><SonarSecretThing val=\"SECRET-VALUE-77\"/><RoomCalibrationSecretThing val=\"OTHER-SECRET-9\"/>", tuning("v0", "0.1"))));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| until("ready", || ready(said)));
+        let w = result.unwrap();
+        let file = &store.watch_files()[0];
+        assert!(file.contains("name=SonarEnabled\nvalue=1\n") && file.contains("name=SonarCalibrationAvailable\nvalue=0\n"), "{file}");
+        assert!(file.contains("kind=other\nfrom=event\nname=SonarSecretThing\nlength=15\n") && file.contains("name=RoomCalibrationSecretThing\nlength=14\n"), "{file}");
+        let shown: String = said.iter().map(Happened::text).collect::<Vec<_>>().join("\n");
+        for place in [file.as_str(), shown.as_str(), &format!("{:?}", w.units)] {
+            assert!(!place.contains("SECRET-VALUE") && !place.contains("OTHER-SECRET"), "{place}");
+        }
+        assert!(shown.contains("Main speaker: SonarSecretThing came in, a part we do not keep the value of (15 characters)"), "{shown}");
+        assert_eq!(w.units[0].others, ["RoomCalibrationSecretThing", "SonarSecretThing"], "pointed out in the summary");
+    }
+
+    #[test]
+    fn an_address_in_an_error_is_never_shown() {
+        assert_eq!(hide_addresses("can't reach 192.168.1.20:1400: refused"), "can't reach (address hidden): refused");
+        assert_eq!(hide_addresses("10.0.0.5 and 10.0.0.6:80."), "(address hidden) and (address hidden).");
+        assert_eq!(hide_addresses("version 1.2.3, port 1400"), "version 1.2.3, port 1400");
+        assert_eq!(hide_addresses("nothing here"), "nothing here");
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        r.sub_says.answers(Err("can't reach 192.168.1.77:1400: timed out".into()));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            until("the failure was told", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::StatusFailed { .. })));
+        });
+        result.unwrap();
+        let shown: String = said.iter().map(Happened::text).collect();
+        assert!(shown.contains("(address hidden)") && !shown.contains("192.168"), "{shown}");
+    }
+
+    /// Events that fail with an error that holds an address.
+    struct Addressy;
+
+    impl Events for Addressy {
+        fn subscribe(&self, _: &[EventService], _: &AtomicBool) -> R<Box<dyn crate::app::ports::Subscription>> {
+            Err("can't reach 192.168.7.7:1400: timed out".into())
+        }
+    }
+
+    #[test]
+    fn an_address_in_a_failure_to_subscribe_is_never_shown() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        let store = MemStore::default();
+        let units = vec![Unit { role: Role::Main, events: &r.bar, speaker: &r.bar_says }, Unit { role: Role::Sub, events: &Addressy, speaker: &r.sub_says }];
+        let (result, said) = run(&units, &store, plan(None), |_, said| until("it was told", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::CantListen { .. }))));
+        result.unwrap();
+        let shown: String = said.iter().map(Happened::text).collect();
+        assert!(shown.contains("Sub: can't listen (can't reach (address hidden): timed out)") && !shown.contains("192.168"), "{shown}");
+    }
+
+    #[test]
+    fn calibration_actions_are_read_at_the_start_and_the_end_and_a_new_one_is_told() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        let store = MemStore::default();
+        let actions = Actions { now: Mutex::new(vec!["GetRoomCalibrationStatus".into()]) };
+        let units = vec![Unit { role: Role::Main, events: &r.bar, speaker: &actions }, Unit { role: Role::Sub, events: &r.sub, speaker: &r.sub_says }];
+        r.sub.first_notice(&notice(""));
+        let (result, said) = run(&units, &store, plan(None), |stop, said| {
+            until("ready", || ready(said));
+            actions.now.lock().unwrap().push("SetSonarMode".into());
+            stop.store(true, Ordering::SeqCst);
+        });
+        result.unwrap();
+        let file = &store.watch_files()[0];
+        assert!(file.contains("kind=actions\nat=start\nnames=GetRoomCalibrationStatus\n") && file.contains("kind=actions\nat=end\nnames=GetRoomCalibrationStatus, SetSonarMode\n"), "{file}");
+        assert!(said.iter().any(|h| h.text() == "Main speaker: new calibration actions appeared in its service while we listened: SetSonarMode."), "{:?}", said.iter().map(Happened::text).collect::<Vec<_>>());
+    }
+
+    /// A speaker whose service description a test can change.
+    struct Actions {
+        now: Mutex<Vec<String>>,
+    }
+
+    impl RoomTuning for Actions {
+        fn player(&self) -> &crate::domain::Player {
+            unreachable!()
+        }
+        fn about(&self) -> R<crate::app::ports::About> {
+            unreachable!()
+        }
+        fn calibration_status(&self) -> R<Vec<Field>> {
+            Ok(vec![field("RoomCalibrationEnabled", "1")])
+        }
+        fn calibration_actions(&self) -> R<Vec<String>> {
+            Ok(self.now.lock().unwrap().clone())
+        }
+    }
+
+    #[test]
+    fn a_notice_too_big_again_and_again_is_said_once_and_asked_for_again_only_once() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            // the full state is too big as well: every new subscription is refused the same way
+            for n in 0..6 {
+                r.bar.refused(Refused::TooBig(9_000_000 + n));
+                until("it was seen", || said.lock().unwrap().iter().filter(|h| matches!(h, Happened::Refused { .. })).count() >= 1);
+                std::thread::sleep(Duration::from_millis(60));
+            }
+        });
+        result.unwrap();
+        let told = said.iter().filter(|h| matches!(h, Happened::Refused { what: Refused::TooBig(_), .. })).count();
+        assert_eq!(told, 1, "said once");
+        assert_eq!(r.bar.subscribes().len(), 2, "asked again once, then left alone for a while");
+        assert!(!said.iter().any(|h| matches!(h, Happened::Lost { .. })), "and not an outage");
     }
 
     #[test]

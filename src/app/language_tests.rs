@@ -1463,7 +1463,7 @@ fn the_tuning_watch_says_everything_in_the_language() {
         let (bar, sub) = (FakeEvents::new(Duration::from_secs(600)), FakeEvents::new(Duration::from_secs(600)));
         let (bar_says, sub_says) = (FakeTuning::new(), FakeTuning::new());
         let units = [Unit { role: Role::Main, events: &bar, speaker: &bar_says }, Unit { role: Role::Sub, events: &sub, speaker: &sub_says }];
-        let plan = Plan { tick: Duration::from_millis(10), subscribe_wait: Duration::from_secs(1), first_notice: Duration::from_millis(100), status_every: Duration::from_secs(60), retry_every: Duration::from_millis(30), limit: Some(Duration::from_secs(3)), clock: crate::app::tuning_watch::system_unix };
+        let plan = Plan { tick: Duration::from_millis(10), subscribe_wait: Duration::from_secs(1), first_notice: Duration::from_millis(100), status_every: Duration::from_secs(60), retry_every: Duration::from_millis(30), refused_every: Duration::from_millis(300), status_fast: Duration::from_millis(100), limit: Some(Duration::from_secs(3)), clock: crate::app::tuning_watch::system_unix };
         let run = || watch(&units, &MemStore::default(), 1, "Den", plan, &AtomicBool::new(false), &mut |_, _| {}).err().unwrap().to_string();
         let silent = run();
         assert!(marked(&silent), "{silent}");

@@ -398,6 +398,8 @@ pub enum EventService {
 
 /// The most a notice may hold (bytes). A bigger one is refused.
 pub const MAX_NOTICE: usize = 1024 * 1024;
+/// The most a notice may hold for a reader that keeps bursts (a tuning watch): a speaker's whole state can be bigger.
+pub const MAX_WATCH_NOTICE: usize = 8 * 1024 * 1024;
 
 /// Why the text of a notice wasn't kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -463,7 +465,30 @@ pub trait RoomTuning: Send + Sync {
     fn about(&self) -> R<About>;
     /// The answer to GetRoomCalibrationStatus, every `RoomCalibration*` value in it, as sent.
     fn calibration_status(&self) -> R<Vec<Field>>;
+    /// The same for a tuning watch: also the Trueplay flags the speaker calls Sonar. Every element that starts with
+    /// `Sonar` or `RoomCalibration` is given; the watch decides which values it keeps.
+    fn watch_status(&self) -> R<Vec<Field>> {
+        self.calibration_status()
+    }
+    /// The names of the actions in the speaker's sound service description that hold "Calibration" or "Sonar" (names only).
+    /// A speaker that does not describe its service gives none.
+    fn calibration_actions(&self) -> R<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
+
+/// A speaker answered a request to listen to it with "service unavailable": it does not let us listen (the speakers
+/// bonded to a bar do this). Found by type, never by its text.
+#[derive(Debug)]
+pub struct WontListen;
+
+impl std::fmt::Display for WontListen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", msg!("tuning-watch-why-refuses"))
+    }
+}
+
+impl std::error::Error for WontListen {}
 
 /// Where a backup of the whole system is kept: a file anywhere the person chooses.
 pub trait BackupFiles: Send + Sync {

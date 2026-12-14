@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use super::http::{endpoint, status_code};
 use crate::adapters::fileserver::{base_url, lan_ip_toward_ip, secret, speaker_ip};
-use crate::app::ports::{EventService, Events, Refused, Subscription, MAX_NOTICE};
+use crate::app::ports::{EventService, Events, Refused, Subscription, MAX_NOTICE, MAX_WATCH_NOTICE};
 use crate::app::upnp_off::UpnpOff;
 use crate::i18n::msg;
 use crate::R;
@@ -40,6 +40,9 @@ const BURST_BYTES: usize = 32 * 1024 * 1024;
 const KEPT_REASONS: usize = 32;
 /// A speaker uses one or two at a time.
 const MAX_CONNECTIONS: usize = 4;
+/// A reader that keeps bursts takes many at once (a speaker sends its notices in parallel); each is a thread that
+/// lives for a moment, and the bytes are limited as a whole by `BURST_BYTES`.
+const BURST_CONNECTIONS: usize = 256;
 /// The whole of one request has to arrive within this.
 const READ_FOR: Duration = Duration::from_secs(2);
 /// A notice with a SID we don't know yet waits this long (at most) for the
@@ -253,6 +256,10 @@ fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, 
     if code == 403 {
         return Err(Box::new(UpnpOff));
     }
+    // a bonded speaker turns a request to listen away like this: not an outage, it only does not let us listen
+    if code == 503 && method == "SUBSCRIBE" {
+        return Err(Box::new(crate::app::ports::WontListen));
+    }
     if code != 200 {
         return Err(msg!("http-answered", method = method, path = path, code = code.to_string()).into());
     }
@@ -350,6 +357,8 @@ struct Shared {
     path: String,
     sids: SharedSids,
     busy: AtomicUsize,
+    /// The biggest notice that is read.
+    max_body: usize,
     refused: Arc<Mutex<Option<Refused>>>,
     reasons: Arc<Mutex<Vec<Refused>>>,
 }
@@ -406,6 +415,10 @@ impl Listener {
 
     /// The same, keeping the text of notices in a queue of up to `burst` bytes instead of a few slots.
     pub fn start_with(bind: IpAddr, from: IpAddr, burst: Option<usize>) -> R<Listener> {
+        Listener::start_limited(bind, from, burst, if burst.is_some() { BURST_CONNECTIONS } else { MAX_CONNECTIONS })
+    }
+
+    fn start_limited(bind: IpAddr, from: IpAddr, burst: Option<usize>, max_connections: usize) -> R<Listener> {
         crate::adapters::demo::refuse()?;
         let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| msg!("events-cant-open-port", why = e.to_string()))?;
         socket.set_nonblocking(true)?;
@@ -414,7 +427,7 @@ impl Listener {
         let sids: SharedSids = Arc::default();
         let refused: Arc<Mutex<Option<Refused>>> = Arc::default();
         let reasons: Arc<Mutex<Vec<Refused>>> = Arc::default();
-        let shared = Arc::new(Shared { path: path.clone(), sids: sids.clone(), busy: AtomicUsize::new(0), refused: refused.clone(), reasons: reasons.clone() });
+        let shared = Arc::new(Shared { path: path.clone(), sids: sids.clone(), busy: AtomicUsize::new(0), max_body: if burst.is_some() { MAX_WATCH_NOTICE } else { MAX_BODY }, refused: refused.clone(), reasons: reasons.clone() });
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, notices) = channel();
         let queued = burst.map(|_| Arc::new(AtomicUsize::new(0)));
@@ -429,6 +442,7 @@ impl Listener {
             }
         };
         let sinks = Sinks { notice: tx, body };
+        let counts_dropped = burst.is_some();
         let quit = stop.clone();
         let thread = thread::spawn(move || {
             // Idle, it looks four times a second; `stop` wakes it at once (unpark), and a stop that can't wake it
@@ -436,8 +450,15 @@ impl Listener {
             while !quit.load(Ordering::SeqCst) {
                 match socket.accept() {
                     Ok((conn, peer)) => {
-                        if !same_ip(peer.ip(), from) || shared.busy.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
-                            continue; // dropped: closed without a word
+                        if !same_ip(peer.ip(), from) {
+                            continue;
+                        }
+                        if shared.busy.load(Ordering::SeqCst) >= max_connections {
+                            // dropped: closed without a word. A reader that keeps bursts is told it lost one.
+                            if counts_dropped {
+                                let _ = sinks.notice.send(());
+                            }
+                            continue;
                         }
                         shared.busy.fetch_add(1, Ordering::SeqCst);
                         let (s, sinks) = (shared.clone(), sinks.clone());
@@ -562,7 +583,7 @@ fn handle(mut sock: TcpStream, s: &Shared, sinks: &Sinks) {
     let Ok(len) = header(&head, "content-length").map_or(Ok(0), |v| v.parse::<usize>()) else {
         return reply(sock, "400 Bad Request");
     };
-    if len > MAX_BODY {
+    if len > s.max_body {
         // only a notice that is ours is worth a word to the person: remember how big it was
         if s.knows(header(&head, "sid").as_deref(), until) {
             s.refuse(Refused::TooBig(len));
@@ -673,6 +694,91 @@ mod tests {
         assert_eq!(kept, ["aaaa", "bbbb", "dd"], "cccc did not fit in 10 bytes; dd did");
         // every notice woke the reader, so it can count what it did not get
         assert_eq!(l.notices().try_iter().count(), 4);
+    }
+
+    fn burst_subscription(l: Listener, at: SocketAddr) -> UpnpSubscription {
+        UpnpSubscription { at, host: "x".into(), route: lan_ip_toward_ip, listener: l, held: Vec::new(), timeout: Duration::from_secs(1), ended: true }
+    }
+
+    #[test]
+    fn the_bytes_of_a_burst_queue_are_free_again_when_a_reader_takes_the_text() {
+        let l = Listener::start_with(ip(), ip(), Some(1_000_000)).unwrap();
+        l.allow("uuid:one");
+        let at = SocketAddr::new(ip(), l.port);
+        for n in 0..3 {
+            assert_eq!(send(at, &notify(&l, "uuid:one", &format!("notice {n}"))), "HTTP/1.1 200 OK");
+        }
+        let queued = l.queued.clone().unwrap();
+        assert_eq!(queued.load(Ordering::SeqCst), 3 * "notice 0".len());
+        let sub = burst_subscription(l, at);
+        assert_eq!(sub.next_body(Duration::from_secs(1)).unwrap(), "notice 0");
+        assert_eq!(sub.try_body().as_deref(), Some("notice 1"));
+        assert_eq!(sub.try_body().as_deref(), Some("notice 2"));
+        assert_eq!(queued.load(Ordering::SeqCst), 0, "a counter that leaks would turn everything away after 32 MiB");
+    }
+
+    #[test]
+    fn a_hundred_notices_at_once_are_all_answered_kept_and_counted() {
+        let l = Listener::start_with(ip(), ip(), Some(10_000_000)).unwrap();
+        l.allow("uuid:one");
+        let at = SocketAddr::new(ip(), l.port);
+        let start = Arc::new(std::sync::Barrier::new(100));
+        let senders: Vec<_> = (0..100)
+            .map(|n| {
+                let (start, raw) = (start.clone(), notify(&l, "uuid:one", &format!("n{n}")));
+                thread::spawn(move || {
+                    start.wait();
+                    send(at, &raw)
+                })
+            })
+            .collect();
+        for s in senders {
+            assert_eq!(s.join().unwrap(), "HTTP/1.1 200 OK");
+        }
+        assert_eq!(l.notices().try_iter().count(), 100, "every notice woke the reader");
+        let mut kept: Vec<String> = l.bodies.try_iter().collect();
+        kept.sort();
+        let mut all: Vec<String> = (0..100).map(|n| format!("n{n}")).collect();
+        all.sort();
+        assert_eq!(kept, all, "and none of the texts was lost");
+    }
+
+    #[test]
+    fn a_connection_that_is_turned_away_for_being_busy_still_counts_as_a_notice_that_was_missed() {
+        let l = Listener::start_limited(ip(), ip(), Some(1_000_000), 2).unwrap();
+        l.allow("uuid:one");
+        let at = SocketAddr::new(ip(), l.port);
+        let idle: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(at).unwrap()).collect();
+        thread::sleep(Duration::from_millis(600));
+        assert_eq!(send(at, &notify(&l, "uuid:one", "late")), "", "closed without an answer");
+        assert_eq!(l.notices().recv_timeout(Duration::from_secs(1)), Ok(()), "but the reader is told one came");
+        assert!(l.bodies.try_recv().is_err(), "with no text, so it counts as missed");
+        drop(idle);
+        // the window's listener keeps its own limit and does not count
+        let w = Listener::start_limited(ip(), ip(), None, 2).unwrap();
+        w.allow("uuid:one");
+        let wat = SocketAddr::new(ip(), w.port);
+        let idle: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(wat).unwrap()).collect();
+        thread::sleep(Duration::from_millis(600));
+        assert_eq!(send(wat, &notify(&w, "uuid:one", "late")), "");
+        assert!(w.notices().recv_timeout(Duration::from_millis(300)).is_err());
+        drop(idle);
+    }
+
+    #[test]
+    fn a_burst_listener_takes_a_bigger_notice_than_the_window_does_but_not_without_limit() {
+        let l = Listener::start_with(ip(), ip(), Some(BURST_BYTES)).unwrap();
+        l.allow("uuid:one");
+        let at = SocketAddr::new(ip(), l.port);
+        let body = "a".repeat(3 * 1024 * 1024);
+        assert_eq!(send(at, &notify(&l, "uuid:one", &body)), "HTTP/1.1 200 OK");
+        assert_eq!(l.bodies.try_recv().unwrap().len(), body.len());
+        let big = format!("NOTIFY {} HTTP/1.1\r\nHOST: x\r\nSID: uuid:one\r\nContent-Length: {}\r\n\r\n", l.path, MAX_WATCH_NOTICE + 1);
+        assert_eq!(send(at, big.as_bytes()), "HTTP/1.1 413 Content Too Large");
+        assert_eq!(*l.refused.lock().unwrap(), Some(Refused::TooBig(MAX_WATCH_NOTICE + 1)));
+        // the window's listener still takes no more than 1 MiB
+        let (w, wat) = up();
+        assert_eq!(send(wat, &notify(&w, "uuid:one", &body)), "HTTP/1.1 413 Content Too Large");
     }
 
     #[test]

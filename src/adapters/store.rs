@@ -510,6 +510,8 @@ const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 
 /// A watch file that is open for appending. Every entry is flushed to the disk before `append` returns.
 struct OpenWatch {
+    /// How much of the file is whole entries: what a failed write is cut back to.
+    whole: u64,
     file: fs::File,
     path: PathBuf,
 }
@@ -520,9 +522,24 @@ impl WatchFile for OpenWatch {
     }
 
     fn append(&mut self, text: &str) -> R<()> {
-        std::io::Write::write_all(&mut self.file, text.as_bytes())
-            .and_then(|_| self.file.sync_data())
-            .map_err(|e| msg!("tuning-watch-cant-keep", file = self.path.display().to_string(), why = e.to_string()).into())
+        self.append_with(text, std::io::Write::write_all)
+    }
+}
+
+impl OpenWatch {
+    /// The writer puts the bytes in the file. When it or the sync fails, whatever got in is cut away again, so the
+    /// retry does not leave half an entry in front of a whole one.
+    fn append_with(&mut self, text: &str, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>) -> R<()> {
+        match write(&mut self.file, text.as_bytes()).and_then(|_| self.file.sync_data()) {
+            Ok(()) => {
+                self.whole += text.len() as u64;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self.file.set_len(self.whole);
+                Err(msg!("tuning-watch-cant-keep", file = self.path.display().to_string(), why = e.to_string()).into())
+            }
+        }
     }
 }
 
@@ -544,7 +561,7 @@ impl TuningLog for FileStore {
                         let _ = fs::remove_file(&path);
                         return Err(cant(&path, e.to_string()).into());
                     }
-                    return Ok(Box::new(OpenWatch { file, path }));
+                    return Ok(Box::new(OpenWatch { whole: header.len() as u64, file, path }));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(cant(&path, e.to_string()).into()),
@@ -2257,6 +2274,28 @@ mod tests {
             assert_eq!(fs::metadata(&second).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn a_write_that_fails_halfway_is_cut_away_so_the_retry_does_not_double_it() {
+        let store = temp_store("watch-cut");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-cut.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, file, path: path.clone() };
+        open.append("one\n").unwrap();
+        // the disk fills up after half of the next entry
+        let failed = open.append_with("two two\n", |f, bytes| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\none\n", "no half entry stays in the file");
+        open.append("two two\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\none\ntwo two\n", "the retry is whole and once");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

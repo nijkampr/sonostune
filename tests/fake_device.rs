@@ -452,6 +452,11 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
         };
         let broken = store.lock().unwrap().contains_key("DescFail");
         (if broken { 500 } else { 200 }, format!("<root><device><roomName>Fake Room</roomName><modelName>{model}</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
+    } else if line.starts_with("GET /xml/RenderingControl1.xml") {
+        // the service description: the names of its actions (a test can change them), arguments and all
+        let names = store.lock().unwrap().get("Actions").cloned().unwrap_or_else(|| "GetVolume,GetRoomCalibrationStatus,SetRoomCalibrationStatus".into());
+        let list: String = names.split(',').map(|n| format!("<action><name>{n}</name><argumentList><argument><name>InstanceID</name></argument></argumentList></action>")).collect();
+        (200, format!("<scpd><actionList>{list}</actionList></scpd>"))
     } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
         // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
         (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
@@ -2635,7 +2640,7 @@ mod tuning_watch {
     }
 
     fn plan(limit: Duration) -> Plan {
-        Plan { tick: Duration::from_millis(20), subscribe_wait: Duration::from_secs(5), first_notice: Duration::from_secs(3), status_every: Duration::from_millis(150), retry_every: Duration::from_millis(100), limit: Some(limit), clock: tuning_watch::system_unix }
+        Plan { tick: Duration::from_millis(20), subscribe_wait: Duration::from_secs(5), first_notice: Duration::from_secs(3), status_every: Duration::from_millis(150), retry_every: Duration::from_millis(100), refused_every: Duration::from_millis(500), status_fast: Duration::from_millis(100), limit: Some(limit), clock: tuning_watch::system_unix }
     }
 
     /// Nothing but listening: the room's speakers are subscribed to, asked for the tuning status, and said goodbye
@@ -2705,6 +2710,74 @@ mod tuning_watch {
         assert!(seen.iter().all(|a| a == "GetZoneGroupState"), "only the layout was asked: {seen:?}");
     }
 
+    /// What a dry run of an Arc Ultra with a Sub and two Era 300s showed: the bar lets us listen, the three bonded speakers
+    /// answer a request to listen with 503, but every one of them answers the status question.
+    #[test]
+    fn bonded_speakers_that_turn_listening_away_are_asked_for_their_status_and_each_change_is_kept() {
+        let bar = Fake::start();
+        let bonded = [Fake::start(), Fake::start(), Fake::start()];
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID"), ("SonarEnabled", "0"), ("SonarCalibrationAvailable", "1"), ("SonarNewThing", "SECRET-VALUE-1")]));
+        for f in &bonded {
+            f.refuse_events("RenderingControl");
+            f.set("RoomCalibrationEnabled", "0");
+            f.set("RoomCalibrationAvailable", "0");
+        }
+        let store = temp("bonded503");
+        let speakers: Vec<UpnpSpeaker> = std::iter::once(&bar).chain(bonded.iter()).map(Fake::speaker).collect();
+        let events: Vec<UpnpEvents> = std::iter::once(&bar).chain(bonded.iter()).map(|f| UpnpEvents::new(&f.addr)).collect();
+        let roles = [Role::Main, Role::Sub, Role::LeftRear, Role::RightRear];
+        let units: Vec<Unit> = (0..4).map(|i| Unit { role: roles[i], events: &events[i], speaker: &speakers[i] }).collect();
+        for f in bonded.iter().chain([&bar]) {
+            f.events.lock().unwrap().actions.clear();
+        }
+        let before: Vec<HashMap<String, String>> = bonded.iter().map(state_of).collect();
+        let mut told = Vec::new();
+        let stop = AtomicBool::new(false);
+        // half way, Trueplay "runs": the bonded speakers change their status
+        let halfway = thread::spawn({
+            let flags: Vec<Store> = bonded.iter().map(|f| f.store.clone()).collect();
+            move || {
+                thread::sleep(Duration::from_millis(1200));
+                for s in flags {
+                    s.lock().unwrap().insert("RoomCalibrationEnabled".into(), "1".into());
+                }
+            }
+        });
+        let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(2600)), &stop, &mut |_, h| told.push(h)).unwrap();
+        halfway.join().unwrap();
+
+        let text = std::fs::read_to_string(&watched.path).unwrap();
+        for who in ["sub", "left-rear", "right-rear"] {
+            assert!(text.contains(&format!("speaker={who}\nkind=status\nname=RoomCalibrationEnabled\nvalue=0\n")), "{who} at the start: {text}");
+            assert!(text.contains(&format!("speaker={who}\nkind=status\nname=RoomCalibrationEnabled\nvalue=1\n")), "{who} after the change: {text}");
+        }
+        assert!(text.contains("speaker=main\nkind=event\nname=SonarEnabled\nvalue=0\n") && text.contains("name=SonarCalibrationAvailable\nvalue=1\n"), "{text}");
+        assert!(text.contains("kind=other\nfrom=event\nname=SonarNewThing\nlength=14\n") && !text.contains("SECRET-VALUE"), "{text}");
+        assert!(text.contains("speaker=main\nkind=actions\nat=start\nnames=GetRoomCalibrationStatus, SetRoomCalibrationStatus\n") && text.contains("at=end\n"), "the service actions, names only: {text}");
+        let said: Vec<String> = told.iter().map(Happened::text).collect();
+        for label in ["Sub", "Left rear speaker", "Right rear speaker"] {
+            assert_eq!(said.iter().filter(|t| t.starts_with(&format!("{label}: does not let us listen, so we ask it for its status instead."))).count(), 1, "{label} said once: {said:?}");
+        }
+        assert!(!said.iter().any(|t| t.contains("503") || t.contains("HTTP") || t.contains("can't listen")), "{said:?}");
+        assert_eq!(watched.units.iter().map(|u| u.refused).collect::<Vec<_>>(), [false, true, true, true]);
+        assert!(watched.units[1..].iter().all(|u| !u.heard && u.values > 0), "{:?}", watched.units);
+        assert!(watched.units[0].others == ["SonarNewThing"], "{:?}", watched.units[0]);
+        // the bonded speakers were tried again (slowly), and only ever read
+        for f in &bonded {
+            let seen = f.events.lock().unwrap().seen.len();
+            assert!(seen >= 2, "tried again: {seen}");
+            let actions = f.events.lock().unwrap().actions.clone();
+            assert!(!actions.is_empty() && actions.iter().all(|a| a == "GetRoomCalibrationStatus"), "{actions:?}");
+        }
+        let after: Vec<HashMap<String, String>> = bonded.iter().map(state_of).collect();
+        for (b, a) in before.iter().zip(&after) {
+            let mut b = b.clone();
+            b.insert("RoomCalibrationEnabled".into(), "1".into());
+            assert_eq!(&b, a, "nothing on them was changed by us");
+        }
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+
     #[test]
     fn a_speaker_that_does_not_answer_is_named_and_the_other_is_still_watched() {
         let (bar, gone) = (Fake::start(), Fake::start());
@@ -2718,7 +2791,7 @@ mod tuning_watch {
         let stop = AtomicBool::new(false);
         let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(600)), &stop, &mut |_, h| told.push(h)).unwrap();
         let said: Vec<String> = told.iter().map(Happened::text).collect();
-        assert_eq!(said.iter().filter(|t| t.starts_with("Left rear speaker: can't listen")).count(), 1, "named once: {said:?}");
+        assert_eq!(said.iter().filter(|t| t.starts_with("Left rear speaker: does not let us listen")).count(), 1, "named once: {said:?}");
         assert!(watched.tuning_came_in() && watched.units[0].heard && !watched.units[1].heard);
         assert_eq!(bar.live_subs() + gone.live_subs(), 0);
         let _ = std::fs::remove_dir_all(store.dir().unwrap());

@@ -149,7 +149,7 @@ sonostune seats               your measured seats side by side (see Measuring)
 ```text
 sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
 sonostune tuning show FILE    read a saved copy
-sonostune tuning watch        listen while you run Trueplay in the Sonos app and keep what the speakers announce (--for 30m to stop by itself)
+sonostune tuning watch        listen while you run Trueplay in the Sonos app and keep what the speakers announce (--for 30m to stop by itself; speakers that do not let us listen are asked for their status)
 ```
 
 ## Putting the speaker back

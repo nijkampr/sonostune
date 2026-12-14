@@ -2311,6 +2311,9 @@ tuning-watch-why-dropped = xx: it stopped sending notices
 # The reason given when the computer was asleep and the speakers were asked again.
 tuning-watch-why-slept = xx: the computer was asleep
 
+# Why a speaker is not listened to: it turned the request away. Said inside a longer message.
+tuning-watch-why-refuses = xx: it does not let us listen
+
 tuning-watch-ready = xx: Now run Trueplay in the Sonos app. Press Ctrl-C here when it is done.
 
 # { $time } is a length of time, for example 0:30:00.
@@ -2340,16 +2343,25 @@ tuning-watch-unreadable = xx: { $speaker }: these tuning parts had no value we c
 tuning-watch-status-failed = xx: { $speaker }: couldn't ask for its tuning status ({ $why }). We keep listening.
 
 # { $speaker } is a label for one speaker. { $size } and { $max } are sizes, for example 3 KB. { $report } is a whole sentence.
-tuning-watch-too-big = xx: { $speaker }: a notice of { $size } was turned away, more than the { $max } we accept. Nothing in it was kept. { $report }
+tuning-watch-too-big = xx: { $speaker }: a notice of { $size } was too big (we take up to { $max }). Nothing in it was kept. { $report }
 
 # { $speaker } is a label for one speaker. { $report } is a whole sentence.
 tuning-watch-not-text = xx: { $speaker }: a notice without text we can read was turned away. Nothing in it was kept. { $report }
 
 # { $speaker } is a label for one speaker. { $count } is a whole number.
 tuning-watch-missed = { $count ->
-    [one] xx: { $speaker }: a notice came that we could not keep. We subscribe again, so the speaker sends its full state.
-   *[other] xx: { $speaker }: { $count } notices came that we could not keep. We subscribe again, so the speaker sends its full state.
+    [one] xx: { $speaker }: one notice got lost. We ask the speaker to send everything again.
+   *[other] xx: { $speaker }: { $count } notices got lost. We ask the speaker to send everything again.
   }
+
+# { $speaker } is a label for one speaker.
+tuning-watch-wont-listen = xx: { $speaker }: does not let us listen, so we ask it for its status instead. We try to listen again now and then.
+
+# { $speaker } is a label for one speaker. { $name } is the name of a part. { $length } is a length in characters.
+tuning-watch-other = xx: { $speaker }: { $name } came in, a part we do not keep the value of ({ $length }). Only its name and the length of its value are kept.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names.
+tuning-watch-new-actions = xx: { $speaker }: new calibration actions appeared in its service while we listened: { $names }.
 
 # { $speaker } is a label for one speaker. { $why } is the reason from the computer.
 tuning-watch-problem = xx: { $speaker }: { $why }.
@@ -2367,10 +2379,13 @@ tuning-watch-no-notice = xx: No speaker sent a notice within { $seconds ->
 tuning-watch-cant-keep = xx: Couldn't write to { $file }: { $why }.
 
 # { $why } is a whole sentence.
-tuning-watch-cant-write = xx: { $why } We keep listening and keep what comes in, and try again with every new entry. Check that you can write there and that the disk isn't full.
+tuning-watch-cant-write = xx: { $why } We keep listening and keep what comes in, and try to write it again with each new value. Check that you can write there and that the disk isn't full.
 
 # { $file } is a path.
 tuning-watch-write-back = xx: Writing to { $file } works again. Everything that waited is in it.
+
+# Shown in place of the address of a speaker, which this command never shows.
+tuning-watch-address-hidden = xx: (address hidden)
 
 # { $time } is a length of time, for example 0:12:05.
 tuning-watch-stopped = xx: Stopped after { $time }.
@@ -2389,6 +2404,15 @@ tuning-watch-unit-got = xx: { $speaker }: { $notices ->
 
 # { $speaker } is a label for one speaker.
 tuning-watch-unit-silent = xx: { $speaker }: no notice came from it.
+
+# { $speaker } is a label for one speaker. { $changes } is a whole number.
+tuning-watch-unit-asked = { $changes ->
+    [one] xx: { $speaker }: does not let us listen, so we asked it for its status instead. 1 tuning value came in.
+   *[other] xx: { $speaker }: does not let us listen, so we asked it for its status instead. { $changes } tuning values came in.
+  }
+
+# { $speaker } is a label for one speaker. { $names } is a list of names.
+tuning-watch-unit-others = xx: { $speaker }: parts we do not know came in: { $names }. Only their names and the length of their values are kept, not the values. Please tell us about them.
 
 tuning-watch-got-tuning = xx: Tuning values came in. They are kept exactly as the speakers sent them.
 
@@ -2729,10 +2753,9 @@ cli-tuning-watch-start = xx: Listening to { $room } and the speakers bonded to i
 cli-tuning-watch-no-bonded = xx: Couldn't read which speakers are bonded to { $room } ({ $why }). Listening to its main speaker only.
 
 # { $copy } is a path.
-cli-tuning-watch-unsaved-copy = xx: Part of what came in could not be written to the watch file. It is saved in { $copy } instead. Keep that file.
+cli-tuning-watch-unsaved-copy = xx: Part of what came in could not be written to the watch file. We saved it in { $copy } instead. Keep that file.
 
-# { $why } is the reason from the computer.
-cli-tuning-watch-unsaved-shown = xx: Part of what came in could not be saved in a file ({ $why }). It is shown below, so nothing is lost. Copy it to a safe place.
+cli-tuning-watch-unsaved-shown = xx: Part of what came in could not be saved in a file. It is shown below, so nothing is lost. Copy it to a safe place.
 
 # { $title } is the name of what plays. { $room } is a room name.
 cli-playing-on = xx: playing { $title } on { $room }

@@ -2781,8 +2781,12 @@ impl Clock for FakeClock {
 struct EventLog {
     /// What each subscribe asked for.
     subscribes: Vec<Vec<EventService>>,
+    /// When each subscribe came.
+    subscribed_at: Vec<std::time::Instant>,
     /// The next this-many subscribes fail.
     refuse_subscribes: usize,
+    /// Every subscribe is answered "service unavailable": it does not let us listen.
+    wont_listen: bool,
     /// Every subscribe answers 403.
     upnp_off: bool,
     /// Renewals fail while this is set.
@@ -2831,6 +2835,10 @@ impl FakeEvents {
                 let _ = tx.send(());
             }
         }
+    }
+    /// The speaker does not let us listen (a bonded speaker): every subscribe fails with `WontListen` while this is set.
+    pub fn wont_listen(&self, on: bool) {
+        self.log.lock().unwrap().wont_listen = on;
     }
     pub fn refuse_subscribes(&self, n: usize) {
         self.log.lock().unwrap().refuse_subscribes = n;
@@ -2881,6 +2889,10 @@ impl FakeEvents {
     pub fn subscribes(&self) -> Vec<Vec<EventService>> {
         self.log.lock().unwrap().subscribes.clone()
     }
+    /// When each subscribe came, oldest first.
+    pub fn subscribed_at(&self) -> Vec<std::time::Instant> {
+        self.log.lock().unwrap().subscribed_at.clone()
+    }
     pub fn renews(&self) -> usize {
         self.log.lock().unwrap().renews
     }
@@ -2896,8 +2908,12 @@ impl Events for FakeEvents {
         }
         let mut log = self.log.lock().unwrap();
         log.subscribes.push(services.to_vec());
+        log.subscribed_at.push(std::time::Instant::now());
         if log.upnp_off {
             return Err(Box::new(super::upnp_off::UpnpOff));
+        }
+        if log.wont_listen {
+            return Err(Box::new(super::ports::WontListen));
         }
         if log.refuse_subscribes > 0 {
             log.refuse_subscribes -= 1;

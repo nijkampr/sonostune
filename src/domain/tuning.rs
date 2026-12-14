@@ -239,8 +239,22 @@ pub struct Heard {
 pub fn hear(body: &str) -> Heard {
     let doc = between(body, "LastChange").map(unescape).unwrap_or_default();
     let doc = if doc.is_empty() { body } else { &doc };
-    let (fields, unreadable) = calibration_fields(doc);
+    let (fields, unreadable) = watch_fields(doc);
     Heard { fields, unreadable, names: element_names(doc) }
+}
+
+/// The names of the actions in a service description (its `<action><name>` elements) that hold "Calibration" or
+/// "Sonar", each once. Names only, and only safe ones: nothing else of the description is read.
+pub fn calibration_action_names(description: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in description.split("<action>").skip(1) {
+        let Some(name) = between(part, "name") else { continue };
+        let name = name.trim();
+        if (name.contains("Calibration") || name.contains("Sonar")) && is_safe_name(name) && !out.iter().any(|n| n == name) && out.len() < 50 {
+            out.push(name.to_string());
+        }
+    }
+    out
 }
 
 /// Which part of a room a speaker is. The key is fixed (it goes in the file and is never translated); the name is
@@ -327,9 +341,29 @@ pub fn watch_entry(entry: usize, at_unix: u64, speaker: &str, kind: &str, lines:
 /// its text. Anything else in the document is skipped. The second list names
 /// the elements that had no value we could read. One pass over the text.
 pub fn calibration_fields(xml: &str) -> (Vec<Field>, Vec<String>) {
+    fields_named(xml, &["<RoomCalibration"])
+}
+
+/// The values a tuning watch keeps as they are, by name. Two of them are the speaker's own word ("Sonar") for the
+/// Trueplay flags. A list of names and not a prefix: any other name that starts with Sonar or RoomCalibration only has
+/// its name and the length of its value kept.
+pub const WATCHED_VALUES: [&str; 7] = ["RoomCalibrationID", "RoomCalibrationCoefficients", "RoomCalibrationCalibrationMode", "RoomCalibrationEnabled", "RoomCalibrationAvailable", "SonarEnabled", "SonarCalibrationAvailable"];
+
+/// Is this one of the values a tuning watch keeps?
+pub fn is_watched_value(name: &str) -> bool {
+    WATCHED_VALUES.contains(&name)
+}
+
+/// Like `calibration_fields` for a tuning watch: also the elements that start with `Sonar`. Whether a value may be kept
+/// is for `is_watched_value` to say: the caller keeps the others by name and length only.
+pub fn watch_fields(xml: &str) -> (Vec<Field>, Vec<String>) {
+    fields_named(xml, &["<RoomCalibration", "<Sonar"])
+}
+
+fn fields_named(xml: &str, starts: &[&str]) -> (Vec<Field>, Vec<String>) {
     let (mut out, mut skipped) = (Vec::new(), Vec::new());
     let mut from = 0;
-    while let Some(i) = xml[from..].find("<RoomCalibration") {
+    while let Some(i) = starts.iter().filter_map(|s| xml[from..].find(s)).min() {
         let start = from + i + 1;
         let rest = &xml[start..];
         let name_len = rest.find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(rest.len());
@@ -812,6 +846,23 @@ mod watch_tests {
         assert_eq!(hear(&notice(&many)).names.len(), 100, "no more than a hundred names from one notice");
         let (fields, skipped) = calibration_fields(&format!("<RoomCalibration{} val=\"1\"/><RoomCalibrationID val=\"2\"/>", "X".repeat(40)));
         assert_eq!((fields.len(), skipped.len()), (1, 0), "a name that is not safe is not kept, not even as one that had no value");
+    }
+
+    #[test]
+    fn a_watch_reads_the_two_sonar_flags_and_every_other_sonar_or_room_calibration_name_is_not_a_kept_value() {
+        let h = hear(&notice("<SonarEnabled val=\"1\"/><SonarCalibrationAvailable val=\"0\"/><SonarNewThing val=\"abc\"/><RoomCalibrationNewThing val=\"xy\"/><RoomCalibrationID val=\"7\"/>"));
+        let names: Vec<&str> = h.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["SonarEnabled", "SonarCalibrationAvailable", "SonarNewThing", "RoomCalibrationNewThing", "RoomCalibrationID"], "all are found, in order");
+        let kept: Vec<&str> = names.iter().copied().filter(|n| is_watched_value(n)).collect();
+        assert_eq!(kept, ["SonarEnabled", "SonarCalibrationAvailable", "RoomCalibrationID"], "a list of names, not a prefix");
+        // tuning save stays as it was: no Sonar
+        assert_eq!(calibration_fields("<SonarEnabled val=\"1\"/><RoomCalibrationID val=\"7\"/>").0.len(), 1);
+    }
+
+    #[test]
+    fn only_the_calibration_and_sonar_action_names_of_a_service_are_taken() {
+        let xml = "<actionList><action><name>GetVolume</name><argumentList><argument><name>SetRoomCalibrationFake</name></argument></argumentList></action><action><name>GetRoomCalibrationStatus</name></action><action><name>SetRoomCalibrationStatus</name></action><action><name>SetSonarMode</name></action><action><name>SetRoomCalibrationStatus</name></action><action><name>Calibration tok=en 12345678</name></action></actionList>";
+        assert_eq!(calibration_action_names(xml), ["GetRoomCalibrationStatus", "SetRoomCalibrationStatus", "SetSonarMode"], "an argument is no action, a name is once, and a name that is no name is passed over");
     }
 
     #[test]

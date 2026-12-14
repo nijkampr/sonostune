@@ -86,4 +86,12 @@ impl RoomTuning for Roaming {
     fn calibration_status(&self) -> R<Vec<Field>> {
         self.speaker().calibration_status()
     }
+
+    fn watch_status(&self) -> R<Vec<Field>> {
+        self.speaker().watch_status()
+    }
+
+    fn calibration_actions(&self) -> R<Vec<String>> {
+        self.speaker().calibration_actions()
+    }
 }

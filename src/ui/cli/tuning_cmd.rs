@@ -55,7 +55,20 @@ pub(super) fn watch_cmd(room: Option<&str>, for_a_while: Option<&str>) -> R<()> 
     println!();
     println!("{}", if done.ended == Ended::TimeUp { msg!("tuning-watch-time-up", time = hms(done.elapsed)) } else { msg!("tuning-watch-stopped", time = hms(done.elapsed)) });
     for u in &done.units {
-        println!("{}", if u.heard { msg!("tuning-watch-unit-got", speaker = u.speaker.as_str(), notices = (u.notices as i64), changes = (u.values as i64)) } else { msg!("tuning-watch-unit-silent", speaker = u.speaker.as_str()) });
+        println!(
+            "{}",
+            if u.heard {
+                msg!("tuning-watch-unit-got", speaker = u.speaker.as_str(), notices = (u.notices as i64), changes = (u.values as i64))
+            } else if u.refused {
+                msg!("tuning-watch-unit-asked", speaker = u.speaker.as_str(), changes = (u.values as i64))
+            } else {
+                msg!("tuning-watch-unit-silent", speaker = u.speaker.as_str())
+            }
+        );
+        if !u.others.is_empty() {
+            let names = crate::i18n::list_comma(&u.others.iter().map(|n| clean_text(n)).collect::<Vec<_>>());
+            println!("{}", msg!("tuning-watch-unit-others", speaker = u.speaker.as_str(), names = names));
+        }
     }
     println!("{}", if done.tuning_came_in() { msg!("tuning-watch-got-tuning") } else { msg!("tuning-watch-got-nothing") });
     println!("{}", msg!("tuning-watch-file", file = done.path.display().to_string()));
@@ -73,7 +86,8 @@ fn keep_unsaved(unsaved: &str, now: u64) {
     match crate::adapters::store::save_new_file(&copy, unsaved) {
         Ok(()) => println!("{}", msg!("cli-tuning-watch-unsaved-copy", copy = copy.display().to_string())),
         Err(e) => {
-            println!("{}", msg!("cli-tuning-watch-unsaved-shown", why = e.to_string()));
+            println!("{e}");
+            println!("{}", msg!("cli-tuning-watch-unsaved-shown"));
             println!("{unsaved}");
         }
     }
