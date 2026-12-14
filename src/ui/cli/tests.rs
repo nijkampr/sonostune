@@ -105,7 +105,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
     ];
     let refused: &[(&[&str], &str)] = &[
         (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
-        (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
+        (&["tuning", "save"], "tuning"), (&["tuning", "watch"], "tuning"), (&["tuning", "watch", "--for", "30m"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
         (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
         (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
         #[cfg(feature = "measure")]
@@ -745,6 +745,10 @@ fn tuning_can_be_saved_and_shown_and_there_is_no_way_to_send_one_back() {
     assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "save"]).unwrap().command, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Save }))));
     assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "show", "a.txt"]).unwrap().command, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Show { .. } }))));
     assert!(Cli::try_parse_from(["sonostune", "tuning", "show"]).is_err(), "show needs a file");
+    assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "watch"]).unwrap().command, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Watch { for_a_while: None } }))));
+    let timed = Cli::try_parse_from(["sonostune", "tuning", "watch", "--for", "45"]).unwrap().command;
+    assert!(matches!(&timed, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Watch { for_a_while: Some(t) } })) if t == "45"));
+    assert!(Cli::try_parse_from(["sonostune", "tuning", "watch", "--set"]).is_err(), "it listens and nothing else");
     for word in ["restore", "load", "apply", "set", "write"] {
         assert!(Cli::try_parse_from(["sonostune", "tuning", word, "a.txt"]).is_err(), "{word}");
         // `restore` is the backup's (it never touches tuning: see app/backup.rs), so only the other words are checked at the top

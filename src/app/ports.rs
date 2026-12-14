@@ -398,6 +398,8 @@ pub enum EventService {
 
 /// The most a notice may hold (bytes). A bigger one is refused.
 pub const MAX_NOTICE: usize = 1024 * 1024;
+/// The most a notice may hold for a reader that keeps bursts (a tuning watch): a speaker's whole state can be bigger.
+pub const MAX_WATCH_NOTICE: usize = 8 * 1024 * 1024;
 
 /// Why the text of a notice wasn't kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +430,20 @@ pub trait Subscription: Send {
     fn bodies(&self) -> &Receiver<String>;
     /// A notice that was let in but not kept as text, and why.
     fn refused(&self) -> Option<Refused>;
+    /// The text of the next notice, waiting up to `wait` for it. Like `bodies().recv_timeout`, but a subscription that
+    /// counts what it holds (see `UpnpEvents::keeping_bursts`) is told the text was taken.
+    fn next_body(&self, wait: Duration) -> Result<String, std::sync::mpsc::RecvTimeoutError> {
+        self.bodies().recv_timeout(wait)
+    }
+    /// The text of the next notice if one is waiting.
+    fn try_body(&self) -> Option<String> {
+        self.bodies().try_recv().ok()
+    }
+    /// The reason for each notice that was turned away since this was last asked, oldest first. Each reason
+    /// belongs to one notice (`refused` only says the last one).
+    fn take_refused(&self) -> Vec<Refused> {
+        self.refused().into_iter().collect()
+    }
     /// How long the speaker keeps the subscription without a renewal.
     fn timeout(&self) -> Duration;
     /// Ask the speaker to keep it for another `timeout`.
@@ -449,7 +465,30 @@ pub trait RoomTuning: Send + Sync {
     fn about(&self) -> R<About>;
     /// The answer to GetRoomCalibrationStatus, every `RoomCalibration*` value in it, as sent.
     fn calibration_status(&self) -> R<Vec<Field>>;
+    /// The same for a tuning watch: also the Trueplay flags the speaker calls Sonar. Every element that starts with
+    /// `Sonar` or `RoomCalibration` is given; the watch decides which values it keeps.
+    fn watch_status(&self) -> R<Vec<Field>> {
+        self.calibration_status()
+    }
+    /// The names of the actions in the speaker's sound service description that hold "Calibration" or "Sonar" (names only).
+    /// A speaker that does not describe its service gives none.
+    fn calibration_actions(&self) -> R<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
+
+/// A speaker answered a request to listen to it with "service unavailable": it does not let us listen (the speakers
+/// bonded to a bar do this). Found by type, never by its text.
+#[derive(Debug)]
+pub struct WontListen;
+
+impl std::fmt::Display for WontListen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", msg!("tuning-watch-why-refuses"))
+    }
+}
+
+impl std::error::Error for WontListen {}
 
 /// Where a backup of the whole system is kept: a file anywhere the person chooses.
 pub trait BackupFiles: Send + Sync {
@@ -460,6 +499,18 @@ pub trait BackupFiles: Send + Sync {
 }
 
 /// Where saved room tunings are kept.
+/// Where a tuning watch keeps what it hears while it runs.
+pub trait TuningLog: Send + Sync {
+    /// Start a new file (never over an older one) and write `header` into it at once. The error names the file.
+    fn begin_watch(&self, started_unix: u64, header: &str) -> R<Box<dyn WatchFile>>;
+}
+
+/// One watch file, open. Each `append` is on the disk when it returns, so a crash loses nothing that came before.
+pub trait WatchFile: Send {
+    fn path(&self) -> &Path;
+    fn append(&mut self, text: &str) -> R<()>;
+}
+
 pub trait TuningStore: Send + Sync {
     /// Save one in a new file (never over an older one), and say where it went.
     fn save_tuning(&self, tuning: &Tuning) -> R<std::path::PathBuf>;

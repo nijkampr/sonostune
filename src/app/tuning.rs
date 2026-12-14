@@ -23,12 +23,12 @@ pub struct Saved {
 }
 
 /// Where to tell us about something we didn't expect.
-fn report() -> String {
+pub(super) fn report() -> String {
     msg!("tuning-report", url = "https://github.com/nijkampr/sonostune/issues/51")
 }
 
 /// A size for people: bytes, then KB, then MB from 10 MB up.
-fn size_text(bytes: usize) -> String {
+pub(super) fn size_text(bytes: usize) -> String {
     const KB: usize = 1024;
     match bytes {
         b if b < KB => msg!("tuning-size-bytes", count = (b as i64)),
@@ -38,7 +38,7 @@ fn size_text(bytes: usize) -> String {
 }
 
 /// Says goodbye to the speaker however `save` ends, a panic included.
-struct Goodbye(Box<dyn Subscription>);
+pub(super) struct Goodbye(pub(super) Box<dyn Subscription>);
 
 impl Drop for Goodbye {
     fn drop(&mut self) {
@@ -47,11 +47,11 @@ impl Drop for Goodbye {
 }
 
 #[cfg(target_os = "macos")]
-fn allow() -> String {
+pub(super) fn allow() -> String {
     msg!("tuning-allow-mac")
 }
 #[cfg(not(target_os = "macos"))]
-fn allow() -> String {
+pub(super) fn allow() -> String {
     msg!("tuning-allow-other")
 }
 

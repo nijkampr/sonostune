@@ -1419,3 +1419,57 @@ fn the_background_service_says_everything_in_the_language() {
         let _lock = service::take_lock(&store).unwrap().unwrap();
     });
 }
+
+#[test]
+fn the_tuning_watch_says_everything_in_the_language() {
+    use crate::app::fakes::{FakeEvents, FakeTuning};
+    use crate::app::ports::Refused;
+    use crate::app::tuning_watch::{watch, Happened, How, Plan, Unit};
+    use crate::domain::tuning::Role;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+    in_language("xx", || {
+        let me = |r: Role| r.name();
+        for r in [Role::Main, Role::Sub, Role::LeftRear, Role::RightRear, Role::Left, Role::Right, Role::Other(2)] {
+            assert!(marked(&me(r)), "{}", me(r));
+        }
+        let speaker = me(Role::Sub);
+        let names = vec!["A".to_string(), "B".to_string()];
+        let all = [
+            Happened::Listening { speaker: speaker.clone(), again: false },
+            Happened::Listening { speaker: speaker.clone(), again: true },
+            Happened::CantListen { speaker: speaker.clone(), why: "no".into() },
+            Happened::Lost { speaker: speaker.clone(), why: "gone".into() },
+            Happened::Ready { limit: None },
+            Happened::Ready { limit: Some(Duration::from_secs(90)) },
+            Happened::Silent { speaker: speaker.clone() },
+            Happened::Value { speaker: speaker.clone(), name: "RoomCalibrationID".into(), length: 3, how: How::New },
+            Happened::Value { speaker: speaker.clone(), name: "RoomCalibrationID".into(), length: 1, how: How::Changed },
+            Happened::Value { speaker: speaker.clone(), name: "RoomCalibrationID".into(), length: 2, how: How::Again },
+            Happened::Status { speaker: speaker.clone(), names: names.clone() },
+            Happened::NewNames { speaker: speaker.clone(), names: names.clone() },
+            Happened::Unreadable { speaker: speaker.clone(), names },
+            Happened::StatusFailed { speaker: speaker.clone(), why: "no".into() },
+            Happened::Refused { speaker: speaker.clone(), what: Refused::TooBig(5_000_000) },
+            Happened::Refused { speaker: speaker.clone(), what: Refused::NotText },
+            Happened::Missed { speaker: speaker.clone(), count: 1 },
+            Happened::Missed { speaker, count: 3 },
+        ];
+        for h in &all {
+            let text = h.text();
+            assert!(marked(&text), "not in the language: {text}");
+        }
+        // what a run says when it ends in an error
+        let (bar, sub) = (FakeEvents::new(Duration::from_secs(600)), FakeEvents::new(Duration::from_secs(600)));
+        let (bar_says, sub_says) = (FakeTuning::new(), FakeTuning::new());
+        let units = [Unit { role: Role::Main, events: &bar, speaker: &bar_says }, Unit { role: Role::Sub, events: &sub, speaker: &sub_says }];
+        let plan = Plan { tick: Duration::from_millis(10), subscribe_wait: Duration::from_secs(1), first_notice: Duration::from_millis(100), status_every: Duration::from_secs(60), retry_every: Duration::from_millis(30), refused_every: Duration::from_millis(300), status_fast: Duration::from_millis(100), limit: Some(Duration::from_secs(3)), clock: crate::app::tuning_watch::system_unix };
+        let run = || watch(&units, &MemStore::default(), 1, "Den", plan, &AtomicBool::new(false), &mut |_, _| {}).err().unwrap().to_string();
+        let silent = run();
+        assert!(marked(&silent), "{silent}");
+        bar.refuse_subscribes(1000);
+        sub.refuse_subscribes(1000);
+        let nobody = run();
+        assert!(marked(&nobody) && nobody.matches("xx: ").count() >= 3, "{nobody}");
+    });
+}

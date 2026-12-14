@@ -204,6 +204,7 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 println!("{}", msg!("cli-tuning-saved", file = saved.path.display().to_string()));
                 println!("{}", saved.tuning.summary());
             }
+            TuningCmd::Watch { for_a_while } => watch_cmd(room, for_a_while.as_deref())?,
             TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
         },
         Cmd::Playback(PlaybackCmd::Fade { way, time, to }) => println!("{}", fade_cmd(room, way, &time, to, &store, false)?),
