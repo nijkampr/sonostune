@@ -249,9 +249,9 @@ public class MainActivity extends GameActivity {
         // The window is always dark, whatever the phone's theme is (see ui/gui/theme.rs), so the strips stay dark too and the clock and
         // the battery are drawn in light icons: on a phone in the light theme the system would draw dark ones, which vanish on this colour.
         getWindow().getDecorView().setBackgroundColor(0xFF0A0B0D);
-        androidx.core.view.WindowInsetsControllerCompat bars = androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        bars.setAppearanceLightStatusBars(false);
-        bars.setAppearanceLightNavigationBars(false);
+        androidx.core.view.WindowInsetsControllerCompat appearance = androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        appearance.setAppearanceLightStatusBars(false);
+        appearance.setAppearanceLightNavigationBars(false);
         View content = findViewById(android.R.id.content);
         ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
