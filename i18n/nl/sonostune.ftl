@@ -4373,6 +4373,8 @@ suggest-old = Deze meting komt van een oudere versie van sonostune en zegt niet 
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = Het geluid is { $db } dB zachter dan de rest rond { $hz } Hz op de plek waar je mat. Zo'n smalle dip is meestal de kamer en meer bas vult hem nauwelijks, dus de knoppen blijven met rust. Probeer de speaker of je plek een beetje te verschuiven en meet dan opnieuw.
 suggest-rolloff = De bovenkant van het geluid is { $db } dB zachter dan de rest vanaf ongeveer { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-bright = De bovenkant van het geluid is { $db } dB luider dan de rest vanaf ongeveer { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Niets te suggereren uit deze meting.
 # { $room } is the name of the room.

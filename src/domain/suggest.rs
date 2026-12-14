@@ -114,6 +114,8 @@ pub enum Verdict {
     LowRolloff { hz: f64, db: f64 },
     /// The top end falls away: it may be the microphone and not the room.
     Rolloff { hz: f64, db: f64 },
+    /// The top end stands out as louder: a hot microphone does that too, so it is not advice for the room.
+    Bright { hz: f64, db: f64 },
 }
 
 impl Suggestion {
@@ -175,6 +177,7 @@ impl Verdict {
             Verdict::Dip { hz, db } => msg!("suggest-dip", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
             Verdict::Rolloff { hz, db } => msg!("suggest-rolloff", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
             Verdict::Peak { hz, db } => msg!("suggest-peak", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
+            Verdict::Bright { hz, db } => msg!("suggest-bright", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
             Verdict::LowRolloff { hz, db } => msg!("suggest-low-rolloff", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
         }
     }
@@ -198,6 +201,7 @@ impl Verdict {
             Verdict::Rolloff { .. } => "rolloff",
             Verdict::Peak { .. } => "room_peak",
             Verdict::LowRolloff { .. } => "low_rolloff",
+            Verdict::Bright { .. } => "bright",
         }
     }
 }
@@ -208,7 +212,7 @@ type Run = Vec<(f64, f64, f64)>;
 /// A narrow stretch is shorter than this many octaves from its lowest band to its highest (five bands or fewer). A room
 /// mode is a spot, not a slope.
 const NARROW_OCTAVES: f64 = 0.75;
-/// A fall that reaches this far up is taken for the microphone, not the room.
+/// A fall or a rise that reaches this far up is taken for the microphone, not the room.
 const ROLLOFF_FROM_HZ: f64 = 8_000.0;
 
 /// What to do about a stretch that stands out.
@@ -223,14 +227,16 @@ enum Plan {
     LowRolloff,
     /// Say so and leave the dial alone.
     Rolloff,
+    /// The top end is louder: as likely the microphone.
+    Bright,
     /// No dial moves that part of the sound.
     Nothing,
 }
 
 /// The dial that moves a stretch of the sound on this speaker, or why not. A narrow stretch of bass, a dip or a peak, is
 /// usually a room mode: it is there at the seat that was measured and not a step away, and a dial does not move it. A broad
-/// dip in the low bass is as likely the microphone, which rolls off there. A treble that falls away to the top is
-/// as likely the microphone too. None of these gets a dial.
+/// dip in the low bass is as likely the microphone, which rolls off there. A treble that falls away to the top, or rises
+/// to it, is as likely the microphone too (one measurement carries the microphone's own response). None of these gets a dial.
 fn plan_for(run: &Run, st: &State) -> Plan {
     let (hz, db, _) = peak(run);
     let (low, high) = (run[0].0, run[run.len() - 1].0);
@@ -244,8 +250,8 @@ fn plan_for(run: &Run, st: &State) -> Plan {
         }
         if st.supports(Setting::Sub) { Setting::Sub } else { Setting::Bass }
     } else if hz >= TREBLE_FROM_HZ {
-        if db < 0.0 && high >= ROLLOFF_FROM_HZ {
-            return Plan::Rolloff;
+        if high >= ROLLOFF_FROM_HZ {
+            return if db < 0.0 { Plan::Rolloff } else { Plan::Bright };
         }
         Setting::Treble
     } else {
@@ -318,6 +324,7 @@ pub fn judge(curve: &Curve, st: &State) -> Verdict {
                     Plan::Peak => Verdict::Peak { hz, db },
                     Plan::LowRolloff => Verdict::LowRolloff { hz, db },
                     Plan::Rolloff => Verdict::Rolloff { hz, db },
+                    Plan::Bright => Verdict::Bright { hz, db },
                     _ => Verdict::NoSetting { hz, db },
                 }
             }
@@ -640,8 +647,23 @@ mod tests {
         let v = judge(&curve(bump(6_500.0, 10_000.0, -7.0)), &speaker());
         assert!(matches!(v, Verdict::Rolloff { db, .. } if db < -6.0), "{v:?}");
         assert!(v.say().contains("microphone") && !v.say().contains("try treble"), "{}", v.say());
-        // a loud top end is not a microphone problem
-        assert!(matches!(judge(&curve(bump(6_500.0, 10_000.0, 7.0)), &speaker()), Verdict::Try(_)));
+    }
+
+    #[test]
+    fn a_treble_that_is_bright_to_the_top_may_be_the_microphone_too() {
+        // a flat room with a microphone 4 dB hot from 5 to 9 kHz must not turn the treble dial
+        let v = judge(&curve(bump(5_000.0, 9_000.0, 4.0)), &speaker());
+        assert!(matches!(v, Verdict::Bright { db, .. } if db > 3.0), "{v:?}");
+        assert_eq!(v.code(), "bright");
+        assert!(v.say().contains("microphone") && !v.say().contains("try treble"), "{}", v.say());
+        // a slope up to the top, as a microphone with a tilt gives
+        let v = judge(&curve(|hz| if hz >= 3_000.0 { 1.5 * (hz / 3_000.0).log2() } else { 0.0 }), &speaker());
+        assert!(!matches!(v, Verdict::Try(_)), "{v:?}");
+        let loud = judge(&curve(bump(6_500.0, 10_000.0, 7.0)), &speaker());
+        assert!(matches!(loud, Verdict::Bright { .. }), "{loud:?}");
+        // a stretch that stops below the part where microphones misbehave still gets its step
+        let s = tries(judge(&curve(bump(4_500.0, 6_500.0, 6.0)), &speaker()));
+        assert_eq!((s.setting, s.from, s.to), (Setting::Treble, 1, -1));
     }
 
     #[test]
@@ -649,7 +671,7 @@ mod tests {
         crate::i18n::tests::in_language("xx", || {
             let s = tries(judge(&curve(bump(45.0, 90.0, 6.0)), &speaker()));
             assert!(s.sentence().starts_with("xx: ") && s.confidence().starts_with("xx: "));
-            for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: -5.0 }, Verdict::AtLimit { setting: Setting::Sub, value: 3 }, Verdict::Changed(Setting::Bass), Verdict::Old, Verdict::Dip { hz: 90.0, db: -6.0 }, Verdict::Rolloff { hz: 9000.0, db: -6.0 }, Verdict::Peak { hz: 90.0, db: 6.0 }, Verdict::LowRolloff { hz: 80.0, db: -6.0 }] {
+            for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: -5.0 }, Verdict::AtLimit { setting: Setting::Sub, value: 3 }, Verdict::Changed(Setting::Bass), Verdict::Old, Verdict::Dip { hz: 90.0, db: -6.0 }, Verdict::Rolloff { hz: 9000.0, db: -6.0 }, Verdict::Bright { hz: 9000.0, db: 6.0 }, Verdict::Peak { hz: 90.0, db: 6.0 }, Verdict::LowRolloff { hz: 80.0, db: -6.0 }] {
                 assert!(v.say().starts_with("xx: "), "{v:?}");
             }
         });
@@ -658,7 +680,7 @@ mod tests {
     #[test]
     fn the_words_are_plain() {
         let s = tries(judge(&curve(bump(45.0, 90.0, 6.0)), &speaker()));
-        for text in [s.sentence(), s.confidence(), Verdict::Flat.say(), Verdict::Noisy.say(), Verdict::NoSetting { hz: 800.0, db: 5.0 }.say(), Verdict::NoSetting { hz: 800.0, db: -5.0 }.say(), Verdict::AtLimit { setting: Setting::Sub, value: -15 }.say(), Verdict::Changed(Setting::Sub).say(), Verdict::Old.say(), Verdict::Dip { hz: 90.0, db: -6.0 }.say(), Verdict::Rolloff { hz: 9000.0, db: -6.0 }.say(), Verdict::Peak { hz: 90.0, db: 6.0 }.say(), Verdict::LowRolloff { hz: 80.0, db: -6.0 }.say(), age_note(1, 90 * 86_400, Surface::Command).unwrap(), age_note(1, 90 * 86_400, Surface::Window).unwrap(), Verdict::Noisy.say_window(), Verdict::Old.say_window(), Verdict::Changed(Setting::Sub).say_window()] {
+        for text in [s.sentence(), s.confidence(), Verdict::Flat.say(), Verdict::Noisy.say(), Verdict::NoSetting { hz: 800.0, db: 5.0 }.say(), Verdict::NoSetting { hz: 800.0, db: -5.0 }.say(), Verdict::AtLimit { setting: Setting::Sub, value: -15 }.say(), Verdict::Changed(Setting::Sub).say(), Verdict::Old.say(), Verdict::Dip { hz: 90.0, db: -6.0 }.say(), Verdict::Rolloff { hz: 9000.0, db: -6.0 }.say(), Verdict::Bright { hz: 9000.0, db: 6.0 }.say(), Verdict::Peak { hz: 90.0, db: 6.0 }.say(), Verdict::LowRolloff { hz: 80.0, db: -6.0 }.say(), age_note(1, 90 * 86_400, Surface::Command).unwrap(), age_note(1, 90 * 86_400, Surface::Window).unwrap(), Verdict::Noisy.say_window(), Verdict::Old.say_window(), Verdict::Changed(Setting::Sub).say_window()] {
             assert!(!text.contains(['\u{2014}', '\u{2013}']), "{text}");
         }
     }

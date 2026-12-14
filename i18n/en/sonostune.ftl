@@ -4363,6 +4363,8 @@ suggest-old = This measurement is from an older version of sonostune and does no
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = The sound is { $db } dB quieter than the rest around { $hz } Hz at the spot where you measured. A narrow dip like this is usually the room, and more bass barely fills it, so the dials are left alone. Try moving the speaker or your seat a little, then measure again.
 suggest-rolloff = The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-bright = The top of the sound is { $db } dB louder than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Nothing to suggest from this measurement.
 # { $room } is the name of the room.

@@ -1315,7 +1315,7 @@ pub fn seats(found: &crate::app::seats::Seats) -> String {
 #[cfg(feature = "measure")]
 #[derive(Serialize)]
 struct Suggest {
-    /// A fixed word: try, flat, noisy, no_setting, at_limit, changed, old_file, room_dip, room_peak, rolloff or low_rolloff.
+    /// A fixed word: try, flat, noisy, no_setting, at_limit, changed, old_file, room_dip, room_peak, rolloff, bright or low_rolloff.
     result: &'static str,
     message: String,
     measured_at: u64,
