@@ -93,7 +93,7 @@ fn every_screen() {
                         continue;
                     }
                     session.open_screen(screen);
-                    let window = narrow::Window::new();
+                    let window = narrow::Window::sized(zoom);
                     for key in FOLDS {
                         super::theme::set_open(window.context(), key, true);
                     }
@@ -138,7 +138,7 @@ fn every_screen() {
                     ("searching", Box::new(|ui| drop(super::searching(ui, &kept, None, Some(LONG))))),
                 ];
                 for (name, mut add) in pages {
-                    let window = narrow::Window::new();
+                    let window = narrow::Window::sized(zoom);
                     let frame = narrow::settled(&window, points, &mut |ui| {
                         if super::phone::shell_for(points) == super::phone::Shell::Phone {
                             super::phone::touch_spacing(ui.spacing_mut());

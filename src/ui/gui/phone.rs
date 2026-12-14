@@ -288,15 +288,29 @@ pub fn set_text_scale(scale: f32) {
     TEXT_SCALE.store(scale.to_bits(), Ordering::Relaxed);
 }
 
-/// The zoom to draw with for a text size setting. Everything is drawn in points, so zooming makes the text
-/// (and the buttons around it) follow the setting. A setting we can't make sense of is taken as normal, and
-/// a wild one is held to what a screen can hold.
+/// The text size setting as we follow it. Everything is drawn in points, so the layout grows with the text (see
+/// [layout_zoom_for]) and the rest is made up in the text itself ([text_factor_for]). A setting we can't make sense of is
+/// taken as normal, and a wild one is held to what a screen can hold.
 pub fn zoom_for(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 {
         scale.clamp(0.8, 2.0)
     } else {
         1.0
     }
+}
+
+/// How far the layout grows with the text size: past this a 360 point phone would have too few points left for a slider.
+pub const LAYOUT_ZOOM_MAX: f32 = 1.5;
+
+/// The zoom of the layout for a text size setting: the setting, but never more than [LAYOUT_ZOOM_MAX].
+pub fn layout_zoom_for(scale: f32) -> f32 {
+    zoom_for(scale).min(LAYOUT_ZOOM_MAX)
+}
+
+/// What the text is made bigger by on top of the layout's zoom, so that layout and text together are the setting
+/// (a setting of 2 is a layout of 1.5 and text 4/3 as big).
+pub fn text_factor_for(scale: f32) -> f32 {
+    zoom_for(scale) / layout_zoom_for(scale)
 }
 
 /// The text size a person asked for by hand (`SONOSTUNE_TEXT_SIZE`, for a picture of the largest text without a phone), as the setting
@@ -306,20 +320,21 @@ pub fn text_size_asked(value: Option<&str>) -> Option<f32> {
     scale.is_finite().then(|| zoom_for(scale))
 }
 
-/// The zoom the phone's setting asks for: normal until Java says otherwise, and always normal on a computer.
-pub fn wanted_zoom() -> f32 {
+/// The text size setting the phone asks for: normal until Java says otherwise, and always normal on a computer.
+pub fn wanted_scale() -> f32 {
     match TEXT_SCALE.load(Ordering::Relaxed) {
         0 => 1.0,
         bits => zoom_for(f32::from_bits(bits)),
     }
 }
 
-/// Follow the phone's text size: sets the zoom only when it changed since `applied`, so a computer's own zoom
-/// keys are left alone.
+/// Follow the phone's text size: sets the layout's zoom and the text's own size only when the setting changed since
+/// `applied`, so a computer's own zoom keys are left alone.
 pub fn follow_text_size(ctx: &egui::Context, applied: &mut f32) {
-    let wanted = wanted_zoom();
+    let wanted = wanted_scale();
     if (wanted - *applied).abs() > f32::EPSILON {
-        ctx.set_zoom_factor(wanted);
+        ctx.set_zoom_factor(layout_zoom_for(wanted));
+        super::theme::set_text_factor(ctx, text_factor_for(wanted));
         *applied = wanted;
     }
 }
@@ -362,6 +377,12 @@ pub(super) mod narrow {
 
     impl Window {
         pub fn new() -> Window {
+            Self::sized(1.0)
+        }
+
+        /// A window for the phone's text size setting `zoom`: the layout's zoom is the caller's business (it draws in
+        /// `width / layout_zoom_for(zoom)` points, see [sizes]), the text's own size is made here.
+        pub fn sized(zoom: f32) -> Window {
             let ctx = egui::Context::default();
             // the program's own fonts, text sizes and spacing: with egui's defaults every text is another width than on a
             // screen, and a test of the layout says nothing (the fonts take effect from the next pass)
@@ -369,6 +390,8 @@ pub(super) mod narrow {
             ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
             // text you can select senses presses too: only what is made to be pressed is counted
             ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
+            super::super::theme::set_text_factor(&ctx, super::text_factor_for(zoom));
+            ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
             Window { ctx }
         }
 
@@ -426,13 +449,14 @@ pub(super) mod narrow {
     /// `PHONE_MAX_WIDTH`), and the window on a computer when it is first opened.
     pub const WIDTHS: [f32; 4] = [360.0, 400.0, 599.0, 640.0];
 
-    /// What the phone's text size setting does to the window: everything is drawn in points, so a setting of 2 leaves half as many
-    /// points to draw in.
+    /// The text size settings the screens are drawn for: normal, and the largest.
     pub const ZOOMS: [f32; 2] = [1.0, 2.0];
 
-    /// Every width at every text size: `(the width of the window, the text size, the points left to draw in)`.
+    /// Every width at every text size: `(the width of the window, the text size, the points left to draw in)`. The layout grows with the
+    /// text up to 1.5 and the text takes the rest, so a setting of 2 leaves two thirds of the points (240 of 360), and draws the text
+    /// 4/3 as big: make the window with [Window::sized].
     pub fn sizes() -> Vec<(f32, f32, f32)> {
-        WIDTHS.iter().flat_map(|w| ZOOMS.iter().map(move |z| (*w, *z, *w / *z))).collect()
+        WIDTHS.iter().flat_map(|w| ZOOMS.iter().map(move |z| (*w, *z, *w / super::layout_zoom_for(*z)))).collect()
     }
 
     /// Draw a few frames, so sizes that take two passes to settle have settled, and return the last.
@@ -451,7 +475,7 @@ pub(super) mod narrow {
         for language in ["en", "nl"] {
             crate::i18n::tests::in_language(language, || {
                 for (width, zoom, points) in sizes() {
-                    let frame = settled(&Window::new(), points, add);
+                    let frame = settled(&Window::sized(zoom), points, add);
                     if let Some(p) = off_the_edge(&frame).or_else(|| cut_label(&frame, points)) {
                         problems.push(format!("{language} {width} (text size {zoom}, {points} points) {what}: {p}"));
                     }
@@ -501,12 +525,12 @@ pub(super) mod narrow {
     const TITLES: [&str; 8] = ["A name that goes", "A favourite with", "Another very long", "Lantern Club", "Marit Okoye", "A room with a name", "Demo room", "Demokamer"];
 
     /// Say if a text that is not a title or a name was cut short.
-    /// A hint in a box as wide as the screen may be cut too, at the largest text size (`points` under 250): there is no room for more.
+    /// A hint in a box as wide as the screen may be cut too, at the largest text size (`points` under 280: 400 dp at layout 1.5): there is no room for more.
     pub fn cut_label(f: &Frame, points: f32) -> Option<String> {
-        let hints = [crate::i18n::msg!("window-profiles-name-hint"), crate::i18n::msg!("window-share-name-hint"), crate::i18n::msg!("window-share-paste-hint")];
+        let hints = [crate::i18n::msg!("window-profiles-name-hint"), crate::i18n::msg!("window-share-name-hint"), crate::i18n::msg!("window-share-paste-hint"), crate::i18n::msg!("window-address-prompt")];
         f.cut
             .iter()
-            .find(|t| !TITLES.iter().any(|title| t.to_lowercase().contains(&title.to_lowercase())) && !(points < 250.0 && hints.contains(t)))
+            .find(|t| !TITLES.iter().any(|title| t.to_lowercase().contains(&title.to_lowercase())) && !(points < 280.0 && hints.contains(t)))
             .map(|t| format!("the text \"{t}\" is cut short"))
     }
 
@@ -876,12 +900,43 @@ mod tests {
     #[test]
     fn nothing_is_zoomed_until_java_says_so_and_a_change_is_followed() {
         // one test for the global, so it is not raced
-        assert_eq!(wanted_zoom(), 1.0, "a computer never hears from Java");
+        assert_eq!(wanted_scale(), 1.0, "a computer never hears from Java");
         set_text_scale(1.5);
-        assert_eq!(wanted_zoom(), 1.5);
+        assert_eq!(wanted_scale(), 1.5);
         set_text_scale(f32::NAN);
-        assert_eq!(wanted_zoom(), 1.0);
+        assert_eq!(wanted_scale(), 1.0);
         set_text_scale(1.0);
-        assert_eq!(wanted_zoom(), 1.0);
+        assert_eq!(wanted_scale(), 1.0);
+    }
+
+    #[test]
+    fn the_layout_stops_growing_at_one_and_a_half_and_the_text_takes_the_rest() {
+        assert_eq!(layout_zoom_for(1.0), 1.0);
+        assert_eq!(layout_zoom_for(1.3), 1.3);
+        assert_eq!(layout_zoom_for(1.5), 1.5);
+        assert_eq!(layout_zoom_for(2.0), 1.5, "the layout is held at 1.5");
+        assert_eq!(layout_zoom_for(9.0), 1.5);
+        assert_eq!(layout_zoom_for(0.1), 0.8);
+        for (scale, text) in [(1.0, 1.0), (1.3, 1.0), (1.5, 1.0), (2.0, 4.0 / 3.0)] {
+            assert!((text_factor_for(scale) - text).abs() < 1e-6, "{scale}");
+            // layout and text together are what the person asked for
+            assert!((layout_zoom_for(scale) * text_factor_for(scale) - zoom_for(scale)).abs() < 1e-6, "{scale}");
+        }
+        // 360 dp at the largest text is 240 points wide, not 180
+        assert_eq!(360.0 / layout_zoom_for(2.0), 240.0);
+    }
+
+    #[test]
+    fn the_text_factor_makes_the_text_wider_and_leaves_a_factor_of_one_alone() {
+        let width = |factor: f32| {
+            let window = narrow::Window::sized(1.0);
+            super::super::theme::set_text_factor(window.context(), factor);
+            // the fonts take effect from the next pass
+            window.frame(vec![], &mut |ui| drop(ui.label("A sentence to measure")));
+            let frame = window.frame(vec![], &mut |ui| drop(ui.label("A sentence to measure")));
+            frame.texts[0].width()
+        };
+        let (one, big) = (width(1.0), width(4.0 / 3.0));
+        assert!((big / one - 4.0 / 3.0).abs() < 0.02, "{one} then {big}");
     }
 }
