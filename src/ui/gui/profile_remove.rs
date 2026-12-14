@@ -1,54 +1,111 @@
-//! Removing a profile you saved, from the computer window: a small button by its name, and the question before it goes.
-//! The phone's Sound screen has its own place for this, so the button is only drawn from the width where the computer's
-//! layout starts. What removing does (and refuses) is all in `control::remove_profile`; this file only asks and shows.
+//! Removing a profile you saved, from the computer window: a small x kept with each saved name, and the question before it goes.
+//! The phone's Sound screen has its own place for this, so the x is only drawn from the width where the computer's layout
+//! starts. What removing does (and refuses) is all in `control::remove_profile`; this file only asks and shows.
 
 use eframe::egui;
 
 use super::phone::{self, Shell};
-use super::theme::toggle;
+use super::theme::{button_room, mono_sized, toggle, MUTED};
 use crate::i18n::msg;
 
-/// The profile the person pressed the small button of, while the question about it is up.
+/// The space between a name and its x, and after the pair: the x must clearly belong to the name, and a press just beside it must
+/// not land on the next name.
+const INNER: f32 = 3.0;
+const GAP: f32 = 18.0;
+/// The width of the x, so it is easy to hit.
+const CROSS: f32 = 22.0;
+
+struct Ask {
+    name: String,
+    /// The x that opened the question: focus goes back to it when the question is closed with Keep.
+    back_to: egui::Id,
+    /// Focus has been put on Keep.
+    focused: bool,
+}
+
+/// The profile the person pressed the x of, while the question about it is up.
 #[derive(Default)]
 pub struct Remove {
-    asking: Option<String>,
+    asking: Option<Ask>,
+    /// The x to give focus back to, in the next frame (a widget is asked for focus where it is drawn).
+    refocus: Option<egui::Id>,
 }
 
 impl Remove {
-    /// The small button after a saved profile's name. It only opens the question: nothing is removed by pressing it.
-    pub fn button(&mut self, ui: &mut egui::Ui, name: &str) {
+    /// A saved profile's name with its x. True when the name was pressed (the profile is to be applied). The x only opens the
+    /// question: nothing is removed by pressing it. The pair stays on one line when the row wraps.
+    pub fn pair(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
         if phone::shell_for(ui.ctx().content_rect().width()) == Shell::Phone {
-            return;
+            return toggle(ui, name, false).clicked();
         }
-        if toggle(ui, "×", false).on_hover_text(msg!("window-profile-remove-tip", name = name)).clicked() {
-            self.asking = Some(name.to_string());
+        let need = button_room(ui, name) + INNER + CROSS;
+        // the room left on this row (a wrapping row's available width is the whole row)
+        let left = ui.max_rect().right() - ui.cursor().left();
+        if left < need && ui.cursor().left() > ui.max_rect().left() + 1.0 {
+            ui.end_row();
         }
+        let spacing = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.x = INNER;
+        let picked = toggle(ui, name, false).clicked();
+        let tip = msg!("window-profile-remove-tip", name = name);
+        // quieter than the name: no frame until the pointer is on it
+        let cross = ui.add(egui::Button::new(mono_sized("×", 13.0).color(MUTED)).frame(false).min_size(egui::vec2(CROSS, 0.0)));
+        cross.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+        let cross = cross.on_hover_text(&tip);
+        if self.refocus == Some(cross.id) {
+            cross.request_focus();
+            self.refocus = None;
+        }
+        ui.spacing_mut().item_spacing.x = spacing;
+        ui.add_space(GAP);
+        if cross.clicked() {
+            self.asking = Some(Ask { name: name.to_string(), back_to: cross.id, focused: false });
+        }
+        picked
     }
 
-    /// The question while there is one. The name of the profile when the answer is Remove; keeping it closes the question.
+    /// The question while there is one, over a backdrop that takes every press: nothing behind it can be reached. The name of
+    /// the profile when the answer is Remove. Keep, Escape and a press outside all keep it. Focus starts on Keep, so Enter is safe,
+    /// and goes back to the x when the question closes.
     pub fn dialog(&mut self, ctx: &egui::Context) -> Option<String> {
-        let name = self.asking.clone()?;
+        let ask = self.asking.as_mut()?;
+        let name = ask.name.clone();
         let mut answer = None;
-        egui::Window::new(msg!("window-profile-remove-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique(egui::IdSalt::new("remove-saved-profile"))).show(ctx, |ui| {
+            ui.heading(msg!("window-profile-remove-title"));
+            ui.add_space(4.0);
             ui.label(msg!("window-profile-remove-question", name = name.as_str()));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if toggle(ui, &msg!("window-profile-remove-it"), false).clicked() {
                     answer = Some(true);
                 }
-                if toggle(ui, &msg!("window-profile-keep-it"), false).clicked() {
+                let keep = toggle(ui, &msg!("window-profile-keep-it"), false);
+                if !ask.focused {
+                    keep.request_focus();
+                    ask.focused = true;
+                }
+                if keep.clicked() {
                     answer = Some(false);
                 }
             });
         });
-        let yes = answer?;
-        self.asking = None;
+        let yes = match answer {
+            Some(yes) => yes,
+            None if modal.should_close() => false,
+            None => return None,
+        };
+        if let Some(ask) = self.asking.take() {
+            if !yes {
+                self.refocus = Some(ask.back_to);
+            }
+        }
         yes.then_some(name)
     }
 
     #[cfg(test)]
     fn asking(&self) -> Option<&str> {
-        self.asking.as_deref()
+        self.asking.as_ref().map(|a| a.name.as_str())
     }
 }
 
@@ -58,80 +115,182 @@ mod tests {
     use crate::i18n::tests::in_language;
     use crate::ui::gui::phone::narrow;
 
-    /// One frame of the profiles' row at a width: each name, then its small button, and the question when one is up.
-    fn draw(window: &narrow::Window, width: f32, r: &mut Remove, names: &[&str]) -> (narrow::Frame, Option<String>) {
-        let mut said = None;
-        let frame = window.frame_at(width, vec![], &mut |ui| {
-            ui.horizontal(|ui| {
-                for n in names {
-                    toggle(ui, n, false);
-                    r.button(ui, n);
+    fn row(ui: &mut egui::Ui, r: &mut Remove, names: &[&str], applied: &mut Vec<String>) {
+        ui.horizontal_wrapped(|ui| {
+            for n in names {
+                if r.pair(ui, n) {
+                    applied.push(n.to_string());
                 }
-            });
-            said = said.take().or_else(|| r.dialog(ui.ctx()));
+            }
         });
-        (frame, said)
     }
 
-    fn tap(window: &narrow::Window, width: f32, at: egui::Pos2, r: &mut Remove, names: &[&str]) -> Option<String> {
-        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-        let mut said = None;
-        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
-            let mut frame_said = None;
+    /// Draw a few frames with these events, one after the other, and say what the question answered and what was applied.
+    fn run(window: &narrow::Window, width: f32, r: &mut Remove, names: &[&str], frames: Vec<Vec<egui::Event>>) -> (Option<String>, Vec<String>) {
+        let (mut answered, mut applied) = (None, Vec::new());
+        for events in frames {
             window.frame_at(width, events, &mut |ui| {
-                ui.horizontal(|ui| {
-                    for n in names {
-                        toggle(ui, n, false);
-                        r.button(ui, n);
-                    }
-                });
-                frame_said = r.dialog(ui.ctx());
+                row(ui, r, names, &mut applied);
+                answered = answered.take().or_else(|| r.dialog(ui.ctx()));
             });
-            said = said.or(frame_said);
         }
-        said
+        (answered, applied)
+    }
+
+    fn press(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        let b = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        vec![vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)], vec![]]
+    }
+
+    fn key(k: egui::Key) -> Vec<Vec<egui::Event>> {
+        let e = |pressed| egui::Event::Key { key: k, physical_key: Some(k), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        vec![vec![e(true)], vec![e(false)], vec![]]
+    }
+
+    fn settle(window: &narrow::Window, width: f32, r: &mut Remove, names: &[&str]) -> narrow::Frame {
+        let mut frame = None;
+        for _ in 0..4 {
+            frame = Some(window.frame_at(width, vec![], &mut |ui| {
+                row(ui, r, names, &mut Vec::new());
+                r.dialog(ui.ctx());
+            }));
+        }
+        frame.unwrap()
+    }
+
+    const NAMES: [&str; 2] = ["Evening", "Quiet"];
+
+    /// The question open for "Quiet", settled.
+    fn open(window: &narrow::Window, width: f32) -> Remove {
+        let mut r = Remove::default();
+        let frame = settle(window, width, &mut r, &NAMES);
+        run(window, width, &mut r, &NAMES, press(frame.pressable[3].center()));
+        assert_eq!(r.asking(), Some("Quiet"));
+        r
     }
 
     #[test]
-    fn a_button_by_each_saved_name_on_the_computer_and_none_on_the_phone() {
+    fn an_x_by_each_saved_name_on_the_computer_and_none_on_the_phone() {
         let window = narrow::Window::new();
-        let (wide, _) = draw(&window, 640.0, &mut Remove::default(), &["Evening", "Quiet"]);
-        assert_eq!(wide.pressable.len(), 4, "a name and a remove button, twice");
-        let (phone, _) = draw(&window, 360.0, &mut Remove::default(), &["Evening", "Quiet"]);
+        let wide = settle(&window, 640.0, &mut Remove::default(), &NAMES);
+        assert_eq!(wide.pressable.len(), 4, "a name and an x, twice");
+        let phone = settle(&window, 360.0, &mut Remove::default(), &NAMES);
         assert_eq!(phone.pressable.len(), 2, "the phone keeps its own layout");
     }
 
     #[test]
-    fn pressing_the_button_only_asks_and_remove_gives_the_name_and_keep_gives_nothing() {
+    fn remove_gives_the_name_keep_gives_nothing_and_asking_removes_nothing() {
         for language in ["en", "nl"] {
             in_language(language, || {
                 let window = narrow::Window::new();
-                let names = ["Evening", "Quiet"];
-                let (frame, _) = draw(&window, 640.0, &mut Remove::default(), &names);
                 let mut r = Remove::default();
-                // the second profile's button is the fourth thing that can be pressed
-                assert_eq!(tap(&window, 640.0, frame.pressable[3].center(), &mut r, &names), None, "{language}: asking removes nothing");
+                let frame = settle(&window, 640.0, &mut r, &NAMES);
+                let (said, applied) = run(&window, 640.0, &mut r, &NAMES, press(frame.pressable[3].center()));
+                assert_eq!((said, applied), (None, vec![]), "{language}: pressing the x only asks");
                 assert_eq!(r.asking(), Some("Quiet"));
-                // a window takes a pass or two to find its place
-                let mut asked = draw(&window, 640.0, &mut r, &names).0;
-                for _ in 0..3 {
-                    asked = draw(&window, 640.0, &mut r, &names).0;
-                }
-                // the buttons are drawn in capitals, so look at the words without caring about case
+                let asked = settle(&window, 640.0, &mut r, &NAMES);
                 let shown = asked.text.to_lowercase();
-                if language == "en" {
-                    assert!(shown.contains("remove quiet? you can't get it back.") && shown.contains("keep"), "{shown}");
-                } else {
-                    assert!(shown.contains("quiet verwijderen? je krijgt het niet terug.") && shown.contains("bewaar"), "{shown}");
-                }
-                // the question is a window of its own, so its buttons are found by their words
-                let find = |word: &str| asked.words.iter().find(|(_, t)| t.to_lowercase() == word).map(|(r, _)| *r).unwrap_or_else(|| panic!("no {word} in {:?}", asked.text));
-                let (remove, keep) = if language == "en" { (find("remove"), find("keep")) } else { (find("verwijder"), find("bewaar")) };
-                let mut again = Remove { asking: r.asking.clone() };
-                assert_eq!(tap(&window, 640.0, keep.center(), &mut again, &names), None, "keeping asks for nothing");
-                assert_eq!(again.asking(), None, "and the question is gone");
-                assert_eq!(tap(&window, 640.0, remove.center(), &mut r, &names).as_deref(), Some("Quiet"));
+                let (question, remove, keep) = if language == "en" { ("remove quiet? you can't get it back.", "remove", "keep") } else { ("quiet verwijderen? je krijgt het niet terug.", "verwijder", "laat staan") };
+                assert!(shown.contains(question) && shown.contains(keep), "{shown}");
+                let find = |word: &str| asked.words.iter().find(|(_, t)| t.to_lowercase() == word).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("no {word} in {shown}"));
+                let mut again = Remove { asking: r.asking.take(), refocus: None };
+                let (said, _) = run(&window, 640.0, &mut again, &NAMES, press(find(keep)));
+                assert_eq!((said, again.asking()), (None, None), "keeping asks for nothing and closes");
+                let mut r = open(&window, 640.0);
+                settle(&window, 640.0, &mut r, &NAMES);
+                let (said, _) = run(&window, 640.0, &mut r, &NAMES, press(find(remove)));
+                assert_eq!(said.as_deref(), Some("Quiet"));
                 assert_eq!(r.asking(), None);
+            });
+        }
+    }
+
+    #[test]
+    fn escape_and_enter_keep_the_profile_and_focus_goes_back_to_the_x() {
+        let window = narrow::Window::new();
+        let mut r = open(&window, 640.0);
+        settle(&window, 640.0, &mut r, &NAMES);
+        let back = r.asking.as_ref().unwrap().back_to;
+        let (said, _) = run(&window, 640.0, &mut r, &NAMES, key(egui::Key::Escape));
+        assert_eq!((said, r.asking()), (None, None), "Escape keeps it and closes the question");
+        settle(&window, 640.0, &mut r, &NAMES);
+        assert_eq!(window.context().memory(|m| m.focused()), Some(back), "focus is back on the x that opened it");
+        // Enter right after the question opens presses the button that has focus: that is Keep, never Remove
+        let mut r = open(&window, 640.0);
+        settle(&window, 640.0, &mut r, &NAMES);
+        let (said, _) = run(&window, 640.0, &mut r, &NAMES, key(egui::Key::Enter));
+        assert_eq!((said, r.asking()), (None, None), "Enter on the starting focus keeps it");
+    }
+
+    #[test]
+    fn a_press_outside_the_question_keeps_the_profile_and_reaches_nothing_behind_it() {
+        let window = narrow::Window::new();
+        let mut r = open(&window, 640.0);
+        let frame = settle(&window, 640.0, &mut r, &NAMES);
+        // on the first name, behind the question's backdrop: it must not be applied, and nothing is removed
+        let (said, applied) = run(&window, 640.0, &mut r, &NAMES, press(frame.pressable[0].center()));
+        assert_eq!((said, applied), (None, vec![]), "the name behind the backdrop was not pressed");
+        assert_eq!(r.asking(), None, "a press outside closes the question without removing anything");
+        // anywhere else on the page too
+        let mut r = open(&window, 640.0);
+        settle(&window, 640.0, &mut r, &NAMES);
+        let (said, applied) = run(&window, 640.0, &mut r, &NAMES, press(egui::pos2(630.0, 700.0)));
+        assert_eq!((said, applied), (None, vec![]));
+        assert_eq!(r.asking(), None);
+    }
+
+    #[test]
+    fn the_x_is_a_button_with_the_name_of_what_it_removes_for_a_screen_reader() {
+        for (language, label) in [("en", "Remove Quiet"), ("nl", "Verwijder Quiet")] {
+            in_language(language, || {
+                let window = narrow::Window::new();
+                let frame = settle(&window, 640.0, &mut Remove::default(), &NAMES);
+                let at = frame.pressable[3].center();
+                let mut r = Remove::default();
+                let mut labels = Vec::new();
+                let b = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                for events in [vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)], vec![]] {
+                    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 8000.0))), events, ..Default::default() };
+                    let out = window.context().run_ui(input, |ui| row(ui, &mut r, &NAMES, &mut Vec::new()));
+                    for e in out.platform_output.events {
+                        if let egui::output::OutputEvent::Clicked(info) = e {
+                            labels.push((info.role, info.label));
+                        }
+                    }
+                }
+                // the button's own text comes first and the name for a screen reader after it, which is the one that is kept
+                assert_eq!(labels.last(), Some(&(egui::Role::Button, Some(label.to_string()))), "{language}: {labels:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn each_name_keeps_its_x_on_its_line_with_a_clear_gap_to_the_next_pair() {
+        let names = ["Evening", "Movie night", "Evening with the whole family", "Another long profile name here"];
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let window = narrow::Window::new();
+                for width in (600..=900).step_by(3).map(|w| w as f32) {
+                    let frame = settle(&window, width, &mut Remove::default(), &names);
+                    assert_eq!(frame.pressable.len(), 8);
+                    for i in 0..4 {
+                        let (name, cross) = (frame.pressable[2 * i], frame.pressable[2 * i + 1]);
+                        assert!((name.center().y - cross.center().y).abs() < 1.0, "{width}: the x is on its name's line");
+                        let inner = cross.left() - name.right();
+                        assert!((0.0..=6.0).contains(&inner), "{width}: the x sits against its name, {inner}");
+                        assert!(cross.width() < name.width(), "{width}: the x is the smaller thing");
+                        if let Some(next) = frame.pressable.get(2 * i + 2) {
+                            if (next.center().y - cross.center().y).abs() < 1.0 {
+                                let gap = next.left() - cross.right();
+                                assert!(gap >= 14.0 && gap > 3.0 * inner, "{width}: a clear gap to the next pair, {gap} against {inner}");
+                            }
+                        }
+                    }
+                    if width == 600.0 {
+                        let lines: std::collections::BTreeSet<i32> = (0..4).map(|i| frame.pressable[2 * i].center().y as i32).collect();
+                        assert!(lines.len() > 1, "the row wraps here, so the pairs are tested across lines");
+                    }
+                }
             });
         }
     }

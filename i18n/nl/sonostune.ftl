@@ -308,7 +308,7 @@ window-profile-remove-title = Profiel verwijderen?
 # { $name } is the name of a profile you saved.
 window-profile-remove-question = { $name } verwijderen? Je krijgt het niet terug.
 window-profile-remove-it = Verwijder
-window-profile-keep-it = Bewaar
+window-profile-keep-it = Laat staan
 # { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
 window-profile-remove-tip = Verwijder { $name }
 
@@ -1076,9 +1076,11 @@ control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het g
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
 # { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
-control-removed = Het profiel '{ $name }' is verwijderd. Er is niets aan de speaker veranderd. Een tag of snelkoppeling die het gebruikt, meldt dat het profiel weg is.
+control-removed = Het profiel '{ $name }' is verwijderd. Er is niets aan de speaker veranderd.
 # { $name } is the name of one of the four profiles that come with sonostune.
 control-remove-built-in = '{ $name }' is een van de vier profielen die bij sonostune horen, dus het kan niet worden verwijderd. Alleen een profiel dat je zelf hebt bewaard, kan weg.
+# { $name } is the name typed. { $saved } is the saved profile with the same letters in another case, spelled as it is saved.
+control-remove-other-case = Er is geen bewaard profiel met de naam '{ $name }', maar wel een met de naam '{ $saved }'. Er is niets verwijderd. Typ de naam precies zoals hij is bewaard en probeer het opnieuw.
 # { $name } is the name of a profile.
 control-remove-no-profile = Er is geen bewaard profiel met de naam '{ $name }', dus er is niets verwijderd. sonostune profiles laat zien welke je hebt bewaard.
 # { $number } is the place of an automatic rule in the list. { $rule } says what the rule does.

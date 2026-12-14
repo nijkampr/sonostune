@@ -143,9 +143,13 @@ pub fn can_remove_profile(store: &dyn Store, name: &str) -> R<()> {
     if profile::BUILT_IN.contains(&name.to_lowercase().as_str()) {
         return Err(msg!("control-remove-built-in", name = name).into());
     }
-    let gone = || Coded::boxed(Code::NoSuchProfile, msg!("control-remove-no-profile", name = name));
-    if !store.saved_profiles().iter().any(|n| n == name) {
-        return Err(gone());
+    let saved = store.saved_profiles();
+    if !saved.iter().any(|n| n == name) {
+        // the same letters in other case: on some computers that is the same file, so it is named instead of guessed
+        return Err(match saved.iter().find(|n| n.eq_ignore_ascii_case(name)) {
+            Some(like) => Coded::boxed(Code::NoSuchProfile, msg!("control-remove-other-case", name = name, saved = like.as_str())),
+            None => Coded::boxed(Code::NoSuchProfile, msg!("control-remove-no-profile", name = name)),
+        });
     }
     let rules: Vec<String> = store
         .load_auto()?
@@ -524,7 +528,7 @@ mod tests {
         save_profile(&sp, &store, "quiet").unwrap();
         let before = (sp.state().sound(), sp.writes().len());
         let said = remove_profile(&store, "movie night").unwrap();
-        assert!(said.contains("movie night") && said.contains("Nothing on the speaker changed"), "{said}");
+        assert!(said.contains("movie night") && said.contains("Nothing on the speaker changed") && !said.contains("shortcut"), "{said}");
         assert_eq!(store.saved_profiles(), ["quiet"], "only that one is gone");
         assert!(!profiles(&store).contains(&("movie night".to_string(), true)));
         assert!(apply_profile(&sp, &store, "movie night").unwrap_err().to_string().contains("no profile"));
@@ -541,12 +545,31 @@ mod tests {
             assert!(e.to_string().contains("one of the four profiles"), "{e}");
             assert_eq!(code_of(&*e), Code::Failed);
         }
-        for name in ["nothing", "../mine", "", "Mine", "mine "] {
+        for name in ["nothing", "../mine", "", "mine "] {
             let e = remove_profile(&store, name).unwrap_err();
             assert_eq!(code_of(&*e), Code::NoSuchProfile, "{name:?}");
             assert!(e.to_string().contains("no saved profile") && e.to_string().contains("sonostune profiles"), "{e}");
         }
         assert_eq!(store.saved_profiles(), ["mine"], "nothing was removed");
+    }
+
+    #[test]
+    fn a_name_in_other_case_says_which_saved_name_it_looks_like_and_removes_nothing() {
+        use crate::app::coded::code_of;
+        let store = MemStore::default();
+        store.save_profile("Mixed", &vec![]).unwrap();
+        store.save_profile("other", &vec![]).unwrap();
+        for typed in ["mixed", "MIXED", "mIxEd"] {
+            let e = remove_profile(&store, typed).unwrap_err();
+            assert_eq!(code_of(&*e), Code::NoSuchProfile);
+            let said = e.to_string();
+            assert!(said.contains(&format!("'{typed}'")) && said.contains("called 'Mixed'") && said.contains("exactly"), "{said}");
+        }
+        assert_eq!(store.saved_profiles(), ["Mixed", "other"], "nothing was removed");
+        // the exact spelling works, and a name with no look-alike keeps the plain message
+        assert!(remove_profile(&store, "nothing").unwrap_err().to_string().contains("no saved profile"));
+        remove_profile(&store, "Mixed").unwrap();
+        assert_eq!(store.saved_profiles(), ["other"]);
     }
 
     #[test]

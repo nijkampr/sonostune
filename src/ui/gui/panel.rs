@@ -2648,10 +2648,9 @@ impl Session {
                 ui.label(mono(msg!("window-profiles-yours")));
                 ui.add_space(4.0);
                 for name in &self.saved {
-                    if toggle(ui, name, false).clicked() {
+                    if self.removing.pair(ui, name) {
                         apply = Some(name.clone());
                     }
-                    self.removing.button(ui, name);
                 }
             });
         }
@@ -3604,7 +3603,8 @@ fn launch_autopilot(sp: &Arc<dyn Device>, live: &Live, say: &Sender<Result<Strin
     )
 }
 
-fn saved_profiles() -> Vec<String> {    control::profiles(&*store()).into_iter().filter(|(_, saved)| *saved).map(|(n, _)| n).collect()
+fn saved_profiles() -> Vec<String> {
+    control::profiles(&*store()).into_iter().filter(|(_, saved)| *saved).map(|(n, _)| n).collect()
 }
 
 /// Send a change once its control has been still long enough: a short pause

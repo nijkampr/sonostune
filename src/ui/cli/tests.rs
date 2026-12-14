@@ -771,6 +771,22 @@ fn remove_takes_a_saved_profile_and_yes_and_asks_before_it_removes() {
     assert_eq!(code_of(&*remove_profile_cmd(&store, "nothing", false, true).unwrap_err()), Code::NoSuchProfile);
     assert!(remove_profile_cmd(&store, "film", false, true).unwrap_err().to_string().contains("one of the four"));
     assert!(remove_profile_cmd(&store, "mine", true, true).unwrap().contains("Removed the profile 'mine'"));
+    store.save_profile("mine", &vec![]).unwrap();
+    // at a keyboard: --json still refuses and never reads an answer (a question would break the one line of JSON)
+    let mut yes: &[u8] = b"yes\n";
+    assert_eq!(code_of(&*remove_profile_from(&store, "mine", false, true, true, &mut yes).unwrap_err()), Code::NeedsYes);
+    assert_eq!(yes, b"yes\n", "the answer was never read");
+    assert_eq!(store.saved_profiles(), ["mine"]);
+    // plain text at a keyboard: yes removes, anything else keeps, and a pipe is not a keyboard
+    let mut no: &[u8] = b"no\n";
+    assert_eq!(remove_profile_from(&store, "mine", false, false, true, &mut no).unwrap(), "Nothing was changed.");
+    assert_eq!(store.saved_profiles(), ["mine"]);
+    let mut pipe: &[u8] = b"yes\n";
+    assert_eq!(code_of(&*remove_profile_from(&store, "mine", false, false, false, &mut pipe).unwrap_err()), Code::NeedsYes);
+    assert_eq!(store.saved_profiles(), ["mine"]);
+    let mut yes: &[u8] = b"y\n";
+    assert!(remove_profile_from(&store, "mine", false, false, true, &mut yes).unwrap().contains("Removed"));
+    assert!(store.saved_profiles().is_empty());
     assert!(store.saved_profiles().is_empty());
 }
 

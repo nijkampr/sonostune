@@ -1077,9 +1077,11 @@ control-profile-then = xx: Run it again, or run sonostune undo to put the sound 
 control-no-profile = xx: there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = xx: saved the current sound as '{ $name }'
 # { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
-control-removed = xx: Removed the profile '{ $name }'. Nothing on the speaker changed. A tag or shortcut that uses it will say the profile is gone.
+control-removed = xx: Removed the profile '{ $name }'. Nothing on the speaker changed.
 # { $name } is the name of one of the four profiles that come with sonostune.
 control-remove-built-in = xx: '{ $name }' is one of the four profiles that come with sonostune, so it can't be removed. Only a profile you saved yourself can be.
+# { $name } is the name typed. { $saved } is the saved profile with the same letters in another case, spelled as it is saved.
+control-remove-other-case = xx: There is no saved profile called '{ $name }', but there is one called '{ $saved }'. Nothing was removed. Type the name exactly as it is saved, then try again.
 # { $name } is the name of a profile.
 control-remove-no-profile = xx: There is no saved profile called '{ $name }', so nothing was removed. sonostune profiles lists the ones you saved.
 # { $number } is the place of an automatic rule in the list. { $rule } says what the rule does.
