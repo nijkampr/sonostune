@@ -332,7 +332,12 @@ const TMP_TRIES: usize = 5;
 
 /// Write `text` to a new copy named by `name` (called again for a next name when one is taken), then swap it in for `path`.
 /// A copy that is not ours (it was already there) is never touched; one that we made and could not finish is taken away.
-fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> std::io::Result<()> {
+fn write_swapped(path: &Path, text: &str, name: impl FnMut() -> PathBuf) -> std::io::Result<()> {
+    write_swapped_with(path, text, name, |from, to| fs::rename(from, to), RETRY_PAUSE)
+}
+
+/// [write_swapped] with the swap given, so a test can make it be denied. A denied swap is tried again like a denied removal.
+fn write_swapped_with(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf, mut swap: impl FnMut(&Path, &Path) -> std::io::Result<()>, pause: std::time::Duration) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         make_private_dir(parent)?;
     }
@@ -341,7 +346,7 @@ fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> 
         let tmp = name();
         match write_new_private(&tmp, text) {
             Ok(()) => {
-                return fs::rename(&tmp, path).inspect_err(|_| {
+                return retry_denied(pause, || swap(&tmp, path), || None).inspect_err(|_| {
                     let _ = fs::remove_file(&tmp);
                 });
             }
@@ -350,6 +355,44 @@ fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> 
         }
     }
     Err(taken.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
+}
+
+/// How many times a removal or a swap is tried, and the first wait between tries (it doubles). A read-only folder gives up in a fraction of a second.
+const RETRIES: u32 = 5;
+const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Run `op`; on "access denied" try again a few times with a short wait. On Windows a file that another program is deleting,
+/// replacing or has open for a moment answers that way. `settled` is asked after each denial: Some(result) when the denial turns
+/// out to have settled things (the file we wanted gone is gone), which ends the tries. A folder that really can't be changed is
+/// still an error, after the last try. Other errors are returned at once.
+fn retry_denied<T>(first_pause: std::time::Duration, mut op: impl FnMut() -> std::io::Result<T>, mut settled: impl FnMut() -> Option<T>) -> std::io::Result<T> {
+    let mut pause = first_pause;
+    for left in (0..RETRIES).rev() {
+        match op() {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                if let Some(done) = settled() {
+                    return Ok(done);
+                }
+                if left == 0 {
+                    return Err(e);
+                }
+                std::thread::sleep(pause);
+                pause *= 2;
+            }
+            other => return other,
+        }
+    }
+    unreachable!("the last try returns")
+}
+
+/// Take a file away. Ok(true): removed. Ok(false): it was not there, or it was gone by the time we looked again after a denial.
+fn remove_retrying(path: &Path, mut remove: impl FnMut(&Path) -> std::io::Result<()>, first_pause: std::time::Duration) -> std::io::Result<bool> {
+    let op = || match remove(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    retry_denied(first_pause, op, || (!path.exists()).then_some(false))
 }
 
 /// The name of a copy to write next to `path`: process id and a count, so two threads or two running copies never share one.
@@ -653,6 +696,12 @@ impl Store for FileStore {
             // not "no such profile": say the file is there and can't be read
             Err(e) => Err(msg!("store-profile-cant-read", name = name, file = path.display().to_string(), why = e.why()).into()),
         }
+    }
+
+    fn remove_profile(&self, name: &str) -> R<bool> {
+        // the same check as saving: a built-in name or a name that reaches out of the folder never gets to a file
+        let path = self.profile_path(name)?;
+        remove_retrying(&path, |p| fs::remove_file(p), RETRY_PAUSE).map_err(|e| msg!("store-profile-cant-remove", name = name, file = path.display().to_string(), why = e.to_string()).into())
     }
 
     fn saved_profiles(&self) -> Vec<String> {
@@ -2561,6 +2610,187 @@ mod tests {
         fs::create_dir_all(s.dir().unwrap().join("profiles").join("broken.kv")).unwrap();
         let e = s.load_profile("broken").unwrap_err().to_string();
         assert!(e.contains("can't read the profile 'broken'"), "{e}");
+    }
+
+    #[test]
+    fn a_saved_profile_is_removed_by_name_and_only_that_file() {
+        let s = temp_store("profile-remove");
+        let sound = vec![(Setting::Sub, Value::Level(-2))];
+        s.save_profile("movie night", &sound).unwrap();
+        s.save_profile("quiet", &sound).unwrap();
+        let dir = s.dir().unwrap().to_path_buf();
+        // a file next to the profiles that is not one of them stays, whatever the name asked for
+        fs::write(dir.join("auto.txt"), "keep me\n").unwrap();
+        assert!(s.remove_profile("movie night").unwrap());
+        assert_eq!(s.saved_profiles(), ["quiet"]);
+        assert_eq!(s.load_profile("movie night").unwrap(), None);
+        // a second removal (another program was first) is "already gone", not an error
+        assert!(!s.remove_profile("movie night").unwrap());
+        assert!(!s.remove_profile("never saved").unwrap());
+        assert_eq!(fs::read_to_string(dir.join("auto.txt")).unwrap(), "keep me\n");
+        // a name that would reach out of the folder, or is a built-in one, is refused and touches nothing
+        fs::write(dir.join("evil.kv"), "sub=1\n").unwrap();
+        for bad in ["../evil", "..", "a/b", "film", "Music", "", " x", "x "] {
+            assert!(s.remove_profile(bad).is_err(), "{bad:?}");
+        }
+        assert!(dir.join("evil.kv").exists() && dir.join("auto.txt").exists());
+        assert_eq!(s.saved_profiles(), ["quiet"]);
+        // saving again after a removal works, and leaves no scraps
+        s.save_profile("movie night", &sound).unwrap();
+        assert_eq!(s.saved_profiles(), ["movie night", "quiet"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_removal_that_is_denied_for_a_moment_is_tried_again_and_a_file_that_went_is_gone() {
+        use std::io::{Error, ErrorKind};
+        use std::time::{Duration, Instant};
+        let none = Duration::ZERO;
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        let dir = std::env::temp_dir().join(format!("sonostune-retry-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let here = dir.join("here.kv");
+        fs::write(&here, "x").unwrap();
+        let gone = dir.join("gone.kv");
+
+        // denied twice, then it works
+        let mut calls = 0;
+        assert!(remove_retrying(&here, |_| { calls += 1; if calls < 3 { Err(denied()) } else { Ok(()) } }, none).unwrap());
+        assert_eq!(calls, 3);
+        // denied, and the file is gone when we look again (the other program finished deleting it): not an error
+        let mut calls = 0;
+        assert!(!remove_retrying(&gone, |_| { calls += 1; Err(denied()) }, none).unwrap());
+        assert_eq!(calls, 1, "no point in waiting for a file that is not there");
+        // denied every time and the file is there: an error, after every try and no more
+        let mut calls = 0;
+        let e = remove_retrying(&here, |_| { calls += 1; Err(denied()) }, none).unwrap_err();
+        assert_eq!((e.kind(), calls), (ErrorKind::PermissionDenied, RETRIES));
+        // another kind of error is not tried again
+        let mut calls = 0;
+        assert_eq!(remove_retrying(&here, |_| { calls += 1; Err(Error::from(ErrorKind::InvalidInput)) }, none).unwrap_err().kind(), ErrorKind::InvalidInput);
+        assert_eq!(calls, 1);
+        // not there at all
+        assert!(!remove_retrying(&here, |_| Err(Error::from(ErrorKind::NotFound)), none).unwrap());
+        // the waits are really made: 20 ms doubling over four waits is 300 ms, so a retry loop with no waiting is caught
+        let started = Instant::now();
+        let _ = remove_retrying(&here, |_| Err(denied()), Duration::from_millis(20));
+        assert!(started.elapsed() >= Duration::from_millis(280), "{:?}", started.elapsed());
+        // the waits are short: a folder that can't be changed is an error within a second
+        let started = Instant::now();
+        let _ = remove_retrying(&here, |_| Err(denied()), RETRY_PAUSE);
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_swap_that_is_denied_for_a_moment_is_tried_again_and_one_that_stays_denied_leaves_nothing() {
+        use std::io::{Error, ErrorKind};
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("sonostune-swap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("p.kv");
+        let name = || dir.join(format!("p.kv.{}.tmp", std::process::id()));
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        // denied twice, then it works: the file is there and no copy is left
+        let mut calls = 0;
+        write_swapped_with(&target, "one\n", name, |a, b| { calls += 1; if calls < 3 { Err(denied()) } else { fs::rename(a, b) } }, Duration::ZERO).unwrap();
+        assert_eq!((calls, fs::read_to_string(&target).unwrap()), (3, "one\n".to_string()));
+        // denied every time: the error is the denial after every try, the old file is as it was and the copy is taken away
+        let mut calls = 0;
+        let e = write_swapped_with(&target, "two\n", name, |_, _| { calls += 1; Err(denied()) }, Duration::ZERO).unwrap_err();
+        assert_eq!((e.kind(), calls), (ErrorKind::PermissionDenied, RETRIES));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "one\n");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no copy left");
+        // the waits are made (20 ms doubling over four waits is 300 ms)
+        let started = Instant::now();
+        let _ = write_swapped_with(&target, "three\n", name, |_, _| Err(denied()), Duration::from_millis(20));
+        assert!(started.elapsed() >= Duration::from_millis(280), "{:?}", started.elapsed());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_saved_into_a_folder_that_cannot_be_changed_fails_at_once_with_the_usual_message() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = temp_store("profile-save-readonly");
+        s.save_profile("first", &vec![]).unwrap();
+        let folder = s.dir().unwrap().join("profiles");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        let can_still_write = fs::write(folder.join("probe"), "x").is_ok();
+        let started = std::time::Instant::now();
+        let result = s.save_profile("second", &vec![]);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        if !can_still_write {
+            let e = result.unwrap_err().to_string();
+            assert!(e.contains("can't save") && e.contains("second"), "{e}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+        }
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_in_a_folder_that_cannot_be_changed_is_an_error_and_not_a_long_wait() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = temp_store("profile-remove-readonly");
+        s.save_profile("stuck", &vec![]).unwrap();
+        let folder = s.dir().unwrap().join("profiles");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        // a user that may write anyway (root) can't make the folder read-only
+        let can_still_write = fs::write(folder.join("probe"), "x").is_ok();
+        let started = std::time::Instant::now();
+        let result = s.remove_profile("stuck");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        if !can_still_write {
+            let e = result.unwrap_err().to_string();
+            assert!(e.contains("can't remove the profile 'stuck'"), "{e}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+            assert_eq!(s.saved_profiles(), ["stuck"]);
+        }
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_taken_away_is_an_error_that_says_what_to_do() {
+        let s = temp_store("profile-remove-fails");
+        // a folder where the file should be: it is there, and removing it as a file fails
+        fs::create_dir_all(s.dir().unwrap().join("profiles").join("stuck.kv")).unwrap();
+        let e = s.remove_profile("stuck").unwrap_err().to_string();
+        assert!(e.contains("can't remove the profile 'stuck'") && e.contains("try again"), "{e}");
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn two_programs_removing_and_saving_profiles_at_once_lose_nothing_else() {
+        let dir = temp_store("profile-remove-race").dir().unwrap().to_path_buf();
+        FileStore::at(dir.clone()).save_profile("keep", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        let handles: Vec<_> = (0..4)
+            .map(|t| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    let store = FileStore::at(dir);
+                    let mut removed = 0;
+                    for i in 0..30 {
+                        // everyone saves and removes the same name: one removal wins each file, the others see it gone
+                        store.save_profile("shared", &vec![(Setting::Sub, Value::Level((t + i) % 5))]).unwrap();
+                        if store.remove_profile("shared").unwrap() {
+                            removed += 1;
+                        }
+                    }
+                    removed
+                })
+            })
+            .collect();
+        let removed: i32 = handles.into_iter().map(|h| h.join().unwrap()).sum();
+        // saves on top of each other count once, so only "someone removed it" is certain, and no call failed
+        assert!(removed >= 1);
+        let store = FileStore::at(dir.clone());
+        assert_eq!(store.load_profile("keep").unwrap().unwrap().len(), 1, "the other profile is untouched");
+        store.remove_profile("shared").unwrap();
+        assert_eq!(store.saved_profiles(), ["keep"]);
+        let left: Vec<_> = fs::read_dir(dir.join("profiles")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(left.iter().all(|n| n.ends_with(".kv")), "no scraps of a copy: {left:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

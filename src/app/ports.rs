@@ -627,6 +627,11 @@ pub trait Store: Send + Sync {
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()>;
     fn load_profile(&self, name: &str) -> R<Option<Sound>>;
     fn saved_profiles(&self) -> Vec<String>;
+    /// Take a saved profile away. Ok(true): it was there and is gone. Ok(false): it was not there (someone else took it
+    /// first, or there never was one), which is not a failure. A name that can't be a saved profile (a built-in one, or
+    /// one that would reach outside the profiles folder) is an error, and nothing is touched. A failed removal is an error
+    /// that says what to do. Nothing else refers to a profile through the store: callers check the rules first.
+    fn remove_profile(&self, name: &str) -> R<bool>;
     fn remember(&self, player: &Player);
     fn remembered(&self) -> Option<Player>;
     /// Keep every room of the house (replacing the last list), so a start can ask them before any search.

@@ -1582,6 +1582,8 @@ pub struct MemStore {
     /// Reading an undo step fails while this is set.
     pub fail_undo_loads: AtomicBool,
     profiles: Mutex<BTreeMap<String, Sound>>,
+    /// Removing a saved profile fails while this is set.
+    pub fail_profile_removes: AtomicBool,
     remembered: Mutex<Option<Player>>,
     house: Mutex<Vec<Player>>,
     auto: Mutex<AutoFile>,
@@ -1830,6 +1832,13 @@ impl Store for MemStore {
     }
     fn saved_profiles(&self) -> Vec<String> {
         self.profiles.lock().unwrap().keys().cloned().collect()
+    }
+    fn remove_profile(&self, name: &str) -> R<bool> {
+        crate::domain::profile::check_name(name)?;
+        if self.fail_profile_removes.load(Ordering::SeqCst) {
+            return Err(crate::i18n::msg!("store-profile-cant-remove", name = name, file = "profiles", why = "it is locked").into());
+        }
+        Ok(self.profiles.lock().unwrap().remove(name).is_some())
     }
     fn remember(&self, player: &Player) {
         *self.remembered.lock().unwrap() = Some(player.clone());

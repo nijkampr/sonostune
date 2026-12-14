@@ -63,6 +63,8 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `partly_done` | A profile or an undo only partly worked. The message names what failed |
 | `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
 | `nothing_to_undo` | This room has no undo step |
+| `no_such_profile` | `remove` found no profile you saved with that name |
+| `profile_in_use` | `remove` was refused because an automatic rule uses the profile. The message names the rules. Nothing was removed |
 | `nothing_playing` | `blind` needs your music to be playing, and nothing is |
 | `undo_unreadable` | The undo file for this room can't be read |
 | `speaker_said_no` | The speaker or a music server refused the request |
@@ -125,6 +127,8 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 - If the first read fails, the error comes as for any other command (as JSON with `--json`) and the exit code is 1.
 
 **Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
+
+**Removing a saved profile.** `sonostune remove evening --yes` takes the profile away and answers `ok` with a `message`. It needs no speaker and never changes one. Without `--yes` it asks at a terminal, and with no terminal or with `--json` it stops with `needs_yes`. The four built-in profiles can't be removed (`failed`), a name that is not saved is `no_such_profile`, and a profile that an automatic rule uses stays and gives `profile_in_use`: change or remove the rule first (`sonostune auto list` shows the numbers, `auto remove 2` takes one away). A clock rule is such a rule too. A profile that is already gone when two programs remove it at once is `no_such_profile` for the second one.
 
 **Rooms and the default speaker.** `--room` is for the one command: it doesn't change the speaker sonostune uses next time, unless none was chosen yet. `sonostune use` does change it. If two rooms have the same name, a name isn't enough: `--room` takes the address or the id instead (`rooms` shows both, as `address` and `uuid` in JSON). Undo is kept for each room on its own. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.
 

@@ -308,6 +308,13 @@ window-profiles-undo = xx: undo puts the sound back
 window-profiles-yours = xx: yours
 window-profiles-name-hint = xx: name for the current sound
 window-profiles-save = xx: save
+window-profile-remove-title = xx: Remove profile?
+# { $name } is the name of a profile you saved.
+window-profile-remove-question = xx: Remove { $name }? You can't get it back.
+window-profile-remove-it = xx: Remove
+window-profile-keep-it = xx: Keep
+# { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
+window-profile-remove-tip = xx: Remove { $name }
 
 # --- automatic profiles
 
@@ -939,6 +946,12 @@ setting-not-said = xx: this speaker did not give a usable value for { $name }. T
 setting-not-tuned = xx: This room has no Trueplay tuning yet. Tune it in the Sonos app first (Settings > System > the room > Trueplay). Trueplay tuning needs an iPhone or iPad.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
 source-queue-label = xx: queue
+# A source's name as it reads after a word like "on", "to" or "was playing". { $kind } is a key the program picks (queue, radio or other): keep the keys. { $label } is the plain name. A language that needs an article puts it in the queue and radio parts ("the queue"); the other parts keep { $label }.
+source-label-after = { $kind ->
+    [queue] xx: the queue
+    [radio] xx: the radio
+   *[other] xx: { $label }
+  }
 
 # A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
 setting-value = { $value ->
@@ -1072,6 +1085,21 @@ control-profile-partly = xx: Profile '{ $name }' was only partly applied
 control-profile-then = xx: Run it again, or run sonostune undo to put the sound back.
 control-no-profile = xx: there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = xx: saved the current sound as '{ $name }'
+# { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
+control-removed = xx: Removed the profile '{ $name }'. Nothing on the speaker changed.
+# { $name } is the name of one of the four profiles that come with sonostune.
+control-remove-built-in = xx: '{ $name }' is one of the four profiles that come with sonostune, so it can't be removed. Only a profile you saved yourself can be.
+# { $name } is the name typed. { $saved } is the saved profile with the same letters in another case, spelled as it is saved.
+control-remove-other-case = xx: There is no saved profile called '{ $name }', but there is one called '{ $saved }'. Nothing was removed. Type the name exactly as it is saved, then try again.
+# { $name } is the name of a profile.
+control-remove-no-profile = xx: There is no saved profile called '{ $name }', so nothing was removed. sonostune profiles lists the ones you saved.
+# { $number } is the place of an automatic rule in the list. { $rule } says what the rule does.
+control-remove-rule = xx: rule { $number } ({ $rule })
+# { $name } is the name of a profile. { $count } is how many automatic rules use it. { $rules } lists them, like: rule 2 (...) and rule 5 (...).
+control-remove-in-use = { $count ->
+    [one] xx: The profile '{ $name }' is used by { $rules }, so it was not removed. Change or remove that rule first, then try again.
+   *[other] xx: The profile '{ $name }' is used by { $rules }, so it was not removed. Change or remove those rules first, then try again.
+  }
 control-no-tv-input = xx: This speaker has no TV input, so there is nothing to switch back to. Pick a soundbar (an Arc, Beam or Ray, for example) with --room, or choose the source in the Sonos app.
 control-source-tv = xx: source -> TV
 # { $room } is the room name. A speaker without a line-in (a cable socket) has nothing to switch to.
@@ -1570,14 +1598,16 @@ measure-cant-check-group = xx: Couldn't check whether { $room } is grouped with 
 measure-internal-group = xx: sonostune hit an internal error while taking the room out of its group
 measure-internal = xx: sonostune hit an internal error during the measurement
 measure-in-group = xx: { $room } is in its group.
-# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
 measure-not-back-source = { $kind ->
+    [queue] xx: The speaker is not back on { $label }. Switch it back in the Sonos app.
     [session] xx: The speaker is not back on { $label }. Start it again in its app. If it does not start, choose the speaker again in that app.
    *[other] xx: The speaker is not back on { $label }. Switch it back in the Sonos app.
   }
 
-# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session or other): keep the keys.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
 measure-still-noise = { $kind ->
+    [queue] xx: The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
     [session] xx: The speaker is still on the test noise. Start { $label } again in its app. If it does not start, choose the speaker again in that app.
    *[other] xx: The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
   }
@@ -1633,6 +1663,9 @@ store-tuning-cant-use = xx: can't use { $file }: { $why } Pick a file made by { 
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-read = xx: can't read the profile '{ $name }' ({ $file }: { $why }). Check that you can read that file, then try again.
+
+# { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
+store-profile-cant-remove = xx: can't remove the profile '{ $name }' ({ $file }: { $why }). Check that sonostune may change that file, then try again.
 
 # { $file } is a path. { $why } is the reason from the computer.
 store-cant-read-file = xx: can't read { $file }: { $why }. Check that you can read that file, then try again.
@@ -3588,8 +3621,14 @@ recover-item-announce-source = xx: what was playing
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
 recover-announce-start-by-hand = xx: { $what } was playing before the announcement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
 
-# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
-recover-measure-start-by-hand = xx: { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. The speaker is now set to { $now }. Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is the plain name of where the speaker is now, for example "TV" or "queue". { $kind } is a key the program picks (tv, line-in, queue, radio or any other): keep the keys.
+recover-measure-start-by-hand = xx: { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. { $kind ->
+    [tv] The speaker is now set to { $now }.
+    [line-in] The speaker is now set to { $now }.
+    [queue] The speaker is now set to { $now }.
+    [radio] The speaker is now set to { $now }.
+   *[other] The speaker is now set to { $now }.
+  } Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
 
 # Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement. It follows the sentence that says the measurement ended early, so it does not say that again.
 recover-measure-stopped = xx: If music was playing, it was stopped for the quiet part, and it stays stopped. Start it again yourself, in the Sonos app. If it is music from an app like Spotify, start it in that app. If it does not start, choose the speaker again in that app.
@@ -3904,6 +3943,9 @@ backup-join-skipped = xx: { $room } was not joined to { $lead } because { $lead 
 
 cli-restore-ask = xx: Put these back? Type yes to go ahead:
 cli-restore-cancelled = xx: Nothing was changed.
+# { $name } is the name of a profile. The person types yes to go ahead: keep the word yes as it is.
+cli-remove-ask = xx: Remove the profile '{ $name }'? You can't get it back. Type yes to go ahead:
+cli-remove-cancelled = xx: Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = xx: Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
 cli-restore-stopping = xx: Stopping. What was written is being put back. If you press Ctrl-C again now, it waits until everything is put back, so the rooms are not left half changed.

@@ -671,7 +671,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
                 if set.is_err() {
                     failed.push(msg!("recover-item-source", label = label.clone()));
                 }
-                info.push(msg!("recover-measure-start-by-hand", what = clean_text(what), now = label.clone()));
+                info.push(msg!("recover-measure-start-by-hand", what = clean_text(what), now = label.clone(), kind = crate::domain::player::source_kind(&target.uri).0));
             }
             // a queue or a line-in is selected again, and only the TV starts by itself
             None => {
