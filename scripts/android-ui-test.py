@@ -75,19 +75,19 @@ class Edges(unittest.TestCase):
         self.assertEqual(run_edges(FINE + [("title", (200, 90, 600, 120))], ANR.split("DISPLAY CONTENTS", 1)[0]), 1)
 
 
-def clipped_tree(clip, inside, outside):
+def clipped_tree(clip, inside, outside, kind="ListView"):
     """A sideways window with a page that clips (a ListView in the tree) at `clip`: the controls of the page are in it; the others beside it."""
     node = '<node text="%s" resource-id="" class="android.widget.Button" package="p" content-desc="" bounds="[%d,%d][%d,%d]"/>'
-    page = ('<node text="" resource-id="" class="android.widget.ListView" package="p" content-desc="" bounds="[%d,%d][%d,%d]">' % clip
+    page = ('<node text="" resource-id="" class="android.widget.%s" package="p" content-desc="" bounds="[%d,%d][%d,%d]">' % ((kind,) + clip)
             + "".join(node % ((name,) + box) for name, box in inside) + "</node>")
     return ('<hierarchy rotation="1"><node text="" resource-id="" class="android.widget.FrameLayout" package="p" content-desc="" '
-            'bounds="[0,0][2400,1080]">' + page + "".join(node % ((name,) + box) for name, box in outside) + "</node></hierarchy>")
+            'bounds="[0,0][2400,1080]">' + "".join(node % ((name,) + box) for name, box in outside) + page + "</node></hierarchy>")
 
 
-def run_clipped(clip, inside, outside, *args):
+def run_clipped(clip, inside, outside, *args, kind="ListView"):
     with tempfile.TemporaryDirectory() as d:
         paths = [os.path.join(d, "ui.xml"), os.path.join(d, "window.txt")]
-        for path, text in zip(paths, [clipped_tree(clip, inside, outside), ANR]):
+        for path, text in zip(paths, [clipped_tree(clip, inside, outside, kind), ANR]):
             with open(path, "w") as f:
                 f.write(text)
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -111,6 +111,14 @@ class ClippingPage(unittest.TestCase):
     def test_a_control_outside_the_page_is_checked_like_any_other(self):
         # the bar of the window stands beside the page, not in it
         self.assertEqual(run_clipped(PAGE, ON_PAGE, [("more", (2000, 1000, 2300, 1060))])[0], 1)
+
+    def test_only_a_clipping_view_cuts_what_is_in_it_a_plain_one_does_not(self):
+        # the same control past the page's edge, under the navigation bar: in a plain view it is drawn there, so it fails
+        # (a control of the window beside the page comes first, as the bar's places do: the drawing area is the window, not the page)
+        bar = [("more", (1800, 900, 2000, 960))]
+        self.assertEqual(run_clipped(PAGE, ON_PAGE + [PAST_THE_EDGE], bar)[0], 0)
+        self.assertEqual(run_clipped(PAGE, ON_PAGE + [PAST_THE_EDGE], bar, kind="View")[0], 1)
+        self.assertEqual(run_clipped(PAGE, ON_PAGE + [PAST_THE_EDGE], bar, kind="FrameLayout")[0], 1)
 
     def test_a_page_with_too_few_controls_is_not_ready(self):
         self.assertEqual(run_clipped(PAGE, ON_PAGE, [], (), 8)[0], 2)

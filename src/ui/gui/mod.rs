@@ -806,13 +806,18 @@ fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::Inn
     let margin = egui::Margin { left: margin(22.0, insets.left), right: margin(22.0, insets.right), top: margin(18.0, insets.top), bottom: margin(18.0, below) };
     // a margin is at most 127 points: a keyboard is taller, and the rest is taken off the page's height
     let more = (18.0 + below - 127.0).max(0.0);
-    egui::Frame::new().fill(INK).inner_margin(margin).show(ui, |ui| {
-        ui.set_min_size(ui.available_size());
-        if more > 0.0 {
+    // egui names a widget by the order its ui was made in (the count of the uis made before it in the same parent): a text box must keep its
+    // name, and so its focus and the keyboard with it, when the keyboard comes, the bar goes or the small player does. So the page has a
+    // name of its own whatever was drawn before it (a salt does not do that: the count is still in the name, a scope id is not), and
+    // what is in it is the same whatever the insets are: the room for the keyboard is always there, and is nothing when there is no keyboard
+    ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("sonostune-page")), |ui| {
+        egui::Frame::new().fill(INK).inner_margin(margin).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
             egui::Panel::bottom("keyboard-room").exact_size(more).frame(egui::Frame::new()).show_separator_line(false).show(ui, |_| {});
-        }
-        add(ui)
+            add(ui)
+        })
     })
+    .inner
 }
 
 /// `Some(Some(p))`: that room. `Some(None)`: look again. The pin next to a room moves it to the top (or back down)

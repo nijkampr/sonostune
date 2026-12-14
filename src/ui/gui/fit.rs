@@ -617,6 +617,121 @@ fn group_line() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The keyboard comes up when a text box is tapped, and the window then makes room for it (the insets change). The box must keep its focus
+/// through that: a box that loses it hides the keyboard again. egui names a widget by the order its ui was made in, so nothing that comes
+/// and goes with the keyboard, the bar or the small player may be made before the box in a way that moves the names.
+#[test]
+fn a_text_box_keeps_its_focus_when_the_keyboard_comes_and_goes_on_every_screen() {
+    in_a_copy_of_the_program("a_text_box_keeps_its_focus_when_the_keyboard_comes_and_goes_on_every_screen", keyboard_focus);
+}
+
+fn keyboard_focus() {
+    use super::shell::Insets;
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut problems = Vec::new();
+    let is_box = |n: &egui::accesskit::Node| matches!(n.role(), Role::TextInput | Role::MultilineTextInput);
+    // the phone upright, the phone sideways (the computer's layout), as Java gives the insets
+    let cases = [("upright", (360.0, 780.0), Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 24.0, keyboard: 0.0 }), ("sideways", (914.0, 411.0), Insets { left: 30.0, top: 24.0, right: 30.0, bottom: 24.0, keyboard: 0.0 })];
+    let mut tried = 0;
+    for (what, dp, insets) in cases {
+        // the address screen (no room yet), then every screen of a room
+        let mut apps: Vec<(String, super::App)> = vec![("the address screen".to_string(), super::App::for_test(super::Phase::Problem(super::Trouble { why: "no speaker".into(), upnp_off: false, not_found: true, details: None })))];
+        let screens: &[Screen] = if dp.0 < 600.0 { &SCREENS } else { &[Screen::Playing] };
+        for screen in screens {
+            let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).open_screen(*screen);
+            apps.push((format!("{screen:?}"), app));
+        }
+        for (name, mut app) in apps {
+            let window = narrow::Window::new();
+            window.context().enable_accesskit();
+            for key in FOLDS {
+                super::theme::set_open(window.context(), key, true);
+            }
+            let draw = |app: &mut super::App, insets: Insets, events: Vec<egui::Event>| {
+                super::shell::set_insets(insets.left, insets.top, insets.right, insets.bottom, insets.keyboard);
+                window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui))
+            };
+            let settle = |app: &mut super::App, insets: Insets| {
+                let waiting = Instant::now() + Duration::from_secs(5);
+                let mut frame = draw(app, insets, vec![]);
+                while matches!(&app.phase, super::Phase::Ready(s) if !s.has_read()) && Instant::now() < waiting {
+                    std::thread::sleep(Duration::from_millis(20));
+                    frame = draw(app, insets, vec![]);
+                }
+                for _ in 0..4 {
+                    frame = draw(app, insets, vec![]);
+                }
+                frame
+            };
+            let mut done = Vec::new();
+            for scroll in [0.0, 500.0, 1000.0, 1.0e6] {
+                if let super::Phase::Ready(s) = &mut app.phase {
+                    s.scroll_to(Some(scroll));
+                }
+                let frame = settle(&mut app, insets);
+                let boxes: Vec<egui::Pos2> = frame
+                    .nodes
+                    .iter()
+                    .filter(|n| is_box(n))
+                    .filter_map(|n| n.bounds())
+                    .map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+                    .filter(|p| p.x > 1.0 && p.y > 1.0 && p.x < dp.0 && p.y < dp.1 - 130.0)
+                    .collect();
+                for at in boxes {
+                    if done.iter().any(|d: &egui::Pos2| (d.x - at.x).abs() < 2.0 && (d.y - at.y).abs() < 2.0 && scroll == 0.0) {
+                        continue;
+                    }
+                    done.push(at);
+                    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                    for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                        draw(&mut app, insets, events);
+                    }
+                    settle(&mut app, insets);
+                    let Some(focused) = window.context().memory(|m| m.focused()) else {
+                        // a tap that hit something else on the way (a row under the finger): not a box of this screen
+                        continue;
+                    };
+                    tried += 1;
+                    let label = format!("{what}, {name}, scrolled to {scroll}, the box at {at:?}");
+                    // the keyboard comes up: 340 dp of it
+                    let keyboard = Insets { keyboard: 340.0, ..insets };
+                    let frame = draw(&mut app, keyboard, vec![egui::Event::Text("Z".into())]);
+                    for _ in 0..3 {
+                        draw(&mut app, keyboard, vec![]);
+                    }
+                    let now = window.context().memory(|m| m.focused());
+                    if now != Some(focused) {
+                        problems.push(format!("{label}: the box lost its focus when the keyboard came up ({focused:?} then {now:?})"));
+                    }
+                    let typed = |f: &narrow::Frame| f.nodes.iter().any(|n| is_box(n) && n.value().is_some_and(|v| v.contains('Z')));
+                    let frame2 = draw(&mut app, keyboard, vec![]);
+                    if !typed(&frame) && !typed(&frame2) {
+                        problems.push(format!("{label}: what was typed with the keyboard up did not arrive"));
+                    }
+                    // and it goes again: the box is still the one that takes text
+                    draw(&mut app, insets, vec![egui::Event::Text("Y".into())]);
+                    for _ in 0..3 {
+                        draw(&mut app, insets, vec![]);
+                    }
+                    let now = window.context().memory(|m| m.focused());
+                    if now != Some(focused) {
+                        problems.push(format!("{label}: the box lost its focus when the keyboard went ({focused:?} then {now:?})"));
+                    }
+                    window.context().memory_mut(|m| m.stop_text_input());
+                    window.context().memory_mut(|m| m.surrender_focus(focused));
+                    draw(&mut app, insets, vec![]);
+                }
+            }
+        }
+    }
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    assert!(tried >= 4, "only {tried} text boxes were found and tapped");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 #[test]
 fn the_window_puts_the_bar_the_small_player_and_the_insets_where_the_app_does() {
     in_a_copy_of_the_program("the_window_puts_the_bar_the_small_player_and_the_insets_where_the_app_does", wiring);
