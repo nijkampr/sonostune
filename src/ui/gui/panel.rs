@@ -1363,6 +1363,13 @@ impl Session {
         clean_text(&self.sp.player().room)
     }
 
+    /// The line under the room (tests): a slow machine gets the "updates every 2 seconds" note in the middle of a test.
+    #[cfg(test)]
+    pub(super) fn forget_status(&mut self) {
+        self.status = None;
+        self.live_note = None;
+    }
+
     /// Playing is made to look like a state the demo does not have (tests; the same words as SONOSTUNE_LOOK).
     #[cfg(test)]
     pub(super) fn pretend_looks(&mut self, looks: &[&str]) {
@@ -2254,7 +2261,7 @@ impl Session {
             moving: track.as_ref().is_some_and(|t| t.buttons.playing) && !lost,
             stale: track.as_ref().is_some_and(|t| t.stale),
             enabled: !busy && !held && look != pp::Look::Gone && look != pp::Look::Loading,
-            tv_check: st.as_ref().filter(|_| tv).and_then(|s| crate::app::atmos::why(s)).map(|w| (w.summary, w.causes)),
+            tv_check: st.as_ref().filter(|_| tv).and_then(crate::app::atmos::why).map(|w| (w.summary, w.causes)),
             tv_check_open: self.tv_check_open,
         };
         pp::look_for_picture(&mut model, &self.looks);

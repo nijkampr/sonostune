@@ -610,13 +610,23 @@ fn playing() {
                     session_of(&mut app).open_screen(Screen::Playing);
                     let window = narrow::Window::sized(zoom);
                     session_of(&mut app).scroll_to(Some(0.0));
-                    let (frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait);
+                    let (mut frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait);
                     let bars = super::shell::chrome_of(window.context());
                     let layout = super::shell::layout(area, points, bars);
                     let fixed_top = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
                     let what = format!("{language} {dp:?} dp, text size {zoom}, {own} own profiles");
-                    // the play or pause button is in view without scrolling
-                    let toggle = [msg!("window-strip-pause"), msg!("window-strip-play")].into_iter().find_map(|n| button_bottom(&frame, &n));
+                    // the play or pause button is in view without scrolling. After a few seconds without a notice from the speaker (a slow machine
+                    // gets there in the middle of the test) the room says "Updates every 2 seconds ..." above the song; that line is not what is
+                    // measured here, so it is taken away and the page drawn again
+                    let toggle_of = |frame: &narrow::Frame| [msg!("window-strip-pause"), msg!("window-strip-play")].into_iter().find_map(|n| button_bottom(frame, &n));
+                    let until = Instant::now() + Duration::from_secs(5);
+                    while toggle_of(&frame).is_none_or(|y| y > fixed_top + 0.5) && Instant::now() < until {
+                        session_of(&mut app).forget_status();
+                        for _ in 0..3 {
+                            frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+                        }
+                    }
+                    let toggle = toggle_of(&frame);
                     match toggle {
                         Some(y) if y <= fixed_top + 0.5 => {}
                         other => problems.push(format!("{what}: pause or play ends at {other:?}, the page at {fixed_top}")),
@@ -662,7 +672,7 @@ fn playing() {
     let until = Instant::now() + Duration::from_secs(5);
     while !session_of(&mut app).notice_up() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(20));
-        frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
     }
     frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
     match frame.nodes.iter().find(|n| n.label() == Some(said.as_str())) {

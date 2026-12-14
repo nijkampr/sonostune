@@ -44,7 +44,7 @@ pub fn rows(profiles: usize, per_row: usize) -> usize {
 
 /// The cover's side: the height that is left above the blocks under it, never under [COVER_MIN], never more than [COVER_MAX] or the width.
 pub fn cover_side(left: f32, width: f32, below: f32) -> f32 {
-    (left - below).max(COVER_MIN).min(COVER_MAX).min(width.max(0.0))
+    (left - below).clamp(COVER_MIN, COVER_MAX).min(width.max(0.0))
 }
 
 /// When the bars are drawn again: only while something plays, the window is on the screen and the phone has animations on.
@@ -306,12 +306,9 @@ fn notice(ui: &mut egui::Ui, text: &str, r: &mut Reply) {
 }
 
 fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
-    match (m.look, m.cover) {
-        (Look::Song | Look::Gone, Some(id)) => {
-            egui::Image::new((id, rect.size())).corner_radius(2).paint_at(ui, rect);
-            return;
-        }
-        _ => {}
+    if let (Look::Song | Look::Gone, Some(id)) = (m.look, m.cover) {
+        egui::Image::new((id, rect.size())).corner_radius(2).paint_at(ui, rect);
+        return;
     }
     ui.painter().rect(rect, 2, INK_2, Stroke::new(1.0, LINE), StrokeKind::Inside);
     match m.look {
@@ -466,8 +463,7 @@ fn icon_button(ui: &mut egui::Ui, centre: egui::Pos2, side: f32, name: &str, kin
         p.rect_stroke(rect.expand(2.0), 2, Stroke::new(2.0, PAPER), StrokeKind::Outside);
     }
     r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
-    let clicked = r.clone().on_hover_text(name).clicked();
-    clicked
+    r.clone().on_hover_text(name).clicked()
 }
 
 #[derive(Clone, Copy)]
