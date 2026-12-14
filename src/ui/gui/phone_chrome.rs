@@ -192,7 +192,7 @@ fn back_key() -> egui::Id {
     egui::Id::NULL.with("sonostune-back-arrow")
 }
 
-/// The page that is drawn now has a way back at the top, next to its heading: `page` is the name of the page it goes back to. The window
+/// The page that is drawn now has a way back at the top, next to its heading: `name` is the arrow's name, a whole message (see `Screen::back_name`). The window
 /// says it before it draws the page, and takes the press with [back_pressed] after (the heading is drawn by the page itself).
 pub fn set_back(ctx: &egui::Context, page: Option<String>) {
     ctx.data_mut(|d| d.insert_temp(back_key(), page));
@@ -203,50 +203,87 @@ pub fn back_pressed(ctx: &egui::Context) -> bool {
     ctx.data_mut(|d| d.remove_temp::<bool>(back_key().with("pressed"))).unwrap_or(false)
 }
 
-/// The way back: an arrow in a square [TOUCH] on each side, named for a screen reader by the page it goes to.
-fn back_arrow(ui: &mut egui::Ui, page: &str) -> Response {
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(super::phone::TOUCH, super::phone::TOUCH), Sense::click());
+/// The way back: an arrow in a square [TOUCH] on each side, named for a screen reader by the page it goes to. The arrow itself stands where the
+/// page's text starts, and the square reaches [IN_THE_MARGIN] into the margin of the page, so the heading can stand close to it.
+fn back_arrow(ui: &mut egui::Ui, page: &str, middle: egui::Pos2) -> Response {
+    let rect = Rect::from_center_size(egui::pos2(middle.x + ARROW_AT, middle.y), egui::vec2(super::phone::TOUCH, super::phone::TOUCH));
+    // the page clips what is drawn and pressed at its own edge, which is where the margin starts
+    ui.set_clip_rect(ui.clip_rect().union(rect));
+    let r = ui.interact(rect, ui.auto_id_with("back-arrow"), Sense::click());
     let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { MUTED } else { PAPER });
-    // at the left of its square, so it stands where the page's text starts
-    let c = egui::pos2(rect.left() + 8.0, rect.center().y);
+    let c = egui::pos2(middle.x + 4.0, middle.y);
     ui.painter().line_segment([egui::pos2(c.x + 4.0, c.y - 8.0), egui::pos2(c.x - 4.0, c.y)], stroke);
     ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y), egui::pos2(c.x + 4.0, c.y + 8.0)], stroke);
     focus_ring(ui, &r, rect);
-    let name = msg!("window-phone-back-to", page = page);
+    let name = page;
     let enabled = ui.is_enabled();
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));
-    r.on_hover_text(name.clone())
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    r.on_hover_text(name.to_string())
 }
 
-/// The name of a screen at the top of its page: Archivo, 24, and a heading for a screen reader (and for the emulator test, which knows
-/// a screen by it). A page with a way back (see [set_back]) has the arrow before it, the heading beside it.
+/// How far the square of the way back reaches into the margin of the page, to the left of where the page's text starts.
+const IN_THE_MARGIN: f32 = 12.0;
+/// Where the middle of the square is, from the left of the page's text.
+const ARROW_AT: f32 = super::phone::TOUCH / 2.0 - IN_THE_MARGIN;
+/// The gap between the square of the way back and the heading beside it.
+const HEADING_GAP: f32 = 2.0;
+/// The size of a screen's name, and the least it shrinks to when its longest word does not fit the width (as the bar's words do).
+const TITLE: f32 = 24.0;
+const TITLE_LEAST: f32 = 12.0;
+
+/// A heading of a page as many lines as it needs, in the size that keeps every word whole (see [super::theme::heading_size]); a single word
+/// that does not fit even at the least size is cut short with "..." and is the only thing that is.
+fn heading_in(ui: &mut egui::Ui, rect: Rect, text: &str, size: f32, fits: bool) -> Response {
+    let rich = super::theme::big(text, size);
+    let label = if fits { egui::Label::new(rich).wrap() } else { egui::Label::new(rich).truncate() };
+    // (not `ui.put`: that centres what it puts in the rectangle)
+    let r = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| ui.add(label.selectable(false))).inner;
+    r.widget_info(|| WidgetInfo::labeled(Role::Heading, true, text));
+    r
+}
+
+/// How tall a heading is when it has `width` to wrap in.
+fn heading_height(ui: &egui::Ui, text: &str, size: f32, width: f32) -> f32 {
+    egui::WidgetText::from(super::theme::big(text, size)).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body).size().y
+}
+
+/// The name of a screen at the top of its page: Archivo, 24 (less when a word of it would not fit), and a heading for a screen reader (and for
+/// the emulator test, which knows a screen by it). A page with a way back (see [set_back]) has the arrow before it, the heading beside it on
+/// the same middle line; when the longest word of the heading does not fit beside the arrow (the largest text), the arrow has a row of its own.
 pub fn screen_title(ui: &mut egui::Ui, text: &str) -> Response {
+    use super::theme::heading_size;
     ui.add_space(4.0);
     let page = ui.ctx().data(|d| d.get_temp::<Option<String>>(back_key())).flatten();
-    let heading = |ui: &mut egui::Ui| {
-        let r = ui.add(egui::Label::new(super::theme::big(text, 24.0)).wrap().selectable(false));
-        r.widget_info(|| WidgetInfo::labeled(Role::Heading, true, text));
-        r
-    };
+    let width = ui.available_width();
+    let left = ui.max_rect().left();
+    let touch = super::phone::TOUCH;
+        let (size, fits) = heading_size(ui, text, TITLE, TITLE_LEAST, width);
     let r = match page {
-        None => heading(ui),
+        None => {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(width, heading_height(ui, text, size, width)), Sense::hover());
+            heading_in(ui, rect, text, size, fits)
+        }
         Some(page) => {
-            // beside the heading when its longest word fits there; at the largest text it does not, and the arrow has a row of its own above it
-            let widest = text.split_whitespace().map(|w| super::theme::width_of(ui, super::theme::big(w, 24.0))).fold(0.0, f32::max);
-            let press = |ui: &mut egui::Ui| {
-                if back_arrow(ui, &page).clicked() {
+            let name = page;
+            let beside = width - (touch - IN_THE_MARGIN) - HEADING_GAP;
+            let (size_beside, fits_beside) = heading_size(ui, text, TITLE, TITLE_LEAST, beside);
+            let pressed = |ui: &mut egui::Ui, middle: egui::Pos2| {
+                if back_arrow(ui, &name, middle).clicked() {
                     ui.ctx().data_mut(|d| d.insert_temp(back_key().with("pressed"), true));
                 }
             };
-            if ui.available_width() - super::phone::TOUCH - 8.0 >= widest {
-                ui.horizontal(|ui| {
-                    press(ui);
-                    ui.vertical(heading).inner
-                })
-                .inner
+            if fits_beside {
+                let h = heading_height(ui, text, size_beside, beside).max(touch);
+                let (row, _) = ui.allocate_exact_size(egui::vec2(width, h), Sense::hover());
+                pressed(ui, egui::pos2(left, row.center().y));
+                let hh = heading_height(ui, text, size_beside, beside);
+                let rect = Rect::from_min_size(egui::pos2(left + touch - IN_THE_MARGIN + HEADING_GAP, row.center().y - hh / 2.0), egui::vec2(beside, hh));
+                heading_in(ui, rect, text, size_beside, true)
             } else {
-                press(ui);
-                heading(ui)
+                let (row, _) = ui.allocate_exact_size(egui::vec2(width, touch), Sense::hover());
+                pressed(ui, egui::pos2(left, row.center().y));
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(width, heading_height(ui, text, size, width)), Sense::hover());
+                heading_in(ui, rect, text, size, fits)
             }
         }
     };
@@ -459,54 +496,114 @@ mod tests {
         assert!(contrast(EDGE, INK_2) >= 3.0);
     }
 
+    /// The pages that have a title of their own at the top, and so go through `screen_title`.
+    fn titles() -> Vec<String> {
+        use super::super::phone::Screen;
+        [Screen::Sound, Screen::Sleep, Screen::More, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure, Screen::Queue].iter().map(|s| s.title()).collect()
+    }
+
+    /// A title as the page draws it: inside the margin of the page, in a window `points` wide.
+    fn title_in(window: &narrow::Window, points: f32, text: &str) -> narrow::Frame {
+        narrow::settled(window, points, &mut |ui| {
+            egui::Frame::new().inner_margin(22).show(ui, |ui| {
+                screen_title(ui, text);
+            });
+        })
+    }
+
     #[test]
     fn a_page_with_a_way_back_has_an_arrow_named_for_where_it_goes_and_a_tap_on_it_says_so() {
         let window = narrow::Window::new();
         open_tree(&window);
         let ctx = window.context().clone();
-        set_back(&ctx, Some("more".into()));
-        let frame = narrow::settled(&window, 360.0, &mut |ui| {
-            screen_title(ui, "Alarms");
-        });
-        let node = named(&frame, &msg!("window-phone-back-to", page = "more")).expect("the arrow is in the tree");
+        let name = msg!("window-phone-back-to-more");
+        set_back(&ctx, Some(name.clone()));
+        let frame = title_in(&window, 360.0, "Alarms");
+        let node = named(&frame, &name).expect("the arrow is in the tree");
         assert_eq!(node.role(), Role::Button);
         assert_eq!(named(&frame, "Alarms").map(|n| n.role()), Some(Role::Heading), "and the heading is still a heading, next to it");
         assert!(frame.pressable.iter().all(|r| r.height() >= 48.0 && r.width() >= 48.0), "a finger can hit it: {:?}", frame.pressable);
-        // the arrow is at the left and the heading right of it, on one row
-        let arrow = frame.pressable[0];
-        let (heading, _) = frame.words.iter().find(|(_, t)| t.to_lowercase() == "alarms").expect("the heading is drawn");
-        assert!(heading.left() >= arrow.right() - 0.5 && (heading.center().y - arrow.center().y).abs() < 20.0, "{heading:?} beside {arrow:?}");
         // a tap on it is the way back; nothing is pressed until then
+        let arrow = frame.pressable[0];
         assert!(!back_pressed(&ctx));
         window.tap(arrow.center(), &mut |ui| {
-            screen_title(ui, "Alarms");
+            egui::Frame::new().inner_margin(22).show(ui, |ui| {
+                screen_title(ui, "Alarms");
+            });
         });
         assert!(back_pressed(&ctx), "the tap was taken");
         assert!(!back_pressed(&ctx), "once");
+        // a tap on the part of its square that is in the margin of the page is the way back too (the page clips at the margin, as a scroll area does)
+        window.tap(egui::pos2(arrow.left() + 2.0, arrow.center().y), &mut |ui| {
+            egui::Frame::new().inner_margin(22).show(ui, |ui| {
+                ui.set_clip_rect(ui.max_rect());
+                screen_title(ui, "Alarms");
+            });
+        });
+        assert!(back_pressed(&ctx), "a tap in the margin, where the square reaches, was not taken");
         // a page that does not have one draws no arrow
         set_back(&ctx, None);
-        let frame = narrow::settled(&window, 360.0, &mut |ui| {
-            screen_title(ui, "Sound");
-        });
+        let frame = title_in(&window, 360.0, "Sound");
         assert!(frame.pressable.is_empty(), "{:?}", frame.pressable);
     }
 
     #[test]
-    fn a_long_title_wraps_beside_the_arrow_at_the_largest_text_and_nothing_is_cut() {
+    fn the_arrow_and_the_heading_stand_on_one_middle_line_and_the_heading_is_close_to_the_arrow() {
+        let window = narrow::Window::new();
+        for text in ["Alarms", "Automatic profiles and everything else that can be set there"] {
+            set_back(window.context(), None);
+            let plain = title_in(&window, 360.0, text);
+            let (start, _) = plain.words.iter().find(|(_, t)| t.to_lowercase().starts_with(&text.to_lowercase()[..4])).expect("the heading is drawn");
+            set_back(window.context(), Some(msg!("window-phone-back-to-more")));
+            let frame = title_in(&window, 360.0, text);
+            let arrow = frame.pressable[0];
+            let (heading, _) = frame.words.iter().find(|(_, t)| t.to_lowercase().starts_with(&text.to_lowercase()[..4])).expect("the heading is drawn");
+            assert!((heading.center().y - arrow.center().y).abs() <= 1.5, "{text:?}: the heading's middle {} and the arrow's {}", heading.center().y, arrow.center().y);
+            assert!(heading.left() - start.left() <= 40.0, "{text:?}: the heading starts {} from where the page's text starts", heading.left() - start.left());
+            assert!(heading.left() >= arrow.right() - 0.5, "{text:?}: the heading is under the arrow's square");
+            // the square is a finger wide and reaches into the margin, so the arrow itself stands where the page's text starts
+            assert!(arrow.width() >= 48.0 && arrow.height() >= 48.0 && arrow.left() < start.left() && arrow.left() >= start.left() - 14.0, "{text:?}: {arrow:?} next to {start:?}");
+        }
+    }
+
+    #[test]
+    fn at_the_largest_text_no_title_breaks_inside_a_word_in_english_or_dutch() {
         for language in ["en", "nl"] {
             crate::i18n::tests::in_language(language, || {
                 let window = narrow::Window::sized(2.0);
+                // 360 points of the phone at the largest text size
                 let points = 360.0 / super::super::phone::layout_zoom_for(2.0);
-                set_back(window.context(), Some("more".into()));
-                let frame = narrow::settled(&window, points, &mut |ui| {
-                    screen_title(ui, &super::super::phone::Screen::Automatic.title());
-                });
-                assert!(frame.cut.is_empty(), "{language}: {:?}", frame.cut);
-                assert!(frame.reach <= points + 1.5, "{language}: reaches {} of {points}", frame.reach);
-                // the arrow has a row of its own when its heading's longest word does not fit beside it: still there, still a finger wide
-                assert!(frame.pressable.iter().any(|r| r.height() >= 48.0 && r.width() >= 48.0), "{language}: {:?}", frame.pressable);
+                for with_arrow in [false, true] {
+                    set_back(window.context(), with_arrow.then(|| msg!("window-phone-back-to-more")));
+                    for title in titles() {
+                        let frame = title_in(&window, points, &title);
+                        let heading_rows: Vec<&String> = frame.rows.iter().filter(|r| title.to_uppercase().contains(r.as_str())).collect();
+                        for word in title.to_uppercase().split_whitespace() {
+                            assert!(heading_rows.iter().any(|r| r.split_whitespace().any(|w| w == word)), "{language} {title:?} (arrow {with_arrow}): {word} is broken inside, the rows are {:?}", frame.rows);
+                        }
+                        assert!(frame.cut.is_empty(), "{language} {title:?}: cut {:?}", frame.cut);
+                        assert!(frame.reach <= points + 0.5, "{language} {title:?}: reaches {} of {points}", frame.reach);
+                    }
+                }
             });
         }
+    }
+
+    #[test]
+    fn a_heading_shrinks_before_it_breaks_a_word_and_only_a_word_that_never_fits_is_cut() {
+        let window = narrow::Window::sized(2.0);
+        let points = 360.0 / super::super::phone::layout_zoom_for(2.0);
+        set_back(window.context(), None);
+        // a word of ordinary length: whole, uncut, and a smaller heading than at the normal text size
+        let ordinary = title_in(&window, points, "Measure");
+        assert!(ordinary.cut.is_empty() && ordinary.rows.iter().any(|r| r == "MEASURE"), "{:?} {:?}", ordinary.cut, ordinary.rows);
+        // two words wrap between the words
+        let two = title_in(&window, points, "Automatic profiles");
+        assert!(two.cut.is_empty() && two.rows.iter().all(|r| r.split_whitespace().all(|w| w == "AUTOMATIC" || w == "PROFILES")), "{:?}", two.rows);
+        // one word that does not fit even at the least size is cut short with the ellipsis, and it is the only thing that is
+        let never = title_in(&window, points, "Supercalifragilisticexpialidocious");
+        assert_eq!(never.cut.len(), 1, "{:?}", never.cut);
+        assert!(never.reach <= points + 0.5, "reaches {} of {points}", never.reach);
     }
 
     #[test]

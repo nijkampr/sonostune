@@ -20,8 +20,10 @@ Only the standard library; the emulator test runs it as `python3 -I scripts/andr
   above-ime <ui.xml> <window.txt> <package>
                                        fail when the text box lies under the keyboard, or the keyboard is showing and has no frame;
                                        2 while no keyboard shows yet
-  edges <ui.xml> <window.txt> <package> <portrait|landscape> [density]
-                                       fail when a control is drawn under the status bar or the navigation bar
+  edges <ui.xml> <window.txt> <package> <portrait|landscape> [density [least [word]...]]
+                                       fail when a control is drawn under the status bar or the navigation bar; 2 (not ready yet) while
+                                       fewer than <least> named controls show or none is named by one of the words (the page is not
+                                       filled in yet). What a clipping page lists past its edge is not counted as drawn
 
 Exit codes: 0 found or fine, 1 not found or a real problem, 2 not ready yet (try again: no tree, or not turned yet),
 3 (place only) the control is there but must be scrolled, so the word on stdout is down, up or unknown.
@@ -58,6 +60,31 @@ def nodes(path, package):
     return [n.attrib for n in tree.iter("node") if n.get("package") == package]
 
 
+def placed(path, package):
+    """Every control of the window as (attributes, rect). What lies in a clipping view (the page: a ScrollView, which the tree shows as a
+    ListView) is cut to that view: the tree also lists the first control past its edge, so a screen reader can scroll to it, and that one
+    is not drawn there. A control that lies wholly outside the view it is in has rect None."""
+    tree = load(path)
+    if tree is None:
+        return None
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    out = []
+    for n in tree.iter("node"):
+        if n.get("package") != package:
+            continue
+        r = rect(n.get("bounds"))
+        up = parents.get(n)
+        while r and up is not None:
+            c = rect(up.get("bounds"))
+            if c and "ListView" in up.get("class", "") and c[2] > c[0] and c[3] > c[1]:
+                r = (max(r[0], c[0]), max(r[1], c[1]), min(r[2], c[2]), min(r[3], c[3]))
+                if r[2] <= r[0] or r[3] <= r[1]:
+                    r = None
+            up = parents.get(up)
+        out.append((n.attrib, r))
+    return out
+
+
 def drawing_area(path, package):
     """The place the window draws in: the first view with a size above the first control with a name."""
     tree = load(path)
@@ -70,7 +97,8 @@ def drawing_area(path, package):
             up = parents.get(n)
             while up is not None:
                 r = rect(up.get("bounds"))
-                if r and r[2] > r[0] and r[3] > r[1]:
+                # (the page that clips is not the window: the bar of the window stands beside it)
+                if r and r[2] > r[0] and r[3] > r[1] and "ListView" not in up.get("class", ""):
                     return r
                 up = parents.get(up)
     return None
@@ -197,6 +225,8 @@ def screen_of(found):
     if items is None:
         return None
     top = fixed_top(found)
+    # (the tree does not tell a heading from a view that has the same name: a room named exactly "Sound" or "Queue", shown as a name in a
+    # View on the page, is taken for that screen's heading. The demo and the fake speaker have no such rooms, and the test only looks for the screen it just opened)
     names = {v: k for k, v in HEADINGS.items()}
     best = None
     for n in found:
@@ -322,13 +352,17 @@ def tree_bars(found):
     return out
 
 
-def edges(ui, window, package, orientation, density):
-    found = nodes(ui, package)
-    if not found:
+def edges(ui, window, package, orientation, density, needs=(), least=0):
+    """needs: names of which at least one must be among the controls (the page is filled in: a known control is there); least: how many
+    named controls the page must have. Both are 'not ready yet' (2) while the page is not there, so a page that is still reading the
+    speaker is not taken for a checked one."""
+    placed_all = placed(ui, package)
+    if not placed_all:
         print("not ready: no window tree")
         return 2
-    rects = [(n, rect(n.get("bounds"))) for n in found]
-    rects = [(n, r) for n, r in rects if r]
+    found = [n for n, _ in placed_all]
+    # what is not drawn (outside the clip of the page, or empty bounds) is left out
+    rects = [(n, r) for n, r in placed_all if r and rect(n.get("bounds"))]
     width = max(r[2] for _, r in rects)
     height = max(r[3] for _, r in rects)
     if (width > height) != (orientation == "landscape"):
@@ -360,8 +394,12 @@ def edges(ui, window, package, orientation, density):
         r = (max(r[0], area[0]), max(r[1], area[1]), min(r[2], area[2]), min(r[3], area[3]))
         if name_of(n) and r[2] > r[0] and r[3] > r[1] and (r[2] - r[0]) * (r[3] - r[1]) < 0.9 * width * height:
             content.append((n, r))
-    if len(content) < 3:
-        print(f"not ready: only {len(content)} named controls in the tree")
+    if len(content) < max(3, least):
+        print(f"not ready: only {len(content)} named controls in the tree, the page has at least {max(3, least)}")
+        return 2
+    names = {name_of(n).lower() for n, _ in content}
+    if needs and not names & {w.lower() for w in needs}:
+        print(f"not ready: none of {', '.join(needs)} is among the controls yet")
         return 2
     bad = [(name_of(n), r, bar) for n, r in content for bar, fs in frames.items() for f in fs if meets(r, f)]
     for label, r, bar in bad:
@@ -448,7 +486,7 @@ def main(argv):
         if argv[0] == "above-ime":
             return above_ime(argv[1], argv[2], argv[3])
         if argv[0] == "edges":
-            return edges(argv[1], argv[2], argv[3], argv[4], int(argv[5]) if len(argv) > 5 else 0)
+            return edges(argv[1], argv[2], argv[3], argv[4], int(argv[5]) if len(argv) > 5 else 0, tuple(argv[7:]), int(argv[6]) if len(argv) > 6 else 0)
     except IndexError:
         pass
     print(__doc__)

@@ -1315,6 +1315,13 @@ impl Session {
         }
     }
 
+    /// The other rooms of the house, and the rooms this one plays together with (tests): the demo has one room.
+    #[cfg(test)]
+    pub(super) fn pretend_rooms(&mut self, others: &[&str], together: &[&str]) {
+        self.rooms = others.iter().enumerate().map(|(i, r)| Player::new(&format!("192.0.2.{}", 20 + i), &format!("RINCON_TEST{i}"), r)).collect();
+        self.pretend_state(|st| st.grouped_with = together.iter().map(|r| r.to_string()).collect());
+    }
+
     /// An announcement holds the room, as one that runs does (tests).
     #[cfg(test)]
     pub(super) fn pretend_announcing(&mut self, on: bool) {
@@ -1950,15 +1957,12 @@ impl Session {
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
         };
-        if shell == Shell::Phone {
-            // a screen reader is told that the page is cut off at its edges: what is scrolled out of sight (under the bar and the small player too) is not offered as there
-            ui.scope_builder(egui::UiBuilder::new().id_salt("phone-page"), |ui| {
-                phone_chrome::cut_off_at_the_edges(ui);
-                show(ui)
-            });
-        } else {
-            show(ui);
-        }
+        // a screen reader is told that the page is cut off at its edges: what is scrolled out of sight (under the bar and the small player on the
+        // phone, under the system bars on a phone turned sideways) is not offered as there. The computer's window says so too: it costs nothing
+        ui.scope_builder(egui::UiBuilder::new().id_salt("clipped-page"), |ui| {
+            phone_chrome::cut_off_at_the_edges(ui);
+            show(ui)
+        });
 
         self.sync_auto(&ctx, false);
         self.flush(&ctx);
@@ -2047,7 +2051,7 @@ impl Session {
         let mut switch_room = false;
         // a page under More, and the queue, have a way back at the top, drawn with their heading
         let page = self.nav.screen();
-        phone_chrome::set_back(ui.ctx(), page.has_back_arrow().then(|| self.nav.back_target()).flatten().map(|to| to.title()));
+        phone_chrome::set_back(ui.ctx(), page.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
         for part in phone::parts(page, self.running()) {
             match part {
                 Part::Title => {
@@ -2065,7 +2069,7 @@ impl Session {
                     // the one volume slider moves the whole group: say who is in it
                     let mates: Vec<String> = self.state.as_ref().map(|st| st.grouped_with.iter().map(|m| clean_text(m)).collect()).unwrap_or_default();
                     if !mates.is_empty() {
-                        ui.add(egui::Label::new(mono(msg!("window-plays-together", rooms = mates.join(", "))).color(PAPER)).wrap());
+                        ui.add(egui::Label::new(mono(msg!("window-plays-together", rooms = crate::i18n::list_and(&mates))).color(PAPER)).wrap());
                     }
                     ui.response()
                 }
@@ -2368,7 +2372,7 @@ impl Session {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if !mates.is_empty() {
-                ui.label(mono(msg!("window-plays-together", rooms = mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>().join(", "))).color(PAPER));
+                ui.label(mono(msg!("window-plays-together", rooms = crate::i18n::list_and(&mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>()))).color(PAPER));
                 if toggle(ui, &msg!("window-leave-group"), false).on_hover_text(msg!("window-leave-group-tip")).clicked() {
                     cmd = Some(Cmd::Ungroup);
                 }

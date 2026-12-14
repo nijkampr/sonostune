@@ -206,8 +206,9 @@ window-phone-more-tip = Kamers, wekkers, favorieten en de rest.
 # The hover texts of two rows in the list under "more".
 window-phone-rooms-tip = Groepeer kamers, verplaats de muziek, zet overal op pauze, stel het volume per kamer in en wissel van kamer.
 window-phone-measure-tip = Meet hoe de kamer klinkt, zet je zitplekken op de kaart en doe de blinde test.
-# The way back at the top of a page under "more" and of the queue: the name for a screen reader and the hover text. { $page } is the name of the page it goes back to (playing or more).
-window-phone-back-to = Terug naar { $page }
+# The way back at the top of a page under "more" and of the queue: the name for a screen reader and the hover text. One message for each page it goes back to.
+window-phone-back-to-playing = Terug naar Afspelen
+window-phone-back-to-more = Terug naar Meer
 # What a screen reader adds to the room's name at the top of the player, which opens the list of rooms.
 window-phone-room-open = Tik om van kamer te wisselen of kamers te groeperen.
 # The small player above the bar: a tap beside its pause button opens the player. The first is the name for a screen reader, short.
@@ -222,7 +223,7 @@ window-phone-sleep-none = Er is geen slaaptimer ingesteld. Kies hoe lang de muzi
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
-# { $rooms } is the names of the other rooms, separated by commas, for example "Kitchen, Den".
+# { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = speelt samen met { $rooms }
 window-leave-group = groep verlaten
 window-leave-group-tip = Weer apart spelen in deze kamer.

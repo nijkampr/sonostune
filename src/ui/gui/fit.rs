@@ -434,6 +434,189 @@ fn phone_frame(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), zo
     (frame, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height)), points)
 }
 
+/// The wide window (a phone turned sideways is 914 points wide, so the computer's layout shows) with the phone's insets: nothing a person
+/// reads or taps may lie under the status bar, the navigation bar, the camera hole or the keyboard. What the page clips is cut to the page,
+/// as Android does (the tree also lists the first control past the edge of a page, so a screen reader can scroll to it).
+#[test]
+fn the_wide_window_keeps_every_control_inside_the_insets_of_a_phone_turned_sideways() {
+    in_a_copy_of_the_program("the_wide_window_keeps_every_control_inside_the_insets_of_a_phone_turned_sideways", wide);
+}
+
+fn wide() {
+    use super::shell::Insets;
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let dp = (914.0, 411.0);
+    let sides = Insets { left: 30.0, top: 24.0, right: 30.0, bottom: 24.0, keyboard: 0.0 };
+    let window = narrow::Window::new();
+    let mut problems = Vec::new();
+    let play_or_pause = [msg!("window-strip-pause"), msg!("window-strip-play")];
+    let frame_of = |app: &mut super::App, insets: Insets, events: Vec<egui::Event>| {
+        super::shell::set_insets(insets.left, insets.top, insets.right, insets.bottom, insets.keyboard);
+        window.context().enable_accesskit();
+        let waiting = Instant::now() + Duration::from_secs(5);
+        let mut frame;
+        loop {
+            frame = window.frame_in(dp.0, dp.1, events.clone(), &mut |ui| app.draw(ui));
+            if (session_of(app).has_read() && frame.nodes.iter().any(|n| n.label().is_some_and(|l| play_or_pause.iter().any(|p| p.eq_ignore_ascii_case(l))))) || Instant::now() > waiting {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for _ in 0..4 {
+            frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        }
+        frame
+    };
+    // the controls of a frame that lie outside what the phone keeps clear for the window (or the clip of a page that is not all in view)
+    let outside = |frame: &narrow::Frame, insets: Insets| -> Vec<String> {
+        let keep = egui::Rect::from_min_max(egui::pos2(insets.left, insets.top), egui::pos2(dp.0 - insets.right, dp.1 - insets.bottom.max(insets.keyboard)));
+        let rect_of = |n: &egui::accesskit::Node| n.bounds().map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)));
+        let clips: Vec<(egui::Rect, Vec<egui::accesskit::NodeId>)> = frame
+            .tree
+            .iter()
+            .filter(|(_, n)| n.role() == Role::ScrollView && n.clips_children())
+            .filter_map(|(id, n)| rect_of(n).map(|r| (r, below(&frame.tree, *id))))
+            .collect();
+        let mut out = Vec::new();
+        if clips.is_empty() {
+            out.push("the page does not say it is clipped, so what is scrolled out of sight is listed under the bars".to_string());
+        }
+        for (r, _) in &clips {
+            if !keep.expand(0.5).contains_rect(*r) {
+                out.push(format!("the page's clip {r:?} reaches outside {keep:?}"));
+            }
+        }
+        for (id, n) in &frame.tree {
+            let Some(mut r) = rect_of(n) else { continue };
+            let named = n.label().or_else(|| n.value()).is_some_and(|t| !t.trim().is_empty());
+            if !named || n.role() == Role::Window || r.width() <= 0.0 || r.height() <= 0.0 || r.width() >= dp.0 {
+                continue;
+            }
+            if let Some((clip, _)) = clips.iter().find(|(_, inside)| inside.contains(id)) {
+                r = r.intersect(*clip);
+                if r.width() <= 0.0 || r.height() <= 0.0 {
+                    continue;
+                }
+            }
+            if !keep.expand(0.5).contains_rect(r) {
+                out.push(format!("{:?} at {r:?} is outside {keep:?}", n.label().or_else(|| n.value())));
+            }
+        }
+        out
+    };
+    // the room as the window shows it, then with each end of the page in view, with the keyboard up, and with a question open
+    let keyboard = Insets { keyboard: 200.0, ..sides };
+    let check = |what: &str, frame: &narrow::Frame, insets: Insets| -> Vec<String> { outside(frame, insets).into_iter().map(|p| format!("{what}: {p}")).collect() };
+    for (what, insets) in [("with the phone's bars on all four sides", sides), ("with the keyboard up", keyboard), ("with no insets, as on a computer", Insets::default())] {
+        for end in [0.0, 1.0e6] {
+            session_of(&mut app).scroll_to(Some(end));
+            let frame = frame_of(&mut app, insets, vec![]);
+            problems.extend(check(&format!("{what}, scrolled to {end}"), &frame, insets));
+        }
+    }
+    session_of(&mut app).scroll_to(None);
+    let frame = frame_of(&mut app, sides, vec![]);
+    if frame.nodes.iter().any(|n| n.role() == Role::Tab) {
+        problems.push("the computer's layout has the phone's bar".to_string());
+    }
+    // the menu of the join button (the demo has one room: the others are made up)
+    session_of(&mut app).pretend_rooms(&["Kitchen", "Den"], &[]);
+    // (the button is below the first screenful of a window this low)
+    session_of(&mut app).scroll_to(Some(250.0));
+    let join = msg!("window-join");
+    let join = join.trim_end_matches(['.', '…']).to_lowercase();
+    let frame = frame_of(&mut app, sides, vec![]);
+    match frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.to_lowercase().starts_with(&join))).and_then(|n| n.bounds()) {
+        Some(b) => {
+            let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+            }
+            let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            if !session_of(&mut app).question_open(window.context()) {
+                problems.push("the join button did not open its menu".to_string());
+            }
+            if !frame.nodes.iter().any(|n| n.label() == Some("Kitchen")) {
+                problems.push("the join menu does not list the other rooms".to_string());
+            }
+            problems.extend(check("with the join menu open", &frame, sides));
+        }
+        None => problems.push(format!("the join button is not in the window, which has {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>())),
+    }
+    // a question from another app's session, in the middle of the window
+    session_of(&mut app).pretend_asking();
+    let frame = frame_of(&mut app, sides, vec![]);
+    problems.extend(check("with a question open", &frame, sides));
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Every node under `id` in the tree.
+fn below(tree: &[(egui::accesskit::NodeId, egui::accesskit::Node)], id: egui::accesskit::NodeId) -> Vec<egui::accesskit::NodeId> {
+    let mut out = Vec::new();
+    let mut todo = vec![id];
+    while let Some(next) = todo.pop() {
+        if let Some((_, n)) = tree.iter().find(|(i, _)| *i == next) {
+            for c in n.children() {
+                out.push(*c);
+                todo.push(*c);
+            }
+        }
+    }
+    out
+}
+
+/// The rooms a room plays together with are one list in the language of the person ("Keuken en Badkamer"), on the phone's Playing and in the
+/// computer's window alike.
+#[test]
+fn the_rooms_a_room_plays_together_with_are_named_as_a_list_in_the_language_of_the_person() {
+    in_a_copy_of_the_program("the_rooms_a_room_plays_together_with_are_named_as_a_list_in_the_language_of_the_person", group_line);
+}
+
+fn group_line() {
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut problems = Vec::new();
+    for (language, rooms, said) in [
+        ("en", vec!["Kitchen", "Den"], "kitchen and den"),
+        ("en", vec!["Kitchen", "Den", "Hall"], "kitchen, den and hall"),
+        ("nl", vec!["Keuken", "Badkamer"], "keuken en badkamer"),
+        ("nl", vec!["Keuken", "Badkamer", "Tuin"], "keuken, badkamer en tuin"),
+    ] {
+        in_language(language, || {
+            // (the phone's Playing, and the computer's window: the room's own state is put back by a read, so each frame says it again)
+            for (what, dp) in [("the phone", (360.0, 780.0)), ("the computer", (914.0, 900.0))] {
+                session_of(&mut app).open_screen(Screen::Playing);
+                let window = narrow::Window::new();
+                let mut text = String::new();
+                for _ in 0..40 {
+                    session_of(&mut app).pretend_rooms(&[], &rooms);
+                    std::thread::sleep(Duration::from_millis(20));
+                    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+                    let mut frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+                    for _ in 0..3 {
+                        session_of(&mut app).pretend_rooms(&[], &rooms);
+                        frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+                    }
+                    text = frame.text.to_lowercase();
+                    if text.contains(said) {
+                        break;
+                    }
+                }
+                if !text.contains(said) {
+                    problems.push(format!("{language}, {what}, {rooms:?}: the line does not say {said:?}, the page says {text:?}"));
+                }
+            }
+        });
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 #[test]
 fn the_window_puts_the_bar_the_small_player_and_the_insets_where_the_app_does() {
     in_a_copy_of_the_program("the_window_puts_the_bar_the_small_player_and_the_insets_where_the_app_does", wiring);
@@ -522,7 +705,7 @@ fn wiring() {
     session_of(&mut app).open_screen(Screen::Playing);
     phone_frame(&window, &mut app, dp, 1.0, portrait);
     let room = session_of(&mut app).room_name();
-    let back_to = |page: Screen| msg!("window-phone-back-to", page = page.title());
+    let back_to = |page: Screen| page.back_name().expect("a page a way back leads to");
     if !tap(&mut app, &room) || session_of(&mut app).screen() != Screen::Rooms {
         problems.push(format!("a tap on the room's name opened {:?}, not the list of rooms", session_of(&mut app).screen()));
     } else if !tap(&mut app, &back_to(Screen::Playing)) || session_of(&mut app).screen() != Screen::Playing {

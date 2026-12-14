@@ -372,7 +372,14 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
 /// screen reader, with a note that it can be pressed, and a thing to press.
 pub fn room_name(ui: &mut egui::Ui, name: &str) -> Response {
     let width = ui.available_width();
-    let g = galley(ui, super::theme::big(name, 20.0), Some((width - 32.0).max(24.0)));
+    let wrap = (width - 32.0).max(24.0);
+    // wraps between words; a word that does not fit gets a smaller size before it is broken, and only one that does not fit even then is cut
+    let (size, fits) = super::theme::heading_size(ui, name, 20.0, 12.0, wrap);
+    let g = if fits {
+        galley(ui, super::theme::big(name, size), Some(wrap))
+    } else {
+        egui::WidgetText::from(super::theme::big(name, size)).into_galley(ui, Some(egui::TextWrapMode::Truncate), wrap, egui::TextStyle::Body)
+    };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
     ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
     let c = egui::pos2(rect.right() - 10.0, rect.center().y);
@@ -1118,5 +1125,26 @@ mod tests {
         });
         assert!(frame.cut.is_empty(), "{:?}", frame.cut);
         assert!(frame.words.iter().all(|(r, _)| r.right() <= 360.0 - 32.0 + 1.0), "the words stop before the chevron: {:?}", frame.words);
+    }
+
+    #[test]
+    fn at_the_largest_text_a_room_name_wraps_between_words_and_only_a_word_that_never_fits_is_cut() {
+        use crate::ui::gui::phone::narrow;
+        let window = narrow::Window::sized(2.0);
+        let points = 360.0 / crate::ui::gui::phone::layout_zoom_for(2.0);
+        let drawn = |name: &str| narrow::settled(&window, points - 44.0, &mut |ui| {
+            room_name(ui, name);
+        });
+        // a name of several words wraps between them, and a long word in it gets a smaller size before it is broken
+        for name in ["Living Room", "Master Bedroom Upstairs", "Kitchen", "Woonkamer beneden", "Slaapkamer", "Badkamer boven"] {
+            let frame = drawn(name);
+            assert!(frame.cut.is_empty(), "{name:?} is cut: {:?}", frame.cut);
+            for word in name.to_uppercase().split_whitespace() {
+                assert!(frame.rows.iter().any(|r| r.split_whitespace().any(|w| w == word)), "{word} is broken inside, the rows are {:?}", frame.rows);
+            }
+        }
+        // one word that is too long even at the least size is cut short, and that is the only case
+        let frame = drawn("Supercalifragilisticexpialidocious");
+        assert_eq!(frame.cut.len(), 1, "{:?}", frame.cut);
     }
 }

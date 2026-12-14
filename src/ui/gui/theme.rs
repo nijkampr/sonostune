@@ -187,6 +187,22 @@ pub fn big(text: impl AsRef<str>, size: f32) -> RichText {
         .color(PAPER)
 }
 
+/// The size for a heading of Archivo that is as big as it can be, from `size` down to `least`, and still has its longest word in `width` (a
+/// word is never broken in two). The bool says whether it does: when even `least` is too big, the caller cuts that word short with "...".
+pub(super) fn heading_size(ui: &egui::Ui, text: &str, size: f32, least: f32, width: f32) -> (f32, bool) {
+    let mut at = size;
+    loop {
+        let widest = text.split_whitespace().map(|w| width_of(ui, big(w, at))).fold(0.0, f32::max);
+        if widest <= width {
+            return (at, true);
+        }
+        if at <= least {
+            return (least, false);
+        }
+        at = (at - 1.0).max(least);
+    }
+}
+
 /// How wide a text is when it is not wrapped.
 pub(super) fn width_of(ui: &egui::Ui, text: RichText) -> f32 {
     egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Body).size().x

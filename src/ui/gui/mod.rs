@@ -804,8 +804,13 @@ fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::Inn
     let below = if shell::chrome_of(ui.ctx()).bar { 0.0 } else { insets.bottom.max(insets.keyboard) };
     let margin = |base: f32, inset: f32| (base + inset).clamp(0.0, 127.0) as i8;
     let margin = egui::Margin { left: margin(22.0, insets.left), right: margin(22.0, insets.right), top: margin(18.0, insets.top), bottom: margin(18.0, below) };
+    // a margin is at most 127 points: a keyboard is taller, and the rest is taken off the page's height
+    let more = (18.0 + below - 127.0).max(0.0);
     egui::Frame::new().fill(INK).inner_margin(margin).show(ui, |ui| {
         ui.set_min_size(ui.available_size());
+        if more > 0.0 {
+            egui::Panel::bottom("keyboard-room").exact_size(more).frame(egui::Frame::new()).show_separator_line(false).show(ui, |_| {});
+        }
         add(ui)
     })
 }

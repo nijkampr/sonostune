@@ -133,6 +133,16 @@ impl Screen {
         matches!(self, Screen::Queue | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure)
     }
 
+    /// The name of the way back that leads to this page, for a screen reader: only the two pages a way back leads to have one (see [Screen::back_to]).
+    pub fn back_name(self) -> Option<String> {
+        use crate::i18n::msg;
+        match self {
+            Screen::Playing => Some(msg!("window-phone-back-to-playing")),
+            Screen::More => Some(msg!("window-phone-back-to-more")),
+            _ => None,
+        }
+    }
+
     /// The name of the page, for its heading and for its row in More.
     pub fn title(self) -> String {
         use crate::i18n::msg;
@@ -533,6 +543,10 @@ pub(super) mod narrow {
         pub drawn: Vec<(egui::Rect, Option<String>)>,
         /// What a screen reader is told (only after `Window::context().enable_accesskit()`): every control with its role, name and place.
         pub nodes: Vec<egui::accesskit::Node>,
+        /// The same with each one's id, so a node can be followed to its children.
+        pub tree: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
+        /// Every line of text as it was broken, one string each (a word that did not fit shows up cut in two).
+        pub rows: Vec<String>,
     }
 
     pub struct Window {
@@ -588,10 +602,12 @@ pub(super) mod narrow {
                 add(ui);
                 let layer = ui.layer_id();
                 let pressable = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive()).map(|w| w.rect).collect::<Vec<_>>());
-                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new() });
+                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new(), tree: Vec::new(), rows: Vec::new() });
             });
             out.textures_delta.clear();
-            let nodes = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.iter().map(|(_, n)| n.clone()).collect()).unwrap_or_default();
+            let tree: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.clone()).unwrap_or_default();
+            let nodes = tree.iter().map(|(_, n)| n.clone()).collect();
+            let rows: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.rows.iter().map(|r| r.text().trim_end().to_string()).collect::<Vec<_>>()) } else { None }).flatten().collect();
             let text: String = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
             let texts = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.visual_bounding_rect()) } else { None }).collect();
             let words: Vec<(egui::Rect, String)> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect();
@@ -604,7 +620,7 @@ pub(super) mod narrow {
                 .collect();
             let reach = drawn.iter().map(|(r, _)| r.right()).fold(f32::MIN, f32::max);
             let cut: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { t.galley.elided.then(|| t.galley.text().to_string()) } else { None }).collect();
-            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, nodes, ..f }).expect("the frame was drawn")
+            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, nodes, tree, rows, ..f }).expect("the frame was drawn")
         }
 
         /// Press and let go at a point, drawing a frame for each step as a finger does.
@@ -1126,9 +1142,9 @@ mod tests {
         assert_eq!(narrow::problem(&frame), None);
         assert!(frame.pressable.iter().all(|r| r.height() >= TOUCH));
         // a screen that is too wide is noticed
-        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![], nodes: vec![] };
+        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: vec![] };
         assert!(narrow::problem(&wide).is_some());
-        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![], nodes: vec![] };
+        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: vec![] };
         assert!(narrow::problem(&small).is_some());
     }
 

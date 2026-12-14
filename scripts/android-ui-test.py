@@ -75,6 +75,56 @@ class Edges(unittest.TestCase):
         self.assertEqual(run_edges(FINE + [("title", (200, 90, 600, 120))], ANR.split("DISPLAY CONTENTS", 1)[0]), 1)
 
 
+def clipped_tree(clip, inside, outside):
+    """A sideways window with a page that clips (a ListView in the tree) at `clip`: the controls of the page are in it; the others beside it."""
+    node = '<node text="%s" resource-id="" class="android.widget.Button" package="p" content-desc="" bounds="[%d,%d][%d,%d]"/>'
+    page = ('<node text="" resource-id="" class="android.widget.ListView" package="p" content-desc="" bounds="[%d,%d][%d,%d]">' % clip
+            + "".join(node % ((name,) + box) for name, box in inside) + "</node>")
+    return ('<hierarchy rotation="1"><node text="" resource-id="" class="android.widget.FrameLayout" package="p" content-desc="" '
+            'bounds="[0,0][2400,1080]">' + page + "".join(node % ((name,) + box) for name, box in outside) + "</node></hierarchy>")
+
+
+def run_clipped(clip, inside, outside, *args):
+    with tempfile.TemporaryDirectory() as d:
+        paths = [os.path.join(d, "ui.xml"), os.path.join(d, "window.txt")]
+        for path, text in zip(paths, [clipped_tree(clip, inside, outside), ANR]):
+            with open(path, "w") as f:
+                f.write(text)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = ui.edges(paths[0], paths[1], "p", "landscape", 420, *args)
+        return code, out.getvalue()
+
+
+PAGE = (183, 110, 2217, 970)
+ON_PAGE = [("one", (200, 300, 600, 360)), ("two", (200, 400, 600, 460)), ("pause", (200, 500, 600, 560))]
+PAST_THE_EDGE = ("Volume up", (2194, 971, 2278, 1055))
+
+
+class ClippingPage(unittest.TestCase):
+    def test_the_control_the_tree_lists_past_the_edge_of_the_page_is_not_drawn_there(self):
+        self.assertEqual(run_clipped(PAGE, ON_PAGE + [PAST_THE_EDGE], [])[0], 0)
+
+    def test_a_control_in_the_page_under_the_bar_still_fails(self):
+        # the same place, but the page's own edge is under the bar: it is drawn there
+        self.assertEqual(run_clipped((183, 110, 2217, 1060), ON_PAGE + [PAST_THE_EDGE], [])[0], 1)
+
+    def test_a_control_outside_the_page_is_checked_like_any_other(self):
+        # the bar of the window stands beside the page, not in it
+        self.assertEqual(run_clipped(PAGE, ON_PAGE, [("more", (2000, 1000, 2300, 1060))])[0], 1)
+
+    def test_a_page_with_too_few_controls_is_not_ready(self):
+        self.assertEqual(run_clipped(PAGE, ON_PAGE, [], (), 8)[0], 2)
+
+    def test_a_page_without_a_known_control_is_not_ready(self):
+        # still reading the speaker: a few controls, none of them the page's own
+        code, out = run_clipped(PAGE, [("one", (200, 300, 600, 360)), ("two", (200, 400, 600, 460)), ("READING THE SPEAKER", (200, 500, 600, 560))], [], ("pause", "play"), 3)
+        self.assertEqual(code, 2)
+        self.assertIn("pause", out)
+
+    def test_a_page_with_a_known_control_and_enough_controls_is_checked(self):
+        self.assertEqual(run_clipped(PAGE, ON_PAGE, [], ("PAUSE", "play"), 3)[0], 0)
+
+
 SHOWING = """    mIsImeShowing=true
     mImeHeight=820
         InsetsSource id=3 type=ime frame=[0,1517][1080,2400] visibleFrame=[0,1517][1080,2400] visible=true flags= insetsRoundedCornerFrame=false

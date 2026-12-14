@@ -518,7 +518,8 @@ edges_check() {
   for _ in $(seq 1 30); do
     ui_dump "$OUT/ui-edges-$label.xml" || { sleep 2; continue; }
     adb shell dumpsys window > "$OUT/window-$label.txt" 2>&1
-    $UI edges "$OUT/ui-edges-$label.xml" "$OUT/window-$label.txt" "$PKG" "$orientation" "$density" > "$OUT/edges-$label.txt" 2>&1
+    # (not ready until the page is filled in: a pause or play control is there, and at least 8 named controls)
+    $UI edges "$OUT/ui-edges-$label.xml" "$OUT/window-$label.txt" "$PKG" "$orientation" "$density" 8 pause play > "$OUT/edges-$label.txt" 2>&1
     code=$?
     cat "$OUT/edges-$label.txt"
     if [ "$code" -eq 0 ]; then
