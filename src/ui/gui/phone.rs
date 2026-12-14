@@ -299,6 +299,13 @@ pub fn zoom_for(scale: f32) -> f32 {
     }
 }
 
+/// The text size a person asked for by hand (`SONOSTUNE_TEXT_SIZE`, for a picture of the largest text without a phone), as the setting
+/// Android passes: a number from 0.8 to 2. Something that is not a number is not an answer; a number outside the range is held to it.
+pub fn text_size_asked(value: Option<&str>) -> Option<f32> {
+    let scale: f32 = value?.trim().parse().ok()?;
+    scale.is_finite().then(|| zoom_for(scale))
+}
+
 /// The zoom the phone's setting asks for: normal until Java says otherwise, and always normal on a computer.
 pub fn wanted_zoom() -> f32 {
     match TEXT_SCALE.load(Ordering::Relaxed) {
@@ -345,6 +352,8 @@ pub(super) mod narrow {
         pub cut: Vec<String>,
         /// Everything that was drawn, in the order of drawing, with its text when it is text.
         pub drawn: Vec<(egui::Rect, Option<String>)>,
+        /// What a screen reader is told (only after `Window::context().enable_accesskit()`): every control with its role, name and place.
+        pub nodes: Vec<egui::accesskit::Node>,
     }
 
     pub struct Window {
@@ -381,9 +390,10 @@ pub(super) mod narrow {
                 add(ui);
                 let layer = ui.layer_id();
                 let pressable = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive()).map(|w| w.rect).collect::<Vec<_>>());
-                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new() });
+                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new() });
             });
             out.textures_delta.clear();
+            let nodes = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.iter().map(|(_, n)| n.clone()).collect()).unwrap_or_default();
             let text: String = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
             let texts = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.visual_bounding_rect()) } else { None }).collect();
             let words: Vec<(egui::Rect, String)> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect();
@@ -396,7 +406,7 @@ pub(super) mod narrow {
                 .collect();
             let reach = drawn.iter().map(|(r, _)| r.right()).fold(f32::MIN, f32::max);
             let cut: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { t.galley.elided.then(|| t.galley.text().to_string()) } else { None }).collect();
-            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, ..f }).expect("the frame was drawn")
+            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, nodes, ..f }).expect("the frame was drawn")
         }
 
         /// Press and let go at a point, drawing a frame for each step as a finger does.
@@ -412,8 +422,9 @@ pub(super) mod narrow {
     /// The margin on both sides of the page (the window's `page`), in points.
     pub const PAGE_MARGIN: f32 = 22.0;
 
-    /// The widths of the window the screens are drawn for, in points: a small phone, a phone, and the window on a computer when it is first opened.
-    pub const WIDTHS: [f32; 3] = [360.0, 400.0, 640.0];
+    /// The widths of the window the screens are drawn for, in points: a small phone, a phone, the widest the phone layout gets (one under
+    /// `PHONE_MAX_WIDTH`), and the window on a computer when it is first opened.
+    pub const WIDTHS: [f32; 4] = [360.0, 400.0, 599.0, 640.0];
 
     /// What the phone's text size setting does to the window: everything is drawn in points, so a setting of 2 leaves half as many
     /// points to draw in.
@@ -517,6 +528,22 @@ mod tests {
 
     fn caps(sub: bool, surrounds: bool, height: bool) -> Capabilities {
         Capabilities { sub, surrounds, height, tv: true, line_in: true, fixed_volume: false }
+    }
+
+    #[test]
+    fn the_text_size_for_a_picture_is_the_setting_android_passes() {
+        assert_eq!(text_size_asked(Some("1.5")), Some(1.5));
+        assert_eq!(text_size_asked(Some(" 2 ")), Some(2.0));
+        assert_eq!(text_size_asked(Some("0.8")), Some(0.8));
+        // held to what a phone allows, the way the real setting is
+        assert_eq!(text_size_asked(Some("5")), Some(2.0));
+        assert_eq!(text_size_asked(Some("0.1")), Some(0.8));
+        // not an answer: the text stays as it is
+        assert_eq!(text_size_asked(Some("big")), None);
+        assert_eq!(text_size_asked(Some("")), None);
+        assert_eq!(text_size_asked(Some("NaN")), None);
+        assert_eq!(text_size_asked(Some("inf")), None);
+        assert_eq!(text_size_asked(None), None);
     }
 
     #[test]
@@ -758,9 +785,9 @@ mod tests {
         assert_eq!(narrow::problem(&frame), None);
         assert!(frame.pressable.iter().all(|r| r.height() >= TOUCH));
         // a screen that is too wide is noticed
-        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![] };
+        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![], nodes: vec![] };
         assert!(narrow::problem(&wide).is_some());
-        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![] };
+        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![], nodes: vec![] };
         assert!(narrow::problem(&small).is_some());
     }
 

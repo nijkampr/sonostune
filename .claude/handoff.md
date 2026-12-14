@@ -50,6 +50,7 @@ The owner sets the cap in the kickoff message. Without one, ask before starting 
   - `engineering/security-reviewer.md` for anything near the speaker, its notices, account tokens and the network.
   - `engineering/meticulous-qa.md` for tests, and the rule that the speaker is put back on every way out.
   - `product/customer-voice.md` for the window, the command line text and every message (people who are not technical).
+  - `planning/ux-designer.md` as a reviewer too, for every change to a screen, next to customer voice. It is a planner, but its file says it reviews after the build (screenshots at the sizes in its brief).
 - **Planners** (`docs/personas/planning/`: architect, product lead, UX designer): used at the start of something new. They return their output and post nothing; the coordinator posts it on the issue and creates the sub-issues.
 - **Reading and lookups:** `scout` or `analyst` when the material is big and only the conclusion matters.
 

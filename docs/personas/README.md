@@ -31,6 +31,7 @@ Use a planner for something new and non-trivial. Skip them for fixes and small b
 - Anything near the speaker, its notices or the network: security reviewer and meticulous QA (the speaker must be put back on every way out).
 - Ports, adapters, the `--json` contract, the Android bridge: skeptical architect.
 - The window, the command line text, any message: customer voice. The people using it are not technical.
+- Any change to a screen (layout, controls, spacing, text size): the UX designer (`planning/ux-designer.md`) as well, next to customer voice. It is a planner, but its file says it reviews after the build, and it checks the screens against its brief.
 - Pick two or three. A small fix rarely needs the product reviewers.
 
 ## How to ask

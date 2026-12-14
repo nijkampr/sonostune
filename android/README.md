@@ -42,7 +42,7 @@ Choices made for this spike:
 
 - Works: the library builds and the APK is produced by the android-spike workflow.
 - Not tried yet, so unknown: everything in the list below, on a real phone.
-- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles. Measuring is there since [#38] (see below).
+- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. With `SONOSTUNE_SHOT` the window can be 360 wide (otherwise 400 at the least), and `SONOSTUNE_TEXT_SIZE=2` draws it at the largest text size (0.8 to 2, the value Java passes; only with `SONOSTUNE_SHOT`). Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles. Measuring is there since [#38] (see below).
 - Not built on purpose: picking files.
   Expect a short search (see "Finding speakers" below), then either the speakers or a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.

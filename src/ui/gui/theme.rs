@@ -26,6 +26,9 @@ pub const ACCENT: Color32 = rgb(0x4D, 0xD6, 0xFF);
 pub const ACCENT_DEEP: Color32 = rgb(0x1E, 0x7F, 0xA6);
 /// Between LINE and MUTED: hover rails, old curves.
 pub const DIM: Color32 = rgb(0x3A, 0x3F, 0x47);
+/// The line of a control whose outline or rail is its only edge (a slider's rail, a choice, a button on the phone). LINE (1.30 to 1)
+/// and DIM (1.86 to 1) are too faint on INK for that; this is 3.40 to 1, and 3.18 to 1 on INK_2, over the 3 to 1 a control needs.
+pub const EDGE: Color32 = rgb(0x5F, 0x66, 0x70);
 
 pub fn display() -> FontFamily {
     FontFamily::Name("display".into())

@@ -257,6 +257,9 @@ window-level-all = xx: same level for every room
 window-level-all-tip = xx: Put every room of the group at the level of the slider above.
 window-volume-down = xx: Volume down
 window-volume-up = xx: Volume up
+# What a screen reader says for the minus and the plus beside a sound slider. { $name } is the name of the setting, for example "bass".
+window-slider-lower = xx: { $name } lower
+window-slider-higher = xx: { $name } higher
 window-keys-limit = xx: limit the volume keys
 window-keys-limit-tip = xx: The phone's volume keys will not take the volume above this level. Off means no limit.
 window-keys-at-limit = xx: The volume keys stop at { $limit }. Turn the limit up or off under the volume slider to go louder.
