@@ -686,7 +686,7 @@ pub(super) enum TuningCmd {
     Save,
     /// Show a saved file in a readable way
     Show { file: PathBuf },
-    /// Listen while you run Trueplay in the Sonos app, and keep every room tuning value the speakers announce (the main speaker and each sub or surround bonded to it). Only listens: nothing is sent to the speakers and nothing plays. Ctrl-C stops it
+    /// Listen while you run Trueplay in the Sonos app, and keep every room tuning value the speakers announce (the main speaker and each sub or surround bonded to it). Only listens: nothing on the speakers is changed and nothing plays. Ctrl-C stops it
     Watch {
         /// Stop by itself after this long (for example 30m or 1h, at most 12h). Without it, it runs until Ctrl-C
         #[arg(long = "for", value_name = "TIME")]

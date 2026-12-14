@@ -34,6 +34,10 @@ const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = MAX_NOTICE;
 /// Notice texts kept for a reader that wants them; older ones are dropped.
 const KEPT_BODIES: usize = 4;
+/// The text a burst-keeping reader may have waiting, in bytes.
+const BURST_BYTES: usize = 32 * 1024 * 1024;
+/// The reasons for turned-away notices that are remembered until asked for.
+const KEPT_REASONS: usize = 32;
 /// A speaker uses one or two at a time.
 const MAX_CONNECTIONS: usize = 4;
 /// The whole of one request has to arrive within this.
@@ -55,6 +59,8 @@ fn path_of(service: EventService) -> &'static str {
 /// The speaker at `address`.
 pub struct UpnpEvents {
     speaker: String,
+    /// Keep the text of notices in a queue that holds a burst (the limit in bytes), not the few the window needs.
+    burst: Option<usize>,
     /// Our address on the network that reaches the speaker. A parameter so a
     /// test can move the computer to another network.
     route: Route,
@@ -64,7 +70,20 @@ type Route = fn(IpAddr, u16) -> R<IpAddr>;
 
 impl UpnpEvents {
     pub fn new(address: &str) -> Self {
-        UpnpEvents { speaker: address.to_string(), route: lan_ip_toward_ip }
+        UpnpEvents { speaker: address.to_string(), burst: None, route: lan_ip_toward_ip }
+    }
+
+    /// For a reader that must not lose a notice in a burst (a tuning watch): the text of notices is queued by
+    /// size, up to `BURST_BYTES`, not in four slots. A notice that does not fit is turned away and counted as missed.
+    pub fn keeping_bursts(mut self) -> Self {
+        self.burst = Some(BURST_BYTES);
+        self
+    }
+
+    /// The same with another limit, so a test does not need megabytes.
+    pub fn keeping_bursts_up_to(mut self, bytes: usize) -> Self {
+        self.burst = Some(bytes);
+        self
     }
 
     /// Find our address with `route` instead of asking the system.
@@ -80,7 +99,7 @@ impl Events for UpnpEvents {
         let (host, port) = endpoint(&self.speaker);
         let from = speaker_ip(&self.speaker)?;
         let ip = (self.route)(from, port).map_err(|e| msg!("net-no-route", host = host, why = e.to_string()))?;
-        let listener = Listener::start(ip, from)?;
+        let listener = Listener::start_with(ip, from, self.burst)?;
         let mut sub = UpnpSubscription {
             at: SocketAddr::new(from, port),
             host: format!("{host}:{port}"),
@@ -146,6 +165,22 @@ impl Subscription for UpnpSubscription {
 
     fn refused(&self) -> Option<Refused> {
         *self.listener.refused.lock().ok()?
+    }
+
+    fn next_body(&self, wait: Duration) -> Result<String, std::sync::mpsc::RecvTimeoutError> {
+        let text = self.listener.bodies.recv_timeout(wait)?;
+        self.listener.taken(&text);
+        Ok(text)
+    }
+
+    fn try_body(&self) -> Option<String> {
+        let text = self.listener.bodies.try_recv().ok()?;
+        self.listener.taken(&text);
+        Some(text)
+    }
+
+    fn take_refused(&self) -> Vec<Refused> {
+        self.listener.reasons.lock().map(|mut r| std::mem::take(&mut *r)).unwrap_or_default()
     }
 
     fn timeout(&self) -> Duration {
@@ -269,6 +304,10 @@ pub struct Listener {
     bodies: Receiver<String>,
     /// The last notice from us that was let in but whose text wasn't kept.
     refused: Arc<Mutex<Option<Refused>>>,
+    /// The reason for each notice turned away, until asked for.
+    reasons: Arc<Mutex<Vec<Refused>>>,
+    /// The bytes of text waiting in a burst queue (None: the few-slot queue).
+    queued: Option<Arc<AtomicUsize>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -277,8 +316,33 @@ pub struct Listener {
 #[derive(Clone)]
 struct Sinks {
     notice: Sender<()>,
-    /// Bounded: a full channel drops the text, it never blocks the speaker's call.
-    body: SyncSender<String>,
+    body: BodySink,
+}
+
+/// Where the text of a notice goes. Neither ever blocks the speaker's call.
+#[derive(Clone)]
+enum BodySink {
+    /// Bounded: a full channel drops the text.
+    Few(SyncSender<String>),
+    /// Bounded by bytes: a notice that would take it over the limit is dropped.
+    Burst { tx: Sender<String>, queued: Arc<AtomicUsize>, limit: usize },
+}
+
+impl BodySink {
+    fn put(&self, text: String) {
+        match self {
+            BodySink::Few(tx) => {
+                let _ = tx.try_send(text);
+            }
+            BodySink::Burst { tx, queued, limit } => {
+                if queued.load(Ordering::SeqCst) + text.len() > *limit {
+                    return;
+                }
+                queued.fetch_add(text.len(), Ordering::SeqCst);
+                let _ = tx.send(text);
+            }
+        }
+    }
 }
 
 /// What the accept loop shares with each connection.
@@ -287,10 +351,17 @@ struct Shared {
     sids: SharedSids,
     busy: AtomicUsize,
     refused: Arc<Mutex<Option<Refused>>>,
+    reasons: Arc<Mutex<Vec<Refused>>>,
 }
 
 impl Shared {
     fn refuse(&self, why: Refused) {
+        if let Ok(mut all) = self.reasons.lock() {
+            if all.len() >= KEPT_REASONS {
+                all.remove(0);
+            }
+            all.push(why);
+        }
         if let Ok(mut r) = self.refused.lock() {
             // the biggest one seen is the one worth reporting
             *r = match (*r, why) {
@@ -330,6 +401,11 @@ impl Listener {
     /// Listen on `bind` (one address, a port the system picks) and take
     /// connections from `from` only.
     pub fn start(bind: IpAddr, from: IpAddr) -> R<Listener> {
+        Listener::start_with(bind, from, None)
+    }
+
+    /// The same, keeping the text of notices in a queue of up to `burst` bytes instead of a few slots.
+    pub fn start_with(bind: IpAddr, from: IpAddr, burst: Option<usize>) -> R<Listener> {
         crate::adapters::demo::refuse()?;
         let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| msg!("events-cant-open-port", why = e.to_string()))?;
         socket.set_nonblocking(true)?;
@@ -337,11 +413,22 @@ impl Listener {
         let path = format!("/notify/{}", secret()?);
         let sids: SharedSids = Arc::default();
         let refused: Arc<Mutex<Option<Refused>>> = Arc::default();
-        let shared = Arc::new(Shared { path: path.clone(), sids: sids.clone(), busy: AtomicUsize::new(0), refused: refused.clone() });
+        let reasons: Arc<Mutex<Vec<Refused>>> = Arc::default();
+        let shared = Arc::new(Shared { path: path.clone(), sids: sids.clone(), busy: AtomicUsize::new(0), refused: refused.clone(), reasons: reasons.clone() });
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, notices) = channel();
-        let (body_tx, bodies) = sync_channel(KEPT_BODIES);
-        let sinks = Sinks { notice: tx, body: body_tx };
+        let queued = burst.map(|_| Arc::new(AtomicUsize::new(0)));
+        let (body, bodies) = match (burst, &queued) {
+            (Some(limit), Some(queued)) => {
+                let (body_tx, bodies) = channel();
+                (BodySink::Burst { tx: body_tx, queued: queued.clone(), limit }, bodies)
+            }
+            _ => {
+                let (body_tx, bodies) = sync_channel(KEPT_BODIES);
+                (BodySink::Few(body_tx), bodies)
+            }
+        };
+        let sinks = Sinks { notice: tx, body };
         let quit = stop.clone();
         let thread = thread::spawn(move || {
             // Idle, it looks four times a second; `stop` wakes it at once (unpark), and a stop that can't wake it
@@ -366,7 +453,15 @@ impl Listener {
                 }
             }
         });
-        Ok(Listener { ip: bind, port, path, sids, notices, bodies, refused, stop, thread: Some(thread) })
+        Ok(Listener { ip: bind, port, path, sids, notices, bodies, refused, reasons, queued, stop, thread: Some(thread) })
+    }
+
+    /// The text of a notice was taken from the queue: its bytes are free again.
+    fn taken(&self, text: &str) {
+        if let Some(q) = &self.queued {
+            // one reader takes the text, so the count is never less than what is taken
+            q.fetch_sub(text.len().min(q.load(Ordering::SeqCst)), Ordering::SeqCst);
+        }
     }
 
     /// Where the speaker is to send notices.
@@ -486,7 +581,7 @@ fn handle(mut sock: TcpStream, s: &Shared, sinks: &Sinks) {
     // the text goes first, so whoever wakes on the `()` can find it; as it came, or not at all
     match String::from_utf8(buf[end + 4..end + 4 + len].to_vec()) {
         Ok(text) => {
-            let _ = sinks.body.try_send(text);
+            sinks.body.put(text);
         }
         Err(_) => s.refuse(Refused::NotText),
     }
@@ -546,6 +641,52 @@ mod tests {
         assert_eq!(send(at, &notify(&l, "uuid:one", "<e:propertyset>ours</e:propertyset>")), "HTTP/1.1 200 OK");
         assert_eq!(l.bodies.try_recv().unwrap(), "<e:propertyset>ours</e:propertyset>");
         assert!(heard(&l));
+    }
+
+    #[test]
+    fn a_burst_queue_keeps_more_than_four_notices_in_order_and_frees_room_as_they_are_taken() {
+        let l = Listener::start_with(ip(), ip(), Some(1_000_000)).unwrap();
+        l.allow("uuid:one");
+        let at = SocketAddr::new(ip(), l.port);
+        for n in 0..30 {
+            assert_eq!(send(at, &notify(&l, "uuid:one", &format!("n{n}"))), "HTTP/1.1 200 OK");
+        }
+        let kept: Vec<String> = l.bodies.try_iter().collect();
+        assert_eq!(kept.len(), 30, "the few-slot queue would have kept four");
+        assert!(kept.iter().enumerate().all(|(i, t)| *t == format!("n{i}")));
+        assert!(l.queued.as_ref().unwrap().load(Ordering::SeqCst) > 0);
+        for t in &kept {
+            l.taken(t);
+        }
+        assert_eq!(l.queued.as_ref().unwrap().load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_burst_queue_is_limited_by_bytes_and_never_holds_up_the_speaker() {
+        let l = Listener::start_with(ip(), ip(), Some(10)).unwrap();
+        l.allow("uuid:one");
+        let at = SocketAddr::new(ip(), l.port);
+        for body in ["aaaa", "bbbb", "cccc", "dd"] {
+            assert_eq!(send(at, &notify(&l, "uuid:one", body)), "HTTP/1.1 200 OK", "answered even when not kept");
+        }
+        let kept: Vec<String> = l.bodies.try_iter().collect();
+        assert_eq!(kept, ["aaaa", "bbbb", "dd"], "cccc did not fit in 10 bytes; dd did");
+        // every notice woke the reader, so it can count what it did not get
+        assert_eq!(l.notices().try_iter().count(), 4);
+    }
+
+    #[test]
+    fn each_turned_away_notice_has_its_own_reason_until_it_is_asked_for() {
+        let (l, at) = up();
+        let big = format!("NOTIFY {} HTTP/1.1\r\nHOST: x\r\nSID: uuid:one\r\nContent-Length: {}\r\n\r\n", l.path, MAX_BODY + 7);
+        assert_eq!(send(at, big.as_bytes()), "HTTP/1.1 413 Content Too Large");
+        let raw = format!("NOTIFY {} HTTP/1.1\r\nHOST: x\r\nSID: uuid:one\r\nContent-Length: 2\r\n\r\n", l.path);
+        let mut bytes = raw.into_bytes();
+        bytes.extend_from_slice(&[0xff, 0xfe]);
+        assert_eq!(send(at, &bytes), "HTTP/1.1 200 OK");
+        let sub = UpnpSubscription { at, host: "x".into(), route: lan_ip_toward_ip, listener: l, held: Vec::new(), timeout: Duration::from_secs(1), ended: true };
+        assert_eq!(sub.take_refused(), [Refused::TooBig(MAX_BODY + 7), Refused::NotText]);
+        assert!(sub.take_refused().is_empty(), "asked once, told once");
     }
 
     #[test]

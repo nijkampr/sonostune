@@ -48,11 +48,21 @@ pub struct Plan {
     pub retry_every: Duration,
     /// Stop by itself after this long.
     pub limit: Option<Duration>,
+    /// Seconds since 1970 by the wall clock: it stamps the entries, and tells when the computer slept.
+    pub clock: fn() -> u64,
 }
+
+/// The wall clock.
+pub fn system_unix() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The wall clock moving this far more than our own timer says the computer slept.
+const SLEPT: u64 = 5;
 
 impl Plan {
     pub fn new(limit: Option<Duration>) -> Plan {
-        Plan { tick: Duration::from_millis(100), subscribe_wait: Duration::from_secs(15), first_notice: FIRST_NOTICE, status_every: Duration::from_secs(60), retry_every: Duration::from_secs(10), limit }
+        Plan { tick: Duration::from_millis(100), subscribe_wait: Duration::from_secs(15), first_notice: FIRST_NOTICE, status_every: Duration::from_secs(60), retry_every: Duration::from_secs(10), limit, clock: system_unix }
     }
 }
 
@@ -84,6 +94,10 @@ pub enum Happened {
     Refused { speaker: String, what: Refused },
     /// Notices came that were not kept, for no reason the speaker's listener gave.
     Missed { speaker: String, count: usize },
+    /// The file could not be written to. What comes in is kept in memory and written with the next entry. `why` is a whole sentence.
+    CantWrite { why: String },
+    /// The file takes entries again, and everything that waited is in it.
+    WritingAgain { file: String },
 }
 
 /// A length of time as 0:12:05.
@@ -119,6 +133,8 @@ impl Happened {
             Happened::Refused { speaker, what: Refused::TooBig(n) } => msg!("tuning-watch-too-big", speaker = speaker.as_str(), size = size_text(*n), max = size_text(MAX_NOTICE), report = report()),
             Happened::Refused { speaker, what: Refused::NotText } => msg!("tuning-watch-not-text", speaker = speaker.as_str(), report = report()),
             Happened::Missed { speaker, count } => msg!("tuning-watch-missed", speaker = speaker.as_str(), count = (*count as i64)),
+            Happened::CantWrite { why } => msg!("tuning-watch-cant-write", why = why.as_str()),
+            Happened::WritingAgain { file } => msg!("tuning-watch-write-back", file = file.as_str()),
         }
     }
 }
@@ -149,6 +165,8 @@ pub struct Watched {
     pub ended: Ended,
     pub elapsed: Duration,
     pub units: Vec<UnitReport>,
+    /// What could not be written to the file, even at the end (a header line, then the entries). Empty when all is in the file.
+    pub unsaved: String,
 }
 
 impl Watched {
@@ -161,6 +179,8 @@ impl Watched {
 /// Why a speaker stopped listening: said by the program, or by the computer.
 enum Why {
     Dropped,
+    /// The computer was asleep: its clock moved on, ours did not.
+    Slept,
     Said(String),
 }
 
@@ -168,8 +188,10 @@ enum Msg {
     Up(usize),
     Down { i: usize, why: Why, off: bool },
     Body(usize, String),
-    /// Notices that came without a text we could keep, and the reason the listener gave.
-    Missed { i: usize, count: usize, refused: Option<Refused> },
+    /// Notices that came and could not be kept, for no reason the listener gave.
+    Missed { i: usize, count: usize },
+    /// A notice that was turned away, and why.
+    Refused { i: usize, what: Refused },
 }
 
 /// Sets the stop sign when it goes out of scope, a panic included, so no listener is left running.
@@ -196,23 +218,45 @@ pub fn watch(units: &[Unit], log: &dyn TuningLog, started_unix: u64, room: &str,
             scope.spawn(move || listen(i, unit, tx, stop, done, poke, plan));
         }
         drop(tx);
-        let mut run = Run::new(units, file, started_unix, plan, stop, &pokes, said);
-        run.drive(&rx).map(|ended| (ended, run.report()))
+        let mut run = Run::new(units, file, plan, stop, &pokes, said);
+        let ended = run.drive(&rx);
+        // the last try at the file, so what waited is in it if the disk is back
+        run.flush();
+        let unsaved = run.unsaved();
+        ended.map(|ended| (ended, run.report(), unsaved))
     });
-    let (ended, (elapsed, reports)) = result?;
-    Ok(Watched { path, ended, elapsed, units: reports })
+    let (ended, (elapsed, reports), unsaved) = result?;
+    Ok(Watched { path, ended, elapsed, units: reports, unsaved })
 }
 
-/// One speaker's thread: subscribe, pass on every notice, renew, and subscribe again when the speaker dropped out.
+/// One speaker's thread: subscribe, pass on every notice, renew, and subscribe again when the speaker dropped out, when
+/// the computer slept, or when a notice could not be kept (the new subscription brings the speaker's full state).
 fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &AtomicBool, poke: &AtomicBool, plan: Plan) {
-    let over = || stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst);
+    let started = Instant::now();
+    // if the reader is gone (it failed) the listeners still end, a second after the time is up
+    let hard_end = plan.limit.map(|l| started + l + Duration::from_secs(1));
+    let over = || stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst) || hard_end.is_some_and(|e| Instant::now() >= e);
+    // asking again after a loss waits this long after the last time we subscribed, so a speaker that flaps is not asked in a loop
+    let flap = plan.retry_every.min(Duration::from_secs(1));
     let mut sub: Option<Goodbye> = None;
     let (mut renew_at, mut next_try) = (Instant::now(), Instant::now());
-    let mut told_down = false;
+    let (mut told_down, mut last_up) = (false, None::<Instant>);
     // notices that came (their wake-ups) and notices whose text we got: the wake-up comes after the text
     let (mut wakeups, mut kept) = (0usize, 0usize);
+    let (mut last_wall, mut last_tick) = ((plan.clock)(), Instant::now());
     while !over() {
         let now = Instant::now();
+        // the computer slept: the wall clock moved on and our timer did not, so what the speaker was told is out of date
+        let wall = (plan.clock)();
+        let slept = wall.saturating_sub(last_wall).saturating_sub(now.duration_since(last_tick).as_secs()) >= SLEPT;
+        (last_wall, last_tick) = (wall, now);
+        if slept {
+            next_try = now;
+            if sub.take().is_some() {
+                told_down = true;
+                let _ = tx.send(Msg::Down { i, why: Why::Slept, off: false });
+            }
+        }
         if sub.is_none() {
             if now < next_try {
                 std::thread::sleep(plan.tick.min(next_try - now));
@@ -222,6 +266,7 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
                 Ok(s) => {
                     renew_at = now + (s.timeout() / 2).max(Duration::from_millis(1));
                     sub = Some(Goodbye(s));
+                    last_up = Some(now);
                     (wakeups, kept, told_down) = (0, 0, false);
                     let _ = tx.send(Msg::Up(i));
                 }
@@ -238,7 +283,7 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
         // wait for a notice; whatever else is waiting is taken at once
         let mut bodies = Vec::new();
         let mut dead = false;
-        match s.bodies().recv_timeout(plan.tick) {
+        match s.next_body(plan.tick) {
             Ok(b) => bodies.push(b),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => dead = true,
@@ -254,31 +299,51 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
                 }
             }
         }
-        while let Ok(b) = s.bodies().try_recv() {
+        while let Some(b) = s.try_body() {
             bodies.push(b);
         }
         kept += bodies.len();
         for b in bodies {
             let _ = tx.send(Msg::Body(i, b));
         }
-        if wakeups > kept {
-            let _ = tx.send(Msg::Missed { i, count: wakeups - kept, refused: s.refused() });
-            kept = wakeups;
+        // what was turned away, each with its own reason; a notice that is not text still woke us, one that is too big did not
+        let reasons = s.take_refused();
+        let not_text = reasons.iter().filter(|r| **r == Refused::NotText).count();
+        let too_big = reasons.iter().any(|r| matches!(r, Refused::TooBig(_)));
+        for what in reasons {
+            let _ = tx.send(Msg::Refused { i, what });
         }
-        let mut lost = dead.then_some(Why::Dropped);
-        // a failed status question is a hint that the speaker went away: renew now instead of at the usual time
-        if lost.is_none() && (poke.swap(false, Ordering::SeqCst) || Instant::now() >= renew_at) {
+        let missed = wakeups.saturating_sub(kept);
+        if missed > not_text {
+            let _ = tx.send(Msg::Missed { i, count: missed - not_text });
+        }
+        // (a wake-up can come after its text, so the text can be ahead)
+        kept = kept.max(wakeups);
+        // something was lost: ask again at once, because the new subscription starts with everything the speaker holds
+        let lost_notice = missed > 0 || too_big;
+        let mut lost: Option<(Why, Instant)> = None;
+        if dead {
+            lost = Some((Why::Dropped, Instant::now()));
+        } else if lost_notice {
+            lost = Some((Why::Said(String::new()), Instant::now()));
+        } else if poke.swap(false, Ordering::SeqCst) || Instant::now() >= renew_at {
+            // a failed status question is a hint that the speaker went away: renew now instead of at the usual time
             match s.renew() {
                 Ok(()) => renew_at = Instant::now() + (s.timeout() / 2).max(Duration::from_millis(1)),
-                Err(e) => lost = Some(Why::Said(e.to_string())),
+                Err(e) => lost = Some((Why::Said(e.to_string()), Instant::now() + plan.retry_every)),
             }
         }
-        if let Some(why) = lost {
-            // dropping it says goodbye; the next round asks again at once
+        if let Some((why, at)) = lost {
+            // dropping it says goodbye
             sub = None;
-            next_try = Instant::now();
-            told_down = true;
-            let _ = tx.send(Msg::Down { i, why, off: false });
+            let quiet = matches!(&why, Why::Said(w) if w.is_empty());
+            let renewal_failed = matches!(&why, Why::Said(w) if !w.is_empty());
+            next_try = if renewal_failed { at } else { last_up.map_or(at, |t| (t + flap).max(at)) };
+            // a notice we could not keep is not an outage: nothing to say but the notice itself
+            if !quiet {
+                told_down = true;
+                let _ = tx.send(Msg::Down { i, why, off: false });
+            }
         }
     }
 }
@@ -314,7 +379,6 @@ struct Run<'a, 'b> {
     file: Box<dyn WatchFile>,
     entries: usize,
     t0: Instant,
-    started_unix: u64,
     plan: Plan,
     stop: &'a AtomicBool,
     pokes: &'a [AtomicBool],
@@ -322,7 +386,13 @@ struct Run<'a, 'b> {
     ready: bool,
     answered_at: Option<Instant>,
     first_refused: Option<(String, Refused)>,
+    /// Entries the file did not take yet, in order.
+    pending: String,
+    write_failed: bool,
 }
+
+/// The most names of other parts kept for one speaker.
+const MAX_NAMES: usize = 300;
 
 /// How a value compares with what came before.
 enum Kept {
@@ -331,7 +401,7 @@ enum Kept {
 }
 
 impl<'a, 'b> Run<'a, 'b> {
-    fn new(units: &'a [Unit<'a>], file: Box<dyn WatchFile>, started_unix: u64, plan: Plan, stop: &'a AtomicBool, pokes: &'a [AtomicBool], said: &'b mut dyn FnMut(Duration, Happened)) -> Self {
+    fn new(units: &'a [Unit<'a>], file: Box<dyn WatchFile>, plan: Plan, stop: &'a AtomicBool, pokes: &'a [AtomicBool], said: &'b mut dyn FnMut(Duration, Happened)) -> Self {
         let now = Instant::now();
         let states = units
             .iter()
@@ -354,7 +424,7 @@ impl<'a, 'b> Run<'a, 'b> {
                 next_status: now,
             })
             .collect();
-        Run { units, states, file, entries: 0, t0: now, started_unix, plan, stop, pokes, said, ready: false, answered_at: None, first_refused: None }
+        Run { units, states, file, entries: 0, t0: now, plan, stop, pokes, said, ready: false, answered_at: None, first_refused: None, pending: String::new(), write_failed: false }
     }
 
     fn report(&self) -> (Duration, Vec<UnitReport>) {
@@ -403,6 +473,7 @@ impl<'a, 'b> Run<'a, 'b> {
                 let was_up = self.states[i].up;
                 let why = match why {
                     Why::Dropped => msg!("tuning-watch-why-dropped"),
+                    Why::Slept => msg!("tuning-watch-why-slept"),
                     Why::Said(w) => w,
                 };
                 let st = &mut self.states[i];
@@ -414,28 +485,60 @@ impl<'a, 'b> Run<'a, 'b> {
                 self.say(if was_up { Happened::Lost { speaker, why } } else { Happened::CantListen { speaker, why } });
             }
             Msg::Body(i, text) => self.heard(i, &text)?,
-            Msg::Missed { i, count, refused } => {
+            Msg::Missed { i, count } => {
                 self.states[i].missed += count;
                 let speaker = self.states[i].label.clone();
-                match refused {
-                    Some(what) => {
-                        self.first_refused.get_or_insert((speaker.clone(), what));
-                        self.say(Happened::Refused { speaker, what });
-                    }
-                    None => self.say(Happened::Missed { speaker, count }),
-                }
+                self.say(Happened::Missed { speaker, count });
+            }
+            Msg::Refused { i, what } => {
+                self.states[i].missed += 1;
+                let speaker = self.states[i].label.clone();
+                self.first_refused.get_or_insert((speaker.clone(), what));
+                self.say(Happened::Refused { speaker, what });
             }
         }
         Ok(())
     }
 
-    /// Write one entry to the file.
+    /// Add one entry to the file. A file that can't be written to does not end the watch: the entry waits in memory and
+    /// goes out with the next one, and at the end.
     fn write(&mut self, i: usize, kind: &str, lines: &[(&str, &str)]) -> R<usize> {
         self.entries += 1;
-        let at = self.started_unix + self.t0.elapsed().as_secs();
+        let at = (self.plan.clock)();
         let text = watch_entry(self.entries, at, &self.states[i].key, kind, lines);
-        self.file.append(&text)?;
+        self.pending.push_str(&text);
+        self.flush();
         Ok(self.entries)
+    }
+
+    /// Try to write everything that waits. Said once when it fails, and once when it works again.
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        match self.file.append(&self.pending) {
+            Ok(()) => {
+                self.pending.clear();
+                if std::mem::replace(&mut self.write_failed, false) {
+                    let file = self.file.path().display().to_string();
+                    self.say(Happened::WritingAgain { file });
+                }
+            }
+            Err(e) => {
+                if !std::mem::replace(&mut self.write_failed, true) {
+                    self.say(Happened::CantWrite { why: e.to_string() });
+                }
+            }
+        }
+    }
+
+    /// What the file never took, for the person to keep another way.
+    fn unsaved(&self) -> String {
+        if self.pending.is_empty() {
+            String::new()
+        } else {
+            format!("# sonostune tuning watch: the part of {} that could not be written there.\n{}", self.file.path().display(), self.pending)
+        }
     }
 
     /// Keep a value if it is not the one the speaker last gave for it. A value that was there before is not written
@@ -475,7 +578,7 @@ impl<'a, 'b> Run<'a, 'b> {
         let speaker = self.states[i].label.clone();
         let first = !self.states[i].heard;
         self.states[i].notices += 1;
-        let new: Vec<String> = h.names.iter().filter(|n| self.states[i].names.insert((*n).clone())).cloned().collect();
+        let new: Vec<String> = h.names.iter().filter(|n| self.states[i].names.len() < MAX_NAMES && self.states[i].names.insert((*n).clone())).cloned().collect();
         if first || !new.is_empty() {
             self.write(i, "names", &[("first", if first { "yes" } else { "no" }), ("names", &new.join(", "))])?;
             if !first && !new.is_empty() {
@@ -595,7 +698,7 @@ mod tests {
     }
 
     fn plan(limit: Option<Duration>) -> Plan {
-        Plan { tick: Duration::from_millis(10), subscribe_wait: Duration::from_secs(2), first_notice: Duration::from_millis(300), status_every: Duration::from_secs(600), retry_every: Duration::from_millis(40), limit }
+        Plan { tick: Duration::from_millis(10), subscribe_wait: Duration::from_secs(2), first_notice: Duration::from_millis(300), status_every: Duration::from_secs(600), retry_every: Duration::from_millis(40), limit, clock: system_unix }
     }
 
     /// A speaker whose answer to the tuning status question a test can change, and that counts the questions.
@@ -763,14 +866,16 @@ mod tests {
         assert!(!everything.contains(TOKEN), "{everything}");
         assert!(!everything.contains("MADE-UP-TOKEN") && !everything.contains("33"), "no value of any other part: {everything}");
         assert!(everything.contains("AccountToken") && everything.contains("Household"), "but their names are: {everything}");
-        // a run that fails shows nothing of the notice either
+        // a file that can't be written to shows nothing of the notice either, and what is handed back is values and names
         let (r2, store2) = (room(), MemStore::default());
         r2.bar.first_notice(&notice(&tuning("A", "0.1")));
+        r2.sub.first_notice(&notice(""));
         store2.watch_fails_after(1);
-        let (result, said) = run(&r2.units(), &store2, plan(None), |_, _| std::thread::sleep(Duration::from_millis(500)));
-        let err = result.err().expect("the disk was full").to_string();
-        assert!(!err.contains(TOKEN) && err.contains("the disk is full"), "{err}");
-        assert!(!said.iter().map(Happened::text).collect::<String>().contains(TOKEN));
+        let (result, said) = run(&r2.units(), &store2, plan(None), |_, said| until("ready", || ready(said)));
+        let unsaved = result.unwrap().unsaved;
+        assert!(unsaved.contains("value=A") && !unsaved.contains(TOKEN), "{unsaved}");
+        let texts = said.iter().map(Happened::text).collect::<String>();
+        assert!(texts.contains("the disk is full") && !texts.contains(TOKEN), "{texts}");
         assert!(!store2.watch_files().join("").contains(TOKEN));
     }
 
@@ -787,7 +892,7 @@ mod tests {
         });
         result.unwrap();
         let new: Vec<String> = said.iter().filter(|h| matches!(h, Happened::NewNames { .. })).map(Happened::text).collect();
-        assert_eq!(new, ["Sub: new parts in its notices: TuningProgress."]);
+        assert_eq!(new, ["Sub: its notices now hold parts it had not sent before: TuningProgress."]);
         assert!(store.watch_files()[0].contains("speaker=sub\nkind=names\nfirst=no\nnames=TuningProgress\n"));
     }
 
@@ -847,7 +952,6 @@ mod tests {
         let store = MemStore::default();
         let (result, said) = run(&r.units(), &store, plan(None), |_, _| {
             until("a subscription", || !r.bar.subscribes().is_empty());
-            r.bar.notify();
             std::thread::sleep(Duration::from_millis(600));
         });
         let err = result.err().expect("nothing could be kept").to_string();
@@ -866,13 +970,12 @@ mod tests {
             r.bar.notify();
             until("the word", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::Missed { .. })));
             r.bar.refused(Refused::NotText);
-            r.bar.notify();
             until("the reason", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::Refused { what: Refused::NotText, .. })));
         });
         let watched = result.unwrap();
         assert_eq!(watched.units[0].missed, 2);
         assert!(said.contains(&Happened::Missed { speaker: "Main speaker".into(), count: 1 }));
-        assert!(said.iter().any(|h| h.text().contains("isn't text we can read")));
+        assert!(said.iter().any(|h| h.text().contains("without text we can read")));
     }
 
     #[test]
@@ -989,15 +1092,15 @@ mod tests {
         assert_eq!(watched.ended, Ended::TimeUp);
         assert!(watched.elapsed >= Duration::from_millis(400));
         assert_eq!((r.bar.shutdowns(), r.sub.shutdowns()), (1, 1), "time up");
-        // the file can't be written
+        // the file can't be written to: that does not end it, and it ends well when the person stops it
         let r = room();
         r.bar.first_notice(&notice(&tuning("A", "0.1")));
         r.sub.first_notice(&notice(""));
         let store = MemStore::default();
         store.watch_fails_after(2);
-        let (result, _) = run(&r.units(), &store, plan(None), |_, _| std::thread::sleep(Duration::from_millis(700)));
-        assert!(result.is_err());
-        assert_eq!((r.bar.shutdowns(), r.sub.shutdowns()), (1, 1), "error");
+        let (result, _) = run(&r.units(), &store, plan(None), |_, said| until("ready", || ready(said)));
+        assert_eq!(result.unwrap().ended, Ended::Stopped);
+        assert_eq!((r.bar.shutdowns(), r.sub.shutdowns()), (1, 1), "a full disk");
         // the file can't even be started
         struct NoFile;
         impl TuningLog for NoFile {
@@ -1014,15 +1117,18 @@ mod tests {
         r.bar.first_notice(&notice(""));
         r.sub.first_notice(&notice(""));
         let store = MemStore::default();
+        let t = Instant::now();
         let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let stop = AtomicBool::new(false);
-            let _ = watch(&r.units(), &store, 1, "Den", plan(None), &stop, &mut |_, h| {
+            // with a limit, a listener that is never told to stop still ends (a second after it), so a missing guard fails the check below
+            let _ = watch(&r.units(), &store, 1, "Den", plan(Some(Duration::from_secs(8))), &stop, &mut |_, h| {
                 if matches!(h, Happened::Ready { .. }) {
                     panic!("the screen exploded");
                 }
             });
         }));
         assert!(crashed.is_err());
+        assert!(t.elapsed() < Duration::from_secs(4), "the listeners were stopped by the panic, not by the time limit: {:?}", t.elapsed());
         assert_eq!((r.bar.shutdowns(), r.sub.shutdowns()), (1, 1), "panic");
     }
 
@@ -1042,5 +1148,208 @@ mod tests {
         assert_eq!(hms(Duration::from_secs(0)), "0:00:00");
         assert_eq!(hms(Duration::from_secs(725)), "0:12:05");
         assert_eq!(hms(Duration::from_secs(3 * 3600 + 61)), "3:01:01");
+    }
+
+    fn values_in(file: &str, name: &str) -> Vec<String> {
+        file.split("\nentry=").filter(|e| e.contains(&format!("kind=event\nname={name}\n"))).filter_map(|e| e.lines().find_map(|l| l.strip_prefix("value=").map(str::to_string))).collect()
+    }
+
+    #[test]
+    fn a_burst_of_two_hundred_notices_is_all_kept_in_order_with_a_queue_that_fits_it() {
+        let r = Room { bar: FakeEvents::new(Duration::from_millis(600)).with_queue(1000), sub: FakeEvents::new(Duration::from_millis(600)), bar_says: Scripted::new(), sub_says: Scripted::new() };
+        r.bar.first_notice(&notice(&tuning("v-first", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            // they all come at once, as in a real burst
+            let burst: Vec<String> = (0..200).map(|n| notice(&tuning(&format!("v{n}"), "0.1"))).collect();
+            r.bar.notify_burst(&burst);
+            until("all of them", || values_seen(said, "RoomCalibrationID") == 201);
+        });
+        result.unwrap();
+        let file = &store.watch_files()[0];
+        let mut want: Vec<String> = vec!["v-first".into()];
+        want.extend((0..200).map(|n| format!("v{n}")));
+        assert_eq!(values_in(file, "RoomCalibrationID"), want, "every value, in the order they came");
+        assert!(!said.iter().any(|h| matches!(h, Happened::Missed { .. })), "nothing was missed");
+        assert_eq!(r.bar.subscribes().len(), 1, "and no need to ask again");
+    }
+
+    #[test]
+    fn what_a_burst_loses_is_asked_for_again_so_the_last_state_still_arrives() {
+        // four slots, as the window's listener has: a burst of twelve loses eight
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            // the new subscription starts with the state the speaker holds now
+            r.bar.first_notice(&notice(&tuning("v12", "0.1")));
+            let burst: Vec<String> = (1..=12).map(|n| notice(&tuning(&format!("v{n}"), "0.1"))).collect();
+            r.bar.notify_burst(&burst);
+            until("the last state", || r.bar.subscribes().len() == 2 && values_seen(said, "RoomCalibrationID") >= 6);
+            until("it in the file", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::Value { length: 3, .. })));
+        });
+        result.unwrap();
+        let file = &store.watch_files()[0];
+        let got = values_in(file, "RoomCalibrationID");
+        assert_eq!(got.last().map(String::as_str), Some("v12"), "the last state is in the file: {got:?}");
+        assert!(said.iter().any(|h| matches!(h, Happened::Missed { .. })), "{:?}", said.iter().map(Happened::text).collect::<Vec<_>>());
+        assert_eq!(r.bar.subscribes().len(), 2, "it subscribed again at once");
+    }
+
+    fn values_seen(said: &Arc<Mutex<Vec<Happened>>>, name: &str) -> usize {
+        said.lock().unwrap().iter().filter(|h| matches!(h, Happened::Value { name: n, .. } if n == name)).count()
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_to_does_not_end_the_watch_and_what_waited_goes_in_when_it_can() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            store.watch_broken(true);
+            r.bar.notify_with(&notice(&tuning("v1", "0.1")));
+            until("the word", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::CantWrite { .. })));
+            r.bar.notify_with(&notice(&tuning("v2", "0.1")));
+            until("v2", || values_seen(said, "RoomCalibrationID") == 3);
+            store.watch_broken(false);
+            r.bar.notify_with(&notice(&tuning("v3", "0.1")));
+            until("writing again", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::WritingAgain { .. })));
+        });
+        let watched = result.unwrap();
+        assert!(watched.unsaved.is_empty(), "all of it got in: {}", watched.unsaved);
+        let file = &store.watch_files()[0];
+        assert_eq!(values_in(file, "RoomCalibrationID"), ["v0", "v1", "v2", "v3"], "in order, with what waited");
+        let said_text: Vec<String> = said.iter().map(Happened::text).collect();
+        assert_eq!(said_text.iter().filter(|t| t.contains("the disk is full")).count(), 1, "said once, not at every entry: {said_text:?}");
+        assert!(said_text.iter().any(|t| t.starts_with("Writing to memory/watch-1.txt works again")));
+    }
+
+    #[test]
+    fn a_file_that_stays_broken_hands_the_rest_back_for_the_person_to_keep() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let store = MemStore::default();
+        let (result, _) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            store.watch_broken(true);
+            r.bar.notify_with(&notice(&tuning("v1", "0.1")));
+            until("v1", || values_seen(said, "RoomCalibrationID") == 2);
+        });
+        let watched = result.unwrap();
+        assert!(watched.unsaved.starts_with("# sonostune tuning watch: the part of memory/watch-1.txt that could not be written there.\n"), "{}", watched.unsaved);
+        assert!(watched.unsaved.contains("value=v1\n") && !watched.unsaved.contains("value=v0\n"), "only what the file does not have: {}", watched.unsaved);
+        assert!(!watched.unsaved.contains(TOKEN));
+    }
+
+    static JUMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn jumpy() -> u64 {
+        system_unix() + JUMP.load(Ordering::SeqCst)
+    }
+
+    fn fixed() -> u64 {
+        1_900_000_000
+    }
+
+    #[test]
+    fn after_the_computer_slept_the_speakers_are_subscribed_to_again_at_once() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let store = MemStore::default();
+        let mut p = plan(None);
+        p.clock = jumpy;
+        let (result, said) = run(&r.units(), &store, p, |_, said| {
+            until("ready", || ready(said));
+            assert_eq!((r.bar.subscribes().len(), r.sub.subscribes().len()), (1, 1));
+            // an hour passed on the wall clock while the timers stood still
+            JUMP.fetch_add(3600, Ordering::SeqCst);
+            until("both asked again", || r.bar.subscribes().len() == 2 && r.sub.subscribes().len() == 2);
+            until("it said so", || said.lock().unwrap().iter().any(|h| h.text().contains("the computer was asleep")));
+        });
+        result.unwrap();
+        let texts: Vec<String> = said.iter().map(Happened::text).collect();
+        assert!(texts.contains(&"Main speaker: lost the connection (the computer was asleep). Trying again.".to_string()), "{texts:?}");
+    }
+
+    #[test]
+    fn the_entries_are_stamped_with_the_wall_clock() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let store = MemStore::default();
+        let mut p = plan(None);
+        p.clock = fixed;
+        let (result, _) = run(&r.units(), &store, p, |_, said| until("ready", || ready(said)));
+        result.unwrap();
+        let file = &store.watch_files()[0];
+        assert!(file.contains("at_unix=1900000000\n") && file.contains("at=2030-03-17T17:46:40Z\n"), "{file}");
+        assert!(!file.contains("at_unix=1000000000"), "not the start time plus a timer: {file}");
+    }
+
+    #[test]
+    fn a_speaker_that_forgets_us_at_every_renewal_is_asked_at_the_retry_pace_and_not_in_a_loop() {
+        // it wants a renewal every 10 ms and never takes one
+        let r = Room { bar: FakeEvents::new(Duration::from_millis(20)), sub: FakeEvents::new(Duration::from_millis(600)), bar_says: Scripted::new(), sub_says: Scripted::new() };
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        r.bar.refuse_renewals(true);
+        let mut p = plan(None);
+        p.retry_every = Duration::from_millis(300);
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, p, |_, said| {
+            until("ready", || ready(said));
+            std::thread::sleep(Duration::from_millis(1200));
+        });
+        result.unwrap();
+        let lost = said.iter().filter(|h| matches!(h, Happened::Lost { speaker, .. } if speaker == "Main speaker")).count();
+        assert!((1..=6).contains(&lost), "lost {lost} times in about 1.2 s");
+    }
+
+    #[test]
+    fn a_speaker_that_hangs_up_again_and_again_is_asked_at_the_retry_pace_and_not_in_a_loop() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let mut p = plan(None);
+        p.retry_every = Duration::from_millis(300);
+        let store = MemStore::default();
+        let (result, _) = run(&r.units(), &store, p, |_, said| {
+            until("ready", || ready(said));
+            let end = Instant::now() + Duration::from_millis(1200);
+            while Instant::now() < end {
+                r.bar.hang_up();
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        });
+        result.unwrap();
+        let asked = r.bar.subscribes().len();
+        assert!((2..=7).contains(&asked), "subscribed {asked} times in about 1.2 s");
+    }
+
+    #[test]
+    fn each_refusal_is_told_with_its_own_reason() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| {
+            until("ready", || ready(said));
+            r.bar.refused(Refused::TooBig(3_000_000));
+            until("the first", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::Refused { what: Refused::TooBig(_), .. })));
+            r.bar.refused(Refused::NotText);
+            until("the second", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::Refused { what: Refused::NotText, .. })));
+        });
+        result.unwrap();
+        let refusals: Vec<&Refused> = said.iter().filter_map(|h| if let Happened::Refused { what, .. } = h { Some(what) } else { None }).collect();
+        assert_eq!(refusals, [&Refused::TooBig(3_000_000), &Refused::NotText], "one word for each, in order, and no other notice borrows a reason");
+        assert!(!said.iter().any(|h| matches!(h, Happened::Missed { .. })), "a refused notice is not also called missed");
     }
 }

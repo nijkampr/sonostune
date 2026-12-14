@@ -2635,7 +2635,7 @@ mod tuning_watch {
     }
 
     fn plan(limit: Duration) -> Plan {
-        Plan { tick: Duration::from_millis(20), subscribe_wait: Duration::from_secs(5), first_notice: Duration::from_secs(3), status_every: Duration::from_millis(150), retry_every: Duration::from_millis(100), limit: Some(limit) }
+        Plan { tick: Duration::from_millis(20), subscribe_wait: Duration::from_secs(5), first_notice: Duration::from_secs(3), status_every: Duration::from_millis(150), retry_every: Duration::from_millis(100), limit: Some(limit), clock: tuning_watch::system_unix }
     }
 
     /// Nothing but listening: the room's speakers are subscribed to, asked for the tuning status, and said goodbye
@@ -2679,6 +2679,30 @@ mod tuning_watch {
         }
         assert!(text.contains("AccountToken") && !text.contains(&bar.addr) && !text.contains(&sub.addr), "names yes, addresses no: {text}");
         let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    /// A unit that moved: after three failures in a row the layout is read from a speaker that still answers, and the unit
+    /// is found at its new address.
+    #[test]
+    fn a_unit_that_changed_address_is_found_again_by_the_room_layout() {
+        use sonostune::adapters::upnp::Roaming;
+        let (main, moved) = (Fake::start(), Fake::start());
+        moved.first_rendering_notice(&notice(&[("RoomCalibrationID", "SUB-ID")]));
+        main.set("Layout", &format!(
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://{}/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#,
+            main.addr, moved.addr
+        ));
+        // where it used to be: nobody listens there
+        let roaming = Roaming::new(Player::new("127.0.0.1:1", "RINCON_SUB", "Fake Room"), vec![main.addr.clone()]);
+        let cancel = AtomicBool::new(false);
+        for n in 1..=3 {
+            assert!(roaming.subscribe(&[EventService::Rendering], &cancel).is_err(), "try {n}");
+        }
+        assert_eq!(roaming.address(), moved.addr, "found by its unit id");
+        let sub = roaming.subscribe(&[EventService::Rendering], &cancel).expect("subscribed at the new address");
+        drop(sub);
+        let seen = main.events.lock().unwrap().actions.clone();
+        assert!(seen.iter().all(|a| a == "GetZoneGroupState"), "only the layout was asked: {seen:?}");
     }
 
     #[test]

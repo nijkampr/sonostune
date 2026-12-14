@@ -428,6 +428,20 @@ pub trait Subscription: Send {
     fn bodies(&self) -> &Receiver<String>;
     /// A notice that was let in but not kept as text, and why.
     fn refused(&self) -> Option<Refused>;
+    /// The text of the next notice, waiting up to `wait` for it. Like `bodies().recv_timeout`, but a subscription that
+    /// counts what it holds (see `UpnpEvents::keeping_bursts`) is told the text was taken.
+    fn next_body(&self, wait: Duration) -> Result<String, std::sync::mpsc::RecvTimeoutError> {
+        self.bodies().recv_timeout(wait)
+    }
+    /// The text of the next notice if one is waiting.
+    fn try_body(&self) -> Option<String> {
+        self.bodies().try_recv().ok()
+    }
+    /// The reason for each notice that was turned away since this was last asked, oldest first. Each reason
+    /// belongs to one notice (`refused` only says the last one).
+    fn take_refused(&self) -> Vec<Refused> {
+        self.refused().into_iter().collect()
+    }
     /// How long the speaker keeps the subscription without a renewal.
     fn timeout(&self) -> Duration;
     /// Ask the speaker to keep it for another `timeout`.

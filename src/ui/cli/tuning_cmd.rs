@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::tuning_watch::{self, hms, Ended, Happened, Plan, Unit};
+use crate::adapters::upnp::Roaming;
 use crate::domain::tuning::Role;
 
 /// Listen to the room's main speaker and each speaker bonded to it until Ctrl-C or the time is up, and keep what they
@@ -34,12 +35,13 @@ pub(super) fn watch_cmd(room: Option<&str>, for_a_while: Option<&str>) -> R<()> 
             Vec::new()
         }
     };
-    let main_events = UpnpEvents::new(&player.address);
-    let events: Vec<UpnpEvents> = bonded.iter().map(|b| UpnpEvents::new(&b.address)).collect();
-    let speakers: Vec<UpnpSpeaker> = bonded.iter().map(|b| UpnpSpeaker::new(Player::new(&b.address, "", &player.room))).collect();
-    let mut units = vec![Unit { role: Role::Main, events: &main_events, speaker: &sp }];
-    units.extend(bonded.iter().zip(events.iter().zip(&speakers)).map(|(b, (e, s))| Unit { role: b.role, events: e, speaker: s }));
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    // each unit can be found again at a new address if it is lost for a while; the main one is asked for the layout first
+    let peers: Vec<String> = std::iter::once(player.address.clone()).chain(bonded.iter().map(|b| b.address.clone())).collect();
+    let main = Roaming::new(player.clone(), peers.clone());
+    let others: Vec<Roaming> = bonded.iter().map(|b| Roaming::new(Player::new(&b.address, &b.uuid, &player.room), peers.clone())).collect();
+    let mut units = vec![Unit { role: Role::Main, events: &main, speaker: &main }];
+    units.extend(bonded.iter().zip(&others).map(|(b, r)| Unit { role: b.role, events: r, speaker: r }));
+    let now = crate::app::tuning_watch::system_unix();
     let store = FileStore::open();
     let done = tuning_watch::watch(&units, &store, now, &player.room, Plan::new(limit), &stop, &mut |at, happened| {
         let text = happened.text();
@@ -57,5 +59,22 @@ pub(super) fn watch_cmd(room: Option<&str>, for_a_while: Option<&str>) -> R<()> 
     }
     println!("{}", if done.tuning_came_in() { msg!("tuning-watch-got-tuning") } else { msg!("tuning-watch-got-nothing") });
     println!("{}", msg!("tuning-watch-file", file = done.path.display().to_string()));
+    keep_unsaved(&done.unsaved, now);
     Ok(())
+}
+
+/// What the watch file never took (the disk was full, the folder was gone): a file in the current folder, and when that
+/// fails too the text itself, so nothing is lost. It holds tuning values and names, never a notice.
+fn keep_unsaved(unsaved: &str, now: u64) {
+    if unsaved.is_empty() {
+        return;
+    }
+    let copy = std::path::PathBuf::from(format!("sonostune-watch-unsaved-{}.txt", crate::domain::tuning::stamp(now)));
+    match crate::adapters::store::save_new_file(&copy, unsaved) {
+        Ok(()) => println!("{}", msg!("cli-tuning-watch-unsaved-copy", copy = copy.display().to_string())),
+        Err(e) => {
+            println!("{}", msg!("cli-tuning-watch-unsaved-shown", why = e.to_string()));
+            println!("{unsaved}");
+        }
+    }
 }

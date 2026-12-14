@@ -1577,6 +1577,8 @@ pub struct MemStore {
     watches: Mutex<Vec<Arc<Mutex<String>>>>,
     /// How many appends a watch file takes before every next one fails (None: never fails).
     watch_fails_after: Mutex<Option<usize>>,
+    /// While set, every append to a watch file fails (a disk that is full, until someone makes room).
+    watch_broken: Arc<std::sync::atomic::AtomicBool>,
     undo: Mutex<BTreeMap<String, Sound>>,
     group_undo: Mutex<BTreeMap<String, super::ports::GroupStep>>,
     /// Reading an undo step fails while this is set.
@@ -1759,6 +1761,11 @@ impl MemStore {
         self.watches.lock().unwrap().iter().map(|w| w.lock().unwrap().clone()).collect()
     }
 
+    /// Every append to a watch file fails while this is on.
+    pub fn watch_broken(&self, on: bool) {
+        self.watch_broken.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// From now on a watch file takes `n` more appends and then every append fails (a full disk).
     pub fn watch_fails_after(&self, n: usize) {
         *self.watch_fails_after.lock().unwrap() = Some(n);
@@ -1769,6 +1776,7 @@ struct MemWatch {
     text: Arc<Mutex<String>>,
     path: std::path::PathBuf,
     left: Option<usize>,
+    broken: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl WatchFile for MemWatch {
@@ -1776,6 +1784,9 @@ impl WatchFile for MemWatch {
         &self.path
     }
     fn append(&mut self, text: &str) -> R<()> {
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the disk is full".into());
+        }
         if let Some(left) = self.left.as_mut() {
             if *left == 0 {
                 return Err("the disk is full".into());
@@ -1792,7 +1803,7 @@ impl TuningLog for MemStore {
         let mut all = self.watches.lock().unwrap();
         let text = Arc::new(Mutex::new(header.to_string()));
         all.push(text.clone());
-        Ok(Box::new(MemWatch { text, path: format!("memory/watch-{}.txt", all.len()).into(), left: *self.watch_fails_after.lock().unwrap() }))
+        Ok(Box::new(MemWatch { text, path: format!("memory/watch-{}.txt", all.len()).into(), left: *self.watch_fails_after.lock().unwrap(), broken: self.watch_broken.clone() }))
     }
 }
 
@@ -2785,6 +2796,10 @@ struct EventLog {
     first_notice: Option<String>,
     /// What every subscription says about a notice it didn't keep.
     refused: Option<Refused>,
+    /// The reason for each notice turned away, until a subscription is asked for them.
+    pending: Vec<Refused>,
+    /// How many notice texts a subscription holds before it drops the next (the window's listener holds four).
+    queue: usize,
 }
 
 /// A speaker that sends notices when a test says so. Clones share one log.
@@ -2797,7 +2812,25 @@ pub struct FakeEvents {
 impl FakeEvents {
     /// Subscriptions that last `timeout` without a renewal.
     pub fn new(timeout: Duration) -> Self {
-        FakeEvents { log: Arc::default(), timeout }
+        let log: Arc<Mutex<EventLog>> = Arc::default();
+        log.lock().unwrap().queue = 4;
+        FakeEvents { log, timeout }
+    }
+    /// Subscriptions that hold up to `slots` notice texts (a listener that keeps bursts).
+    pub fn with_queue(self, slots: usize) -> Self {
+        self.log.lock().unwrap().queue = slots;
+        self
+    }
+    /// All these notices to every subscription at once: a reader finds none of them until the whole burst is in, so
+    /// how many it can hold decides how many it gets.
+    pub fn notify_burst(&self, bodies: &[String]) {
+        let log = self.log.lock().unwrap();
+        for body in bodies {
+            for (tx, text) in &log.senders {
+                let _ = text.try_send(body.clone());
+                let _ = tx.send(());
+            }
+        }
     }
     pub fn refuse_subscribes(&self, n: usize) {
         self.log.lock().unwrap().refuse_subscribes = n;
@@ -2827,7 +2860,15 @@ impl FakeEvents {
     }
     /// Every subscription says it turned a notice away for this reason.
     pub fn refused(&self, why: Refused) {
-        self.log.lock().unwrap().refused = Some(why);
+        let mut log = self.log.lock().unwrap();
+        log.refused = Some(why);
+        log.pending.push(why);
+        // a notice that is not text still wakes the reader, as the real listener does; one that is too big does not
+        if why == Refused::NotText {
+            log.senders.iter().for_each(|(tx, _)| {
+                let _ = tx.send(());
+            });
+        }
     }
     /// Every subscription from now on starts with a notice with this text.
     pub fn first_notice(&self, body: &str) {
@@ -2863,7 +2904,7 @@ impl Events for FakeEvents {
             return Err("the speaker said no".into());
         }
         let (tx, rx) = channel();
-        let (text, bodies) = sync_channel(4);
+        let (text, bodies) = sync_channel(log.queue);
         if let Some(first) = log.first_notice.clone() {
             let _ = text.try_send(first);
             let _ = tx.send(());
@@ -2890,6 +2931,30 @@ impl Subscription for FakeSubscription {
     }
     fn refused(&self) -> Option<Refused> {
         self.log.lock().unwrap().refused
+    }
+    fn next_body(&self, wait: Duration) -> Result<String, std::sync::mpsc::RecvTimeoutError> {
+        use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+        let end = std::time::Instant::now() + wait;
+        loop {
+            // reading takes the log's lock, so a burst that is being delivered is whole before any of it is read
+            let got = {
+                let _log = self.log.lock().unwrap();
+                self.bodies.try_recv()
+            };
+            match got {
+                Ok(text) => return Ok(text),
+                Err(TryRecvError::Disconnected) => return Err(RecvTimeoutError::Disconnected),
+                Err(TryRecvError::Empty) if std::time::Instant::now() >= end => return Err(RecvTimeoutError::Timeout),
+                Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    }
+    fn try_body(&self) -> Option<String> {
+        let _log = self.log.lock().unwrap();
+        self.bodies.try_recv().ok()
+    }
+    fn take_refused(&self) -> Vec<Refused> {
+        std::mem::take(&mut self.log.lock().unwrap().pending)
     }
     fn timeout(&self) -> Duration {
         self.timeout

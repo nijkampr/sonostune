@@ -199,13 +199,26 @@ fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// The longest name of a part that is kept, and the most names kept from one notice.
+const MAX_NAME: usize = 40;
+const MAX_NAMES: usize = 100;
+
+/// Is this a name of a part of a notice that is safe to keep and show? Only letters, digits, "_", ":", "-" and ".",
+/// starting with a letter, short, and with no long run of digits, so that an identifier or a token that came in
+/// as a name is not kept as one.
+pub fn is_safe_name(name: &str) -> bool {
+    let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-'));
+    let digits = name.split(|c: char| !c.is_ascii_digit()).map(str::len).max().unwrap_or(0);
+    plain && !name.is_empty() && name.len() <= MAX_NAME && name.starts_with(|c: char| c.is_ascii_alphabetic()) && digits < 6
+}
+
 /// The names of the elements in a document, each once, in the order they first appear, with no values and no
-/// attributes. Enough to see what a notice holds without keeping what it says.
+/// attributes. Enough to see what a notice holds without keeping what it says. Only safe names (see `is_safe_name`).
 fn element_names(xml: &str) -> Vec<String> {
     let mut seen: Vec<&str> = Vec::new();
     for part in xml.split('<').skip(1) {
         let name = part.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-'))).next().unwrap_or("");
-        if name.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && name.len() <= 64 && !seen.contains(&name) && seen.len() < 200 {
+        if is_safe_name(name) && !seen.contains(&name) && seen.len() < MAX_NAMES {
             seen.push(name);
         }
     }
@@ -321,6 +334,11 @@ pub fn calibration_fields(xml: &str) -> (Vec<Field>, Vec<String>) {
         let rest = &xml[start..];
         let name_len = rest.find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(rest.len());
         let name = &rest[..name_len];
+        // a name that is not safe to keep or show is passed over, with what it holds
+        if !is_safe_name(name) {
+            from = start + name_len.max(1);
+            continue;
+        }
         let Some(gt) = tag_end(rest) else {
             skipped.push(name.to_string());
             break;
@@ -776,6 +794,24 @@ mod watch_tests {
         let (t, skipped) = Tuning::from_notice(&notice("<AccountToken val=\"SECRET-TOKEN-1\"/><RoomCalibrationID val=\"X1\"/>"));
         assert!(skipped.is_empty() && !t.to_text().contains("SECRET"), "{}", t.to_text());
         assert_eq!(t.names, "Event, InstanceID, Volume, AccountToken, RoomCalibrationID");
+    }
+
+    #[test]
+    fn only_safe_names_of_parts_are_kept_so_a_token_never_comes_in_as_a_name() {
+        for ok in ["Volume", "RoomCalibrationCalibrationMode", "e:propertyset", "a.b-c_d", "Id12345"] {
+            assert!(is_safe_name(ok), "{ok}");
+        }
+        let long = "A".repeat(41);
+        for bad in ["", "1abc", "-a", "a b", "a/b", "tok=en", &long, "RINCON_000E58123456", "Abc1234567", "caf\u{e9}"] {
+            assert!(!is_safe_name(bad), "{bad}");
+        }
+        // a notice with a name that is no name: the part is passed over, with what it holds
+        let h = hear(&notice(&format!("<{long} val=\"x\"/><RINCON_000E58123456 val=\"y\"/><Fine val=\"z\"/>")));
+        assert!(h.names.contains(&"Fine".to_string()) && h.names.iter().all(|n| is_safe_name(n)), "{:?}", h.names);
+        let many: String = (0..300).map(|n| format!("<Part{n} val=\"1\"/>")).collect();
+        assert_eq!(hear(&notice(&many)).names.len(), 100, "no more than a hundred names from one notice");
+        let (fields, skipped) = calibration_fields(&format!("<RoomCalibration{} val=\"1\"/><RoomCalibrationID val=\"2\"/>", "X".repeat(40)));
+        assert_eq!((fields.len(), skipped.len()), (1, 0), "a name that is not safe is not kept, not even as one that had no value");
     }
 
     #[test]

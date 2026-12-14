@@ -388,11 +388,19 @@ pub fn satellites(layout: &str, uuid: &str) -> Option<(bool, bool)> {
     Some((chans.contains(&"SW"), chans.contains(&"LR") || chans.contains(&"RR")))
 }
 
+/// Where the unit `uuid` is, by the room layout (a main unit, a hidden member or a satellite). None when the layout does
+/// not list it or gives an address that is not on this network.
+pub fn address_of_unit(layout: &str, uuid: &str) -> Option<String> {
+    elements(layout, "ZoneGroupMember").into_iter().chain(elements(layout, "Satellite")).find(|u| attr(u, "UUID").as_deref() == Some(uuid)).and_then(|u| attr(u, "Location")).and_then(|l| address_of(&l)).filter(|a| is_local_address(a))
+}
+
 /// A speaker bonded to a room (a sub, a surround, the other half of a pair): its role in the room and where it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bonded {
     pub role: Role,
     pub address: String,
+    /// The unit's id, to find it again if its address changes. Never shown or saved.
+    pub uuid: String,
 }
 
 /// The speakers bonded to the room whose main unit has `uuid`, in the order the room's own map lists them. The map
@@ -418,7 +426,7 @@ pub fn bonded_in(layout: &str, uuid: &str) -> Vec<Bonded> {
             Role::Other(others)
         });
         used.push(role);
-        out.push(Bonded { role, address });
+        out.push(Bonded { role, address, uuid: unit.to_string() });
     }
     out
 }
@@ -551,15 +559,25 @@ mod tests {
         assert_eq!(
             b,
             [
-                Bonded { role: Role::Sub, address: "192.168.1.50".into() },
-                Bonded { role: Role::LeftRear, address: "192.168.1.51".into() },
-                Bonded { role: Role::RightRear, address: "192.168.1.52".into() },
+                Bonded { role: Role::Sub, address: "192.168.1.50".into(), uuid: "RINCON_SUB01400".into() },
+                Bonded { role: Role::LeftRear, address: "192.168.1.51".into(), uuid: "RINCON_ERAL01400".into() },
+                Bonded { role: Role::RightRear, address: "192.168.1.52".into(), uuid: "RINCON_ERAR01400".into() },
             ]
         );
         // a room with nothing bonded, a speaker the layout doesn't list, and a bonded unit asked for itself
         assert!(bonded_in(ARC_ROOM, "RINCON_K01400").is_empty());
         assert!(bonded_in(ARC_ROOM, "RINCON_NOPE").is_empty());
         assert!(bonded_in(ARC_ROOM, "RINCON_SUB01400").is_empty());
+    }
+
+    #[test]
+    fn a_unit_is_found_by_its_id_wherever_the_layout_lists_it() {
+        assert_eq!(address_of_unit(ARC_ROOM, "RINCON_ARC01400").as_deref(), Some("192.168.1.49"));
+        assert_eq!(address_of_unit(ARC_ROOM, "RINCON_ERAR01400").as_deref(), Some("192.168.1.52"), "a satellite");
+        assert_eq!(address_of_unit(ARC_ROOM, "RINCON_K01400").as_deref(), Some("192.168.1.60"), "a member of another room");
+        assert_eq!(address_of_unit(ARC_ROOM, "RINCON_NOPE"), None);
+        let off = r#"<ZoneGroups><ZoneGroupMember UUID="A" Location="http://203.0.113.9:1400/x"/></ZoneGroups>"#;
+        assert_eq!(address_of_unit(off, "A"), None, "an address off this network is never used");
     }
 
     #[test]

@@ -2307,6 +2307,9 @@ tuning-watch-lost = { $speaker }: de verbinding is weg ({ $why }). We proberen h
 # The reason given when a speaker stops sending notices without saying so.
 tuning-watch-why-dropped = hij stuurt geen meldingen meer
 
+# The reason given when the computer was asleep and the speakers were asked again.
+tuning-watch-why-slept = de computer sliep
+
 tuning-watch-ready = Start nu Trueplay in de Sonos-app. Druk hier op Ctrl-C als het klaar is.
 
 # { $time } is a length of time, for example 0:30:00.
@@ -2321,13 +2324,13 @@ tuning-watch-value-new = { $speaker }: { $name } kwam binnen ({ $length }).
 tuning-watch-value = { $speaker }: { $name } is veranderd ({ $length }).
 
 # { $speaker } is a label for one speaker. { $name } is the name of a tuning value, keep it as it is. { $length } is how long the value is.
-tuning-watch-value-again = { $speaker }: { $name } heeft weer een waarde van eerder ({ $length }).
+tuning-watch-value-again = { $speaker }: { $name } is terug op een eerdere waarde ({ $length }).
 
 # { $speaker } is a label for one speaker. { $names } is a list of names of tuning values, keep them as they are.
-tuning-watch-status = { $speaker }: stand van de afstemming nu: { $names }.
+tuning-watch-status = { $speaker }: het antwoord over de stand van de afstemming heeft nieuwe of veranderde waarden: { $names }.
 
 # { $speaker } is a label for one speaker. { $names } is a list of names the speaker used for the first time, keep them as they are.
-tuning-watch-names = { $speaker }: nieuwe onderdelen in zijn meldingen: { $names }.
+tuning-watch-names = { $speaker }: in zijn meldingen zitten nu onderdelen die hij eerder niet stuurde: { $names }.
 
 # { $speaker } is a label for one speaker. { $names } is a list of names of tuning values, keep them as they are.
 tuning-watch-unreadable = { $speaker }: deze onderdelen van de afstemming hadden geen waarde die we konden lezen: { $names }.
@@ -2339,12 +2342,12 @@ tuning-watch-status-failed = { $speaker }: de afstemmingsstatus opvragen lukte n
 tuning-watch-too-big = { $speaker }: een melding van { $size } is geweigerd, meer dan de { $max } die we aannemen. Er is niets van bewaard. { $report }
 
 # { $speaker } is a label for one speaker. { $report } is a whole sentence.
-tuning-watch-not-text = { $speaker }: een melding die geen tekst is die we kunnen lezen, is geweigerd. Er is niets van bewaard. { $report }
+tuning-watch-not-text = { $speaker }: een melding zonder leesbare tekst is geweigerd. Er is niets van bewaard. { $report }
 
 # { $speaker } is a label for one speaker. { $count } is a whole number.
 tuning-watch-missed = { $count ->
-    [one] { $speaker }: er kwam een melding die we niet konden bewaren, dus in het bestand kan iets ontbreken.
-   *[other] { $speaker }: er kwamen { $count } meldingen die we niet konden bewaren, dus in het bestand kan iets ontbreken.
+    [one] { $speaker }: er kwam een melding die we niet konden bewaren. We melden ons opnieuw aan, zodat de speaker zijn volledige stand stuurt.
+   *[other] { $speaker }: er kwamen { $count } meldingen die we niet konden bewaren. We melden ons opnieuw aan, zodat de speaker zijn volledige stand stuurt.
   }
 
 # { $speaker } is a label for one speaker. { $why } is the reason from the computer.
@@ -2357,10 +2360,16 @@ tuning-watch-nobody = We konden naar geen enkele speaker luisteren. { $problems 
 tuning-watch-no-notice = Geen enkele speaker stuurde binnen { $seconds ->
     [one] { $seconds } seconde
    *[other] { $seconds } seconden
-  } een melding, dus een Trueplay-run zouden we niet zien. { $allow }
+  } een melding, dus een Trueplay-meting zouden we niet zien. { $allow }
 
 # { $file } is a path. { $why } is the reason from the computer.
-tuning-watch-cant-keep = Schrijven naar { $file } lukte niet: { $why }. Het luisteren is gestopt. Wat eerder binnenkwam staat in dat bestand. Controleer of je daar mag schrijven en of de schijf niet vol is, en probeer het dan opnieuw.
+tuning-watch-cant-keep = Schrijven naar { $file } lukte niet: { $why }.
+
+# { $why } is a whole sentence.
+tuning-watch-cant-write = { $why } We blijven luisteren, bewaren wat binnenkomt en proberen het bij elk nieuw item opnieuw. Controleer of je daar mag schrijven en of de schijf niet vol is.
+
+# { $file } is a path.
+tuning-watch-write-back = Schrijven naar { $file } lukt weer. Alles wat moest wachten staat erin.
 
 # { $time } is a length of time, for example 0:12:05.
 tuning-watch-stopped = Gestopt na { $time }.
@@ -2713,10 +2722,16 @@ cli-tuning-asking = { $room } wordt om zijn kamerafstemming gevraagd. Er wordt n
 cli-tuning-saved = Bewaard in { $file }
 
 # { $room } is a room name.
-cli-tuning-watch-start = We luisteren naar { $room } en de speakers die eraan gekoppeld zijn. Er wordt niets naar gestuurd en ze maken geen geluid.
+cli-tuning-watch-start = We luisteren naar { $room } en de speakers die eraan gekoppeld zijn. Er verandert niets aan de speakers en ze maken geen geluid.
 
 # { $room } is a room name. { $why } is the reason from the computer.
 cli-tuning-watch-no-bonded = We konden niet lezen welke speakers aan { $room } gekoppeld zijn ({ $why }). We luisteren alleen naar de hoofdspeaker.
+
+# { $copy } is a path.
+cli-tuning-watch-unsaved-copy = Een deel van wat binnenkwam kon niet in het bestand worden bewaard. Het staat in plaats daarvan in { $copy }. Bewaar dat bestand.
+
+# { $why } is the reason from the computer.
+cli-tuning-watch-unsaved-shown = Een deel van wat binnenkwam kon niet in een bestand worden bewaard ({ $why }). Het staat hieronder, zodat er niets verloren gaat. Kopieer het naar een veilige plek.
 
 # { $title } is the name of what plays. { $room } is a room name.
 cli-playing-on = { $title } speelt op { $room }
