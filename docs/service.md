@@ -22,7 +22,7 @@ Installing twice changes nothing. If you moved the app, `service status` says th
 
 ## What it does
 
-- **Rules.** For the room you used last, when the rules are switched on (the switch in the window, or `sonostune auto on` and `auto off`). A rule has no room of its own, so the service follows the same room `sonostune auto` would. Only that room: a clock rule, a `+play` rule or a `+join` rule never touches another room. When you pick another room, the rules move there and the first room's sound is put back.
+- **Rules.** For the room you used last, when the rules are switched on (the switch in the window, or `sonostune auto on` and `auto off`). A rule has no room of its own, so the service follows the same room `sonostune auto` would. Only that room runs the rules. A clock rule or a `+play` rule changes only that room. A `+join` rule moves that room into another room's group, and a `+lead` rule brings other rooms into that room's group; both put the groups back when the rule ends. When you pick another room, the rules move there and the first room's sound is put back.
 - **Volume ceilings.** For every room that has one, rules on or off. A room that is not the picked one gets its ceiling and nothing else.
 - **Soft alarms.** The climb of every room that has a soft alarm, the same as `alarm soft`.
 - **The history.** What every room plays, while the history is on.
