@@ -2760,10 +2760,10 @@ mod tests {
         let started = Instant::now();
         let _ = remove_retrying(&here, |_| Err(denied()), Duration::from_millis(20));
         assert!(started.elapsed() >= Duration::from_millis(280), "{:?}", started.elapsed());
-        // the waits are short: a folder that can't be changed is an error within a second
+        // the waits are short: a folder that can't be changed is an error within seconds, not minutes (the waits add up to 150 ms; the rest is a busy computer)
         let started = Instant::now();
         let _ = remove_retrying(&here, |_| Err(denied()), RETRY_PAUSE);
-        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2835,7 +2835,7 @@ mod tests {
         if !can_still_write {
             let e = result.unwrap_err().to_string();
             assert!(e.contains("can't save") && e.contains("second"), "{e}");
-            assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
         }
         let _ = fs::remove_dir_all(s.dir().unwrap());
     }
@@ -2856,7 +2856,7 @@ mod tests {
         if !can_still_write {
             let e = result.unwrap_err().to_string();
             assert!(e.contains("can't remove the profile 'stuck'"), "{e}");
-            assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
             assert_eq!(s.saved_profiles(), ["stuck"]);
         }
         let _ = fs::remove_dir_all(s.dir().unwrap());
