@@ -553,9 +553,9 @@ impl OpenWatch {
                 Ok(())
             }
             Err(e) => {
-                if cut(self.whole).is_ok() {
-                    self.dirty = false;
-                } else {
+                // a cut that works takes the file back to `whole`, which still ends in the part of an earlier failure when `dirty`:
+                // the next entry then still starts on a new line
+                if cut(self.whole).is_err() {
                     // what is in the file after the whole entries is unknown: count it, and start the next entry fresh
                     self.dirty = true;
                     if let Ok(m) = self.file.metadata() {
@@ -2341,6 +2341,31 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "# header\ntwo \nthree\n", "the part is a line of its own, the entry is whole");
         open.append("four\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "# header\ntwo \nthree\nfour\n", "and only once");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_failed_writes_the_second_with_a_cut_that_works_lose_no_good_entry() {
+        let store = temp_store("watch-two-fails");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-two-fails.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
+        open.append("one\n").unwrap();
+        // the first failure leaves a part of an entry that can't be cut away
+        let half = |f: &mut fs::File, bytes: &[u8]| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        };
+        assert!(open.append_cutting("two two\n", half, |_| Err(std::io::Error::other("no cut"))).is_err());
+        // the second failure can be cut, but only back to where the first part ended: the part of the first is still in the file
+        assert!(open.append_with("three\n", half).is_err());
+        open.append("three\n").unwrap();
+        open.append("four\n").unwrap();
+        let kept = fs::read_to_string(&path).unwrap();
+        assert_eq!(kept.lines().collect::<Vec<_>>(), ["# header", "one", "two ", "three", "four"], "every whole entry is a line of its own: {kept:?}");
         let _ = fs::remove_dir_all(dir);
     }
 
