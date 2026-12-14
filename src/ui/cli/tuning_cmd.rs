@@ -8,6 +8,11 @@ use crate::domain::tuning::Role;
 /// Listen to the room's main speaker and each speaker bonded to it until Ctrl-C or the time is up, and keep what they
 /// announce about the room tuning in a file. Reads only: no call that changes a speaker is made, and nothing plays.
 pub(super) fn watch_cmd(room: Option<&str>, for_a_while: Option<&str>) -> R<()> {
+    // every error this command can print goes through here: no speaker address is ever shown
+    watch_run(room, for_a_while).map_err(tuning_watch::without_addresses)
+}
+
+fn watch_run(room: Option<&str>, for_a_while: Option<&str>) -> R<()> {
     // the length is read before anything is looked for on the network
     let limit = for_a_while.map(crate::domain::hold::parse).transpose()?;
     crate::adapters::demo::refuse()?;
@@ -31,7 +36,7 @@ pub(super) fn watch_cmd(room: Option<&str>, for_a_while: Option<&str>) -> R<()> 
     let bonded = match crate::adapters::upnp::discovery::topology(&player.address) {
         Ok(layout) => crate::adapters::upnp::discovery::bonded_in(&layout, &player.uuid),
         Err(e) => {
-            say_err(&msg!("cli-tuning-watch-no-bonded", room = name.as_str(), why = e.to_string()));
+            say_err(&msg!("cli-tuning-watch-no-bonded", room = name.as_str(), why = tuning_watch::hide_addresses(&e.to_string())));
             Vec::new()
         }
     };
@@ -67,7 +72,7 @@ pub(super) fn watch_cmd(room: Option<&str>, for_a_while: Option<&str>) -> R<()> 
         );
         if !u.others.is_empty() {
             let names = crate::i18n::list_comma(&u.others.iter().map(|n| clean_text(n)).collect::<Vec<_>>());
-            println!("{}", msg!("tuning-watch-unit-others", speaker = u.speaker.as_str(), names = names));
+            println!("{}", msg!("tuning-watch-unit-others", speaker = u.speaker.as_str(), names = names, link = "https://github.com/nijkampr/sonostune/issues/271"));
         }
     }
     println!("{}", if done.tuning_came_in() { msg!("tuning-watch-got-tuning") } else { msg!("tuning-watch-got-nothing") });
@@ -86,7 +91,7 @@ fn keep_unsaved(unsaved: &str, now: u64) {
     match crate::adapters::store::save_new_file(&copy, unsaved) {
         Ok(()) => println!("{}", msg!("cli-tuning-watch-unsaved-copy", copy = copy.display().to_string())),
         Err(e) => {
-            println!("{e}");
+            println!("{}", tuning_watch::hide_addresses(&e.to_string()));
             println!("{}", msg!("cli-tuning-watch-unsaved-shown"));
             println!("{unsaved}");
         }

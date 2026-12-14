@@ -2411,8 +2411,8 @@ tuning-watch-unit-asked = { $changes ->
    *[other] xx: { $speaker }: does not let us listen, so we asked it for its status instead. { $changes } tuning values came in.
   }
 
-# { $speaker } is a label for one speaker. { $names } is a list of names.
-tuning-watch-unit-others = xx: { $speaker }: parts we do not know came in: { $names }. Only their names and the length of their values are kept, not the values. Please tell us about them.
+# { $speaker } is a label for one speaker. { $names } is a list of names. { $link } is a web address.
+tuning-watch-unit-others = xx: { $speaker }: parts we do not know came in: { $names }. Only their names and the length of their values are kept, not the values. Please tell us about them: { $link }
 
 tuning-watch-got-tuning = xx: Tuning values came in. They are kept exactly as the speakers sent them.
 

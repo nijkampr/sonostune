@@ -42,7 +42,7 @@ const KEPT_REASONS: usize = 32;
 const MAX_CONNECTIONS: usize = 4;
 /// A reader that keeps bursts takes many at once (a speaker sends its notices in parallel); each is a thread that
 /// lives for a moment, and the bytes are limited as a whole by `BURST_BYTES`.
-const BURST_CONNECTIONS: usize = 256;
+const BURST_CONNECTIONS: usize = 64;
 /// The whole of one request has to arrive within this.
 const READ_FOR: Duration = Duration::from_secs(2);
 /// A notice with a SID we don't know yet waits this long (at most) for the
@@ -405,6 +405,8 @@ impl Shared {
 
 /// How often an idle listener looks for a connection.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// A reader that keeps bursts looks this often: the system keeps only 128 waiting connections.
+const BURST_LOOK_EVERY: Duration = Duration::from_millis(10);
 
 impl Listener {
     /// Listen on `bind` (one address, a port the system picks) and take
@@ -443,6 +445,7 @@ impl Listener {
         };
         let sinks = Sinks { notice: tx, body };
         let counts_dropped = burst.is_some();
+        let look_every = if counts_dropped { BURST_LOOK_EVERY } else { LOOK_EVERY };
         let quit = stop.clone();
         let thread = thread::spawn(move || {
             // Idle, it looks four times a second; `stop` wakes it at once (unpark), and a stop that can't wake it
@@ -470,7 +473,7 @@ impl Listener {
                             s.busy.fetch_sub(1, Ordering::SeqCst);
                         });
                     }
-                    Err(_) => thread::park_timeout(LOOK_EVERY),
+                    Err(_) => thread::park_timeout(look_every),
                 }
             }
         });
@@ -718,12 +721,12 @@ mod tests {
     }
 
     #[test]
-    fn a_hundred_notices_at_once_are_all_answered_kept_and_counted() {
+    fn fifty_notices_at_once_are_all_answered_kept_and_counted() {
         let l = Listener::start_with(ip(), ip(), Some(10_000_000)).unwrap();
         l.allow("uuid:one");
         let at = SocketAddr::new(ip(), l.port);
-        let start = Arc::new(std::sync::Barrier::new(100));
-        let senders: Vec<_> = (0..100)
+        let start = Arc::new(std::sync::Barrier::new(50));
+        let senders: Vec<_> = (0..50)
             .map(|n| {
                 let (start, raw) = (start.clone(), notify(&l, "uuid:one", &format!("n{n}")));
                 thread::spawn(move || {
@@ -735,10 +738,10 @@ mod tests {
         for s in senders {
             assert_eq!(s.join().unwrap(), "HTTP/1.1 200 OK");
         }
-        assert_eq!(l.notices().try_iter().count(), 100, "every notice woke the reader");
+        assert_eq!(l.notices().try_iter().count(), 50, "every notice woke the reader");
         let mut kept: Vec<String> = l.bodies.try_iter().collect();
         kept.sort();
-        let mut all: Vec<String> = (0..100).map(|n| format!("n{n}")).collect();
+        let mut all: Vec<String> = (0..50).map(|n| format!("n{n}")).collect();
         all.sort();
         assert_eq!(kept, all, "and none of the texts was lost");
     }

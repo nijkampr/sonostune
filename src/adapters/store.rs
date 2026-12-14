@@ -512,6 +512,8 @@ const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 struct OpenWatch {
     /// How much of the file is whole entries: what a failed write is cut back to.
     whole: u64,
+    /// A cut-back failed: what is after `whole` is a part of an entry, and the next entry starts on a new line.
+    dirty: bool,
     file: fs::File,
     path: PathBuf,
 }
@@ -530,13 +532,30 @@ impl OpenWatch {
     /// The writer puts the bytes in the file. When it or the sync fails, whatever got in is cut away again, so the
     /// retry does not leave half an entry in front of a whole one.
     fn append_with(&mut self, text: &str, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>) -> R<()> {
+        let path = self.path.clone();
+        self.append_cutting(text, write, |len| fs::OpenOptions::new().write(true).open(&path)?.set_len(len))
+    }
+
+    /// The same with the way to cut given. It is a second handle opened for writing: a file opened to append only may
+    /// not be shortened on Windows. When the cut fails, the next entry starts on a new line so the file stays readable.
+    fn append_cutting(&mut self, text: &str, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>, cut: impl FnOnce(u64) -> std::io::Result<()>) -> R<()> {
+        let text = if self.dirty { format!("\n{text}") } else { text.to_string() };
         match write(&mut self.file, text.as_bytes()).and_then(|_| self.file.sync_data()) {
             Ok(()) => {
                 self.whole += text.len() as u64;
+                self.dirty = false;
                 Ok(())
             }
             Err(e) => {
-                let _ = self.file.set_len(self.whole);
+                if cut(self.whole).is_ok() {
+                    self.dirty = false;
+                } else {
+                    // what is in the file after the whole entries is unknown: count it, and start the next entry fresh
+                    self.dirty = true;
+                    if let Ok(m) = self.file.metadata() {
+                        self.whole = m.len();
+                    }
+                }
                 Err(msg!("tuning-watch-cant-keep", file = self.path.display().to_string(), why = e.to_string()).into())
             }
         }
@@ -561,7 +580,7 @@ impl TuningLog for FileStore {
                         let _ = fs::remove_file(&path);
                         return Err(cant(&path, e.to_string()).into());
                     }
-                    return Ok(Box::new(OpenWatch { whole: header.len() as u64, file, path }));
+                    return Ok(Box::new(OpenWatch { whole: header.len() as u64, dirty: false, file, path }));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(cant(&path, e.to_string()).into()),
@@ -2284,7 +2303,7 @@ mod tests {
         let path = dir.join("watch-cut.txt");
         let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
         std::io::Write::write_all(&mut file, b"# header\n").unwrap();
-        let mut open = OpenWatch { whole: 9, file, path: path.clone() };
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
         open.append("one\n").unwrap();
         // the disk fills up after half of the next entry
         let failed = open.append_with("two two\n", |f, bytes| {
@@ -2295,6 +2314,27 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "# header\none\n", "no half entry stays in the file");
         open.append("two two\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "# header\none\ntwo two\n", "the retry is whole and once");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn when_the_cut_back_fails_the_next_entry_starts_on_a_new_line() {
+        let store = temp_store("watch-nocut");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-nocut.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
+        let failed = open.append_cutting("two two\n", |f, bytes| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        }, |_| Err(std::io::Error::other("no cut")));
+        assert!(failed.is_err());
+        open.append("three\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\ntwo \nthree\n", "the part is a line of its own, the entry is whole");
+        open.append("four\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\ntwo \nthree\nfour\n", "and only once");
         let _ = fs::remove_dir_all(dir);
     }
 

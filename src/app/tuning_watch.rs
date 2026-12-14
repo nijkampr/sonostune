@@ -258,8 +258,20 @@ fn shown(e: &(dyn std::error::Error + 'static)) -> String {
     hide_addresses(&e.to_string())
 }
 
+/// What this command shows of an error that ends it, with any address taken out. A typed error that holds no address
+/// is passed on as it is, so the program still knows what it was.
+pub fn without_addresses(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    let text = e.to_string();
+    let plain = hide_addresses(&text);
+    if plain == text {
+        e
+    } else {
+        plain.into()
+    }
+}
+
 /// Every IPv4 address in a text (with a port, if it has one) is replaced.
-fn hide_addresses(text: &str) -> String {
+pub fn hide_addresses(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let (mut out, mut i) = (String::new(), 0);
     while i < chars.len() {
@@ -1573,6 +1585,31 @@ mod tests {
         }
         assert!(shown.contains("Main speaker: SonarSecretThing came in, a part we do not keep the value of (15 characters)"), "{shown}");
         assert_eq!(w.units[0].others, ["RoomCalibrationSecretThing", "SonarSecretThing"], "pointed out in the summary");
+    }
+
+    #[test]
+    fn an_unlisted_sonar_name_in_the_status_answer_keeps_its_name_and_length_only() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("v0", "0.1")));
+        r.sub.first_notice(&notice(""));
+        r.bar_says.answers(Ok(vec![field("RoomCalibrationEnabled", "1"), field("SonarStatusThing", "STATUS-SECRET"), field("SonarEnabled", "1")]));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| until("ready", || ready(said)));
+        let w = result.unwrap();
+        let file = &store.watch_files()[0];
+        assert!(file.contains("kind=other\nfrom=status\nname=SonarStatusThing\nlength=13\n"), "{file}");
+        assert!(file.contains("kind=status\nname=SonarEnabled\nvalue=1\n"), "a listed flag keeps its value on this path too: {file}");
+        let shown: String = said.iter().map(Happened::text).collect();
+        assert!(!file.contains("STATUS-SECRET") && !shown.contains("STATUS-SECRET") && !format!("{:?}", w.units).contains("STATUS-SECRET"));
+        assert_eq!(w.units[0].others, ["SonarStatusThing"]);
+    }
+
+    #[test]
+    fn an_error_that_ends_the_command_has_its_address_taken_out_and_a_typed_one_stays_typed() {
+        let e = without_addresses("can't reach 192.168.9.9:1400: refused".into());
+        assert_eq!(e.to_string(), "can't reach (address hidden): refused");
+        let e = without_addresses(Box::new(crate::app::upnp_off::UpnpOff));
+        assert!(e.downcast_ref::<crate::app::upnp_off::UpnpOff>().is_some());
     }
 
     #[test]

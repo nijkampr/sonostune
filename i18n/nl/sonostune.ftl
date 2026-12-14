@@ -2410,8 +2410,8 @@ tuning-watch-unit-asked = { $changes ->
    *[other] { $speaker }: laat ons niet meeluisteren, dus we hebben in plaats daarvan naar zijn status gevraagd. er kwamen { $changes } afstemmingswaarden binnen.
   }
 
-# { $speaker } is a label for one speaker. { $names } is a list of names.
-tuning-watch-unit-others = { $speaker }: er kwamen onderdelen binnen die we niet kennen: { $names }. Alleen hun namen en de lengte van hun waarden worden bewaard, niet de waarden. Laat het ons weten.
+# { $speaker } is a label for one speaker. { $names } is a list of names. { $link } is a web address.
+tuning-watch-unit-others = { $speaker }: er kwamen onderdelen binnen die we niet kennen: { $names }. Alleen hun namen en de lengte van hun waarden worden bewaard, niet de waarden. Laat het ons weten: { $link }
 
 tuning-watch-got-tuning = Er kwamen waarden van de afstemming binnen. Ze zijn bewaard precies zoals de speakers ze stuurden.
 
