@@ -16,6 +16,9 @@ use crate::domain::Player;
 use crate::i18n::{list_and, list_comma, msg, sentence};
 use crate::R;
 
+/// The name of the lock that whoever adds a rule for an alarm works under, between reading the rules file and writing it.
+pub(crate) const AUTO_LIST: &str = "auto-list";
+
 /// What a person is told when the speaker answers no to the list.
 pub fn cant_list() -> String {
     msg!("alarm-cant-list")
@@ -242,21 +245,32 @@ fn add_grouped(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOf
     // a rule repeats every week: for an alarm that rings once it would group the rooms on days nothing rings
     let probe = Alarm::new(time, days, &me.uuid, volume);
     probe.group_rule(&rooms).ok_or_else(|| msg!("alarm-with-once"))?;
-    let mut file = store.load_auto()?;
+    // looked at before anything is made: a rules file that can't be read must not leave an alarm that nothing groups
+    store.load_auto()?;
     let (mut said, id) = make(ac, me, time, days, volume, program, true)?;
     // the rule is marked with the alarm's number, so it is found again by that and by nothing else
     let Some(rule) = Alarm { id: id.clone(), ..probe }.group_rule(&rooms).filter(|_| !id.is_empty()) else {
         said.push(msg!("alarm-with-no-id", command = "sonostune alarm remove <number>"));
         return Ok(said.join(" "));
     };
-    // the first rule that fits wins: an earlier rule for the same time hides this one
+    // the file is read again right before it is written: another sonostune may have changed it while the speaker made the alarm,
+    // and only this rule is ours to add
     let window = rule.window;
-    let hidden = file.rules.iter().any(|r| r.trigger == Trigger::Any && window.zip(r.window).is_none_or(|(a, b)| a.overlaps(b)));
-    file.rules.push(rule);
-    if let Err(e) = store.save_auto(&file) {
-        let gone = ac.destroy(&id).is_ok();
-        return Err(if gone { msg!("alarm-with-not-kept", why = e.to_string()) } else { msg!("alarm-with-not-kept-alarm-stays", why = e.to_string(), command = "sonostune alarm list") }.into());
-    }
+    let kept = super::ports::locked(store, AUTO_LIST, || {
+        let mut file = store.load_auto()?;
+        // the first rule that fits wins: an earlier rule for the same time hides this one
+        let hidden = file.rules.iter().any(|r| r.trigger == Trigger::Any && window.zip(r.window).is_none_or(|(a, b)| a.overlaps(b)));
+        file.rules.push(rule);
+        store.save_auto(&file).map(|()| hidden)
+    });
+    let hidden = match kept.unwrap_or_else(|| Err(msg!("store-reason-list-busy").into())) {
+        Ok(hidden) => hidden,
+        Err(e) => {
+            // the alarm would ring in its own room only: take it away again
+            let gone = ac.destroy(&id).is_ok();
+            return Err(if gone { msg!("alarm-with-not-kept", why = e.to_string()) } else { msg!("alarm-with-not-kept-alarm-stays", why = e.to_string(), command = "sonostune alarm list") }.into());
+        }
+    };
     said.push(msg!("alarm-with-added", rooms = list_and(&rooms), room = clean_text(&me.room), minutes = i64::from(GROUP_BEFORE)));
     said.push(msg!("alarm-with-runs", command = format!("sonostune --room {} auto", regroup::shell_word(&clean_text(&me.room)))));
     said.push(msg!("alarm-with-service", room = clean_text(&me.room)));
@@ -741,6 +755,29 @@ mod tests {
         assert!(stored[0].linked(), "the speaker's switch is on");
         assert_eq!(stored[0].recurrence, "WEEKDAYS");
         assert_eq!(rules_of(&store), ["any 06:57-08:00 +lead Kitchen, Office +days weekdays +alarm 1"]);
+    }
+
+    #[test]
+    fn a_rule_added_by_another_sonostune_while_the_alarm_is_made_is_not_lost() {
+        use crate::app::fakes::Racing;
+        let (sp, store) = house();
+        let theirs = Rule::parse_line("any 12:00-13:00 late").unwrap();
+        let racing = Racing::after_create(&sp, || {
+            let mut file = store.load_auto().unwrap();
+            file.rules.push(theirs.clone());
+            store.save_auto(&file).unwrap();
+        });
+        add_under(&racing, &store, sp.player(), at(7, 0), &Recurrence::Weekdays, 25, None, &with(&["Kitchen"])).unwrap();
+        assert_eq!(rules_of(&store), ["any 12:00-13:00 late", "any 06:57-08:00 +lead Kitchen +days weekdays +alarm 1"], "both rules are kept");
+    }
+
+    #[test]
+    fn a_rules_file_that_stays_busy_keeps_no_rule_and_takes_the_alarm_away_again() {
+        let (sp, store) = house();
+        store.foreign.lock().unwrap().push(AUTO_LIST.to_string());
+        let e = add_under(&sp, &store, sp.player(), at(7, 0), &Recurrence::Weekdays, 25, None, &with(&["Kitchen"])).unwrap_err().to_string();
+        assert!(e.contains("was not made") && e.contains("another sonostune was using the list"), "{e}");
+        assert!(sp.stored_alarms().is_empty() && rules_of(&store).is_empty());
     }
 
     #[test]

@@ -87,14 +87,14 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
     }
     let start = soft::start_for(to);
     // looked at before anything is made: a list that can't be read must not leave an alarm that nothing watches
-    let list = store.load_soft()?;
+    store.load_soft()?;
     let (mut said, id) = alarms::make(ac, me, time, days, start, program, false)?;
     if id.is_empty() {
         said.push(msg!("soft-no-number", start = i64::from(start)));
         return Ok(said.join(" "));
     }
-    let kept = soft::with(&list, Soft { id: id.clone(), room: me.uuid.clone(), to, length });
-    if let Err(e) = store.save_soft(&kept) {
+    // the list is read again right before it is written: another sonostune may have added an entry while the speaker made the alarm
+    if let Err(e) = keep_entry(store, Soft { id: id.clone(), room: me.uuid.clone(), to, length }) {
         // the alarm would ring below the volume asked for with nothing to bring it up: take it away again
         return Err(match ac.destroy(&id) {
             Ok(()) => msg!("soft-not-kept", why = e.to_string()),
@@ -114,16 +114,33 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
     Ok(said.join(" "))
 }
 
+/// The name of the lock that whoever reads, changes and writes the list of soft alarms works under.
+pub(crate) const SOFT_LIST: &str = "soft-list";
+
+/// Add one entry to the list as it is now. Read and written under the list's lock, so an entry that another sonostune added in
+/// the meantime stays.
+fn keep_entry(store: &dyn Store, entry: Soft) -> R<()> {
+    super::ports::locked(store, SOFT_LIST, || store.save_soft(&soft::with(&store.load_soft()?, entry))).unwrap_or_else(|| Err(msg!("store-reason-list-busy").into()))
+}
+
+/// Take entries out of the list as it is now, under the list's lock. Only the ones named go: the others are not ours to judge.
+fn drop_entries(store: &dyn Store, ids: &[String]) -> R<()> {
+    super::ports::locked(store, SOFT_LIST, || {
+        let list = store.load_soft()?;
+        let kept: Vec<Soft> = list.iter().filter(|s| !ids.contains(&s.id)).cloned().collect();
+        if kept.len() != list.len() {
+            store.save_soft(&kept)?;
+        }
+        Ok(())
+    })
+    .unwrap_or_else(|| Err(msg!("store-reason-list-busy").into()))
+}
+
 /// Remove an alarm, and forget that it was a soft one.
 pub fn remove(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &str) -> R<String> {
     let said = alarms::remove_under(ac, store, me, id)?;
     // the alarm is gone either way: an entry that can't be taken out is ignored (the watch only acts on an alarm it finds)
-    if let Ok(list) = store.load_soft() {
-        let trimmed = soft::without(&list, id.trim());
-        if trimmed.len() != list.len() {
-            let _ = store.save_soft(&trimmed);
-        }
-    }
+    let _ = drop_entries(store, &[id.trim().to_string()]);
     Ok(said)
 }
 
@@ -139,11 +156,12 @@ fn forget_gone(store: &dyn Store, list: &[Soft], found: &AlarmList, room: &str) 
     if found.unreadable > 0 {
         return Ok(());
     }
-    let kept: Vec<Soft> = list.iter().filter(|s| s.room != room || found.alarms.iter().any(|a| a.id == s.id)).cloned().collect();
-    if kept.len() != list.len() {
-        store.save_soft(&kept)?;
+    // only what was in the list when the alarms were asked for: an entry added since has an alarm this answer does not have
+    let gone: Vec<String> = list.iter().filter(|s| s.room == room && !found.alarms.iter().any(|a| a.id == s.id)).map(|s| s.id.clone()).collect();
+    if gone.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    drop_entries(store, &gone)
 }
 
 /// What one look at the alarms and the speaker's clock found.
@@ -624,6 +642,42 @@ mod tests {
         }
         let e = add(&Stubborn(&sp2), &store, &sp2.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
         assert!(e.contains("could not be taken away") && e.contains("sonostune alarm remove 1"), "{e}");
+    }
+
+    #[test]
+    fn a_soft_alarm_added_by_another_sonostune_while_this_one_waits_for_the_speaker_is_not_lost() {
+        use crate::app::fakes::Racing;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let other = Soft { id: "77".into(), room: "RINCON_OTHER".into(), to: 30, length: mins(5) };
+        let racing = Racing::after_create(&sp, || store.save_soft(&soft::with(&store.load_soft().unwrap(), other.clone())).unwrap());
+        add(&racing, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap();
+        let ids: Vec<String> = store.load_soft().unwrap().into_iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["77", "1"], "both are kept: the other one was added while this alarm was being made");
+    }
+
+    #[test]
+    fn a_soft_alarm_added_while_the_gone_ones_are_looked_for_is_not_lost() {
+        use crate::app::fakes::Racing;
+        let (sp, store) = room();
+        let uuid = sp.player().uuid.clone();
+        add(&sp, &store, &sp.player().clone(), at(18, 0), &Recurrence::Daily, 30, None, mins(10)).unwrap();
+        sp.destroy("2").unwrap();
+        let newer = Soft { id: "77".into(), room: uuid.clone(), to: 30, length: mins(5) };
+        // the alarm of the new entry is not in the list the speaker gave: only what was in the list when we looked is ours to forget
+        let racing = Racing::after_alarms(&sp, || store.save_soft(&soft::with(&store.load_soft().unwrap(), newer.clone())).unwrap());
+        prune(&racing, &store, &uuid).unwrap();
+        let ids: Vec<String> = store.load_soft().unwrap().into_iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["1", "77"], "the gone alarm is forgotten and the one that came meanwhile stays");
+    }
+
+    #[test]
+    fn a_list_that_stays_busy_keeps_nothing_and_takes_the_alarm_away_again() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.foreign.lock().unwrap().push(SOFT_LIST.to_string());
+        let e = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
+        assert!(e.contains("was not made") && e.contains("another sonostune was using the list") && e.contains("try again"), "{e}");
+        assert_eq!(sp.alarm_calls(), ["create", "destroy 1"]);
+        assert!(store.load_soft().unwrap().is_empty());
     }
 
     #[test]

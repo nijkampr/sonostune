@@ -1706,6 +1706,9 @@ store-reason-not-text = xx: it is not text
 # A short reason, used inside other messages.
 store-reason-other-room = xx: it is for another room
 
+# A short reason, used inside other messages. Another sonostune held the list for too long.
+store-reason-list-busy = xx: another sonostune was using the list
+
 # A short reason, used inside other messages. { $room } is the name of a room.
 store-reason-bad-address = xx: it names a room ({ $room }) at an address that isn't on this network
 
