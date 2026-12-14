@@ -3483,8 +3483,14 @@ recover-item-announce-source = wat er speelde
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
 recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
-# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
-recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. De speaker staat nu op { $now }. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is the plain name of where the speaker is now, for example "TV" or "queue". { $kind } is a key the program picks (tv, line-in, queue, radio or any other): keep the keys.
+recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. { $kind ->
+    [tv] Nu is de tv gekozen.
+    [line-in] Nu is de line-in gekozen.
+    [queue] Nu is de wachtrij gekozen.
+    [radio] Nu is de radio gekozen.
+   *[other] Nu is { $now } gekozen.
+  } Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
 # Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement. It follows the sentence that says the measurement ended early, so it does not say that again.
 recover-measure-stopped = Als er muziek speelde, is die gestopt voor het stille deel van de meting. Start de muziek zelf weer, in de Sonos-app of in de app waar die vandaan kwam, zoals Spotify. Speelt het dan nog niet, kies in die app opnieuw de speaker.

@@ -1407,26 +1407,31 @@ mod tests {
     }
 
     #[test]
-    fn a_radio_that_cannot_be_put_back_is_named_by_its_word_and_never_its_address() {
-        let radio = Media { uri: "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0".into(), meta: String::new() };
-        let said = || {
-            let (sp, store, stop) = (Arc::new(FakeSpeaker::new()), MemStore::default(), AtomicBool::new(false));
-            sp.edit(|s| s.volume = 20);
-            sp.set_media(&radio).unwrap();
-            sp.set_now(NowPlaying { uri: radio.uri.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Radio));
-            // the announcement is loaded another way, so the first source change is the put-back
-            sp.fail_set_media_from(1);
-            let song = song("radio-back.mp3");
-            let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(Some(50), &stop));
-            let _ = std::fs::remove_file(&song);
-            r.problems.join(" ")
-        };
-        let en = said();
-        assert!(en.contains("did not go back to the radio ("), "{en}");
-        assert!(!en.contains("x-sonosapi") && !en.contains("sid="), "{en}");
-        let nl = crate::i18n::tests::in_language("nl", said);
-        assert!(nl.contains("is niet teruggegaan naar de radio ("), "{nl}");
-        assert!(!nl.contains("x-sonosapi") && !nl.contains("sid="), "{nl}");
+    fn a_radio_or_a_web_stream_that_cannot_be_put_back_is_named_by_its_word_and_never_its_address() {
+        for (uri, source, en_tail, nl_tail) in [
+            ("x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", Source::Radio, "the radio", "de radio"),
+            ("http://192.0.2.5:5000/stream?token=secret", Source::Stream, "an internet stream", "een internetstream"),
+        ] {
+            let said = || {
+                let (sp, store, stop) = (Arc::new(FakeSpeaker::new()), MemStore::default(), AtomicBool::new(false));
+                sp.edit(|s| s.volume = 20);
+                sp.set_media(&Media { uri: uri.into(), meta: String::new() }).unwrap();
+                sp.set_now(NowPlaying { uri: uri.into(), state: Play::Playing, ..Default::default() }.with_source(source.clone()));
+                // the announcement is loaded another way, so the first source change is the put-back
+                sp.fail_set_media_from(1);
+                let song = song("radio-back.mp3");
+                let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(Some(50), &stop));
+                let _ = std::fs::remove_file(&song);
+                r.problems.join(" ")
+            };
+            let en = said();
+            assert!(en.contains(&format!("did not go back to {en_tail} (")), "{en}");
+            let nl = crate::i18n::tests::in_language("nl", said);
+            assert!(nl.contains(&format!("is niet teruggegaan naar {nl_tail} (")), "{nl}");
+            for text in [&en, &nl] {
+                assert!(!text.contains("x-sonosapi") && !text.contains("sid=") && !text.contains("token") && !text.contains("192.0.2.5"), "{text}");
+            }
+        }
     }
 
     #[test]

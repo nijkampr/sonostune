@@ -3479,8 +3479,14 @@ recover-item-announce-source = xx: what was playing
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
 recover-announce-start-by-hand = xx: { $what } was playing before the announcement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
 
-# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is where the speaker is now: "TV" or "queue".
-recover-measure-start-by-hand = xx: { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. The speaker is now set to { $now }. Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is the plain name of where the speaker is now, for example "TV" or "queue". { $kind } is a key the program picks (tv, line-in, queue, radio or any other): keep the keys.
+recover-measure-start-by-hand = xx: { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. { $kind ->
+    [tv] The speaker is now set to { $now }.
+    [line-in] The speaker is now set to { $now }.
+    [queue] The speaker is now set to { $now }.
+    [radio] The speaker is now set to { $now }.
+   *[other] The speaker is now set to { $now }.
+  } Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
 
 # Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement. It follows the sentence that says the measurement ended early, so it does not say that again.
 recover-measure-stopped = xx: If music was playing, it was stopped for the quiet part, and it stays stopped. Start it again yourself, in the Sonos app. If it is music from an app like Spotify, start it in that app. If it does not start, choose the speaker again in that app.

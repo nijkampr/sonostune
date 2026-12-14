@@ -85,12 +85,13 @@ pub fn plain_label_after(uri: &str) -> String {
 
 /// The same for `source_label`, which names a track in the queue by its file, so only the queue itself gets the queue key.
 pub fn label_after_word(uri: &str) -> String {
-    let kind = match source_kind(uri).0 {
-        "queue" if !is_queue_itself(uri) => "other",
-        k => k,
-    };
-    // a radio station's address is never shown (it can carry account details): its plain word is
-    let label = if kind == "radio" { plain_source_label(uri) } else { source_label(uri) };
+    // a track in the queue is named by its file
+    if source_kind(uri).0 == "queue" && !is_queue_itself(uri) {
+        return label_after("other", source_label(uri));
+    }
+    // a radio station or a web stream is never named by its address (it can carry account details): its plain word is
+    let kind = source_kind(uri).0;
+    let label = if matches!(kind, "radio" | "other") { plain_source_label(uri) } else { source_label(uri) };
     label_after(kind, label)
 }
 

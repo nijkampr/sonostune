@@ -3362,7 +3362,7 @@ mod tests {
 
     #[test]
     fn in_dutch_after_a_kill_the_speaker_is_said_to_be_on_the_tv_or_the_queue_with_its_article() {
-        for (tv, now) in [(true, "De speaker staat nu op tv."), (false, "De speaker staat nu op de wachtrij.")] {
+        for (tv, now) in [(true, "Nu is de tv gekozen."), (false, "Nu is de wachtrij gekozen.")] {
             let make = || {
                 let sp = tuned_off(60);
                 sp.edit(|s| s.caps = Capabilities { tv, ..s.caps });
@@ -3377,6 +3377,7 @@ mod tests {
                 m
             });
             assert!(m.contains(now), "{m}");
+            assert!(!m.contains("op de wachtrij") && !m.contains("op wachtrij"), "{m}");
         }
     }
 
