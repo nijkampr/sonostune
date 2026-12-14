@@ -10,6 +10,8 @@
 #     exit 1, RESULT HEAD_MOVED with the head it sees;
 #   - CI_CHECK names a check that does not exist while the head has other checks: exit 2, RESULT CHECK_NOT_FOUND, and the names
 #     that do exist (gate.sh lists them). With no checks at all it keeps waiting, as the checks may not have started.
+#     While any other check on the head is still pending it keeps waiting too, however long that takes: a summary check often
+#     registers only after the jobs it depends on. The grace period starts when nothing is pending.
 # A SHA that is not 7 to 40 hex characters is refused at once, exit 2.
 # Started right after a push, give the SHA you pushed (7 characters or more, as for gate.sh). Without it the first
 # answer decides which head counts, and GitHub can still show the previous head for a moment, so the result can be
@@ -52,8 +54,10 @@ while [ "$tries" -lt "${CI_GREEN_MAX_TRIES:-240}" ]; do
        else echo "RESULT $pr $(jq -r .verdict <<<"$new") $new"; exit "$rc"; fi ;;
     3) fails=0; seen=1; out=$new; head=$(jq -r .head <<<"$new")
        if [ "$(jq -r .verdict <<<"$new")" = CHECK_NOT_FOUND ]; then
-         t=$(date +%s); [ -n "$nf_at" ] || nf_at=$t
-         if [ $((t - nf_at)) -ge "$grace" ]; then
+         # The named check may still show up behind the jobs that are running: the grace clock only runs while nothing is pending.
+         if [ "$(jq -r '[.not_green[]? | select(.state == "PENDING")] | length' <<<"$new")" != 0 ]; then nf_at=""
+         else t=$(date +%s); [ -n "$nf_at" ] || nf_at=$t; fi
+         if [ -n "$nf_at" ] && [ $((t - nf_at)) -ge "$grace" ]; then
            echo "error: no check named ${CI_CHECK:-the one in gate.conf} on the head. The checks there: $(jq -r '.checks_found | join(", ")' <<<"$new")" >&2
            echo "RESULT $pr CHECK_NOT_FOUND $new"; exit 2
          fi

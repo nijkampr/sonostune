@@ -15,7 +15,7 @@
 # gh pr checks drops repeats too. Per name and workflow, only the entry with the newest startedAt counts. An entry
 # without startedAt is never dropped, and one that has not started yet counts as the newest.
 #
-# CI_APPROVAL_LABEL: the name of a label that stands for the owner's sign-off, for example  export CI_APPROVAL_LABEL=approved
+# CI_APPROVAL_LABEL: the name of a label that stands for an approval (the owner sets it, or the coordinator sets it after the review passed on the current head, as the project decides), for example  export CI_APPROVAL_LABEL=approved
 #   Set it, and a PR whose CI is green still gets the verdict NOT_APPROVED (exit 1) unless the label is on the PR and was
 #   added after the current head was pushed. Only a green PR is looked at, with two more gh calls: the label events of the
 #   PR give when the label was last added, the push feed of the repository (the same server clock) gives when this head
@@ -35,11 +35,10 @@
 #   lines and lines that start with #. It is read as text, never run. A variable that is set in the environment wins over the file,
 #   an empty one too (CI_APPROVAL_LABEL set but empty still fails with exit 2). An unknown key, a line that does not parse or a
 #   key given twice is an error: exit 2 and a message, so a typo cannot switch a rule off. The file is read from the checkout the
-#   script runs in. Keep a small detached worktree of the default branch for the gate and run ci-green.sh and gate.sh from there
-#   (git worktree add --detach <folder> origin/<default branch>; before each use: git -C <folder> fetch origin and
-#   git -C <folder> checkout --detach origin/<default branch>). Waiting with ci-green.sh from the PR's worktree is fine for
-#   convenience, but the gate call that decides the merge runs from the default branch's copy, or a PR that changes gate.sh
-#   or gate.conf would be judged by its own version.
+#   script runs in. Run ci-green.sh and gate.sh from a detached worktree of the default branch. Waiting with ci-green.sh from the
+#   PR's worktree is fine for convenience, but the gate call that decides the merge runs from the default branch's copy, or a PR
+#   that changes gate.sh or gate.conf would be judged by its own version. The recipe (also for a repo's first PR, and what gh
+#   needs inside the worktree) is in docs/run-kit.md, section "The gate worktree", in the folder you cloned the scaffold to (~/project-scaffold in its docs).
 #   ci-green.sh reads it through this script (CI_CHECK only: it never applies the approval label).
 #   A CI_CHECK that is set but empty is an error too, exit 2, like an empty CI_APPROVAL_LABEL: it would make every check count.
 #
