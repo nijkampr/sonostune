@@ -582,6 +582,178 @@ fn below(tree: &[(egui::accesskit::NodeId, egui::accesskit::Node)], id: egui::ac
 /// The rooms a room plays together with are one list in the language of the person ("Keuken en Badkamer"), on the phone's Playing and in the
 /// computer's window alike.
 #[test]
+fn playing_fits_the_phone_with_its_real_bars_and_says_what_a_profile_changed() {
+    in_a_copy_of_the_program("playing_fits_the_phone_with_its_real_bars_and_says_what_a_profile_changed", playing);
+}
+
+fn playing() {
+    use super::shell::Insets;
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    // the demo's banner is not on a real speaker's screens, and it would take the cover's room
+    super::phone::set_plain(true);
+    let store = super::store();
+    let ctx = egui::Context::default();
+    let mut problems = Vec::new();
+    // the status bar is about 49 points and the gesture bar about 24
+    let portrait = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+    let button_bottom = |frame: &narrow::Frame, name: &str| frame.nodes.iter().find(|n| n.label() == Some(name) && n.role() == Role::Button).and_then(|n| n.bounds()).map(|b| b.y1 as f32);
+    for own in [0usize, 4] {
+        for i in 0..own {
+            store.save_profile(&format!("Own {i}"), &Sound::default()).unwrap();
+        }
+        let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+        session_of(&mut app).pretend_looks(&["plain"]);
+        for (dp, zoom) in [((400.0, 860.0), 1.0), ((360.0, 780.0), 1.0), ((360.0, 780.0), 2.0)] {
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    session_of(&mut app).open_screen(Screen::Playing);
+                    let window = narrow::Window::sized(zoom);
+                    session_of(&mut app).scroll_to(Some(0.0));
+                    let (frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait);
+                    let bars = super::shell::chrome_of(window.context());
+                    let layout = super::shell::layout(area, points, bars);
+                    let fixed_top = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
+                    let what = format!("{language} {dp:?} dp, text size {zoom}, {own} own profiles");
+                    // the play or pause button is in view without scrolling
+                    let toggle = [msg!("window-strip-pause"), msg!("window-strip-play")].into_iter().find_map(|n| button_bottom(&frame, &n));
+                    match toggle {
+                        Some(y) if y <= fixed_top + 0.5 => {}
+                        other => problems.push(format!("{what}: pause or play ends at {other:?}, the page at {fixed_top}")),
+                    }
+                    if zoom == 1.0 {
+                        // nothing scrolls: the last profile button is in view, and scrolling to the end moves nothing
+                        let last = if own == 0 { "party".to_string() } else { format!("Own {}", own - 1) };
+                        match button_bottom(&frame, &last) {
+                            Some(y) if y <= fixed_top + 0.5 => {}
+                            other => problems.push(format!("{what}: the last profile button {last:?} ends at {other:?}, the page at {fixed_top}")),
+                        }
+                    }
+                });
+            }
+        }
+    }
+    // after a tap on a profile a line says what changed, with Undo beside it; Undo takes it away again, and after 8 seconds it is gone by itself
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain"]);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let window = narrow::Window::new();
+    let dp = (400.0, 860.0);
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait);
+    let mut frame = frame;
+    let said = msg!("window-profile-changed", name = "music");
+    let undo = msg!("window-undo");
+    if frame.nodes.iter().any(|n| n.label() == Some(said.as_str()) || n.label() == Some(undo.as_str())) {
+        problems.push("a notice is up before any profile was tapped".to_string());
+    }
+    let tap = |app: &mut super::App, window: &narrow::Window, frame: &narrow::Frame, name: &str| {
+        let Some(b) = frame.nodes.iter().find(|n| n.label() == Some(name)).and_then(|n| n.bounds()) else { return false };
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+        }
+        true
+    };
+    if !tap(&mut app, &window, &frame, "music") {
+        problems.push("there is no profile button called Music".to_string());
+    }
+    // the worker answers on its own thread
+    let until = Instant::now() + Duration::from_secs(5);
+    while !session_of(&mut app).notice_up() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+        frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    }
+    frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    match frame.nodes.iter().find(|n| n.label() == Some(said.as_str())) {
+        Some(n) if n.role() == Role::Status && n.live() == Some(egui::accesskit::Live::Polite) => {}
+        other => problems.push(format!("the notice {said:?} is not a live status line: {other:?}")),
+    }
+    if !tap(&mut app, &window, &frame, &undo) || session_of(&mut app).notice_up() {
+        problems.push("a tap on Undo beside the notice did not take it away".to_string());
+    }
+    session_of(&mut app).pretend_notice("music", 9);
+    let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    if session_of(&mut app).notice_up() || frame.nodes.iter().any(|n| n.label() == Some(said.as_str())) {
+        problems.push("the notice is still up after 9 seconds".to_string());
+    }
+    session_of(&mut app).pretend_notice("music", 7);
+    window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    if !session_of(&mut app).notice_up() {
+        problems.push("the notice is gone after 7 seconds".to_string());
+    }
+    // the designed states: each has its words and its next step, in both languages
+    for language in ["en", "nl"] {
+        in_language(language, || {
+            let states: [(&str, Vec<String>, Vec<String>); 5] = [
+                ("tv", vec![msg!("window-play-tv")], vec![msg!("window-strip-pause"), msg!("window-strip-previous")]),
+                ("nothing", vec![msg!("window-play-idle"), msg!("window-play-idle-hint")], vec![msg!("window-strip-pause"), msg!("window-strip-previous")]),
+                ("muted", vec![msg!("window-muted")], vec![]),
+                ("gone", vec![msg!("window-lost"), msg!("window-lost-choose")], vec![]),
+                ("loading", vec![msg!("window-reading-speaker")], vec![]),
+            ];
+            for (look, texts, absent) in states {
+                session_of(&mut app).pretend_looks(&["plain", look]);
+                session_of(&mut app).open_screen(Screen::Playing);
+                let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait);
+                let shown = frame.text.to_lowercase();
+                for t in texts {
+                    if !shown.contains(&t.to_lowercase().replace("  ", " ")) && !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.to_lowercase() == t.to_lowercase())) {
+                        problems.push(format!("{language} {look}: {t:?} is not on the screen: {}", frame.text));
+                    }
+                }
+                for t in absent {
+                    if button_bottom(&frame, &t).is_some() {
+                        problems.push(format!("{language} {look}: {t:?} is there, and should not be"));
+                    }
+                }
+                if look == "gone" && !frame.nodes.iter().any(|n| n.label() == Some(msg!("window-strip-pause").as_str()) && n.is_disabled()) {
+                    problems.push(format!("{language} gone: the controls are not disabled"));
+                }
+            }
+        });
+    }
+    session_of(&mut app).pretend_looks(&["plain"]);
+    // what left Playing is on Sound, and the other way round
+    for language in ["en", "nl"] {
+        in_language(language, || {
+            let on = |screen: Screen, app: &mut super::App| {
+                session_of(app).open_screen(screen);
+                session_of(app).scroll_to(Some(0.0));
+                let window = narrow::Window::sized(1.0);
+                let mut seen = String::new();
+                for scroll in [0.0, 400.0, 800.0, 1200.0, 1.0e6] {
+                    session_of(app).scroll_to(Some(scroll));
+                    let (frame, ..) = phone_frame(&window, app, (400.0, 860.0), 1.0, portrait);
+                    seen.push_str(&frame.text.to_lowercase());
+                    seen.push('\n');
+                    for n in &frame.nodes {
+                        if let Some(l) = n.label() {
+                            seen.push_str(&l.to_lowercase());
+                            seen.push('\n');
+                        }
+                    }
+                }
+                seen
+            };
+            let sound = on(Screen::Sound, &mut app);
+            let playing = on(Screen::Playing, &mut app);
+            for t in [msg!("window-ceiling"), msg!("window-profiles-save"), msg!("window-hold-title"), msg!("window-share-title")] {
+                let t = t.to_lowercase();
+                if !sound.contains(&t) {
+                    problems.push(format!("{language}: {t:?} is not on Sound"));
+                }
+                if playing.contains(&t) {
+                    problems.push(format!("{language}: {t:?} is still on Playing"));
+                }
+            }
+        });
+    }
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
+}
+
+#[test]
 fn the_rooms_a_room_plays_together_with_are_named_as_a_list_in_the_language_of_the_person() {
     in_a_copy_of_the_program("the_rooms_a_room_plays_together_with_are_named_as_a_list_in_the_language_of_the_person", group_line);
 }
@@ -644,6 +816,7 @@ fn keyboard_focus() {
     // the phone upright, the phone sideways (the computer's layout), as Java gives the insets
     let cases = [("upright", (360.0, 780.0), Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 24.0, keyboard: 0.0 }), ("sideways", (914.0, 411.0), Insets { left: 30.0, top: 24.0, right: 30.0, bottom: 24.0, keyboard: 0.0 })];
     let mut tried = 0;
+    let mut reached: Vec<(String, usize)> = Vec::new();
     for (what, dp, insets) in cases {
         // the address screen (no room yet), then every screen of a room
         let mut apps: Vec<(String, super::App)> = vec![("the address screen".to_string(), super::App::for_test(super::Phase::Problem(super::Trouble { why: "no speaker".into(), upnp_off: false, not_found: true, details: None })))];
@@ -676,6 +849,7 @@ fn keyboard_focus() {
                 frame
             };
             let mut done = Vec::new();
+            let (mut seen_here, mut hit_here) = (0usize, 0usize);
             for scroll in [0.0, 500.0, 1000.0, 1.0e6] {
                 if let super::Phase::Ready(s) = &mut app.phase {
                     s.scroll_to(Some(scroll));
@@ -689,6 +863,7 @@ fn keyboard_focus() {
                     .map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
                     .filter(|p| p.x > 1.0 && p.y > 1.0 && p.x < dp.0 && p.y < dp.1 - 130.0)
                     .collect();
+                seen_here += boxes.len();
                 for at in boxes {
                     if done.iter().any(|d: &egui::Pos2| (d.x - at.x).abs() < 2.0 && (d.y - at.y).abs() < 2.0 && scroll == 0.0) {
                         continue;
@@ -704,6 +879,7 @@ fn keyboard_focus() {
                         continue;
                     };
                     tried += 1;
+                    hit_here += 1;
                     let label = format!("{what}, {name}, scrolled to {scroll}, the box at {at:?}");
                     // the keyboard comes up: 340 dp of it
                     let keyboard = Insets { keyboard: 340.0, ..insets };
@@ -734,9 +910,20 @@ fn keyboard_focus() {
                     draw(&mut app, insets, vec![]);
                 }
             }
+            // a screen that shows a text box and yields none that can be tapped is a screen the test did not reach
+            if seen_here > 0 && hit_here == 0 {
+                problems.push(format!("{what}, {name}: {seen_here} text boxes are drawn, and the test reached none of them"));
+            }
+            reached.push((format!("{what}, {name}"), hit_here));
         }
     }
     super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    // the screens a phone shows a text box on, named: the address, the profile boxes on Sound, and the time of a new alarm
+    for must in ["upright, the address screen", "upright, Sound", "upright, Alarms"] {
+        if !reached.iter().any(|(n, hit)| n == must && *hit > 0) {
+            problems.push(format!("{must}: no text box was reached (reached: {reached:?})"));
+        }
+    }
     assert!(tried >= 4, "only {tried} text boxes were found and tapped");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

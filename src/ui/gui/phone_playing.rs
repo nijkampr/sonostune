@@ -225,10 +225,11 @@ fn paint_bars(painter: &egui::Painter, rect: Rect, heights: [f32; 5], colour: eg
     }
 }
 
-fn header(ui: &mut egui::Ui, m: &Model, r: &mut Reply) {
+fn header(ui: &mut egui::Ui, m: &Model, compact: bool, r: &mut Reply) {
     let width = ui.available_width();
-    let mark = if m.look == Look::Gone { 0.0 } else { 34.0 };
-    let name_w = (width - TOUCH - mark - 24.0).max(24.0);
+    // very large text: no room for the mark, and the name wraps
+    let mark = if m.look == Look::Gone || compact { 0.0 } else { 34.0 };
+    let name_w = (width - TOUCH - mark - 22.0).max(24.0);
     let (size, fits) = super::theme::heading_size(ui, &m.room, 20.0, 12.0, name_w);
     let g = if fits {
         galley(ui, big(&m.room, size), Some(name_w))
@@ -322,6 +323,11 @@ fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
             let side = (rect.height() * 0.3).clamp(16.0, 96.0);
             paint_bars(ui.painter(), Rect::from_center_size(rect.center(), vec2(side, side)), bar_heights(0.0, false), if m.look == Look::Nothing { MUTED } else { DIM });
         }
+        Look::Song | Look::Gone if rect.width() < 100.0 => {
+            let initials: String = m.title.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect();
+            let g = galley(ui, big(initials, rect.height() * 0.4), None);
+            ui.painter().galley(pos2(rect.left() + 6.0, rect.bottom() - 6.0 - g.size().y), g, PAPER);
+        }
         Look::Song | Look::Gone => {
             if rect.width() >= 100.0 {
                 let pad = (rect.width() * 0.06).clamp(6.0, 16.0);
@@ -348,15 +354,17 @@ fn line(ui: &mut egui::Ui, text: egui::RichText, width: f32, height: f32, wrap: 
 }
 
 fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, r: &mut Reply) {
+    // wrapping is for very large text, where every size is a little smaller: the text is made big again by the phone's setting
+    let (t, b, c) = if wrap { (18.0, 14.0, 11.0) } else { (22.0, 16.0, 12.0) };
     match m.look {
         Look::Song | Look::Gone | Look::Tv => {
             let title = if m.look == Look::Tv { msg!("window-play-tv") } else { m.title.clone() };
-            line(ui, prose_sized(&title, 22.0).color(PAPER), width, 28.0, wrap);
+            line(ui, prose_sized(&title, t).color(PAPER), width, 28.0, wrap);
             if !m.by.is_empty() && m.look != Look::Tv {
-                line(ui, prose_sized(&m.by, 16.0).color(MUTED), width, 24.0, wrap);
+                line(ui, prose_sized(&m.by, b).color(MUTED), width, 24.0, wrap);
             }
             if !m.source_line.is_empty() {
-                line(ui, mono_sized(&m.source_line, 12.0).color(MUTED), width, 20.0, true);
+                line(ui, mono_sized(&m.source_line, c).color(MUTED), width, 20.0, true);
             }
             if m.look == Look::Tv {
                 if let Some((summary, causes)) = &m.tv_check {
@@ -374,8 +382,8 @@ fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, r: &mut Reply) {
             }
         }
         Look::Nothing => {
-            line(ui, prose_sized(msg!("window-play-idle"), 22.0).color(PAPER), width, 28.0, true);
-            line(ui, prose_sized(msg!("window-play-idle-hint"), 16.0).color(MUTED), width, 24.0, true);
+            line(ui, prose_sized(msg!("window-play-idle"), t).color(PAPER), width, 28.0, true);
+            line(ui, prose_sized(msg!("window-play-idle-hint"), b).color(MUTED), width, 24.0, true);
             if phone_widgets::text_action(ui, &super::phone::Screen::Favourites.title()).clicked() {
                 r.favourites = true;
             }
@@ -384,12 +392,15 @@ fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, r: &mut Reply) {
     }
 }
 
-fn progress(ui: &mut egui::Ui, p: &Progress, r: &mut Reply) {
+fn progress(ui: &mut egui::Ui, p: &Progress, compact: bool, r: &mut Reply) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, TOUCH), Sense::hover());
-    let left = galley(ui, mono_sized(&p.position, 14.0).color(PAPER), None);
-    let right = galley(ui, mono_sized(&p.length, 14.0).color(MUTED), None);
-    let track = Rect::from_min_max(pos2(rect.left() + left.size().x + 12.0, rect.top()), pos2(rect.right() - right.size().x - 12.0, rect.bottom()));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, if compact { 32.0 } else { TOUCH }), Sense::hover());
+    // very large text: no times, only the line
+    let words = |t: &str| if compact { String::new() } else { t.to_string() };
+    let left = galley(ui, mono_sized(words(&p.position), 14.0).color(PAPER), None);
+    let right = galley(ui, mono_sized(words(&p.length), 14.0).color(MUTED), None);
+    let gap = if compact { 0.0 } else { 12.0 };
+    let track = Rect::from_min_max(pos2(rect.left() + left.size().x + gap, rect.top()), pos2(rect.right() - right.size().x - gap, rect.bottom()));
     let id = ui.make_persistent_id("player-progress");
     let sense = if p.seek { Sense::click_and_drag() } else { Sense::hover() };
     let resp = ui.interact(track, id, sense);
@@ -500,7 +511,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
         let compact = compact(ctx.zoom_factor(), ctx.content_rect().width());
         let start = ui.min_rect().top();
         let used = |ui: &egui::Ui| ui.cursor().top() - start;
-        header(ui, m, &mut r);
+        header(ui, m, compact, &mut r);
         if let Some(g) = &m.group_line {
             sentence(ui, g, true);
         }
@@ -541,8 +552,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
                 let left = ui.clip_rect().height() - used(ui);
                 let below: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(guess);
                 let side = cover_side(left, width, below);
-                cover_side_used = side;
-                let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
+                cover_side_used = side;                let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
                 plate(ui, Rect::from_center_size(row.center(), vec2(side, side)), m);
                 ui.add_space(12.0);
                 info(ui, m, width, false, &mut r);
@@ -552,7 +562,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
         let enabled = m.enabled;
         ui.add_enabled_ui(enabled, |ui| {
             if let Some(p) = &m.progress {
-                progress(ui, p, &mut r);
+                progress(ui, p, compact, &mut r);
             }
             if let Some(t) = &m.transport {
                 ui.add_space(4.0);

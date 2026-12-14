@@ -302,6 +302,9 @@ fn native_options() -> eframe::NativeOptions {
     if let Some((top, bottom)) = picture.then(|| std::env::var("SONOSTUNE_INSETS").ok()).flatten().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?)))) {
         shell::set_insets(0.0, top, 0.0, bottom, 0.0);
     }
+    if picture && std::env::var("SONOSTUNE_LOOK").is_ok_and(|v| v.split(',').any(|w| w.trim() == "plain")) {
+        phone::set_plain(true);
+    }
     let (size, smallest) = window_size(std::env::var("SONOSTUNE_SIZE").ok().as_deref(), picture);
     let viewport = egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size(smallest).with_title("sonostune");
     #[cfg(not(target_os = "android"))]
@@ -930,7 +933,7 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
 /// On every screen of the demo, so nobody takes the made-up speaker for theirs (or a screenshot of it for a real one).
 fn demo_banner(ui: &mut egui::Ui) {
     // a picture of the phone's screens without the banner (SONOSTUNE_LOOK=plain, only with SONOSTUNE_SHOT), to see them as they are on a real speaker
-    if std::env::var_os("SONOSTUNE_SHOT").is_some() && std::env::var("SONOSTUNE_LOOK").is_ok_and(|v| v.split(',').any(|w| w.trim() == "plain")) {
+    if phone::plain() {
         return;
     }
     // blue on the phone only means that something plays

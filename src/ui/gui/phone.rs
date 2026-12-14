@@ -448,6 +448,17 @@ pub fn touch_spacing(spacing: &mut egui::style::Spacing) {
 /// Does the phone allow animations? Java says so when the window opens and when it comes back; a computer always does.
 static ANIMATIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// The demo's banner left out of the phone's screens, to see them as on a real speaker (a picture, and the tests of the layout).
+static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_plain(on: bool) {
+    PLAIN.store(on, Ordering::Relaxed);
+}
+
+pub fn plain() -> bool {
+    PLAIN.load(Ordering::Relaxed)
+}
+
 pub fn set_animations(on: bool) {
     ANIMATIONS.store(on, Ordering::Relaxed);
 }

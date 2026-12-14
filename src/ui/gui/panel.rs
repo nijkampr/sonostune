@@ -1363,6 +1363,24 @@ impl Session {
         clean_text(&self.sp.player().room)
     }
 
+    /// Playing is made to look like a state the demo does not have (tests; the same words as SONOSTUNE_LOOK).
+    #[cfg(test)]
+    pub(super) fn pretend_looks(&mut self, looks: &[&str]) {
+        self.looks = looks.iter().map(|l| l.to_string()).collect();
+    }
+
+    /// A profile was applied `seconds` ago (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_notice(&mut self, name: &str, seconds: u64) {
+        self.notice = Some(super::phone_playing::Notice::new(name.to_string(), Instant::now() - Duration::from_secs(seconds)));
+    }
+
+    /// Is the notice up (tests)?
+    #[cfg(test)]
+    pub(super) fn notice_up(&self) -> bool {
+        self.notice.is_some()
+    }
+
     /// What the small player shows (tests).
     #[cfg(test)]
     pub(super) fn mini(&self) -> Option<phone_chrome::Mini> {
