@@ -397,12 +397,25 @@ pub fn keeps_room_for_window(room: &str) -> String {
     msg!("service-keeps-room-window", room = room)
 }
 
+/// How long a service that is starting waits for the lock. A look at whether the service runs (`running`) takes the lock for
+/// a moment, and a service that started in that moment must not take it for another service.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+
 /// Take the service's lock: one service at a time. The lock goes when the process ends, however it ends. None when
 /// another service runs already (the caller ends quietly: a login item must not start it again and again).
 pub fn take_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
-    match store.lock_raw(LOCK)? {
-        LockOutcome::Got(lock) => Ok(Some(lock)),
-        _ => Ok(None),
+    take_lock_within(store, LOCK_WAIT)
+}
+
+/// [take_lock], trying again for `wait`: a lock that is held for a moment only is the look of `running`, not a service.
+pub fn take_lock_within(store: &dyn Store, wait: Duration) -> R<Option<Box<dyn Send>>> {
+    let until = Instant::now() + wait;
+    loop {
+        match store.lock_raw(LOCK)? {
+            LockOutcome::Got(lock) => return Ok(Some(lock)),
+            _ if Instant::now() >= until => return Ok(None),
+            _ => thread::sleep(Duration::from_millis(20)),
+        }
     }
 }
 
@@ -1375,6 +1388,34 @@ mod tests {
             assert!(!kitchen_sp.state().night, "{line}");
             r.service.end();
         }
+    }
+
+    #[test]
+    fn a_service_that_starts_while_another_program_only_looks_at_the_lock_still_gets_it() {
+        let store = Arc::new(MemStore::default());
+        // the look of `running` holds the lock for a moment
+        store.foreign.lock().unwrap().push(LOCK.to_string());
+        let release = {
+            let store = store.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                store.foreign.lock().unwrap().clear();
+            })
+        };
+        assert!(take_lock(&*store).unwrap().is_some(), "a held lock that goes within a moment is not another service");
+        release.join().unwrap();
+    }
+
+    #[test]
+    fn a_service_that_runs_keeps_its_lock_and_the_one_that_starts_gives_up_after_a_short_wait() {
+        let store = MemStore::default();
+        let first = take_lock(&store).unwrap().unwrap();
+        let started = Instant::now();
+        assert!(take_lock_within(&store, Duration::from_millis(150)).unwrap().is_none());
+        assert!(started.elapsed() >= Duration::from_millis(150), "it waited: {:?}", started.elapsed());
+        assert!(running(&store));
+        drop(first);
+        assert!(take_lock_within(&store, Duration::ZERO).unwrap().is_some());
     }
 
     #[test]
