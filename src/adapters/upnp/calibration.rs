@@ -12,7 +12,7 @@ use super::http::{get, soap, RENDER};
 use super::speaker::UpnpSpeaker;
 use super::xml::tag;
 use crate::app::ports::{About, RoomTuning, Speaker};
-use crate::domain::tuning::{calibration_fields, Field, Tuning};
+use crate::domain::tuning::{calibration_action_names, calibration_fields, watch_fields, Field, Tuning};
 use crate::i18n::msg;
 use crate::R;
 
@@ -35,6 +35,17 @@ impl RoomTuning for UpnpSpeaker {
     fn calibration_status(&self) -> R<Vec<Field>> {
         let reply = soap(&Speaker::player(self).address, RENDER, "GetRoomCalibrationStatus", "<InstanceID>0</InstanceID>")?;
         Ok(calibration_fields(&reply).0)
+    }
+
+    fn watch_status(&self) -> R<Vec<Field>> {
+        let reply = soap(&Speaker::player(self).address, RENDER, "GetRoomCalibrationStatus", "<InstanceID>0</InstanceID>")?;
+        Ok(watch_fields(&reply).0)
+    }
+
+    /// A read (GET) of the description of the sound service; only the names of its calibration actions are kept.
+    fn calibration_actions(&self) -> R<Vec<String>> {
+        let body = get(&Speaker::player(self).address, "/xml/RenderingControl1.xml", Duration::from_millis(2500))?;
+        Ok(calibration_action_names(&body))
     }
 }
 

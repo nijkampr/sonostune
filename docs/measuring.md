@@ -139,6 +139,38 @@ sonostune tuning show "$HOME/Library/Application Support/sonostune/tuning/tuning
 
 The values are kept in two forms, as read and exactly as the speaker wrote them, so a copy can go back to the speaker byte for byte later. If the speaker leaves out one of the ID, the coefficients or the mode, or sends something we can't read, the command says so and still saves what it got. "none reported" in the summary means the speaker didn't send that value. A notice bigger than 1 MiB, or one that isn't text, is refused with a request to report it on #51.
 
+### Watching a Trueplay run
+
+`sonostune tuning save` only caught the two on and off flags on an Arc Ultra. The speaker may announce the real tuning values only while Trueplay runs. `sonostune tuning watch` listens for that. Start it, wait for "Now run Trueplay in the Sonos app", then run Trueplay in the Sonos app as you always do. Press Ctrl-C when the app says it is done.
+
+```
+sonostune tuning watch
+sonostune tuning watch --for 45m
+```
+
+**What it listens to**
+
+- The main speaker and every speaker bonded to it (a sub, surrounds, the other half of a pair). They are named by role: main, sub, left rear, right rear. No address or unit id is shown or saved.
+- It only listens: it changes nothing on a speaker and makes no sound. It renews its listening for as long as it runs, and says goodbye to every speaker when it ends (Ctrl-C, `--for` such as `30m` or `1h` up to 12 hours, or an error).
+- It asks each speaker for its Trueplay status once a minute, and every 15 seconds once any speaker has reported a change.
+- Speakers bonded to a bar usually do not let us listen. They are still asked for their status, and asked to be listened to again once a minute, because that may open up while Trueplay runs. The summary says so, not that "no notice came".
+- A speaker that drops out, or a computer that slept, is listened to again at once. A speaker that comes back on another address is found again from the room layout. A Mac that sleeps hears nothing: start it as `caffeinate -i sonostune tuning watch`.
+- Notices that come in a burst are queued. It is tested with 50 at the same moment. The system itself only keeps 128 waiting connections, so a speaker that sends hundreds in the same instant can still lose some before sonostune sees them. When it notices a loss it asks the speaker again at once, so the speaker sends its full state.
+- A notice up to 8 MiB is taken (the window takes 1 MiB). A bigger one is said once and asked for again only now and then.
+
+**What it keeps**
+
+- A new file in the `tuning` folder, named `watch-` and the date and time. It grows while it runs, so a crash loses nothing that came before. Times are the computer's clock.
+- The value, exactly as the speaker sent it, of each change of: `RoomCalibrationID`, `RoomCalibrationCoefficients`, `RoomCalibrationCalibrationMode`, `RoomCalibrationEnabled`, `RoomCalibrationAvailable`, and the two flags `SonarEnabled` and `SonarCalibrationAvailable` (Sonar is the speaker's own word for Trueplay). A value that comes back is not written twice: the entry says which earlier entry holds it. The status answers are kept the same way.
+- Any other name that starts with `Sonar` or `RoomCalibration`: its name and the length of its value, not the value. The summary points it out.
+- The names of other parts of a notice, the first time they show up (short names of letters, digits and `_ : - .`, at most 100, so an account token can never come in as a name). Never what those parts say.
+- At the start and the end, the names of the actions in the speaker's sound service description that hold "Calibration" or "Sonar" (a read only). It says so when one appears while it listens.
+- The screen shows one short line for each thing that came in, with how long the value is, not the value. No speaker address is ever shown, also not in an error.
+
+**If the file can't be written.** A full disk or a folder that is gone does not end the run. It says so once, keeps what it heard in memory, tries again with each next entry and at the end. If that still fails it writes the missing part to a `sonostune-watch-unsaved-` file in the current folder, or shows it.
+
+**If it sees nothing.** If no speaker sends a first notice within 5 seconds, it stops at once with the firewall advice from `tuning save`, so you don't find out after a whole Trueplay run. When it ends it says what came in from which speaker, and says so plainly when no tuning values came in. The file then still holds the names of what the speakers did send.
+
 **Files from 0.3.0 and earlier** still hold the whole notice. Delete them (`sonostune paths` shows the folder) or save them again.
 
 If no notice comes, nothing is saved. Allow incoming connections for sonostune (on a Mac: System Settings, Network, Firewall) and try again, the same as for [live updates](window.md#live-updates).

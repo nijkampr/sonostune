@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::coded::{Code, Coded};
 use crate::adapters::upnp::http::is_local_address;
-use crate::app::ports::{BackupFiles, GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
+use crate::app::ports::{BackupFiles, GroupStep, BrokenNote, LockOutcome, Store, TuningLog, TuningStore, WatchFile};
 use crate::domain::auto::AutoFile;
 use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::clock::ClockFile;
@@ -507,6 +507,88 @@ const MAX_CLOCK_FILE: u64 = 64 * 1024;
 
 /// A saved tuning is a few kilobytes. Anything much bigger is not one.
 const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
+
+/// A watch file that is open for appending. Every entry is flushed to the disk before `append` returns.
+struct OpenWatch {
+    /// How much of the file is whole entries: what a failed write is cut back to.
+    whole: u64,
+    /// A cut-back failed: what is after `whole` is a part of an entry, and the next entry starts on a new line.
+    dirty: bool,
+    file: fs::File,
+    path: PathBuf,
+}
+
+impl WatchFile for OpenWatch {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn append(&mut self, text: &str) -> R<()> {
+        self.append_with(text, std::io::Write::write_all)
+    }
+}
+
+impl OpenWatch {
+    /// The writer puts the bytes in the file. When it or the sync fails, whatever got in is cut away again, so the
+    /// retry does not leave half an entry in front of a whole one.
+    fn append_with(&mut self, text: &str, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>) -> R<()> {
+        let path = self.path.clone();
+        self.append_cutting(text, write, |len| fs::OpenOptions::new().write(true).open(&path)?.set_len(len))
+    }
+
+    /// The same with the way to cut given. It is a second handle opened for writing: a file opened to append only may
+    /// not be shortened on Windows. When the cut fails, the next entry starts on a new line so the file stays readable.
+    fn append_cutting(&mut self, text: &str, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>, cut: impl FnOnce(u64) -> std::io::Result<()>) -> R<()> {
+        let text = if self.dirty { format!("\n{text}") } else { text.to_string() };
+        match write(&mut self.file, text.as_bytes()).and_then(|_| self.file.sync_data()) {
+            Ok(()) => {
+                self.whole += text.len() as u64;
+                self.dirty = false;
+                Ok(())
+            }
+            Err(e) => {
+                if cut(self.whole).is_ok() {
+                    self.dirty = false;
+                } else {
+                    // what is in the file after the whole entries is unknown: count it, and start the next entry fresh
+                    self.dirty = true;
+                    if let Ok(m) = self.file.metadata() {
+                        self.whole = m.len();
+                    }
+                }
+                Err(msg!("tuning-watch-cant-keep", file = self.path.display().to_string(), why = e.to_string()).into())
+            }
+        }
+    }
+}
+
+impl TuningLog for FileStore {
+    fn begin_watch(&self, started_unix: u64, header: &str) -> R<Box<dyn WatchFile>> {
+        let dir = self.tuning_dir().ok_or_else(no_folder)?;
+        self.mark_root();
+        let stamp = tuning::stamp(started_unix);
+        let folder = dir.display().to_string();
+        let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
+        make_private_dir(&dir).map_err(|e| cant(&dir, e.to_string()))?;
+        // like a saved tuning: created new, so a file from an earlier watch is never touched
+        for n in 1..1000 {
+            let path = dir.join(if n == 1 { format!("watch-{stamp}.txt") } else { format!("watch-{stamp}-{n}.txt") });
+            match private(fs::OpenOptions::new().append(true).create_new(true)).open(&path) {
+                Ok(mut file) => {
+                    // a header that can't be written takes the empty file away again
+                    if let Err(e) = std::io::Write::write_all(&mut file, header.as_bytes()).and_then(|_| file.sync_all()) {
+                        let _ = fs::remove_file(&path);
+                        return Err(cant(&path, e.to_string()).into());
+                    }
+                    return Ok(Box::new(OpenWatch { whole: header.len() as u64, dirty: false, file, path }));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(cant(&path, e.to_string()).into()),
+            }
+        }
+        Err(msg!("store-too-many-tunings").into())
+    }
+}
 
 impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
@@ -2211,6 +2293,87 @@ mod tests {
             assert_eq!(fs::metadata(&second).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn a_write_that_fails_halfway_is_cut_away_so_the_retry_does_not_double_it() {
+        let store = temp_store("watch-cut");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-cut.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
+        open.append("one\n").unwrap();
+        // the disk fills up after half of the next entry
+        let failed = open.append_with("two two\n", |f, bytes| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\none\n", "no half entry stays in the file");
+        open.append("two two\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\none\ntwo two\n", "the retry is whole and once");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn when_the_cut_back_fails_the_next_entry_starts_on_a_new_line() {
+        let store = temp_store("watch-nocut");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-nocut.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
+        let failed = open.append_cutting("two two\n", |f, bytes| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        }, |_| Err(std::io::Error::other("no cut")));
+        assert!(failed.is_err());
+        open.append("three\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\ntwo \nthree\n", "the part is a line of its own, the entry is whole");
+        open.append("four\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\ntwo \nthree\nfour\n", "and only once");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_watch_file_is_new_private_and_on_the_disk_after_every_entry() {
+        let store = temp_store("watch");
+        let mut one = store.begin_watch(1_000_000_000, "# header\n").unwrap();
+        let mut two = store.begin_watch(1_000_000_000, "# header 2\n").unwrap();
+        assert!(one.path().ends_with("tuning/watch-20010909-014640.txt"), "{:?}", one.path());
+        assert!(two.path().ends_with("tuning/watch-20010909-014640-2.txt"), "a second watch in the same second never takes the first one over: {:?}", two.path());
+        one.append("entry one\n").unwrap();
+        // read through another handle while the first is still open: what was appended is already there
+        assert_eq!(fs::read_to_string(one.path()).unwrap(), "# header\nentry one\n");
+        one.append("entry two\n").unwrap();
+        two.append("other\n").unwrap();
+        assert_eq!(fs::read_to_string(one.path()).unwrap(), "# header\nentry one\nentry two\n");
+        assert_eq!(fs::read_to_string(two.path()).unwrap(), "# header 2\nother\n");
+        assert!(tmp_files(&store.tuning_dir().unwrap()).is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(one.path()).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(store.tuning_dir().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
+
+    #[test]
+    fn a_watch_that_cannot_start_names_the_file_and_leaves_no_empty_one() {
+        let store = temp_store("watch-bad");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        // the name it wants is taken by a folder, and so is every other: it gives up with a plain message
+        for n in 1..1000 {
+            let name = if n == 1 { "watch-20010909-014640.txt".to_string() } else { format!("watch-20010909-014640-{n}.txt") };
+            fs::write(dir.join(name), "mine").unwrap();
+        }
+        let err = store.begin_watch(1_000_000_000, "h\n").err().unwrap().to_string();
+        assert!(err.contains("too many"), "{err}");
+        assert_eq!(fs::read_to_string(dir.join("watch-20010909-014640.txt")).unwrap(), "mine", "nothing of anyone's was touched");
     }
 
     #[test]
