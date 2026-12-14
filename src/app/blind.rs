@@ -55,7 +55,12 @@ pub struct Outcome {
     pub was: Value,
     pub rounds: Vec<Round>,
     pub tally: Tally,
-    /// The value with more votes. None for a tie, for no difference heard, and for a test that was stopped.
+    /// The value with more votes, even when that could be luck. None for a tie, for no difference heard, and for a test that
+    /// was stopped.
+    pub leading: Option<Value>,
+    /// The lead is small enough for luck to give it (see `Tally::could_be_luck`): no preference is named.
+    pub could_be_luck: bool,
+    /// The value that was preferred, more than luck would give. The only one that is offered to keep.
     pub winner: Option<Value>,
     pub stopped: bool,
     /// The winner stays on the speaker. False: the setting is back to `was`.
@@ -212,14 +217,16 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
         // a Ctrl-C after the last answer still stops the test: no reveal, no winner, nothing kept
         stopped |= cancel.load(Ordering::SeqCst);
         let tally = Tally::of(&done, o.change.first);
-        let winner = if stopped { None } else { tally.winner().map(|w| if w == Which::First { o.change.first } else { o.change.second }) };
-        let mut out = Outcome { change: o.change, was, rounds: done.clone(), tally, winner, stopped, kept: false };
+        let leading = if stopped { None } else { tally.winner().map(|w| if w == Which::First { o.change.first } else { o.change.second }) };
+        let could_be_luck = leading.is_some() && tally.could_be_luck();
+        let winner = leading.filter(|_| !could_be_luck);
+        let mut out = Outcome { change: o.change, was, rounds: done.clone(), tally, leading, could_be_luck, winner, stopped, kept: false };
         // a Ctrl-C leaves the reveal to whoever called us: they are not at the keyboard to answer
         if !done.is_empty() && !cancel.load(Ordering::SeqCst) {
             kept = judge.finish(&out)? && winner.is_some() && !stopped;
             // a Ctrl-C while the question was open stops the test: the winner is not kept
             if cancel.load(Ordering::SeqCst) {
-                (kept, out.stopped, out.winner) = (false, true, None);
+                (kept, out.stopped, out.leading, out.could_be_luck, out.winner) = (false, true, None, false, None);
             }
         }
         outcome = Some(out);
@@ -283,7 +290,10 @@ pub fn reveal(out: &Outcome) -> Vec<String> {
     lines.push(match (out.winner, out.stopped) {
         (Some(w), _) => msg!("blind-winner", name = s.name(), value = s.shown(w)),
         (None, true) => msg!("blind-no-winner-stopped"),
-        (None, false) => msg!("blind-no-winner-tie"),
+        (None, false) => match out.leading {
+            Some(v) if out.could_be_luck => msg!("blind-no-preference", votes = (out.tally.first.max(out.tally.second) as i64), of = (out.tally.votes() as i64), value = s.shown(v)),
+            _ => msg!("blind-no-winner-tie"),
+        },
     });
     lines
 }
@@ -471,10 +481,10 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = Change::levels(Setting::Bass, -2, 3).unwrap();
         let was = sp.state().bass;
-        let mut j = script(&sp, c, 3, 3);
+        let mut j = script(&sp, c, 3, 5);
         j.likes = Some(Value::Level(3));
         j.keep = true;
-        let out = run(&sp, &store, &opts(c, 3, 3), &mut j).unwrap();
+        let out = run(&sp, &store, &opts(c, 5, 3), &mut j).unwrap();
         assert!(out.kept);
         assert_eq!(out.winner, Some(Value::Level(3)));
         assert_eq!(sp.state().bass, 3);
@@ -482,6 +492,42 @@ mod tests {
         let undo = store.load_undo(&sp.player().uuid).unwrap().expect("an undo step");
         assert!(undo.contains(&(Setting::Bass, Value::Level(was))));
         assert_eq!(closing(&out), format!("bass stays at +3. To go back to {was:+}, run sonostune undo."));
+    }
+
+    #[test]
+    fn a_lead_that_luck_can_give_is_no_preference_and_is_not_offered_to_keep() {
+        let c = Change::levels(Setting::Bass, -2, 3).unwrap();
+        for (first_votes, lucky) in [(3, true), (4, true), (5, false)] {
+            let (sp, store) = (playing(), MemStore::default());
+            let was = sp.state().bass;
+            let mut j = script(&sp, c, 7, 5);
+            // the first value gets `first_votes` of the 5 votes, whichever letter it is behind
+            let answers: VecDeque<Option<Answer>> = plan(5, 7)
+                .iter()
+                .enumerate()
+                .map(|(i, &a_second)| {
+                    let first_letter = if a_second { Label::B } else { Label::A };
+                    let other = if first_letter == Label::A { Label::B } else { Label::A };
+                    Some(Answer::Prefer(if i < first_votes { first_letter } else { other }))
+                })
+                .collect();
+            j.scripted = Some(answers);
+            j.keep = true;
+            let out = run(&sp, &store, &opts(c, 5, 7), &mut j).unwrap();
+            assert_eq!((out.tally.first, out.tally.second), (first_votes, 5 - first_votes));
+            assert_eq!(out.could_be_luck, lucky, "{first_votes} of 5");
+            assert_eq!(out.leading, Some(Value::Level(-2)), "the lead is still said");
+            assert_eq!(out.winner.is_some(), !lucky);
+            assert_eq!(out.kept, !lucky, "a lead that could be luck is never kept, even with --keep");
+            assert_eq!(sp.state().bass, if lucky { was } else { -2 });
+            let text = reveal(&out).join("\n");
+            if lucky {
+                assert!(text.contains("No clear preference") && text.contains(&format!("{first_votes} of 5 votes")) && !text.contains("You preferred"), "{text}");
+                assert!(text.contains(&format!("Votes for {}: {first_votes}", Setting::Bass.shown(Value::Level(-2)))), "the votes are shown: {text}");
+            } else {
+                assert!(text.contains("You preferred"), "{text}");
+            }
+        }
     }
 
     #[test]

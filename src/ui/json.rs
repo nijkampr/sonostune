@@ -1105,7 +1105,12 @@ struct Blind {
     was: serde_json::Value,
     rounds: Vec<BlindRound>,
     tally: BlindTally,
+    /// Null when the votes could be luck, even with a lead: see `leading` and `could_be_luck`.
     winner: Option<serde_json::Value>,
+    /// The value with more votes, whether or not that could be luck. Null for a tie or a test that was stopped.
+    leading: Option<serde_json::Value>,
+    /// True when a lead like this happens by chance alone (3 of 5 does, 5 of 5 hardly), so no preference is named.
+    could_be_luck: bool,
     stopped: bool,
     kept: bool,
 }
@@ -1137,6 +1142,8 @@ pub fn blind(out: &crate::app::blind::Outcome) -> String {
         rounds,
         tally: BlindTally { first: out.tally.first, second: out.tally.second, same: out.tally.same },
         winner: out.winner.map(plain),
+        leading: out.leading.map(plain),
+        could_be_luck: out.could_be_luck,
         stopped: out.stopped,
         kept: out.kept,
     })

@@ -606,6 +606,18 @@ mod tests {
         })
     }
 
+    /// Always prefers the first value, whichever letter it is behind in that round: five of five is more than luck.
+    fn like_the_first(word: &Say) -> Option<Vec<Reply>> {
+        let plan = crate::domain::blind::plan(5, 7);
+        Some(match word {
+            Say::Round { round, .. } => {
+                let label = if plan[round - 1] { Label::B } else { Label::A };
+                vec![Reply::Hear(Label::A), Reply::Hear(Label::B), Reply::Hear(label), Reply::Answer(Answer::Prefer(label))]
+            }
+            _ => vec![],
+        })
+    }
+
     fn assert_back(sp: &FakeSpeaker, store: &MemStore, was: bool) {
         assert_eq!(sp.state().loudness, was, "the setting is back");
         assert_eq!(store.note_count(), 0, "no note is left behind");
@@ -616,18 +628,18 @@ mod tests {
     fn a_finished_test_asks_and_keeping_the_winner_leaves_it_on_the_speaker() {
         let (sp, store) = (playing(), MemStore::default());
         let was = sp.state().loudness;
-        let (done, seen) = drive(&sp, &store, 3, &Arc::default(), |w| match w {
+        let (done, seen) = drive(&sp, &store, 5, &Arc::default(), |w| match w {
             Say::Finish(out) => {
-                assert!(out.winner.is_some(), "three answers for A always give one side more votes");
+                assert!(out.winner.is_some() && !out.could_be_luck, "five of five for one value is more than luck");
                 Some(vec![Reply::Keep(true)])
             }
-            w => like_a(w),
+            w => like_the_first(w),
         });
         let out = done.unwrap();
-        assert!(out.kept && !out.stopped && out.rounds.len() == 3, "{out:?}");
+        assert!(out.kept && !out.stopped && out.rounds.len() == 5, "{out:?}");
         assert_eq!(Some(Value::On(sp.state().loudness)), out.winner, "the winner stays");
         assert_eq!(store.note_count(), 0);
-        assert_eq!(seen.iter().filter(|s| s.starts_with("round")).count(), 3);
+        assert_eq!(seen.iter().filter(|s| s.starts_with("round")).count(), 5);
         assert_eq!(seen.last().map(String::as_str), Some("finish"));
         // the words the person gets say where it is, in the window's words: no command named
         let words = closing(&out);
@@ -639,9 +651,9 @@ mod tests {
     fn a_finished_test_that_is_not_kept_puts_the_setting_back() {
         let (sp, store) = (playing(), MemStore::default());
         let was = sp.state().loudness;
-        let (done, _) = drive(&sp, &store, 3, &Arc::default(), |w| match w {
+        let (done, _) = drive(&sp, &store, 5, &Arc::default(), |w| match w {
             Say::Finish(_) => Some(vec![Reply::Keep(false)]),
-            w => like_a(w),
+            w => like_the_first(w),
         });
         let out = done.unwrap();
         assert!(!out.kept && !out.stopped && out.winner.is_some());
@@ -798,7 +810,7 @@ mod tests {
         let quiet = b.clone().after(&Say::Silent);
         assert_eq!(quiet.buttons(), Pressable { resume: true, stop: true, ..Pressable::default() });
         // the reveal: the question about keeping
-        let out = Outcome { change: loudness(), was: Value::On(true), rounds: vec![], tally: Default::default(), winner: None, stopped: false, kept: false };
+        let out = Outcome { change: loudness(), was: Value::On(true), rounds: vec![], tally: Default::default(), leading: None, could_be_luck: false, winner: None, stopped: false, kept: false };
         let asking = b.after(&Say::Finish(Box::new(out)));
         assert!(asking.buttons().keep && !asking.buttons().listen);
         // once it is ending, nothing moves it and nothing can be pressed
@@ -812,7 +824,7 @@ mod tests {
     }
 
     fn outcome(kept: bool) -> Outcome {
-        Outcome { change: loudness(), was: Value::On(true), rounds: vec![], tally: Default::default(), winner: Some(Value::On(false)), stopped: false, kept }
+        Outcome { change: loudness(), was: Value::On(true), rounds: vec![], tally: Default::default(), leading: Some(Value::On(false)), could_be_luck: false, winner: Some(Value::On(false)), stopped: false, kept }
     }
 
     #[test]

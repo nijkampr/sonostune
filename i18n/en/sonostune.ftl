@@ -4530,6 +4530,8 @@ blind-tally = Votes for { $first }: { $first_votes }. Votes for { $second }: { $
 blind-winner = You preferred { $name } at { $value }.
 blind-no-winner-stopped = You stopped early, so there is no winner.
 blind-no-winner-tie = It was a tie, so there is no winner.
+# { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when a lead like that can easily come from luck.
+blind-no-preference = No clear preference. { $votes } of { $of } votes went to { $value }, and a lead that small can happen by luck alone. Run the test again with more rounds, or trust your ears.
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = { $name } stays at { $value }. To go back to { $was }, run { $command }.
 # { $name } is a setting and { $was } the value it is back to.
