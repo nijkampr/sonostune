@@ -393,7 +393,7 @@ pub fn measure_staged(
     } else if stuck {
         source_problem = true;
         problems.push(msg!("measure-still-noise", kind = was_kind, label = said.as_str()));
-        msg!("measure-source-still", label = clean_text(&plain_label_after(&now)))
+        msg!("measure-source-still", label = clean_text(&plain_source_label(&now)))
     } else if now.is_empty() {
         msg!("measure-source-unverified", label = label.as_str())
     } else {
@@ -3236,8 +3236,6 @@ mod tests {
                 assert_eq!(plain_source_label(uri), bare, "the bare name stays for the log, the window and --json");
                 assert_eq!(msg!("measure-not-back-source", kind = source_kind(uri).0, label = said.as_str()), not_back);
                 assert_eq!(msg!("measure-still-noise", kind = source_kind(uri).0, label = said.as_str()), noise);
-                assert_eq!(msg!("measure-source-still", label = said.as_str()), format!("NIET teruggezet (de bron is nog {tail})"));
-                assert_eq!(msg!("note-held-source", label = said.as_str()), format!("{tail} speelde"));
             }
             let by_file = label_after_word(queue);
             assert_eq!(by_file, "de wachtrij");
@@ -3245,6 +3243,29 @@ mod tests {
             // a track in the queue is named by its file, so it gets no article
             assert_eq!(label_after_word("x-file-cifs://nas/muziek/lied.mp3"), "lied.mp3");
         });
+    }
+
+    #[test]
+    fn in_dutch_a_measure_that_cannot_put_the_source_back_names_it_with_its_article() {
+        let radio_uri = radio().uri;
+        let tv = "x-sonos-htastream:RINCON_FAKE01400:spdif";
+        for (uri, not_back, noise) in [
+            (QUEUE, "De wachtrij is niet teruggezet. Kies hem weer in de Sonos-app.", "De speaker staat nog op de testruis. Kies de wachtrij weer in de Sonos-app."),
+            (radio_uri.as_str(), "De speaker staat niet terug op de radio. Zet hem terug in de Sonos-app.", "De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op de radio."),
+            (tv, "De speaker staat niet terug op tv. Zet hem terug in de Sonos-app.", "De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op tv."),
+        ] {
+            // the speaker refuses to switch back
+            let sp = room_playing(uri);
+            sp.fail_set_media_from(1);
+            let said = crate::i18n::tests::in_language("nl", || all_said(&sp, &forced()));
+            assert!(said.contains(not_back), "{uri}: {said}");
+            // the speaker says yes and stays on the noise; the log names what it is on, bare
+            let sp = room_playing(uri);
+            sp.ignore_set_media(true);
+            let said = crate::i18n::tests::in_language("nl", || all_said(&sp, &forced()));
+            assert!(said.contains(noise), "{uri}: {said}");
+            assert!(said.contains("NIET teruggezet (de bron is nog een internetstream)"), "{uri}: {said}");
+        }
     }
 
     #[test]
@@ -3337,6 +3358,26 @@ mod tests {
         assert!(!m.contains("SECRET") && !m.contains("sid="), "{m}");
         assert_eq!((dead.state().volume, dead.state().trueplay, store.note_count()), (60, Trueplay::Off, 0));
         assert_ne!(dead.media().unwrap().uri, d.media.uri, "the noise is gone");
+    }
+
+    #[test]
+    fn in_dutch_after_a_kill_the_speaker_is_said_to_be_on_the_tv_or_the_queue_with_its_article() {
+        for (tv, now) in [(true, "De speaker staat nu op tv."), (false, "De speaker staat nu op de wachtrij.")] {
+            let make = || {
+                let sp = tuned_off(60);
+                sp.edit(|s| s.caps = Capabilities { tv, ..s.caps });
+                sp
+            };
+            let sp = make();
+            sp.set_media(&radio()).unwrap();
+            let d = die_in_first_pass(&sp, &quick());
+            let (dead, store) = left_behind(&d, make());
+            let m = crate::i18n::tests::in_language("nl", || {
+                let Recovery::Done(Some(m)) = recover::recover_locked(&dead, &store) else { panic!("it is done, not stuck") };
+                m
+            });
+            assert!(m.contains(now), "{m}");
+        }
     }
 
     #[test]

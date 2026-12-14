@@ -274,8 +274,10 @@ else
       fi
       echo "attempt $attempt (flick $from_y to $to_y in $ms ms): the window is still there" | tee -a "$OUT/swipe.txt"
       adb exec-out screencap -p > "$OUT/recents-after-$attempt.png" 2>/dev/null || true
-      # a flick that removed the task leaves nothing to flick at: stop, and look for the destroy below
-      if [ -z "$(task_id)" ]; then
+      # a flick that removed the task leaves nothing to flick at: stop, and look for the destroy below. Only when
+      # dumpsys answered and the task is not in it: an empty answer says nothing about the task.
+      tid=$(task_id)
+      if [ -s "$OUT/activities.txt" ] && [ -z "$tid" ]; then
         echo "attempt $attempt: the app's task is gone, so no more flicks" | tee -a "$OUT/swipe.txt"
         task_gone=yes
         break 2

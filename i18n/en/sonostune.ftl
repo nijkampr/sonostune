@@ -937,8 +937,8 @@ setting-not-tuned = This room has no Trueplay tuning yet. Tune it in the Sonos a
 source-queue-label = queue
 # A source's name as it reads after a word like "on", "to" or "was playing". { $kind } is a key the program picks (queue, radio or other): keep the keys. { $label } is the plain name. A language that needs an article puts it in the queue and radio parts ("the queue"); the other parts keep { $label }.
 source-label-after = { $kind ->
-    [queue] { $label }
-    [radio] { $label }
+    [queue] the queue
+    [radio] the radio
    *[other] { $label }
   }
 

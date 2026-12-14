@@ -89,7 +89,9 @@ pub fn label_after_word(uri: &str) -> String {
         "queue" if !is_queue_itself(uri) => "other",
         k => k,
     };
-    label_after(kind, source_label(uri))
+    // a radio station's address is never shown (it can carry account details): its plain word is
+    let label = if kind == "radio" { plain_source_label(uri) } else { source_label(uri) };
+    label_after(kind, label)
 }
 
 /// What an address plays, for a message: a fixed key the message picks its sentence by (tv, line-in, queue, radio,

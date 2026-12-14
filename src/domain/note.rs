@@ -1057,6 +1057,22 @@ mod tests {
     }
 
     #[test]
+    fn in_dutch_the_source_a_note_held_has_its_article_and_a_radio_never_shows_its_address() {
+        let (queue, radio, tv) = ("x-rincon-queue:RINCON_A#0", "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", "x-sonos-htastream:RINCON_A:spdif");
+        let measured = |uri: &str| Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { media: Some(Media { uri: uri.into(), meta: String::new() }), group: None, ..measure() })) }.held();
+        let announced = |uri: &str| Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Announce(Box::new(Announce { volumes: vec![], ours: None, back: Back::Source { uri: uri.into(), track: None, position: None }, playing: true })) }.held();
+        crate::i18n::tests::in_language("nl", || {
+            for (uri, said) in [(queue, "de wachtrij speelde"), (radio, "de radio speelde"), (tv, "tv speelde")] {
+                assert!(measured(uri).ends_with(said), "{uri}: {}", measured(uri));
+                assert_eq!(announced(uri), said, "{uri}");
+            }
+        });
+        assert_eq!(announced(radio), "it was playing the radio");
+        assert_eq!(announced(queue), "it was playing the queue");
+        assert!(!announced(radio).contains("x-sonos") && !announced(radio).contains("sid="));
+    }
+
+    #[test]
     fn what_the_note_held_is_said_in_words() {
         let n = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(measure())) };
         assert_eq!(n.held(), "the volume was 33, Trueplay was on, it was playing TV, Kitchen played with it");

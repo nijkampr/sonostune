@@ -1407,6 +1407,29 @@ mod tests {
     }
 
     #[test]
+    fn a_radio_that_cannot_be_put_back_is_named_by_its_word_and_never_its_address() {
+        let radio = Media { uri: "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0".into(), meta: String::new() };
+        let said = || {
+            let (sp, store, stop) = (Arc::new(FakeSpeaker::new()), MemStore::default(), AtomicBool::new(false));
+            sp.edit(|s| s.volume = 20);
+            sp.set_media(&radio).unwrap();
+            sp.set_now(NowPlaying { uri: radio.uri.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Radio));
+            // the announcement is loaded another way, so the first source change is the put-back
+            sp.fail_set_media_from(1);
+            let song = song("radio-back.mp3");
+            let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(Some(50), &stop));
+            let _ = std::fs::remove_file(&song);
+            r.problems.join(" ")
+        };
+        let en = said();
+        assert!(en.contains("did not go back to the radio ("), "{en}");
+        assert!(!en.contains("x-sonosapi") && !en.contains("sid="), "{en}");
+        let nl = crate::i18n::tests::in_language("nl", said);
+        assert!(nl.contains("is niet teruggegaan naar de radio ("), "{nl}");
+        assert!(!nl.contains("x-sonosapi") && !nl.contains("sid="), "{nl}");
+    }
+
+    #[test]
     fn going_on_anyway_plays_and_names_the_source_that_did_not_come_back() {
         let (sp, store, stop) = (app_session(), MemStore::default(), AtomicBool::new(false));
         let song = song("session-anyway.mp3");
