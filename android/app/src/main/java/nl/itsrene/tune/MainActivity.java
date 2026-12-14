@@ -73,6 +73,7 @@ public class MainActivity extends GameActivity {
         MicAccess.attach(this);
         // before the Rust side starts, so its first frame is drawn at the phone's text size
         Bridge.textScale(getResources().getConfiguration().fontScale);
+        Bridge.animations(animationsAllowed());
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
         // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
@@ -285,6 +286,11 @@ public class MainActivity extends GameActivity {
         }
     }
 
+    /** The phone's own switch for animations: the animator duration scale is 0 when they are off. */
+    private boolean animationsAllowed() {
+        return Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f;
+    }
+
     /** The text size was changed in the phone's settings. The activity is kept (the manifest lists fontScale), so the window follows it from here. */
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
@@ -410,6 +416,8 @@ public class MainActivity extends GameActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // the person may have switched animations off in the settings meanwhile
+        Bridge.animations(animationsAllowed());
         if (askLocalNetworkAgain) {
             askLocalNetworkAgain = false;
             askForLocalNetwork();

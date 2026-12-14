@@ -585,6 +585,14 @@ pub struct Session {
     /// When the person last changed the ceiling here: what the file says is not believed for a few seconds after.
     ceiling_edit: Instant,
     status_rx: Receiver<Result<String, String>>,
+    /// A profile was applied (its name).
+    profile_rx: Receiver<String>,
+    /// What the phone's Playing says after a profile tap, for a few seconds.
+    notice: Option<super::phone_playing::Notice>,
+    /// The TV page's "what to check" is open.
+    tv_check_open: bool,
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): how Playing is made to look.
+    looks: Vec<String>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
     rooms: Vec<Player>,
@@ -861,6 +869,8 @@ impl Session {
         let (state_tx, state_rx) = channel();
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
+        // a profile that was applied, by name: the phone says so on Playing (never read from the status text)
+        let (profile_tx, profile_rx) = channel::<String>();
         let (rooms_tx, rooms_rx) = channel();
         let (line_in_tx, line_in_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
@@ -1016,6 +1026,7 @@ impl Session {
                         }
                         continue;
                     };
+                    let applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
                     let res = match cmd {
                         Cmd::PlayList(path) => {
                             serving = None;
@@ -1161,7 +1172,15 @@ impl Session {
                             })
                         }),
                     };
-                    let _ = status_tx.send(res.map_err(|e| e.to_string()));
+                    match (res, applied) {
+                        // the notice on Playing says it: no second line for it
+                        (Ok(_), Some(name)) => {
+                            let _ = profile_tx.send(name);
+                        }
+                        (res, _) => {
+                            let _ = status_tx.send(res.map_err(|e| e.to_string()));
+                        }
+                    }
                     ctx.request_repaint();
                 }
             });
@@ -1189,6 +1208,10 @@ impl Session {
             ceiling_seen,
             ceiling_edit: Instant::now() - Duration::from_secs(60),
             status_rx,
+            profile_rx,
+            notice: None,
+            tv_check_open: false,
+            looks: if shot { std::env::var("SONOSTUNE_LOOK").map(|v| v.split(',').map(|w| w.trim().to_string()).collect()).unwrap_or_default() } else { Vec::new() },
             rooms_rx,
             rooms: Vec::new(),
             line_in_rx,
@@ -1751,6 +1774,15 @@ impl Session {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
         }
+        while let Ok(name) = self.profile_rx.try_recv() {
+            self.notice = Some(super::phone_playing::Notice::new(name, Instant::now()));
+        }
+        if let Some(left) = self.notice.as_ref().map(|n| n.left(Instant::now())) {
+            match left {
+                Some(d) => ctx.request_repaint_after(d),
+                None => self.notice = None,
+            }
+        }
         while let Ok(done) = self.volume_rx.try_recv() {
             self.volume_said(done);
         }
@@ -1873,8 +1905,17 @@ impl Session {
         if shell != Shell::Phone {
             self.pinned(ui, self.state.is_some() && !busy && !self.closing);
         }
+        // Playing draws its own loading, and its own line for a speaker that went away
+        let on_player = shell == Shell::Phone && self.nav.screen() == phone::Screen::Playing && !self.measuring() && !self.closing;
+        if shell == Shell::Phone && self.nav.screen() == phone::Screen::Sound && !self.measuring() && self.state.is_some() {
+            egui::Panel::top("sound-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.sound_header(ui));
+        }
         // each phone screen keeps its own place in the scroll
         let mut area = egui::ScrollArea::vertical().id_salt(self.nav.screen() as u8).auto_shrink([false, false]);
+        if shell == Shell::Phone {
+            // a small window with a tall heading (the largest text) must not push the page past the bar: the scroll takes what is left
+            area = area.min_scrolled_height(0.0);
+        }
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
         }
@@ -1901,11 +1942,11 @@ impl Session {
             if self.closing {
                 ui.disable();
             }
-            if let Some(e) = &self.lost {
+            if let Some(e) = self.lost.as_ref().filter(|_| !on_player) {
                 ui.label(RichText::new(e.lost_text()).color(PAPER)).on_hover_text(&e.why);
                 ui.add_space(6.0);
             }
-            if self.state.is_none() {
+            if self.state.is_none() && !on_player {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(mono(msg!("window-reading-speaker")));
@@ -2058,31 +2099,13 @@ impl Session {
                     phone_chrome::screen_title(ui, &self.nav.screen().title());
                     ui.response()
                 }
-                Part::RoomName => {
-                    let r = ui.add_enabled_ui(!busy, |ui| phone_widgets::room_name(ui, &clean_text(&self.sp.player().room))).inner;
-                    if r.on_hover_text(msg!("window-phone-room-open")).clicked() {
-                        self.nav.open(phone::Screen::Rooms);
-                    }
-                    ui.response()
-                }
-                Part::GroupLine => {
-                    // the one volume slider moves the whole group: say who is in it
-                    let mates: Vec<String> = self.state.as_ref().map(|st| st.grouped_with.iter().map(|m| clean_text(m)).collect()).unwrap_or_default();
-                    if !mates.is_empty() {
-                        ui.add(egui::Label::new(mono(msg!("window-plays-together", rooms = crate::i18n::list_and(&mates))).color(PAPER)).wrap());
+                Part::Player => {
+                    if self.phone_player(ui, busy) {
+                        switch_room = true;
                     }
                     ui.response()
                 }
                 Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
-                Part::NowPlaying => {
-                    let card = self.card();
-                    ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card, true)).response
-                }
-                Part::Hud => {
-                    self.hud(ui);
-                    ui.response()
-                }
-                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume_part(ui, VolumePart::Main))).response,
                 Part::EachRoom => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume_part(ui, VolumePart::EachRoom))).response,
                 Part::RoomButtons => {
                     let mut everywhere = None;
@@ -2093,13 +2116,6 @@ impl Session {
                     ui.add_space(6.0);
                     if ui.add_enabled_ui(!busy, |ui| phone_widgets::button(ui, &msg!("window-switch-room")).on_hover_text(msg!("window-switch-room-tip"))).inner.clicked() {
                         switch_room = true;
-                    }
-                    ui.response()
-                }
-                Part::QueueButton => {
-                    ui.add_space(14.0);
-                    if phone_widgets::button(ui, &phone::Screen::Queue.title()).on_hover_text(phone::Screen::Queue.tip()).clicked() {
-                        self.nav.open(phone::Screen::Queue);
                     }
                     ui.response()
                 }
@@ -2124,25 +2140,10 @@ impl Session {
                     })
                     .response,
                 Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_ui(ui)).response,
-                Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.profiles(ui))).response,
+                Part::YourProfiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_profiles(ui))).response,
+                Part::Limits => ui.add_enabled_ui(!busy, |ui| self.phone_limits(ui)).response,
                 Part::Automatic => ui.add_enabled_ui(!busy, |ui| self.phone_automatic(ui)).response,
                 Part::Clock => ui.add_enabled_ui(!busy, |ui| self.phone_clock(ui)).response,
-                Part::Undo => {
-                    ui.add_space(10.0);
-                    let held = self.announcer.holds_room();
-                    // the sound screen has the new look first; Playing keeps its button until its own turn
-                    let sound = self.nav.screen() == phone::Screen::Sound;
-                    let undo = ui
-                        .add_enabled_ui(!held, |ui| if sound { phone_widgets::text_action(ui, &msg!("window-undo")) } else { phone::wide_button(ui, &msg!("window-undo")) }.on_hover_text(msg!("window-undo-tip")))
-                        .inner;
-                    if held {
-                        undo.clone().on_disabled_hover_text(msg!("window-announcing-hold"));
-                    }
-                    if undo.clicked() {
-                        self.send(Cmd::Undo);
-                    }
-                    ui.response()
-                }
                 // the one place where the phone's own controls are chosen: the computer's window never comes through here (see `phone_widgets`)
                 Part::Eq => ui.add_enabled_ui(!busy, |ui| self.phone_eq(ui)).response,
                 Part::Modes => ui.add_enabled_ui(!busy, |ui| self.phone_modes(ui)).response,
@@ -2166,6 +2167,127 @@ impl Session {
         phone_chrome::set_back(ui.ctx(), None);
         if phone_chrome::back_pressed(ui.ctx()) {
             self.nav.back();
+        }
+        switch_room
+    }
+
+    /// What Playing shows, from what the speaker said, and what was pressed on it. True when the person asked for another room.
+    fn phone_player(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
+        use super::phone_playing as pp;
+        let track = self.strip.track();
+        let lost = self.lost.is_some();
+        let read = self.state.is_some();
+        let tv = track.as_ref().is_some_and(|t| t.is_tv);
+        let look = pp::look_of(lost, read, tv, track.is_some());
+        let st = self.state.clone();
+        let muted = st.as_ref().is_some_and(|s| s.mute);
+        let mut chips: Vec<String> = Vec::new();
+        if let Some(st) = &st {
+            chips.push(match st.trueplay {
+                Trueplay::On => msg!("window-trueplay-on"),
+                Trueplay::Off => msg!("window-trueplay-off"),
+                Trueplay::NotTuned => msg!("window-trueplay-not-tuned"),
+            });
+            if tv && st.night {
+                chips.insert(0, msg!("window-mode-night"));
+            }
+        }
+        let first = match (&track, &st) {
+            (Some(t), Some(st)) if t.is_tv => {
+                let (word, _, line) = hud_words(st);
+                if line.is_empty() { word } else { line }
+            }
+            (Some(t), _) => t.source.clone(),
+            _ => String::new(),
+        };
+        let source_line = std::iter::once(first).chain(chips).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ");
+        let mates: Vec<String> = st.as_ref().map(|s| s.grouped_with.iter().map(|m| clean_text(m)).collect()).unwrap_or_default();
+        let held = self.announcer.holds_room();
+        let fixed = self.mirror.caps.fixed_volume;
+        let grouped = self.levels.is_some();
+        let volume = if fixed {
+            Err(msg!("window-volume-fixed"))
+        } else if self.levels.as_ref().is_some_and(|l| !l.group_can_change()) {
+            Err(msg!("window-volume-fixed-group"))
+        } else {
+            Ok(pp::Volume { name: if grouped { msg!("window-section-volume-group") } else { msg!("window-section-volume") }, value: self.shown_volume(), muted })
+        };
+        let mut profiles: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        profiles.extend(self.saved.iter().cloned());
+        let length = track.as_ref().and_then(|t| t.length);
+        let mut model = pp::Model {
+            look,
+            room: clean_text(&self.sp.player().room),
+            group_line: (!mates.is_empty()).then(|| msg!("window-plays-together", rooms = crate::i18n::list_and(&mates))),
+            lost: self.lost.as_ref().map(|e| e.lost_text()),
+            status: self.status.as_ref().map(|s| match &s.result { Ok(m) => (m.clone(), false), Err(e) => (e.clone(), true) }),
+            notice: self.notice.as_ref().map(|n| msg!("window-profile-changed", name = n.name.as_str())),
+            title: track.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
+            by: track.as_ref().map(|t| t.by.clone()).unwrap_or_default(),
+            source_line,
+            cover: track.as_ref().and_then(|t| t.cover),
+            progress: track.as_ref().filter(|t| !t.is_tv).and_then(|t| {
+                let (pos, len) = (t.position?, t.length.filter(|l| !l.is_zero())?);
+                Some(pp::Progress { fraction: crate::domain::strip::fraction(Some(pos), Some(len)).unwrap_or(0.0), position: crate::domain::now::clock(pos), length: crate::domain::now::clock(len), seek: t.buttons.seek })
+            }),
+            transport: track.as_ref().filter(|t| !t.is_tv && t.buttons.play_pause).map(|t| pp::Transport { previous: t.buttons.previous, next: t.buttons.next, playing: t.buttons.playing }),
+            volume,
+            profiles,
+            moving: track.as_ref().is_some_and(|t| t.buttons.playing) && !lost,
+            stale: track.as_ref().is_some_and(|t| t.stale),
+            enabled: !busy && !held && look != pp::Look::Gone && look != pp::Look::Loading,
+            tv_check: st.as_ref().filter(|_| tv).and_then(|s| crate::app::atmos::why(s)).map(|w| (w.summary, w.causes)),
+            tv_check_open: self.tv_check_open,
+        };
+        pp::look_for_picture(&mut model, &self.looks);
+        let reply = pp::show(ui, &model);
+        let mut switch_room = false;
+        if reply.rooms {
+            self.nav.open(phone::Screen::Rooms);
+        }
+        if reply.queue {
+            self.nav.open(phone::Screen::Queue);
+        }
+        if reply.favourites {
+            self.nav.open(phone::Screen::Favourites);
+        }
+        if reply.previous {
+            self.strip.press_action(crate::app::playback::Action::Previous);
+        }
+        if reply.next {
+            self.strip.press_action(crate::app::playback::Action::Next);
+        }
+        if reply.toggle {
+            self.strip.toggle_play();
+        }
+        if let (Some(f), Some(len)) = (reply.seek, length) {
+            self.strip.press_action(crate::app::playback::Action::Seek(crate::domain::strip::seek_target(f, len)));
+        }
+        if let Some(v) = reply.volume {
+            if self.levels.is_some() {
+                let before = self.group_mirror;
+                self.group_mirror = v;
+                for r in self.room_mirror.values_mut() {
+                    *r = scaled(*r, before, v);
+                }
+                self.change_volume(Aim::Group, v);
+            } else {
+                self.mirror.volume = v;
+                self.change_volume(Aim::Own, v);
+            }
+        }
+        if let Some(name) = reply.profile.filter(|_| !held) {
+            self.send(Cmd::Profile(name));
+        }
+        if reply.undo {
+            self.notice = None;
+            self.send(Cmd::Undo);
+        }
+        if reply.toggle_check {
+            self.tv_check_open = !self.tv_check_open;
+        }
+        if reply.choose_room {
+            switch_room = true;
         }
         switch_room
     }
@@ -2555,6 +2677,75 @@ impl Session {
         }
     }
 
+    /// The last block of the phone's Sound: the highest volume for this room, and (on a phone) how far the volume keys may go.
+    fn phone_limits(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-volume"), None);
+        let tip = if cfg!(target_os = "android") { msg!("window-ceiling-tip-phone") } else { msg!("window-ceiling-tip") };
+        let on = self.ceiling.is_some();
+        if phone_widgets::switch(ui, &msg!("window-ceiling"), on).on_hover_text(tip).clicked() {
+            // a little above where it is now, so turning it on does not turn the room down by itself
+            self.ceiling = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
+            self.save_ceiling();
+        }
+        if let Some(level) = self.ceiling {
+            let mut v = level;
+            let r = phone_widgets::slider(ui, &msg!("window-ceiling"), &mut v, 1, 100, &|x| x.to_string());
+            if r.changed() {
+                self.ceiling = Some(v);
+            }
+            // kept when the thumb is let go, not on every step of the drag
+            if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                self.save_ceiling();
+            }
+        }
+        if cfg!(target_os = "android") {
+            let on = self.key_limit.is_some();
+            if phone_widgets::switch(ui, &msg!("window-keys-limit"), on).on_hover_text(msg!("window-keys-limit-tip")).clicked() {
+                self.key_limit = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
+                self.save_key_limit();
+            }
+            if let Some(level) = self.key_limit {
+                let mut v = level;
+                let r = phone_widgets::slider(ui, &msg!("window-keys-limit"), &mut v, 10, 100, &|x| x.to_string());
+                if r.changed() {
+                    self.key_limit = Some(v);
+                    self.save_key_limit();
+                }
+            }
+        }
+    }
+
+    /// The top of the phone's Sound, outside the scroll so Undo is always in view: the heading, and Undo at the right.
+    fn sound_header(&mut self, ui: &mut egui::Ui) {
+        let held = self.announcer.holds_room();
+        let label = msg!("window-undo");
+        let w = super::theme::width_of(ui, super::theme::prose_sized(&label, 16.0)).max(phone::TOUCH);
+        let full = ui.available_width();
+        let top = ui.cursor().min;
+        let name = phone::Screen::Sound.title();
+        // the heading and Undo side by side while the heading's longest word fits beside it; else Undo on its own line under it, still at the right
+        let beside = (full - w - 12.0).max(40.0);
+        let side_by_side = super::theme::width_of(ui, super::theme::big(&name, 24.0)) <= beside || name.split_whitespace().map(|word| super::theme::width_of(ui, super::theme::big(word, 24.0))).fold(0.0, f32::max) <= beside;
+        let title = ui.scope_builder(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(top, egui::vec2(if side_by_side { beside } else { full }, 1000.0))), |ui| {
+            phone_chrome::screen_title(ui, &name);
+        });
+        let undo_top = if side_by_side { top.y + 2.0 } else { title.response.rect.bottom() };
+        let undo_rect = egui::Rect::from_min_size(egui::pos2(top.x + full - w, undo_top), egui::vec2(w, phone::TOUCH));
+        let undo = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(undo_rect), |ui| ui.add_enabled_ui(!held, |ui| phone_widgets::text_action(ui, &label).on_hover_text(msg!("window-undo-tip"))).inner)
+            .inner;
+        if held {
+            undo.clone().on_disabled_hover_text(msg!("window-announcing-hold"));
+        }
+        if undo.clicked() {
+            self.send(Cmd::Undo);
+        }
+        // the title has moved the cursor to its own bottom already: only what Undo reaches further down is left to take
+        let more = undo_rect.bottom() - ui.cursor().top();
+        if more > 0.0 {
+            ui.allocate_space(egui::vec2(full, more));
+        }    }
+
     /// Only on a phone: how far the volume keys may take the volume. Off unless the person turns it on.
     fn key_limit_row(&mut self, ui: &mut egui::Ui) {
         if !cfg!(target_os = "android") {
@@ -2917,15 +3108,26 @@ impl Session {
     }
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
+        self.profiles_block(ui, true)
+    }
+
+    /// The profiles' actions on the phone's Sound: your own profiles (the four fixed ones are the buttons on Playing), saving, for a while, sharing and the tag.
+    fn phone_profiles(&mut self, ui: &mut egui::Ui) {
+        self.profiles_block(ui, false)
+    }
+
+    fn profiles_block(&mut self, ui: &mut egui::Ui, fixed_buttons: bool) {
         section(ui, &msg!("window-section-profiles"), Some(prose(msg!("window-profiles-undo"))));
         let mut apply = None;
-        ui.horizontal_wrapped(|ui| {
-            for name in profile::BUILT_IN {
-                if toggle(ui, name, false).on_hover_text(profile::about(name).unwrap_or_default()).clicked() {
-                    apply = Some(name.to_string());
+        if fixed_buttons {
+            ui.horizontal_wrapped(|ui| {
+                for name in profile::BUILT_IN {
+                    if toggle(ui, name, false).on_hover_text(profile::about(name).unwrap_or_default()).clicked() {
+                        apply = Some(name.to_string());
+                    }
                 }
-            }
-        });
+            });
+        }
         if !self.saved.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-profiles-yours")));

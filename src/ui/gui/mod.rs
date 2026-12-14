@@ -22,6 +22,7 @@ mod music;
 mod panel;
 mod phone;
 mod phone_chrome;
+mod phone_playing;
 mod phone_widgets;
 mod profile_remove;
 mod queue;
@@ -69,7 +70,7 @@ use crate::domain::strip::Status;
 use crate::domain::Player;
 use crate::R;
 use panel::{Leave, Session};
-pub use phone::set_text_scale;
+pub use phone::{set_animations, set_text_scale};
 pub use shell::set_insets;
 use theme::{prose, prose_sized, big, mono, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
 
@@ -296,6 +297,10 @@ fn native_options() -> eframe::NativeOptions {
     let picture = std::env::var_os("SONOSTUNE_SHOT").is_some();
     if let Some(scale) = picture.then(|| phone::text_size_asked(std::env::var("SONOSTUNE_TEXT_SIZE").ok().as_deref())).flatten() {
         phone::set_text_scale(scale);
+    }
+    // SONOSTUNE_INSETS=49,24 (status bar, gesture bar, in dp): the phone's own bars, for a picture
+    if let Some((top, bottom)) = picture.then(|| std::env::var("SONOSTUNE_INSETS").ok()).flatten().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?)))) {
+        shell::set_insets(0.0, top, 0.0, bottom, 0.0);
     }
     let (size, smallest) = window_size(std::env::var("SONOSTUNE_SIZE").ok().as_deref(), picture);
     let viewport = egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size(smallest).with_title("sonostune");
@@ -924,7 +929,13 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
 
 /// On every screen of the demo, so nobody takes the made-up speaker for theirs (or a screenshot of it for a real one).
 fn demo_banner(ui: &mut egui::Ui) {
-    ui.label(RichText::new(msg!("window-demo-banner")).color(ACCENT).strong());
+    // a picture of the phone's screens without the banner (SONOSTUNE_LOOK=plain, only with SONOSTUNE_SHOT), to see them as they are on a real speaker
+    if std::env::var_os("SONOSTUNE_SHOT").is_some() && std::env::var("SONOSTUNE_LOOK").is_ok_and(|v| v.split(',').any(|w| w.trim() == "plain")) {
+        return;
+    }
+    // blue on the phone only means that something plays
+    let colour = if phone::shell_for(ui.ctx().content_rect().width()) == phone::Shell::Phone { theme::MUTED } else { ACCENT };
+    ui.label(RichText::new(msg!("window-demo-banner")).color(colour).strong());
     ui.add_space(10.0);
 }
 

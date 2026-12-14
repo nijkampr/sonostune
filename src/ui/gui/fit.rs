@@ -256,19 +256,28 @@ fn the_modes_follow_the_speaker(window: &narrow::Window, session: &mut Session, 
     problems
 }
 
-/// Undo keeps its old look (a button as wide as the screen) on the room screen, and has the new one (words with a line under them) on the sound screen.
+/// Undo is not on Playing any more (a notice has one for a few seconds), and on the sound screen it is words with a line under them at the top
+/// right, outside the scroll: always in view, also when the page is scrolled to its end.
 fn undo_looks(session: &mut Session) -> Vec<String> {
     let mut problems = Vec::new();
-    for (screen, wide) in [(Screen::Playing, true), (Screen::Sound, false)] {
-        session.open_screen(screen);
+    let undo = msg!("window-undo");
+    session.open_screen(Screen::Playing);
+    let window = narrow::Window::new();
+    let frame = settled_with_names(&window, session, 400.0, Screen::Playing);
+    if named(&frame, &undo).is_some() {
+        problems.push("Playing shows Undo with no profile tapped".to_string());
+    }
+    session.open_screen(Screen::Sound);
+    for scroll in [0.0, 1.0e6] {
+        session.scroll_to(Some(scroll));
         let window = narrow::Window::new();
-        let frame = settled_with_names(&window, session, 400.0, screen);
-        let width = named(&frame, &msg!("window-undo")).or_else(|| named(&frame, &msg!("window-undo").to_uppercase())).and_then(|n| n.bounds()).map(|b| b.x1 - b.x0);
-        match width {
-            Some(w) if (w > 300.0) == wide => {}
-            other => problems.push(format!("{screen:?}: Undo is {other:?} points wide, and should be {}", if wide { "as wide as the screen" } else { "as wide as its words" })),
+        let frame = settled_with_names(&window, session, 400.0, Screen::Sound);
+        match named(&frame, &undo).and_then(|n| n.bounds()) {
+            Some(b) if b.x1 as f32 > 300.0 && (b.x1 - b.x0) < 200.0 && (b.y1 as f32) < 160.0 => {}
+            other => problems.push(format!("Undo on Sound, scrolled to {scroll}, is {other:?}: it should be words at the top right, in view")),
         }
     }
+    session.scroll_to(None);
     problems
 }
 

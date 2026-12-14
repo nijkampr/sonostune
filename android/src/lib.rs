@@ -75,6 +75,16 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_textScale<'a>(mut env: EnvUno
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// MainActivity calls this with whether the phone allows animations, when it opens and when it comes back to the front.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_animations<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, on: jni::sys::jboolean) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        sonostune::ui::gui::set_animations(on != 0);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// MainActivity calls this with the spaces the phone keeps for itself, in dp, when the window opens and when they change (the phone is turned,
 /// the keyboard comes or goes). The window keeps clear of them itself.
 #[no_mangle]

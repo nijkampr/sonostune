@@ -97,7 +97,7 @@ enum Grab {
     Scroll,
 }
 
-fn galley(ui: &egui::Ui, text: RichText, wrap: Option<f32>) -> Arc<egui::Galley> {
+pub(super) fn galley(ui: &egui::Ui, text: RichText, wrap: Option<f32>) -> Arc<egui::Galley> {
     let mode = if wrap.is_some() { egui::TextWrapMode::Wrap } else { egui::TextWrapMode::Extend };
     egui::WidgetText::from(text).into_galley(ui, Some(mode), wrap.unwrap_or(f32::INFINITY), egui::TextStyle::Body)
 }
@@ -367,30 +367,39 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
     tapped
 }
 
-/// The room's name at the top of Playing: Archivo, 20, as many lines as it needs (a name is never cut short), and a tap on it opens the
-/// page of the rooms. It has a chevron at the right, the same as the rows of a list, so it looks like something to tap. A heading for a
-/// screen reader, with a note that it can be pressed, and a thing to press.
-pub fn room_name(ui: &mut egui::Ui, name: &str) -> Response {
+/// The profile buttons: square buttons in rows of `per_row`, 8 apart, each as wide as an equal share of the row. A name that does not fit ends in
+/// "..."; a screen reader hears the whole name. Returns the one that was tapped.
+pub fn profile_buttons(ui: &mut egui::Ui, names: &[String], per_row: usize) -> Option<usize> {
     let width = ui.available_width();
-    let wrap = (width - 32.0).max(24.0);
-    // wraps between words; a word that does not fit gets a smaller size before it is broken, and only one that does not fit even then is cut
-    let (size, fits) = super::theme::heading_size(ui, name, 20.0, 12.0, wrap);
-    let g = if fits {
-        galley(ui, super::theme::big(name, size), Some(wrap))
-    } else {
-        egui::WidgetText::from(super::theme::big(name, size)).into_galley(ui, Some(egui::TextWrapMode::Truncate), wrap, egui::TextStyle::Body)
-    };
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
-    ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
-    let c = egui::pos2(rect.right() - 10.0, rect.center().y);
-    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { MUTED });
-    ui.painter().line_segment([egui::pos2(c.x - 5.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y)], stroke);
-    ui.painter().line_segment([egui::pos2(c.x + 3.0, c.y), egui::pos2(c.x - 5.0, c.y + 8.0)], stroke);
-    focus_ring(ui, &r, rect);
-    let enabled = ui.is_enabled();
-    r.widget_info(|| WidgetInfo::labeled(Role::Heading, enabled, name));
-    ui.ctx().accesskit_node_builder(r.id, |b| b.set_description(crate::i18n::msg!("window-phone-room-open")));
-    r
+    let per_row = per_row.max(1);
+    let gap = 8.0;
+    let each = ((width - gap * (per_row as f32 - 1.0)) / per_row as f32).max(8.0);
+    let mut tapped = None;
+    for (n, chunk) in names.chunks(per_row).enumerate() {
+        if n > 0 {
+            ui.add_space(gap);
+        }
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
+        for (k, name) in chunk.iter().enumerate() {
+            let seg = Rect::from_min_size(egui::pos2(row.left() + k as f32 * (each + gap), row.top()), egui::vec2(each, TOUCH));
+            let r = ui.interact(seg, ui.make_persistent_id(("phone-profile", name)), Sense::click());
+            let g = egui::WidgetText::from(prose_sized(name, 16.0).color(PAPER)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (each - 12.0).max(8.0), egui::TextStyle::Body);
+            let cut = g.elided;
+            let painter = ui.painter();
+            painter.rect(seg, 2, if r.is_pointer_button_down_on() { LINE } else { INK }, Stroke::new(1.0, if r.hovered() { MUTED } else { EDGE }), StrokeKind::Inside);
+            painter.galley(seg.center() - g.size() / 2.0, g, PAPER);
+            focus_ring(ui, &r, seg);
+            let enabled = ui.is_enabled();
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+            if cut {
+                r.clone().on_hover_text(name);
+            }
+            if r.clicked() {
+                tapped = Some(n * per_row + k);
+            }
+        }
+    }
+    tapped
 }
 
 /// A row of a list of pages: its name at the left, a chevron at the right, a hairline under it, 52 points tall.
@@ -1102,49 +1111,5 @@ mod tests {
             }
             assert_eq!(got, want);
         }
-    }
-
-    #[test]
-    fn the_room_name_looks_tappable_and_says_so_to_a_screen_reader() {
-        use crate::ui::gui::phone::narrow;
-        let window = narrow::Window::new();
-        window.context().enable_accesskit();
-        let frame = narrow::settled(&window, 360.0, &mut |ui| {
-            room_name(ui, "Living Room");
-        });
-        // a chevron at the right of the row: two short strokes, as a row of a list has
-        let strokes = frame.drawn.iter().filter(|(r, t)| t.is_none() && r.width() <= 10.0 && r.height() >= 10.0 && r.center().x > 360.0 - 24.0).count();
-        assert_eq!(strokes, 2, "{:?}", frame.drawn);
-        let node = frame.nodes.iter().find(|n| n.label() == Some("Living Room")).expect("the name is in the tree");
-        assert_eq!(node.description().map(str::to_string), Some(crate::i18n::msg!("window-phone-room-open")), "it says that a tap switches room");
-        assert!(frame.pressable.iter().any(|r| r.height() >= 48.0), "a finger can hit it: {:?}", frame.pressable);
-        // a long name wraps before the chevron and is never cut
-        let long = "A name that goes on and on and on and then some more, much longer than any screen";
-        let frame = narrow::settled(&window, 360.0, &mut |ui| {
-            room_name(ui, long);
-        });
-        assert!(frame.cut.is_empty(), "{:?}", frame.cut);
-        assert!(frame.words.iter().all(|(r, _)| r.right() <= 360.0 - 32.0 + 1.0), "the words stop before the chevron: {:?}", frame.words);
-    }
-
-    #[test]
-    fn at_the_largest_text_a_room_name_wraps_between_words_and_only_a_word_that_never_fits_is_cut() {
-        use crate::ui::gui::phone::narrow;
-        let window = narrow::Window::sized(2.0);
-        let points = 360.0 / crate::ui::gui::phone::layout_zoom_for(2.0);
-        let drawn = |name: &str| narrow::settled(&window, points - 44.0, &mut |ui| {
-            room_name(ui, name);
-        });
-        // a name of several words wraps between them, and a long word in it gets a smaller size before it is broken
-        for name in ["Living Room", "Master Bedroom Upstairs", "Kitchen", "Woonkamer beneden", "Slaapkamer", "Badkamer boven"] {
-            let frame = drawn(name);
-            assert!(frame.cut.is_empty(), "{name:?} is cut: {:?}", frame.cut);
-            for word in name.to_uppercase().split_whitespace() {
-                assert!(frame.rows.iter().any(|r| r.split_whitespace().any(|w| w == word)), "{word} is broken inside, the rows are {:?}", frame.rows);
-            }
-        }
-        // one word that is too long even at the least size is cut short, and that is the only case
-        let frame = drawn("Supercalifragilisticexpialidocious");
-        assert_eq!(frame.cut.len(), 1, "{:?}", frame.cut);
     }
 }
