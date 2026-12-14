@@ -198,6 +198,19 @@ window-phone-alarms = alarms
 window-phone-alarms-tip = See, switch on or off, and add alarms.
 window-phone-queue = queue
 window-phone-queue-tip = See the songs lined up, play one or take one out.
+# The names of the four places in the bar at the bottom of the phone are short labels: playing, sound, sleep, more.
+window-phone-playing = playing
+window-phone-playing-tip = The player: what plays, the volume and the sound profiles.
+window-phone-more = more
+window-phone-more-tip = Rooms, alarms, favourites and the rest.
+# The hover texts of two rows in the list under "more".
+window-phone-rooms-tip = Group rooms, move the music, pause everywhere, set the volume of each room and switch room.
+window-phone-measure-tip = Measure how the room sounds, map your seats and run the blind test.
+# The small player above the bar: a tap beside its pause button opens the player. The first is the name for a screen reader, short.
+window-mini-open = open the player
+window-mini-open-tip = Go to the player.
+# The heading over the fade buttons on the sleep screen.
+window-phone-fade = fade the volume
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Nothing is playing, so there is nothing to stop. Start some music, then set the timer.
 # Said on the sleep timer screen while no timer is set.

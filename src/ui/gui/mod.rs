@@ -21,6 +21,7 @@ mod keys;
 mod music;
 mod panel;
 mod phone;
+mod phone_chrome;
 mod phone_widgets;
 mod queue;
 #[cfg(feature = "measure")]
@@ -29,6 +30,7 @@ mod plot;
 mod room;
 #[cfg(feature = "measure")]
 mod seats;
+mod shell;
 mod shown;
 mod strip;
 mod theme;
@@ -67,6 +69,7 @@ use crate::domain::Player;
 use crate::R;
 use panel::{Leave, Session};
 pub use phone::set_text_scale;
+pub use shell::set_insets;
 use theme::{prose, prose_sized, big, mono, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
 
 pub fn run(room: Option<String>) -> R<()> {
@@ -589,6 +592,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // the phone's text size, and room for a finger on every screen of a narrow window
         phone::follow_text_size(&ctx, &mut self.zoom_applied);
+        // the phone's bars and keyboard as numbers, and no bar at the bottom until a room says it has one
+        shell::follow_insets(&ctx);
+        shell::set_chrome(&ctx, shell::Chrome { bar: false, mini: false });
         if phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone {
             phone::touch_spacing(ui.spacing_mut());
         }
@@ -641,6 +647,10 @@ impl eframe::App for App {
         let mut next = if take_look_again() && matches!(self.phase, Phase::Problem(_)) { Some(search(&ctx, None, false)) } else { None };
         let mut open_check = false;
         let mut start_demo = false;
+        // the bar at the bottom reaches the edges of the window: it goes in before the page, which is what is left
+        if let Phase::Ready(s) = &mut self.phase {
+            s.chrome(ui);
+        }
         page(ui, |ui| {
             if crate::adapters::demo::active() {
                 demo_banner(ui);
@@ -765,7 +775,13 @@ fn searching(ui: &mut egui::Ui, kept: &[Player], checking: Option<&str>, notice:
 /// The page every screen of the window is drawn on: the colour of the window all the way to its edges. A frame is only as big
 /// as what is in it, and a short screen (the list of rooms) left a strip on the right and below in another colour.
 fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
-    egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
+    // keep clear of what the phone keeps for itself: the status bar and the camera hole, the sides in landscape, and the gesture bar or the
+    // keyboard at the bottom (when the bar of the window is there, it is what stands under the page)
+    let insets = shell::insets(ui.ctx());
+    let below = if shell::chrome_of(ui.ctx()).bar { 0.0 } else { insets.bottom.max(insets.keyboard) };
+    let margin = |base: f32, inset: f32| (base + inset).clamp(0.0, 127.0) as i8;
+    let margin = egui::Margin { left: margin(22.0, insets.left), right: margin(22.0, insets.right), top: margin(18.0, insets.top), bottom: margin(18.0, below) };
+    egui::Frame::new().fill(INK).inner_margin(margin).show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         add(ui)
     })

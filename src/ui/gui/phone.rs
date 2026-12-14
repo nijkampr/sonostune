@@ -36,70 +36,160 @@ pub fn shell_for(width: f32) -> Shell {
     }
 }
 
-/// The screens of one room on a phone. The list of rooms is not one of them: it is the same page as on a
-/// computer, one tap away (`Leave::SwitchRoom`).
+/// The screens of one room on a phone. The list of rooms before a room is chosen is not one of them: it is the same page as on a
+/// computer, and has no bar at the bottom (`Leave::SwitchRoom`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Screen {
     /// Now playing, volume, profiles, undo.
     #[default]
-    Room,
+    Playing,
     /// Bass, treble and the rest of the sound.
     Sound,
-    /// The speaker's favourites: one tap plays.
-    Favourites,
-    /// The sleep timer: the same lengths as the computer, and off.
+    /// The sleep timer: the same lengths as the computer, and off, and the fade by hand.
     Sleep,
-    /// The alarms: the list, on or off, and a new one.
-    Alarms,
-    /// The queue: the tracks, tap one to play it, take one out.
+    /// Everything that has no place of its own in the bar: the list of the pages below.
+    More,
+    /// The queue: the tracks, tap one to play it, take one out. Opened from Playing.
     Queue,
+    /// Under More: grouping, moving the music, pausing everywhere, the volume of each room, and switching room.
+    Rooms,
+    /// Under More: the speaker's favourites, one tap plays.
+    Favourites,
+    /// Under More: the alarms, the list, on or off, and a new one.
+    Alarms,
+    /// Under More: automatic profiles and the clock rules.
+    Automatic,
+    /// Under More: measuring the room, the seats and the blind test.
+    Measure,
 }
 
-/// What this room has to offer on the phone's list of screens. Alarms and the queue are always there; the others
-/// are left out when they would have nothing to show.
+/// The four places of the bar at the bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Playing,
+    Sound,
+    Sleep,
+    More,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 4] = [Tab::Playing, Tab::Sound, Tab::Sleep, Tab::More];
+
+    /// The screen a tap on this place opens.
+    pub fn screen(self) -> Screen {
+        match self {
+            Tab::Playing => Screen::Playing,
+            Tab::Sound => Screen::Sound,
+            Tab::Sleep => Screen::Sleep,
+            Tab::More => Screen::More,
+        }
+    }
+
+    /// The word on the bar and what a screen reader says, and the hover text.
+    pub fn labels(self) -> (String, String) {
+        use crate::i18n::msg;
+        match self {
+            Tab::Playing => (msg!("window-phone-playing"), msg!("window-phone-playing-tip")),
+            Tab::Sound => (msg!("window-phone-sound"), msg!("window-phone-sound-tip")),
+            Tab::Sleep => (msg!("window-sleep"), msg!("window-phone-sleep-tip")),
+            Tab::More => (msg!("window-phone-more"), msg!("window-phone-more-tip")),
+        }
+    }
+}
+
+impl Screen {
+    /// The place of the bar this screen belongs to: the queue is a page on top of Playing, the rest under More.
+    pub fn tab(self) -> Tab {
+        match self {
+            Screen::Playing | Screen::Queue => Tab::Playing,
+            Screen::Sound => Tab::Sound,
+            Screen::Sleep => Tab::Sleep,
+            Screen::More | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => Tab::More,
+        }
+    }
+
+    /// Where Back goes from here, or None where Back leaves the app: a page under More goes back to More, everything else to Playing.
+    pub fn back_to(self) -> Option<Screen> {
+        match self {
+            Screen::Playing => None,
+            Screen::Sound | Screen::Sleep | Screen::More | Screen::Queue => Some(Screen::Playing),
+            Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => Some(Screen::More),
+        }
+    }
+
+    /// The name of the page, for its heading and for its row in More.
+    pub fn title(self) -> String {
+        use crate::i18n::msg;
+        match self {
+            Screen::Playing => msg!("window-phone-playing"),
+            Screen::Sound => msg!("window-phone-sound"),
+            Screen::Sleep => msg!("window-sleep"),
+            Screen::More => msg!("window-phone-more"),
+            Screen::Queue => msg!("window-phone-queue"),
+            Screen::Rooms => msg!("window-phone-rooms"),
+            Screen::Favourites => msg!("window-phone-favourites"),
+            Screen::Alarms => msg!("window-phone-alarms"),
+            Screen::Automatic => msg!("window-section-auto"),
+            Screen::Measure => msg!("window-section-measure"),
+        }
+    }
+
+    /// The hover text of its row in More.
+    pub fn tip(self) -> String {
+        use crate::i18n::msg;
+        match self {
+            Screen::Rooms => msg!("window-phone-rooms-tip"),
+            Screen::Favourites => msg!("window-phone-favourites-tip"),
+            Screen::Alarms => msg!("window-phone-alarms-tip"),
+            Screen::Automatic => msg!("window-auto-switch-tip"),
+            Screen::Measure => msg!("window-phone-measure-tip"),
+            Screen::Queue => msg!("window-phone-queue-tip"),
+            Screen::Playing | Screen::Sound | Screen::Sleep | Screen::More => String::new(),
+        }
+    }
+}
+
+/// What this room has to offer on the phone's list of pages under More. Rooms and alarms are always there; the others are left out when
+/// they would have nothing to show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Offer {
     /// The demo has no favourites.
     pub favourites: bool,
-    /// Something plays, and the speaker has not turned the timer down for it.
-    pub sleep: bool,
+    /// The switch of automatic profiles, or the clock rules, has something to show (see [Running]).
+    pub automatic: bool,
+    /// This build can measure (the `measure` feature).
+    pub measure: bool,
 }
 
-/// The button label and the hover text for a screen the room screen opens. Only the four lists have one.
-pub fn list_labels(screen: Screen) -> (String, String) {
-    use crate::i18n::msg;
-    match screen {
-        Screen::Favourites => (msg!("window-phone-favourites"), msg!("window-phone-favourites-tip")),
-        Screen::Sleep => (msg!("window-phone-sleep"), msg!("window-phone-sleep-tip")),
-        Screen::Alarms => (msg!("window-phone-alarms"), msg!("window-phone-alarms-tip")),
-        Screen::Queue => (msg!("window-phone-queue"), msg!("window-phone-queue-tip")),
-        Screen::Room | Screen::Sound => (msg!("window-phone-back"), String::new()),
-    }
-}
-
-/// The screen a picture is asked for by name (`SONOSTUNE_SCREEN`, with `SONOSTUNE_SHOT`).
+/// The screen a picture is asked for by name (`SONOSTUNE_SCREEN`, with `SONOSTUNE_SHOT`). "playing" is the default.
 pub fn screen_named(name: &str) -> Option<Screen> {
     Some(match name {
         "sound" => Screen::Sound,
-        "favourites" => Screen::Favourites,
         "sleep" => Screen::Sleep,
-        "alarms" => Screen::Alarms,
+        "more" => Screen::More,
         "queue" => Screen::Queue,
+        "rooms" => Screen::Rooms,
+        "favourites" => Screen::Favourites,
+        "alarms" => Screen::Alarms,
+        "automatic" => Screen::Automatic,
+        "measure" => Screen::Measure,
         _ => return None,
     })
 }
 
-/// The screens one tap from the room screen, in the order of their buttons.
-pub fn lists(offer: Offer) -> Vec<Screen> {
-    let mut v = Vec::new();
+/// The pages the rows of More open, in the order of the rows.
+pub fn more_rows(offer: Offer) -> Vec<Screen> {
+    let mut v = vec![Screen::Rooms];
     if offer.favourites {
         v.push(Screen::Favourites);
     }
-    if offer.sleep {
-        v.push(Screen::Sleep);
-    }
     v.push(Screen::Alarms);
-    v.push(Screen::Queue);
+    if offer.automatic {
+        v.push(Screen::Automatic);
+    }
+    if offer.measure {
+        v.push(Screen::Measure);
+    }
     v
 }
 
@@ -114,37 +204,56 @@ impl Nav {
         self.screen
     }
 
-    pub fn open_sound(&mut self) {
-        self.open(Screen::Sound);
-    }
-
     pub fn open(&mut self, screen: Screen) {
         self.screen = screen;
     }
 
-    pub fn back(&mut self) {
-        self.screen = Screen::Room;
+    /// A tap on the bar: the first page of that place, also from a page below it (the bar is the way back to More on a window
+    /// that has no Back key).
+    pub fn select(&mut self, tab: Tab) {
+        self.screen = tab.screen();
+    }
+
+    /// One page back. False when there is none (Playing): the app leaves.
+    pub fn back(&mut self) -> bool {
+        match self.screen.back_to() {
+            Some(screen) => {
+                self.screen = screen;
+                true
+            }
+            None => false,
+        }
     }
 }
 
-/// One block of a phone screen, top to bottom, under the header (which every screen has).
+/// One block of a phone screen, top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// Who this room plays together with, and the way to join or leave.
+    /// The name of the page, as a heading.
+    Title,
+    /// The room's name at the top of Playing: it opens [Screen::Rooms].
+    RoomName,
+    /// Who this room plays together with, the way to join or leave, moving the music, and the line-in.
     Group,
     /// What plays, and its buttons.
     NowPlaying,
     /// What the speaker is doing with the sound (the big word).
     Hud,
-    /// The volume: one slider, or the group's slider and each room's.
+    /// The volume: one slider, or the group's slider.
     Volume,
-    /// The button that opens [Screen::Sound].
-    SoundButton,
-    /// The buttons that open favourites, the sleep timer, alarms and the queue (see [lists]).
-    Lists,
+    /// The volume of each room of a group, and the button that puts them all level.
+    EachRoom,
+    /// Pause everywhere, resume what was paused, and the way to the list of rooms.
+    RoomButtons,
+    /// The button that opens [Screen::Queue].
+    QueueButton,
+    /// The rows of [Screen::More].
+    MoreList,
     /// The body of [Screen::Favourites], [Screen::Sleep], [Screen::Alarms] and [Screen::Queue].
     FavouritesList,
     SleepTimer,
+    /// The fade by hand, under the sleep timer.
+    FadeByHand,
     AlarmList,
     QueueList,
     Profiles,
@@ -154,8 +263,6 @@ pub enum Part {
     /// Clock rules that run with the app closed (#88). Only where the phone can schedule alarms.
     Clock,
     Undo,
-    /// The way back to [Screen::Room].
-    Back,
     Eq,
     Modes,
     /// The measurement: the button that starts one (#38), and while one runs its stop button, which must stay in reach.
@@ -172,30 +279,31 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
     if running.measuring {
         return &[Measurement, Status];
     }
-    match (screen, running.automatic, running.clock) {
-        (Screen::Room, false, false) => &[Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Measurement, Status],
-        (Screen::Room, true, false) => &[Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Automatic, Measurement, Status],
-        (Screen::Room, false, true) => &[Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Clock, Measurement, Status],
-        (Screen::Room, true, true) => &[Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Automatic, Clock, Measurement, Status],
-        (Screen::Sound, _, _) => &[Back, Eq, Modes, Undo, Status],
-        (Screen::Favourites, _, _) => &[Back, FavouritesList, Status],
-        (Screen::Sleep, _, _) => &[Back, SleepTimer, Status],
-        (Screen::Alarms, _, _) => &[Back, AlarmList, Status],
-        (Screen::Queue, _, _) => &[Back, QueueList, Status],
+    match screen {
+        Screen::Playing => &[RoomName, NowPlaying, Hud, Volume, Undo, QueueButton, Profiles, Status],
+        Screen::Queue => &[QueueList, Status],
+        Screen::Sound => &[Title, Eq, Modes, Undo, Status],
+        Screen::Sleep => &[SleepTimer, FadeByHand, Status],
+        Screen::More => &[Title, MoreList, Status],
+        Screen::Rooms => &[Title, RoomButtons, Group, EachRoom, Status],
+        Screen::Favourites => &[FavouritesList, Status],
+        Screen::Alarms => &[AlarmList, Status],
+        Screen::Automatic => &[Title, Automatic, Clock, Status],
+        Screen::Measure => &[Title, Measurement, Status],
     }
 }
 
-/// Does this screen have its own BACK button, so the phone's Back goes to the room screen? Not the room screen itself, not
-/// the wide window (it has no screens), and not while a measurement takes the window over (the screen shows only that).
-pub fn has_back_button(shell: Shell, screen: Screen, running: Running) -> bool {
-    shell == Shell::Phone && parts(screen, running).contains(&Part::Back)
+/// Does Back do something on this screen? Not on Playing (the app leaves), not on the wide window (it has no screens), and not while a
+/// measurement takes the window over (the screen shows only that and its stop button, and the bar is gone): Back is then the phone's own.
+pub fn can_go_back(shell: Shell, screen: Screen, running: Running) -> bool {
+    shell == Shell::Phone && !running.measuring && screen.back_to().is_some()
 }
 
-/// One turn of the window for the phone's Back: tell `back` whether the screen has a BACK button, and when Back came in
-/// since the last turn, do what the button does. True when it did. Nothing about the speaker is read here, so a lost
+/// One turn of the window for the phone's Back: tell `back` whether this screen has a page to go back to, and when Back came in
+/// since the last turn, go there. True when it did. Nothing about the speaker is read here, so a lost
 /// connection (the room screen keeps the last state it read and says the connection is gone) changes nothing about Back.
 pub fn take_back(nav: &mut Nav, shell: Shell, running: Running, ctx: Option<&eframe::egui::Context>) -> bool {
-    super::back::set_can_go_back(has_back_button(shell, nav.screen(), running), ctx);
+    super::back::set_can_go_back(can_go_back(shell, nav.screen(), running), ctx);
     let asked = super::back::take();
     if asked {
         nav.back();
@@ -335,6 +443,7 @@ pub fn follow_text_size(ctx: &egui::Context, applied: &mut f32) {
     if (wanted - *applied).abs() > f32::EPSILON {
         ctx.set_zoom_factor(layout_zoom_for(wanted));
         super::theme::set_text_factor(ctx, text_factor_for(wanted));
+        super::phone_chrome::set_text_factor(ctx, text_factor_for(wanted));
         *applied = wanted;
     }
 }
@@ -391,12 +500,18 @@ pub(super) mod narrow {
             // text you can select senses presses too: only what is made to be pressed is counted
             ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
             super::super::theme::set_text_factor(&ctx, super::text_factor_for(zoom));
+            super::super::phone_chrome::set_text_factor(&ctx, super::text_factor_for(zoom));
             ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
             Window { ctx }
         }
 
         pub fn context(&self) -> &egui::Context {
             &self.ctx
+        }
+
+        /// The same in a window `width` wide and `height` tall: the window of a phone, where a page scrolls and the bar stays at the bottom.
+        pub fn frame_in(&self, width: f32, height: f32, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
+            self.frame_sized(egui::vec2(width, height), events, add)
         }
 
         /// One frame of the screen in a window [WIDTH] wide, drawn with the phone's spacing, as the window does.
@@ -406,7 +521,12 @@ pub(super) mod narrow {
 
         /// The same in a window `width` wide: 180 is what 360 dp is at the largest text size (a zoom of 2).
         pub fn frame_at(&self, width: f32, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 8000.0))), events, ..Default::default() };
+            self.frame_sized(egui::vec2(width, 8000.0), events, add)
+        }
+
+        fn frame_sized(&self, size: egui::Vec2, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
+            let width = size.x;
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default() };
             let mut seen = None;
             let mut out = self.ctx.run_ui(input, |ui| {
                 super::touch_spacing(ui.spacing_mut());
@@ -527,7 +647,7 @@ pub(super) mod narrow {
     /// Say if a text that is not a title or a name was cut short.
     /// A hint in a box as wide as the screen may be cut too, at the largest text size (`points` under 280: 400 dp at layout 1.5): there is no room for more.
     pub fn cut_label(f: &Frame, points: f32) -> Option<String> {
-        let hints = [crate::i18n::msg!("window-profiles-name-hint"), crate::i18n::msg!("window-share-name-hint"), crate::i18n::msg!("window-share-paste-hint"), crate::i18n::msg!("window-address-prompt")];
+        let hints = [crate::i18n::msg!("window-profiles-name-hint"), crate::i18n::msg!("window-share-name-hint"), crate::i18n::msg!("window-share-paste-hint"), "192.168.1.20".to_string()];
         f.cut
             .iter()
             .find(|t| !TITLES.iter().any(|title| t.to_lowercase().contains(&title.to_lowercase())) && !(points < 280.0 && hints.contains(t)))
@@ -582,57 +702,65 @@ mod tests {
     #[test]
     fn turning_the_phone_keeps_the_screen_it_was_on() {
         let mut nav = Nav::default();
-        assert_eq!(nav.screen(), Screen::Room);
-        nav.open_sound();
+        assert_eq!(nav.screen(), Screen::Playing);
+        nav.select(Tab::Sound);
         // upright, sideways (wide), upright again: the shell comes from the width, the screen from the Nav
         for width in [480.0, 900.0, 480.0] {
             let _ = shell_for(width);
             assert_eq!(nav.screen(), Screen::Sound);
         }
-        nav.back();
-        assert_eq!(nav.screen(), Screen::Room);
+        assert!(nav.back());
+        assert_eq!(nav.screen(), Screen::Playing);
     }
 
     #[test]
-    fn the_room_screen_has_what_the_issue_lists_and_nothing_from_this_computer() {
+    fn playing_has_what_the_decisions_leave_there_and_nothing_from_this_computer() {
         use Part::*;
         let idle = Running::default();
-        assert_eq!(parts(Screen::Room, idle), [Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Measurement, Status]);
-        // sound is one tap from now playing, and back is one tap from sound
-        assert!(parts(Screen::Room, idle).contains(&SoundButton));
-        assert_eq!(parts(Screen::Sound, idle), [Back, Eq, Modes, Undo, Status]);
+        assert_eq!(parts(Screen::Playing, idle), [RoomName, NowPlaying, Hud, Volume, Undo, QueueButton, Profiles, Status]);
+        // the grouping, the other rooms' volumes, automatic profiles and measuring moved to More
+        for gone in [Group, EachRoom, RoomButtons, Automatic, Clock, Measurement, MoreList] {
+            assert!(!parts(Screen::Playing, idle).contains(&gone), "{gone:?} is not on Playing");
+        }
     }
 
     #[test]
-    fn each_list_is_one_tap_from_the_room_screen_and_back_is_one_tap_from_it() {
+    fn every_page_is_one_tap_or_two_from_a_place_of_the_bar_and_has_a_title() {
         use Part::*;
         let idle = Running::default();
-        assert!(parts(Screen::Room, idle).contains(&Lists));
-        assert_eq!(parts(Screen::Favourites, idle), [Back, FavouritesList, Status]);
-        assert_eq!(parts(Screen::Sleep, idle), [Back, SleepTimer, Status]);
-        assert_eq!(parts(Screen::Alarms, idle), [Back, AlarmList, Status]);
-        assert_eq!(parts(Screen::Queue, idle), [Back, QueueList, Status]);
-        // the room screen is not where a list is drawn, and no list shows on the sound screen
-        for part in [FavouritesList, SleepTimer, AlarmList, QueueList] {
-            assert!(!parts(Screen::Room, idle).contains(&part) && !parts(Screen::Sound, idle).contains(&part));
+        assert_eq!(parts(Screen::Sound, idle), [Title, Eq, Modes, Undo, Status]);
+        assert_eq!(parts(Screen::More, idle), [Title, MoreList, Status]);
+        assert_eq!(parts(Screen::Rooms, idle), [Title, RoomButtons, Group, EachRoom, Status]);
+        assert_eq!(parts(Screen::Automatic, idle), [Title, Automatic, Clock, Status]);
+        assert_eq!(parts(Screen::Measure, idle), [Title, Measurement, Status]);
+        // these draw their own heading, as their phone_ui always did
+        assert_eq!(parts(Screen::Sleep, idle), [SleepTimer, FadeByHand, Status]);
+        assert_eq!(parts(Screen::Favourites, idle), [FavouritesList, Status]);
+        assert_eq!(parts(Screen::Alarms, idle), [AlarmList, Status]);
+        assert_eq!(parts(Screen::Queue, idle), [QueueList, Status]);
+        // a list is drawn on its own page only
+        for part in [FavouritesList, SleepTimer, FadeByHand, AlarmList, QueueList] {
+            assert!(!parts(Screen::Playing, idle).contains(&part) && !parts(Screen::Sound, idle).contains(&part) && !parts(Screen::More, idle).contains(&part));
         }
         // a measurement that is running still takes the window over, from every screen
         let measuring = Running { measuring: true, ..Running::default() };
-        for screen in [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
-            assert_eq!(parts(screen, measuring), [Measurement, Status]);
+        for screen in ALL_SCREENS {
+            assert_eq!(parts(screen, measuring), [Measurement, Status], "{screen:?}");
         }
     }
 
+    const ALL_SCREENS: [Screen; 10] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure];
+
     #[test]
-    fn undo_is_on_the_screen_where_the_sliders_are_and_close_to_the_volume() {
+    fn undo_is_on_the_screens_where_the_sliders_are_and_close_to_the_volume() {
         use Part::*;
         for running in [Running::default(), Running { measuring: false, automatic: true, clock: true }] {
-            for screen in [Screen::Room, Screen::Sound] {
+            for screen in [Screen::Playing, Screen::Sound] {
                 assert!(parts(screen, running).contains(&Undo), "{screen:?}: a change made here is undone from here");
             }
-            // on the room screen it comes right after the volume, not at the bottom of the long page
-            let room = parts(Screen::Room, running);
-            let at = |p: Part| room.iter().position(|x| *x == p).unwrap();
+            // on Playing it comes right after the volume, not at the bottom of the long page
+            let playing = parts(Screen::Playing, running);
+            let at = |p: Part| playing.iter().position(|x| *x == p).unwrap();
             assert_eq!(at(Undo), at(Volume) + 1);
             // and on the sound screen right after the sliders and the modes
             let sound = parts(Screen::Sound, running);
@@ -643,45 +771,98 @@ mod tests {
     }
 
     #[test]
-    fn the_phones_back_goes_to_the_room_from_every_screen_that_has_a_back_button() {
-        let idle = Running::default();
-        for screen in [Screen::Sound, Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
-            assert!(has_back_button(Shell::Phone, screen, idle), "{screen:?} has a BACK button, so Back goes to the room");
+    fn automatic_profiles_and_clock_rules_are_a_row_of_more_only_where_they_have_something_to_show() {
+        assert!(!more_rows(Offer::default()).contains(&Screen::Automatic));
+        assert!(more_rows(Offer { automatic: true, ..Offer::default() }).contains(&Screen::Automatic));
+        // the page itself holds the switch and the rules, whatever the running state
+        for running in [Running { automatic: true, ..Running::default() }, Running { clock: true, ..Running::default() }] {
+            assert!(parts(Screen::Automatic, running).contains(&Part::Automatic) && parts(Screen::Automatic, running).contains(&Part::Clock));
         }
-        assert!(!has_back_button(Shell::Phone, Screen::Room, idle), "Back on the room screen leaves the app");
-        // the same with automatic profiles and clock rules on the room screen
-        let busy = Running { measuring: false, automatic: true, clock: true };
-        assert!(!has_back_button(Shell::Phone, Screen::Room, busy));
-        assert!(has_back_button(Shell::Phone, Screen::Sound, busy));
     }
 
     #[test]
-    fn the_phones_back_leaves_where_there_is_no_back_button_to_press() {
-        // a measurement takes the window over: no BACK button, so Back leaves as it did
+    fn back_goes_one_page_back_from_under_more_and_to_playing_from_the_places_of_the_bar() {
+        // under More, one page back is More; More itself, Sound, Sleep and the queue go to Playing; Playing leaves
+        for screen in [Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure] {
+            assert_eq!(screen.back_to(), Some(Screen::More), "{screen:?}");
+            assert_eq!(screen.tab(), Tab::More);
+        }
+        for screen in [Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue] {
+            assert_eq!(screen.back_to(), Some(Screen::Playing), "{screen:?}");
+        }
+        assert_eq!(Screen::Playing.back_to(), None, "Back on Playing leaves the app");
+        // every screen gets to Playing in at most two presses, and the walk ends
+        for screen in ALL_SCREENS {
+            let mut nav = Nav::default();
+            nav.open(screen);
+            let mut presses = 0;
+            while nav.back() {
+                presses += 1;
+                assert!(presses <= 2, "{screen:?}");
+            }
+            assert_eq!(nav.screen(), Screen::Playing);
+        }
+    }
+
+    #[test]
+    fn the_queue_is_a_page_on_top_of_playing_and_a_tap_on_the_bar_leaves_a_page_under_more() {
+        assert_eq!(Screen::Queue.tab(), Tab::Playing);
+        // a window with no Back key (a narrow computer window): the bar is the way back to More from a page under it
+        let mut nav = Nav::default();
+        nav.open(Screen::Alarms);
+        nav.select(Tab::More);
+        assert_eq!(nav.screen(), Screen::More);
+        nav.select(Tab::Playing);
+        assert_eq!(nav.screen(), Screen::Playing);
+        nav.open(Screen::Queue);
+        nav.select(Tab::Playing);
+        assert_eq!(nav.screen(), Screen::Playing, "the place of the bar the queue sits in opens Playing, not the queue");
+        for tab in Tab::ALL {
+            assert_eq!(tab.screen().tab(), tab);
+        }
+    }
+
+    #[test]
+    fn the_phones_back_goes_back_on_every_screen_but_playing() {
+        let idle = Running::default();
+        for screen in ALL_SCREENS {
+            assert_eq!(can_go_back(Shell::Phone, screen, idle), screen != Screen::Playing, "{screen:?}");
+        }
+        let busy = Running { measuring: false, automatic: true, clock: true };
+        assert!(!can_go_back(Shell::Phone, Screen::Playing, busy));
+        assert!(can_go_back(Shell::Phone, Screen::Sound, busy));
+    }
+
+    #[test]
+    fn the_phones_back_leaves_where_there_is_no_page_to_go_back_to() {
+        // a measurement takes the window over, and the bar goes: Back leaves as it did
         let measuring = Running { measuring: true, ..Running::default() };
         for screen in [Screen::Sound, Screen::Favourites, Screen::Alarms] {
-            assert!(!has_back_button(Shell::Phone, screen, measuring), "{screen:?}");
+            assert!(!can_go_back(Shell::Phone, screen, measuring), "{screen:?}");
         }
-        // the phone turned sideways: the wide window has no screens and no BACK button, whatever screen was kept
-        assert!(!has_back_button(Shell::Wide, Screen::Sound, Running::default()));
+        // the phone turned sideways: the wide window has no screens, whatever screen was kept
+        assert!(!can_go_back(Shell::Wide, Screen::Sound, Running::default()));
     }
 
     #[test]
-    fn one_back_press_on_the_sound_screen_goes_to_the_room_whatever_the_connection_does() {
+    fn one_back_press_goes_one_page_back_whatever_the_connection_does() {
         let _one_at_a_time = super::super::back::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use super::super::back;
         let mut nav = Nav::default();
-        nav.open_sound();
+        nav.open(Screen::Alarms);
         // the window turns once (the connection may be lost by then: nothing here reads it) and Back comes in
         assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
         assert!(back::press(), "the phone's Back is taken");
         assert!(take_back(&mut nav, Shell::Phone, Running::default(), None));
-        assert_eq!(nav.screen(), Screen::Room, "one press is enough");
+        assert_eq!(nav.screen(), Screen::More, "one press is one page");
+        assert!(back::press());
+        assert!(take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(nav.screen(), Screen::Playing);
         // the next press has no screen to go back to: the app leaves, as for any app (once the window has turned and knows it)
         assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
-        assert!(!back::press(), "Back on the room screen is left to the phone");
+        assert!(!back::press(), "Back on Playing is left to the phone");
         assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
-        assert_eq!(nav.screen(), Screen::Room);
+        assert_eq!(nav.screen(), Screen::Playing);
         back::set_can_go_back(false, None);
     }
 
@@ -690,70 +871,80 @@ mod tests {
         let _one_at_a_time = super::super::back::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use super::super::back;
         let mut nav = Nav::default();
-        nav.open_sound();
-        // the window turned once and knows the screen has a BACK button; the press comes in; the next turn does the work
+        nav.select(Tab::Sound);
+        // the window turned once and knows the screen has a page back; the press comes in; the next turn does the work
         take_back(&mut nav, Shell::Phone, Running::default(), None);
         assert!(back::press());
         // the press waits for the window's next turn
         assert_eq!(nav.screen(), Screen::Sound);
         assert!(take_back(&mut nav, Shell::Phone, Running::default(), None));
-        assert_eq!(nav.screen(), Screen::Room);
-        // the same on a wide window: it has no screens and no BACK button, so Back is not taken
-        nav.open_sound();
+        assert_eq!(nav.screen(), Screen::Playing);
+        // the same on a wide window: it has no screens, so Back is not taken
+        nav.select(Tab::Sound);
         take_back(&mut nav, Shell::Wide, Running::default(), None);
         assert!(!back::press());
         back::set_can_go_back(false, None);
     }
 
     #[test]
-    fn a_list_is_left_out_when_the_speaker_has_nothing_for_it() {
-        let all = Offer { favourites: true, sleep: true };
-        assert_eq!(lists(all), [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue]);
-        // the demo has no favourites; nothing playing (or a source that turned the timer down) has no sleep timer
-        assert_eq!(lists(Offer { favourites: false, sleep: true }), [Screen::Sleep, Screen::Alarms, Screen::Queue]);
-        assert_eq!(lists(Offer { favourites: true, sleep: false }), [Screen::Favourites, Screen::Alarms, Screen::Queue]);
-        assert_eq!(lists(Offer::default()), [Screen::Alarms, Screen::Queue]);
+    fn a_page_is_left_out_of_more_when_the_speaker_has_nothing_for_it() {
+        let all = Offer { favourites: true, automatic: true, measure: true };
+        assert_eq!(more_rows(all), [Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure]);
+        // the demo has no favourites; a build without measuring has no measure page
+        assert_eq!(more_rows(Offer { favourites: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Automatic, Screen::Measure]);
+        assert_eq!(more_rows(Offer { measure: false, ..all }), [Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic]);
+        assert_eq!(more_rows(Offer::default()), [Screen::Rooms, Screen::Alarms]);
     }
 
     #[test]
-    fn opening_a_list_and_going_back_returns_to_the_room_and_turning_keeps_the_place() {
+    fn every_screen_a_row_of_more_opens_can_be_got_back_from() {
+        // nothing opens a page that Back and the bar can't leave
         let mut nav = Nav::default();
-        for screen in [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
+        nav.select(Tab::More);
+        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true }) {
+            nav.select(Tab::More);
             nav.open(screen);
             assert_eq!(nav.screen(), screen);
             let _ = shell_for(900.0);
             assert_eq!(nav.screen(), screen, "turning the phone leaves the person where they were");
-            nav.back();
-            assert_eq!(nav.screen(), Screen::Room);
+            assert!(nav.back());
+            assert_eq!(nav.screen(), Screen::More);
         }
     }
 
     #[test]
     fn a_picture_can_be_asked_for_each_screen_by_name() {
-        assert_eq!(screen_named("sound"), Some(Screen::Sound));
-        assert_eq!(screen_named("favourites"), Some(Screen::Favourites));
-        assert_eq!(screen_named("sleep"), Some(Screen::Sleep));
-        assert_eq!(screen_named("alarms"), Some(Screen::Alarms));
-        assert_eq!(screen_named("queue"), Some(Screen::Queue));
-        assert_eq!(screen_named("room"), None);
+        for (name, screen) in [("sound", Screen::Sound), ("sleep", Screen::Sleep), ("more", Screen::More), ("queue", Screen::Queue), ("rooms", Screen::Rooms), ("favourites", Screen::Favourites), ("alarms", Screen::Alarms), ("automatic", Screen::Automatic), ("measure", Screen::Measure)] {
+            assert_eq!(screen_named(name), Some(screen));
+        }
+        assert_eq!(screen_named("playing"), None, "Playing is the one it starts on");
         assert_eq!(screen_named(""), None);
     }
 
     #[test]
-    fn every_list_has_its_own_label_and_hover_text() {
-        let screens = [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue];
-        let labels: Vec<_> = screens.iter().map(|s| list_labels(*s)).collect();
-        for (i, (label, tip)) in labels.iter().enumerate() {
-            assert!(!label.is_empty() && !tip.is_empty());
-            assert!(labels.iter().skip(i + 1).all(|(l, _)| l != label), "two lists share the label {label}");
+    fn every_screen_and_every_place_of_the_bar_has_its_own_name() {
+        let titles: Vec<_> = ALL_SCREENS.iter().map(|s| s.title()).collect();
+        for (i, title) in titles.iter().enumerate() {
+            assert!(!title.is_empty());
+            assert!(titles.iter().skip(i + 1).all(|t| t != title), "two screens share the name {title}");
+        }
+        for tab in Tab::ALL {
+            let (label, tip) = tab.labels();
+            assert!(!label.is_empty() && !tip.is_empty(), "{tab:?}");
+        }
+        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true }) {
+            assert!(!screen.tip().is_empty(), "{screen:?} has no hover text");
         }
     }
 
     #[test]
-    fn the_buttons_for_the_lists_speak_the_chosen_language() {
+    fn the_names_of_the_bar_and_the_pages_speak_the_chosen_language() {
         crate::i18n::tests::in_language("xx", || {
-            for s in [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
-                let (label, tip) = list_labels(s);
+            for s in ALL_SCREENS {
+                assert!(s.title().starts_with("xx: "), "{s:?}: {}", s.title());
+            }
+            for tab in Tab::ALL {
+                let (label, tip) = tab.labels();
                 assert!(label.starts_with("xx: ") && tip.starts_with("xx: "), "{label} / {tip}");
             }
         });
@@ -816,28 +1007,6 @@ mod tests {
     }
 
     #[test]
-    fn automatic_profiles_can_be_switched_off_while_they_are_on() {
-        use Part::*;
-        let auto = Running { measuring: false, automatic: true, clock: false };
-        assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Automatic, Measurement, Status]);
-        // off: no switch on the phone, nothing to stop
-        assert!(!parts(Screen::Room, Running::default()).contains(&Automatic));
-        // the sound screen is only sound
-        assert!(!parts(Screen::Sound, auto).contains(&Automatic));
-    }
-
-    #[test]
-    fn clock_rules_are_on_the_room_screen_only_where_the_phone_has_alarms() {
-        use Part::*;
-        let clock = Running { measuring: false, automatic: false, clock: true };
-        assert_eq!(parts(Screen::Room, clock), [Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Clock, Measurement, Status]);
-        let both = Running { measuring: false, automatic: true, clock: true };
-        assert_eq!(parts(Screen::Room, both), [Group, NowPlaying, Hud, Volume, Undo, SoundButton, Lists, Profiles, Automatic, Clock, Measurement, Status]);
-        assert!(!parts(Screen::Room, Running::default()).contains(&Clock), "not on a computer");
-        assert!(!parts(Screen::Sound, clock).contains(&Clock), "the sound screen is only sound");
-    }
-
-    #[test]
     fn a_box_sharing_a_row_fits_the_narrowest_screen() {
         // 360 dp at the largest text size is about 180 points, less the margins
         for available in [136.0, 200.0, 400.0] {
@@ -856,7 +1025,7 @@ mod tests {
         // also with automatic profiles on: the measurement takes the room over from them
         for automatic in [false, true] {
             let r = Running { measuring: true, automatic, clock: true };
-            assert_eq!(parts(Screen::Room, r), [Measurement, Status]);
+            assert_eq!(parts(Screen::Playing, r), [Measurement, Status]);
             assert_eq!(parts(Screen::Sound, r), [Measurement, Status]);
         }
     }

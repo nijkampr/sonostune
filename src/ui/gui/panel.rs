@@ -30,7 +30,9 @@ use super::history::History;
 use super::music::Music;
 use super::queue::QueuePanel;
 use super::phone::{self, Part, Shell};
+use super::phone_chrome;
 use super::phone_widgets;
+use super::shell;
 use super::strip::{Chip, Strip};
 use super::keys;
 use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
@@ -120,6 +122,17 @@ fn wanted_start(measure: bool, blind: bool, restoring: bool) -> Wanted {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolumePart {
+    /// Everything, as the computer's window shows it.
+    All,
+    /// The one slider (the group's, in a group) with its steps and limits.
+    Main,
+    /// The level of each room of a group.
+    EachRoom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
     SwitchRoom,
 }
@@ -1270,6 +1283,24 @@ impl Session {
         self.nav.open(screen);
     }
 
+    /// Scroll the page to this place the next time it is drawn: 0 is the start, a very large number the end (tests).
+    #[cfg(test)]
+    pub(super) fn scroll_to(&mut self, y: Option<f32>) {
+        self.scroll = y;
+    }
+
+    /// The room's name as the page shows it (tests).
+    #[cfg(test)]
+    pub(super) fn room_name(&self) -> String {
+        clean_text(&self.sp.player().room)
+    }
+
+    /// What the small player shows (tests).
+    #[cfg(test)]
+    pub(super) fn mini(&self) -> Option<phone_chrome::Mini> {
+        self.strip.mini()
+    }
+
     /// What the sound screen's slider for this setting shows, and what is waiting to be sent for it (tests).
     #[cfg(test)]
     pub(super) fn sound_level(&self, s: Setting) -> (i64, Option<i64>) {
@@ -1809,12 +1840,14 @@ impl Session {
             }
             self.service_left_ui(ui);
             if shell == Shell::Phone {
-                self.phone_parts(ui, busy);
+                if self.phone_parts(ui, busy) {
+                    leave = Some(Leave::SwitchRoom);
+                }
                 return;
             }
             // the buttons stay off while a measurement plays its noise
             let card = self.card();
-            ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card));
+            ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card, false));
             ui.add_enabled_ui(!busy, |ui| self.grouping(ui));
             self.hud(ui);
             ui.add_enabled_ui(!busy, |ui| {
@@ -1887,8 +1920,9 @@ impl Session {
 
     /// Returns true when "switch room" was pressed.
     fn header(&mut self, ui: &mut egui::Ui, busy: bool, shell: Shell) -> bool {
+        // the phone's page has no header of its own: Playing starts with the room's name, the other pages with their name
         if shell == Shell::Phone {
-            return self.phone_header(ui, busy);
+            return false;
         }
         let mut switch = false;
         let mut everywhere = None;
@@ -1926,63 +1960,62 @@ impl Session {
         pressed
     }
 
-    /// The phone's top: the room's name, and the list of rooms one tap away.
-    fn phone_header(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
-        let mut switch = false;
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let r = ui.add_enabled_ui(!busy, |ui| toggle(ui, &msg!("window-phone-rooms"), false)).inner;
-                switch = r.on_hover_text(msg!("window-switch-room-tip")).clicked();
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(big(clean_text(&self.sp.player().room), 20.0)).truncate());
-                });
-            });
-        });
-        // side by side when they fit, one above the other on a narrow screen
-        let mut everywhere = None;
-        if ui.available_width() >= 360.0 {
-            ui.horizontal(|ui| everywhere = self.everywhere_buttons(ui, busy));
-        } else {
-            ui.vertical(|ui| everywhere = self.everywhere_buttons(ui, busy));
-        }
-        if let Some(cmd) = everywhere {
-            self.send(cmd);
-        }
-        ui.add_space(6.0);
-        switch
-    }
-
     /// What the window is doing to the speaker, as the phone screens need to know it.
     fn running(&self) -> phone::Running {
         phone::Running { measuring: self.measuring(), automatic: self.auto_file.on || self.autopilot.is_some(), clock: clock::may_be_late().is_some() }
     }
 
-    /// One screen of the room on a phone. What is on it comes from `phone::parts`.
-    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) {
+    /// One screen of the room on a phone. What is on it comes from `phone::parts`. True when the person asked for another room.
+    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
+        let mut switch_room = false;
         for part in phone::parts(self.nav.screen(), self.running()) {
             match part {
+                Part::Title => {
+                    phone_chrome::screen_title(ui, &self.nav.screen().title());
+                    ui.response()
+                }
+                Part::RoomName => {
+                    let r = ui.add_enabled_ui(!busy, |ui| phone_widgets::room_name(ui, &clean_text(&self.sp.player().room))).inner;
+                    if r.on_hover_text(msg!("window-phone-rooms-tip")).clicked() {
+                        self.nav.open(phone::Screen::Rooms);
+                    }
+                    ui.response()
+                }
                 Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
                 Part::NowPlaying => {
                     let card = self.card();
-                    ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card)).response
+                    ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card, true)).response
                 }
                 Part::Hud => {
                     self.hud(ui);
                     ui.response()
                 }
-                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume(ui))).response,
-                Part::SoundButton => {
-                    ui.add_space(14.0);
-                    if phone::wide_button(ui, &msg!("window-phone-sound")).on_hover_text(msg!("window-phone-sound-tip")).clicked() {
-                        self.nav.open_sound();
+                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume_part(ui, VolumePart::Main))).response,
+                Part::EachRoom => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume_part(ui, VolumePart::EachRoom))).response,
+                Part::RoomButtons => {
+                    let mut everywhere = None;
+                    ui.add_enabled_ui(!busy, |ui| ui.vertical(|ui| everywhere = self.everywhere_buttons(ui, busy)));
+                    if let Some(cmd) = everywhere {
+                        self.send(cmd);
+                    }
+                    ui.add_space(6.0);
+                    if ui.add_enabled_ui(!busy, |ui| phone_widgets::button(ui, &msg!("window-switch-room")).on_hover_text(msg!("window-switch-room-tip"))).inner.clicked() {
+                        switch_room = true;
                     }
                     ui.response()
                 }
-                Part::Lists => {
-                    let offer = phone::Offer { favourites: !crate::adapters::demo::active(), sleep: self.strip.can_sleep() };
-                    for screen in phone::lists(offer) {
-                        let (label, tip) = phone::list_labels(screen);
-                        if phone::wide_button(ui, &label).on_hover_text(tip).clicked() {
+                Part::QueueButton => {
+                    ui.add_space(14.0);
+                    if phone_widgets::button(ui, &phone::Screen::Queue.title()).on_hover_text(phone::Screen::Queue.tip()).clicked() {
+                        self.nav.open(phone::Screen::Queue);
+                    }
+                    ui.response()
+                }
+                Part::MoreList => {
+                    let running = self.running();
+                    let offer = phone::Offer { favourites: !crate::adapters::demo::active(), automatic: running.automatic || running.clock, measure: cfg!(feature = "measure") };
+                    for screen in phone::more_rows(offer) {
+                        if phone_widgets::list_row(ui, &screen.title()).on_hover_text(screen.tip()).clicked() {
                             self.nav.open(screen);
                         }
                     }
@@ -1990,6 +2023,7 @@ impl Session {
                 }
                 Part::FavouritesList => ui.add_enabled_ui(!busy, |ui| self.favourites.phone_ui(ui)).response,
                 Part::SleepTimer => ui.add_enabled_ui(!busy, |ui| self.strip.phone_sleep(ui)).response,
+                Part::FadeByHand => ui.add_enabled_ui(!busy, |ui| self.strip.phone_fade(ui)).response,
                 Part::AlarmList => ui
                     .add_enabled_ui(!busy, |ui| {
                         if let Some(m) = self.alarms.phone_ui(ui) {
@@ -2004,7 +2038,7 @@ impl Session {
                 Part::Undo => {
                     ui.add_space(10.0);
                     let held = self.announcer.holds_room();
-                    // the sound screen has the new look first; the room screen keeps its button until its own turn
+                    // the sound screen has the new look first; Playing keeps its button until its own turn
                     let sound = self.nav.screen() == phone::Screen::Sound;
                     let undo = ui
                         .add_enabled_ui(!held, |ui| if sound { phone_widgets::text_action(ui, &msg!("window-undo")) } else { phone::wide_button(ui, &msg!("window-undo")) }.on_hover_text(msg!("window-undo-tip")))
@@ -2014,13 +2048,6 @@ impl Session {
                     }
                     if undo.clicked() {
                         self.send(Cmd::Undo);
-                    }
-                    ui.response()
-                }
-                Part::Back => {
-                    let back = if self.nav.screen() == phone::Screen::Sound { phone_widgets::button(ui, &msg!("window-phone-back")) } else { phone::wide_button(ui, &msg!("window-phone-back")) };
-                    if back.clicked() {
-                        self.nav.back();
                     }
                     ui.response()
                 }
@@ -2042,6 +2069,45 @@ impl Session {
                     ui.response()
                 }
             };
+        }
+        switch_room
+    }
+
+    /// The bar at the bottom and the small player above it, outside the page: they reach the edges of the window, and the page ends where
+    /// they start. Called before the page is drawn, so the page is what is left. Nothing on the computer's window, and nothing while a
+    /// measurement takes the window over or the keyboard is up (see `shell::chrome`).
+    pub fn chrome(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let shell = phone::shell_for(ctx.content_rect().width());
+        let insets = shell::insets(&ctx);
+        let song = self.strip.mini();
+        let on = shell::chrome(shell, self.measuring(), insets.keyboard_up(), self.nav.screen() == phone::Screen::Playing, song.is_some());
+        if !on.bar {
+            return;
+        }
+        shell::set_chrome(&ctx, on);
+        let layout = shell::layout(ctx.content_rect(), insets, on);
+        let (from, to) = (layout.content.left(), layout.content.right());
+        let bar = layout.bar.expect("a bar was asked for");
+        let mut tapped = None;
+        egui::Panel::bottom("phone-bar").exact_size(bar.height()).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+            tapped = phone_chrome::bar(ui, ui.max_rect(), from, to, self.nav.screen().tab());
+        });
+        let mut reply = phone_chrome::MiniReply::Nothing;
+        if let (Some(mini), Some(rect)) = (song, layout.mini) {
+            // the speaker is not touched while it is being put back or measured, or while an announcement holds the room
+            let enabled = !self.closing && !self.measuring() && !self.restoring() && !self.announcer.holds_room();
+            egui::Panel::bottom("phone-mini").exact_size(rect.height()).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+                reply = phone_chrome::mini_player(ui, egui::Rect::from_min_max(egui::pos2(from, ui.max_rect().top()), egui::pos2(to, ui.max_rect().bottom())), &mini, enabled);
+            });
+        }
+        if let Some(tab) = tapped {
+            self.nav.select(tab);
+        }
+        match reply {
+            phone_chrome::MiniReply::Open => self.nav.select(phone::Tab::Playing),
+            phone_chrome::MiniReply::Toggle => self.strip.toggle_play(),
+            phone_chrome::MiniReply::Nothing => {}
         }
     }
 
@@ -2326,9 +2392,18 @@ impl Session {
     }
 
     fn volume(&mut self, ui: &mut egui::Ui) {
+        self.volume_part(ui, VolumePart::All)
+    }
+
+    /// The volume, or one part of it: on the phone Playing has the one slider (the group's, in a group) and the rooms page has each room's.
+    fn volume_part(&mut self, ui: &mut egui::Ui, part: VolumePart) {
         // in a group the main slider is the group's, and each room has its own underneath
         if let Some(rooms) = self.levels.as_ref().map(|l| l.rooms.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
-            return self.group_volume(ui, &rooms);
+            return self.group_volume(ui, &rooms, part);
+        }
+        // alone in the room there is no volume of each room
+        if part == VolumePart::EachRoom {
+            return;
         }
         section(ui, &msg!("window-section-volume"), None);
         // a fixed volume ignores the slider, the steps and a ceiling: none of them is shown, and one line says why
@@ -2445,14 +2520,24 @@ impl Session {
 
     /// The volume of a room that plays with others: the whole group on top, each room under it, and a button
     /// that puts every room at the level of the group slider.
-    fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player]) {
+    fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player], part: VolumePart) {
+        let full = ui.available_width();
+        if part != VolumePart::EachRoom {
+            self.group_main(ui, full);
+        }
+        if part != VolumePart::Main {
+            self.each_room(ui, rooms, full);
+        }
+    }
+
+    /// The group's own slider, its steps, and the limits.
+    fn group_main(&mut self, ui: &mut egui::Ui, full: f32) {
         section(ui, &msg!("window-section-volume-group"), None);
         // the group's slider moves only rooms that can change: with none, there is no slider, and one line says why
         if self.levels.as_ref().is_some_and(|l| !l.group_can_change()) {
             ui.add(egui::Label::new(RichText::new(msg!("window-volume-fixed-group")).color(MUTED)).wrap());
             return;
         }
-        let full = ui.available_width();
         let beside = (full >= BUTTONS_BESIDE).then(|| step_button_size(ui));
         ui.horizontal(|ui| {
             ui.spacing_mut().slider_width = main_slider_width(full, beside);
@@ -2476,6 +2561,10 @@ impl Session {
         }
         self.key_limit_row(ui);
         self.ceiling_row(ui);
+    }
+
+    /// The level of each room of the group, and the button that puts every room at the level of the group's slider.
+    fn each_room(&mut self, ui: &mut egui::Ui, rooms: &[Player], full: f32) {
         ui.add_space(6.0);
         ui.label(mono(msg!("window-volume-each-room")).color(MUTED));
         for room in rooms {

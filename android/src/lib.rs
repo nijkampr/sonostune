@@ -75,6 +75,17 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_textScale<'a>(mut env: EnvUno
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// MainActivity calls this with the spaces the phone keeps for itself, in dp, when the window opens and when they change (the phone is turned,
+/// the keyboard comes or goes). The window keeps clear of them itself.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_insets<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, left: f32, top: f32, right: f32, bottom: f32, keyboard: f32) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        sonostune::ui::gui::set_insets(left, top, right, bottom, keyboard);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// Another app shared something (#41), passed on by MainActivity: a file ("file", with the content address) or a text. It is only kept,
 /// after a check, until a room is picked and the person says yes. Never logged: the address is the person's.
 #[no_mangle]

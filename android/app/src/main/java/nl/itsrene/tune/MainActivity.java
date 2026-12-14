@@ -240,8 +240,9 @@ public class MainActivity extends GameActivity {
     /**
      * Android 15 and newer draw every app edge to edge: under the status bar, the gesture bar and the camera hole, and under the keyboard
      * (the manifest's resize is gone). The window library draws where it is given and knows nothing of those, so its title and buttons
-     * landed under the clock (found by the emulator test on Android 16, #205). The view that holds the window gets the space as padding.
-     * Older Androids already keep the window clear of the bars: the padding is then nothing.
+     * landed under the clock (found by the emulator test on Android 16, #205). The window now gets the spaces as numbers (dp, {@link Bridge#insets})
+     * and keeps clear of them itself: its bar at the bottom reaches the edge of the screen with its words above the gesture bar, and the bar steps
+     * aside for the keyboard. Nothing pads the view. Older Androids already keep the window clear of the bars: the numbers are then zero.
      */
     private void keepClearOfTheBars() {
         // the strips the window does not draw on show the window's own colour, the app's dark one
@@ -253,8 +254,12 @@ public class MainActivity extends GameActivity {
         bars.setAppearanceLightNavigationBars(false);
         View content = findViewById(android.R.id.content);
         ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
-            Insets space = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
-            view.setPadding(space.left, space.top, space.right, space.bottom);
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            // the keyboard's inset holds the gesture bar under it: the whole space the keyboard takes from the bottom, and 0 while it is hidden
+            int keyboard = insets.isVisible(WindowInsetsCompat.Type.ime()) ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
+            float density = getResources().getDisplayMetrics().density;
+            Bridge.insets(bars.left / density, bars.top / density, bars.right / density, bars.bottom / density, keyboard / density);
+            view.setPadding(0, 0, 0, 0);
             return WindowInsetsCompat.CONSUMED;
         });
     }

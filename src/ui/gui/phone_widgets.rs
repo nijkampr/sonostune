@@ -367,6 +367,37 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
     tapped
 }
 
+/// The room's name at the top of Playing: Archivo, 20, as many lines as it needs (a name is never cut short), and a tap on it opens the
+/// page of the rooms. A heading for a screen reader, and a thing to press.
+pub fn room_name(ui: &mut egui::Ui, name: &str) -> Response {
+    let width = ui.available_width();
+    let g = galley(ui, super::theme::big(name, 20.0), Some(width));
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
+    ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
+    focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Heading, enabled, name));
+    r
+}
+
+/// A row of a list of pages: its name at the left, a chevron at the right, a hairline under it, 52 points tall.
+pub fn list_row(ui: &mut egui::Ui, label: &str) -> Response {
+    let width = ui.available_width();
+    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some((width - 32.0).max(24.0)));
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(52.0)), Sense::click());
+    let painter = ui.painter();
+    painter.galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
+    let c = egui::pos2(rect.right() - 10.0, rect.center().y);
+    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { MUTED });
+    painter.line_segment([egui::pos2(c.x - 5.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y)], stroke);
+    painter.line_segment([egui::pos2(c.x + 3.0, c.y), egui::pos2(c.x - 5.0, c.y + 8.0)], stroke);
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    r
+}
+
 /// Words with a line under them, for what is not the main thing on the screen (Undo, Save): 48 points tall, as wide as the words.
 pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
     let g = galley(ui, prose_sized(label, 16.0).color(PAPER), None);
@@ -1009,6 +1040,16 @@ mod tests {
             tapped = tapped.or(in_window(400.0, events, &ctx, |ui| choices(ui, "speech", &options, 2)).1.unwrap());
         }
         assert_eq!(tapped, Some(3));
+    }
+
+    #[test]
+    fn at_the_largest_text_size_on_a_360_phone_the_slider_has_a_line_to_slide_on() {
+        // the page is 22 points in from each side; the layout stops at 1.5, so 360 dp is 240 points. It was 180 (zoom 2) and the line 20 long
+        let page = |dp: f32, zoom: f32| dp / super::super::phone::layout_zoom_for(zoom) - 44.0;
+        let track = |width: f32| row(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, TOUCH))).track.width();
+        assert!(track(page(360.0, 2.0)) >= 80.0, "{}", track(page(360.0, 2.0)));
+        assert!(track(page(360.0, 2.0)) >= 3.0 * track(360.0 / 2.0 - 44.0), "far better than the layout that grew to 2");
+        assert!(track(page(360.0, 1.0)) > track(page(360.0, 2.0)));
     }
 
     #[test]

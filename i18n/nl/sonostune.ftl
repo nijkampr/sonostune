@@ -198,6 +198,19 @@ window-phone-alarms = wekkers
 window-phone-alarms-tip = Bekijk wekkers, zet ze aan of uit en voeg er een toe.
 window-phone-queue = wachtrij
 window-phone-queue-tip = Bekijk de nummers die klaarstaan, speel er een af of haal er een weg.
+# The names of the four places in the bar at the bottom of the phone are short labels: playing, sound, sleep, more.
+window-phone-playing = afspelen
+window-phone-playing-tip = De speler: wat er speelt, het volume en de geluidsprofielen.
+window-phone-more = meer
+window-phone-more-tip = Kamers, wekkers, favorieten en de rest.
+# The hover texts of two rows in the list under "more".
+window-phone-rooms-tip = Groepeer kamers, verplaats de muziek, zet overal op pauze, stel het volume per kamer in en wissel van kamer.
+window-phone-measure-tip = Meet hoe de kamer klinkt, zet je zitplekken op de kaart en doe de blinde test.
+# The small player above the bar: a tap beside its pause button opens the player. The first is the name for a screen reader, short.
+window-mini-open = open de speler
+window-mini-open-tip = Ga naar de speler.
+# The heading over the fade buttons on the sleep screen.
+window-phone-fade = volume laten uitfaden
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Start eerst wat muziek en zet dan de timer.
 # Said on the sleep timer screen while no timer is set.

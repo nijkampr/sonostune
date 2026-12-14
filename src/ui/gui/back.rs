@@ -27,6 +27,13 @@ pub fn press() -> bool {
     true
 }
 
+/// Wake the window, so it draws again (the insets changed, and no input came to do it).
+pub fn wake() {
+    if let Some(ctx) = WINDOW.lock().ok().and_then(|w| w.clone()) {
+        ctx.request_repaint();
+    }
+}
+
 /// Did Back come in since the last call? Asking starts the wait again.
 pub fn take() -> bool {
     ASKED.swap(false, Ordering::SeqCst)

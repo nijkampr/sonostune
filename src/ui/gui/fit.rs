@@ -19,7 +19,7 @@ use crate::i18n::{msg, tests::in_language};
 
 const CHILD: &str = "SONOSTUNE_FIT_CHILD";
 
-const SCREENS: [Screen; 6] = [Screen::Room, Screen::Sound, Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue];
+const SCREENS: [Screen; 10] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure];
 
 const LONG: &str = "A name that goes on and on and on and then some more, much longer than any screen";
 
@@ -83,7 +83,7 @@ fn every_screen() {
             for (width, zoom, points) in narrow::sizes() {
                 for screen in SCREENS {
                     // the wide window is one page, whatever screen the phone was on
-                    if points >= super::phone::PHONE_MAX_WIDTH && screen != Screen::Room {
+                    if points >= super::phone::PHONE_MAX_WIDTH && screen != Screen::Playing {
                         continue;
                     }
                     // the made-up language is four letters longer in front of every text; the sound screen is the one that was rebuilt
@@ -120,6 +120,7 @@ fn every_screen() {
         });
     }
     problems.extend(the_sound_screen(&mut session));
+    problems.extend(the_bar_and_the_small_player(&mut session));
     problems.extend(undo_looks(&mut session));
     // the screens before a room is open: the list of rooms, the search that found nothing, and the rooms kept from last time
     for language in ["en", "nl"] {
@@ -251,7 +252,7 @@ fn the_modes_follow_the_speaker(window: &narrow::Window, session: &mut Session, 
 /// Undo keeps its old look (a button as wide as the screen) on the room screen, and has the new one (words with a line under them) on the sound screen.
 fn undo_looks(session: &mut Session) -> Vec<String> {
     let mut problems = Vec::new();
-    for (screen, wide) in [(Screen::Room, true), (Screen::Sound, false)] {
+    for (screen, wide) in [(Screen::Playing, true), (Screen::Sound, false)] {
         session.open_screen(screen);
         let window = narrow::Window::new();
         let frame = settled_with_names(&window, session, 400.0, screen);
@@ -302,9 +303,9 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
                     }
                 }
             }
-            // the emulator test finds the way back by this name
-            if named(&frame, &msg!("window-phone-back")).map(|n| n.role()) != Some(Role::Button) {
-                problems.push(format!("{language}: the back button has no name a screen reader (and the emulator test) can find"));
+            // the emulator test knows the screen by this heading
+            if named(&frame, &msg!("window-phone-sound")).map(|n| n.role()) != Some(Role::Heading) {
+                problems.push(format!("{language}: the sound screen has no heading with its name for a screen reader (and the emulator test)"));
             }
             let loudness = msg!("window-mode-loudness");
             match named(&frame, &loudness) {
@@ -352,9 +353,9 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
     // the window of a computer draws its own controls, and nothing of the phone's
     for language in ["en", "nl"] {
         in_language(language, || {
-            session.open_screen(Screen::Room);
+            session.open_screen(Screen::Playing);
             let window = narrow::Window::new();
-            let frame = settled_with_names(&window, session, 640.0, Screen::Room);
+            let frame = settled_with_names(&window, session, 640.0, Screen::Playing);
             let bass = msg!("window-setting-bass");
             for name in [msg!("window-slider-lower", name = bass.clone()), msg!("window-slider-higher", name = bass)] {
                 if named(&frame, &name).is_some() {
@@ -383,11 +384,135 @@ fn page(ui: &mut egui::Ui, session: &mut Session, points: f32) {
 /// A text that is on the screen once the room has been read.
 fn anchor(screen: Screen) -> String {
     match screen {
-        Screen::Room => "Evening Drive".into(),
+        // the room's name: the demo's track changes while the test runs
+        Screen::Playing => "DEMO ROOM".into(),
         Screen::Sound => msg!("window-section-eq").to_uppercase(),
-        Screen::Favourites => msg!("window-phone-back").to_uppercase(),
         Screen::Sleep => msg!("window-sleep-off").to_uppercase(),
-        Screen::Alarms => msg!("window-section-alarms").to_uppercase(),
+        Screen::More => super::theme::capitalised(&Screen::Rooms.title()),
+        Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => screen.title().to_uppercase(),
         Screen::Queue => "LANTERN".into(),
     }
+}
+
+/// The page as the window of a phone draws it: the bar and the small player at the bottom first, then the page in what is left.
+fn page_with_bars(ui: &mut egui::Ui, session: &mut Session, points: f32) {
+    super::shell::set_chrome(ui.ctx(), super::shell::Chrome { bar: false, mini: false });
+    if super::phone::shell_for(points) == super::phone::Shell::Phone {
+        super::phone::touch_spacing(ui.spacing_mut());
+    }
+    session.chrome(ui);
+    super::page(ui, |ui| {
+        super::demo_banner(ui);
+        session.ui(ui);
+    });
+}
+
+/// Draw the room the way a phone does, in a window of this size with these insets (in dp, as Java gives them), until it is read and settled.
+fn phone_frame(window: &narrow::Window, session: &mut Session, dp: (f32, f32), zoom: f32, insets: super::shell::Insets) -> (narrow::Frame, egui::Rect, super::shell::Insets) {
+    let layout_zoom = super::phone::layout_zoom_for(zoom);
+    let (width, height) = (dp.0 / layout_zoom, dp.1 / layout_zoom);
+    let points = insets.in_points(layout_zoom);
+    super::shell::set_in(window.context(), points);
+    window.context().enable_accesskit();
+    let waiting = Instant::now() + Duration::from_secs(5);
+    let mut frame;
+    loop {
+        frame = window.frame_in(width, height, vec![], &mut |ui| page_with_bars(ui, session, width));
+        // the room is read, and the screen's heading is drawn (the first screenful may end before any of the screen's own words)
+        if (session.has_read() && frame.nodes.iter().any(|n| n.role() == egui::accesskit::Role::Heading)) || Instant::now() > waiting {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for _ in 0..4 {
+        frame = window.frame_in(width, height, vec![], &mut |ui| page_with_bars(ui, session, width));
+    }
+    (frame, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height)), points)
+}
+
+/// The bar at the bottom, the small player above it, and what the phone's own bars and keyboard leave of the window: on every screen, in both
+/// languages, at 360 and 400 dp wide, at the normal and the largest text size. The bar reaches the bottom edge with its words above the
+/// gesture bar; the small player is on every screen but Playing; the last thing on a page can be scrolled clear of both; the keyboard has
+/// no bar on top of it; and each screen is a heading of its own, with the right place of the bar selected.
+fn the_bar_and_the_small_player(session: &mut Session) -> Vec<String> {
+    use super::shell::Insets;
+    let mut problems = Vec::new();
+    let portrait = Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+    for language in ["en", "nl"] {
+        in_language(language, || {
+            for (dp, zoom) in [((360.0, 780.0), 1.0), ((360.0, 780.0), 2.0), ((400.0, 860.0), 1.0)] {
+                {
+                    let window = narrow::Window::sized(zoom);
+                    for screen in SCREENS {
+                        let what = format!("{language} {}x{} dp, text size {zoom}, {screen:?}", dp.0, dp.1);
+                        session.open_screen(screen);
+                        session.scroll_to(Some(0.0));
+                        let (first, area, points) = phone_frame(&window, session, dp, zoom, portrait);
+                        if !first.nodes.iter().any(|n| n.role() == egui::accesskit::Role::Heading) {
+                            problems.push(format!("{what}: the screen was not drawn, only: {}", first.text));
+                            continue;
+                        }
+                        // the room's name at the top of Playing wraps and is never cut: at the largest text size it was one letter and "..."
+                        if screen == Screen::Playing {
+                            let name = session.room_name().to_uppercase();
+                            let drawn: String = first.words.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" ");
+                            if first.cut.iter().any(|t| t.to_uppercase().contains(&name[..4])) || !name.split(' ').all(|w| drawn.contains(w)) {
+                                problems.push(format!("{what}: the room's name {name:?} is cut short or missing: cut {:?}", first.cut));
+                            }
+                        }
+                        let ctx = window.context();
+                        let bars = super::shell::chrome_of(ctx);
+                        let expected_mini = screen != Screen::Playing && session.mini().is_some();
+                        if !bars.bar || bars.mini != expected_mini {
+                            problems.push(format!("{what}: bar {} small player {}, but the small player should be {expected_mini}", bars.bar, bars.mini));
+                            continue;
+                        }
+                        let layout = super::shell::layout(area, points, bars);
+                        let fixed_top = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
+                        // the end of the page, as a finger scrolls to it
+                        session.scroll_to(Some(1.0e6));
+                        let (frame, ..) = phone_frame(&window, session, dp, zoom, portrait);
+                        let mini = session.mini();
+                        let fixed_words: Vec<String> = super::phone::Tab::ALL.iter().map(|t| t.labels().0.to_uppercase()).chain(mini.iter().flat_map(|m| [m.title.clone(), m.by.clone()])).collect();
+                        // nothing of the page is drawn in the fixed area: only the words of the bar and of the small player are
+                        for (rect, text) in &frame.words {
+                            if rect.top() >= fixed_top - 0.5 && !fixed_words.iter().any(|w| !w.is_empty() && (text == w || w.starts_with(text.trim_end_matches('…')) || text.starts_with(w.as_str()))) {
+                                problems.push(format!("{what}: the page is drawn under the bar or the small player: {text:?} at {rect:?}, which starts at {fixed_top}"));
+                            }
+                        }
+                        // the bar reaches the bottom edge, and its words are above the gesture bar
+                        let bar = layout.bar.unwrap();
+                        if (bar.bottom() - area.bottom()).abs() > 0.5 || (bar.left() - area.left()).abs() > 0.5 || (bar.right() - area.right()).abs() > 0.5 {
+                            problems.push(format!("{what}: the bar {bar:?} does not reach the edges of the window {area:?}"));
+                        }
+                        if !frame.drawn.iter().any(|(r, t)| t.is_none() && (r.bottom() - area.bottom()).abs() < 0.5 && r.width() >= area.width() - 0.5) {
+                            problems.push(format!("{what}: nothing is drawn to the bottom edge"));
+                        }
+                        for tab in super::phone::Tab::ALL {
+                            let word = tab.labels().0.to_uppercase();
+                            match frame.words.iter().find(|(_, t)| *t == word) {
+                                Some((r, _)) if r.bottom() <= area.bottom() - points.bottom + 0.5 && r.top() >= bar.top() => {}
+                                other => problems.push(format!("{what}: {word} is {other:?}, not in the bar above the gesture bar ({:?})", bar)),
+                            }
+                        }
+                        // the heading of the screen, and the place of the bar that is open
+                        let named = |name: &str, role: egui::accesskit::Role| frame.nodes.iter().find(|n| n.label() == Some(name) && n.role() == role);
+                        let heading = if screen == Screen::Playing { session.room_name() } else { screen.title() };
+                        if named(&heading, egui::accesskit::Role::Heading).is_none() {
+                            problems.push(format!("{what}: no heading called {heading:?}"));
+                        }
+                        for tab in super::phone::Tab::ALL {
+                            let label = tab.labels().0;
+                            match named(&label, egui::accesskit::Role::Tab) {
+                                Some(n) if n.is_selected() == Some(tab == screen.tab()) => {}
+                                other => problems.push(format!("{what}: the place {label:?} should be selected = {}, is {:?}", tab == screen.tab(), other.map(|n| n.is_selected()))),
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+    session.scroll_to(None);
+    problems
 }
