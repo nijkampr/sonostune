@@ -2,12 +2,20 @@
 """Reads what the Android emulator test dumped: uiautomator's screen tree and the system's window dump.
 Only the standard library; the emulator test runs it as `python3 -I scripts/android-ui.py ...`.
 
-  find  <ui.xml> <package> <word>...   print "x y", the middle of the first control named by one of the words
+  find  <ui.xml> <package> <word>...   print "x y", the middle of the first control named by one of the words (on the page: not in
+                                       the fixed area at the bottom, where the bar and the small player are)
   place <ui.xml> <package> <screen height> <word>...
                                        say where the first control named by one of the words is: "x y" when it can be tapped
                                        (its middle is on the page), "down" or "up" when it must be scrolled into view,
                                        "unknown" when the tree lists it with empty bounds [0,0][0,0] (off the page, but the
-                                       tree does not say on which side)
+                                       tree does not say on which side). A control under the fixed area at the bottom is "down":
+                                       it is hidden there until the page is scrolled
+  bar   <ui.xml> <package> <word>      print "x y", the middle of that place of the bar at the bottom (playing, sound, sleep or more)
+  screen <ui.xml> <package>            print which screen is up (playing, sound, sleep, more, queue, rooms, favourites, alarms,
+                                       automatic or measure), known by its heading (the name of the screen, not pressable) and, for
+                                       Playing, by the selected place of the bar; the same word in the bar does not count
+  mini  <ui.xml> <package>             print "x y", the middle of the small player's open button (1 when there is no small player)
+  fixed-top <ui.xml> <package>         print the y where the fixed area at the bottom starts (0 when there is none)
   text  <ui.xml> <package>             print the text of the first text box
   above-ime <ui.xml> <window.txt> <package>
                                        fail when the text box lies under the keyboard, or the keyboard is showing and has no frame;
@@ -72,17 +80,139 @@ def name_of(n):
     return (n.get("text") or n.get("content-desc") or "").strip()
 
 
+# The window of a room has a fixed area at the bottom: the bar (Playing, Sound, Sleep, More) and, on every screen but Playing, the small
+# player above it. The page scrolls above it, and what is scrolled under it is hidden. The words are the English ones: the test runs in English.
+BAR = ("playing", "sound", "sleep", "more")
+OPEN_PLAYER = "open the player"
+# the name a screen has as a heading
+HEADINGS = {
+    "sound": "sound",
+    "sleep": "sleep",
+    "more": "more",
+    "queue": "queue",
+    "rooms": "rooms",
+    "favourites": "favourites",
+    "alarms": "alarms",
+    "automatic": "automatic profiles",
+    "measure": "measure",
+}
+
+
+def pressable(n):
+    return n.get("clickable") == "true"
+
+
+def bar_items(found):
+    """The four places of the bar: pressable controls named Playing, Sound, Sleep and More that stand in one row. {word: (node, rect)},
+    or None when there is no such row (the screens before a room, a measurement). A word that is also a heading is not one of them: a
+    heading cannot be pressed."""
+    rows = {}
+    for n in found:
+        r = rect(n.get("bounds"))
+        name = name_of(n).lower()
+        if pressable(n) and name in BAR and r and r != (0, 0, 0, 0):
+            rows.setdefault((r[1], r[3]), {}).setdefault(name, (n, r))
+    whole = [k for k, row in rows.items() if set(row) == set(BAR)]
+    if not whole:
+        return None
+    return rows[max(whole)]
+
+
+def fixed_top(found):
+    """Where the fixed area at the bottom starts: the top of the bar, or of the small player when there is one. None without a bar."""
+    items = bar_items(found)
+    if items is None:
+        return None
+    top = min(r[1] for _, r in items.values())
+    for n in found:
+        r = rect(n.get("bounds"))
+        if pressable(n) and name_of(n).lower() == OPEN_PLAYER and r and r != (0, 0, 0, 0):
+            top = min(top, r[1])
+    return top
+
+
+def on_the_page(n, r, top):
+    """Is this control above the fixed area? (Everything is, when there is none.)"""
+    return top is None or (r[1] + r[3]) // 2 < top
+
+
 def find(path, package, words):
     found = nodes(path, package)
     if not found:
         return 2
     wanted = [w.lower() for w in words]
+    top = fixed_top(found)
     for n in found:
         r = rect(n.get("bounds"))
-        if r and name_of(n).lower() in wanted:
+        if r and name_of(n).lower() in wanted and on_the_page(n, r, top):
             print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
             return 0
     return 1
+
+
+def bar_place(path, package, word):
+    found = nodes(path, package)
+    if not found:
+        return 2
+    items = bar_items(found)
+    if items is None or word.lower() not in items:
+        return 1
+    r = items[word.lower()][1]
+    print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
+    return 0
+
+
+def mini_place(path, package):
+    """The small player's open button (the whole of it but its pause button): "x y" of its middle, 1 when there is none."""
+    found = nodes(path, package)
+    if not found:
+        return 2
+    for n in found:
+        r = rect(n.get("bounds"))
+        if pressable(n) and name_of(n).lower() == OPEN_PLAYER and r and r != (0, 0, 0, 0):
+            print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
+            return 0
+    return 1
+
+
+def screen_of(found):
+    """Which screen is up, from what the tree says: its heading (a name that is not pressable, above the fixed area), and for Playing,
+    which place of the bar is selected. None when there is no bar or nothing tells."""
+    items = bar_items(found)
+    if items is None:
+        return None
+    top = fixed_top(found)
+    names = {v: k for k, v in HEADINGS.items()}
+    best = None
+    for n in found:
+        r = rect(n.get("bounds"))
+        name = name_of(n).lower()
+        if r and r != (0, 0, 0, 0) and not pressable(n) and name in names and on_the_page(n, r, top):
+            if best is None or r[1] < best[0]:
+                best = (r[1], names[name])
+    if best:
+        return best[1]
+    playing = items["playing"][0]
+    return "playing" if playing.get("selected") == "true" else None
+
+
+def which_screen(path, package):
+    found = nodes(path, package)
+    if not found:
+        return 2
+    shown = screen_of(found)
+    if shown is None:
+        return 1
+    print(shown)
+    return 0
+
+
+def fixed_top_of(path, package):
+    found = nodes(path, package)
+    if not found:
+        return 2
+    print(fixed_top(found) or 0)
+    return 0
 
 
 # the middle of a control must lie between these shares of the screen's height to be tapped: the status bar is above, the
@@ -96,17 +226,23 @@ def place(path, package, height, words):
     if not found:
         return 2
     wanted = [w.lower() for w in words]
+    items = bar_items(found)
+    top = fixed_top(found)
     for n in found:
         if name_of(n).lower() not in wanted:
             continue
         r = rect(n.get("bounds"))
         if r is None:
             continue
+        # a place of the bar is not a control of the page: the page's own control of that name is the one wanted ("sound" is in both)
+        if items is not None and r in [v[1] for v in items.values()]:
+            continue
         if r == (0, 0, 0, 0):
             print("unknown")
             return 3
         x, y = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-        if y > height * PAGE_BOTTOM // 100:
+        # under the fixed area at the bottom a control is hidden: it has to be scrolled up first, and is never tapped there
+        if (top is not None and y >= top) or (top is None and y > height * PAGE_BOTTOM // 100):
             print("down")
             return 3
         if y < height * PAGE_TOP // 100:
@@ -248,8 +384,8 @@ def ime_showing(window_dump):
 
 
 def above_ime(ui, window, package):
-    """The focused text box must sit above the keyboard's frame, or what a person types is hidden. The window is padded by the
-    keyboard's height (MainActivity.keepClearOfTheBars), so a box under it means the padding did not arrive."""
+    """The focused text box must sit above the keyboard's frame, or what a person types is hidden. The window keeps clear of the
+    keyboard's height itself (MainActivity.keepClearOfTheBars gives it as a number), so a box under it means the number did not arrive."""
     found = nodes(ui, package)
     if not found:
         print("not ready: no window tree")
@@ -284,6 +420,14 @@ def main(argv):
             return find(argv[1], argv[2], argv[3:])
         if argv[0] == "place":
             return place(argv[1], argv[2], int(argv[3]), argv[4:])
+        if argv[0] == "bar":
+            return bar_place(argv[1], argv[2], argv[3])
+        if argv[0] == "mini":
+            return mini_place(argv[1], argv[2])
+        if argv[0] == "screen":
+            return which_screen(argv[1], argv[2])
+        if argv[0] == "fixed-top":
+            return fixed_top_of(argv[1], argv[2])
         if argv[0] == "text":
             return text(argv[1], argv[2])
         if argv[0] == "above-ime":

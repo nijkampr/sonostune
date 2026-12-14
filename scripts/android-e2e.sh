@@ -381,13 +381,30 @@ tap_scrolled() {
   done
   return 1
 }
-# swipe_page down|up: scroll the page towards its end (down) or its start (up)
+# swipe_page down|up: scroll the page towards its end (down) or its start (up). The fixed area at the bottom (the bar, and above it the small
+# player on every screen but Playing) is never where a swipe starts or ends: it is read from the tree each time (0 when there is none).
 swipe_page() {
+  low=$((height * 80 / 100))
+  fixed=$($UI fixed-top "$OUT/ui.xml" "$PKG" 2>/dev/null || echo 0)
+  if [ "${fixed:-0}" -gt 0 ] && [ "$low" -gt $((fixed - height / 20)) ]; then low=$((fixed - height / 20)); fi
   if [ "$1" = down ]; then
-    adb shell input swipe "$mid_x" $((height * 80 / 100)) "$mid_x" $((height * 30 / 100)) 400
+    adb shell input swipe "$mid_x" "$low" "$mid_x" $((height * 30 / 100)) 400
   else
-    adb shell input swipe "$mid_x" $((height * 30 / 100)) "$mid_x" $((height * 80 / 100)) 400
+    adb shell input swipe "$mid_x" $((height * 30 / 100)) "$mid_x" "$low" 400
   fi
+}
+# tap_bar <playing|sound|sleep|more>: tap that place of the bar at the bottom. The bar is the one place a tap may land in the fixed area.
+tap_bar() {
+  ui_dump "$OUT/ui.xml" || return 1
+  spot=$($UI bar "$OUT/ui.xml" "$PKG" "$1") || return 1
+  set -- $spot
+  adb shell input tap "$1" "$2"
+}
+# on_screen <name>: the screen with this name is up. A screen is known by its heading (a name that can't be pressed, above the fixed
+# area), and Playing by the selected place of the bar: never by a word that is also in the bar ("Sound" is in both).
+on_screen() {
+  ui_dump "$OUT/ui.xml" || return 1
+  [ "$($UI screen "$OUT/ui.xml" "$PKG")" = "$1" ]
 }
 box_text() { ui_dump "$OUT/ui.xml" && $UI text "$OUT/ui.xml" "$PKG"; }
 ime_shown() { adb shell dumpsys input_method | tr -d '\r' | grep -q 'mInputShown=true\|isInputViewShown=true'; }
@@ -457,7 +474,7 @@ echo "the address box was typed into (see typed.png and typed-after-backspace.pn
 
 # Connect, the way a person does, with the connect button. The fake answers and the room screen comes up.
 wait_for 30 "the connect button is tapped" tap_control connect
-wait_for 90 "the room screen is up, so the address that was typed (digits, dots, a colon, one backspace) reached the fake (it has a sound button)" has_control sound
+wait_for 90 "the room screen is up, so the address that was typed (digits, dots, a colon, one backspace) reached the fake (Playing, with the bar at the bottom)" on_screen playing
 echo "PASSED: the keyboard opened and the address box got what was typed"
 adb exec-out screencap -p > "$OUT/room-screen.png" 2>/dev/null || true
 cp "$OUT/ui.xml" "$OUT/ui-room-screen.xml"
@@ -495,22 +512,22 @@ adb shell settings put system user_rotation 0
 edges_check upright-again portrait
 echo "PASSED: nothing is drawn under the status bar or the navigation bar, upright and sideways"
 
-# Back: from the sound screen to the room screen, then out of the app. (Every screen with its own BACK button works the same way; `phone::has_back_button` has a test per screen.) The log lines are the app's own (MainActivity.onBackPressed).
+# Back: from the sound screen to Playing, then out of the app. (`phone::Screen::back_to` has a test per screen: a page under More goes back to More, the rest to Playing.) The log lines are the app's own (MainActivity.onBackPressed).
 back_lines() { adb logcat -d -s sonostune | grep -c "$1"; }
 ours_on_top() { top_activity | grep -q "$PKG"; }
-wait_for 30 "the sound button is tapped (it may lie below the visible page)" tap_scrolled sound
-wait_for 30 "the sound screen is up (it has a back button)" has_control back
+wait_for 30 "the sound place of the bar is tapped" tap_bar sound
+wait_for 30 "the sound screen is up (its heading, not the word in the bar)" on_screen sound
 adb exec-out screencap -p > "$OUT/sound-screen.png" 2>/dev/null || true
 back_before=$(back_lines 'back: one screen back')
 adb shell input keyevent KEYCODE_BACK || fail "could not press Back"
-wait_for 30 "Back on the sound screen went to the room screen" has_control sound
+wait_for 30 "Back on the sound screen went to Playing" on_screen playing
 [ "$(back_lines 'back: one screen back')" -gt "$back_before" ] || fail "the room screen came up, but the app did not log that it took Back"
 ours_on_top || fail "Back on the sound screen left the app"
 echo "ok: Back stayed in the app"
 
 leave_before=$(back_lines 'back: nothing to go back to')
 adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the room screen"
-wait_for 30 "the app took Back on the room screen as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
+wait_for 30 "the app took Back on Playing as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
 gone() { ! ours_on_top; }
 wait_for 30 "the app is not on top any more" gone
 echo "PASSED: Back went from the sound screen to the room screen, and from there out of the app"
@@ -521,9 +538,9 @@ adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did n
 wait_for 60 "the window is open again after Back" ours_on_top
 sleep 5
 
-# 6c. The four phone screens (#229): sleep timer, alarms, queue and favourites, each opened from the room screen with one step
-# taken on it, and the step checked by what the fake speaker received (the fake prints a line for each change it takes).
-# egui's controls can't be driven through uiautomator by id, but each button has its words in the tree, as the sound button does.
+# 6c. The four phone screens (#229): sleep timer, alarms, queue and favourites, each opened with one step taken on it, and the step checked by what
+# the fake speaker received (the fake prints a line for each change it takes). Sleep is a place of the bar; alarms and favourites are rows of
+# More; the queue is opened from Playing. egui's controls can't be driven through uiautomator by id, but each has its words in the tree.
 # The fake is the tests' own fake speaker on this computer: nothing here reaches a real speaker or the internet. Favourites go
 # last: playing one changes what the fake plays. At the end the fake is put back as it started, for the steps after this one.
 echo "phone screens: sleep timer, alarms, queue and favourites"
@@ -532,19 +549,35 @@ fake_acts() { grep -c -- "fake speaker: asked $1\$" "$FAKE_LOG" 2>/dev/null; }
 removes() { grep -c -- 'fake speaker: asked RemoveTrack' "$FAKE_LOG" 2>/dev/null; }
 more_removes() { [ "$(removes)" -gt "$1" ]; }
 more_acts() { [ "$(fake_acts "$1")" -gt "$2" ]; }
-# open_screen <button> <something that screen shows>
-open_screen() {
-  wait_for 60 "the room screen's $1 button is tapped" tap_scrolled "$1"
-  wait_for 60 "the $1 screen is up and shows $2" has_control "$2"
-  adb exec-out screencap -p > "$OUT/screen-$(echo "$1" | tr ' ' '-').png" 2>/dev/null || true
+shot() { adb exec-out screencap -p > "$OUT/screen-$1.png" 2>/dev/null || true; }
+# open_page <row of More> <screen it opens> <something that screen shows>: More from the bar, then the row
+open_page() {
+  wait_for 60 "the More place of the bar is tapped" tap_bar more
+  wait_for 60 "the More screen is up" on_screen more
+  shot more
+  wait_for 60 "the $1 row of More is tapped" tap_scrolled "$1"
+  wait_for 60 "the $2 screen is up (its heading)" on_screen "$2"
+  wait_for 60 "the $2 screen shows $3" has_control "$3"
+  shot "$2"
 }
+# back_to_room: the Playing place of the bar, from wherever the step left
 back_to_room() {
-  wait_for 60 "the back button is tapped" tap_scrolled back
-  wait_for 60 "the room screen is back" has_control sound
+  wait_for 60 "the Playing place of the bar is tapped" tap_bar playing
+  wait_for 60 "Playing is back" on_screen playing
+}
+# back_from <screen>: the phone's Back goes one page back: from a page under More to More, and from More to Playing
+back_once() {
+  before=$(back_lines 'back: one screen back')
+  adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the $1 screen"
+  wait_for 30 "Back on the $1 screen went to $2" on_screen "$2"
+  [ "$(back_lines 'back: one screen back')" -gt "$before" ] || fail "$2 came up, but the app did not log that it took Back"
 }
 
-# the sleep timer: 30 min is the second of the lengths
-open_screen "sleep timer" "30 min"
+# the sleep timer: a place of the bar. 30 min is the second of the lengths
+wait_for 60 "the Sleep place of the bar is tapped" tap_bar sleep
+wait_for 60 "the sleep screen is up (its heading, not the word in the bar)" on_screen sleep
+wait_for 60 "the sleep screen shows 30 min" has_control "30 min"
+shot sleep
 asks=$(fake_acts ConfigureSleepTimer)
 wait_for 60 "the 30 min button is tapped" tap_scrolled "30 min"
 wait_for 60 "the fake speaker was asked for a sleep timer" more_acts ConfigureSleepTimer "$asks"
@@ -552,16 +585,21 @@ wait_for 30 "the fake speaker holds a sleep timer of 30 minutes" fake_said "Slee
 wait_for 30 "the sleep screen shows the time left" has_control "30 min left"
 back_to_room
 
-# the alarms: the fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
-open_screen "alarms" "remove"
+# the alarms: a row of More. The fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
+open_page "alarms" alarms "remove"
 asks=$(fake_acts UpdateAlarm)
 wait_for 60 "the alarm's on button is tapped" tap_scrolled on
 wait_for 60 "the fake speaker was asked to change the alarm" more_acts UpdateAlarm "$asks"
 wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=0$"
-back_to_room
+# Back goes one page back from a page under More, and from More to Playing
+back_once alarms more
+back_once more playing
 
-# the queue: take the first track out, after the question
-open_screen "queue" "remove"
+# the queue: opened from Playing. Take the first track out, after the question
+wait_for 60 "the queue button on Playing is tapped" tap_scrolled "queue"
+wait_for 60 "the queue screen is up (its heading)" on_screen queue
+wait_for 60 "the queue screen shows remove" has_control "remove"
+shot queue
 asks=$(removes)
 wait_for 60 "the first remove button is tapped" tap_scrolled remove
 wait_for 60 "the screen asks first" has_control "yes, remove this track"
@@ -569,15 +607,24 @@ wait_for 60 "the screen asks first" has_control "yes, remove this track"
 wait_for 60 "the yes button is tapped" tap_scrolled "yes, remove this track"
 wait_for 60 "the fake speaker was asked to take a track out" more_removes "$asks"
 wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"
-back_to_room
+back_once queue playing
 
-# the favourites: a radio station plays at once (a playlist would ask about the queue first)
-open_screen "favourites" "Radio 2"
+# the favourites: a row of More. A radio station plays at once (a playlist would ask about the queue first)
+open_page "favourites" favourites "Radio 2"
 asks=$(fake_acts SetAVTransportURI)
 wait_for 60 "the radio station is tapped" tap_scrolled "Radio 2"
 wait_for 60 "the fake speaker was told to load the station" more_acts SetAVTransportURI "$asks"
 wait_for 30 "the fake speaker holds the station" fake_said "TrackURI=x-sonosapi-stream:s6534"
-back_to_room
+# the small player is up on every screen but Playing: it shows the song, and a tap beside its pause button opens Playing
+tap_mini() {
+  ui_dump "$OUT/ui.xml" || return 1
+  spot=$($UI mini "$OUT/ui.xml" "$PKG") || return 1
+  set -- $spot
+  adb shell input tap "$1" "$2"
+}
+shot small-player
+wait_for 30 "a tap beside the pause button of the small player (above the bar) is made" tap_mini
+wait_for 30 "Playing is up after the tap on the small player" on_screen playing
 
 adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on one of the four phone screens"
 # put the fake back as it started: the steps after this one expect the Spotify track

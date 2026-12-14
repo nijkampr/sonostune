@@ -173,5 +173,106 @@ class AboveIme(unittest.TestCase):
         self.assertNotIn("lies under", run_above_ime((57, 856, 786, 982), window)[1])
 
 
+def room_tree(controls):
+    """A phone upright, 1080x2400. Each control: (name, (left, top, right, bottom), pressable, selected)."""
+    node = '<node text="%s" resource-id="" class="android.widget.TextView" package="p" content-desc="" clickable="%s" selected="%s" bounds="[%d,%d][%d,%d]"/>'
+    inner = "".join(node % ((name, str(press).lower(), str(sel).lower()) + box) for name, box, press, sel in controls)
+    return ('<hierarchy rotation="0"><node text="" resource-id="" class="android.widget.FrameLayout" package="p" content-desc="" '
+            'bounds="[0,0][1080,2400]">' + inner + "</node></hierarchy>")
+
+
+def bar(selected, top=2190):
+    """The bar: four places, each 270 wide and 147 tall (56 dp at 2.625), above the gesture bar."""
+    return [(name.capitalize(), (i * 270, top, (i + 1) * 270, top + 147), True, name == selected) for i, name in enumerate(ui.BAR)]
+
+
+MINI = [("open the player", (0, 2043, 900, 2190), True, False), ("Pause", (900, 2043, 1080, 2190), True, False)]
+HEAD = (40, 150, 600, 230)
+
+
+def run_ui(command, controls, *args):
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ui.xml")
+        with open(path, "w") as f:
+            f.write(room_tree(controls))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = command(path, "p", *args)
+        return code, out.getvalue().strip()
+
+
+class Screens(unittest.TestCase):
+    """The screen is known by its heading, not by a word that also stands in the bar."""
+
+    def test_sound_in_the_bar_and_in_the_heading_is_the_sound_screen_only_by_its_heading(self):
+        page = [("Sound", HEAD, False, False), ("Bass", (40, 400, 1040, 520), False, False)]
+        self.assertEqual(run_ui(ui.which_screen, page + bar("sound") + MINI), (0, "sound"))
+        # the bar alone says Sound too, and says nothing of which screen is up: the heading is what counts
+        self.assertEqual(run_ui(ui.which_screen, bar("sound")), (1, ""))
+
+    def test_the_selected_place_alone_tells_playing_apart(self):
+        room = [("Evening Drive", HEAD, True, False), ("Lantern", (40, 400, 1040, 520), False, False)]
+        self.assertEqual(run_ui(ui.which_screen, room + bar("playing")), (0, "playing"))
+        # a bar with another place selected and no heading is not Playing
+        self.assertEqual(run_ui(ui.which_screen, room + bar("sound")), (1, ""))
+
+    def test_the_queue_has_its_own_heading_though_Playing_is_selected(self):
+        page = [("queue", HEAD, False, False)]
+        self.assertEqual(run_ui(ui.which_screen, page + bar("playing") + MINI), (0, "queue"))
+
+    def test_a_row_of_more_that_has_the_name_of_a_page_is_not_that_page(self):
+        # the row is pressable, the heading of the page is not
+        more = [("more", HEAD, False, False), ("alarms", (40, 400, 1040, 540), True, False), ("rooms", (40, 540, 1040, 680), True, False)]
+        self.assertEqual(run_ui(ui.which_screen, more + bar("more") + MINI), (0, "more"))
+        alarms = [("alarms", HEAD, False, False)]
+        self.assertEqual(run_ui(ui.which_screen, alarms + bar("more") + MINI), (0, "alarms"))
+
+    def test_a_heading_in_the_fixed_area_does_not_count(self):
+        # the song in the small player is called Sound, say: it is under the fixed area's top
+        song = [("Sound", (200, 2060, 800, 2120), False, False)]
+        self.assertEqual(run_ui(ui.which_screen, song + bar("playing") + MINI), (0, "playing"))
+
+    def test_without_a_bar_no_screen_is_known(self):
+        # the address screen, the list of rooms and a running measurement have no bar
+        self.assertEqual(run_ui(ui.which_screen, [("Sound", HEAD, False, False), ("connect", (40, 900, 600, 1000), True, False)]), (1, ""))
+        # four pressable words that are not in one row are no bar
+        scattered = [(n.capitalize(), (0, 300 * i, 200, 300 * i + 100), True, False) for i, n in enumerate(ui.BAR)]
+        self.assertEqual(run_ui(ui.which_screen, scattered), (1, ""))
+
+
+class FixedArea(unittest.TestCase):
+    def test_the_fixed_area_starts_at_the_small_player_or_at_the_bar(self):
+        self.assertEqual(run_ui(ui.fixed_top_of, bar("playing")), (0, "2190"))
+        self.assertEqual(run_ui(ui.fixed_top_of, bar("sound") + MINI), (0, "2043"))
+        self.assertEqual(run_ui(ui.fixed_top_of, [("connect", (40, 900, 600, 1000), True, False)]), (0, "0"))
+
+    def test_find_skips_the_bar_and_the_small_player(self):
+        page = [("Sound", HEAD, False, False)]
+        self.assertEqual(run_ui(ui.find, bar("sound") + MINI + page, ["sound"]), (0, "320 190"))
+        # the bar's own place is found by the bar command
+        self.assertEqual(run_ui(ui.bar_place, page + bar("playing"), "Sound"), (0, "405 2263"))
+        self.assertEqual(run_ui(ui.bar_place, page, "Sound"), (1, ""))
+        # only a control that is in the fixed area has nothing on the page to find
+        self.assertEqual(run_ui(ui.find, bar("sound"), ["sound"])[0], 1)
+
+    def test_the_small_players_open_button_is_found_by_its_own_command(self):
+        self.assertEqual(run_ui(ui.mini_place, bar("sound") + MINI), (0, "450 2116"))
+        self.assertEqual(run_ui(ui.mini_place, bar("sound")), (1, ""))
+
+    def test_a_control_scrolled_under_the_small_player_is_down_and_never_tapped(self):
+        # 2100 is about 87% of the height: the old rule would have tapped it, on the small player's pause button
+        under = [("30 min", (40, 2060, 1040, 2180), True, False)]
+        self.assertEqual(run_ui(ui.place, under + bar("sleep") + MINI, 2400, ["30 min"]), (3, "down"))
+        above = [("30 min", (40, 1900, 1040, 2020), True, False)]
+        self.assertEqual(run_ui(ui.place, above + bar("sleep") + MINI, 2400, ["30 min"]), (0, "540 1960"))
+        # without a small player the page reaches down to the bar
+        self.assertEqual(run_ui(ui.place, under + bar("sleep"), 2400, ["30 min"]), (0, "540 2120"))
+
+    def test_place_takes_the_pages_control_and_not_the_bars_of_the_same_name(self):
+        row = [("sound", (40, 700, 1040, 840), True, False)]
+        self.assertEqual(run_ui(ui.place, bar("more") + row, 2400, ["sound"]), (0, "540 770"))
+        self.assertEqual(run_ui(ui.place, bar("more"), 2400, ["sound"]), (1, ""))
+
+
 if __name__ == "__main__":
     unittest.main()
