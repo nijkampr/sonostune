@@ -29,6 +29,11 @@ const BUBBLE_RISE: f32 = 52.0;
 /// The switch itself, and the room between it and the word On or Off.
 const SWITCH: Vec2 = egui::vec2(44.0, 28.0);
 const SIDE: f32 = 12.0;
+/// The value in the header of a slider, and above the finger: mono 16, over the 14 the design asks for at the least.
+const VALUE_SIZE: f32 = 16.0;
+/// The room above a slider's name, and below it before its row: the name sits with its own row, not with the one above.
+const ABOVE_NAME: f32 = 10.0;
+const BELOW_NAME: f32 = 4.0;
 
 /// Where the parts of a slider's row are: the minus, the plus, the line between them, and the two ends the thumb's centre moves between.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,11 +120,16 @@ fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
 pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> Response {
     let id = ui.make_persistent_id(("phone-slider", name));
     let width = ui.available_width();
-    let text = |v: i64| mono_sized(show(v), 12.0).color(PAPER);
+    let text = |v: i64| mono_sized(show(v), VALUE_SIZE).color(PAPER);
     // the name takes what the widest value leaves, and wraps; the value is at the right end
     let widest = [min, max, *value].into_iter().map(|v| width_of(ui, text(v))).fold(0.0, f32::max);
     let name_galley = galley(ui, mono_sized(name, 12.0), Some((width - widest - 2.0 * SIDE).max(24.0)));
-    let (header, _) = ui.allocate_exact_size(egui::vec2(width, name_galley.size().y), Sense::hover());
+    // the name belongs to its own row: twice the room above it that there is below it
+    ui.add_space(ABOVE_NAME);
+    let value_height = galley(ui, text(*value), None).size().y;
+    let header_height = name_galley.size().y.max(value_height);
+    let (header, _) = ui.allocate_exact_size(egui::vec2(width, header_height), Sense::hover());
+    ui.add_space(BELOW_NAME - ui.spacing().item_spacing.y);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
     let lay = row(rect);
     let cy = rect.center().y;
@@ -212,9 +222,9 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
 
     // the header: the name at the left, the value at the right, in one style
     let painter = ui.painter();
-    painter.galley(header.min, name_galley, MUTED);
+    painter.galley(egui::pos2(header.left(), header.center().y - name_galley.size().y / 2.0), name_galley, MUTED);
     let value_galley = galley(ui, text(*value), None);
-    painter.galley(egui::pos2(header.right() - value_galley.size().x, header.top()), value_galley, PAPER);
+    painter.galley(egui::pos2(header.right() - value_galley.size().x, header.center().y - value_galley.size().y / 2.0), value_galley, PAPER);
 
     // the line, what is filled, and the mark at zero
     painter.rect_filled(Rect::from_min_max(egui::pos2(lay.track.left(), cy - RAIL / 2.0), egui::pos2(lay.track.right(), cy + RAIL / 2.0)), 2, EDGE);
@@ -239,7 +249,7 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
     // the value above the finger, on top of everything else, so that nothing it reaches over hides it
     if held {
         let bubble = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, id.with("bubble")));
-        let g = galley(ui, mono_sized(&shown, 14.0).color(PAPER), None);
+        let g = galley(ui, mono_sized(&shown, VALUE_SIZE).color(PAPER), None);
         let size = egui::vec2((g.size().x + 20.0).max(44.0), 32.0);
         let screen = ui.ctx().content_rect();
         let cx = x.clamp(screen.left() + size.x / 2.0 + 4.0, screen.right() - size.x / 2.0 - 4.0);
@@ -282,9 +292,10 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
 fn step_button(ui: &egui::Ui, r: &Response, plus: bool, at_limit: bool) {
     let painter = ui.painter();
     let down = r.is_pointer_button_down_on();
-    let stroke = if at_limit { LINE } else if r.hovered() { MUTED } else { EDGE };
+    // at the end of the range the button stays where it is and only dims: the sign is MUTED instead of PAPER and the outline is the faint one
+    let stroke = if at_limit { DIM } else if r.hovered() { MUTED } else { EDGE };
     painter.rect(r.rect, 2, if down && !at_limit { LINE } else { INK }, Stroke::new(1.0, stroke), StrokeKind::Inside);
-    let sign = if at_limit { DIM } else { PAPER };
+    let sign = if at_limit { MUTED } else { PAPER };
     let c = r.rect.center();
     painter.rect_filled(Rect::from_center_size(c, egui::vec2(16.0, 2.0)), 0, sign);
     if plus {
@@ -839,13 +850,53 @@ mod tests {
     }
 
     #[test]
-    fn the_name_and_the_value_are_in_one_style() {
+    fn the_name_and_the_value_are_both_mono_and_the_value_is_16() {
         let mut b = Bench::new(400.0, 2);
         b.settle();
-        let sizes: Vec<(String, f32)> = b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).filter_map(|s| match s { Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.job.sections[0].format.font_id.size)), _ => None }).collect();
-        let size = |what: &str| sizes.iter().find(|(t, _)| t == what).unwrap_or_else(|| panic!("{what} is not drawn: {sizes:?}")).1;
-        assert_eq!(size("BASS"), size("+2"));
-        assert!(size("+2") >= 12.0, "the smallest text anywhere is 12");
+        let fonts: Vec<(String, f32, egui::FontFamily)> = b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).filter_map(|s| match s { Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.job.sections[0].format.font_id.size, t.galley.job.sections[0].format.font_id.family.clone())), _ => None }).collect();
+        let font = |what: &str| fonts.iter().find(|(t, ..)| t == what).unwrap_or_else(|| panic!("{what} is not drawn: {fonts:?}")).clone();
+        assert_eq!(font("BASS").2, font("+2").2, "one font for both");
+        assert!(font("BASS").1 >= 12.0, "the smallest text anywhere is 12");
+        assert_eq!(font("+2").1, 16.0, "the value is mono 16");
+    }
+
+    #[test]
+    fn a_slider_name_sits_closer_to_its_own_row_than_to_the_row_above() {
+        let ctx = fresh();
+        let (out, rows) = in_window(400.0, vec![], &ctx, |ui| {
+            let (mut a, mut b) = (0, 0);
+            let first = slider(ui, "bass", &mut a, -10, 10, SHOW).rect;
+            let second = slider(ui, "treble", &mut b, -10, 10, SHOW).rect;
+            (first, second)
+        });
+        let (first, second) = rows.unwrap();
+        let name = out.shapes.iter().flat_map(|c| match &c.shape { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).find_map(|s| match s { Shape::Text(t) if t.galley.text() == "TREBLE" => Some(t.visual_bounding_rect()), _ => None }).expect("the second name is drawn");
+        let (above, below) = (name.top() - first.bottom(), second.top() - name.bottom());
+        assert!(below > 0.0 && above >= 1.6 * below, "{above} above the name and {below} below it");
+        assert!(above <= 2.6 * below, "about two to one, not far apart: {above} and {below}");
+    }
+
+    #[test]
+    fn minus_and_plus_at_the_end_of_the_range_stay_in_view_and_only_dim() {
+        let signs = |value: i64| {
+            let mut b = Bench::new(400.0, value);
+            b.settle();
+            let lay = b.lay();
+            let shapes: Vec<Shape> = b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).collect();
+            let at = |button: Rect| -> (bool, Option<Color32>) {
+                let outline = shapes.iter().any(|s| matches!(s, Shape::Rect(r) if (r.rect.size() - button.size()).abs().max_elem() < 0.01 && (r.rect.center() - button.center()).length() < 0.5));
+                let sign = shapes.iter().find_map(|s| match s { Shape::Rect(r) if (r.rect.center() - button.center()).length() < 0.5 && r.rect.width() == 16.0 && r.rect.height() == 2.0 => Some(r.fill), _ => None });
+                (outline, sign)
+            };
+            (at(lay.minus), at(lay.plus))
+        };
+        let (minus, plus) = signs(-10);
+        assert_eq!(minus, (true, Some(MUTED)), "the minus at the bottom is still drawn, dimmed");
+        assert_eq!(plus, (true, Some(PAPER)), "the plus is as bright as ever");
+        let (minus, plus) = signs(10);
+        assert_eq!((minus, plus), ((true, Some(PAPER)), (true, Some(MUTED))));
+        let (minus, plus) = signs(0);
+        assert_eq!((minus.1, plus.1), (Some(PAPER), Some(PAPER)));
     }
 
     #[test]

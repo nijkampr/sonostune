@@ -1276,6 +1276,13 @@ impl Session {
         (self.mirror.level(s), self.pending.get(&s).and_then(|(v, _)| if let Value::Level(l) = v { Some(*l) } else { None }))
     }
 
+    /// Change what the sound screen believes of the speaker, and keep the next read of it from putting it back for a while (tests).
+    #[cfg(test)]
+    pub(super) fn pretend(&mut self, change: impl FnOnce(&mut crate::domain::State)) {
+        change(&mut self.mirror);
+        self.last_edit = Instant::now();
+    }
+
     /// What is waiting to be sent for a setting (tests).
     #[cfg(test)]
     pub(super) fn waiting(&self, s: Setting) -> Option<Value> {

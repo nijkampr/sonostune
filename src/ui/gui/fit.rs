@@ -120,6 +120,7 @@ fn every_screen() {
         });
     }
     problems.extend(the_sound_screen(&mut session));
+    problems.extend(undo_looks(&mut session));
     // the screens before a room is open: the list of rooms, the search that found nothing, and the rooms kept from last time
     for language in ["en", "nl"] {
         in_language(language, || {
@@ -172,6 +173,82 @@ fn settled_with_names(window: &narrow::Window, session: &mut Session, points: f3
         frame = window.frame_at(points, vec![], &mut |ui| page(ui, session, points));
     }
     frame
+}
+
+/// The modes only for what the speaker has: no night mode or speech without a TV input, a Trueplay switch that can't be pressed until the
+/// room is tuned, and a tap on the music mode that is already chosen sends nothing. Draws the sound screen of a speaker made to be so.
+fn the_modes_follow_the_speaker(window: &narrow::Window, session: &mut Session, language: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let (night, trueplay, low) = (msg!("window-mode-night"), msg!("window-mode-trueplay"), msg!("window-speech-low"));
+    let (ambient, full) = (msg!("window-music-ambient"), msg!("window-music-full"));
+    // no TV input
+    session.pretend(|s| s.caps.tv = false);
+    let frame = settled_with_names(window, session, 400.0, Screen::Sound);
+    for name in [&night, &low] {
+        if named(&frame, name).is_some() {
+            problems.push(format!("{language}: a speaker without a TV input shows {name:?}"));
+        }
+    }
+    if named(&frame, &msg!("window-mode-loudness")).is_none() {
+        problems.push(format!("{language}: the loudness switch went with the TV"));
+    }
+    session.pretend(|s| s.caps.tv = true);
+    let frame = settled_with_names(window, session, 400.0, Screen::Sound);
+    for name in [&night, &low] {
+        if named(&frame, name).is_none() {
+            problems.push(format!("{language}: a speaker with a TV input does not show {name:?}"));
+        }
+    }
+    // not tuned: the switch is there, and can't be pressed; tuned: it can
+    for (tuned, state) in [(false, crate::domain::Trueplay::NotTuned), (true, crate::domain::Trueplay::Off)] {
+        session.pretend(|s| s.trueplay = state);
+        let frame = settled_with_names(window, session, 400.0, Screen::Sound);
+        match named(&frame, &trueplay) {
+            Some(n) if n.is_disabled() == !tuned => {}
+            other => problems.push(format!("{language}: Trueplay with tuned = {tuned}: {other:?}")),
+        }
+        if !tuned {
+            tap_named(window, session, &trueplay, &frame);
+            if session.waiting(Setting::Trueplay).is_some() {
+                problems.push(format!("{language}: a tap on a Trueplay that is not tuned queued something"));
+            }
+        }
+    }
+    // the music mode: a tap on the one that is chosen sends nothing, a tap on the other one does
+    session.pretend(|s| {
+        s.caps.surrounds = true;
+        s.music_mode = Some(crate::domain::setting::MusicMode::Ambient);
+    });
+    let frame = settled_with_names(window, session, 400.0, Screen::Sound);
+    if named(&frame, &ambient).is_none() || named(&frame, &full).is_none() {
+        problems.push(format!("{language}: the music mode choices are not shown for a speaker with surrounds"));
+    } else {
+        tap_named(window, session, &ambient, &frame);
+        if let Some(v) = session.waiting(Setting::MusicMode) {
+            problems.push(format!("{language}: a tap on the chosen music mode queued {v:?}"));
+        }
+        tap_named(window, session, &full, &frame);
+        if session.waiting(Setting::MusicMode) != Some(Value::MusicMode(crate::domain::setting::MusicMode::Full)) {
+            problems.push(format!("{language}: a tap on the other music mode queued {:?}", session.waiting(Setting::MusicMode)));
+        }
+    }
+    problems
+}
+
+/// Undo keeps its old look (a button as wide as the screen) on the room screen, and has the new one (words with a line under them) on the sound screen.
+fn undo_looks(session: &mut Session) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (screen, wide) in [(Screen::Room, true), (Screen::Sound, false)] {
+        session.open_screen(screen);
+        let window = narrow::Window::new();
+        let frame = settled_with_names(&window, session, 400.0, screen);
+        let width = named(&frame, &msg!("window-undo")).or_else(|| named(&frame, &msg!("window-undo").to_uppercase())).and_then(|n| n.bounds()).map(|b| b.x1 - b.x0);
+        match width {
+            Some(w) if (w > 300.0) == wide => {}
+            other => problems.push(format!("{screen:?}: Undo is {other:?} points wide, and should be {}", if wide { "as wide as the screen" } else { "as wide as its words" })),
+        }
+    }
+    problems
 }
 
 /// Tap the middle of the control a screen reader knows by this name. False when it is not there.
@@ -253,6 +330,7 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
             } else {
                 problems.push(format!("{language}: the speech choices are not on the sound screen"));
             }
+            problems.extend(the_modes_follow_the_speaker(&window, session, language));
             if named(&frame, &msg!("window-undo")).map(|n| n.role()) != Some(Role::Button) {
                 problems.push(format!("{language}: Undo is not a button with its name"));
             }
