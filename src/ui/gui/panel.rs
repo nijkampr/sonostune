@@ -150,6 +150,8 @@ enum Cmd {
     Set(Setting, Value, bool),
     Profile(String),
     Save(String),
+    /// Remove a saved profile, after the person said yes to the question.
+    Remove(String),
     /// A shared profile text, and the name to save it under if the person typed one.
     Import(String, String),
     Undo,
@@ -637,6 +639,8 @@ pub struct Session {
     synced: bool,
 
     saved: Vec<String>,
+    /// The question before a saved profile is removed.
+    removing: super::profile_remove::Remove,
     new_name: String,
     /// The room and the profile a tag is being written for (#145), so what the phone says about it can name them.
     tag_for: Option<(String, String)>,
@@ -1081,6 +1085,7 @@ impl Session {
                             settle.once_settled(VOLUME_WAIT, || control::apply_profile(&*sp, &*store, &n))
                         }
                         Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
+                        Cmd::Remove(n) => control::remove_profile(&*store, &n),
                         Cmd::Import(text, name) => share::import(Some(&*sp), &*store, &text, Some(&name)),
                         Cmd::BackUp(_) | Cmd::PlanRestore(_) if crate::adapters::demo::active() => Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into()),
                         Cmd::BackUp(folder) => rooms_on_network(&sp.player().address)
@@ -1219,6 +1224,7 @@ impl Session {
             last_edit: Instant::now() - Duration::from_secs(10),
             synced: false,
             saved: saved_profiles(),
+            removing: Default::default(),
             new_name: String::new(),
             tag_for: None,
             shared_text: String::new(),
@@ -1745,6 +1751,9 @@ impl Session {
             self.asking = Some(ask);
         }
         self.replace_dialog(&ctx);
+        if let Some(name) = self.removing.dialog(&ctx) {
+            self.send(Cmd::Remove(name));
+        }
         while let Ok(ask) = self.session_rx.try_recv() {
             self.session_asking = Some(ask);
         }
@@ -2834,7 +2843,7 @@ impl Session {
                 ui.label(mono(msg!("window-profiles-yours")));
                 ui.add_space(4.0);
                 for name in &self.saved {
-                    if toggle(ui, name, false).clicked() {
+                    if self.removing.pair(ui, name) {
                         apply = Some(name.clone());
                     }
                 }

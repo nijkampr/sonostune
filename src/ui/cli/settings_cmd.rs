@@ -101,6 +101,28 @@ pub(super) fn import_room(room: Option<&str>) -> share::Room {
     .unwrap_or(share::Room::Unchecked)
 }
 
+/// `remove`: take a saved profile away. Nothing is asked of a speaker, so no room is needed. What can't be removed (a built-in
+/// profile, one that isn't saved, one a rule uses) is said first, so the question is only asked when the answer matters.
+/// At a keyboard it asks; anywhere else (a script, a pipe, `--json`) it needs `--yes` and stops with `needs_yes` without it.
+pub(super) fn remove_profile_cmd(store: &dyn Store, name: &str, yes: bool, json: bool) -> R<String> {
+    remove_profile_from(store, name, yes, json, std::io::stdin().is_terminal(), &mut std::io::stdin().lock())
+}
+
+/// [remove_profile_cmd] with the terminal and its input given, so a test can be at a keyboard. `--json` never asks, not even at a
+/// terminal: a question on the screen would break the one line of JSON a script reads.
+pub(super) fn remove_profile_from(store: &dyn Store, name: &str, yes: bool, json: bool, terminal: bool, input: &mut dyn std::io::BufRead) -> R<String> {
+    control::can_remove_profile(store, name)?;
+    if !yes {
+        if json {
+            return Err(Coded::boxed(Code::NeedsYes, needs_yes()));
+        }
+        if !ask_from(&msg!("cli-remove-ask", name = name), terminal, input)? {
+            return Ok(msg!("cli-remove-cancelled"));
+        }
+    }
+    control::remove_profile(store, name)
+}
+
 /// A profile now, or with `--for` for a while. The length is read before anything is looked for on the network.
 pub(super) fn apply_or_hold(room: Option<&str>, store: &FileStore, name: &str, hold: &Hold) -> R<()> {
     match &hold.for_a_while {

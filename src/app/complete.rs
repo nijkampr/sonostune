@@ -12,6 +12,8 @@ pub enum Values {
     Fixed(Vec<String>),
     Rooms,
     Profiles,
+    /// Only the profiles that were saved: the built-in ones can't be removed, so they are never offered for it.
+    SavedProfiles,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +54,13 @@ pub fn profile_names(store: &dyn Store) -> Vec<String> {
     names
 }
 
+/// The profiles that were saved, A to Z.
+pub fn saved_profile_names(store: &dyn Store) -> Vec<String> {
+    let mut names = store.saved_profiles();
+    sort_unique(&mut names);
+    names
+}
+
 fn sort_unique(names: &mut Vec<String>) {
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
@@ -88,6 +97,7 @@ pub fn candidates(root: &Node, store: &dyn Store, words: &[String], current: &st
             Values::Fixed(list) => list.clone(),
             Values::Rooms => room_names(store),
             Values::Profiles => profile_names(store),
+            Values::SavedProfiles => saved_profile_names(store),
         }
     };
     let starting = |all: Vec<String>, prefix: &str, ignore_case: bool| -> Vec<String> {
@@ -149,6 +159,7 @@ mod tests {
             cmd("volume", global(), vec![pos(Values::Free)], vec![]),
             cmd("use", global(), vec![pos(Values::Rooms)], vec![]),
             cmd("profile", [global(), vec![opt(&["--for"], Some(Values::Free))]].concat(), vec![pos(Values::Profiles)], vec![]),
+            cmd("remove", [global(), vec![opt(&["--yes", "-y"], None)]].concat(), vec![pos(Values::SavedProfiles)], vec![]),
             cmd("trueplay", global(), vec![pos(Values::Fixed(vec!["on".into(), "off".into()]))], vec![]),
             cmd("alarm", global(), vec![], vec![cmd("add", global(), vec![pos(Values::Free)], vec![]), cmd("list", global(), vec![], vec![])]),
             ls,
@@ -172,7 +183,7 @@ mod tests {
 
     #[test]
     fn commands_are_offered_by_their_first_letters_and_nothing_else_is() {
-        assert_eq!(ask("sonostune", "").len(), 6);
+        assert_eq!(ask("sonostune", "").len(), 7);
         assert_eq!(ask("sonostune", "pro"), ["profile", "profiles"]);
         assert!(ask("sonostune", "zzz").is_empty());
     }
@@ -201,7 +212,7 @@ mod tests {
         assert_eq!(ask("sonostune use", ""), ["Kitchen", "Living Room"]);
         assert_eq!(ask("sonostune use", "k"), ["Kitchen"]);
         // "--room=k" is a finished word: a command comes next
-        assert_eq!(ask("sonostune --room=k", "").len(), 6);
+        assert_eq!(ask("sonostune --room=k", "").len(), 7);
         assert_eq!(ask("sonostune", "--room=K"), ["--room=Kitchen"]);
     }
 
@@ -211,6 +222,14 @@ mod tests {
         assert_eq!(ask("sonostune profile", "m"), ["movie night", "music"]);
         // the room a value belongs to is done with: the next word is a plain word again
         assert_eq!(ask("sonostune profile film", "").len(), 0);
+    }
+
+    #[test]
+    fn remove_offers_only_the_saved_profiles() {
+        assert_eq!(ask("sonostune remove", ""), ["movie night"]);
+        assert_eq!(ask("sonostune remove", "f"), Vec::<String>::new(), "film is built in and can't be removed");
+        assert_eq!(ask("sonostune remove", "MOV"), ["movie night"]);
+        assert!(ask("sonostune remove \"movie night\"", "").is_empty(), "one name only");
     }
 
     #[test]

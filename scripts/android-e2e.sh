@@ -249,6 +249,7 @@ task_id() {
 }
 : > "$OUT/swipe.txt"
 swiped=no
+task_gone=no
 # The card of the most recent app sits in the middle; flick it up and off the screen. Different speeds and
 # start points, since the card needs a fast enough swipe, and the recents screen is not always ready.
 # E2E_SKIP_FLICKS=1 skips the flicks, to try the task removal below by itself (a debug switch, see android/README.md).
@@ -273,8 +274,25 @@ else
       fi
       echo "attempt $attempt (flick $from_y to $to_y in $ms ms): the window is still there" | tee -a "$OUT/swipe.txt"
       adb exec-out screencap -p > "$OUT/recents-after-$attempt.png" 2>/dev/null || true
+      # a flick that removed the task leaves nothing to flick at: stop, and look for the destroy below. Only when
+      # dumpsys answered and the task is not in it: an empty answer says nothing about the task.
+      tid=$(task_id)
+      if [ -s "$OUT/activities.txt" ] && [ -z "$tid" ]; then
+        echo "attempt $attempt: the app's task is gone, so no more flicks" | tee -a "$OUT/swipe.txt"
+        task_gone=yes
+        break 2
+      fi
     done
   done
+fi
+if [ "$task_gone" = yes ]; then
+  # the flick worked on the task but the destroy line has not come: give it longer, and if it still does not, say what was seen
+  wait_destroyed 30 || {
+    pid_now=$(adb shell pidof "$PKG" | tr -d '\r')
+    frozen=$(since_mark | grep -c "freezing ${pid_now:-$main_pid} " || true)
+    fail "the app's task is gone but its destroy was never logged (APP_CMD_DESTROY): the window's process is ${pid_now:-gone}, the log says it was frozen $frozen time(s), $(adb shell settings get global cached_apps_freezer | tr -d '\r') is the freezer setting"
+  }
+  swiped=yes
 fi
 if [ "$swiped" = no ]; then
   # Swiping the card makes the system remove the app's task (the same thing as "am stack remove" on its stack), which
@@ -421,6 +439,15 @@ adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 0
 # an emulator with a hardware keyboard hides the on-screen one; a phone has none
 adb shell settings put secure show_ime_with_hard_keyboard 1
+# Android freezes the processes of stopped apps (API 36 froze the window's process after the swipe, and its destroy
+# was never logged). The freezer is read again when this setting changes (CachedAppOptimizer watches it and logs
+# "Freezer disabled", in the AOSP sources of API 34 and 36), so no restart is needed. This is the "Suspend execution
+# for cached apps" switch of the developer options.
+adb shell settings put global cached_apps_freezer disabled
+sleep 2
+echo "cached_apps_freezer setting: $(adb shell settings get global cached_apps_freezer | tr -d '\r')"
+echo "freezer in the system's own words: $(adb shell dumpsys activity settings 2>/dev/null | tr -d '\r' | grep -m 1 'use_freezer' || echo 'not listed')"
+echo "freezer log line: $(adb logcat -d | grep -m 1 'Freezer \(disabled\|enabled\)' | tr -d '\r' || true)"
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard > /dev/null 2>&1
 

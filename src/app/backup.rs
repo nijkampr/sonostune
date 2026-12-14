@@ -897,7 +897,7 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
             Undo::Set { room, setting, from } => room_at(rooms, room).and_then(|sp| sp.write(setting, from)).map(|_| true),
             Undo::Alarm(id) => clock.destroy(&id).map(|_| true),
             Undo::Profile { old: Some(old), name } => store.save_profile(&name, &old).map(|_| true),
-            // there is no way to delete a profile; a new one is harmless
+            // a profile that was new is left: it is harmless, and `remove` takes it away when the person wants
             Undo::Profile { old: None, .. } => Ok(false),
             Undo::Pins(old) => store.save_pins(&old).map(|_| true),
             Undo::Rules(old) => store.save_auto(&old).map(|_| true),

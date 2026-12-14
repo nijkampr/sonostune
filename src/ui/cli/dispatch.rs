@@ -107,6 +107,7 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Profile(ProfileCmd::Party(hold)) => apply_or_hold(room, &store, "party", &hold)?,
         Cmd::Profile(ProfileCmd::Profile { name, hold }) => apply_or_hold(room, &store, &name, &hold)?,
         Cmd::Profile(ProfileCmd::Save { name }) => println!("{}", control::save_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Profile(ProfileCmd::Remove { name, yes }) => println!("{}", remove_profile_cmd(&store, &name, yes, false)?),
         Cmd::Profile(ProfileCmd::Profiles) => {
             for (name, saved) in control::profiles(&store) {
                 let about = if saved { msg!("cli-profile-saved") } else { profile::about(&name).unwrap_or_default() };

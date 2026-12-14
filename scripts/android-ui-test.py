@@ -109,6 +109,12 @@ class ImeFrames(unittest.TestCase):
         # it covers the whole screen; only the insets say what part is drawn
         self.assertEqual(ui.ime_frames("  Window #8 Window{c6 u0 InputMethod}:\n    mFrame=[0,0][1080,2400] frame=[0,0][1080,2400]\n"), [])
 
+    def test_a_line_that_names_the_input_method_window_with_its_whole_screen_frame_is_not_the_keyboard(self):
+        # this line passes the visible=true check, so only the pattern keeps it out (it once matched InputMethod and imeInsets)
+        line = "  Window #8 Window{c6d06d2 u0 InputMethod}: frame=[0,0][1080,2400] visible=true\n"
+        self.assertEqual(ui.ime_frames(line), [])
+        self.assertEqual(ui.ime_frames(SHOWING + line), [(0, 1517, 1080, 2400)])
+
     def test_a_keyboard_that_is_not_visible_gives_no_frame(self):
         self.assertEqual(ui.ime_frames("        InsetsSource id=3 type=ime frame=[0,1517][1080,2400] visible=false flags=\n"), [])
         self.assertEqual(ui.ime_frames(HIDDEN), [])
