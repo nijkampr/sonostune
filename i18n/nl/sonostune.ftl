@@ -3844,7 +3844,7 @@ net-guard = Het netwerk is uitgezet omdat { $var } is ingesteld, dus er is niets
 ceiling-bad = '{ $raw }' is geen volumegrens. Typ een getal van 1 tot 100, of off om de grens weg te halen.
 # { $room } is a room name. { $level } is the ceiling. { $command } is a command to type: keep it exactly as it is.
 # { $service } is a command to type: keep it exactly as it is.
-ceiling-set = Het volume in { $room } komt niet boven { $level }. Dit werkt alleen zolang sonostune draait: laat het venster open, voer { $command } uit en laat dat draaien, of installeer de achtergronddienst met { $service }.
+ceiling-set = Het volume in { $room } blijft niet boven { $level } staan. Dit werkt alleen zolang sonostune draait: laat het venster open, voer { $command } uit en laat dat draaien, of installeer de achtergronddienst met { $service }.
 # { $volume } is the volume now. { $level } is the ceiling.
 ceiling-set-above = Het staat nu op { $volume } en gaat naar { $level } zodra sonostune meekijkt.
 # { $room } is a room name.
@@ -4294,10 +4294,10 @@ announce-leader-missing = Kon de kamer die de groep van { $room } leidt niet vin
 voice-stopped = Gestopt voordat de boodschap klaar was. Er is niets afgespeeld.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
-ceiling-set-window = Het volume in { $room } komt niet boven { $level } zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
+ceiling-set-window = Het volume in { $room } blijft niet boven { $level } staan zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
 
 # { $room } is a room name. { $level } is the ceiling. Said on the phone, which has no background service.
-ceiling-set-phone = Het volume in { $room } komt niet boven { $level } zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
+ceiling-set-phone = Het volume in { $room } blijft niet boven { $level } staan zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Regel { $number } van { $file } is geen grens. Het hoort een volume van 1 tot 100 te zijn, het id van de kamer en zijn naam. Herstel die regel, of verwijder het bestand en stel de grenzen opnieuw in.
 # { $why } is the reason the ceilings could not be read, with what to do.
