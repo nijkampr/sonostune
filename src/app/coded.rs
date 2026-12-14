@@ -38,6 +38,10 @@ pub enum Code {
     Usage,
     /// `--json` with a command that has no JSON answer.
     NotForJson,
+    /// `remove` found no saved profile with that name.
+    NoSuchProfile,
+    /// `remove` was refused because an automatic rule uses the profile. Nothing was removed.
+    ProfileInUse,
     /// A bug in sonostune.
     Bug,
     /// Anything else.
@@ -46,7 +50,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, as docs/scripts.md lists them.
-    pub const ALL: [Code; 17] = [
+    pub const ALL: [Code; 19] = [
         Code::NoSpeaker,
         Code::NoSuchRoom,
         Code::SeveralRooms,
@@ -62,6 +66,8 @@ impl Code {
         Code::UpnpOff,
         Code::Usage,
         Code::NotForJson,
+        Code::NoSuchProfile,
+        Code::ProfileInUse,
         Code::Bug,
         Code::Failed,
     ];
@@ -84,6 +90,8 @@ impl Code {
             Code::UpnpOff => "upnp_off",
             Code::Usage => "usage",
             Code::NotForJson => "not_for_json",
+            Code::NoSuchProfile => "no_such_profile",
+            Code::ProfileInUse => "profile_in_use",
             Code::Bug => "bug",
             Code::Failed => "failed",
         }

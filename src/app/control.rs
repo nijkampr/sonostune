@@ -119,6 +119,53 @@ pub fn save_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String
     Ok(msg!("control-saved", name = name))
 }
 
+/// Remove a profile the person saved. Nothing on the speaker is touched, so no speaker is asked.
+///
+/// * The four built-in profiles can't be removed, and a name that is not a saved profile says so (`no_such_profile`).
+/// * A profile an automatic rule uses stays (`profile_in_use`), and the message names the rules: a rule must never find
+///   its profile gone and fail, or switch to something else. A clock rule is one of these rules. The rules file is read
+///   first, and one that can't be read stops the removal: the rules can't be checked.
+/// * What is already on the speaker, a profile held for a while, an undo step and the note a loop keeps hold the sound
+///   itself, not the profile's name, so they go on working. A tag or a launch shortcut names the profile and is outside
+///   this program: when it is used after this, it says the profile is gone (`tag-no-profile`) and changes nothing.
+/// * Two programs at once: the file is taken away in one step, and one that is already gone is not a failure of the
+///   other program (it reads as "no such profile").
+pub fn remove_profile(store: &dyn Store, name: &str) -> R<String> {
+    can_remove_profile(store, name)?;
+    match store.remove_profile(name)? {
+        true => Ok(msg!("control-removed", name = name)),
+        false => Err(Coded::boxed(Code::NoSuchProfile, msg!("control-remove-no-profile", name = name))),
+    }
+}
+
+/// The checks of [remove_profile] without removing: the command line asks its question only when it is going to say yes.
+pub fn can_remove_profile(store: &dyn Store, name: &str) -> R<()> {
+    if profile::BUILT_IN.contains(&name.to_lowercase().as_str()) {
+        return Err(msg!("control-remove-built-in", name = name).into());
+    }
+    let saved = store.saved_profiles();
+    if !saved.iter().any(|n| n == name) {
+        // the same letters in other case: on some computers that is the same file, so it is named instead of guessed
+        return Err(match saved.iter().find(|n| n.eq_ignore_ascii_case(name)) {
+            Some(like) => Coded::boxed(Code::NoSuchProfile, msg!("control-remove-other-case", name = name, saved = like.as_str())),
+            None => Coded::boxed(Code::NoSuchProfile, msg!("control-remove-no-profile", name = name)),
+        });
+    }
+    let rules: Vec<String> = store
+        .load_auto()?
+        .rules
+        .iter()
+        .enumerate()
+        // a name that differs by case is the same file on some computers, so it counts as the same profile
+        .filter(|(_, r)| r.profile().is_some_and(|p| p.eq_ignore_ascii_case(name)))
+        .map(|(i, r)| msg!("control-remove-rule", number = ((i + 1) as i64), rule = r.says()))
+        .collect();
+    if !rules.is_empty() {
+        return Err(Coded::boxed(Code::ProfileInUse, msg!("control-remove-in-use", name = name, count = (rules.len() as i64), rules = crate::i18n::list_and(&rules))));
+    }
+    Ok(())
+}
+
 /// Every profile: (name, saved by the user?). Built-ins first.
 pub fn profiles(store: &dyn Store) -> Vec<(String, bool)> {
     let mut v: Vec<(String, bool)> = profile::BUILT_IN.iter().map(|n| (n.to_string(), false)).collect();
@@ -472,6 +519,120 @@ mod tests {
         assert!(profiles(&store).contains(&("movie night".to_string(), true)));
         assert!(save_profile(&sp, &store, "../escape").is_err());
         assert!(apply_profile(&sp, &store, "does-not-exist").unwrap_err().to_string().contains("no profile"));
+    }
+
+    #[test]
+    fn a_saved_profile_can_be_removed_and_the_speaker_is_not_touched() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        save_profile(&sp, &store, "movie night").unwrap();
+        save_profile(&sp, &store, "quiet").unwrap();
+        let before = (sp.state().sound(), sp.writes().len());
+        let said = remove_profile(&store, "movie night").unwrap();
+        assert!(said.contains("movie night") && said.contains("Nothing on the speaker changed") && !said.contains("shortcut"), "{said}");
+        assert_eq!(store.saved_profiles(), ["quiet"], "only that one is gone");
+        assert!(!profiles(&store).contains(&("movie night".to_string(), true)));
+        assert!(apply_profile(&sp, &store, "movie night").unwrap_err().to_string().contains("no profile"));
+        assert_eq!((sp.state().sound(), sp.writes().len()), before, "no speaker was read or written for the removal");
+    }
+
+    #[test]
+    fn the_built_in_profiles_and_names_that_are_not_saved_are_refused_with_their_own_code() {
+        use crate::app::coded::code_of;
+        let store = MemStore::default();
+        store.save_profile("mine", &vec![]).unwrap();
+        for name in ["film", "Music", "LATE", "party"] {
+            let e = remove_profile(&store, name).unwrap_err();
+            assert!(e.to_string().contains("one of the four profiles"), "{e}");
+            assert_eq!(code_of(&*e), Code::Failed);
+        }
+        for name in ["nothing", "../mine", "", "mine "] {
+            let e = remove_profile(&store, name).unwrap_err();
+            assert_eq!(code_of(&*e), Code::NoSuchProfile, "{name:?}");
+            assert!(e.to_string().contains("no saved profile") && e.to_string().contains("sonostune profiles"), "{e}");
+        }
+        assert_eq!(store.saved_profiles(), ["mine"], "nothing was removed");
+    }
+
+    #[test]
+    fn a_name_in_other_case_says_which_saved_name_it_looks_like_and_removes_nothing() {
+        use crate::app::coded::code_of;
+        let store = MemStore::default();
+        store.save_profile("Mixed", &vec![]).unwrap();
+        store.save_profile("other", &vec![]).unwrap();
+        for typed in ["mixed", "MIXED", "mIxEd"] {
+            let e = remove_profile(&store, typed).unwrap_err();
+            assert_eq!(code_of(&*e), Code::NoSuchProfile);
+            let said = e.to_string();
+            assert!(said.contains(&format!("'{typed}'")) && said.contains("called 'Mixed'") && said.contains("exactly"), "{said}");
+        }
+        assert_eq!(store.saved_profiles(), ["Mixed", "other"], "nothing was removed");
+        // the exact spelling works, and a name with no look-alike keeps the plain message
+        assert!(remove_profile(&store, "nothing").unwrap_err().to_string().contains("no saved profile"));
+        remove_profile(&store, "Mixed").unwrap();
+        assert_eq!(store.saved_profiles(), ["other"]);
+    }
+
+    #[test]
+    fn a_profile_that_a_rule_uses_stays_and_the_message_names_the_rules() {
+        use crate::app::coded::code_of;
+        let store = MemStore::default();
+        store.save_profile("evening", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        store.save_profile("other", &vec![(Setting::Bass, Value::Level(2))]).unwrap();
+        crate::app::auto::add(&store, &["tv", "film"]).unwrap();
+        crate::app::auto::add(&store, &["any", "22:00-23:30", "evening"]).unwrap();
+        crate::app::auto::add(&store, &["music", "other"]).unwrap();
+        let e = remove_profile(&store, "evening").unwrap_err();
+        assert_eq!(code_of(&*e), Code::ProfileInUse);
+        let said = e.to_string();
+        assert!(said.contains("'evening' is used by rule 2 (") && said.contains("so it was not removed") && said.contains("that rule first"), "{said}");
+        assert!(!said.contains("rule 1") && !said.contains("rule 3"), "only the rules that use it: {said}");
+        assert_eq!(store.saved_profiles(), ["evening", "other"], "nothing was removed");
+        // two rules: both are named, and it is said in the plural
+        crate::app::auto::add(&store, &["stereo", "evening"]).unwrap();
+        let said = remove_profile(&store, "evening").unwrap_err().to_string();
+        assert!(said.contains("rule 2 (") && said.contains("rule 4 (") && said.contains("those rules"), "{said}");
+        // a rule with the name in other letters is the same profile on a computer that does not tell them apart
+        let mut file = store.load_auto().unwrap();
+        file.rules.clear();
+        store.save_auto(&file).unwrap();
+        crate::app::auto::add(&store, &["tv", "Evening"]).unwrap_err();
+        let rule = crate::domain::auto::Rule::parse_line("tv EVENING").unwrap();
+        file.rules.push(rule);
+        store.save_auto(&file).unwrap();
+        assert_eq!(code_of(&*remove_profile(&store, "evening").unwrap_err()), Code::ProfileInUse);
+        // taking the rule away is what lets it go
+        file.rules.clear();
+        store.save_auto(&file).unwrap();
+        remove_profile(&store, "evening").unwrap();
+        assert_eq!(store.saved_profiles(), ["other"]);
+    }
+
+    #[test]
+    fn a_rules_file_that_cannot_be_read_stops_the_removal() {
+        let store = MemStore::default();
+        store.save_profile("evening", &vec![]).unwrap();
+        // the rules can't be checked, so nothing may go
+        store.fail_auto_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = remove_profile(&store, "evening").unwrap_err();
+        assert!(e.to_string().contains("auto.txt"), "{e}");
+        assert_eq!(store.saved_profiles(), ["evening"]);
+    }
+
+    #[test]
+    fn a_failed_removal_is_an_error_and_a_profile_already_gone_is_told_apart() {
+        use crate::app::coded::code_of;
+        use std::sync::atomic::Ordering;
+        let store = MemStore::default();
+        store.save_profile("evening", &vec![]).unwrap();
+        store.fail_profile_removes.store(true, Ordering::SeqCst);
+        let e = remove_profile(&store, "evening").unwrap_err();
+        assert!(e.to_string().contains("can't remove the profile 'evening'") && code_of(&*e) == Code::Failed, "{e}");
+        assert_eq!(store.saved_profiles(), ["evening"], "still there");
+        store.fail_profile_removes.store(false, Ordering::SeqCst);
+        // the port says "it was already gone" without an error, so the use case can name it
+        assert!(store.remove_profile("evening").unwrap());
+        assert!(!store.remove_profile("evening").unwrap());
+        assert_eq!(code_of(&*remove_profile(&store, "evening").unwrap_err()), Code::NoSuchProfile);
     }
 
     #[test]

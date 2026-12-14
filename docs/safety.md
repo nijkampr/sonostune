@@ -42,6 +42,8 @@ sonostune restore house.txt --yes   for scripts: no question
 - **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
 - **Anything from your account:** no tokens, no service details.
 
+**Removing a saved profile** changes nothing on a speaker. `sonostune remove <name>` (and the small × by its name in the window) asks first and can't be undone. A profile an automatic rule or clock rule uses is not removed: the message names the rules, and you change or remove them first, so a rule never finds its profile gone. A profile held for a while, an undo step and a note a killed run left keep the sound itself, not the profile's name, so they still work. A tag or launch shortcut that names the profile is outside sonostune: when it is used after the removal it says the profile is gone and changes nothing.
+
 **Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **back up** asks for a folder and **restore a backup** asks for the file, then shows the same list with **put back** and **cancel**.
 
 - **A room that is gone** (not on the network now) is skipped and named. So are its alarms.

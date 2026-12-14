@@ -65,6 +65,7 @@ sonostune late --for 2h       a profile for a while, then back (also profile eve
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
+sonostune remove evening      remove a profile you saved (asks first; --yes for scripts). The four built-in ones stay
 sonostune export evening      the profile as a short text to send to someone (--qr also draws a code for a phone)
 sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
@@ -175,7 +176,7 @@ sonostune version --check     ask GitHub once if a newer version is out, and sho
 
 ## Tab completion
 
-`sonostune completions <shell>` prints a script for bash, zsh, fish or powershell. After you load it, Tab finishes commands and options. It also finishes room names (after `--room`, `--from`, `use`, `pin` and `unpin`) and profile names (after `profile` and `export`).
+`sonostune completions <shell>` prints a script for bash, zsh, fish or powershell. After you load it, Tab finishes commands and options. It also finishes room names (after `--room`, `--from`, `use`, `pin` and `unpin`) and profile names (after `profile` and `export`, and only the ones you saved after `remove`).
 
 The names come from sonostune's own settings folder, the rooms it saw last time and the profiles you saved. Pressing Tab never asks a speaker, so it is instant. A room that sonostune has not seen yet is not offered: run `sonostune rooms` once.
 
