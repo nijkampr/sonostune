@@ -549,6 +549,10 @@ impl Store for MemoryStore {
     fn saved_profiles(&self) -> Vec<String> {
         self.kept().profiles.keys().cloned().collect()
     }
+    fn remove_profile(&self, name: &str) -> R<bool> {
+        crate::domain::profile::check_name(name)?;
+        Ok(self.kept().profiles.remove(name).is_some())
+    }
     fn remember(&self, player: &Player) {
         self.kept().remembered = Some(player.clone());
     }

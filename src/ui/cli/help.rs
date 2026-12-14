@@ -9,7 +9,7 @@ use super::args::Cli;
 /// build leaves out (`measure`, `spectrum`) is skipped. A test checks that every command is in exactly one group.
 pub(super) const GROUPS: &[(&str, &[&str])] = &[
     ("Sound", &["volume", "bass", "treble", "sub", "surround", "height", "surrounds", "music-mode", "music-surround", "delay", "crossover", "loudness", "night", "speech", "light", "lock", "trueplay", "tv-volume"]),
-    ("Profiles", &["film", "music", "late", "party", "profile", "save", "profiles", "export", "import", "undo", "backup", "restore"]),
+    ("Profiles", &["film", "music", "late", "party", "profile", "save", "profiles", "remove", "export", "import", "undo", "backup", "restore"]),
     ("Measure", &["measure", "seats", "sub-helper", "compare", "suggest", "blind", "spectrum"]),
     ("Play", &["now", "pause", "resume", "next", "previous", "seek", "play", "tv", "line-in", "say", "announce", "serve", "queue", "favourites", "playlists", "library", "history"]),
     ("Rooms", &["status", "rooms", "use", "pin", "unpin", "group", "ungroup", "move", "tuning", "watch", "events"]),

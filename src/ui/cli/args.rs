@@ -265,6 +265,14 @@ pub(super) enum ProfileCmd {
     /// List the profiles
     #[command(alias = "ls")]
     Profiles,
+    /// Remove a profile you saved. It asks first. The four built-in profiles stay, and so does a profile an automatic rule uses
+    Remove {
+        #[arg(value_name = "SAVED_PROFILE")]
+        name: String,
+        /// Remove it without asking, for scripts
+        #[arg(long, short)]
+        yes: bool,
+    },
     /// Turn a profile into a short text to send to someone, or to use on another computer or phone
     Export {
         #[arg(value_name = "PROFILE")]

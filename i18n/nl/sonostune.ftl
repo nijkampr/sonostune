@@ -304,6 +304,13 @@ window-profiles-undo = ongedaan maken zet het geluid terug
 window-profiles-yours = van jou
 window-profiles-name-hint = naam voor het huidige geluid
 window-profiles-save = bewaren
+window-profile-remove-title = Profiel verwijderen?
+# { $name } is the name of a profile you saved.
+window-profile-remove-question = { $name } verwijderen? Je krijgt het niet terug.
+window-profile-remove-it = Verwijder
+window-profile-keep-it = Bewaar
+# { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
+window-profile-remove-tip = Verwijder { $name }
 
 # --- automatic profiles
 
@@ -1068,6 +1075,19 @@ control-profile-partly = Profiel '{ $name }' is maar gedeeltelijk toegepast
 control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het geluid terug te zetten.
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
+# { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
+control-removed = Het profiel '{ $name }' is verwijderd. Er is niets aan de speaker veranderd. Een tag of snelkoppeling die het gebruikt, meldt dat het profiel weg is.
+# { $name } is the name of one of the four profiles that come with sonostune.
+control-remove-built-in = '{ $name }' is een van de vier profielen die bij sonostune horen, dus het kan niet worden verwijderd. Alleen een profiel dat je zelf hebt bewaard, kan weg.
+# { $name } is the name of a profile.
+control-remove-no-profile = Er is geen bewaard profiel met de naam '{ $name }', dus er is niets verwijderd. sonostune profiles laat zien welke je hebt bewaard.
+# { $number } is the place of an automatic rule in the list. { $rule } says what the rule does.
+control-remove-rule = regel { $number } ({ $rule })
+# { $name } is the name of a profile. { $count } is how many automatic rules use it. { $rules } lists them, like: rule 2 (...) and rule 5 (...).
+control-remove-in-use = { $count ->
+    [one] Het profiel '{ $name }' wordt gebruikt door { $rules }, dus het is niet verwijderd. Pas die regel eerst aan of haal hem weg en probeer het dan opnieuw.
+   *[other] Het profiel '{ $name }' wordt gebruikt door { $rules }, dus het is niet verwijderd. Pas die regels eerst aan of haal ze weg en probeer het dan opnieuw.
+  }
 control-no-tv-input = Deze speaker heeft geen tv-ingang, dus er is niets om naar terug te wisselen. Kies met --room een soundbar (bijvoorbeeld een Arc, Beam of Ray), of kies de bron in de Sonos-app.
 control-source-tv = bron -> tv
 # { $room } is the room name. A speaker without a line-in (a cable socket) has nothing to switch to.
@@ -1629,6 +1649,9 @@ store-tuning-cant-use = kan { $file } niet gebruiken: { $why } Kies een bestand 
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-read = kan het profiel '{ $name }' niet lezen ({ $file }: { $why }). Controleer of je dat bestand kunt lezen en probeer het opnieuw.
+
+# { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
+store-profile-cant-remove = kan het profiel '{ $name }' niet verwijderen ({ $file }: { $why }). Controleer of sonostune dat bestand mag aanpassen en probeer het opnieuw.
 
 # { $file } is a path. { $why } is the reason from the computer.
 store-cant-read-file = kan { $file } niet lezen: { $why }. Controleer of je dat bestand kunt lezen en probeer het opnieuw.
@@ -3792,6 +3815,9 @@ backup-join-skipped = { $room } is niet aangesloten bij { $lead }, omdat de groe
 
 cli-restore-ask = Deze terugzetten? Typ yes om door te gaan:
 cli-restore-cancelled = Er is niets veranderd.
+# { $name } is the name of a profile. Type yes is what to type: keep it as it is.
+cli-remove-ask = Het profiel '{ $name }' verwijderen? Je krijgt het niet terug. Typ yes om door te gaan:
+cli-remove-cancelled = Er is niets veranderd.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Kon Ctrl-C niet instellen, dus terugzetten kon niet beloven dingen terug te zetten als je stopte en is niet gestart ({ $why }). Probeer het opnieuw, of gebruik het venster.
 cli-restore-stopping = Stoppen. Wat geschreven was, wordt teruggezet. Druk je nu nog eens op Ctrl-C, dan wacht het tot alles terug is, zodat de kamers niet half veranderd blijven.

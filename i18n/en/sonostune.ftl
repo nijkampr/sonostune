@@ -304,6 +304,13 @@ window-profiles-undo = undo puts the sound back
 window-profiles-yours = yours
 window-profiles-name-hint = name for the current sound
 window-profiles-save = save
+window-profile-remove-title = Remove profile?
+# { $name } is the name of a profile you saved.
+window-profile-remove-question = Remove { $name }? You can't get it back.
+window-profile-remove-it = Remove
+window-profile-keep-it = Keep
+# { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
+window-profile-remove-tip = Remove { $name }
 
 # --- automatic profiles
 
@@ -1068,6 +1075,19 @@ control-profile-partly = Profile '{ $name }' was only partly applied
 control-profile-then = Run it again, or run sonostune undo to put the sound back.
 control-no-profile = there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = saved the current sound as '{ $name }'
+# { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
+control-removed = Removed the profile '{ $name }'. Nothing on the speaker changed. A tag or shortcut that uses it will say the profile is gone.
+# { $name } is the name of one of the four profiles that come with sonostune.
+control-remove-built-in = '{ $name }' is one of the four profiles that come with sonostune, so it can't be removed. Only a profile you saved yourself can be.
+# { $name } is the name of a profile.
+control-remove-no-profile = There is no saved profile called '{ $name }', so nothing was removed. sonostune profiles lists the ones you saved.
+# { $number } is the place of an automatic rule in the list. { $rule } says what the rule does.
+control-remove-rule = rule { $number } ({ $rule })
+# { $name } is the name of a profile. { $count } is how many automatic rules use it. { $rules } lists them, like: rule 2 (...) and rule 5 (...).
+control-remove-in-use = { $count ->
+    [one] The profile '{ $name }' is used by { $rules }, so it was not removed. Change or remove that rule first, then try again.
+   *[other] The profile '{ $name }' is used by { $rules }, so it was not removed. Change or remove those rules first, then try again.
+  }
 control-no-tv-input = This speaker has no TV input, so there is nothing to switch back to. Pick a soundbar (an Arc, Beam or Ray, for example) with --room, or choose the source in the Sonos app.
 control-source-tv = source -> TV
 # { $room } is the room name. A speaker without a line-in (a cable socket) has nothing to switch to.
@@ -1629,6 +1649,9 @@ store-tuning-cant-use = can't use { $file }: { $why } Pick a file made by { $com
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-read = can't read the profile '{ $name }' ({ $file }: { $why }). Check that you can read that file, then try again.
+
+# { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
+store-profile-cant-remove = can't remove the profile '{ $name }' ({ $file }: { $why }). Check that sonostune may change that file, then try again.
 
 # { $file } is a path. { $why } is the reason from the computer.
 store-cant-read-file = can't read { $file }: { $why }. Check that you can read that file, then try again.
@@ -3788,6 +3811,9 @@ backup-join-skipped = { $room } was not joined to { $lead } because { $lead }'s 
 
 cli-restore-ask = Put these back? Type yes to go ahead:
 cli-restore-cancelled = Nothing was changed.
+# { $name } is the name of a profile. Type yes is what to type: keep it as it is.
+cli-remove-ask = Remove the profile '{ $name }'? You can't get it back. Type yes to go ahead:
+cli-remove-cancelled = Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
 cli-restore-stopping = Stopping. What was written is being put back. If you press Ctrl-C again now, it waits until everything is put back, so the rooms are not left half changed.

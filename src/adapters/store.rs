@@ -609,6 +609,17 @@ impl Store for FileStore {
         }
     }
 
+    fn remove_profile(&self, name: &str) -> R<bool> {
+        // the same check as saving: a built-in name or a name that reaches out of the folder never gets to a file
+        let path = self.profile_path(name)?;
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            // taken by another program first: it is gone, which is what was wanted
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(msg!("store-profile-cant-remove", name = name, file = path.display().to_string(), why = e.to_string()).into()),
+        }
+    }
+
     fn saved_profiles(&self) -> Vec<String> {
         let mut v: Vec<String> = self.file("profiles")
             .and_then(|d| Ok(fs::read_dir(d)?))
@@ -2477,6 +2488,78 @@ mod tests {
         fs::create_dir_all(s.dir().unwrap().join("profiles").join("broken.kv")).unwrap();
         let e = s.load_profile("broken").unwrap_err().to_string();
         assert!(e.contains("can't read the profile 'broken'"), "{e}");
+    }
+
+    #[test]
+    fn a_saved_profile_is_removed_by_name_and_only_that_file() {
+        let s = temp_store("profile-remove");
+        let sound = vec![(Setting::Sub, Value::Level(-2))];
+        s.save_profile("movie night", &sound).unwrap();
+        s.save_profile("quiet", &sound).unwrap();
+        let dir = s.dir().unwrap().to_path_buf();
+        // a file next to the profiles that is not one of them stays, whatever the name asked for
+        fs::write(dir.join("auto.txt"), "keep me\n").unwrap();
+        assert!(s.remove_profile("movie night").unwrap());
+        assert_eq!(s.saved_profiles(), ["quiet"]);
+        assert_eq!(s.load_profile("movie night").unwrap(), None);
+        // a second removal (another program was first) is "already gone", not an error
+        assert!(!s.remove_profile("movie night").unwrap());
+        assert!(!s.remove_profile("never saved").unwrap());
+        assert_eq!(fs::read_to_string(dir.join("auto.txt")).unwrap(), "keep me\n");
+        // a name that would reach out of the folder, or is a built-in one, is refused and touches nothing
+        fs::write(dir.join("evil.kv"), "sub=1\n").unwrap();
+        for bad in ["../evil", "..", "a/b", "film", "Music", "", " x", "x "] {
+            assert!(s.remove_profile(bad).is_err(), "{bad:?}");
+        }
+        assert!(dir.join("evil.kv").exists() && dir.join("auto.txt").exists());
+        assert_eq!(s.saved_profiles(), ["quiet"]);
+        // saving again after a removal works, and leaves no scraps
+        s.save_profile("movie night", &sound).unwrap();
+        assert_eq!(s.saved_profiles(), ["movie night", "quiet"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_taken_away_is_an_error_that_says_what_to_do() {
+        let s = temp_store("profile-remove-fails");
+        // a folder where the file should be: it is there, and removing it as a file fails
+        fs::create_dir_all(s.dir().unwrap().join("profiles").join("stuck.kv")).unwrap();
+        let e = s.remove_profile("stuck").unwrap_err().to_string();
+        assert!(e.contains("can't remove the profile 'stuck'") && e.contains("try again"), "{e}");
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn two_programs_removing_and_saving_profiles_at_once_lose_nothing_else() {
+        let dir = temp_store("profile-remove-race").dir().unwrap().to_path_buf();
+        FileStore::at(dir.clone()).save_profile("keep", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        let handles: Vec<_> = (0..4)
+            .map(|t| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    let store = FileStore::at(dir);
+                    let mut removed = 0;
+                    for i in 0..30 {
+                        // everyone saves and removes the same name: one removal wins each file, the others see it gone
+                        store.save_profile("shared", &vec![(Setting::Sub, Value::Level((t + i) % 5))]).unwrap();
+                        if store.remove_profile("shared").unwrap() {
+                            removed += 1;
+                        }
+                    }
+                    removed
+                })
+            })
+            .collect();
+        let removed: i32 = handles.into_iter().map(|h| h.join().unwrap()).sum();
+        // saves on top of each other count once, so only "someone removed it" is certain, and no call failed
+        assert!(removed >= 1);
+        let store = FileStore::at(dir.clone());
+        assert_eq!(store.load_profile("keep").unwrap().unwrap().len(), 1, "the other profile is untouched");
+        store.remove_profile("shared").unwrap();
+        assert_eq!(store.saved_profiles(), ["keep"]);
+        let left: Vec<_> = fs::read_dir(dir.join("profiles")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(left.iter().all(|n| n.ends_with(".kv")), "no scraps of a copy: {left:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

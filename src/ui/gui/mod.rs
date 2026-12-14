@@ -21,6 +21,7 @@ mod keys;
 mod music;
 mod panel;
 mod phone;
+mod profile_remove;
 mod queue;
 #[cfg(feature = "measure")]
 mod plot;

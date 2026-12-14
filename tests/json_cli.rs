@@ -46,7 +46,7 @@ fn failed(o: &Output, code: i32) -> serde_json::Value {
     assert_eq!(v.as_object().unwrap().len(), 2, "{v}");
     assert!(!v["error"]["message"].as_str().unwrap().is_empty());
     assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty());
-    let codes = ["no_speaker", "no_such_room", "several_rooms", "duplicate_room", "needs_yes", "partly_done", "nothing_to_undo", "undo_unreadable", "speaker_said_no", "usage", "not_for_json", "bug", "failed"];
+    let codes = ["no_speaker", "no_such_room", "several_rooms", "duplicate_room", "needs_yes", "partly_done", "nothing_to_undo", "undo_unreadable", "speaker_said_no", "usage", "not_for_json", "no_such_profile", "profile_in_use", "bug", "failed"];
     assert!(codes.contains(&v["error"]["code"].as_str().unwrap()), "{v}");
     v
 }
@@ -181,6 +181,45 @@ fn profiles_and_automatic_rules_work_without_a_speaker() {
 
     let o = home.run(&["--json", "auto", "remove", "1"]);
     assert_eq!(one_line(&o)["ok"], true);
+}
+
+#[test]
+fn removing_a_saved_profile_asks_a_speaker_nothing_and_needs_a_yes_without_a_keyboard() {
+    let home = Home::new("remove-profile");
+    let profiles = home.0.join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    for name in ["mine", "used", "other"] {
+        std::fs::write(profiles.join(format!("{name}.kv")), "sub=1\n").unwrap();
+    }
+    assert_eq!(one_line(&home.run(&["--json", "auto", "add", "tv", "22:00-07:00", "used"]))["ok"], true);
+
+    // no keyboard and no --yes: nothing is removed, and the code says to add --yes
+    let o = home.run(&["--json", "remove", "mine"]);
+    assert_eq!(failed(&o, 1)["error"]["code"], "needs_yes");
+    assert!(profiles.join("mine.kv").exists());
+    // the same in plain text: nobody to ask is an error, never "nothing changed"
+    let o = home.run(&["remove", "mine"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--yes") && profiles.join("mine.kv").exists());
+
+    // what can't go says why before it asks anything
+    assert_eq!(failed(&home.run(&["--json", "remove", "film", "--yes"]), 1)["error"]["code"], "failed");
+    assert_eq!(failed(&home.run(&["--json", "remove", "nothing", "--yes"]), 1)["error"]["code"], "no_such_profile");
+    let v = failed(&home.run(&["--json", "remove", "used", "--yes"]), 1);
+    assert_eq!(v["error"]["code"], "profile_in_use");
+    assert!(v["error"]["message"].as_str().unwrap().contains("rule 1"), "{v}");
+    assert!(profiles.join("used.kv").exists());
+    assert!(profiles.join("../profiles").read_dir().unwrap().count() == 3);
+
+    let v = one_line(&home.run(&["--json", "remove", "mine", "--yes"]));
+    assert_eq!(v["ok"], true);
+    assert!(!profiles.join("mine.kv").exists() && profiles.join("other.kv").exists());
+    // the rule goes first, then the profile it used can go: plain text, short flag
+    assert_eq!(one_line(&home.run(&["--json", "auto", "remove", "1"]))["ok"], true);
+    let o = home.run(&["remove", "used", "-y"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("Removed the profile 'used'") && !profiles.join("used.kv").exists());
+    assert!(!home.0.join("speaker").exists(), "no speaker was looked for");
 }
 
 #[test]
