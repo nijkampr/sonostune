@@ -839,8 +839,9 @@ impl Service {
             let mine = picked.as_deref() == Some(p.uuid.as_str());
             let want = !hold
                 && match &ceilings {
-                    Some(list) => list.contains(&p.uuid) || (mine && rules_wanted.unwrap_or(false)),
+                    Some(list) => list.contains(&p.uuid) || (mine && rules_wanted.unwrap_or(room.rules.is_some() && room.full)),
                     // the files can't be read now: what runs keeps running, and nothing new is started
+                    // (the same when only the rules file can't be read: the picked room's rules loop stays as it is)
                     None => room.rules.is_some(),
                 };
             if room.rules.as_ref().is_some_and(|h| h.refused() || h.is_done()) {
@@ -1374,6 +1375,49 @@ mod tests {
             assert!(!kitchen_sp.state().night, "{line}");
             r.service.end();
         }
+    }
+
+    #[test]
+    fn a_rules_file_that_can_not_be_read_for_a_moment_does_not_end_the_rules_loop_and_the_radio_goes_on() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 +play \"Morning radio\" +volume 15");
+        ready(&mut r.service);
+        eventually("the rule started the radio", || den_sp.actions().contains(&"play".to_string()));
+        // the file is unreadable for a few looks: nothing new starts, and what runs keeps running
+        r.store.fail_auto_loads.store(true, Ordering::SeqCst);
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        r.store.fail_auto_loads.store(false, Ordering::SeqCst);
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!den_sp.actions().contains(&"pause".to_string()), "the radio was paused by a failed read: {:?}", den_sp.actions());
+        assert!(r.service.rooms.values().any(|room| room.rules.is_some() && room.full), "the picked room's rules loop is still ours");
+        // the same loop still holds the radio (it was not started again) and its note, so the rule can still end it
+        assert_eq!(den_sp.actions().iter().filter(|a| *a == "play").count(), 1, "{:?}", den_sp.actions());
+        assert_eq!(r.store.note_count(), 1);
+        // and when the loop ends, the radio it started is paused
+        r.service.end();
+        assert!(den_sp.actions().contains(&"pause".to_string()), "{:?}", den_sp.actions());
+        assert_eq!(r.store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_rules_file_that_can_not_be_read_starts_nothing_new() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        r.store.fail_auto_loads.store(true, Ordering::SeqCst);
+        ready(&mut r.service);
+        for _ in 0..10 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!touched(&den_sp));
+        assert!(r.service.rooms.values().all(|room| room.rules.as_ref().is_none_or(|_| !room.full)), "no rules loop starts while the file can't be read");
+        r.service.end();
     }
 
     #[test]
