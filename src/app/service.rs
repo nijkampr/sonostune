@@ -1484,6 +1484,33 @@ mod tests {
     }
 
     #[test]
+    fn the_loops_let_go_of_a_room_while_another_speaker_answers_at_its_address_and_start_again_when_it_is_back() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        ready(&mut r.service);
+        eventually("the rule ran in the den", || den_sp.state().night);
+        let den_loop = |s: &Service| s.rooms.get(&den().uuid).is_some_and(|room| room.rules.is_some());
+        assert!(den_loop(&r.service));
+        swap_den(&den_sp);
+        // the loop is let go of (not only refused at each write): the room holds none while another speaker answers
+        eventually("the loop of the den was let go of", || {
+            r.service.pass();
+            !den_loop(&r.service)
+        });
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!den_loop(&r.service), "and none is started while the other speaker answers");
+        den_sp.knows(&den().address, "RINCON_DEN");
+        eventually("the loop is back when the den answers as itself", || {
+            r.service.pass();
+            den_loop(&r.service)
+        });
+        r.service.end();
+    }
+
+    #[test]
     fn when_the_den_answers_as_itself_again_what_was_kept_goes_and_the_sound_is_put_back() {
         let (mut r, den_sp, _k, _) = den_and_kitchen();
         one_rule(&r.store, "any 12:00-13:00 late");

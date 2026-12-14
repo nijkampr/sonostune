@@ -1588,6 +1588,27 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_only_starts_with_a_watched_name_keeps_its_name_and_length_and_never_its_value() {
+        let r = room();
+        r.bar.first_notice(&notice(&format!("{}<RoomCalibrationIDX val=\"PREFIX-SECRET-1\"/><SonarEnabledAlso val=\"PREFIX-SECRET-22\"/><RoomCalibrationCoefficients2 val=\"PREFIX-SECRET-333\"/><SonarCalibrationAvailable_old val=\"PREFIX-SECRET-4444\"/>", tuning("v0", "0.1"))));
+        r.sub.first_notice(&notice(""));
+        r.bar_says.answers(Ok(vec![field("RoomCalibrationEnabledNow", "PREFIX-SECRET-STATUS")]));
+        let store = MemStore::default();
+        let (result, said) = run(&r.units(), &store, plan(None), |_, said| until("ready", || ready(said)));
+        let w = result.unwrap();
+        let file = &store.watch_files()[0];
+        for (name, length) in [("RoomCalibrationIDX", 15), ("SonarEnabledAlso", 16), ("RoomCalibrationCoefficients2", 17), ("SonarCalibrationAvailable_old", 18)] {
+            assert!(file.contains(&format!("kind=other\nfrom=event\nname={name}\nlength={length}\n")), "{name}: {file}");
+        }
+        assert!(file.contains("kind=other\nfrom=status\nname=RoomCalibrationEnabledNow\nlength=20\n"), "{file}");
+        assert!(!file.contains("kind=event\nname=RoomCalibrationIDX") && !file.contains("kind=status\nname=RoomCalibrationEnabledNow"), "{file}");
+        let shown: String = said.iter().map(Happened::text).collect::<Vec<_>>().join("\n");
+        for place in [file.as_str(), shown.as_str(), &format!("{:?}", w.units)] {
+            assert!(!place.contains("PREFIX-SECRET"), "{place}");
+        }
+    }
+
+    #[test]
     fn an_unlisted_sonar_name_in_the_status_answer_keeps_its_name_and_length_only() {
         let r = room();
         r.bar.first_notice(&notice(&tuning("v0", "0.1")));
