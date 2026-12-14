@@ -201,7 +201,14 @@ jobs:
         with:
           shared-key: ci-android-check
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo install cargo-ndk --locked --version 4.1.2
+      # a download that fails once should not fail the build: three tries
+      - run: |
+          for try in 1 2 3; do
+            cargo install cargo-ndk --locked --version 4.1.2 && exit 0
+            echo "cargo install failed (try $try of 3)"
+            sleep 20
+          done
+          exit 1
       - run: cargo ndk -P 26 -t arm64-v8a check --locked -p sonostune-android
 
   # known security holes in the crates we use (RustSec). Not a required check:

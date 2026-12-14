@@ -59,6 +59,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
+- **The background service no longer stops a radio that a `+play` rule started when the rules file can't be read for a moment.** Before, one failed read ended the rule early and left the radio paused. Now what runs keeps running, and the rule still ends at its time. Tested against a test speaker.
+- **A quick look at whether the service runs no longer keeps it from starting.** A service that started at the same moment as a status look (the window looks every few seconds) took the look for another service and quit without starting. It waits up to a second for the lock now.
 - **A rule starts and ends in the right minute when the clocks change.** The computer's time zone was only looked at once a minute, so for up to a minute after summer time started or ended a rule could be missed or run twice. It is looked at in every minute now. Tested with the dates of the clock change, not on a computer at 2 in the morning.
 - **A soft alarm or an alarm with `--with` is not lost when another sonostune adds one at the same moment.** The list is read again right before it is saved, and only the new entry is added. If the list stays busy, the alarm is taken away again and you are told to try again.
 - **The Android app is left out of phone-to-phone transfers on Android 12 and newer.** Backups were already off, but a transfer to a new phone ignored that setting there. Not tried on a phone.

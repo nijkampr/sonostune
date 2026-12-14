@@ -4679,6 +4679,8 @@ soft-no-number = De speaker zei niet welk nummer de wekker kreeg, dus sonostune 
 soft-not-kept = De wekker is niet gemaakt, omdat sonostune de zachte wekker niet kon bewaren ({ $why }). Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw.
 # { $why } is the reason from the computer. { $id } is the number of an alarm. { $command } is a command, shown as it is.
 soft-not-kept-alarm-stays = Sonostune kon de zachte wekker niet bewaren ({ $why }), en de wekker die het maakte (nummer { $id }) kon niet weer worden weggehaald. Hij gaat af op een lager volume dan je vroeg. Voer { $command } uit om hem te verwijderen.
+# The alarm was taken away again because another sonostune held the list of soft alarms for too long.
+soft-list-busy = De wekker is niet gemaakt, omdat een andere kopie van sonostune op dat moment de lijst met zachte wekkers aanpaste. Wacht even en probeer het opnieuw.
 # { $asked } is the volume that was asked for. { $level } is the volume the alarm climbs to. { $room } is a room name.
 soft-capped = { $room } heeft een volumegrens van { $level }, dus de wekker stijgt naar { $level } en niet naar { $asked }.
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
@@ -4841,6 +4843,8 @@ alarm-with-soft = --with en --soft kunnen nog niet samen worden gebruikt. Kies e
 alarm-with-not-kept = De wekker is niet gemaakt, omdat sonostune de groepering niet kon bewaren ({ $why }). Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw.
 # { $why } is the reason from the computer. { $command } is a command, shown as it is.
 alarm-with-not-kept-alarm-stays = Sonostune kon de groepering niet bewaren ({ $why }) en de wekker die het maakte kon niet meer worden weggehaald. Hij gaat alleen in zijn eigen kamer af. Om hem te zien, voer je uit: { $command }
+# The alarm was taken away again because another sonostune held the rules file for too long.
+alarm-with-list-busy = De wekker is niet gemaakt, omdat een andere kopie van sonostune op dat moment de regels aanpaste. Wacht even en probeer het opnieuw.
 # { $command } is a command, shown as it is.
 alarm-with-runs = De kamers doen alleen mee zolang sonostune de regels uitvoert, dus laat { $command } draaien op een computer die aan blijft. Als het niet draait, gaat de wekker alleen af in de kamers die op dat moment toevallig met hem zijn gegroepeerd.
 # { $room } is the room of the alarm.

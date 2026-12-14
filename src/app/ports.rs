@@ -329,6 +329,26 @@ impl std::fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
+/// A list that more than one sonostune changes was held by another one for too long. Nothing is wrong with the disk: the next try
+/// may work. Told apart by type, never by reading a message.
+#[derive(Debug)]
+pub struct ListBusy;
+
+impl std::fmt::Display for ListBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::i18n::msg!("store-reason-list-busy"))
+    }
+}
+
+impl std::error::Error for ListBusy {}
+
+impl ListBusy {
+    /// The failure of a use case that could not take the list's lock.
+    pub fn failed<T>() -> crate::R<T> {
+        Err(Box::new(ListBusy))
+    }
+}
+
 /// Something answered at the address, but it is not a Sonos speaker.
 #[derive(Debug)]
 pub struct NotASpeaker(pub String);

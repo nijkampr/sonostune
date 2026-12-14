@@ -96,7 +96,9 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
     // the list is read again right before it is written: another sonostune may have added an entry while the speaker made the alarm
     if let Err(e) = keep_entry(store, Soft { id: id.clone(), room: me.uuid.clone(), to, length }) {
         // the alarm would ring below the volume asked for with nothing to bring it up: take it away again
+        let busy = e.downcast_ref::<super::ports::ListBusy>().is_some();
         return Err(match ac.destroy(&id) {
+            Ok(()) if busy => msg!("soft-list-busy"),
             Ok(()) => msg!("soft-not-kept", why = e.to_string()),
             Err(_) => msg!("soft-not-kept-alarm-stays", why = e.to_string(), id = id.as_str(), command = format!("sonostune alarm remove {id}")),
         }
@@ -120,7 +122,7 @@ pub(crate) const SOFT_LIST: &str = "soft-list";
 /// Add one entry to the list as it is now. Read and written under the list's lock, so an entry that another sonostune added in
 /// the meantime stays.
 fn keep_entry(store: &dyn Store, entry: Soft) -> R<()> {
-    super::ports::locked(store, SOFT_LIST, || store.save_soft(&soft::with(&store.load_soft()?, entry))).unwrap_or_else(|| Err(msg!("store-reason-list-busy").into()))
+    super::ports::locked(store, SOFT_LIST, || store.save_soft(&soft::with(&store.load_soft()?, entry))).unwrap_or_else(super::ports::ListBusy::failed)
 }
 
 /// Take entries out of the list as it is now, under the list's lock. Only the ones named go: the others are not ours to judge.
@@ -133,7 +135,7 @@ fn drop_entries(store: &dyn Store, ids: &[String]) -> R<()> {
         }
         Ok(())
     })
-    .unwrap_or_else(|| Err(msg!("store-reason-list-busy").into()))
+    .unwrap_or_else(super::ports::ListBusy::failed)
 }
 
 /// Remove an alarm, and forget that it was a soft one.
@@ -627,7 +629,7 @@ mod tests {
         store.fail_soft_loads.store(false, std::sync::atomic::Ordering::SeqCst);
         store.fail_soft_saves.store(true, std::sync::atomic::Ordering::SeqCst);
         let e = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
-        assert!(e.contains("was not made") && e.contains("try again"), "{e}");
+        assert!(e.contains("was not made") && e.contains("try again") && e.contains("settings folder") && !e.contains("another copy"), "{e}");
         assert_eq!(sp.alarm_calls(), ["create", "destroy 1"], "made and taken away again");
         assert!(sp.stored_alarms().is_empty());
         // and when it can't be taken away either, the person is told how
@@ -675,7 +677,8 @@ mod tests {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         store.foreign.lock().unwrap().push(SOFT_LIST.to_string());
         let e = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
-        assert!(e.contains("was not made") && e.contains("another sonostune was using the list") && e.contains("try again"), "{e}");
+        assert!(e.contains("was not made") && e.contains("another copy of sonostune") && e.contains("Wait a moment"), "{e}");
+        assert!(!e.contains("settings folder"), "a busy list is not a folder that can't be written: {e}");
         assert_eq!(sp.alarm_calls(), ["create", "destroy 1"]);
         assert!(store.load_soft().unwrap().is_empty());
     }

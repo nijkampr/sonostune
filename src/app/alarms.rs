@@ -263,12 +263,13 @@ fn add_grouped(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOf
         file.rules.push(rule);
         store.save_auto(&file).map(|()| hidden)
     });
-    let hidden = match kept.unwrap_or_else(|| Err(msg!("store-reason-list-busy").into())) {
+    let hidden = match kept.unwrap_or_else(super::ports::ListBusy::failed) {
         Ok(hidden) => hidden,
         Err(e) => {
             // the alarm would ring in its own room only: take it away again
             let gone = ac.destroy(&id).is_ok();
-            return Err(if gone { msg!("alarm-with-not-kept", why = e.to_string()) } else { msg!("alarm-with-not-kept-alarm-stays", why = e.to_string(), command = "sonostune alarm list") }.into());
+            let busy = e.downcast_ref::<super::ports::ListBusy>().is_some();
+            return Err(if gone && busy { msg!("alarm-with-list-busy") } else if gone { msg!("alarm-with-not-kept", why = e.to_string()) } else { msg!("alarm-with-not-kept-alarm-stays", why = e.to_string(), command = "sonostune alarm list") }.into());
         }
     };
     said.push(msg!("alarm-with-added", rooms = list_and(&rooms), room = clean_text(&me.room), minutes = i64::from(GROUP_BEFORE)));
@@ -776,7 +777,8 @@ mod tests {
         let (sp, store) = house();
         store.foreign.lock().unwrap().push(AUTO_LIST.to_string());
         let e = add_under(&sp, &store, sp.player(), at(7, 0), &Recurrence::Weekdays, 25, None, &with(&["Kitchen"])).unwrap_err().to_string();
-        assert!(e.contains("was not made") && e.contains("another sonostune was using the list"), "{e}");
+        assert!(e.contains("was not made") && e.contains("another copy of sonostune") && e.contains("Wait a moment"), "{e}");
+        assert!(!e.contains("settings folder"), "a busy list is not a folder that can't be written: {e}");
         assert!(sp.stored_alarms().is_empty() && rules_of(&store).is_empty());
     }
 

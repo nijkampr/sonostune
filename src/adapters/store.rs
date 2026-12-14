@@ -430,15 +430,20 @@ impl Unread {
 /// The bytes of a settings file, at most `max` of them ever held in memory: the size is checked on the opened file
 /// and the read is cut one byte past the cap, so a file that grows meanwhile is stopped too.
 fn read_capped_bytes(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Unread> {
-    read_capped_bytes_with(path, max, |p| fs::File::open(p), RETRY_PAUSE)
+    read_capped_bytes_with(path, max, |p| fs::File::open(p), cfg!(windows).then_some(RETRY_PAUSE))
 }
 
 /// [read_capped_bytes] with the open given, so a test can make it be denied. On Windows a file that another program is saving
-/// answers "access denied" for a moment, so a denied open is tried again like a denied swap.
-fn read_capped_bytes_with(path: &Path, max: u64, mut open: impl FnMut(&Path) -> std::io::Result<fs::File>, pause: std::time::Duration) -> Result<Option<Vec<u8>>, Unread> {
+/// answers "access denied" for a moment, so a denied open is tried again like a denied swap (`retry` is the first wait). Elsewhere
+/// a denial is a file that can't be read, and it is said at once: `None`.
+fn read_capped_bytes_with(path: &Path, max: u64, mut open: impl FnMut(&Path) -> std::io::Result<fs::File>, retry: Option<std::time::Duration>) -> Result<Option<Vec<u8>>, Unread> {
     use std::io::Read;
     let other = |e: std::io::Error| Unread::Other(e.to_string());
-    let f = match retry_denied(pause, || open(path), || None) {
+    let opened = match retry {
+        Some(pause) => retry_denied(pause, || open(path), || None),
+        None => open(path),
+    };
+    let f = match opened {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(other(e)),
@@ -2801,7 +2806,7 @@ mod tests {
         let path = dir.join("auto.txt");
         fs::write(&path, "tv late\n").unwrap();
         let denied = || Error::from(ErrorKind::PermissionDenied);
-        let none = std::time::Duration::ZERO;
+        let none = Some(std::time::Duration::ZERO);
         // denied twice (another program is saving), then it opens
         let mut calls = 0;
         let got = read_capped_bytes_with(&path, 100, |p| { calls += 1; if calls < 3 { Err(denied()) } else { fs::File::open(p) } }, none).ok().flatten();
@@ -2813,6 +2818,10 @@ mod tests {
         // a file that is not there is not tried again, and is not an error
         let mut calls = 0;
         assert!(read_capped_bytes_with(&dir.join("none.txt"), 100, |p| { calls += 1; fs::File::open(p) }, none).ok().flatten().is_none());
+        assert_eq!(calls, 1);
+        // without the retry (not Windows) a denial is an error at once, after one try
+        let mut calls = 0;
+        assert!(matches!(read_capped_bytes_with(&path, 100, |_| { calls += 1; Err(denied()) }, None), Err(Unread::Other(_))));
         assert_eq!(calls, 1);
         // the size cap still holds
         assert!(matches!(read_capped_bytes_with(&path, 3, |p| fs::File::open(p), none), Err(Unread::TooBig(_))));
