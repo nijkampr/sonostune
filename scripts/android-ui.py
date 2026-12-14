@@ -12,8 +12,8 @@ Only the standard library; the emulator test runs it as `python3 -I scripts/andr
                                        it is hidden there until the page is scrolled
   bar   <ui.xml> <package> <word>      print "x y", the middle of that place of the bar at the bottom (playing, sound, sleep or more)
   screen <ui.xml> <package>            print which screen is up (playing, sound, sleep, more, queue, rooms, favourites, alarms,
-                                       automatic or measure), known by its heading (the name of the screen, not pressable) and, for
-                                       Playing, by the selected place of the bar; the same word in the bar does not count
+                                       automatic or measure), known by its heading (a view named like the screen) and, for
+                                       Playing, by the selected place of the bar with no small player; the same word in the bar does not count
   mini  <ui.xml> <package>             print "x y", the middle of the small player's open button (1 when there is no small player)
   fixed-top <ui.xml> <package>         print the y where the fixed area at the bottom starts (0 when there is none)
   text  <ui.xml> <package>             print the text of the first text box
@@ -98,19 +98,27 @@ HEADINGS = {
 }
 
 
-def pressable(n):
-    return n.get("clickable") == "true"
+# What the tree of this window says (read from a real dump of the emulator): every node has clickable="false", whatever it is, because the
+# screen reader's tree names what a control is by its role and not by a click listener. A button is a class android.widget.Button, a place
+# of the bar and a heading are both class android.view.View with a name (content-desc), and the place that is open has selected="true".
+# Nodes that are outside the view have the bounds [0,0][0,0].
+def is_button(n):
+    return n.get("class") == "android.widget.Button"
+
+
+def is_view(n):
+    return n.get("class") == "android.view.View"
 
 
 def bar_items(found):
-    """The four places of the bar: pressable controls named Playing, Sound, Sleep and More that stand in one row. {word: (node, rect)},
-    or None when there is no such row (the screens before a room, a measurement). A word that is also a heading is not one of them: a
-    heading cannot be pressed."""
+    """The four places of the bar: views named Playing, Sound, Sleep and More that stand in one row. {word: (node, rect)}, or None when
+    there is no such row (the screens before a room, a measurement). A word that is also a heading is not one of them: a heading is not in
+    that row, with the other three."""
     rows = {}
     for n in found:
         r = rect(n.get("bounds"))
         name = name_of(n).lower()
-        if pressable(n) and name in BAR and r and r != (0, 0, 0, 0):
+        if is_view(n) and name in BAR and r and r != (0, 0, 0, 0):
             rows.setdefault((r[1], r[3]), {}).setdefault(name, (n, r))
     whole = [k for k, row in rows.items() if set(row) == set(BAR)]
     if not whole:
@@ -126,7 +134,7 @@ def fixed_top(found):
     top = min(r[1] for _, r in items.values())
     for n in found:
         r = rect(n.get("bounds"))
-        if pressable(n) and name_of(n).lower() == OPEN_PLAYER and r and r != (0, 0, 0, 0):
+        if is_button(n) and name_of(n).lower() == OPEN_PLAYER and r and r != (0, 0, 0, 0):
             top = min(top, r[1])
     return top
 
@@ -144,7 +152,8 @@ def find(path, package, words):
     top = fixed_top(found)
     for n in found:
         r = rect(n.get("bounds"))
-        if r and name_of(n).lower() in wanted and on_the_page(n, r, top):
+        # a node out of the view has the bounds [0,0][0,0]: that is no place to tap
+        if r and r != (0, 0, 0, 0) and name_of(n).lower() in wanted and on_the_page(n, r, top):
             print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
             return 0
     return 1
@@ -169,15 +178,21 @@ def mini_place(path, package):
         return 2
     for n in found:
         r = rect(n.get("bounds"))
-        if pressable(n) and name_of(n).lower() == OPEN_PLAYER and r and r != (0, 0, 0, 0):
+        if is_button(n) and name_of(n).lower() == OPEN_PLAYER and r and r != (0, 0, 0, 0):
             print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
             return 0
     return 1
 
 
+def has_small_player(found):
+    """Is the small player up? It is on every screen but Playing (the queue's page has it, though it selects Playing in the bar)."""
+    return any(is_button(n) and name_of(n).lower() == OPEN_PLAYER and rect(n.get("bounds")) not in (None, (0, 0, 0, 0)) for n in found)
+
+
 def screen_of(found):
-    """Which screen is up, from what the tree says: its heading (a name that is not pressable, above the fixed area), and for Playing,
-    which place of the bar is selected. None when there is no bar or nothing tells."""
+    """Which screen is up, from what the tree says: its heading (a view with the name of the screen, above the fixed area), and for Playing,
+    that the place of the bar named Playing is selected and the small player is not there. The queue's page selects Playing too, but it has
+    the small player, and its heading: a page that does not say what it is is not taken for Playing. None when there is no bar or nothing tells."""
     items = bar_items(found)
     if items is None:
         return None
@@ -187,13 +202,13 @@ def screen_of(found):
     for n in found:
         r = rect(n.get("bounds"))
         name = name_of(n).lower()
-        if r and r != (0, 0, 0, 0) and not pressable(n) and name in names and on_the_page(n, r, top):
+        if r and r != (0, 0, 0, 0) and is_view(n) and name in names and on_the_page(n, r, top):
             if best is None or r[1] < best[0]:
                 best = (r[1], names[name])
     if best:
         return best[1]
     playing = items["playing"][0]
-    return "playing" if playing.get("selected") == "true" else None
+    return "playing" if playing.get("selected") == "true" and not has_small_player(found) else None
 
 
 def which_screen(path, package):

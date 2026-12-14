@@ -129,6 +129,7 @@ pub fn mini_enabled(closing: bool, measuring: bool, restoring: bool, announcing:
 pub struct Layout {
     /// What the page may use: clear of the bars, the small player and the keyboard.
     pub content: egui::Rect,
+    /// The small player's ground reaches the edges of the screen like the bar's; its controls are in `content`'s sides (see `phone_chrome::mini_player`).
     pub mini: Option<egui::Rect>,
     /// The bar reaches the edges of the screen, and the gesture bar's space is its bottom: its items are in the top [BAR] of it.
     pub bar: Option<egui::Rect>,
@@ -148,7 +149,7 @@ pub fn layout(screen: egui::Rect, insets: Insets, chrome: Chrome) -> Layout {
         floor = bar_rect.top();
         bar = Some(bar_rect);
         if chrome.mini {
-            let m = egui::Rect::from_min_max(egui::pos2(left, floor - MINI), egui::pos2(right, floor));
+            let m = egui::Rect::from_min_max(egui::pos2(screen.left(), floor - MINI), egui::pos2(screen.right(), floor));
             floor = m.top();
             mini = Some(m);
         }
@@ -213,7 +214,8 @@ mod tests {
         assert_eq!((l.content.left(), l.content.right()), (48.0, 756.0));
         let (bar, mini) = (l.bar.unwrap(), l.mini.unwrap());
         assert_eq!((bar.left(), bar.right()), (0.0, 780.0), "the bar's ground still reaches the edges");
-        assert_eq!((mini.left(), mini.right()), (48.0, 756.0), "the small player's controls are clear of the hole");
+        assert_eq!((mini.left(), mini.right()), (0.0, 780.0), "the small player's ground reaches the edges too, as the bar's does, with no gaps at the sides");
+        assert_eq!((l.content.left(), l.content.right()), (48.0, 756.0), "and its controls are drawn inside the insets, in these sides");
         assert_eq!(bar.bottom(), 360.0);
     }
 
@@ -245,6 +247,7 @@ mod tests {
 
     #[test]
     fn what_java_says_comes_out_as_it_was_said_and_a_window_reads_its_own() {
+        let _one_at_a_time = super::super::back::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_insets(1.0, 24.0, 2.0, 48.0, 0.0);
         assert_eq!(insets_dp(), Insets { left: 1.0, top: 24.0, right: 2.0, bottom: 48.0, keyboard: 0.0 });
         let ctx = egui::Context::default();

@@ -69,6 +69,18 @@ wait_for 10 "the fake speaker is playing" fake_said "TransportState=PLAYING"
 # `adb root` works on the google_apis emulator image. The service is not exported, so only root may start it from adb.
 adb root > /dev/null 2>&1
 adb wait-for-device
+# Android freezes the processes of cached apps, and API 36 froze the window's process after the swipe at the end of the first block, so
+# its destroy was never logged. The setting is the "Suspend execution for cached apps" switch of the developer options. It is set here,
+# before the app is installed and first opened, so every part of the test runs with it (it was set after the swipe block before, and
+# the swipe block is the one that needs it). It is read back: a setting that is not "disabled" now stops the run, because the swipe
+# check below would otherwise fail for a reason that has nothing to do with the app.
+adb shell settings put global cached_apps_freezer disabled
+freezer_setting=$(adb shell settings get global cached_apps_freezer | tr -d '\r')
+echo "cached_apps_freezer setting: $freezer_setting"
+[ "$freezer_setting" = disabled ] || fail "could not switch the freezer of cached apps off: the setting reads '$freezer_setting'"
+sleep 2
+echo "freezer in the system's own words: $(adb shell dumpsys activity settings 2>/dev/null | tr -d '\r' | grep -m 1 'use_freezer' || echo 'not listed')"
+echo "freezer log line: $(adb logcat -d | grep -m 1 'Freezer \(disabled\|enabled\)' | tr -d '\r' || true)"
 adb install -r "$APK" || fail "the APK did not install"
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 # A fresh emulator says it has booted while it is still setting up (the launcher, the user's unlock). An app
@@ -387,7 +399,7 @@ tap_scrolled() {
       up) swipe_page up ;;
       unknown)
         unknown=$((unknown + 1))
-        # the back button sits at the top of its screen, so a scrolled screen hides it above: look up first for that one
+        # the way back sits at the top of its page, so a scrolled page hides it above: look up first for that one
         if [ "$unknown" -le 8 ]; then swipe_page "$first"
         elif [ "$unknown" -le 24 ]; then swipe_page "$second"
         else echo "tap_scrolled: $* is in the tree with empty bounds after 8 swipes down and 16 up"; return 1; fi ;;
@@ -439,15 +451,6 @@ adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 0
 # an emulator with a hardware keyboard hides the on-screen one; a phone has none
 adb shell settings put secure show_ime_with_hard_keyboard 1
-# Android freezes the processes of stopped apps (API 36 froze the window's process after the swipe, and its destroy
-# was never logged). The freezer is read again when this setting changes (CachedAppOptimizer watches it and logs
-# "Freezer disabled", in the AOSP sources of API 34 and 36), so no restart is needed. This is the "Suspend execution
-# for cached apps" switch of the developer options.
-adb shell settings put global cached_apps_freezer disabled
-sleep 2
-echo "cached_apps_freezer setting: $(adb shell settings get global cached_apps_freezer | tr -d '\r')"
-echo "freezer in the system's own words: $(adb shell dumpsys activity settings 2>/dev/null | tr -d '\r' | grep -m 1 'use_freezer' || echo 'not listed')"
-echo "freezer log line: $(adb logcat -d | grep -m 1 'Freezer \(disabled\|enabled\)' | tr -d '\r' || true)"
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard > /dev/null 2>&1
 
@@ -649,6 +652,9 @@ tap_mini() {
   set -- $spot
   adb shell input tap "$1" "$2"
 }
+# the way back at the top of a page under More: an arrow named for where it goes, next to the heading
+wait_for 60 "the way back at the top of the favourites is tapped" tap_control "back to more"
+wait_for 60 "More is up after the way back at the top" on_screen more
 shot small-player
 wait_for 30 "a tap beside the pause button of the small player (above the bar) is made" tap_mini
 wait_for 30 "Playing is up after the tap on the small player" on_screen playing

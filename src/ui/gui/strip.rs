@@ -607,12 +607,6 @@ self.sleep_chosen(ui.ctx(), after);
             }
     }
 
-    /// Something plays and the speaker has not said no to a timer for it: the phone offers the sleep screen.
-    #[cfg(test)]
-    pub fn can_sleep(&self) -> bool {
-        self.now.as_ref().is_some_and(|n| strip::visible(n) && strip::still_refused(self.sleep_refused.clone(), &n.source).is_none())
-    }
-
     /// The phone's sleep screen: the time left, the same lengths as the computer's menu and off, each a full-width button.
     pub fn phone_sleep(&mut self, ui: &mut egui::Ui) {
         super::phone_chrome::screen_title(ui, &msg!("window-sleep"));
@@ -962,6 +956,11 @@ mod tests {
     use crate::app::ports::Speaker;
     use crate::ui::gui::phone::narrow;
 
+    /// Something plays and the speaker has not said no to a timer for it: the phone offers the sleep screen.
+    fn can_sleep(s: &Strip) -> bool {
+        s.now.as_ref().is_some_and(|n| strip::visible(n) && strip::still_refused(s.sleep_refused.clone(), &n.source).is_none())
+    }
+
     #[test]
     fn a_late_picture_for_an_earlier_track_is_dropped() {
         let ctx = egui::Context::default();
@@ -1016,7 +1015,7 @@ mod tests {
     fn the_sleep_screen_has_the_computers_lengths_and_off_as_big_buttons() {
         let sp = Arc::new(FakeSpeaker::new());
         let mut s = strip_of(&sp);
-        assert!(s.can_sleep());
+        assert!(can_sleep(&s));
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert_eq!(frame.pressable.len(), when::MENU_MINUTES.len() + 2, "each length, the fade box, and off");
@@ -1116,7 +1115,7 @@ mod tests {
         let mut s = strip_of(&sp);
         // the speaker went quiet since the screen was opened
         s.now = s.now.take().map(|n| NowPlaying { source: Source::Nothing, state: crate::domain::Play::Stopped, ..n });
-        assert!(!s.can_sleep());
+        assert!(!can_sleep(&s));
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert!(frame.pressable.is_empty(), "nothing to press");
@@ -1132,7 +1131,7 @@ mod tests {
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         window.tap(frame.pressable[0].center(), &mut |ui| s.phone_sleep(ui));
         wait_for(&mut s, |s| s.sleep_refused.is_some());
-        assert!(!s.can_sleep());
+        assert!(!can_sleep(&s));
         let after = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert!(after.pressable.is_empty(), "the buttons are gone and a sentence says why");
     }

@@ -83,8 +83,8 @@ final class Bridge {
     static native boolean volumeKey(int direction);
 
     /**
-     * Back was pressed (#205). True when the window went back to the room screen (from any screen with its own BACK button), so the activity stays open;
-     * false when there is no screen to go back to. Only sets a flag and wakes the window, so it is safe on the main thread.
+     * Back was pressed (#205). True when the window took it (it goes one page back, or closes an open question or menu), so the activity stays open;
+     * false when there is nothing to go back to or close. Only sets a flag and wakes the window, so it is safe on the main thread.
      */
     static native boolean backPressed();
 

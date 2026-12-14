@@ -1270,7 +1270,7 @@ impl Session {
                 // SONOSTUNE_SCREEN=sound (or favourites, sleep, alarms, queue) with SONOSTUNE_SHOT: a picture of that screen
                 let mut nav = phone::Nav::default();
                 if let Some(screen) = shot.then(|| std::env::var("SONOSTUNE_SCREEN").ok()).flatten().and_then(|v| phone::screen_named(&v)) {
-                    nav.open(screen);
+                    nav.start_at(screen);
                 }
                 nav
             },
@@ -1286,13 +1286,45 @@ impl Session {
     /// The phone screen a test wants drawn.
     #[cfg(test)]
     pub fn open_screen(&mut self, screen: phone::Screen) {
-        self.nav.open(screen);
+        self.nav.start_at(screen);
     }
 
     /// Scroll the page to this place the next time it is drawn: 0 is the start, a very large number the end (tests).
     #[cfg(test)]
     pub(super) fn scroll_to(&mut self, y: Option<f32>) {
         self.scroll = y;
+    }
+
+    /// The screen the phone shows (tests).
+    #[cfg(test)]
+    pub(super) fn screen(&self) -> phone::Screen {
+        self.nav.screen()
+    }
+
+    /// A question from another app's session is up (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_asking(&mut self) {
+        self.session_asking = Some(SessionAsk { question: "Go on?".into(), then: Then::Announce });
+    }
+
+    /// Change what the speaker last said, for a frame (tests): the next read of it puts it back.
+    #[cfg(test)]
+    pub(super) fn pretend_state(&mut self, change: impl FnOnce(&mut crate::domain::State)) {
+        if let Some(st) = &mut self.state {
+            change(st);
+        }
+    }
+
+    /// An announcement holds the room, as one that runs does (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_announcing(&mut self, on: bool) {
+        self.announcer.pretend_running(on);
+    }
+
+    /// A measurement runs, as far as the window can tell (tests).
+    #[cfg(all(test, feature = "measure"))]
+    pub(super) fn pretend_measuring(&mut self, on: bool) {
+        self.room.pretend_running(on);
     }
 
     /// The room's name as the page shows it (tests).
@@ -1335,6 +1367,24 @@ impl Session {
         return self.room.running() || self.blind.running();
         #[cfg(not(feature = "measure"))]
         false
+    }
+
+    /// Is a question or a menu open that Back should close first? The questions the window asks (replace the queue, interrupt another app's
+    /// session, close anyway, the restore preview) and a menu that is open (join, move, line-in).
+    pub(super) fn question_open(&self, ctx: &egui::Context) -> bool {
+        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
+    }
+
+    /// What Back does with an open question: the answer is no, and the person stays on the page. A menu is closed.
+    fn close_question(&mut self, ctx: &egui::Context) {
+        if egui::Popup::is_any_open(ctx) {
+            egui::Popup::close_all(ctx);
+            return;
+        }
+        if self.asking.take().is_some() || self.session_asking.take().is_some() || self.restoring.take().is_some() {
+            return;
+        }
+        self.quit_asked = false;
     }
 
     /// Is a restore preview open, or a restore running? The rules' switch is not touched then.
@@ -1417,10 +1467,13 @@ impl Session {
         // The phone's volume keys are ours while a speaker is shown and nothing else is changing its volume
         // (a measurement, or the window closing); they move the speaker, and not the phone.
         keys::set_ours(keys_ours(self.state.is_some(), self.closing, self.measuring(), self.announcer.holds_room()), Some(ctx));
-        // Back on a screen that has its own BACK button does what the button does
+        // Back goes one page back, or closes the question or menu that is open
         let shell = phone::shell_for(ctx.content_rect().width());
         let running = self.running();
-        phone::take_back(&mut self.nav, shell, running, Some(ctx));
+        let question = self.question_open(ctx);
+        if phone::take_back(&mut self.nav, shell, running, question, Some(ctx)) == phone::Back::CloseQuestion {
+            self.close_question(ctx);
+        }
         let presses = keys::take();
         if presses != 0 {
             self.press_keys(presses);
@@ -1644,7 +1697,11 @@ impl Session {
         let mut fresh = false;
         loop {
             match self.state_rx.try_recv() {
-                Ok(Ok(st)) => {
+                Ok(Ok(mut st)) => {
+                    // a picture of a room in a group (SONOSTUNE_GROUP=Kitchen, only with SONOSTUNE_SHOT): the demo has one room
+                    if let Some(room) = std::env::var_os("SONOSTUNE_SHOT").and_then(|_| std::env::var("SONOSTUNE_GROUP").ok()) {
+                        st.grouped_with = vec![room];
+                    }
                     // joining or leaving a group: what the reader says about levels starts over, so the note doesn't flash
                     if self.state.as_ref().is_none_or(|old| old.grouped_with != st.grouped_with) {
                         self.levels_seen = false;
@@ -1814,6 +1871,7 @@ impl Session {
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
         }
+        let show = |ui: &mut egui::Ui| {
         area.show(ui, |ui| {
             if self.header(ui, busy || self.closing, shell) {
                 leave = Some(Leave::SwitchRoom);
@@ -1886,11 +1944,21 @@ impl Session {
                 }
             });
             #[cfg(feature = "measure")]
-            self.measure_parts(ui);
+            self.measure_parts(ui, true);
             #[cfg(feature = "measure")]
             self.start_wanted(&ctx, restoring);
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
+        };
+        if shell == Shell::Phone {
+            // a screen reader is told that the page is cut off at its edges: what is scrolled out of sight (under the bar and the small player too) is not offered as there
+            ui.scope_builder(egui::UiBuilder::new().id_salt("phone-page"), |ui| {
+                phone_chrome::cut_off_at_the_edges(ui);
+                show(ui)
+            });
+        } else {
+            show(ui);
+        }
 
         self.sync_auto(&ctx, false);
         self.flush(&ctx);
@@ -1977,7 +2045,10 @@ impl Session {
     /// One screen of the room on a phone. What is on it comes from `phone::parts`. True when the person asked for another room.
     fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
         let mut switch_room = false;
-        for part in phone::parts(self.nav.screen(), self.running()) {
+        // a page under More, and the queue, have a way back at the top, drawn with their heading
+        let page = self.nav.screen();
+        phone_chrome::set_back(ui.ctx(), page.has_back_arrow().then(|| self.nav.back_target()).flatten().map(|to| to.title()));
+        for part in phone::parts(page, self.running()) {
             match part {
                 Part::Title => {
                     phone_chrome::screen_title(ui, &self.nav.screen().title());
@@ -1985,8 +2056,16 @@ impl Session {
                 }
                 Part::RoomName => {
                     let r = ui.add_enabled_ui(!busy, |ui| phone_widgets::room_name(ui, &clean_text(&self.sp.player().room))).inner;
-                    if r.on_hover_text(msg!("window-phone-rooms-tip")).clicked() {
+                    if r.on_hover_text(msg!("window-phone-room-open")).clicked() {
                         self.nav.open(phone::Screen::Rooms);
+                    }
+                    ui.response()
+                }
+                Part::GroupLine => {
+                    // the one volume slider moves the whole group: say who is in it
+                    let mates: Vec<String> = self.state.as_ref().map(|st| st.grouped_with.iter().map(|m| clean_text(m)).collect()).unwrap_or_default();
+                    if !mates.is_empty() {
+                        ui.add(egui::Label::new(mono(msg!("window-plays-together", rooms = mates.join(", "))).color(PAPER)).wrap());
                     }
                     ui.response()
                 }
@@ -2066,7 +2145,8 @@ impl Session {
                 Part::Measurement => {
                     #[cfg(feature = "measure")]
                     {
-                        self.measure_parts(ui);
+                        // the page has its heading already (the screen's title), but a measurement that takes the window over has none
+                        self.measure_parts(ui, self.running().measuring);
                         let (ctx, restoring) = (ui.ctx().clone(), self.restoring());
                         self.start_wanted(&ctx, restoring);
                     }
@@ -2078,6 +2158,10 @@ impl Session {
                     ui.response()
                 }
             };
+        }
+        phone_chrome::set_back(ui.ctx(), None);
+        if phone_chrome::back_pressed(ui.ctx()) {
+            self.nav.back();
         }
         switch_room
     }
@@ -2107,7 +2191,8 @@ impl Session {
             // the speaker is not touched while it is being put back or measured, or while an announcement holds the room
             let enabled = shell::mini_enabled(self.closing, self.measuring(), self.restoring(), self.announcer.holds_room());
             egui::Panel::bottom("phone-mini").exact_size(rect.height()).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
-                reply = phone_chrome::mini_player(ui, egui::Rect::from_min_max(egui::pos2(from, ui.max_rect().top()), egui::pos2(to, ui.max_rect().bottom())), &mini, enabled);
+                let ground = ui.max_rect();
+                reply = phone_chrome::mini_player(ui, ground, egui::Rect::from_min_max(egui::pos2(from, ground.top()), egui::pos2(to, ground.bottom())), &mini, enabled);
             });
         }
         if let Some(tab) = tapped {
@@ -2123,7 +2208,6 @@ impl Session {
     /// Only the switch of automatic profiles (the rules are made on a computer for now): it says whether they follow
     /// the speaker, and turns them off or on.
     fn phone_automatic(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-auto"), None);
         let on = self.auto_file.on && !self.auto_refused;
         ui.label(mono(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }));
         let label = if on { msg!("window-phone-auto-off") } else { msg!("window-phone-auto-on") };
@@ -3108,9 +3192,9 @@ impl Session {
 
     /// The measure section: the measurement box, the seat map and the blind test, one under the other.
     #[cfg(feature = "measure")]
-    fn measure_parts(&mut self, ui: &mut egui::Ui) {
+    fn measure_parts(&mut self, ui: &mut egui::Ui, titled: bool) {
         if let Some(st) = &self.state {
-            self.room.ui(ui, &self.sp, st, self.blind.running());
+            self.room.ui(ui, &self.sp, st, self.blind.running(), titled);
             self.seats.ui(ui);
             self.blind.ui(ui, &self.sp, st, self.room.running() || self.room.setting_sub());
         }

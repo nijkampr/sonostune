@@ -15,6 +15,8 @@ const LABEL: f32 = 12.0;
 const LABEL_LEAST: f32 = 9.0;
 /// The line over the place that is open.
 const MARK: f32 = 2.0;
+/// The words of the places that are not open: 5.7 to 1 on the bar, over the 4.5 to 1 small text needs (a test checks).
+const LABEL_OFF: egui::Color32 = MUTED;
 
 /// How much the text is made bigger than its size says (see `phone::text_factor_for`), kept with the window.
 pub fn set_text_factor(ctx: &egui::Context, factor: f32) {
@@ -45,7 +47,7 @@ pub fn bar(ui: &mut egui::Ui, area: Rect, from: f32, to: f32, open: Tab) -> Opti
         let r = ui.interact(item, ui.scope_id().with(("phone-bar", i)), Sense::click());
         let (label, tip) = tab.labels();
         let on = *tab == open;
-        let colour = if on { PAPER } else { MUTED };
+        let colour = if on { PAPER } else { LABEL_OFF };
         // the largest the word can be and still fit its place
         let mut size = size_for(LABEL, factor);
         let galley = loop {
@@ -97,25 +99,35 @@ pub enum MiniReply {
     Toggle,
 }
 
-const COVER: f32 = 40.0;
+/// The room between the edge of the small player and its cover and button, at the sides.
 const SIDE: f32 = 16.0;
-const BUTTON: f32 = 48.0;
+/// The room above and below the button, and (twice) above and below the cover.
+const PAD: f32 = 4.0;
 
-/// The small player in `rect` (56 points tall, clear of the sides that the camera hole takes). `enabled` is false while the speaker must not be
+/// The small player's button: a square as tall as the small player less its room above and below (48 in 56), at the right end of `inner`.
+pub fn mini_button(inner: Rect) -> Rect {
+    let side = inner.height() - 2.0 * PAD;
+    Rect::from_center_size(egui::pos2(inner.right() - SIDE / 2.0 - side / 2.0, inner.center().y), egui::vec2(side, side))
+}
+
+/// The small player: `ground` is all of it, to the edges of the screen (its colour and its line); `inner` is the part of it clear of the
+/// camera hole and the gesture bar's sides, where the cover, the words and the button are. `enabled` is false while the speaker must not be
 /// touched (a measurement, putting the sound back, an announcement); the button is then dimmed and does nothing.
-pub fn mini_player(ui: &mut egui::Ui, rect: Rect, mini: &Mini, enabled: bool) -> MiniReply {
-    ui.painter().rect_filled(rect, 0, INK_2);
-    ui.painter().hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, LINE));
-    let button = Rect::from_center_size(egui::pos2(rect.right() - SIDE / 2.0 - BUTTON / 2.0, rect.center().y), egui::vec2(BUTTON, BUTTON));
-    // the whole of it that is not the button opens Playing
-    let body = Rect::from_min_max(rect.min, egui::pos2(button.left(), rect.max.y));
+pub fn mini_player(ui: &mut egui::Ui, ground: Rect, inner: Rect, mini: &Mini, enabled: bool) -> MiniReply {
+    ui.painter().rect_filled(ground, 0, INK_2);
+    ui.painter().hline(ground.x_range(), ground.top() + 0.5, Stroke::new(1.0, LINE));
+    let rect = inner;
+    let button = mini_button(inner);
+    // the whole of it that is not the button opens Playing, to the edges of the screen
+    let body = Rect::from_min_max(ground.min, egui::pos2(button.left(), ground.max.y));
     let open = ui.interact(body, ui.scope_id().with("phone-mini-open"), Sense::click());
     let name = msg!("window-mini-open");
     open.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
     open.clone().on_hover_text(msg!("window-mini-open-tip"));
     focus_ring(ui, &open, body);
 
-    let cover = Rect::from_min_size(egui::pos2(rect.left() + SIDE, rect.center().y - COVER / 2.0), egui::vec2(COVER, COVER));
+    let cover_side = rect.height() - 4.0 * PAD;
+    let cover = Rect::from_min_size(egui::pos2(rect.left() + SIDE, rect.center().y - cover_side / 2.0), egui::vec2(cover_side, cover_side));
     match mini.cover {
         Some(id) => {
             egui::Image::new((id, cover.size())).corner_radius(2).paint_at(ui, cover);
@@ -124,7 +136,7 @@ pub fn mini_player(ui: &mut egui::Ui, rect: Rect, mini: &Mini, enabled: bool) ->
             ui.painter().rect_filled(cover, 2, DIM);
         }
     }
-    let text = Rect::from_min_max(egui::pos2(cover.right() + 12.0, rect.top() + 4.0), egui::pos2((button.left() - 8.0).max(cover.right() + 12.0), rect.bottom() - 4.0));
+    let text = Rect::from_min_max(egui::pos2(cover.right() + 12.0, rect.top() + PAD), egui::pos2((button.left() - 8.0).max(cover.right() + 12.0), rect.bottom() - PAD));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::top_down(egui::Align::Min)));
     child.spacing_mut().item_spacing.y = 0.0;
     child.add(egui::Label::new(egui::RichText::new(&mini.title).size(14.0).color(PAPER)).truncate().selectable(false));
@@ -165,12 +177,79 @@ pub fn mini_player(ui: &mut egui::Ui, rect: Rect, mini: &Mini, enabled: bool) ->
     }
 }
 
+/// Tell a screen reader that what is drawn in this ui is cut off at the ui's edges: the page scrolls, and what is scrolled under the bar and the
+/// small player is not there to press. The reader then leaves out whatever lies outside (except the next item, so a reader can scroll to it).
+pub fn cut_off_at_the_edges(ui: &egui::Ui) {
+    let rect = ui.max_rect();
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+        node.set_role(Role::ScrollView);
+        node.set_clips_children();
+        node.set_bounds(egui::accesskit::Rect { x0: rect.min.x.into(), y0: rect.min.y.into(), x1: rect.max.x.into(), y1: rect.max.y.into() });
+    });
+}
+
+fn back_key() -> egui::Id {
+    egui::Id::NULL.with("sonostune-back-arrow")
+}
+
+/// The page that is drawn now has a way back at the top, next to its heading: `page` is the name of the page it goes back to. The window
+/// says it before it draws the page, and takes the press with [back_pressed] after (the heading is drawn by the page itself).
+pub fn set_back(ctx: &egui::Context, page: Option<String>) {
+    ctx.data_mut(|d| d.insert_temp(back_key(), page));
+}
+
+/// Was the way back at the top of the page pressed this frame? Asking starts the wait again.
+pub fn back_pressed(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(back_key().with("pressed"))).unwrap_or(false)
+}
+
+/// The way back: an arrow in a square [TOUCH] on each side, named for a screen reader by the page it goes to.
+fn back_arrow(ui: &mut egui::Ui, page: &str) -> Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(super::phone::TOUCH, super::phone::TOUCH), Sense::click());
+    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { MUTED } else { PAPER });
+    // at the left of its square, so it stands where the page's text starts
+    let c = egui::pos2(rect.left() + 8.0, rect.center().y);
+    ui.painter().line_segment([egui::pos2(c.x + 4.0, c.y - 8.0), egui::pos2(c.x - 4.0, c.y)], stroke);
+    ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y), egui::pos2(c.x + 4.0, c.y + 8.0)], stroke);
+    focus_ring(ui, &r, rect);
+    let name = msg!("window-phone-back-to", page = page);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));
+    r.on_hover_text(name.clone())
+}
+
 /// The name of a screen at the top of its page: Archivo, 24, and a heading for a screen reader (and for the emulator test, which knows
-/// a screen by it).
+/// a screen by it). A page with a way back (see [set_back]) has the arrow before it, the heading beside it.
 pub fn screen_title(ui: &mut egui::Ui, text: &str) -> Response {
     ui.add_space(4.0);
-    let r = ui.add(egui::Label::new(super::theme::big(text, 24.0)).wrap().selectable(false));
-    r.widget_info(|| WidgetInfo::labeled(Role::Heading, true, text));
+    let page = ui.ctx().data(|d| d.get_temp::<Option<String>>(back_key())).flatten();
+    let heading = |ui: &mut egui::Ui| {
+        let r = ui.add(egui::Label::new(super::theme::big(text, 24.0)).wrap().selectable(false));
+        r.widget_info(|| WidgetInfo::labeled(Role::Heading, true, text));
+        r
+    };
+    let r = match page {
+        None => heading(ui),
+        Some(page) => {
+            // beside the heading when its longest word fits there; at the largest text it does not, and the arrow has a row of its own above it
+            let widest = text.split_whitespace().map(|w| super::theme::width_of(ui, super::theme::big(w, 24.0))).fold(0.0, f32::max);
+            let press = |ui: &mut egui::Ui| {
+                if back_arrow(ui, &page).clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(back_key().with("pressed"), true));
+                }
+            };
+            if ui.available_width() - super::phone::TOUCH - 8.0 >= widest {
+                ui.horizontal(|ui| {
+                    press(ui);
+                    ui.vertical(heading).inner
+                })
+                .inner
+            } else {
+                press(ui);
+                heading(ui)
+            }
+        }
+    };
     ui.add_space(6.0);
     r
 }
@@ -265,7 +344,7 @@ mod tests {
         let tap = |at: egui::Pos2, enabled: bool, mini: &Mini| {
             let mut got = MiniReply::Nothing;
             window.tap(at, &mut |ui| {
-                let r = mini_player(ui, rect, mini, enabled);
+                let r = mini_player(ui, rect, rect, mini, enabled);
                 if r != MiniReply::Nothing {
                     got = r;
                 }
@@ -274,13 +353,15 @@ mod tests {
         };
         assert_eq!(tap(egui::pos2(120.0, 128.0), true, &mini), MiniReply::Open, "beside the button");
         assert_eq!(tap(egui::pos2(30.0, 128.0), true, &mini), MiniReply::Open, "on the cover");
-        assert_eq!(tap(egui::pos2(360.0 - 16.0 - 24.0, 128.0), true, &mini), MiniReply::Toggle, "on the button");
+        let on_button = mini_button(rect).center();
+        assert_eq!(on_button, egui::pos2(360.0 - 8.0 - 24.0, 128.0), "a 56 tall small player has a 48 button, its outline 12 from the edge");
+        assert_eq!(tap(on_button, true, &mini), MiniReply::Toggle, "on the button");
         // the speaker is busy (a measurement, an announcement): the button does nothing, and the rest still opens Playing
-        assert_eq!(tap(egui::pos2(360.0 - 40.0, 128.0), false, &mini), MiniReply::Nothing);
+        assert_eq!(tap(on_button, false, &mini), MiniReply::Nothing);
         assert_eq!(tap(egui::pos2(120.0, 128.0), false, &mini), MiniReply::Open);
         // a source that can't be paused
         let fixed = Mini { can_toggle: false, ..mini.clone() };
-        assert_eq!(tap(egui::pos2(360.0 - 40.0, 128.0), true, &fixed), MiniReply::Nothing);
+        assert_eq!(tap(on_button, true, &fixed), MiniReply::Nothing);
     }
 
     #[test]
@@ -291,7 +372,7 @@ mod tests {
         for (playing, word, other) in [(true, msg!("window-strip-pause"), msg!("window-strip-play")), (false, msg!("window-strip-play"), msg!("window-strip-pause"))] {
             let mini = Mini { title: "A song".into(), by: String::new(), cover: None, playing, can_toggle: true };
             let frame = narrow::settled(&window, 360.0, &mut |ui| {
-                mini_player(ui, rect, &mini, true);
+                mini_player(ui, rect, rect, &mini, true);
             });
             assert_eq!(named(&frame, &word).map(|n| n.role()), Some(Role::Button));
             assert!(named(&frame, &other).is_none());
@@ -306,13 +387,126 @@ mod tests {
         let long = "A song with a name that goes on and on and then some more, much longer than any small player".to_string();
         let mini = Mini { title: long.clone(), by: long, cover: None, playing: true, can_toggle: true };
         let frame = narrow::settled(&window, 360.0, &mut |ui| {
-            mini_player(ui, rect, &mini, true);
+            mini_player(ui, rect, rect, &mini, true);
         });
-        let button_left = 360.0 - 16.0 - 48.0;
+        let button_left = mini_button(rect).left();
         for (r, text) in &frame.words {
             assert!(r.right() <= button_left, "{text:?} reaches {r:?} into the button");
         }
         assert!(!frame.cut.is_empty(), "it was cut short");
+    }
+
+    #[test]
+    fn with_side_insets_the_ground_is_full_width_and_the_controls_are_inside_them() {
+        // landscape with the camera hole on the left: the ground reaches both edges, the cover and the button stay clear of the hole
+        let window = narrow::Window::new();
+        let ground = Rect::from_min_size(egui::pos2(0.0, 100.0), egui::vec2(780.0, 56.0));
+        let inner = Rect::from_min_max(egui::pos2(48.0, 100.0), egui::pos2(756.0, 156.0));
+        let mini = Mini { title: "A song".into(), by: "An artist".into(), cover: None, playing: true, can_toggle: true };
+        let frame = narrow::settled(&window, 780.0, &mut |ui| {
+            mini_player(ui, ground, inner, &mini, true);
+        });
+        assert!(frame.drawn.iter().any(|(r, t)| t.is_none() && (r.left() - 0.0).abs() < 0.5 && (r.right() - 780.0).abs() < 0.5 && r.height() >= 55.0), "the ground reaches both edges: {:?}", frame.drawn);
+        let button = mini_button(inner);
+        assert_eq!(button.right(), 756.0 - SIDE / 2.0, "the button is clear of the right inset");
+        for (r, text) in &frame.words {
+            assert!(r.left() >= 48.0 + SIDE - 0.5 && r.right() <= button.left(), "{text:?} at {r:?} is not between the left inset and the button");
+        }
+        let mut got = MiniReply::Nothing;
+        window.tap(egui::pos2(20.0, 128.0), &mut |ui| {
+            let r = mini_player(ui, ground, inner, &mini, true);
+            if r != MiniReply::Nothing {
+                got = r;
+            }
+        });
+        // (the harness window is 360 wide, so this tap is in the part of the ground that is under the left inset)
+        assert_eq!(got, MiniReply::Open, "a tap in the part under the inset still opens Playing");
+    }
+
+    #[test]
+    fn the_button_and_the_cover_follow_the_height_of_the_small_player() {
+        let tall = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(360.0, 64.0));
+        assert_eq!(mini_button(tall).size(), egui::vec2(56.0, 56.0));
+        let normal = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(360.0, 56.0));
+        assert_eq!(mini_button(normal).size(), egui::vec2(48.0, 48.0), "a finger needs 48");
+    }
+
+    /// The contrast of two colours as the web's rule gives it: 1 to 21.
+    fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
+        let luminance = |c: egui::Color32| {
+            let f = |v: u8| {
+                let v = v as f32 / 255.0;
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+        };
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn the_words_on_the_bar_can_be_read_on_its_ground() {
+        // small text needs 4.5 to 1, for the places that are not open as much as for the one that is
+        assert!(contrast(LABEL_OFF, INK_2) >= 4.5, "the places that are not open: {}", contrast(LABEL_OFF, INK_2));
+        assert!(contrast(PAPER, INK_2) >= 4.5);
+        // the artist under the song in the small player is drawn in MUTED too
+        assert!(contrast(MUTED, INK_2) >= 4.5);
+        // the line of a button's outline needs 3 to 1 (see EDGE)
+        assert!(contrast(EDGE, INK_2) >= 3.0);
+    }
+
+    #[test]
+    fn a_page_with_a_way_back_has_an_arrow_named_for_where_it_goes_and_a_tap_on_it_says_so() {
+        let window = narrow::Window::new();
+        open_tree(&window);
+        let ctx = window.context().clone();
+        set_back(&ctx, Some("more".into()));
+        let frame = narrow::settled(&window, 360.0, &mut |ui| {
+            screen_title(ui, "Alarms");
+        });
+        let node = named(&frame, &msg!("window-phone-back-to", page = "more")).expect("the arrow is in the tree");
+        assert_eq!(node.role(), Role::Button);
+        assert_eq!(named(&frame, "Alarms").map(|n| n.role()), Some(Role::Heading), "and the heading is still a heading, next to it");
+        assert!(frame.pressable.iter().all(|r| r.height() >= 48.0 && r.width() >= 48.0), "a finger can hit it: {:?}", frame.pressable);
+        // the arrow is at the left and the heading right of it, on one row
+        let arrow = frame.pressable[0];
+        let (heading, _) = frame.words.iter().find(|(_, t)| t.to_lowercase() == "alarms").expect("the heading is drawn");
+        assert!(heading.left() >= arrow.right() - 0.5 && (heading.center().y - arrow.center().y).abs() < 20.0, "{heading:?} beside {arrow:?}");
+        // a tap on it is the way back; nothing is pressed until then
+        assert!(!back_pressed(&ctx));
+        window.tap(arrow.center(), &mut |ui| {
+            screen_title(ui, "Alarms");
+        });
+        assert!(back_pressed(&ctx), "the tap was taken");
+        assert!(!back_pressed(&ctx), "once");
+        // a page that does not have one draws no arrow
+        set_back(&ctx, None);
+        let frame = narrow::settled(&window, 360.0, &mut |ui| {
+            screen_title(ui, "Sound");
+        });
+        assert!(frame.pressable.is_empty(), "{:?}", frame.pressable);
+    }
+
+    #[test]
+    fn a_long_title_wraps_beside_the_arrow_at_the_largest_text_and_nothing_is_cut() {
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                let window = narrow::Window::sized(2.0);
+                let points = 360.0 / super::super::phone::layout_zoom_for(2.0);
+                set_back(window.context(), Some("more".into()));
+                let frame = narrow::settled(&window, points, &mut |ui| {
+                    screen_title(ui, &super::super::phone::Screen::Automatic.title());
+                });
+                assert!(frame.cut.is_empty(), "{language}: {:?}", frame.cut);
+                assert!(frame.reach <= points + 1.5, "{language}: reaches {} of {points}", frame.reach);
+                // the arrow has a row of its own when its heading's longest word does not fit beside it: still there, still a finger wide
+                assert!(frame.pressable.iter().any(|r| r.height() >= 48.0 && r.width() >= 48.0), "{language}: {:?}", frame.pressable);
+            });
+        }
     }
 
     #[test]

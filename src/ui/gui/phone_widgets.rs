@@ -368,15 +368,21 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
 }
 
 /// The room's name at the top of Playing: Archivo, 20, as many lines as it needs (a name is never cut short), and a tap on it opens the
-/// page of the rooms. A heading for a screen reader, and a thing to press.
+/// page of the rooms. It has a chevron at the right, the same as the rows of a list, so it looks like something to tap. A heading for a
+/// screen reader, with a note that it can be pressed, and a thing to press.
 pub fn room_name(ui: &mut egui::Ui, name: &str) -> Response {
     let width = ui.available_width();
-    let g = galley(ui, super::theme::big(name, 20.0), Some(width));
+    let g = galley(ui, super::theme::big(name, 20.0), Some((width - 32.0).max(24.0)));
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
     ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
+    let c = egui::pos2(rect.right() - 10.0, rect.center().y);
+    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { MUTED });
+    ui.painter().line_segment([egui::pos2(c.x - 5.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y)], stroke);
+    ui.painter().line_segment([egui::pos2(c.x + 3.0, c.y), egui::pos2(c.x - 5.0, c.y + 8.0)], stroke);
     focus_ring(ui, &r, rect);
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Heading, enabled, name));
+    ui.ctx().accesskit_node_builder(r.id, |b| b.set_description(crate::i18n::msg!("window-phone-room-open")));
     r
 }
 
@@ -1089,5 +1095,28 @@ mod tests {
             }
             assert_eq!(got, want);
         }
+    }
+
+    #[test]
+    fn the_room_name_looks_tappable_and_says_so_to_a_screen_reader() {
+        use crate::ui::gui::phone::narrow;
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = narrow::settled(&window, 360.0, &mut |ui| {
+            room_name(ui, "Living Room");
+        });
+        // a chevron at the right of the row: two short strokes, as a row of a list has
+        let strokes = frame.drawn.iter().filter(|(r, t)| t.is_none() && r.width() <= 10.0 && r.height() >= 10.0 && r.center().x > 360.0 - 24.0).count();
+        assert_eq!(strokes, 2, "{:?}", frame.drawn);
+        let node = frame.nodes.iter().find(|n| n.label() == Some("Living Room")).expect("the name is in the tree");
+        assert_eq!(node.description().map(str::to_string), Some(crate::i18n::msg!("window-phone-room-open")), "it says that a tap switches room");
+        assert!(frame.pressable.iter().any(|r| r.height() >= 48.0), "a finger can hit it: {:?}", frame.pressable);
+        // a long name wraps before the chevron and is never cut
+        let long = "A name that goes on and on and on and then some more, much longer than any screen";
+        let frame = narrow::settled(&window, 360.0, &mut |ui| {
+            room_name(ui, long);
+        });
+        assert!(frame.cut.is_empty(), "{:?}", frame.cut);
+        assert!(frame.words.iter().all(|(r, _)| r.right() <= 360.0 - 32.0 + 1.0), "the words stop before the chevron: {:?}", frame.words);
     }
 }

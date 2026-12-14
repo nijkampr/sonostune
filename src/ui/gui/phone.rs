@@ -109,12 +109,28 @@ impl Screen {
     }
 
     /// Where Back goes from here, or None where Back leaves the app: a page under More goes back to More, everything else to Playing.
+    /// This is where a page goes back to when nothing says where it was opened from (see [Screen::back_from]).
     pub fn back_to(self) -> Option<Screen> {
         match self {
             Screen::Playing => None,
             Screen::Sound | Screen::Sleep | Screen::More | Screen::Queue => Some(Screen::Playing),
             Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => Some(Screen::More),
         }
+    }
+
+    /// Where Back goes from here when the page was opened from `from`: the list of rooms opened by the room's name goes back to
+    /// Playing, where it was opened, and not to More, where it was not.
+    pub fn back_from(self, from: Option<Screen>) -> Option<Screen> {
+        match (self, from) {
+            (Screen::Rooms, Some(Screen::Playing)) => Some(Screen::Playing),
+            _ => self.back_to(),
+        }
+    }
+
+    /// Does the page have a way back of its own at the top, next to its heading? The pages under More and the queue do. The places of the
+    /// bar do not: the bar is the way out of them.
+    pub fn has_back_arrow(self) -> bool {
+        matches!(self, Screen::Queue | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure)
     }
 
     /// The name of the page, for its heading and for its row in More.
@@ -197,6 +213,8 @@ pub fn more_rows(offer: Offer) -> Vec<Screen> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Nav {
     screen: Screen,
+    /// The screen the person opened this page from, for the pages that go back to where they were opened (see [Screen::back_from]).
+    from: Option<Screen>,
 }
 
 impl Nav {
@@ -204,21 +222,38 @@ impl Nav {
         self.screen
     }
 
+    /// Open a page from the one that is shown now.
     pub fn open(&mut self, screen: Screen) {
+        if screen != self.screen {
+            self.from = Some(self.screen);
+        }
         self.screen = screen;
+    }
+
+    /// Start on a page, as when a picture is asked for it: nothing says where it was opened from.
+    pub fn start_at(&mut self, screen: Screen) {
+        self.screen = screen;
+        self.from = None;
+    }
+
+    /// Where one page back is from here, or None on Playing.
+    pub fn back_target(&self) -> Option<Screen> {
+        self.screen.back_from(self.from)
     }
 
     /// A tap on the bar: the first page of that place, also from a page below it (the bar is the way back to More on a window
     /// that has no Back key).
     pub fn select(&mut self, tab: Tab) {
         self.screen = tab.screen();
+        self.from = None;
     }
 
     /// One page back. False when there is none (Playing): the app leaves.
     pub fn back(&mut self) -> bool {
-        match self.screen.back_to() {
+        match self.back_target() {
             Some(screen) => {
                 self.screen = screen;
+                self.from = None;
                 true
             }
             None => false,
@@ -233,6 +268,8 @@ pub enum Part {
     Title,
     /// The room's name at the top of Playing: it opens [Screen::Rooms].
     RoomName,
+    /// Under the room's name on Playing, while the room plays in a group: who with, in one line (the volume slider moves them all).
+    GroupLine,
     /// Who this room plays together with, the way to join or leave, moving the music, and the line-in.
     Group,
     /// What plays, and its buttons.
@@ -249,12 +286,15 @@ pub enum Part {
     QueueButton,
     /// The rows of [Screen::More].
     MoreList,
-    /// The body of [Screen::Favourites], [Screen::Sleep], [Screen::Alarms] and [Screen::Queue].
+    /// The body of [Screen::Favourites].
     FavouritesList,
+    /// The body of [Screen::Sleep].
     SleepTimer,
     /// The fade by hand, under the sleep timer.
     FadeByHand,
+    /// The body of [Screen::Alarms].
     AlarmList,
+    /// The body of [Screen::Queue].
     QueueList,
     Profiles,
     /// The switch for automatic profiles, shown while they are on or running: they change the speaker by themselves,
@@ -280,7 +320,7 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         return &[Measurement, Status];
     }
     match screen {
-        Screen::Playing => &[RoomName, NowPlaying, Hud, Volume, Undo, QueueButton, Profiles, Status],
+        Screen::Playing => &[RoomName, GroupLine, NowPlaying, Hud, Volume, Undo, QueueButton, Profiles, Status],
         Screen::Queue => &[QueueList, Status],
         Screen::Sound => &[Title, Eq, Modes, Undo, Status],
         Screen::Sleep => &[SleepTimer, FadeByHand, Status],
@@ -293,22 +333,37 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
     }
 }
 
-/// Does Back do something on this screen? Not on Playing (the app leaves), not on the wide window (it has no screens), and not while a
-/// measurement takes the window over (the screen shows only that and its stop button, and the bar is gone): Back is then the phone's own.
-pub fn can_go_back(shell: Shell, screen: Screen, running: Running) -> bool {
-    shell == Shell::Phone && !running.measuring && screen.back_to().is_some()
+/// Does Back do something on this screen? It closes a question or a menu that is open (`question`), on any screen. Else it goes a page back:
+/// not on Playing (the app leaves), not on the wide window (it has no screens), and not while a measurement takes the window over (the
+/// screen shows only that and its stop button, and the bar is gone): Back is then the phone's own.
+pub fn can_go_back(shell: Shell, screen: Screen, running: Running, question: bool) -> bool {
+    shell == Shell::Phone && (question || (!running.measuring && screen.back_to().is_some()))
 }
 
-/// One turn of the window for the phone's Back: tell `back` whether this screen has a page to go back to, and when Back came in
-/// since the last turn, go there. True when it did. Nothing about the speaker is read here, so a lost
-/// connection (the room screen keeps the last state it read and says the connection is gone) changes nothing about Back.
-pub fn take_back(nav: &mut Nav, shell: Shell, running: Running, ctx: Option<&eframe::egui::Context>) -> bool {
-    super::back::set_can_go_back(can_go_back(shell, nav.screen(), running), ctx);
-    let asked = super::back::take();
-    if asked {
-        nav.back();
+/// What a press of Back did on one turn of the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Back {
+    /// No press came in.
+    Nothing,
+    /// It closes the question or the menu that is open, and the person stays on the page.
+    CloseQuestion,
+    /// It went one page back.
+    Page,
+}
+
+/// One turn of the window for the phone's Back: tell `back` whether this screen has a page to go back to (or a question to close), and when
+/// Back came in since the last turn, close the question when there is one, else go back a page. Nothing about the speaker is read here, so a
+/// lost connection (the room screen keeps the last state it read and says the connection is gone) changes nothing about Back.
+pub fn take_back(nav: &mut Nav, shell: Shell, running: Running, question: bool, ctx: Option<&eframe::egui::Context>) -> Back {
+    super::back::set_can_go_back(can_go_back(shell, nav.screen(), running, question), ctx);
+    if !super::back::take() {
+        return Back::Nothing;
     }
-    asked
+    if question {
+        return Back::CloseQuestion;
+    }
+    nav.back();
+    Back::Page
 }
 
 /// What the window is doing to the speaker right now, which the phone screens must leave a way to stop.
@@ -509,7 +564,7 @@ pub(super) mod narrow {
             &self.ctx
         }
 
-        /// The same in a window `width` wide and `height` tall: the window of a phone, where a page scrolls and the bar stays at the bottom.
+        /// One frame in a window `width` wide and `height` tall: the window of a phone, where a page scrolls and the bar stays at the bottom.
         pub fn frame_in(&self, width: f32, height: f32, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
             self.frame_sized(egui::vec2(width, height), events, add)
         }
@@ -717,7 +772,7 @@ mod tests {
     fn playing_has_what_the_decisions_leave_there_and_nothing_from_this_computer() {
         use Part::*;
         let idle = Running::default();
-        assert_eq!(parts(Screen::Playing, idle), [RoomName, NowPlaying, Hud, Volume, Undo, QueueButton, Profiles, Status]);
+        assert_eq!(parts(Screen::Playing, idle), [RoomName, GroupLine, NowPlaying, Hud, Volume, Undo, QueueButton, Profiles, Status]);
         // the grouping, the other rooms' volumes, automatic profiles and measuring moved to More
         for gone in [Group, EachRoom, RoomButtons, Automatic, Clock, Measurement, MoreList] {
             assert!(!parts(Screen::Playing, idle).contains(&gone), "{gone:?} is not on Playing");
@@ -826,11 +881,11 @@ mod tests {
     fn the_phones_back_goes_back_on_every_screen_but_playing() {
         let idle = Running::default();
         for screen in ALL_SCREENS {
-            assert_eq!(can_go_back(Shell::Phone, screen, idle), screen != Screen::Playing, "{screen:?}");
+            assert_eq!(can_go_back(Shell::Phone, screen, idle, false), screen != Screen::Playing, "{screen:?}");
         }
         let busy = Running { measuring: false, automatic: true, clock: true };
-        assert!(!can_go_back(Shell::Phone, Screen::Playing, busy));
-        assert!(can_go_back(Shell::Phone, Screen::Sound, busy));
+        assert!(!can_go_back(Shell::Phone, Screen::Playing, busy, false));
+        assert!(can_go_back(Shell::Phone, Screen::Sound, busy, false));
     }
 
     #[test]
@@ -838,10 +893,10 @@ mod tests {
         // a measurement takes the window over, and the bar goes: Back leaves as it did
         let measuring = Running { measuring: true, ..Running::default() };
         for screen in [Screen::Sound, Screen::Favourites, Screen::Alarms] {
-            assert!(!can_go_back(Shell::Phone, screen, measuring), "{screen:?}");
+            assert!(!can_go_back(Shell::Phone, screen, measuring, false), "{screen:?}");
         }
         // the phone turned sideways: the wide window has no screens, whatever screen was kept
-        assert!(!can_go_back(Shell::Wide, Screen::Sound, Running::default()));
+        assert!(!can_go_back(Shell::Wide, Screen::Sound, Running::default(), false));
     }
 
     #[test]
@@ -851,17 +906,17 @@ mod tests {
         let mut nav = Nav::default();
         nav.open(Screen::Alarms);
         // the window turns once (the connection may be lost by then: nothing here reads it) and Back comes in
-        assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), false, None), Back::Nothing);
         assert!(back::press(), "the phone's Back is taken");
-        assert!(take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), false, None), Back::Page);
         assert_eq!(nav.screen(), Screen::More, "one press is one page");
         assert!(back::press());
-        assert!(take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), false, None), Back::Page);
         assert_eq!(nav.screen(), Screen::Playing);
         // the next press has no screen to go back to: the app leaves, as for any app (once the window has turned and knows it)
-        assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), false, None), Back::Nothing);
         assert!(!back::press(), "Back on Playing is left to the phone");
-        assert!(!take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), false, None), Back::Nothing);
         assert_eq!(nav.screen(), Screen::Playing);
         back::set_can_go_back(false, None);
     }
@@ -873,16 +928,87 @@ mod tests {
         let mut nav = Nav::default();
         nav.select(Tab::Sound);
         // the window turned once and knows the screen has a page back; the press comes in; the next turn does the work
-        take_back(&mut nav, Shell::Phone, Running::default(), None);
+        take_back(&mut nav, Shell::Phone, Running::default(), false, None);
         assert!(back::press());
         // the press waits for the window's next turn
         assert_eq!(nav.screen(), Screen::Sound);
-        assert!(take_back(&mut nav, Shell::Phone, Running::default(), None));
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), false, None), Back::Page);
         assert_eq!(nav.screen(), Screen::Playing);
         // the same on a wide window: it has no screens, so Back is not taken
         nav.select(Tab::Sound);
-        take_back(&mut nav, Shell::Wide, Running::default(), None);
+        take_back(&mut nav, Shell::Wide, Running::default(), false, None);
         assert!(!back::press());
+        back::set_can_go_back(false, None);
+    }
+
+    #[test]
+    fn the_list_of_rooms_goes_back_to_where_it_was_opened_from() {
+        // opened by the room's name on Playing: back is Playing
+        let mut nav = Nav::default();
+        nav.open(Screen::Rooms);
+        assert_eq!(nav.back_target(), Some(Screen::Playing));
+        assert!(nav.back());
+        assert_eq!(nav.screen(), Screen::Playing);
+        // opened from the row in More: back is More, then Playing
+        nav.select(Tab::More);
+        nav.open(Screen::Rooms);
+        assert_eq!(nav.back_target(), Some(Screen::More));
+        assert!(nav.back());
+        assert_eq!(nav.screen(), Screen::More);
+        // a page the bar was used to leave forgets where it came from
+        let mut nav = Nav::default();
+        nav.open(Screen::Rooms);
+        nav.select(Tab::Sound);
+        nav.select(Tab::More);
+        nav.open(Screen::Rooms);
+        assert_eq!(nav.back_target(), Some(Screen::More));
+        // asked for by name (a picture): nothing says where it came from, so it is the page under More
+        let mut nav = Nav::default();
+        nav.start_at(Screen::Rooms);
+        assert_eq!(nav.back_target(), Some(Screen::More));
+        // the other pages are not changed by where they were opened from
+        for (screen, to) in [(Screen::Queue, Screen::Playing), (Screen::Alarms, Screen::More), (Screen::Measure, Screen::More)] {
+            let mut nav = Nav::default();
+            nav.open(screen);
+            assert_eq!(nav.back_target(), Some(to), "{screen:?}");
+        }
+    }
+
+    #[test]
+    fn the_pages_under_more_and_the_queue_have_a_way_back_at_the_top_and_the_places_of_the_bar_do_not() {
+        for screen in ALL_SCREENS {
+            let under = matches!(screen, Screen::Queue | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure);
+            assert_eq!(screen.has_back_arrow(), under, "{screen:?}");
+            // a page with an arrow has somewhere to go back to
+            assert!(!screen.has_back_arrow() || screen.back_to().is_some(), "{screen:?}");
+        }
+    }
+
+    #[test]
+    fn back_closes_a_question_or_a_menu_first_and_stays_on_the_page() {
+        let _one_at_a_time = super::super::back::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use super::super::back;
+        let mut nav = Nav::default();
+        nav.open(Screen::Alarms);
+        // a question is open: the press is taken, closes it, and the page stays
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), true, None), Back::Nothing);
+        assert!(back::press());
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), true, None), Back::CloseQuestion);
+        assert_eq!(nav.screen(), Screen::Alarms, "the page stays");
+        // the next press, with no question, goes a page back
+        take_back(&mut nav, Shell::Phone, Running::default(), false, None);
+        assert!(back::press());
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), false, None), Back::Page);
+        assert_eq!(nav.screen(), Screen::More);
+        // also on Playing, where Back leaves the app when nothing is open: a question there is closed, not left
+        let mut nav = Nav::default();
+        take_back(&mut nav, Shell::Phone, Running::default(), false, None);
+        assert!(!back::press(), "Playing with nothing open: the phone leaves");
+        take_back(&mut nav, Shell::Phone, Running::default(), true, None);
+        assert!(back::press(), "Playing with a question open: the window takes it");
+        assert_eq!(take_back(&mut nav, Shell::Phone, Running::default(), true, None), Back::CloseQuestion);
+        // the wide window has no screens and no phone Back at all
+        assert!(!can_go_back(Shell::Wide, Screen::Playing, Running::default(), true));
         back::set_can_go_back(false, None);
     }
 

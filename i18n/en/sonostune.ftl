@@ -206,6 +206,10 @@ window-phone-more-tip = Rooms, alarms, favourites and the rest.
 # The hover texts of two rows in the list under "more".
 window-phone-rooms-tip = Group rooms, move the music, pause everywhere, set the volume of each room and switch room.
 window-phone-measure-tip = Measure how the room sounds, map your seats and run the blind test.
+# The way back at the top of a page under "more" and of the queue: the name for a screen reader and the hover text. { $page } is the name of the page it goes back to (playing or more).
+window-phone-back-to = Back to { $page }
+# What a screen reader adds to the room's name at the top of the player, which opens the list of rooms.
+window-phone-room-open = Tap to switch room or group rooms.
 # The small player above the bar: a tap beside its pause button opens the player. The first is the name for a screen reader, short.
 window-mini-open = open the player
 window-mini-open-tip = Go to the player.
