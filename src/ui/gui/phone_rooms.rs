@@ -302,7 +302,7 @@ fn row(ui: &mut egui::Ui, r: &Row) -> Response {
     let sub = r.sub.map(|s| galley(ui, mono_sized(s, 12.0).color(ink), Some(inner)));
     let below = state.as_ref().filter(|_| under).map_or(0.0, |g| g.size().y + 2.0) + sub.as_ref().map_or(0.0, |g| g.size().y + 2.0);
     let height = (name.size().y + below + 24.0).max(ROW);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), if r.tap == Tap::Nothing { Sense::click() } else { Sense::click() });
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
     let down = resp.is_pointer_button_down_on();
     if r.here {
@@ -523,6 +523,9 @@ fn volume_sliders(ui: &mut egui::Ui, v: &Volume, reply: &mut Reply) {
     }
 }
 
+/// A room, its level and whether the level is fixed.
+pub type LevelRow = (Player, i64, bool);
+
 /// What a picture of the page shows that the demo (one room, alone) does not have. Only for a picture (`SONOSTUNE_LOOK` with `SONOSTUNE_SHOT`).
 #[derive(Clone, Debug, Default)]
 pub struct Picture {
@@ -530,7 +533,7 @@ pub struct Picture {
     /// The names this room says it plays together with.
     pub together: Vec<String>,
     /// The group's level, and each room's (room, level, fixed): the levels the speakers would say.
-    pub levels: Option<(i64, Vec<(Player, i64, bool)>)>,
+    pub levels: Option<(i64, Vec<LevelRow>)>,
     /// The levels of the group could not be read.
     pub unreadable: bool,
     pub line_in: Vec<Player>,
@@ -546,22 +549,22 @@ pub struct Picture {
 /// is open). None when none of them is there.
 pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
     let has = |w: &str| looks.iter().any(|l| l == w);
-    const WORDS: [&str; 16] = ["rooms", "group", "same", "lost", "longname", "levels", "fixed", "unreadable", "searching", "gone", "actions", "join", "movehere", "moveto", "linein", "alone"];
+    const WORDS: [&str; 16] = ["rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone"];
     if !WORDS.iter().any(|w| has(w)) {
         return None;
     }
     let room = |name: &str, id: &str| Player::new(&format!("192.0.2.{}", 100 + id.len() * 7 % 90), id, name);
     let long = "A room with a name that goes on and on ".repeat(8).trim().chars().take(300).collect::<String>();
-    let kitchen = room(if has("longname") { &long } else { "Kitchen" }, "RINCON_KITCHEN");
+    let kitchen = room(if has("roomlong") { &long } else { "Kitchen" }, "RINCON_KITCHEN");
     let den = room("Den", "RINCON_DEN");
     let bedroom = room("Bedroom", "RINCON_BEDROOM");
     let grouped = has("group") || has("levels") || has("fixed") || has("unreadable");
     let mut all: Vec<(Player, RoomState, Vec<Player>)> = vec![(here.clone(), RoomState::Playing, Vec::new())];
-    if !has("alone") {
+    if !has("roomalone") {
         all.push((kitchen.clone(), RoomState::Playing, Vec::new()));
         all.push((den.clone(), RoomState::Paused, Vec::new()));
-        all.push((bedroom.clone(), if has("lost") { RoomState::Unreachable } else { RoomState::Quiet }, Vec::new()));
-        if has("same") {
+        all.push((bedroom.clone(), if has("roomlost") { RoomState::Unreachable } else { RoomState::Quiet }, Vec::new()));
+        if has("roomsame") {
             all.push((Player::new("192.0.2.140", "RINCON_KITCHEN2", "Kitchen"), RoomState::Paused, Vec::new()));
         }
     }
@@ -574,7 +577,7 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
         }
     };
     let mut together = Vec::new();
-    if grouped && !has("alone") {
+    if grouped && !has("roomalone") {
         link(&mut all, &[here.uuid.as_str(), "RINCON_KITCHEN"]);
         link(&mut all, &["RINCON_DEN", "RINCON_BEDROOM"]);
         together = vec![clean_text(&kitchen.room)];
@@ -593,8 +596,8 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
         levels,
         unreadable: has("unreadable"),
         line_in: vec![kitchen],
-        gone: has("gone"),
-        searching: has("searching"),
+        gone: has("roomgone"),
+        searching: has("roomsearch"),
         open,
     })
 }
@@ -707,7 +710,7 @@ mod tests {
         assert_eq!(seen.iter().map(|l| l.together).collect::<Vec<_>>(), [true, true, false, false, false]);
         // a room that plays together with others elsewhere says with whom
         assert_eq!(seen[4].with, ["Bedroom"]);
-        assert!(seen[0].twin == false && seen.iter().all(|l| !l.twin));
+        assert!(!seen[0].twin && seen.iter().all(|l| !l.twin));
     }
 
     #[test]
@@ -824,9 +827,9 @@ mod tests {
         assert!(picture(&looks(&["plain", "own"]), &here()).is_none());
         let pic = picture(&looks(&["rooms"]), &here()).unwrap();
         assert_eq!(pic.glance.len(), 4);
-        let pic = picture(&looks(&["same", "rooms"]), &here()).unwrap();
+        let pic = picture(&looks(&["roomsame", "rooms"]), &here()).unwrap();
         assert_eq!(pic.glance.iter().filter(|l| l.room.room == "Kitchen").count(), 2);
-        assert!(picture(&looks(&["alone"]), &here()).unwrap().glance.len() == 1);
+        assert!(picture(&looks(&["roomalone"]), &here()).unwrap().glance.len() == 1);
     }
 
     // ----- drawn
