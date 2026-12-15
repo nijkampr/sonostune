@@ -125,6 +125,7 @@ All of it is in [Troubleshooting](docs/troubleshooting.md).
 - [Scripts and home automation](docs/scripts.md) (`--json` and the stream of changes)
 - [The phone (Android test build)](docs/phone.md). There is no phone app to install yet.
 - [Roadmap and known limitations](docs/roadmap.md)
+- Research notes: [Trueplay storage format](docs/trueplay-reverse-engineering.md) (what is known and what is not)
 - [For developers](docs/developers.md), and `AGENTS.md` for working on the code
 
 Ideas and bug reports are welcome as [issues](https://github.com/nijkampr/sonostune/issues).

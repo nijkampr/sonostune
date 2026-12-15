@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""Verify the firmware-derived Sonar/Trueplay biquad encoding and demo an encoder.
+"""Check the maths of the Sonar/Trueplay biquad text form and show an encoder.
 
-Confirmed-from-firmware facts (anacapad, v7.1):
- - each `custom` biquad = b0,b1,b2,a1,a2 as 32-bit IEEE-754 floats
- - serialized as "%8x, %8x, %8x, %8x, %8x" (8 hex digits per float, ", " delimiter)
- - byte order: the device is big-endian PowerPC; test both to be sure.
+Read docs/trueplay-reverse-engineering.md first. The facts below come from
+2017 firmware (v7.1). They are NOT confirmed on current firmware (98.1), where
+the speaker does not even list SetRoomCalibrationX. This script only does
+arithmetic and prints text. It never contacts a speaker.
+
+What it assumes, from 2017 firmware:
+ - a `custom` biquad is b0,b1,b2,a1,a2 as 32-bit IEEE-754 floats
+ - each is written as 8 hex digits, most significant byte first (big-endian)
+ - a1 and a2 are read with their usual sign. This is likely, not proven: the
+   one default value we have is consistent with it, but cannot rule out a
+   sign flip inside the firmware.
 """
 import struct, math
 
@@ -15,18 +22,17 @@ def hex8_to_float(h, be=True):
 def float_to_hex8(x, be=True):
     return struct.pack(">f" if be else "<f", x).hex()
 
-print("== 1. decode the firmware's default `custom` biquad ==")
+print("== 1. decode the 2017 firmware's default `custom` biquad ==")
 default = ["3f800000", "bfe66666", "3f4f5c29", "bfe66666", "3f4f5c29"]
 for be in (True, False):
     vals = [hex8_to_float(h, be) for h in default]
     print(f"  {'big' if be else 'little'}-endian -> {[round(v,4) for v in vals]}")
 
-# big-endian is the right one; interpret it
+# Big-endian gives readable numbers (1.0, -1.8, 0.81); little-endian gives noise.
 b0, b1, b2, a1, a2 = [hex8_to_float(h, True) for h in default]
 print(f"\n  BE coeffs: b=[{b0},{b1},{b2}]  a=[1,{a1},{a2}]")
 
-# is the default a stable, flat (identity) filter?
-# denominator roots of z^2 + a1 z + a2  (using a1,a2 as stored)
+# Poles of z^2 + a1 z + a2, with a1,a2 taken as stored (the likely reading).
 disc = a1*a1 - 4*a2
 print(f"  poles of z^2+({a1})z+({a2}): disc={disc:.4f}", end="  ")
 if disc < 0:
@@ -46,10 +52,10 @@ def Hmag_db(b0,b1,b2,a1,a2,f,fs=44100):
 
 print("  magnitude at 50/500/5000 Hz:",
       [round(Hmag_db(b0,b1,b2,a1,a2,f),3) for f in (50,500,5000)],
-      "dB  (all ~0 => numerator==denominator => identity/flat default)")
+      "dB  (all ~0 => numerator==denominator => flat, which fits the usual sign; it does not prove it)")
 
-print("\n== 2. encode OUR OWN correction biquad (proof we can write the format) ==")
-# RBJ cookbook peaking EQ, e.g. tame a +4 dB room mode at 62 Hz, Q=3
+print("\n== 2. encode an example biquad (arithmetic only, nothing is sent anywhere) ==")
+# RBJ cookbook peaking EQ, e.g. a -4 dB cut at 62 Hz, Q=3
 def peaking(f0, gain_db, Q, fs=44100):
     A = 10**(gain_db/40.0)
     w0 = 2*math.pi*f0/fs
@@ -63,17 +69,15 @@ bq = peaking(62.0, -4.0, 3.0)
 print(f"  peaking(62Hz,-4dB,Q3) normalized b0,b1,b2,a1,a2 = {[round(v,6) for v in bq]}")
 print(f"  verify gain at 62 Hz: {Hmag_db(*bq,62):+.2f} dB (expect ~-4)")
 
-# serialize exactly like anacapad: "%8x, %8x, %8x, %8x, %8x"
-# NOTE: firmware applies a sign transform to the two feedback terms between
-# SOAP convention and DSP convention. Emit both so we can test which the box wants.
+# Both sign readings are printed because the sign is not proven. The first is the likely one.
 def encode_custom(bq, flip_a=False):
     b0,b1,b2,a1,a2 = bq
     if flip_a:
         a1,a2 = -a1,-a2
     return ", ".join(float_to_hex8(x, True) for x in (b0,b1,b2,a1,a2))
 
-print(f"  custom value (as-is):   {encode_custom(bq)}")
-print(f"  custom value (a1,a2 negated): {encode_custom(bq, flip_a=True)}")
+print(f"  custom value (a1,a2 as is, likely reading): {encode_custom(bq)}")
+print(f"  custom value (a1,a2 negated, other reading): {encode_custom(bq, flip_a=True)}")
 
 # round-trip check
 rt = [hex8_to_float(h) for h in encode_custom(bq).split(", ")]
