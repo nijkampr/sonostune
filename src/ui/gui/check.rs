@@ -68,6 +68,37 @@ impl Page {
         self.text.is_some() || self.failed
     }
 
+    /// The page on the phone, under the heading the window keeps at the top and with the way back there: the report is shown before anything
+    /// is copied, and only the button copies it.
+    pub(super) fn phone_ui(&mut self, ui: &mut egui::Ui) {
+        use super::phone_widgets as w;
+        self.poll();
+        if self.failed {
+            ui.label(super::theme::prose(msg!("window-phone-check-failed")).color(PAPER));
+        } else if self.text.is_none() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.add(egui::Label::new(super::theme::prose(msg!("window-check-working")).color(PAPER)).wrap());
+            });
+        }
+        let Some(text) = self.text.clone() else { return };
+        ui.label(super::theme::prose_sized(msg!("window-phone-check-hint"), 12.0).color(super::theme::MUTED));
+        ui.add_space(8.0);
+        egui::Frame::new().fill(INK).stroke(egui::Stroke::new(1.0, LINE)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(text.as_str()).monospace().size(12.0).color(PAPER)).wrap().selectable(false));
+        });
+        ui.add_space(8.0);
+        if w::button(ui, &msg!("window-check-copy")).clicked() {
+            if let Some(t) = self.copy() {
+                ui.ctx().copy_text(t);
+            }
+        }
+        if self.copied {
+            ui.label(super::theme::prose_sized(msg!("window-check-copied"), 12.0).color(PAPER));
+        }
+    }
+
     /// Draw the page. True when the person chose to go back.
     pub(super) fn ui(&mut self, ui: &mut egui::Ui) -> bool {
         self.poll();

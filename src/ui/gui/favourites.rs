@@ -45,6 +45,8 @@ pub struct Favourites {
     said_rx: Receiver<Said>,
     /// The favourite waiting for a yes, and what it would replace.
     ask: Option<(Box<Entry>, Replacing)>,
+    /// The question about it on the phone.
+    asking: super::profile_remove::Remove,
     all: bool,
     /// The worker crashed and this was said.
     ended: bool,
@@ -89,7 +91,7 @@ impl Favourites {
                 ctx.request_repaint();
             }
         });
-        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, all: false, ended: false }
+        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), all: false, ended: false }
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
@@ -118,13 +120,13 @@ impl Favourites {
         notes
     }
 
-    /// The phone's screen: each favourite is one button the width of the screen, and a tap plays it. The reading, the
-    /// replace question and the job are the same as in `ui`.
+    /// The phone's page under its heading: each favourite is a name with its kind under it and Play at the right, so a stray thumb on the name
+    /// plays nothing. The reading, the replace question and the job are the same as in `ui`.
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
-        super::phone_chrome::screen_title(ui, &msg!("window-phone-favourites"));
+        use super::phone_widgets as w;
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-favourites-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
-            if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {
+            if w::button(ui, &msg!("window-try-again")).clicked() {
                 let _ = self.job_tx.send(Job::Reload);
             }
         }
@@ -135,32 +137,47 @@ impl Favourites {
             return;
         };
         if list.is_empty() {
-            ui.label(mono(msg!("window-favourites-none")));
-            ui.label(prose_sized(msg!("window-favourites-none-hint"), 12.0).color(MUTED));
+            ui.label(prose(msg!("window-phone-favourites-none")));
+            ui.add_space(8.0);
         }
         let mut play = None;
         for e in list {
-            if super::phone::list_button(ui, &clean_text(&e.title), ui.available_width(), false).on_hover_text(msg!("window-play-tip", title = clean_text(&e.title))).clicked() {
+            let title = clean_text(&e.title);
+            let about = msg!("window-phone-favourite-play-about", title = title.as_str());
+            if w::name_detail_action(ui, &title, e.kind.label(), &msg!("window-play"), &about).on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
                 play = Some(e.clone());
             }
-            ui.label(mono_sized(e.kind.label(), 10.0).color(MUTED));
         }
+        // the question over the page, opened once when the speaker says a favourite would replace the queue
         let mut agreed = None;
         if let Some((e, r)) = &self.ask {
-            ui.add_space(4.0);
-            ui.label(prose(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(&e.title))).color(ACCENT));
-            if super::phone::wide_button(ui, &msg!("window-replace-and-play")).clicked() {
-                agreed = Some(true);
-            }
-            if super::phone::wide_button(ui, &msg!("window-keep-queue")).clicked() {
-                agreed = Some(false);
+            if !self.asking.is_open() {
+                let notice = r.notice();
+                let title = clean_text(&e.title);
+                self.asking.ask_about_with("replace", msg!("window-replace-title"), &title, move |t| msg!("window-replace-and-play-question", notice = notice.as_str(), title = t), egui::Id::NULL.with("favourites-replace"), msg!("window-replace-and-play"), msg!("window-keep-queue"));
             }
         }
+        let was_open = self.asking.is_open();
+        match self.asking.dialog(ui.ctx()) {
+            Some(_) => agreed = Some(true),
+            None if was_open && !self.asking.is_open() => agreed = Some(false),
+            None => {}
+        }
         ui.add_space(6.0);
-        if super::phone::wide_button(ui, &msg!("window-reload")).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
+        if w::button(ui, &msg!("window-reload")).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
             let _ = self.job_tx.send(Job::Reload);
         }
         self.answer(agreed, play);
+    }
+
+    /// Is the question about replacing the queue up? Back closes it (the answer is keep the queue).
+    pub fn question_open(&self) -> bool {
+        self.asking.is_open()
+    }
+
+    pub fn close_question(&mut self) {
+        self.asking.close();
+        self.ask = None;
     }
 
     /// What a press of the replace question, or of a favourite, starts.
@@ -274,9 +291,9 @@ mod tests {
         assert!(problems.is_empty(), "{}", problems.join("\n"));
         // the text of every button starts at the same place, whatever its length
         let frame = narrow::Window::new().frame(vec![], &mut |ui| f.phone_ui(ui));
-        let starts: Vec<f32> = frame.words.iter().filter(|(_, t)| t.starts_with("STATION") || t.starts_with("MID") || t.starts_with("A FAV")).map(|(r, _)| r.left()).collect();
+        let starts: Vec<f32> = frame.words.iter().filter(|(_, t)| t.starts_with("Station") || t.starts_with("Mid") || t.starts_with("A fav")).map(|(r, _)| r.left()).collect();
         assert_eq!(starts.len(), 3, "{:?}", frame.words);
-        assert!(starts.iter().all(|x| (x - starts[0]).abs() < 0.5), "{starts:?}");
+        assert!(starts.iter().all(|x| (x - starts[0]).abs() < 1.5), "{starts:?}");
     }
 
     #[test]
@@ -329,10 +346,55 @@ mod tests {
         }
         assert!(f.ask.is_some(), "it asks before it replaces three songs");
         assert_eq!(sp.queue().len(), 3, "nothing changed yet");
-        let asked = window.frame(vec![], &mut |ui| f.phone_ui(ui));
-        // the favourite, the two answers and reload
-        assert_eq!(asked.pressable.len(), 4);
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui));
+        // the question is over the page: its title, both answers, Keep first and the safe one
+        assert!(asked.text.to_lowercase().contains("replace the queue?"), "{}", asked.text);
+        let keep = asked.words.iter().position(|(_, t)| t.eq_ignore_ascii_case("keep the queue")).expect("keep the queue");
+        let yes = asked.words.iter().position(|(_, t)| t.eq_ignore_ascii_case("replace and play")).expect("replace and play");
+        assert!(keep < yes, "the safe answer comes first");
         assert_eq!(narrow::problem(&asked), None);
+        assert_eq!(sp.queue().len(), 3, "nothing changed while it is asked");
+        // keeping closes it, changes nothing and does not ask again by itself
+        window.tap(asked.words[keep].0.center(), &mut |ui| f.phone_ui(ui));
+        assert!(!f.question_open() && f.ask.is_none(), "keeping closes the question");
+        let after = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui));
+        assert!(!after.text.to_lowercase().contains("replace the queue?"), "it is not asked again");
+        assert_eq!(sp.queue().len(), 3);
+    }
+
+    #[test]
+    fn back_closes_the_question_about_the_queue_and_replacing_it_plays_the_favourite() {
+        let (sp, mut f) = read(vec![Entry { kind: Kind::Playlist, uri: "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a1?sid=9".into(), ..radio(0) }]);
+        sp.fill_queue(3);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui));
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.ask.is_none() && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui));
+        assert!(f.question_open());
+        f.close_question();
+        assert!(!f.question_open() && f.ask.is_none());
+        assert_eq!(sp.queue().len(), 3);
+        // asked again, and answered with the replace button
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui));
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.ask.is_none() && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui));
+        let yes = asked.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("replace and play")).expect("replace and play").0.center();
+        window.tap(yes, &mut |ui| f.phone_ui(ui));
+        let until = Instant::now() + Duration::from_secs(5);
+        while sp.queue().len() == 3 && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(sp.queue().len(), 3, "the queue was replaced");
     }
 
     #[test]

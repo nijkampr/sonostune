@@ -272,7 +272,7 @@ impl QueuePanel {
                     if remove.clicked() {
                         // there is no undo: the question comes first, as for a profile
                         // the question names the song by its title when it has one (the artist is what a screen reader hears besides)
-                        let named = if t.title.is_empty() { track.clone() } else { t.title.clone() };
+                        let named = if t.title.trim().is_empty() { track.clone() } else { t.title.trim().to_string() };
                         self.removing.ask_about("track", msg!("window-queue-remove-title"), &named, |t| msg!("window-queue-remove-question", track = t), remove.id);
                         self.removing.also_hear(&track);
                         self.removing_place = Some(n);

@@ -4,7 +4,7 @@
 use eframe::egui;
 
 use super::plot;
-use super::theme::{prose, folded, toggle, MUTED};
+use super::theme::{prose, prose_sized, folded, toggle, MUTED};
 use crate::adapters::store::FileStore;
 use crate::app::seats::{read, said, Seats, TooFew};
 use crate::domain::compare::Which;
@@ -78,6 +78,21 @@ impl SeatsView {
         if !folded(ui, "seats", &msg!("window-section-seats"), Some(prose(msg!("window-seats-what")))) {
             return;
         }
+        self.body(ui);
+    }
+
+    /// The phone's page under its heading: what the seats are for, then the same body as `ui`, always open. The demo says it has none.
+    pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
+        if crate::adapters::demo::active() {
+            ui.label(prose(msg!("window-phone-demo-no-measuring")));
+            return;
+        }
+        ui.label(prose_sized(msg!("window-seats-what"), 12.0).color(MUTED));
+        ui.add_space(6.0);
+        self.body(ui);
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui) {
         if self.seen.is_none() {
             self.seen = Some(shown(&read(&FileStore::open(), self.which), self.tz));
         }

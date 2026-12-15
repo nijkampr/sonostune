@@ -25,6 +25,12 @@ use crate::app::announce::{self, Report, LONGEST_MESSAGE};
 use crate::app::ports::{Device, MediaHost, QueueSpeaker, Store, Voice};
 use crate::i18n::msg;
 
+/// Can this device turn a message into a sound? A phone has no voice for it yet: the page says so, and nothing is played or changed.
+fn can_speak() -> bool {
+    use crate::adapters::voice::{ways, Os};
+    !ways(Os::here(), std::path::Path::new("message.txt"), std::path::Path::new(".")).is_empty()
+}
+
 /// The lowest volume the slider starts at, so an announcement can't be silent by accident.
 const MIN_OWN_VOLUME: i64 = 5;
 
@@ -313,6 +319,69 @@ impl Announcer {
             }
         });
         if let Some(hint) = wait.and_then(Wait::hint) {
+            ui.label(prose_sized(hint, 12.0).color(MUTED));
+        }
+    }
+
+    /// The page on the phone, under the heading the window keeps at the top. It says first that this plays out loud and where, and nothing
+    /// starts until "say it" is pressed. A phone has no sound file to pick, and a device with no voice says so up front.
+    pub(super) fn phone_ui(&mut self, ui: &mut egui::Ui, wait: Option<Wait>, room: &str, room_volume: i64, ceiling: Option<i64>) {
+        use super::phone_widgets as w;
+        match self.state() {
+            State::Running | State::Stopping => {
+                let stopping = self.state() == State::Stopping;
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.add(egui::Label::new(prose(if stopping { msg!("window-announce-stopping") } else { msg!("window-announce-working") }).color(PAPER)).wrap());
+                });
+                ui.add_space(8.0);
+                // the stop button is the first thing on the page while it plays, never under anything
+                if ui.add_enabled_ui(!stopping, |ui| w::button(ui, &msg!("window-announce-stop"))).inner.clicked() {
+                    self.stop();
+                }
+                return;
+            }
+            State::Idle => {}
+        }
+        let loud = if self.everywhere { msg!("window-phone-say-loud-everywhere") } else { msg!("window-phone-say-loud-here", room = room) };
+        ui.add(egui::Label::new(prose(loud).color(PAPER)).wrap());
+        ui.add_space(4.0);
+        ui.label(prose_sized(msg!("window-phone-say-hint"), 12.0).color(MUTED));
+        ui.add_space(12.0);
+        let wide = ui.available_width();
+        ui.add(super::theme::line_edit(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
+        ui.add_space(8.0);
+        let places = [msg!("window-announce-here"), msg!("window-announce-everywhere")];
+        if let Some(i) = w::choices(ui, &msg!("window-phone-say-where"), &places, usize::from(self.everywhere)) {
+            self.everywhere = i == 1;
+        }
+        ui.add_space(4.0);
+        let own = self.volume.is_some();
+        if w::switch(ui, &msg!("window-announce-own-volume"), own).on_hover_text(msg!("window-announce-volume-tip")).clicked() {
+            self.volume = if own { None } else { Some(own_volume_start(room_volume, ceiling)) };
+        }
+        match &mut self.volume {
+            Some(v) => {
+                w::slider(ui, &msg!("window-section-volume"), v, 0, 100, &|v| v.to_string());
+            }
+            None => {
+                ui.label(prose_sized(msg!("window-announce-room-volume"), 12.0).color(MUTED));
+            }
+        }
+        ui.add_space(12.0);
+        let can = wait.is_none();
+        let speaks = can_speak();
+        let words = self.text.trim().to_string();
+        let say = ui.add_enabled_ui(can && speaks && !words.is_empty(), |ui| w::button(ui, &msg!("window-announce-say"))).inner;
+        let say = if can && speaks && words.is_empty() { say.on_disabled_hover_text(msg!("window-announce-say-tip")) } else { say };
+        if say.clicked() {
+            self.begin(self.request(What::Words(words)));
+        }
+        if !speaks {
+            ui.add_space(6.0);
+            ui.label(prose_sized(msg!("window-phone-say-no-voice"), 12.0).color(MUTED));
+        } else if let Some(hint) = wait.and_then(Wait::hint) {
+            ui.add_space(6.0);
             ui.label(prose_sized(hint, 12.0).color(MUTED));
         }
     }

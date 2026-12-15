@@ -5268,3 +5268,124 @@ window-play-tv = Geluid van de tv
 window-profile-changed = Geluid staat nu op { $name }.
 window-lost-choose = Kies een andere kamer
 window-tv-check = Geen geluid? Dit kun je nakijken
+
+## The phone's pages under More (#284)
+
+# The names over the three groups of rows in More on the phone. Short: they are labels.
+window-phone-group-speaker = speaker
+
+window-phone-group-app = deze app
+
+window-phone-group-measure = meten
+
+# The word at the right of the Alarms row in More. { $count } is how many alarms are on.
+window-phone-more-alarms-on = { $count } aan
+
+# The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
+window-phone-more-rules = { $count ->
+    [one] { $count } regel
+   *[other] { $count } regels
+  }
+
+# The name of the page that measures the room, and of its row in More. Short: it is a label.
+window-phone-measure = de kamer meten
+
+# The name of the page where the language is chosen, and of its row in More. Short: it is a label.
+window-phone-language = taal
+
+window-phone-language-tip = Kies de taal van sonostune.
+
+# The name of the page that says a message out loud in the room, and of its row in More. Short: it is a label.
+window-phone-say = zeg iets
+
+window-phone-say-tip = Laat de speaker een bericht hardop zeggen en zet daarna de muziek terug.
+
+# The way back at the top of the seats page and the blind test page: the name for a screen reader.
+window-phone-back-to-measure = Terug naar De kamer meten
+
+# What a screen reader hears for the Remove beside an alarm. { $time } is the time of the alarm, like 07:30.
+window-phone-alarm-remove-about = Verwijder de wekker van { $time }
+
+# The title of the question before an alarm is removed.
+window-phone-alarm-remove-title = Deze wekker verwijderen?
+
+# The question before an alarm is removed. { $alarm } is its time and days, like 07:30, weekdays.
+window-phone-alarm-remove-question = De wekker van { $alarm } verwijderen? Je krijgt hem niet terug.
+
+# The name over the form for a new alarm on the phone, and the names of its fields. Short: they are labels.
+window-phone-alarm-new = nieuwe wekker
+
+window-phone-alarm-time = tijd
+
+window-phone-alarm-days = dagen
+
+window-phone-alarm-plays = wat er speelt
+
+window-phone-alarm-with = gaat ook af in
+
+# The favourites page on the phone when the speaker has none.
+window-phone-favourites-none = Nog geen favorieten. Voeg ze toe in de Sonos-app en kom dan terug.
+
+# What a screen reader hears for the Play beside a favourite. { $title } is the name of the favourite.
+window-phone-favourite-play-about = Speel { $title } af
+
+# The name over the list of automatic rules on the phone. Short: it is a label.
+window-phone-auto-rules = regels
+
+# The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
+window-phone-auto-none = Nog geen regels. Regels voor de tv en voor muziek maak je in het venster op een computer.
+
+# A rule of the automatic profiles that this speaker can never fire. { $rule } is the rule in words.
+window-phone-auto-rule-never = { $rule } (wordt nooit uitgevoerd)
+
+# What a screen reader hears for the Remove beside a clock rule. { $rule } is the rule in words.
+window-phone-auto-remove-about = Verwijder de regel { $rule }
+
+# The title of the question before a clock rule is removed.
+window-phone-auto-remove-title = Deze regel verwijderen?
+
+# The question before a clock rule is removed. { $rule } is the rule in words.
+window-phone-auto-remove-question = De regel { $rule } verwijderen? Je krijgt hem niet terug.
+
+# What a screen reader hears for the Apply now beside a clock rule that did not run. { $rule } is the rule in words.
+window-phone-clock-apply-about = Pas de regel { $rule } nu toe
+
+# What a screen reader hears for the Got it beside a clock rule that did not run and is over. { $rule } is the rule in words.
+window-phone-clock-dismiss-about = Begrepen, de regel { $rule } is voorbij
+
+# The name over the form for a new clock rule on the phone, and the names of its two time fields. Short: they are labels.
+window-phone-clock-new = nieuwe tijdregel
+
+window-phone-clock-from = van
+
+window-phone-clock-to = tot
+
+# The first choice on the language page of the phone: follow the phone's own language.
+window-phone-language-auto = zoals de telefoon
+
+# The line on the language page of the phone.
+window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start.
+
+# The check page on the phone when the check did not finish.
+window-phone-check-failed = De controle is niet klaar gekomen. Ga terug en open Controleer mijn systeem opnieuw.
+
+# The line over the report on the check page of the phone.
+window-phone-check-hint = Dit is wat er gekopieerd zou worden. Er verlaat niets deze telefoon totdat je "verslag kopiëren" kiest.
+
+# The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
+window-phone-say-loud-here = Dit speelt hardop in { $room }.
+
+# The same, when every room is picked.
+window-phone-say-loud-everywhere = Dit speelt hardop in alle kamers.
+
+# The line under it: what to type, and that the music comes back.
+window-phone-say-hint = Typ wat de speaker moet zeggen. Er speelt niets totdat je op "zeg het" drukt. Daarna komt de muziek terug.
+
+# The name over the choice between this room and every room. Short: it is a label.
+window-phone-say-where = waar
+
+# The say something page on a device that has no voice to read a message with.
+window-phone-say-no-voice = Dit apparaat heeft nog geen stem om een bericht voor te lezen. Hier speelt of verandert niets.
+
+# The seats page and the blind test page in the demo, which has no measurements and plays no test.
+window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test. Met een echte speaker staan ze hier.

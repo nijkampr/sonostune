@@ -356,6 +356,21 @@ impl Blind {
         if !folded(ui, "blind", &msg!("window-section-blind"), Some(prose(msg!("window-blind-what")))) {
             return;
         }
+        self.body(ui, sp, st, busy);
+    }
+
+    /// The phone's page under its heading: what the test is for, then the same body as `ui`, always open. The demo says it has none.
+    pub fn phone_ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
+        if !offered(crate::adapters::demo::active()) {
+            ui.label(prose(msg!("window-phone-demo-no-measuring")));
+            return;
+        }
+        ui.label(super::theme::prose_sized(msg!("window-blind-what"), 12.0).color(super::theme::MUTED));
+        ui.add_space(6.0);
+        self.body(ui, sp, st, busy);
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
         if self.going.is_some() {
             self.going_ui(ui);
             return;
