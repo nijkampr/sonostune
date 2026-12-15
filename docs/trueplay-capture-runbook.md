@@ -44,7 +44,14 @@ With the public key set, the local API answered on this Arc Ultra. Everything be
 
 So the modern local API gives Android two toggles the old surface did not (`enableTrueRoom`, `enableVirtualHeight`) and a settings tree, all behind a known public key. It does not, by itself, give the coefficients or the self-tune trigger. Those still need either the websocket command set or a capture.
 
-One more thing worth knowing, because it changes who you need to borrow: Sonos ships **Quick Tune to Android** on exactly this hardware (Arc Ultra, Era 100 and 300, Beam, per Sonos support), using the speaker's own microphones, with the microphone switch on. Advanced Tuning (the phone wave) stays iPhone only. So the self-tune that uses `ROOM_DETECTION_CHIRP` can be run from the owner's own Android phone, and the capture below can record that run with no borrowed iPhone at all. The iPhone is only needed for the phone-microphone Advanced Tune.
+One more thing worth knowing, because it changes who you need to borrow: Sonos ships **Quick Tune to Android** on exactly this hardware (Arc Ultra, Era 100 and 300, Beam, per Sonos support), using the speaker's own microphones, with the microphone switch on. Advanced Tuning (the phone wave) stays iPhone only. So the self-tune that uses `ROOM_DETECTION_CHIRP` can be run from the owner's own Android phone.
+
+But the two tunes put different things on the wire, and this decides which one to capture for which goal. It was measured on 14 December 2026: a real tune ran on this system while sonostune watched the UPnP event channel, and the watch saw only the four booleans flip (`SonarEnabled`, `SonarCalibrationAvailable`, `RoomCalibrationEnabled`, `RoomCalibrationAvailable`), no coefficients, no ID, no mode. The whole tune finished in about 90 seconds, which is Quick Tune, not the per-position phone wave.
+
+- **Quick Tune (Android, speaker microphones).** The speaker measures, computes and stores the correction itself, in the on-device `spectralcoeffs` file. The coefficients never cross the network. A capture of a Quick Tune gives you the trigger command (`RoomDetectionStartChirping` and `roomDetection/chirp/{playId}`), which is what you need to start a self-tune from Android, but not the coefficients.
+- **Advanced Tune (iPhone wave).** The phone computes the correction and sends it to the speaker. That transfer is the only moment the coefficients are on the wire. This is the capture to run if the goal is the coefficients themselves, and it needs a borrowed iPhone.
+
+So pick the tune by what you are after: the trigger (Quick Tune, your own Android phone) or the coefficients (Advanced Tune, a borrowed iPhone).
 
 ## Prior art: where the internals actually live
 
