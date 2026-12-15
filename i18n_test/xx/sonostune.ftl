@@ -3412,6 +3412,8 @@ playback-leader-unreadable = xx: Couldn't read the room that leads the group, so
 clock-nothing = xx: Nothing to do for the clock rules right now.
 clock-past = xx: That rule's time is over, so nothing was changed.
 clock-away = xx: Couldn't reach the speaker, so a clock rule did not run. It is kept. Open sonostune at home to apply it now or skip it.
+# Said to the phone app when it asks for a minute of the day that does not exist. This should not happen in practice.
+clock-bad-minute = xx: That is not a time of day. Open sonostune again and try again.
 clock-busy = xx: Another sonostune is using this room, so a clock rule did not run. It is kept. Open sonostune to apply it now or skip it.
 # { $why } is the reason.
 clock-cant-keep = xx: We couldn't keep a note of this: { $why } Free some space on the phone, then open sonostune.

@@ -59,6 +59,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
+- **Docs and one message.** `docs/measuring.md` no longer says the window has no blind test panel, and says the default is three pairs of passes. A phone message for a bad time of day is now in the language files, in English, Dutch and the test language.
 - **A pass that is too short for the microphone is refused, with the length that works.** A microphone that listens at 8 kHz with passes under about 5 seconds gave no analysis frames and then "0 bands changed". Now it says so before any noise plays and names `--secs`.
 - **Dutch: the volume limit no longer promises more than it does.** The messages said the volume "komt niet boven" the limit, as if it could never go above. They now say it "blijft niet boven" the limit "staan", like the English: the volume is turned down again when it goes over. The other Dutch limit messages were read against the English and say the same.
 - **The blind test no longer names a winner on any majority.** It works out whether the lead could be luck (3 of 5 can, 5 of 5 hardly) and only says "You preferred ..." and offers to keep it when it is more than luck. Otherwise it says "No clear preference" and shows the votes. `blind --json` has two new fields, `leading` and `could_be_luck`, and `winner` is now null for a lead that could be luck.

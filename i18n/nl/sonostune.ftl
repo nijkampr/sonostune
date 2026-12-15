@@ -3409,6 +3409,8 @@ playback-leader-unreadable = Kon de kamer die de groep leidt niet lezen, dus er 
 clock-nothing = Er is nu niets te doen voor de tijdregels.
 clock-past = De tijd van die regel is voorbij, dus er is niets veranderd.
 clock-away = Kon de speaker niet bereiken, dus een tijdregel is niet uitgevoerd. Hij blijft bewaard. Open sonostune thuis om hem nu toe te passen of over te slaan.
+# Said to the phone app when it asks for a minute of the day that does not exist. This should not happen in practice.
+clock-bad-minute = Dat is geen tijdstip van de dag. Open sonostune opnieuw en probeer het nog eens.
 clock-busy = Een andere sonostune gebruikt deze kamer, dus een tijdregel is niet uitgevoerd. Hij blijft bewaard. Open sonostune om hem nu toe te passen of over te slaan.
 # { $why } is the reason.
 clock-cant-keep = We konden hier geen notitie van bewaren: { $why } Maak ruimte vrij op de telefoon en open dan sonostune.
