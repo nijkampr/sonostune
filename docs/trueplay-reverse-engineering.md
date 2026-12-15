@@ -22,7 +22,7 @@ Where this comes from: the 2017 firmware was read for interoperability, to under
 - **Big-endian:** the most significant byte comes first. `3f800000` is 1.0 read this way.
 - **Notice:** a message the speaker sends on its own when something changes. sonostune reads these for the values it needs.
 - **Firmware:** the software that runs inside the speaker.
-- **Quick Tune:** Trueplay measured with the speaker's own microphones, started from the Sonos app. Sonos has brought it to Android for some speakers.
+- **Quick Tune:** Trueplay measured with the speaker's own microphones, started from the Sonos app. Sonos's support pages list it for Android, for some speakers.
 - **Advanced Tuning:** Trueplay measured by walking around the room waving an iPhone. iPhone only.
 
 ## Seen in 2017 firmware
@@ -70,7 +70,7 @@ Read only, 15 December 2026, mostly on the Arc Ultra. The speaker's discovery pa
 - **`homeTheater/options`** answered on the Arc Ultra with these fields: `nightMode`, `enhanceDialog`, `enhanceDialogLevel`, `groupingLatency`, `enableTrueRoom` and `enableVirtualHeight`. On that Arc, `enableTrueRoom` was false while `RoomCalibrationEnabled` was 1 (and available). So `enableTrueRoom` is not simply the newer name for `RoomCalibrationEnabled`. What it switches is not known.
 - **Calibration-like names under the player** (`roomCalibration`, `calibration`, `trueplay`, `trueroom`, `tuning`) answered 404.
 - **The Sub and the Era 300 speakers** answered `ERROR_UNSUPPORTED_NAMESPACE` for `homeTheater/options`.
-- **Warning.** This connection accepts writes, and with the public key it does not ask who you are. sonostune sends none, and the notes here are not a way to do it. Do not try changes on a speaker.
+- **Warning.** This connection can also change settings. sonostune sends nothing to it, and these notes do not explain how. Do not try changes on a speaker.
 
 ## Still open
 

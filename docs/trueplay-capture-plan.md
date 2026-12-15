@@ -8,9 +8,9 @@ Find out **whether data goes between the phone and the speaker during a tune, an
 
 ## The rule that shapes everything
 
-A tune carries account tokens somewhere in its traffic. sonostune never reads, logs or stores account tokens (AGENTS.md). So this plan **may not store or show message contents**. Every choice below follows from that:
+A tune's traffic may carry account tokens. sonostune never reads, logs or stores account tokens (AGENTS.md). So this plan **may not store or show message contents**. Every choice below follows from that:
 
-- Only packet headers are printed: addresses, ports, sizes, flags and times.
+- Only packet headers are printed: addresses, ports, sizes and times.
 - Nothing is written to a capture file.
 - No traffic is redirected, decoded or broken open.
 
@@ -18,6 +18,7 @@ If the headers show something worth reading, reading contents is a separate deci
 
 ## Words used here
 
+- **TCP:** the usual way two devices keep a connection open and send data over it.
 - **Port mirror:** a setting on some network switches that sends a copy of one port's traffic to another port.
 - **Switch port:** the socket on the switch a cable plugs into.
 - **Header:** the part of a network packet that says who sends it to whom, on which port, and how big it is. The contents come after it.
@@ -43,17 +44,17 @@ If the headers show something worth reading, reading contents is a separate deci
 
 ## Order
 
-1. **An own Android phone with Quick Tune first.** It is the easiest to arrange. Note how many packets and bytes flow, in which direction, and when in the tune.
+1. **Your own Android phone with Quick Tune first.** It is the easiest to arrange. Note how many packets and bytes flow, in which direction, and when in the tune.
 2. **An iPhone with Advanced Tuning after,** with the same speaker. Compare the amounts and the timing with the Android run.
 
 Also capture about a minute with the app open and **no tune running** before each tune. The app talks to the speaker all the time, and this is the baseline to compare against.
 
-Run sonostune's `tuning watch` beside it (`sonostune tuning watch --for 30m`). It only listens and keeps the `RoomCalibration` values. On firmware 98.1 it has given no coefficients (the one recorded Quick Tune gave only on and available flags). It is here to line up timing, not because we expect it to show more.
+Run sonostune's `tuning watch` beside it (`sonostune tuning watch --for 30m`). It only listens and reads, and keeps the `RoomCalibration` values. On firmware 98.1 it has given no coefficients (the one recorded Quick Tune gave only on and available flags). It is here to line up timing, not because we expect it to show more.
 
 ## The command
 
 ```
-sudo tcpdump -i IFACE -nn -q -tt -s 54 'tcp and host SPEAKER_IP and host PHONE_IP and (port 1400 or port 1443)'
+sudo tcpdump -i IFACE -nn -q -tt -s 54 'tcp and host SPEAKER_IP and host PHONE_IP'
 ```
 
 Replace `IFACE` with the computer's network interface that is plugged into the mirror port, and the two addresses with the speaker's and the phone's. In plain words, from the local `tcpdump` manual:
@@ -63,7 +64,7 @@ Replace `IFACE` with the computer's network interface that is plugged into the m
 - `-q`: quick output. Prints less of each packet's protocol.
 - `-tt`: print the time as seconds, so the timing can be compared. (`-t` prints no time at all, which would lose the one thing this run is for.)
 - `-s 54`: keep only the first 54 bytes of each packet, which is the headers of a plain network packet and none of its contents. This is a second guard: contents are not printed anyway, because the command never asks for them.
-- The quoted filter keeps only TCP between the two addresses on ports 1400 and 1443, so nothing else is looked at.
+- The quoted filter keeps only TCP between the two addresses, so nothing else is looked at. It keeps every port on purpose: which port is used is one of the questions. The known ones are 1400 (older connection, not encrypted) and 1443 (newer, encrypted). Traffic that is not TCP is missed.
 
 **Not used, on purpose:** `-w` (writes a capture file), `-A`, `-x`, `-X` (print contents). Do not add them.
 
@@ -75,6 +76,7 @@ The printed lines hold times, addresses, ports and sizes. Keep them in a text fi
 - **Traffic on port 1443.** The phone uses the newer, encrypted local connection. It can't tell which commands go through it, or whether any of them is a tuning.
 - **A burst of data from the phone to the speaker near the end of the tune.** Fits a result being sent to the speaker. It can't tell that it is a tuning, or what format.
 - **A burst from the speaker to the phone during the tune.** Fits the speaker sending what it recorded to the app, as the Quick Tune names might suggest (an open question in `docs/trueplay-phone-app.md`). It can't tell what was sent.
+- **Traffic on another port.** A connection these notes do not know yet. Write down the port and on which side it is. It can't tell what it is for.
 - **Little or nothing beyond the baseline.** Phone and speaker may hardly talk during a tune, or the data goes by another way. It can't tell where: other routes, such as a Sonos server on the internet, are not in this capture. One run on one speaker also does not show what other speakers do.
 - **Different amounts in the Android run and the iPhone run.** Says the two tunes use the connection differently. It can't tell why.
 

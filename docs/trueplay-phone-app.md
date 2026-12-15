@@ -7,7 +7,7 @@ These are notes, not a spec. Nothing here is something sonostune does. Read `doc
 ## Words used here
 
 - **Trueplay:** Sonos's room correction. The speaker plays a sound, a microphone listens, and the speaker's equaliser is adjusted to the room.
-- **Quick Tune:** the version of Trueplay that uses the speaker's own microphones. Sonos has brought it to Android for some speakers.
+- **Quick Tune:** the version of Trueplay that uses the speaker's own microphones. Sonos's support pages list it for Android, for some speakers.
 - **Advanced Tuning:** the version where you walk around the room waving an iPhone, which records. It is iPhone only.
 - **Trueroom:** a second name in the app. What it covers is one of the open questions below.
 - **Biquad:** a small filter with five numbers (coefficients). A stack of them makes an equaliser.
@@ -19,11 +19,11 @@ These are notes, not a spec. Nothing here is something sonostune does. Read `doc
 
 ## How it was read
 
-On 15 December 2026, from a copy of the iPhone app (version 92.01.00) that the owner installed. We ran the standard tools that list the names in a program file (`strings` and similar) and looked at the list of files in the app. No code from the app was run. Nothing was decrypted. The app's code is encrypted by Apple, so the names are all there is to read, and only some of them: one search for certificate pinning names was cut off after 30 lines, so it did not finish. Nothing was uploaded.
+On 15 December 2026, from a copy of the iPhone app (version 92.01.00). We ran the standard tools that list the names in a program file (`strings` and similar) and looked at the list of files in the app. No code from the app was run. Nothing was decrypted. The app's code is encrypted by Apple, so the names are all there is to read, and only some of them: one search for certificate pinning names was cut off after 30 lines, so it did not finish. Nothing was uploaded.
 
 ## Seen: the names
 
-**The app.** It is a Flutter app (the screens are Dart). The room correction names come from native C++ in a namespace called `sonos::spatial`, and from Swift.
+**The app.** It is a Flutter app (the screens are Dart). The room correction names come from native C++ and from Swift.
 
 **Messages to the audio core.** Messages in a group called `sonos_coreaudio_trueplay_v1`:
 
@@ -35,19 +35,19 @@ On 15 December 2026, from a copy of the iPhone app (version 92.01.00) that the o
 
 **Fitting.** `BiquadFitter`, `BiquadFitParams`, `BiquadTargetParams`, `createSosTarget`, `trueplayBLASSolveLinearSystem`, `trueplayBLASMatrixMultiply`.
 
-**Quality checks per capture.** Names such as `SpectralSimilarity`, `leadingEdgeSpectralSimilarity`, `correlationMaxValue`, `Coherence`, `noiseRms`, `signalRms`, `snr`, `normalisedResiduals`, `peakMagnitudeRatios`, `decayConstant`, `Kurtosis`, `RiseTime`, `thresholdPeak`, `priorEnergy`, `posteriorEnergy`.
+**Quality checks per capture.** Names such as `SpectralSimilarity`, `leadingEdgeSpectralSimilarity`, `correlationMaxValue`, `Coherence`, `noiseRms`, `signalRms`, `snr`, `normalisedResiduals`, `peakMagnitudeRatios`, `decayConstant`, `Kurtosis`, `RiseTime`, `thresholdPeak`, `PriorEnergy`, `PosteriorEnergy`. Some of these are parts of one longer name.
 
-**Room estimators (`sonos::spatial`).** `RIRBank`, `EnergyDecayCurve`, `estimate_edt`, `estimate_t60`, `estimate_drr`, `estimate_features`, and their settings types.
+**Room estimators (`sonos::spatial`).** `RIRBank`, `EnergyDecayCurve`, `estimate_edt`, `estimate_t60`, `estimate_features`, and their settings types. `estimate_drr` is there in two pieces: the tool splits the name, but the piece with `DRRParams` is next to the others.
 
-**Screens.** `SpatialTuneWizard`, `SpatialTuneSubwiz`, `TestSpatialTunePage`, `SpatialTuneTestTonesPage`, `shouldAttemptSpatialTune`. A `SonarState` type with an `Orientation`.
+**Screens.** `SpatialTuneWizard`, `SpatialTuneSubwiz`, `TestSpatialTunePage`, `SpatialTuneTestTonesPage`, `shouldAttemptSpatialTune`. A `sonarState` property.
 
-**Trueroom.** `enableTrueRoom`, `isTrueRoomEnabled`, `canUseTrueRoom`, `TrueroomEstimator`, `getCalibrations`, `getLastCalibration`, `removeAllCalibrations`, `getCalibrationStatus`. Next to the headphone names: `HeadphonesTarget`, `AuxTrueroomAPI`, `SonosAuxBoundProperty`, `AccessoryTrueroom`, `sonos_spatial_trueroom_proto`, a TrueCinema setup (`AccessoryTrueCinemaInterface`, `TrueCinemaSetupWearInstructionPage`, `TrueCinemaSetupMeasuringTryAgainPage`) and an image called `truecinema_position.png`.
+**Trueroom.** `enableTrueRoom`, `isTrueRoomEnabled`, `canUseTrueRoom`, `TrueroomEstimator`, `getCalibrations`, `getLastCalibration`, `removeAllCalibrations`, `getCalibrationStatus`. Next to the headphone names: `HeadphonesTarget` with a nested `TrueroomAPI`, `SonosAuxBoundProperty`, `AccessoryTrueroom`, `sonos_spatial_trueroom_proto`, a TrueCinema setup (`AccessoryTrueCinemaInterface`, `TrueCinemaSetupWearInstructionPage`, `TrueCinemaSetupMeasuringTryAgainPage`) and an image called `truecinema_position.png`.
 
 **Quick Tune.** `performQuickTuneInference`, `loadQuickTuneAssetCollectionForProduct`, `quickTuneAssetsComplete`, `cancelQuicktune`, `initQuickTuneAfterSpatialTune`, `transitionSpatialToHTQuicktuneSession`.
 
 **Settings and files.** `manualTrueplayEnabled` next to `setSelfTruePlay` and `selfTruePlay`. `SCTrueplayAssetSet` with `downloadComplete`. In the app's list of files we found screen artwork (`advanced_tuning.riv`, `spatial_tuning.riv`, a few images) and no file that looks like a microphone curve.
 
-**Connection arguments.** `allowLegacyCerts`, `authorization` and `corrId` are arguments of almost every call in the app's cloud client (settings, groups, discovery), not only the tuning ones.
+**Connection arguments.** `allowLegacyCerts`, `authorization` and `corrId` are arguments of almost every call in the app's control client, called `MuseV1` (settings, groups, discovery), not only the tuning ones.
 
 **Other chirps.** `ChirpAuthentication` and `ChirpPinDetection` exist, and so does `RoomDetectionStartSignallingBody`.
 
@@ -65,11 +65,11 @@ On 15 December 2026, from a copy of the iPhone app (version 92.01.00) that the o
 
 **`setSelfTruePlay` is probably the Auto Trueplay switch, not a command that starts a measurement.** Unsure. It sits beside `manualTrueplayEnabled` and is a true or false setting.
 
-**The cloud arguments say nothing about the tuning.** They are on nearly every call, so they do not show that a tune goes through a Sonos cloud service, and they do not show anything about pinning. We make no claim about pinning either way.
+**The connection arguments say nothing about the tuning.** They are on nearly every call, so they do not show that a tune goes through a Sonos cloud service, and they do not show anything about pinning. We make no claim about pinning either way.
 
 **The chirp names for pairing are not Trueplay.** Fairly sure. `ChirpAuthentication` and `ChirpPinDetection` read as setting up a new speaker by sound.
 
-**No readable microphone curve in the app's files.** The curves may be downloaded when needed: `SCTrueplayAssetSet` with `downloadComplete` fits that, but it is a guess, and we have not seen what is downloaded. The iPhone-only rule for Advanced Tuning is Sonos's own and fits curves per phone model coming from somewhere. It does not show where.
+**No readable microphone curve in the app's files.** The curves may be downloaded when needed: `SCTrueplayAssetSet` with `downloadComplete` fits that, but it is a guess, and we have not seen what is downloaded. Sonos says it has a curve for every iPhone model. The names do not show where it is kept.
 
 ## Open question: does the app help with Quick Tune?
 
