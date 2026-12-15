@@ -1975,3 +1975,155 @@ fn queue_back() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+// --- A fling that starts on a slider's thumb scrolls the page on, in the real window (#284)
+
+#[test]
+fn a_fling_from_a_thumb_on_sound_goes_on_after_the_finger_left() {
+    in_a_copy_of_the_program("a_fling_from_a_thumb_on_sound_goes_on_after_the_finger_left", fling_on_sound);
+}
+
+fn fling_on_sound() {
+    use egui::accesskit::Role;
+    let (_ctx, mut app) = sound_app(&[]);
+    let dp = (400.0, 700.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let bass = msg!("window-setting-bass");
+    let thumb = frame.nodes.iter().find(|n| n.label() == Some(bass.as_str()) && n.role() == Role::Slider).and_then(|n| n.bounds()).expect("the bass slider is on Sound");
+    let y_of_bass = |f: &narrow::Frame| f.nodes.iter().find(|n| n.label() == Some(bass.as_str()) && n.role() == Role::Slider).and_then(|n| n.bounds()).map(|b| b.y0 as f32);
+    let from = egui::pos2(((thumb.x0 + thumb.x1) / 2.0) as f32, ((thumb.y0 + thumb.y1) / 2.0) as f32);
+    let events = |e: Vec<egui::Event>, window: &narrow::Window, app: &mut super::App| {
+        session_of(app).logic(window.context());
+        window.frame_in(dp.0, dp.1, e, &mut |ui| app.draw(ui))
+    };
+    let button = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    events(vec![egui::Event::PointerMoved(from)], &window, &mut app);
+    events(vec![button(from, true)], &window, &mut app);
+    let mut at = from;
+    for _ in 0..10 {
+        at = egui::pos2(from.x + 1.0, at.y - 12.0);
+        events(vec![egui::Event::PointerMoved(at)], &window, &mut app);
+    }
+    let released = events(vec![button(at, false)], &window, &mut app);
+    let y1 = y_of_bass(&released);
+    let mut last = released;
+    for _ in 0..30 {
+        last = events(vec![], &window, &mut app);
+    }
+    let y2 = y_of_bass(&last);
+    // the slider may have left the tree (scrolled out of the page): then it went far, which is the answer too
+    match (y1, y2) {
+        (Some(a), Some(b)) => assert!(b < a - 40.0, "the page stopped when the finger left the thumb: {a} then {b}"),
+        (Some(_), None) => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+// --- The notice after a profile tap never covers the transport or the volume, at the largest text, at any place of the page (#284)
+
+#[test]
+fn the_notice_on_playing_covers_no_transport_or_volume_control_at_the_largest_text() {
+    in_a_copy_of_the_program("the_notice_on_playing_covers_no_transport_or_volume_control_at_the_largest_text", notice_clear);
+}
+
+fn notice_clear() {
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain", "own"]);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let mut problems = Vec::new();
+    let dp = (360.0, 780.0);
+    let zoom = 2.0;
+    let window = narrow::Window::sized(zoom);
+    let said = msg!("window-profile-changed", name = "music");
+    let volume = msg!("window-section-volume");
+    let controls = [msg!("window-strip-pause"), msg!("window-strip-play"), msg!("window-strip-previous"), msg!("window-strip-next"), msg!("window-slider-lower", name = volume.clone()), msg!("window-slider-higher", name = volume.clone()), volume];
+    let (area, points);
+    {
+        let (_, a, p) = phone_frame(&window, &mut app, dp, zoom, portrait());
+        (area, points) = (a, p);
+    }
+    let _ = points;
+    for offset in [0.0, 40.0, 90.0, 140.0, 200.0, 260.0, 330.0] {
+        session_of(&mut app).scroll_to(Some(offset));
+        session_of(&mut app).pretend_notice("music", 0);
+        let mut frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+        for _ in 0..4 {
+            session_of(&mut app).pretend_notice("music", 0);
+            frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+        }
+        let Some(n) = frame.nodes.iter().find(|n| n.label() == Some(said.as_str())).and_then(|n| n.bounds()) else {
+            problems.push(format!("scrolled to {offset}: the notice is not on the screen"));
+            continue;
+        };
+        for name in &controls {
+            for node in frame.nodes.iter().filter(|c| c.label() == Some(name.as_str())) {
+                let Some(b) = node.bounds() else { continue };
+                if b.x1 <= b.x0 || b.y1 <= b.y0 {
+                    continue;
+                }
+                let overlap = (n.x1.min(b.x1) - n.x0.max(b.x0)).max(0.0) * (n.y1.min(b.y1) - n.y0.max(b.y0)).max(0.0);
+                if overlap > 1.0 {
+                    problems.push(format!("scrolled to {offset}: the notice ({:.0}..{:.0}) covers {name:?} ({:.0}..{:.0})", n.y0, n.y1, b.y0, b.y1));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+// --- No row of profiles is cut in half by the bar at the start of Playing (#284)
+
+#[test]
+fn the_first_screenful_of_playing_ends_between_two_rows_of_profiles() {
+    in_a_copy_of_the_program("the_first_screenful_of_playing_ends_between_two_rows_of_profiles", fold_between_rows);
+}
+
+fn fold_between_rows() {
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain", "own"]);
+    session_of(&mut app).pretend_saved(&crate::ui::gui::phone_playing::OWN_FOR_PICTURE);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let mut problems = Vec::new();
+    let names: Vec<String> = ["film", "music", "late", "party"].iter().map(|s| s.to_string()).chain(crate::ui::gui::phone_playing::OWN_FOR_PICTURE.iter().map(|s| s.to_string())).collect();
+    for (dp, zoom) in [((400.0, 860.0), 1.0), ((360.0, 780.0), 1.0), ((360.0, 780.0), 2.0)] {
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let window = narrow::Window::sized(zoom);
+                session_of(&mut app).scroll_to(Some(0.0));
+                let (mut frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait());
+                for _ in 0..6 {
+                    frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+                }
+                let layout = super::shell::layout(area, points, super::shell::chrome_of(window.context()));
+                let foot = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
+                let mut shown = 0;
+                for n in frame.nodes.iter().filter(|n| n.role() == Role::Button && n.label().is_some_and(|l| names.iter().any(|x| x == l))) {
+                    let Some(b) = n.bounds() else { continue };
+                    if b.y1 <= b.y0 {
+                        continue;
+                    }
+                    // the page ends 18 points above the bar (the margin of its frame): what starts there or lower is not shown at all
+                    let clip = foot - 18.0;
+                    if (b.y1 as f32) <= clip + 0.5 {
+                        shown += 1;
+                    } else if (b.y0 as f32) < clip - 0.5 {
+                        problems.push(format!("{language} {dp:?} text {zoom}: the button {:?} ({:.0}..{:.0}) is cut by the foot of the page at {clip:.0}", n.label(), b.y0, b.y1));
+                    }
+                }
+                // (at the largest text the first screenful ends under the volume, and none is in view: the cut must still not be through one)
+                if zoom == 1.0 && shown < 4 {
+                    problems.push(format!("{language} {dp:?} text {zoom}: only {shown} profile buttons are in view"));
+                }
+            });
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

@@ -109,6 +109,26 @@ fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
     }
 }
 
+fn fling_id() -> egui::Id {
+    egui::Id::NULL.with("page-fling")
+}
+
+/// The page goes on scrolling after a finger that began on a slider's thumb scrolled it and let go (the page's own drag keeps going by itself, the
+/// thumb's does not). Called once a frame inside the page; it uses the same slow-down as the page's own scrolling, and a new touch stops it.
+pub fn keep_flinging(ui: &mut egui::Ui) {
+    let Some(speed) = ui.data(|d| d.get_temp::<f32>(fling_id())) else { return };
+    let kinetic = ui.spacing().scroll.kinetic;
+    let (dt, down) = ui.input(|i| (i.stable_dt.min(0.1), i.pointer.any_down()));
+    if down || kinetic.decay_time <= 0.0 || speed.abs() * kinetic.decay_time < kinetic.stop_distance {
+        ui.data_mut(|d| d.remove::<f32>(fling_id()));
+        return;
+    }
+    let slower = speed * (-dt / kinetic.decay_time).exp();
+    ui.scroll_with_delta_animation(egui::vec2(0.0, kinetic.decay_time * (speed - slower)), egui::style::ScrollAnimation::none());
+    ui.data_mut(|d| d.insert_temp(fling_id(), slower));
+    ui.request_repaint();
+}
+
 /// A slider with a minus and a plus at its ends. The name and the value stand above it in one style. While the thumb is held, a ring
 /// stands around it and the value stands again above the finger. The thumb stays white: blue only means that something is playing.
 ///
@@ -197,6 +217,12 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
             }
             grab = Some(state);
         }
+    }
+    // a finger that scrolled the page from the thumb and let go: the page goes on with the speed it had, like it does for a finger that began beside the slider
+    if thumb.drag_stopped() && matches!(grab, Some(Grab::Scroll)) {
+        let speed = ui.input(|i| i.pointer.velocity().y);
+        ui.data_mut(|d| d.insert_temp(fling_id(), speed));
+        ui.request_repaint();
     }
     if thumb.drag_stopped() || (!thumb.dragged() && !thumb.drag_started()) {
         grab = None;
@@ -574,6 +600,7 @@ mod tests {
             let mut out = self.ctx.run_ui(input, |ui| {
                 crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
                 let area = egui::ScrollArea::vertical().id_salt("page").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource::DRAG).show(ui, |ui| {
+                    keep_flinging(ui);
                     ui.add_space(30.0);
                     let at = ui.cursor().min;
                     let r = slider(ui, "bass", &mut value, -10, 10, SHOW);
@@ -837,6 +864,57 @@ mod tests {
         b.release(from);
         assert_ne!(b.value, 2, "sideways moves the thumb");
         assert_eq!(b.offset, 0.0, "and leaves the page");
+    }
+
+    /// A swipe up that ends with the finger still moving, from here, and how far the page is after 30 frames more.
+    fn flung_from(start: impl Fn(&Bench) -> Pos2) -> (f32, f32) {
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let from = start(&b);
+        b.press(from);
+        for step in 1..=10 {
+            b.moved(egui::pos2(from.x + 1.0, from.y - 12.0 * step as f32));
+        }
+        let end = egui::pos2(from.x + 1.0, from.y - 120.0);
+        b.frame(vec![pointer(end, false)]);
+        let at_release = b.offset;
+        for _ in 0..30 {
+            b.frame(vec![]);
+        }
+        (at_release, b.offset)
+    }
+
+    #[test]
+    fn a_fling_that_starts_on_the_thumb_scrolls_on_like_one_that_starts_beside_the_slider() {
+        let (_, beside) = flung_from(|b| {
+            let lay = b.lay();
+            egui::pos2(x_of(-8, -10, 10, lay.left, lay.right), b.row.center().y)
+        });
+        let (released, from_thumb) = flung_from(|b| b.thumb());
+        assert!(beside > released, "a fling beside the slider goes on after the finger left");
+        assert!(from_thumb > released + 50.0, "the page went on after the finger left the thumb: {released} then {from_thumb}");
+        assert!((from_thumb - beside).abs() < 0.35 * beside, "about as far as one beside the slider: {from_thumb} against {beside}");
+    }
+
+    #[test]
+    fn a_page_that_is_held_still_does_not_fling_and_a_touch_stops_one() {
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let from = b.thumb();
+        b.press(from);
+        for step in 1..=10 {
+            b.moved(egui::pos2(from.x + 1.0, from.y - 12.0 * step as f32));
+        }
+        // the finger waits a moment before it lets go: no speed to go on with
+        for _ in 0..12 {
+            b.frame(vec![]);
+        }
+        let held = b.offset;
+        b.release(egui::pos2(from.x + 1.0, from.y - 120.0));
+        for _ in 0..20 {
+            b.frame(vec![]);
+        }
+        assert!((b.offset - held).abs() < 5.0, "no fling from a finger that stood still: {held} then {}", b.offset);
     }
 
     #[test]

@@ -2193,6 +2193,9 @@ impl Session {
         }
         let show = |ui: &mut egui::Ui| {
         let out = area.show(ui, |ui| {
+            if shell == Shell::Phone {
+                phone_widgets::keep_flinging(ui);
+            }
             if self.header(ui, busy || self.closing, shell) {
                 leave = Some(Leave::SwitchRoom);
             }
