@@ -462,8 +462,9 @@ pub fn list_row(ui: &mut egui::Ui, label: &str) -> Response {
 
 /// Words with a line under them, for what is not the main thing on the screen (Undo, Save): 48 points tall, as wide as the words.
 pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
-    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), None);
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(TOUCH), TOUCH), Sense::click());
+    // wraps when the words are wider than the page (the largest text, a long translation)
+    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some(ui.available_width()));
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(TOUCH), g.size().y.max(TOUCH)), Sense::click());
     let painter = ui.painter();
     let at = egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0);
     let line = at.y + g.size().y + 3.0;
@@ -508,14 +509,16 @@ pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str
     let width = ui.available_width();
     let ag = galley(ui, prose_sized(action, 16.0).color(PAPER), None);
     let room = ag.size().x.max(TOUCH);
-    let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - room - 12.0).max(24.0)));
+    let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - room - 16.0).max(24.0)));
     let height = (ng.size().y + 16.0).max(TOUCH);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
-    let hit = Rect::from_min_size(egui::pos2(rect.right() - room, rect.top()), egui::vec2(room, height));
+    // a few points in from the edge: a glyph may reach past the width its text was measured at
+    let edge = rect.right() - 4.0;
+    let hit = Rect::from_min_size(egui::pos2(edge - room, rect.top()), egui::vec2(room, height));
     let r = ui.interact(hit, ui.make_persistent_id(("name-action", name)), Sense::click());
     let painter = ui.painter();
     painter.galley(egui::pos2(rect.left(), rect.center().y - ng.size().y / 2.0), ng, PAPER);
-    let at = egui::pos2(rect.right() - ag.size().x, rect.center().y - ag.size().y / 2.0);
+    let at = egui::pos2(edge - ag.size().x, rect.center().y - ag.size().y / 2.0);
     painter.hline(at.x..=at.x + ag.size().x, at.y + ag.size().y + 3.0, Stroke::new(1.0, if r.is_pointer_button_down_on() { PAPER } else { EDGE }));
     painter.galley(at, ag, PAPER);
     painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));

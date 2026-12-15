@@ -68,7 +68,7 @@ fn a_queue_with_long_titles_stays_inside_the_window() {
     }
     assert!(q.has_read(), "the queue was read");
     let frame = narrow::settled(&narrow::Window::new(), 400.0, &mut |ui| q.phone_ui(ui));
-    assert!(frame.text.contains("ANOTHER VERY LONG"), "the long title is drawn: {}", frame.text);
+    assert!(frame.text.contains("Another very long"), "the long title is drawn: {}", frame.text);
     let problems = narrow::everywhere("queue", &mut |ui| q.phone_ui(ui));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
@@ -414,7 +414,7 @@ fn anchor(screen: Screen) -> String {
         Screen::Sleep => msg!("window-sleep-off").to_uppercase(),
         Screen::More => super::theme::capitalised(&Screen::Rooms.title()),
         Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => screen.title().to_uppercase(),
-        Screen::Queue => "LANTERN".into(),
+        Screen::Queue => "The Lantern Club".into(),
     }
 }
 
@@ -922,7 +922,7 @@ fn playing() {
                 session_of(app).scroll_to(Some(0.0));
                 let window = narrow::Window::sized(1.0);
                 let mut seen = String::new();
-                for scroll in [0.0, 400.0, 800.0, 1200.0, 1.0e6] {
+                for scroll in [0.0, 400.0, 800.0, 1200.0, 1600.0, 2000.0, 2400.0, 1.0e6] {
                     session_of(app).scroll_to(Some(scroll));
                     let (frame, ..) = phone_frame(&window, app, (400.0, 860.0), 1.0, portrait);
                     seen.push_str(&frame.text.to_lowercase());
@@ -938,7 +938,7 @@ fn playing() {
             };
             let sound = on(Screen::Sound, &mut app);
             let playing = on(Screen::Playing, &mut app);
-            for t in [msg!("window-ceiling"), msg!("window-profiles-save"), msg!("window-hold-title"), msg!("window-share-title")] {
+            for t in [msg!("window-ceiling"), msg!("window-phone-save-sound"), msg!("window-hold-title"), msg!("window-phone-share-title")] {
                 let t = t.to_lowercase();
                 if !sound.contains(&t) {
                     problems.push(format!("{language}: {t:?} is not on Sound"));

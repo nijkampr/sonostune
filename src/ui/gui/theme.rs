@@ -304,7 +304,8 @@ pub fn hint_room(ui: &egui::Ui, hint: &str) -> f32 {
 /// A one-line box with a hint, in a row that wraps (`horizontal_wrapped`): `wanted` wide, but wide enough for its hint and no wider than
 /// `row` (the width of a whole row). It starts a row of its own when what is left of this one is too little, so its hint is never cut short.
 pub fn hinted_edit(ui: &mut egui::Ui, text: &mut String, hint: &str, wanted: f32, row: f32) -> egui::Response {
-    let width = wanted.max(hint_room(ui, hint)).min(row);
+    // a box draws a little wider than its desired width (its outline), so it keeps a few points off the row's end
+    let width = wanted.max(hint_room(ui, hint)).min((row - 4.0).max(0.0));
     if ui.available_width() < width {
         ui.end_row();
     }

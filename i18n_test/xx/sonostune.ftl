@@ -335,6 +335,7 @@ window-profile-keep-it = xx: Keep
 window-profile-remove-tip = xx: Remove { $name }
 window-phone-your-profiles = xx: Your profiles
 window-phone-save-sound = xx: Save this sound
+window-phone-profile-name-hint = xx: Name
 
 # --- automatic profiles
 

@@ -3423,7 +3423,7 @@ impl Session {
         // its own id and its own block: profiles that come and go around it must not close the keyboard
         let mut save = false;
         ui.push_id("sound-save", |ui| {
-            let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-profiles-name-hint")).desired_width(ui.available_width()));
+            let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width() - 4.0));
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             save = phone_widgets::text_action(ui, &msg!("window-phone-save-sound")).clicked() || entered;
         });

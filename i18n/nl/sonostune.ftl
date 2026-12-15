@@ -334,6 +334,7 @@ window-profile-keep-it = Laat staan
 window-profile-remove-tip = Verwijder { $name }
 window-phone-your-profiles = Je profielen
 window-phone-save-sound = Dit geluid bewaren
+window-phone-profile-name-hint = Naam
 
 # --- automatic profiles
 
