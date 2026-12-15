@@ -180,9 +180,9 @@ jobs:
   # The Android code (the window's Android parts and the android/ crate) only
   # compiles for an Android target, so nothing above sees it. This checks it
   # builds, nothing more: no APK. cargo-ndk points the C compiler at the NDK that
-  # the runner image already has. Not in ci-ok on purpose: it needs the NDK and a
-  # downloaded tool, and a hiccup there should not block a merge. Make it
-  # required once it has proven steady (noted on #89, the Android emulator test).
+  # the runner image already has. It is in ci-ok: it proved steady (one failure
+  # in 60 runs, and that was a real compile error), so a red Android build blocks
+  # a merge. A docs-only change skips it, like the other jobs.
   android:
     name: check the Android build
     needs: changes
@@ -201,7 +201,14 @@ jobs:
         with:
           shared-key: ci-android-check
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo install cargo-ndk --locked --version 4.1.2
+      # a download that fails once should not fail the build: three tries
+      - run: |
+          for try in 1 2 3; do
+            cargo install cargo-ndk --locked --version 4.1.2 && exit 0
+            echo "cargo install failed (try $try of 3)"
+            [ "$try" -lt 3 ] && sleep 20
+          done
+          exit 1
       - run: cargo ndk -P 26 -t arm64-v8a check --locked -p sonostune-android
 
   # known security holes in the crates we use (RustSec). Not a required check:
@@ -218,13 +225,13 @@ jobs:
           tool: cargo-audit
       - run: cargo audit
 
-  # The one required check in the ruleset: green when every job above passed,
+  # The one required check in the ruleset: green when every job above (except the audit) passed,
   # or had nothing to check (a docs-only change). Anything else is red.
   ci-ok:
     # always(): a cancelled run must not leave a skipped ci-ok, because a
     # skipped required check counts as passed
     if: ${{ always() }}
-    needs: [changes, linux, msrv, test]
+    needs: [changes, linux, msrv, test, android]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

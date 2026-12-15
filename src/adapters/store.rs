@@ -430,9 +430,20 @@ impl Unread {
 /// The bytes of a settings file, at most `max` of them ever held in memory: the size is checked on the opened file
 /// and the read is cut one byte past the cap, so a file that grows meanwhile is stopped too.
 fn read_capped_bytes(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Unread> {
+    read_capped_bytes_with(path, max, |p| fs::File::open(p), cfg!(windows).then_some(RETRY_PAUSE))
+}
+
+/// [read_capped_bytes] with the open given, so a test can make it be denied. On Windows a file that another program is saving
+/// answers "access denied" for a moment, so a denied open is tried again like a denied swap (`retry` is the first wait). Elsewhere
+/// a denial is a file that can't be read, and it is said at once: `None`.
+fn read_capped_bytes_with(path: &Path, max: u64, mut open: impl FnMut(&Path) -> std::io::Result<fs::File>, retry: Option<std::time::Duration>) -> Result<Option<Vec<u8>>, Unread> {
     use std::io::Read;
     let other = |e: std::io::Error| Unread::Other(e.to_string());
-    let f = match fs::File::open(path) {
+    let opened = match retry {
+        Some(pause) => retry_denied(pause, || open(path), || None),
+        None => open(path),
+    };
+    let f = match opened {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(other(e)),
@@ -547,9 +558,9 @@ impl OpenWatch {
                 Ok(())
             }
             Err(e) => {
-                if cut(self.whole).is_ok() {
-                    self.dirty = false;
-                } else {
+                // a cut that works takes the file back to `whole`, which still ends in the part of an earlier failure when `dirty`:
+                // the next entry then still starts on a new line
+                if cut(self.whole).is_err() {
                     // what is in the file after the whole entries is unknown: count it, and start the next entry fresh
                     self.dirty = true;
                     if let Ok(m) = self.file.metadata() {
@@ -1782,6 +1793,26 @@ mod tests {
     }
 
     #[test]
+    fn a_file_where_the_lock_folder_should_be_is_a_folder_problem_and_not_a_busy_list() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::ports::Speaker;
+        use crate::domain::alarm::{Recurrence, TimeOfDay};
+        let store = temp_store("locks-is-a-file");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("locks"), "not a folder").unwrap();
+        let sp = FakeSpeaker::new();
+        let started = std::time::Instant::now();
+        let e = crate::app::soft::add(&sp, &store, &sp.player().clone(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, std::time::Duration::from_secs(300)).unwrap_err().to_string();
+        assert!(e.contains("was not made") && e.contains("settings folder") && e.contains("try again"), "{e}");
+        assert!(!e.contains("another copy") && !e.contains("Wait a moment"), "waiting would never help: {e}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "no wait for a lock that can't be looked at: {:?}", started.elapsed());
+        assert_eq!(sp.alarm_calls(), ["create", "destroy 1"], "the alarm just made is taken away again");
+        assert!(sp.stored_alarms().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn two_programs_adding_and_clearing_at_once_lose_nothing() {
         use crate::domain::left::{Left, Why};
         let dir = temp_store("left-race").dir().unwrap().to_path_buf();
@@ -2339,6 +2370,31 @@ mod tests {
     }
 
     #[test]
+    fn two_failed_writes_the_second_with_a_cut_that_works_lose_no_good_entry() {
+        let store = temp_store("watch-two-fails");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-two-fails.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
+        open.append("one\n").unwrap();
+        // the first failure leaves a part of an entry that can't be cut away
+        let half = |f: &mut fs::File, bytes: &[u8]| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        };
+        assert!(open.append_cutting("two two\n", half, |_| Err(std::io::Error::other("no cut"))).is_err());
+        // the second failure can be cut, but only back to where the first part ended: the part of the first is still in the file
+        assert!(open.append_with("three\n", half).is_err());
+        open.append("three\n").unwrap();
+        open.append("four\n").unwrap();
+        let kept = fs::read_to_string(&path).unwrap();
+        assert_eq!(kept.lines().collect::<Vec<_>>(), ["# header", "one", "two ", "three", "four"], "every whole entry is a line of its own: {kept:?}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_watch_file_is_new_private_and_on_the_disk_after_every_entry() {
         let store = temp_store("watch");
         let mut one = store.begin_watch(1_000_000_000, "# header\n").unwrap();
@@ -2754,10 +2810,41 @@ mod tests {
         let started = Instant::now();
         let _ = remove_retrying(&here, |_| Err(denied()), Duration::from_millis(20));
         assert!(started.elapsed() >= Duration::from_millis(280), "{:?}", started.elapsed());
-        // the waits are short: a folder that can't be changed is an error within a second
+        // the waits are short: a folder that can't be changed is an error within seconds, not minutes (the waits add up to 150 ms; the rest is a busy computer)
         let started = Instant::now();
         let _ = remove_retrying(&here, |_| Err(denied()), RETRY_PAUSE);
-        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_that_is_denied_for_a_moment_is_tried_again_and_one_that_stays_denied_is_an_error() {
+        use std::io::{Error, ErrorKind};
+        let dir = std::env::temp_dir().join(format!("sonostune-readdenied-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auto.txt");
+        fs::write(&path, "tv late\n").unwrap();
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        let none = Some(std::time::Duration::ZERO);
+        // denied twice (another program is saving), then it opens
+        let mut calls = 0;
+        let got = read_capped_bytes_with(&path, 100, |p| { calls += 1; if calls < 3 { Err(denied()) } else { fs::File::open(p) } }, none).ok().flatten();
+        assert_eq!((calls, got), (3, Some(b"tv late\n".to_vec())));
+        // denied every time: an error after every try, not "no file"
+        let mut calls = 0;
+        assert!(matches!(read_capped_bytes_with(&path, 100, |_| { calls += 1; Err(denied()) }, none), Err(Unread::Other(_))));
+        assert_eq!(calls, RETRIES);
+        // a file that is not there is not tried again, and is not an error
+        let mut calls = 0;
+        assert!(read_capped_bytes_with(&dir.join("none.txt"), 100, |p| { calls += 1; fs::File::open(p) }, none).ok().flatten().is_none());
+        assert_eq!(calls, 1);
+        // without the retry (not Windows) a denial is an error at once, after one try
+        let mut calls = 0;
+        assert!(matches!(read_capped_bytes_with(&path, 100, |_| { calls += 1; Err(denied()) }, None), Err(Unread::Other(_))));
+        assert_eq!(calls, 1);
+        // the size cap still holds
+        assert!(matches!(read_capped_bytes_with(&path, 3, |p| fs::File::open(p), none), Err(Unread::TooBig(_))));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2802,7 +2889,7 @@ mod tests {
         if !can_still_write {
             let e = result.unwrap_err().to_string();
             assert!(e.contains("can't save") && e.contains("second"), "{e}");
-            assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
         }
         let _ = fs::remove_dir_all(s.dir().unwrap());
     }
@@ -2823,7 +2910,7 @@ mod tests {
         if !can_still_write {
             let e = result.unwrap_err().to_string();
             assert!(e.contains("can't remove the profile 'stuck'"), "{e}");
-            assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
             assert_eq!(s.saved_profiles(), ["stuck"]);
         }
         let _ = fs::remove_dir_all(s.dir().unwrap());

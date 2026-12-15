@@ -1,11 +1,11 @@
 //! The computer's clock in local time. The standard library only knows UTC, so
 //! the offset of the time zone comes from the system (libc on Mac and Linux,
-//! the Windows time zone call there), and is asked again every minute so a
-//! change to summer time moves the rules with it.
+//! the Windows time zone call there), and is asked again in every minute so a
+//! change to summer time moves the rules with it in that very minute.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::app::auto::Wall;
 use crate::domain::auto::{minute_of_day, weekday_of_day};
@@ -75,25 +75,35 @@ fn windows_offset(id: u32, bias: i32, standard_bias: i32, daylight_bias: i32) ->
 
 /// The wall clock, in local time.
 pub struct LocalWall {
-    /// The offset, and when it was asked.
-    offset: Mutex<Option<(Instant, i64)>>,
+    /// The offset, and the minute (since 1970) it was asked in. A change to summer time happens on a whole minute, so an
+    /// offset is never kept past the minute it was asked in.
+    offset: Mutex<Option<(u64, i64)>>,
+    /// Where the offset comes from: the system, or a test's own.
+    source: fn(u64) -> i64,
 }
 
 impl LocalWall {
     pub fn new() -> LocalWall {
-        LocalWall { offset: Mutex::new(None) }
+        LocalWall { offset: Mutex::new(None), source: |_| local_offset() }
     }
 
-    fn offset(&self) -> i64 {
+    fn offset(&self, secs: u64) -> i64 {
         let mut cached = self.offset.lock().unwrap_or_else(|e| e.into_inner());
+        let minute = secs / 60;
         match *cached {
-            Some((at, v)) if at.elapsed().as_secs() < 60 => v,
+            Some((at, v)) if at == minute => v,
             _ => {
-                let v = local_offset();
-                *cached = Some((Instant::now(), v));
+                let v = (self.source)(secs);
+                *cached = Some((minute, v));
                 v
             }
         }
+    }
+
+    /// The minute of the day and the day of the week at this moment (seconds since 1970).
+    fn at(&self, secs: u64) -> (u16, u8) {
+        let offset = self.offset(secs);
+        (minute_of_day(secs, offset), weekday_of_day(secs, offset))
     }
 }
 
@@ -105,9 +115,7 @@ impl Default for LocalWall {
 
 impl Wall for LocalWall {
     fn when(&self) -> (u16, u8) {
-        let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        let offset = self.offset();
-        (minute_of_day(secs, offset), weekday_of_day(secs, offset))
+        self.at(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs())
     }
 }
 
@@ -136,6 +144,43 @@ mod tests {
         // the whole world is between UTC-12 and UTC+14, in whole quarter hours
         assert!((-12 * 3600..=14 * 3600).contains(&secs), "{secs}");
         assert_eq!(secs % 900, 0);
+    }
+
+    /// Amsterdam on 2026-03-29: at 01:00 UTC (02:00 local) the clock goes to 03:00.
+    const SPRING: u64 = 1774746000;
+    /// And on 2026-10-25: at 01:00 UTC (03:00 local) it goes back to 02:00.
+    const AUTUMN: u64 = 1792890000;
+
+    fn amsterdam(secs: u64) -> i64 {
+        if secs >= SPRING { 7200 } else { 3600 }
+    }
+
+    #[test]
+    fn the_offset_changes_in_the_very_minute_summer_time_starts_and_ends() {
+        let wall = LocalWall { offset: Mutex::new(None), source: amsterdam };
+        // the minute before: 01:59 local, a Sunday (0), and the offset is asked
+        assert_eq!(wall.at(SPRING - 30), (60 + 59, 0));
+        // a second after the change it is 03:00 and not 02:00 again: a rule for 03:00 is not missed, and one for 02:00 does not run twice
+        assert_eq!(wall.at(SPRING), (3 * 60, 0));
+        assert_eq!(wall.at(SPRING + 1), (3 * 60, 0));
+        // and the same going back, in autumn: the offset is asked again in the minute of the change
+        let wall = LocalWall { offset: Mutex::new(None), source: |secs| if secs >= AUTUMN { 3600 } else { 7200 } };
+        assert_eq!(wall.at(AUTUMN - 1).0, 2 * 60 + 59);
+        assert_eq!(wall.at(AUTUMN).0, 2 * 60);
+    }
+
+    #[test]
+    fn a_minute_that_has_the_same_offset_asks_the_system_once() {
+        use std::sync::atomic::AtomicUsize;
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        let wall = LocalWall { offset: Mutex::new(None), source: |_| { ASKED.fetch_add(1, Ordering::SeqCst); 3600 } };
+        let minute = 1_774_000_020;
+        for secs in minute..minute + 60 {
+            wall.at(secs);
+        }
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1, "once for the whole minute");
+        wall.at(minute + 60);
+        assert_eq!(ASKED.load(Ordering::SeqCst), 2);
     }
 
     #[test]

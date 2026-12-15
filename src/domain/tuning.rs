@@ -855,6 +855,13 @@ mod watch_tests {
         assert_eq!(names, ["SonarEnabled", "SonarCalibrationAvailable", "SonarNewThing", "RoomCalibrationNewThing", "RoomCalibrationID"], "all are found, in order");
         let kept: Vec<&str> = names.iter().copied().filter(|n| is_watched_value(n)).collect();
         assert_eq!(kept, ["SonarEnabled", "SonarCalibrationAvailable", "RoomCalibrationID"], "a list of names, not a prefix");
+        // a name that only starts with a watched name is not one
+        for near in ["RoomCalibrationIDX", "SonarEnabledAlso", "RoomCalibrationCoefficients2", "SonarCalibrationAvailable_old", "xRoomCalibrationID", "roomcalibrationid", ""] {
+            assert!(!is_watched_value(near), "{near}");
+        }
+        for name in WATCHED_VALUES {
+            assert!(is_watched_value(name), "{name}");
+        }
         // tuning save stays as it was: no Sonar
         assert_eq!(calibration_fields("<SonarEnabled val=\"1\"/><RoomCalibrationID val=\"7\"/>").0.len(), 1);
     }

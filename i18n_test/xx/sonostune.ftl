@@ -1711,6 +1711,9 @@ store-reason-not-text = xx: it is not text
 # A short reason, used inside other messages.
 store-reason-other-room = xx: it is for another room
 
+# A short reason, used inside other messages. Another sonostune held the list for too long.
+store-reason-list-busy = xx: another sonostune was using the list
+
 # A short reason, used inside other messages. { $room } is the name of a room.
 store-reason-bad-address = xx: it names a room ({ $room }) at an address that isn't on this network
 
@@ -4679,6 +4682,8 @@ soft-no-number = xx: The speaker did not say which number the alarm got, so sono
 soft-not-kept = xx: The alarm was not made, because sonostune couldn't keep the soft alarm ({ $why }). Make sure sonostune may write to its settings folder, then try again.
 # { $why } is the reason from the computer. { $id } is the number of an alarm. { $command } is a command, shown as it is.
 soft-not-kept-alarm-stays = xx: Sonostune couldn't keep the soft alarm ({ $why }), and the alarm it made (number { $id }) could not be taken away again. It rings at a lower volume than you asked for. To remove it, run: { $command }
+# The alarm was taken away again because another sonostune held the list of soft alarms for too long.
+soft-list-busy = xx: The alarm was not made, because another copy of sonostune was changing the list of soft alarms just then. Wait a moment and try again.
 # { $asked } is the volume that was asked for. { $level } is the volume the alarm climbs to. { $room } is a room name.
 soft-capped = xx: { $room } has a volume ceiling of { $level }, so the alarm climbs to { $level } and not to { $asked }.
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
@@ -4801,6 +4806,8 @@ alarm-with-soft = xx: --with and --soft can't be used together yet. Pick one for
 alarm-with-not-kept = xx: The alarm was not made, because sonostune couldn't keep the grouping ({ $why }). Make sure sonostune may write to its settings folder, then try again.
 # { $why } is the reason from the computer. { $command } is a command, shown as it is.
 alarm-with-not-kept-alarm-stays = xx: Sonostune couldn't keep the grouping ({ $why }), and the alarm it made could not be taken away again. It rings in its own room only. To see it, run: { $command }
+# The alarm was taken away again because another sonostune held the rules file for too long.
+alarm-with-list-busy = xx: The alarm was not made, because another copy of sonostune was changing the rules just then. Wait a moment and try again.
 # { $command } is a command, shown as it is.
 alarm-with-runs = xx: The rooms only join while sonostune runs the rules, so keep { $command } running on a computer that stays on. If it isn't running, the alarm only rings in the rooms that happen to be grouped with it then.
 # { $room } is the room of the alarm.
