@@ -81,6 +81,8 @@ fn every_screen() {
     store.save_profile("Evening with the whole family", &Sound::default()).unwrap();
     let ctx = egui::Context::default();
     let mut session = Session::start(&ctx, crate::adapters::demo::player());
+    // what a tap queues is looked at below: it must not be sent in the meantime because a frame came late on a busy machine
+    session.keep_pending();
     let mut problems = Vec::new();
     let mut seen = 0;
     for language in ["en", "nl", "xx"] {
@@ -105,6 +107,9 @@ fn every_screen() {
                     let waiting = Instant::now() + Duration::from_secs(10);
                     let mut frame;
                     loop {
+                        // the line that comes after a few seconds without notices from the speaker is on every screen, so a slow machine
+                        // that gets there in the middle of the test finds the same layout as a fast one
+                        session.pretend_live_note();
                         frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
                         // the room is read in the background: draw until what it says is there
                         if (session.has_read() && frame.text.contains(&anchor(screen))) || Instant::now() > waiting {
@@ -113,6 +118,7 @@ fn every_screen() {
                         std::thread::sleep(Duration::from_millis(20));
                     }
                     for _ in 0..3 {
+                        session.pretend_live_note();
                         frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
                     }
                     assert!(frame.text.contains(&anchor(screen)), "{language} {points} {screen:?}: the screen was not drawn, only: {}", frame.text);
@@ -305,6 +311,8 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
     for language in ["en", "nl", "xx"] {
         in_language(language, || {
             session.open_screen(Screen::Sound);
+            // what the last language queued is not this one's business
+            session.clear_pending();
             let window = narrow::Window::new();
             let frame = settled_with_names(&window, session, 400.0, Screen::Sound);
             for name in [msg!("window-setting-bass"), msg!("window-setting-treble")] {
@@ -805,6 +813,111 @@ fn group_line() {
             }
         });
     }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The rules the buttons of Playing share with the rest of the window: the minus and the plus stop at the limit for the keys, a profile says what it
+/// did on every screen (the computer's window as it always did), the notice goes when its undo step is not the last one any more.
+#[test]
+fn the_volume_buttons_keep_the_limit_and_a_profile_tap_says_so_and_the_notice_follows_its_undo_step() {
+    in_a_copy_of_the_program("the_volume_buttons_keep_the_limit_and_a_profile_tap_says_so_and_the_notice_follows_its_undo_step", rules);
+}
+
+fn rules() {
+    use super::shell::Insets;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain"]);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let window = narrow::Window::new();
+    let insets = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+    let dp = (400.0, 860.0);
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, insets);
+    let mut problems = Vec::new();
+    // a tap on the plus or the minus of Playing: the volume it ends at, and what the speaker's window says
+    let tap = |app: &mut super::App, name: &str| {
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        let Some(b) = named(&frame, name).and_then(|n| n.bounds()) else { return false };
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+        }
+        true
+    };
+    let (up, down) = (msg!("window-slider-higher", name = msg!("window-section-volume")), msg!("window-slider-lower", name = msg!("window-section-volume")));
+    if named(&frame, &up).is_none() {
+        problems.push(format!("there is no plus on Playing: {up:?}"));
+    }
+    // (volume now, limit, the button, the volume after it)
+    for (now, limit, plus, want, what) in [
+        (30, Some(30), true, 30, "at the limit the plus does nothing"),
+        (55, Some(30), true, 55, "above the limit the plus does not pull the volume down"),
+        (55, Some(30), false, 54, "the minus always works"),
+        (20, Some(30), true, 21, "below the limit the plus is one step"),
+        (20, None, true, 21, "no limit"),
+    ] {
+        // what the last case sent has been answered before the next one starts
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_millis(60));
+            window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        }
+        session_of(&mut app).pretend_key_limit(limit);
+        session_of(&mut app).pretend(|s| s.volume = now);
+        if !tap(&mut app, if plus { &up } else { &down }) {
+            problems.push(format!("{what}: the button is not there"));
+            continue;
+        }
+        let got = session_of(&mut app).shown();
+        if got != want {
+            problems.push(format!("{what}: {now} with limit {limit:?} and a tap on {} gave {got}, not {want}", if plus { "plus" } else { "minus" }));
+        }
+    }
+    session_of(&mut app).pretend_key_limit(None);
+    // the notice belongs to the undo step of its profile: another command takes it away
+    session_of(&mut app).pretend_notice("Film", 0);
+    session_of(&mut app).undo_for_test();
+    if session_of(&mut app).notice_up() {
+        problems.push("Undo from Sound did not take the notice away".into());
+    }
+    session_of(&mut app).pretend_notice("Film", 0);
+    session_of(&mut app).step_for_test(1);
+    if session_of(&mut app).notice_up() {
+        problems.push("a volume change did not take the notice away".into());
+    }
+    session_of(&mut app).pretend_notice("Film", 0);
+    session_of(&mut app).profile_for_test("no such profile");
+    if session_of(&mut app).notice_up() {
+        problems.push("a later profile that fails did not take the notice away".into());
+    }
+    // a profile that applies: the line the computer's window always showed, and the notice for the phone (what the volume steps above are
+    // still saying is let go of first)
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(60));
+        window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    }
+    session_of(&mut app).forget_status();
+    session_of(&mut app).profile_for_test("music");
+    let until = Instant::now() + Duration::from_secs(5);
+    while !session_of(&mut app).notice_up() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+        window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    }
+    if !session_of(&mut app).notice_up() {
+        problems.push("a profile that applied has no notice".into());
+    }
+    // (read when the notice came: other lines may take the place of this one later)
+    match session_of(&mut app).status_for_test() {
+        Some((said, false)) if !said.is_empty() => {}
+        other => problems.push(format!("a profile that applied has no line in the status area: {other:?}")),
+    }
+    // Sound is where the line is read on the phone: its status part is the same line (a test of the parts keeps it there)
+    if !super::phone::parts(Screen::Sound, super::phone::Running::default()).contains(&super::phone::Part::Status) {
+        problems.push("Sound has no status line for what a profile did".into());
+    }
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

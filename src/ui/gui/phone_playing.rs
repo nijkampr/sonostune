@@ -47,6 +47,42 @@ pub fn cover_side(left: f32, width: f32, below: f32) -> f32 {
     (left - below).clamp(COVER_MIN, COVER_MAX).min(width.max(0.0))
 }
 
+/// The bars of the mark move for a room that plays: not when the speaker is gone, and not while what is shown is a read that failed.
+pub fn moving(playing: bool, lost: bool, stale: bool) -> bool {
+    playing && !lost && !stale
+}
+
+/// What the window knows about the phone that the drawing depends on, given in so that a test can say it.
+#[derive(Clone, Copy, Debug)]
+pub struct Env {
+    /// The phone allows animations.
+    pub animations: bool,
+    /// The window is in front.
+    pub on_screen: bool,
+}
+
+impl Env {
+    pub fn now() -> Env {
+        Env { animations: super::phone::animations_on(), on_screen: crate::app::screen::on_screen() }
+    }
+}
+
+/// Do the bars of the mark move on this screen: something plays, what is shown is not stale, and the phone allows animations.
+pub fn bars_move(m: &Model, env: Env) -> bool {
+    m.moving && !m.stale && m.look != Look::Gone && env.animations
+}
+
+/// What a tap on Undo or on a profile button may do: nothing while an announcement holds the room (its end puts the volume back, #223).
+pub fn gate(mut reply: Reply, held: bool) -> Reply {
+    if held {
+        reply.undo = false;
+        reply.profile = None;
+        reply.volume = None;
+        reply.step = None;
+    }
+    reply
+}
+
 /// When the bars are drawn again: only while something plays, the window is on the screen and the phone has animations on.
 pub fn bars_repaint(playing: bool, on_screen: bool, animations: bool) -> Option<Duration> {
     (playing && on_screen && animations).then_some(BARS_EVERY)
@@ -137,6 +173,8 @@ pub struct Model {
     /// What was done last, or what went wrong (true).
     pub status: Option<(String, bool)>,
     pub notice: Option<String>,
+    /// Undo in the notice works (it does not while an announcement holds the room, as on Sound).
+    pub undo_enabled: bool,
     pub title: String,
     pub by: String,
     /// The source word, and the format on the TV, then the chips: one mono line.
@@ -167,6 +205,8 @@ pub struct Reply {
     pub toggle: bool,
     pub seek: Option<f32>,
     pub volume: Option<i64>,
+    /// A tap on the minus (-1) or the plus (1) of the volume: taken as a step by the window's own rules (the key limit).
+    pub step: Option<i64>,
     pub profile: Option<String>,
     pub undo: bool,
     pub favourites: bool,
@@ -182,9 +222,9 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
             "tv" => {
                 m.look = Look::Tv;
                 // the demo plays a song from the queue; a TV says its own format where the source stood
-                let rest = m.source_line.split_once("  ").map(|(_, rest)| rest.to_string());
+                let rest = m.source_line.split_once(CHIP_GAP).map(|(_, rest)| rest.to_string());
                 m.source_line = match rest {
-                    Some(rest) => format!("Dolby Atmos  {rest}"),
+                    Some(rest) => format!("Dolby Atmos{CHIP_GAP}{rest}"),
                     None => "Dolby Atmos".into(),
                 };
                 m.progress = None;
@@ -215,10 +255,6 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
     }
 }
 
-fn animations_on() -> bool {
-    super::phone::animations_on()
-}
-
 /// The five bars of the mark.
 fn paint_bars(painter: &egui::Painter, rect: Rect, heights: [f32; 5], colour: egui::Color32) {
     let pitch = rect.width() / 5.0;
@@ -228,7 +264,7 @@ fn paint_bars(painter: &egui::Painter, rect: Rect, heights: [f32; 5], colour: eg
     }
 }
 
-fn header(ui: &mut egui::Ui, m: &Model, compact: bool, r: &mut Reply) {
+fn header(ui: &mut egui::Ui, m: &Model, compact: bool, env: Env, r: &mut Reply) {
     let width = ui.available_width();
     // very large text: no room for the mark, and the name wraps
     let mark = if m.look == Look::Gone || compact { 0.0 } else { 34.0 };
@@ -244,7 +280,7 @@ fn header(ui: &mut egui::Ui, m: &Model, compact: bool, r: &mut Reply) {
     let rooms = ui.interact(name_rect, ui.make_persistent_id("player-rooms"), Sense::click());
     let queue = ui.interact(Rect::from_center_size(pos2(rect.right() - TOUCH / 2.0, rect.center().y), vec2(TOUCH, TOUCH)), ui.make_persistent_id("player-queue"), Sense::click());
     let t = ui.ctx().input(|i| i.time);
-    let moving = m.moving && animations_on();
+    let moving = bars_move(m, env);
     if mark > 0.0 {
         paint_bars(ui.painter(), Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(24.0, 24.0)), bar_heights(t, moving), PAPER);
     }
@@ -296,7 +332,7 @@ fn wrapped_action(ui: &mut egui::Ui, text: &str) -> bool {
 }
 
 /// "Sound changed to Film." and Undo beside it. A screen reader hears it when it comes.
-fn notice(ui: &mut egui::Ui, text: &str, r: &mut Reply) {
+fn notice(ui: &mut egui::Ui, text: &str, undo_enabled: bool, r: &mut Reply) {
     let width = ui.available_width();
     let undo = msg!("window-undo");
     let ug = galley(ui, prose_sized(&undo, 16.0).color(PAPER), None);
@@ -320,23 +356,49 @@ fn notice(ui: &mut egui::Ui, text: &str, r: &mut Reply) {
     let said = ui.interact(rect, id, Sense::hover());
     said.widget_info(|| WidgetInfo::labeled(Role::Status, true, text));
     ui.ctx().accesskit_node_builder(id, |b| b.set_live(egui::accesskit::Live::Polite));
-    let press = ui.interact(undo_rect, id.with("undo"), Sense::click());
+    let press = ui.interact(undo_rect, id.with("undo"), if undo_enabled { Sense::click() } else { Sense::hover() });
     let at = pos2(undo_rect.left() + 12.0, undo_rect.center().y - ug.size().y / 2.0);
     let line = at.y + ug.size().y + 3.0;
+    let ink = if undo_enabled { PAPER } else { MUTED };
     ui.painter().hline(at.x..=at.x + ug.size().x, line, Stroke::new(1.0, if press.is_pointer_button_down_on() { PAPER } else { EDGE }));
-    ui.painter().galley(at, ug, PAPER);
-    let enabled = ui.is_enabled();
+    ui.painter().galley_with_override_text_color(at, ug, ink);
+    let enabled = ui.is_enabled() && undo_enabled;
     press.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &undo));
-    if press.clicked() {
+    if !undo_enabled {
+        press.on_hover_text(msg!("window-announcing-hold"));
+    } else if press.clicked() {
         r.undo = true;
     }
-    ui.add_space(8.0);
+}
+
+/// The notice floats over the top of the cover, on a layer of its own with its own id: it takes no room, so nothing under it moves when it
+/// comes or goes, and the widgets that follow keep the ids they had (a child that comes and goes in the page closes the keyboard).
+fn notice_over(ctx: &egui::Context, at: egui::Pos2, width: f32, text: &str, undo_enabled: bool, r: &mut Reply) {
+    egui::Area::new(egui::Id::NULL.with("player-notice-area")).order(egui::Order::Foreground).fixed_pos(at).interactable(true).show(ctx, |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        notice(ui, text, undo_enabled, r);
+    });
+}
+
+/// The plate says the title itself, large, where there is no picture and it is big enough; then the line under it does not say it again.
+fn plate_has_title(m: &Model, side: f32) -> bool {
+    matches!(m.look, Look::Song | Look::Gone) && m.cover.is_none() && side >= 100.0 && !m.title.is_empty()
 }
 
 fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
     if let (Look::Song | Look::Gone, Some(id)) = (m.look, m.cover) {
         egui::Image::new((id, rect.size())).corner_radius(2).paint_at(ui, rect);
         return;
+    }
+    if plate_has_title(m, rect.width()) {
+        // the plate is not a picture: a screen reader gets the title from it
+        let id = ui.make_persistent_id("player-plate");
+        ui.interact(rect, id, Sense::hover());
+        ui.ctx().accesskit_node_builder(id, |b| {
+            b.set_role(Role::Label);
+            b.set_label(m.title.clone());
+        });
     }
     ui.painter().rect(rect, 2, INK_2, Stroke::new(1.0, LINE), StrokeKind::Inside);
     match m.look {
@@ -360,15 +422,13 @@ fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
             ui.painter().galley(pos2(rect.left() + 6.0, rect.bottom() - 6.0 - g.size().y), g, PAPER);
         }
         Look::Song | Look::Gone => {
-            if rect.width() >= 100.0 {
-                let pad = (rect.width() * 0.06).clamp(6.0, 16.0);
-                let by = egui::WidgetText::from(mono_sized(&m.by, 12.0).color(MUTED)).into_galley(ui, Some(egui::TextWrapMode::Truncate), rect.width() - 2.0 * pad, egui::TextStyle::Body);
-                ui.painter().galley(rect.min + vec2(pad, pad), by, MUTED);
+            if plate_has_title(m, rect.width()) {
+                let size = (rect.height() * 0.12).clamp(12.0, 36.0);
+                let t = galley(ui, big(&m.title, size), Some(rect.width() - 12.0));
+                let at = pos2(rect.left() + 6.0, (rect.bottom() - 6.0 - t.size().y).max(rect.top() + 6.0));
+                // a long title is cut at the edge of the plate, never past it
+                ui.painter().with_clip_rect(rect.shrink(1.0)).galley(at, t, PAPER);
             }
-            let size = (rect.height() * 0.12).clamp(12.0, 36.0);
-            let t = galley(ui, big(&m.title, size), Some(rect.width() - 12.0));
-            let at = pos2(rect.left() + 6.0, (rect.bottom() - 6.0 - t.size().y).max(rect.top() + 6.0));
-            ui.painter().galley(at, t, PAPER);
         }
     }
 }
@@ -384,18 +444,49 @@ fn line(ui: &mut egui::Ui, text: egui::RichText, width: f32, height: f32, wrap: 
     ui.painter().galley(pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
 }
 
-fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, r: &mut Reply) {
+/// Between the source and the chips on the source line.
+pub const CHIP_GAP: &str = "  ";
+
+/// The source line: the words in a row, and a new row when the next word does not fit, so no row begins with a gap.
+fn chips(ui: &mut egui::Ui, line: &str, size: f32, width: f32) {
+    let gap = galley(ui, mono_sized(CHIP_GAP, size), None).size().x;
+    let mut rows: Vec<Vec<std::sync::Arc<egui::Galley>>> = vec![Vec::new()];
+    let mut x = 0.0;
+    for part in line.split(CHIP_GAP).filter(|p| !p.is_empty()) {
+        let g = galley(ui, mono_sized(part, size).color(MUTED), Some(width));
+        if x > 0.0 && x + gap + g.size().x > width {
+            rows.push(Vec::new());
+            x = 0.0;
+        }
+        x += if x > 0.0 { gap } else { 0.0 } + g.size().x;
+        rows.last_mut().unwrap().push(g);
+    }
+    for row in rows.into_iter().filter(|r| !r.is_empty()) {
+        let height = row.iter().map(|g| g.size().y).fold(0.0, f32::max).max(20.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let mut x = rect.left();
+        for g in row {
+            let w = g.size().x;
+            ui.painter().galley(pos2(x, rect.center().y - g.size().y / 2.0), g, MUTED);
+            x += w + gap;
+        }
+    }
+}
+
+fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool, r: &mut Reply) {
     // wrapping is for very large text, where every size is a little smaller: the text is made big again by the phone's setting
     let (t, b, c) = if wrap { (18.0, 14.0, 11.0) } else { (22.0, 16.0, 12.0) };
     match m.look {
         Look::Song | Look::Gone | Look::Tv => {
             let title = if m.look == Look::Tv { msg!("window-play-tv") } else { m.title.clone() };
-            line(ui, prose_sized(&title, t).color(PAPER), width, 28.0, wrap);
+            if !plate_title {
+                line(ui, prose_sized(&title, t).color(PAPER), width, 28.0, wrap);
+            }
             if !m.by.is_empty() && m.look != Look::Tv {
                 line(ui, prose_sized(&m.by, b).color(MUTED), width, 24.0, wrap);
             }
             if !m.source_line.is_empty() {
-                line(ui, mono_sized(&m.source_line, c).color(MUTED), width, 20.0, true);
+                chips(ui, &m.source_line, c, width);
             }
             if m.look == Look::Tv {
                 if let Some((summary, causes)) = &m.tv_check {
@@ -534,6 +625,10 @@ fn below_key(m: &Model, compact: bool, rows: usize) -> egui::Id {
 
 /// The whole screen. The cover takes the height that is left above everything under it; how tall that is was measured on the frame before.
 pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
+    show_with(ui, m, Env::now())
+}
+
+pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
     let mut r = Reply::default();
     let ctx = ui.ctx().clone();
     ui.scope(|ui| {
@@ -541,7 +636,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
         let compact = compact(ctx.zoom_factor(), ctx.content_rect().width());
         let start = ui.min_rect().top();
         let used = |ui: &egui::Ui| ui.cursor().top() - start;
-        header(ui, m, compact, &mut r);
+        header(ui, m, compact, env, &mut r);
         if let Some(g) = &m.group_line {
             sentence(ui, g, true);
         }
@@ -554,13 +649,15 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
         if let Some((text, bad)) = &m.status {
             sentence(ui, text, *bad);
         }
-        if let Some(n) = &m.notice {
-            notice(ui, n, &mut r);
-        }
+        // where the notice floats: right under what is above the cover, over the cover's top
+        let notice_at = pos2(ui.cursor().left(), ui.cursor().top() + 4.0);
+        let notice_width = ui.available_width();
         let gone = m.look == Look::Gone;
         let width = ui.available_width();
         let n_rows = rows(m.profiles.len(), per_row(compact, width));
         let key = below_key(m, compact, n_rows);
+        // what a song has under the cover that this look has not (progress, transport): the cover is as big as the song's
+        let missing = if m.progress.is_none() { TOUCH } else { 0.0 } + if m.transport.is_none() { 4.0 + 64.0 + 8.0 } else { 0.0 } + if m.by.is_empty() || m.look == Look::Tv { 24.0 } else { 0.0 };
         let guess = 330.0 + 56.0 * n_rows as f32;
         let before_cover = ui.cursor().top();
         let mut cover_side_used = 0.0;
@@ -574,18 +671,19 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
                 plate(ui, Rect::from_min_size(cover.min, vec2(side, side)), m);
                 let mut text = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(cover.left() + side + 12.0, cover.top()), pos2(cover.right(), f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
                 text.spacing_mut().item_spacing.y = 0.0;
-                info(&mut text, m, width - side - 12.0, true, &mut r);
+                info(&mut text, m, width - side - 12.0, true, false, &mut r);
                 let bottom = text.min_rect().bottom().max(cover.bottom());
                 ui.advance_cursor_after_rect(Rect::from_min_max(cover.min, pos2(cover.right(), bottom)));
                 ui.add_space(8.0);
             } else {
                 let left = ui.clip_rect().height() - used(ui);
                 let below: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(guess);
-                let side = cover_side(left, width, below);
-                cover_side_used = side;                let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
+                let side = cover_side(left, width, below + missing);
+                cover_side_used = side;
+                let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
                 plate(ui, Rect::from_center_size(row.center(), vec2(side, side)), m);
                 ui.add_space(12.0);
-                info(ui, m, width, false, &mut r);
+                info(ui, m, width, false, plate_has_title(m, side), &mut r);
                 ui.add_space(4.0);
             }
         });
@@ -604,8 +702,14 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
                     let mut value = v.value;
                     let muted = v.muted;
                     let show = move |x: i64| if gone || m.look == Look::Loading { "...".to_string() } else if muted { msg!("window-muted") } else { x.to_string() };
-                    if phone_widgets::slider(ui, &v.name, &mut value, 0, 100, &show).changed() {
+                    // the minus and the plus are steps for the window to take by its own rules; the rest is a new level
+                    let (changed, step) = phone_widgets::slider_stepping(ui, &v.name, &mut value, 0, 100, &show);
+                    if changed.changed() {
                         r.volume = Some(value);
+                    }
+                    r.step = step;
+                    if muted && !gone {
+                        sentence(ui, &msg!("window-muted-tip"), false);
                     }
                 }
                 Err(fixed) => sentence(ui, fixed, false),
@@ -622,12 +726,13 @@ pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
             ui.data_mut(|d| d.insert_temp(key, below));
             ctx.request_repaint();
         }
-        let wait = [
-            bars_repaint(m.moving && m.look != Look::Gone, crate::app::screen::on_screen(), animations_on()),
-            (m.moving && m.progress.is_some() && crate::app::screen::on_screen()).then_some(PROGRESS_EVERY),
-        ];
+        let playing = m.moving && !m.stale && m.look != Look::Gone;
+        let wait = [bars_repaint(playing, env.on_screen, env.animations), (playing && m.progress.is_some() && env.on_screen).then_some(PROGRESS_EVERY)];
         if let Some(d) = wait.into_iter().flatten().min() {
             ctx.request_repaint_after(d);
+        }
+        if let Some(n) = &m.notice {
+            notice_over(&ctx, notice_at, notice_width, n, m.undo_enabled, &mut r);
         }
     });
     r
@@ -705,6 +810,7 @@ mod tests {
             lost: None,
             status: None,
             notice: None,
+            undo_enabled: true,
             title: "Evening Drive".into(),
             by: "The Lantern Club".into(),
             source_line: "Spotify".into(),
@@ -721,13 +827,19 @@ mod tests {
         }
     }
 
+    const ENV: Env = Env { animations: true, on_screen: true };
+
     /// One frame with the shapes kept, so colours can be looked at; the tree is on for a screen reader.
     fn drawn(window: &narrow::Window, width: f32, height: f32, events: Vec<egui::Event>, m: &Model) -> (egui::FullOutput, Reply) {
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, height))), events, ..Default::default() };
+        drawn_in(window, width, height, events, m, ENV, None)
+    }
+
+    fn drawn_in(window: &narrow::Window, width: f32, height: f32, events: Vec<egui::Event>, m: &Model, env: Env, time: Option<f64>) -> (egui::FullOutput, Reply) {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, height))), events, time, ..Default::default() };
         let mut reply = None;
         let mut out = window.context().run_ui(input, |ui| {
             crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
-            reply = Some(show(ui, m));
+            reply = Some(show_with(ui, m, env));
         });
         out.textures_delta.clear();
         (out, reply.unwrap())
@@ -908,28 +1020,6 @@ mod tests {
         assert!(!tree.iter().any(|(_, n)| n.label() == Some(msg!("window-undo").as_str())));
     }
 
-    #[test]
-    fn a_notice_takes_its_room_from_the_cover_so_what_is_under_the_cover_does_not_move() {
-        let window = narrow::Window::new();
-        let y_of_profiles = |m: &Model| {
-            let mut y = 0.0;
-            for _ in 0..4 {
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 700.0))), ..Default::default() };
-                window.context().run_ui(input, |ui| {
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        show(ui, m);
-                        y = ui.min_rect().bottom();
-                    });
-                }).textures_delta.clear();
-            }
-            y
-        };
-        let plain = song();
-        let mut with = song();
-        with.notice = Some("Sound changed to Film.".into());
-        assert!((y_of_profiles(&plain) - y_of_profiles(&with)).abs() < 1.0, "the page is as tall with the notice as without");
-    }
-
     fn page_height(window: &narrow::Window, width: f32, height: f32, m: &Model) -> f32 {
         let mut y = 0.0;
         for _ in 0..4 {
@@ -977,5 +1067,299 @@ mod tests {
         // the cover is small, beside the title
         assert!(tree.iter().all(|(_, n)| n.bounds().is_none_or(|b| (b.x1 as f32) <= w + 1.0)), "nothing is wider than the window");
         window.context().set_zoom_factor(1.0);
+    }
+    fn tree_of(out: &egui::FullOutput) -> Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> {
+        out.platform_output.accesskit_update.as_ref().expect("the tree is on").nodes.clone()
+    }
+
+    fn centre_of(tree: &[(egui::accesskit::NodeId, egui::accesskit::Node)], name: &str) -> egui::Pos2 {
+        let b = tree.iter().find(|(_, n)| n.label() == Some(name)).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("{name} is not there"));
+        pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    }
+
+    fn tap_in(window: &narrow::Window, m: &Model, at: egui::Pos2) -> Reply {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = drawn(window, 400.0, 900.0, vec![egui::Event::PointerMoved(at)], m);
+        let _ = drawn(window, 400.0, 900.0, vec![button(true)], m);
+        drawn(window, 400.0, 900.0, vec![button(false)], m).1
+    }
+
+    /// The painted rectangles of the mark's five bars (the header's left end).
+    fn bar_rects(out: &egui::FullOutput) -> Vec<Rect> {
+        fn walk(s: &egui::epaint::Shape, into: &mut Vec<Rect>) {
+            match s {
+                egui::epaint::Shape::Rect(r) if r.fill == PAPER && r.rect.left() < 40.0 && r.rect.top() < 60.0 && r.rect.width() < 8.0 => into.push(r.rect),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let mut into = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut into));
+        into
+    }
+
+    #[test]
+    fn the_bars_are_drawn_still_unless_something_plays_the_read_is_fresh_the_speaker_is_there_and_the_phone_allows_it() {
+        let window = narrow::Window::new();
+        let at = |m: &Model, env: Env, t: f64| bar_rects(&drawn_in(&window, 400.0, 700.0, vec![], m, env, Some(t)).0);
+        let m = song();
+        let (a, b) = (at(&m, ENV, 1.0), at(&m, ENV, 1.37));
+        assert_eq!(a.len(), 5);
+        assert_ne!(a, b, "playing: the bars move with time");
+        let still = |m: &Model, env: Env, what: &str| {
+            let (a, b) = (at(m, env, 1.0), at(m, env, 1.37));
+            assert_eq!(a.len(), 5, "{what}");
+            assert_eq!(a, b, "{what}: the bars stand still");
+        };
+        still(&m, Env { animations: false, ..ENV }, "the phone has animations off");
+        let mut paused = song();
+        paused.moving = false;
+        still(&paused, ENV, "paused");
+        let mut stale = song();
+        stale.stale = true;
+        still(&stale, ENV, "the read is stale");
+        // (a speaker that is gone has no mark at all)
+        let mut gone = song();
+        gone.look = Look::Gone;
+        assert!(!bars_move(&gone, ENV) && bars_move(&m, ENV) && !bars_move(&stale, ENV) && !bars_move(&m, Env { animations: false, ..ENV }));
+    }
+
+    #[test]
+    fn moving_needs_a_room_that_plays_that_is_there_and_was_read() {
+        assert!(moving(true, false, false));
+        assert!(!moving(false, false, false), "paused");
+        assert!(!moving(true, true, false), "the speaker is gone");
+        assert!(!moving(true, false, true), "a stale read");
+    }
+
+    #[test]
+    fn nothing_asks_for_a_new_frame_when_paused_gone_stale_hidden_or_without_animations() {
+        let window = narrow::Window::new();
+        let wait = |m: &Model, env: Env| {
+            let mut last = None;
+            for _ in 0..4 {
+                last = Some(drawn_in(&window, 400.0, 700.0, vec![], m, env, None).0);
+            }
+            last.unwrap().viewport_output.values().map(|v| v.repaint_delay).min().unwrap()
+        };
+        let quiet = Duration::from_secs(60);
+        let mut m = song();
+        assert!(wait(&m, ENV) <= BARS_EVERY);
+        assert!(wait(&m, Env { on_screen: false, ..ENV }) > quiet, "the window is not in front");
+        assert!(wait(&m, Env { animations: false, ..ENV }) <= PROGRESS_EVERY, "no bars, but the progress moves");
+        assert!(wait(&m, Env { animations: false, on_screen: false }) > quiet, "the progress waits for the window to be in front too");
+        m.look = Look::Gone;
+        assert!(wait(&m, ENV) > quiet, "a speaker that is gone plays nothing");
+        let mut stale = song();
+        stale.stale = true;
+        assert!(wait(&stale, ENV) > quiet, "a stale read does not move");
+    }
+
+    #[test]
+    fn what_is_stale_or_gone_is_drawn_dim_and_the_rest_is_not() {
+        let window = narrow::Window::new();
+        let title_opacity = |m: &Model| {
+            let (out, _) = settled(&window, 400.0, 700.0, m);
+            fn find(s: &egui::epaint::Shape) -> Option<f32> {
+                match s {
+                    egui::epaint::Shape::Text(t) if t.galley.text() == "Evening Drive" => Some(t.fallback_color.a() as f32 / 255.0),
+                    egui::epaint::Shape::Vec(v) => v.iter().find_map(find),
+                    _ => None,
+                }
+            }
+            out.shapes.iter().find_map(|c| find(&c.shape)).expect("the title is drawn")
+        };
+        let mut m = song();
+        m.cover = Some(egui::TextureId::default());
+        assert_eq!(title_opacity(&m), 1.0);
+        let mut stale = song();
+        stale.cover = m.cover;
+        stale.stale = true;
+        assert!(title_opacity(&stale) < 0.6, "a stale read is dim: {}", title_opacity(&stale));
+        let mut gone = song();
+        gone.cover = m.cover;
+        gone.look = Look::Gone;
+        assert!(title_opacity(&gone) < 0.6, "a speaker that is gone is dim");
+    }
+
+    #[test]
+    fn a_hold_stops_what_a_tap_on_undo_a_profile_or_the_volume_can_do() {
+        let all = || Reply { undo: true, profile: Some("Film".into()), volume: Some(10), step: Some(1), toggle: true, ..Default::default() };
+        let free = gate(all(), false);
+        assert!(free.undo && free.profile.is_some() && free.volume.is_some() && free.step.is_some());
+        let held = gate(all(), true);
+        assert!(!held.undo && held.profile.is_none() && held.volume.is_none() && held.step.is_none(), "an announcement holds the room");
+        assert!(held.toggle, "play and pause are not what it holds");
+    }
+
+    #[test]
+    fn undo_in_the_notice_is_off_while_the_room_is_held_as_it_is_on_sound() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let mut m = song();
+        m.notice = Some("Sound changed to Film.".into());
+        let (out, _) = settled(&window, 400.0, 900.0, &m);
+        let tree = tree_of(&out);
+        let undo = msg!("window-undo");
+        let node = tree.iter().map(|(_, n)| n).find(|n| n.label() == Some(undo.as_str())).expect("Undo");
+        assert!(!node.is_disabled());
+        m.undo_enabled = false;
+        let (out, _) = settled(&window, 400.0, 900.0, &m);
+        let tree = tree_of(&out);
+        let node = tree.iter().map(|(_, n)| n).find(|n| n.label() == Some(undo.as_str())).expect("Undo is still shown");
+        assert!(node.is_disabled(), "but it does nothing");
+        assert!(!tap_in(&window, &m, centre_of(&tree, &undo)).undo);
+    }
+
+    #[test]
+    fn nothing_moves_when_the_notice_comes_or_goes_and_the_widgets_keep_their_ids() {
+        use crate::ui::gui::phone;
+        for (width, height) in [(400.0, 860.0 - 49.0 - 56.0 - 24.0), (360.0, 780.0 - 49.0 - 56.0 - 24.0)] {
+            for own in [0usize, 4] {
+                let window = narrow::Window::new();
+                window.context().enable_accesskit();
+                let mut plain = song();
+                plain.profiles.extend((0..own).map(|i| format!("Own {i}")));
+                let mut with = song();
+                with.profiles = plain.profiles.clone();
+                with.notice = Some(msg!("window-profile-changed", name = "Sunday morning"));
+                let _ = phone::TOUCH;
+                let (before, _) = settled(&window, width, height, &plain);
+                let (during, _) = settled(&window, width, height, &with);
+                let (after, _) = settled(&window, width, height, &plain);
+                let (a, b, c) = (tree_of(&before), tree_of(&during), tree_of(&after));
+                let said = with.notice.clone().unwrap();
+                let undo = msg!("window-undo");
+                let mine = |n: &egui::accesskit::Node| n.label() == Some(said.as_str()) || n.label() == Some(undo.as_str());
+                let rest: Vec<_> = b.iter().filter(|(_, n)| !mine(n)).collect();
+                for (id, n) in &a {
+                    let (_, m) = rest.iter().find(|(i, _)| i == id).unwrap_or_else(|| panic!("{width}x{height}, {own} own: {:?} has another id while the notice is up", n.label()));
+                    assert_eq!(m.bounds().map(|b| (b.x0, b.y0, b.x1, b.y1)), n.bounds().map(|b| (b.x0, b.y0, b.x1, b.y1)), "{width}x{height}, {own} own: {:?} moved when the notice came", n.label());
+                }
+                // what the notice adds (its layer, the sentence, Undo) lies inside the notice
+                let band = b.iter().find(|(_, n)| n.label() == Some(said.as_str())).and_then(|(_, n)| n.bounds()).expect("the notice has bounds");
+                for (id, n) in rest.iter().filter(|(id, _)| !a.iter().any(|(i, _)| i == id)) {
+                    let inside = n.bounds().is_none_or(|x| x.x0 >= band.x0 - 1.0 && x.x1 <= band.x1 + 1.0 && x.y0 >= band.y0 - 1.0 && x.y1 <= band.y1 + 1.0);
+                    assert!(inside, "{id:?} is new and outside the notice: {:?}", n.bounds());
+                }
+                for (id, n) in &a {
+                    let (_, m) = c.iter().find(|(i, _)| i == id).expect("same ids after");
+                    assert_eq!(m.bounds().map(|b| (b.x0, b.y0)), n.bounds().map(|b| (b.x0, b.y0)), "moved back when the notice went");
+                }
+                assert!(b.iter().any(|(_, n)| n.label() == Some(said.as_str())), "the notice is up");
+            }
+        }
+    }
+
+    fn title_shapes(out: &egui::FullOutput, title: &str) -> Vec<(Rect, f32)> {
+        fn walk(s: &egui::epaint::Shape, clip: Rect, title: &str, into: &mut Vec<(Rect, f32)>) {
+            match s {
+                egui::epaint::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(title) => into.push((clip, t.galley.size().y)),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, title, into)),
+                _ => {}
+            }
+        }
+        let mut into = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, title, &mut into));
+        into
+    }
+
+    #[test]
+    fn a_long_title_on_the_plate_is_cut_at_its_edge() {
+        let window = narrow::Window::new();
+        let mut m = song();
+        m.title = "A title that goes on and on and on, with more words after it, and more again, until it is eighty".into();
+        let plate_rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(160.0, 160.0));
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 300.0))), ..Default::default() };
+        let mut out = window.context().run_ui(input, |ui| plate(ui, plate_rect, &m));
+        out.textures_delta.clear();
+        let found = title_shapes(&out, &m.title);
+        assert_eq!(found.len(), 1, "the title is drawn once on the plate");
+        assert!(found[0].1 > 160.0, "this title is taller than the plate ({}), so it has to be cut", found[0].1);
+        assert!(plate_rect.contains_rect(found[0].0), "drawn only inside the plate: {:?}", found[0].0);
+    }
+
+    #[test]
+    fn the_title_is_said_once_with_a_plate_without_a_picture_with_a_picture_and_in_small_text() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let count = |m: &Model, width: f32, height: f32| {
+            let (out, _) = settled(&window, width, height, m);
+            (title_shapes(&out, &m.title).len(), tree_of(&out).iter().filter(|(_, n)| n.label() == Some(m.title.as_str())).count())
+        };
+        let m = song();
+        assert_eq!(count(&m, 400.0, 700.0), (1, 1), "no picture: on the plate, and a screen reader gets it from there");
+        let mut art = song();
+        art.cover = Some(egui::TextureId::default());
+        assert_eq!(count(&art, 400.0, 700.0).0, 1, "a picture: under it");
+        let mut gone = song();
+        gone.look = Look::Gone;
+        assert_eq!(count(&gone, 400.0, 700.0).0, 1);
+        // a small plate (the cover beside the title) has no room for the title: it is under, once
+        window.context().set_zoom_factor(1.5);
+        assert_eq!(count(&m, 240.0, 520.0).0, 1);
+        window.context().set_zoom_factor(1.0);
+    }
+
+    fn plate_width(out: &egui::FullOutput) -> f32 {
+        fn walk(s: &egui::epaint::Shape) -> Option<f32> {
+            match s {
+                egui::epaint::Shape::Rect(r) if r.fill == INK_2 && r.stroke.color == LINE => Some(r.rect.width()),
+                egui::epaint::Shape::Vec(v) => v.iter().find_map(walk),
+                _ => None,
+            }
+        }
+        out.shapes.iter().find_map(|c| walk(&c.shape)).expect("a plate is drawn")
+    }
+
+    #[test]
+    fn the_tv_cover_is_as_wide_as_the_cover_of_a_song() {
+        let window = narrow::Window::new();
+        // a song with a picture has its title under it; the plate that stands in for a picture says it itself, so the reference has none
+        let mut reference = song();
+        reference.title = String::new();
+        let song_side = plate_width(&settled(&window, 400.0, 731.0, &reference).0);
+        for look in ["tv"] {
+            let mut m = song();
+            look_for_picture(&mut m, &[look.to_string()]);
+            let side = plate_width(&settled(&window, 400.0, 731.0, &m).0);
+            assert!((side - song_side).abs() < 1.5, "{look}: {side} against {song_side}");
+        }
+    }
+
+    #[test]
+    fn the_source_line_is_one_word_after_another_and_never_starts_a_row_with_a_gap() {
+        let window = narrow::Window::new();
+        let mut m = song();
+        m.source_line = ["Spotify", "Trueplay on", "Night sound", "Speech"].join(CHIP_GAP);
+        let (out, _) = settled(&window, 150.0, 700.0, &m);
+        let parts = texts(&out);
+        for word in ["Spotify", "Trueplay on", "Night sound", "Speech"] {
+            assert!(parts.iter().any(|(t, _)| t.eq_ignore_ascii_case(word)), "{word} is drawn on its own: {parts:?}");
+        }
+        assert!(!parts.iter().any(|(t, _)| t.starts_with(' ') || t.contains(CHIP_GAP)), "no row starts with a gap");
+    }
+
+    #[test]
+    fn a_muted_room_says_how_to_hear_it_again() {
+        let window = narrow::Window::new();
+        let mut m = song();
+        let said = |m: &Model| texts(&settled(&window, 400.0, 731.0, m).0).iter().any(|(t, _)| *t == msg!("window-muted-tip"));
+        assert!(!said(&m));
+        look_for_picture(&mut m, &["muted".to_string()]);
+        assert!(said(&m));
+    }
+
+    #[test]
+    fn the_minus_and_the_plus_are_steps_for_the_window_and_the_thumb_is_a_new_level() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let m = song();
+        let (out, _) = settled(&window, 400.0, 900.0, &m);
+        let tree = tree_of(&out);
+        let plus = tap_in(&window, &m, centre_of(&tree, &msg!("window-slider-higher", name = "Volume")));
+        assert_eq!((plus.step, plus.volume), (Some(1), None), "plus is one step up, to be taken by the rules of the keys");
+        let minus = tap_in(&window, &m, centre_of(&tree, &msg!("window-slider-lower", name = "Volume")));
+        assert_eq!((minus.step, minus.volume), (Some(-1), None));
     }
 }

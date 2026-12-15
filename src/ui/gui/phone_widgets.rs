@@ -118,6 +118,18 @@ fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
 /// A finger that goes down on the line (not on the thumb) only counts when it goes up again without moving, so a page that is swiped
 /// from there scrolls. A finger on the thumb that moves up or down (more than sideways) scrolls the page too and changes nothing.
 pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> Response {
+    slider_core(ui, name, value, min, max, show, None)
+}
+
+/// The same slider, but a tap on the minus or the plus does not move the value: it is handed back (-1 or 1) for the caller to take as a
+/// step by its own rules (the volume's key limit), and the value follows when the caller has moved it.
+pub fn slider_stepping(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> (Response, Option<i64>) {
+    let mut step = None;
+    let r = slider_core(ui, name, value, min, max, show, Some(&mut step));
+    (r, step)
+}
+
+fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, mut stepping: Option<&mut Option<i64>>) -> Response {
     let id = ui.make_persistent_id(("phone-slider", name));
     let width = ui.available_width();
     let text = |v: i64| mono_sized(show(v), VALUE_SIZE).color(PAPER);
@@ -142,11 +154,13 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
     let thumb = ui.interact(thumb_box, id.with("thumb"), Sense::drag());
     let plus = ui.interact(lay.plus, id.with("plus"), Sense::click());
 
-    if minus.clicked() {
-        *value = stepped(*value, -1, min, max);
-    }
-    if plus.clicked() {
-        *value = stepped(*value, 1, min, max);
+    for (button, by) in [(&minus, -1), (&plus, 1)] {
+        if button.clicked() {
+            match stepping.as_deref_mut() {
+                Some(asked) => *asked = Some(by),
+                None => *value = stepped(*value, by, min, max),
+            }
+        }
     }
     // a tap on the line (down and up without moving): the thumb goes there, as it does with the slider of the computer's window
     if rail.clicked() {

@@ -320,6 +320,16 @@ pub fn toggle(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
     ui.add(b)
 }
 
+/// A choice that is picked or not, in white and grey: blue means "this is playing" on the phone's screens, so a picked choice there is white.
+pub fn choice(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
+    let text = mono_sized(label, 11.5).color(if on { PAPER } else { MUTED });
+    let mut b = egui::Button::new(text).fill(INK).corner_radius(2);
+    if on {
+        b = b.stroke(Stroke::new(1.0, PAPER));
+    }
+    ui.add(b)
+}
+
 /// The accent button. `solid` fills it (for the one thing that makes noise).
 pub fn primary(ui: &mut egui::Ui, label: &str, solid: bool) -> egui::Response {
     let text = mono_sized(label, 11.5).color(if solid { INK } else { ACCENT });
@@ -401,6 +411,34 @@ mod tests {
 
     use crate::i18n::tests::in_language;
     use crate::ui::gui::phone::narrow;
+
+    fn blue_in(draw: impl FnOnce(&mut egui::Ui)) -> bool {
+        fn uses(s: &egui::epaint::Shape) -> bool {
+            use egui::epaint::Shape;
+            match s {
+                Shape::Rect(r) => r.fill == ACCENT || r.stroke.color == ACCENT,
+                Shape::Text(t) => t.galley.job.sections.iter().any(|x| x.format.color == ACCENT),
+                Shape::Vec(v) => v.iter().any(uses),
+                _ => false,
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut draw = Some(draw);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| (draw.take().unwrap())(ui));
+        out.textures_delta.clear();
+        out.shapes.iter().any(|c| uses(&c.shape))
+    }
+
+    #[test]
+    fn a_picked_choice_on_the_phone_is_white_and_the_old_toggle_is_still_blue() {
+        assert!(!blue_in(|ui| {
+            choice(ui, "30 min", true);
+            choice(ui, "1 hour", false);
+        }), "white, not blue: blue means playing");
+        assert!(blue_in(|ui| {
+            toggle(ui, "30 min", true);
+        }), "the computer's toggle is as it was");
+    }
 
     #[test]
     fn the_text_of_a_box_sits_in_the_middle_of_a_box_as_tall_as_a_finger() {
