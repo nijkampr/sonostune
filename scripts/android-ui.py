@@ -275,6 +275,23 @@ PAGE_TOP = 8
 PAGE_BOTTOM = 93
 
 
+EDIT_BOX = "@edittext"
+
+
+def is_wanted(n, wanted):
+    """Is this the control asked for: by its name, or (the word @edittext) as a text box, whatever it is named (a hint is often no name)."""
+    return (EDIT_BOX in wanted and "EditText" in n.get("class", "")) or is_named(name_of(n), wanted)
+
+
+def present(path, package, words):
+    """0 when a control with one of these names is in the tree at all (also one that is out of view), else 1. For what must be gone."""
+    found = nodes(path, package)
+    if not found:
+        return 2
+    wanted = [w.lower() for w in words]
+    return 0 if any(is_wanted(n, wanted) for n in found) else 1
+
+
 def place(path, package, height, words):
     found = nodes(path, package)
     if not found:
@@ -283,7 +300,7 @@ def place(path, package, height, words):
     items = bar_items(found)
     top = fixed_top(found)
     for n in found:
-        if not is_named(name_of(n), wanted):
+        if not is_wanted(n, wanted):
             continue
         r = rect(n.get("bounds"))
         if r is None:
@@ -517,6 +534,8 @@ def main(argv):
             return find(argv[1], argv[2], argv[3:])
         if argv[0] == "place":
             return place(argv[1], argv[2], int(argv[3]), argv[4:])
+        if argv[0] == "present":
+            return present(argv[1], argv[2], argv[3:])
         if argv[0] == "bar":
             return bar_place(argv[1], argv[2], argv[3])
         if argv[0] == "mini":

@@ -948,18 +948,21 @@ struct Shot {
     path: Option<PathBuf>,
     frames: u32,
     sent: bool,
+    /// When the window was first ready: a question that fades in is drawn whole by the time the picture is taken.
+    ready_since: Option<std::time::Instant>,
 }
 
 impl Shot {
     fn from_env() -> Shot {
-        Shot { path: std::env::var_os("SONOSTUNE_SHOT").map(PathBuf::from), frames: 0, sent: false }
+        Shot { path: std::env::var_os("SONOSTUNE_SHOT").map(PathBuf::from), frames: 0, sent: false, ready_since: None }
     }
 
     fn tick(&mut self, ctx: &egui::Context, ready: bool) {
         let Some(path) = self.path.clone() else { return };
         if ready && !self.sent {
             self.frames += 1;
-            if self.frames >= 4 {
+            let since = *self.ready_since.get_or_insert_with(std::time::Instant::now);
+            if self.frames >= 4 && since.elapsed() >= std::time::Duration::from_millis(800) {
                 self.sent = true;
                 let c2 = ctx.clone();
                 ctx.request_screenshot(move |img| {

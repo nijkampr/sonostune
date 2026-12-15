@@ -264,7 +264,7 @@ REAL = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rot
     <node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="30 MIN" clickable="false" selected="false" bounds="[0,0][0,0]" />
 </node></hierarchy>"""
 PKG = "nl.itsrene.tune.debug"
-KINDS = {"view": "android.view.View", "button": "android.widget.Button", "text": "android.widget.TextView"}
+KINDS = {"view": "android.view.View", "button": "android.widget.Button", "text": "android.widget.TextView", "edit": "android.widget.EditText"}
 
 
 def room_tree(controls):
@@ -505,6 +505,36 @@ class Crashes(unittest.TestCase):
                 self.assertEqual(code, want, said)
                 if want:
                     self.assertIn("Fatal signal 6", said)
+
+
+class TextBox(unittest.TestCase):
+    """The name box of Sound is found as a text box (its class), not by a name: a hint is often no name in the tree."""
+
+    def test_a_box_in_view_is_tapped_by_its_class_whatever_it_is_named(self):
+        page = [("Save this sound", (40, 1300, 600, 1400), "button", False), ("", (40, 1100, 1040, 1220), "edit", False)]
+        self.assertEqual(run_ui(ui.place, page + bar("sound") + MINI, 2400, ["@edittext"]), (0, "540 1160"))
+
+    def test_a_box_below_the_page_says_down_and_one_above_says_up(self):
+        under = [("", (40, 2060, 1040, 2180), "edit", False)]
+        self.assertEqual(run_ui(ui.place, under + bar("sound") + MINI, 2400, ["@edittext"]), (3, "down"))
+        over = [("", (40, 100, 1040, 200), "edit", False)]
+        self.assertEqual(run_ui(ui.place, over + bar("sound") + MINI, 2400, ["@edittext"]), (3, "up"))
+
+    def test_a_box_out_of_the_view_with_empty_bounds_is_unknown_so_the_page_is_scrolled(self):
+        gone = [("", (0, 0, 0, 0), "edit", False)]
+        self.assertEqual(run_ui(ui.place, gone + bar("sound") + MINI, 2400, ["@edittext"]), (3, "unknown"))
+
+    def test_no_box_at_all_is_not_found_and_a_name_is_not_taken_for_a_box(self):
+        page = [("Name", (40, 1100, 1040, 1220), "button", False)]
+        self.assertEqual(run_ui(ui.place, page + bar("sound") + MINI, 2400, ["@edittext"]), (1, ""))
+        # a box is no match for a name it does not have
+        box = [("", (40, 1100, 1040, 1220), "edit", False)]
+        self.assertEqual(run_ui(ui.place, box + bar("sound") + MINI, 2400, ["quiet"]), (1, ""))
+
+    def test_present_sees_a_control_that_is_out_of_view_and_not_one_that_is_gone(self):
+        out = [("Remove Quiet", (0, 0, 0, 0), "text", False)]
+        self.assertEqual(run_ui(ui.present, out + bar("sound"), ["remove quiet"])[0], 0)
+        self.assertEqual(run_ui(ui.present, bar("sound"), ["remove quiet"])[0], 1)
 
 
 class NamedLike(unittest.TestCase):

@@ -250,11 +250,11 @@ impl QueuePanel {
                     }
                     let remove = super::phone_widgets::button(ui, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip"));
                     // a screen reader hears which track it takes out (and the question's own Remove, which is the same word, has no such name)
-                    let about = msg!("window-profile-remove-tip", name = pq::label(t).as_str());
+                    let track = pq::label(t);
+                    let about = msg!("window-profile-remove-tip", name = track.as_str());
                     remove.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, about.as_str()));
                     if remove.clicked() {
                         // there is no undo: the question comes first, as for a profile
-                        let track = pq::label(t);
                         self.removing.ask_about("track", msg!("window-queue-remove-title"), msg!("window-queue-remove-question", track = track.as_str()), remove.id);
                         self.removing_place = Some(n);
                     }
@@ -317,7 +317,7 @@ impl QueuePanel {
             self.open_row = Some(2);
             if looks.iter().any(|l| l == "remove") {
                 let track = self.shown.as_ref().map(|s| pq::label(&s.snap.tracks[1])).unwrap_or_default();
-                self.removing.ask_about("track", msg!("window-queue-remove-title"), msg!("window-queue-remove-question", track = track.as_str()), egui::Id::new("picture"));
+                self.removing.ask_about("track", msg!("window-queue-remove-title"), msg!("window-queue-remove-question", track = track.as_str()), egui::Id::NULL.with("picture"));
                 self.removing_place = Some(2);
             }
         }

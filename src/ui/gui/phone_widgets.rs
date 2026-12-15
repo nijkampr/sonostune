@@ -352,7 +352,8 @@ pub fn switch(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
     let (beside, widest) = switch_room(ui, name, width);
     // no word of the label may break: when its widest word does not fit beside the state and the switch, the label has a full-width line
     // of its own and the state and the switch go under it
-    let stacked = widest > beside;
+    // (a label that would need more than two short lines beside them has the line of its own too)
+    let stacked = widest > beside || galley(ui, prose_sized(name, 16.0), Some(beside)).rows.len() > 2;
     let label = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(if stacked { width.max(24.0) } else { beside }));
     let height = if stacked { label.size().y + 8.0 + SWITCH.y + 12.0 } else { (label.size().y + 16.0).max(TOUCH) };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
@@ -539,8 +540,7 @@ pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str
     let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - room - 16.0).max(24.0)));
     let height = (ng.size().y + 16.0).max(TOUCH);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
-    // a few points in from the edge: a glyph may reach past the width its text was measured at
-    let edge = rect.right() - 4.0;
+    let edge = rect.right();
     let hit = Rect::from_min_size(egui::pos2(edge - room, rect.top()), egui::vec2(room, height));
     let r = ui.interact(hit, ui.make_persistent_id(("name-action", name)), Sense::click());
     let painter = ui.painter();
@@ -648,6 +648,13 @@ mod tests {
                     let state = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-switch-on"))).expect("the state word");
                     let (at, _) = label.iter().find(|(_, t)| *t == name).unwrap();
                     assert!(state.0.top() >= at.bottom() - 0.5, "{language} {width}: the state and the switch go under the label");
+                    // a label that would take many short lines beside the state and the switch is stacked too
+                    let frame = narrow::settled(&window, width, &mut |ui| {
+                        switch(ui, "Fade out over the last five minutes of the timer", true);
+                    });
+                    let state = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-switch-on"))).unwrap();
+                    let label_bottom = frame.words.iter().filter(|(_, t)| !t.eq_ignore_ascii_case(&msg!("window-switch-on"))).map(|(r, _)| r.bottom()).fold(f32::MIN, f32::max);
+                    assert!(state.0.top() >= label_bottom - 0.5 || width >= 316.0, "{language} {width}: a long label is stacked: {:?}", frame.words);
                     // and a short label stays beside them
                     let frame = narrow::settled(&window, width.max(240.0), &mut |ui| {
                         switch(ui, "Night", false);

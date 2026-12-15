@@ -1971,12 +1971,31 @@ fn queue_back() {
     let row = frame.nodes.iter().filter_map(|n| n.label()).find(|l| l.starts_with("2  ")).map(String::from);
     let Some(row) = row else { panic!("the queue has no second song: {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>()) };
     let frame = finger(&window, &mut app, dp, &frame, &row).unwrap();
-    let (play_here, remove) = (msg!("window-phone-queue-play-here"), msg!("window-queue-remove"));
+    let play_here = msg!("window-phone-queue-play-here");
+    let remove = msg!("window-profile-remove-tip", name = row.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start());
     if named(&frame, &play_here).is_none() || named(&frame, &remove).is_none() {
         problems.push("a tap on a song did not open Play from here and Remove".to_string());
     }
     if !session_of(&mut app).question_open(window.context()) {
         problems.push("an open row is not something for Back to close".to_string());
+    }
+    // Remove asks: Back with the question up closes only the question, and the row stays open on the queue
+    let title = msg!("window-queue-remove-title");
+    let track = row.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start().to_string();
+    let frame = drawn(&window, &mut app, dp, 2);
+    let frame = finger(&window, &mut app, dp, &frame, &msg!("window-profile-remove-tip", name = track.as_str())).unwrap_or(frame);
+    if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&title)) {
+        problems.push("a tap on Remove put no question up".to_string());
+    }
+    if !super::back::press() {
+        problems.push("Back was not taken with the question up".to_string());
+    }
+    let frame = until_drawn(&window, &mut app, dp, |f, _| !f.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&title)));
+    if frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&title)) || named(&frame, &play_here).is_none() || session_of(&mut app).screen() != Screen::Queue {
+        problems.push(format!("Back did not close only the question (screen {:?}, row open {})", session_of(&mut app).screen(), named(&frame, &play_here).is_some()));
+    }
+    if !session_of(&mut app).question_open(window.context()) {
+        problems.push("the row is not something for Back to close after the question".to_string());
     }
     let pressed = super::back::press();
     let frame = until_drawn(&window, &mut app, dp, |f, _| named(f, &play_here).is_none());

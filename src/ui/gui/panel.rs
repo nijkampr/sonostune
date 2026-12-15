@@ -35,7 +35,7 @@ use super::phone_widgets;
 use super::shell;
 use super::strip::{Chip, Strip};
 use super::keys;
-use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
+use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
@@ -3324,12 +3324,8 @@ impl Session {
     /// The sound sliders as the phone draws them: one row each, with a minus and a plus. The values go to the speaker the way the
     /// computer's sliders send them: every change is kept in `pending`, and the speaker is written to when it has settled.
     fn phone_eq(&mut self, ui: &mut egui::Ui) {
-        /// How far the first slider is pulled up under the equaliser's heading.
-        const EQ_FIRST_SLIDER_PULL: f32 = 14.0;
-        section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
-        // the first slider's name belongs to the slider, not to a band of empty space under the heading: the space that the spacing and the
-        // slider's own top leave there is taken back
-        ui.add_space(-EQ_FIRST_SLIDER_PULL);
+        // the first slider's name belongs to the slider: no band of empty space under the heading
+        section_with_gap(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))), 2.0);
         let mut rows = self.eq_rows();
         let mut changed = None;
         for (s, val, min, max) in rows.iter_mut() {
@@ -3425,7 +3421,7 @@ impl Session {
         // its own id and its own block: profiles that come and go around it must not close the keyboard
         let mut save = false;
         ui.push_id("sound-save", |ui| {
-            let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width() - 4.0));
+            let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width()));
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             save = phone_widgets::text_action(ui, &msg!("window-phone-save-sound")).clicked() || entered;
         });

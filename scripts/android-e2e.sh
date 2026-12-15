@@ -638,22 +638,24 @@ back_to_room
 wait_for 60 "the Sound place of the bar is tapped" tap_bar sound
 wait_for 60 "the sound screen is up (its heading)" on_screen sound
 wait_for 60 "the sound screen shows the fixed profiles" has_control "film"
-# the box is below the first screenful of Sound: scroll to it by its hint, then tap the first text box in view
-tap_name_box() { tap_scrolled "Name" || tap_box; }
-wait_for 60 "the name box is tapped" tap_name_box
+# the box is below the first screenful of Sound: it is found as a text box (its class: a hint is not a name in the tree) and the page is
+# scrolled to it, down first, as for any other control
+wait_for 60 "the name box is tapped" tap_scrolled "@edittext"
 sleep 2
 adb shell input text "Quiet"
 adb shell input keyevent KEYCODE_ENTER
 sleep 2
 # Back closes the keyboard first
 adb shell input keyevent KEYCODE_BACK
-wait_for 60 "the new profile is a button of Sound" has_control "Quiet"
+# the page stays where the box was: the profile's own button is above, out of view, so the tree is asked, not the screen
+in_tree() { ui_dump "$OUT/ui.xml" && $UI present "$OUT/ui.xml" "$PKG" "$@"; }
+wait_for 60 "the new profile has its remove row on Sound" in_tree "Remove Quiet"
 shot sound-own
 wait_for 60 "the remove button of the new profile is tapped" tap_scrolled "Remove Quiet"
 wait_for 60 "the screen asks first" has_control "keep"
 shot sound-remove-question
 wait_for 60 "the question's Remove is tapped" tap_scrolled remove
-gone_profile() { ! has_control "Quiet"; }
+gone_profile() { ui_dump "$OUT/ui.xml" && ! $UI present "$OUT/ui.xml" "$PKG" "Remove Quiet"; }
 wait_for 60 "the profile is gone from Sound" gone_profile
 back_to_room
 

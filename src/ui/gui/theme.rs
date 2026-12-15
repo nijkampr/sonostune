@@ -269,6 +269,18 @@ pub fn section(ui: &mut egui::Ui, title: &str, right: Option<RichText>) {
     ui.add_space(6.0);
 }
 
+/// A section heading that leaves exactly `below` points under it (`section` leaves its own 6 and the spacing of the page): for a block whose
+/// first row has room of its own at the top.
+pub fn section_with_gap(ui: &mut egui::Ui, title: &str, right: Option<RichText>, below: f32) {
+    ui.add_space(14.0);
+    hairline(ui);
+    ui.add_space(8.0);
+    let between = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+    heading(ui, None, title, right, egui::Sense::hover());
+    ui.spacing_mut().item_spacing.y = between;
+    ui.add_space(below);
+}
+
 pub fn hairline(ui: &mut egui::Ui) {
     let r = ui.available_rect_before_wrap();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(r.width(), 1.0), egui::Sense::hover());
@@ -304,8 +316,7 @@ pub fn hint_room(ui: &egui::Ui, hint: &str) -> f32 {
 /// A one-line box with a hint, in a row that wraps (`horizontal_wrapped`): `wanted` wide, but wide enough for its hint and no wider than
 /// `row` (the width of a whole row). It starts a row of its own when what is left of this one is too little, so its hint is never cut short.
 pub fn hinted_edit(ui: &mut egui::Ui, text: &mut String, hint: &str, wanted: f32, row: f32) -> egui::Response {
-    // a box draws a little wider than its desired width (its outline), so it keeps a few points off the row's end
-    let width = wanted.max(hint_room(ui, hint)).min((row - 4.0).max(0.0));
+    let width = wanted.max(hint_room(ui, hint)).min(row);
     if ui.available_width() < width {
         ui.end_row();
     }

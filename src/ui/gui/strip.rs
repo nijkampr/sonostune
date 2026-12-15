@@ -691,10 +691,8 @@ self.sleep_chosen(ui.ctx(), after);
             }
         });
         // Off is for a timer that runs, with the lengths it replaces: the speaker only says how long is left, so no length is marked
-        if self.sleep.is_some() || waiting {
-            if super::phone_widgets::button(ui, &msg!("window-phone-sleep-off")).clicked() {
-                chosen = Some(None);
-            }
+        if (self.sleep.is_some() || waiting) && super::phone_widgets::button(ui, &msg!("window-phone-sleep-off")).clicked() {
+            chosen = Some(None);
         }
         // a switch, like the other switches of the phone (it says On or Off)
         let can_fade = !fading_by_hand && !waiting && !announcing;
@@ -1075,7 +1073,7 @@ mod tests {
         assert!(can_sleep(&s));
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
-        assert_eq!(frame.pressable.len(), when::MENU_MINUTES.len() + 2, "each length, the fade box, and off");
+        assert_eq!(frame.pressable.len(), when::MENU_MINUTES.len() + 1, "each length and the fade box: no timer runs, so there is no off");
         assert_eq!(narrow::problem(&frame), None);
     }
 
@@ -1115,7 +1113,7 @@ mod tests {
         let mut s = strip_of(&sp);
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
-        // the fade box sits between the lengths and off
+        // the fade box sits under the lengths (and under off, while a timer runs)
         let fade_box = frame.pressable[when::MENU_MINUTES.len()];
         window.tap(fade_box.center(), &mut |ui| s.phone_sleep(ui));
         assert!(s.sleep_fade, "the box is ticked");
@@ -1124,8 +1122,9 @@ mod tests {
         // while it waits the lengths and the box are greyed out; the screen still fits
         let waiting = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert_eq!(narrow::problem(&waiting), None);
-        // off ends the fade that waits, and the timer
-        window.tap(waiting.pressable.last().unwrap().center(), &mut |ui| s.phone_sleep(ui));
+        // off ends the fade that waits, and the timer: it is directly under the lengths, above the fade box
+        assert_eq!(waiting.pressable.len(), when::MENU_MINUTES.len() + 2, "the lengths, off, and the fade box");
+        window.tap(waiting.pressable[when::MENU_MINUTES.len()].center(), &mut |ui| s.phone_sleep(ui));
         wait_for(&mut s, |s| s.sleep.is_none());
         assert!(s.fade.as_ref().is_none_or(|f| f.stop.load(Ordering::SeqCst)), "the waiting fade was told to stop");
     }
@@ -1142,8 +1141,9 @@ mod tests {
         assert_eq!(sp.sleep_timer().unwrap().map(|d| d.as_secs() / 60), Some(30));
         let shown = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert_eq!(narrow::problem(&shown), None);
-        // off is the last button
-        window.tap(shown.pressable.last().unwrap().center(), &mut |ui| s.phone_sleep(ui));
+        // off comes with the timer, directly under the lengths
+        assert_eq!(shown.pressable.len(), frame.pressable.len() + 1);
+        window.tap(shown.pressable[when::MENU_MINUTES.len()].center(), &mut |ui| s.phone_sleep(ui));
         wait_for(&mut s, |s| s.sleep.is_none());
         assert_eq!(sp.sleep_timer().unwrap(), None);
     }
