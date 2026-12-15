@@ -268,14 +268,36 @@ window-rooms-row-here-hint = Dit is de kamer die je bedient. Tik om te tonen of 
 window-rooms-row-here-plain = Dit is de kamer die je bedient.
 # The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
 window-rooms-pause-all = Overal pauzeren
-window-rooms-resume-all = Hervat wat ik gepauzeerd heb
+window-rooms-resume-all = Hervat wat ik heb gepauzeerd
 window-rooms-join = Samen spelen met...
 window-rooms-leave = Verlaat de groep
 window-rooms-move-here = Verplaats de muziek hierheen vanaf...
 window-rooms-move-to = Verplaats de muziek naar...
 window-rooms-line-in = Line-in...
-# Said under the only room there is, with the action "Look again" under it.
-window-rooms-alone = Geen andere kamer gevonden. Zoek opnieuw.
+# What a button of the Rooms page does, said whole: the result and the rooms it is about. { $room } is the room you pick, { $here } the room you control.
+window-rooms-do-join = Samen spelen met { $room }
+window-rooms-do-move-here = Verplaats de muziek van { $room } naar { $here }
+window-rooms-do-move-to = Verplaats de muziek naar { $room }
+window-rooms-do-line-in-other = Speel de line-in van { $room } af in { $here }
+window-rooms-do-line-in-own = Speel de line-in van { $here } af
+# The sentence over the buttons of an action on the Rooms page: what it does, said before you tap.
+window-rooms-join-note = Deze kamer speelt af wat de kamer die je kiest afspeelt. Een soundbar bij de tv verliest het tv-geluid tot hij de groep verlaat en je op TV drukt.
+window-rooms-move-here-note = De muziek, de plek daarin en het volume komen hierheen vanuit de kamer die je kiest. Deze kamer kan ze niet overnemen zolang hij iets afspeelt of in een andere groep zit.
+window-rooms-move-to-note = De muziek, de plek daarin en het volume gaan naar de kamer die je kiest. Een kamer die iets afspeelt of in een andere groep zit, kan ze niet overnemen.
+window-rooms-line-in-note = De line-in speelt in deze kamer en in de kamers die samen met deze kamer spelen. Je kunt een line-in niet pauzeren. Speel iets anders af om hem te stoppen.
+# Said once, when two rooms have the same name (their addresses are shown to tell them apart).
+window-rooms-twin-note = Twee kamers hebben dezelfde naam. Geef een van de twee in de Sonos-app een andere naam, dan zijn ze makkelijk uit elkaar te houden.
+# Said at the top of the Rooms page while the action just tapped runs.
+window-rooms-working-pause = Alle kamers worden gepauzeerd...
+window-rooms-working-resume = Wat gepauzeerd was, wordt weer gestart...
+window-rooms-working-join = De kamers worden samengevoegd...
+window-rooms-working-leave = De groep wordt verlaten...
+window-rooms-working-move = De muziek wordt verplaatst...
+window-rooms-working-line-in = De line-in wordt gestart...
+# Said under the only room there is, over the action "Look again".
+window-rooms-alone = Geen andere kamer gevonden.
+# Said over "Look again" when the last look could not read the rooms: the list shown is the one from before.
+window-rooms-stale = De kamers konden net niet worden gelezen. De lijst kan verouderd zijn.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv-ingang

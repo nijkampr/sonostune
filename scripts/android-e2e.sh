@@ -789,15 +789,20 @@ echo "PASSED: sleep timer, alarms, queue and favourites each took one step, and 
 
 # 6d. The Rooms screen of the phone (#284): opened from the Rooms row of More, it names the room that is controlled (the fake alone in the
 # house, as the emulator's network passes no multicast), says the house has no other room, and a tap on "Look again" looks once more and
-# leaves the page as it was. Nothing is sent to the fake but reads. The controls sit below a heading that stays in place; seek_far makes sure
-# of each (the tree lists only what is in view and the first control past the edge), and Back goes one step back, to More.
+# leaves the page as it was. The fake is sent no change while the page is up (any request that is not a read counts), and it is asked
+# something after the tap (any read: the screen also reads on its own, so this does not say which read it was). The controls sit below a
+# heading that stays in place; seek_far makes sure of each (the tree lists only what is in view and the first control past the edge), and
+# Back goes one step back, to More.
 echo "phone rooms screen"
 open_page "rooms" rooms "Pause everywhere"
 wait_for 60 "Look again is in view on the rooms screen (alone in the house)" seek_far look "Look again"
+writes_before=$(writes); asked_before=$(asked_lines)
 wait_for 60 "Look again is tapped" seek_far "Look again"
+wait_for 30 "the fake was asked something after Look again" sh -c "[ \$(grep -c 'fake speaker: asked ' '$FAKE_LOG') -gt $asked_before ]"
 wait_for 60 "the rooms screen is still up after looking again" on_screen rooms
 wait_for 60 "Pause everywhere is still in view" seek_far look "Pause everywhere"
 back_once rooms more
+[ "$(writes)" = "$writes_before" ] || fail "the rooms screen sent the fake a change ($writes_before before, $(writes) after)"
 crashed_now && fail "the app crashed on the rooms screen"
 echo "PASSED: the rooms screen opened from More, looked again, and went back"
 back_to_room

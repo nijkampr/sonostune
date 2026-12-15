@@ -15,7 +15,7 @@ use eframe::egui::{self, Response, Role, Sense, Stroke, WidgetInfo};
 use super::phone_widgets::{self, galley};
 use super::theme::{mono_sized, prose_sized, INK, INK_2, LINE, MUTED, PAPER};
 use crate::app::ports::Device;
-use crate::app::room_list::{RoomLine, RoomState};
+use crate::app::room_list::{self, Choices, Look, Member, Opener, RoomLine, RoomState};
 use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::i18n::{list_and, msg};
@@ -26,11 +26,13 @@ const NAME_ROWS: usize = 2;
 const NAME_BESIDE_MIN: f32 = 120.0;
 /// Between the edge of a row and its words, and the width the chevron has at the right.
 const SIDE: f32 = 12.0;
-const CHEVRON: f32 = 24.0;
+const CHEVRON: f32 = 36.0;
 /// The least a row is tall.
 const ROW: f32 = 56.0;
 /// The longest a name is on a button or over a slider, in letters: a longer one is cut at a word and ends in "...".
 const SHORT: usize = 60;
+/// The longest a room's name is inside a button that names two rooms.
+const PAIR: usize = 30;
 /// How often the rooms are looked at again while the page is open, and how long after a change of the group.
 const LOOK_EVERY: Duration = Duration::from_secs(6);
 const SETTLE: Duration = Duration::from_secs(2);
@@ -52,49 +54,25 @@ pub struct Line {
     pub twin: bool,
 }
 
-/// The rooms to list, in the order to show them: the room that is controlled first, then the rooms that play together with it, then the rest A to Z.
-/// `glance` is what the last look at the house said (it may be empty: nothing is known yet, and `known` is the list of rooms the window has).
-/// `here_group` is the names the room itself says it plays together with.
+/// What the page shows of the rooms `room_list::members` decided on: a clean name, and the address for a name that two rooms have.
+#[cfg(test)]
 pub fn lines(here: &Player, here_group: &[String], glance: &[RoomLine], known: &[Player], lost: bool) -> Vec<Line> {
-    let mut all: Vec<(Player, Option<RoomState>, Vec<Player>)> = if glance.is_empty() {
-        let mut v: Vec<(Player, Option<RoomState>, Vec<Player>)> = Vec::new();
-        for p in known {
-            if !v.iter().any(|(q, _, _)| q.uuid == p.uuid) {
-                v.push((p.clone(), None, Vec::new()));
-            }
-        }
-        v
-    } else {
-        glance.iter().map(|l| (l.room.clone(), Some(l.state), l.with.clone())).collect()
-    };
-    if !all.iter().any(|(p, _, _)| p.uuid == here.uuid) {
-        all.push((here.clone(), None, Vec::new()));
-    }
-    // who plays with this room: the names the room says itself are the newest word, the look at the house tells two rooms with one name apart
-    let by_name = |all: &[(Player, Option<RoomState>, Vec<Player>)]| -> Vec<String> {
-        all.iter().filter(|(p, _, _)| p.uuid != here.uuid && here_group.iter().any(|n| crate::domain::rooms::same(n, &p.room))).map(|(p, _, _)| p.uuid.clone()).collect()
-    };
-    let mates: Vec<String> = match all.iter().find(|(p, _, _)| p.uuid == here.uuid) {
-        Some((_, Some(_), with)) if with.len() == here_group.len() && with.iter().all(|p| here_group.iter().any(|n| crate::domain::rooms::same(n, &p.room))) => with.iter().map(|p| p.uuid.clone()).collect(),
-        _ => by_name(&all),
-    };
-    let named = |p: &Player| clean_text(&p.room);
-    let mut out: Vec<Line> = all
+    lines_of(&room_list::members(here, here_group, glance, known, &[], lost))
+}
+
+pub fn lines_of(members: &[Member]) -> Vec<Line> {
+    let mut out: Vec<Line> = members
         .iter()
-        .map(|(p, state, with)| {
-            let is_here = p.uuid == here.uuid;
-            Line {
-                id: p.uuid.clone(),
-                name: named(p),
-                address: p.address.clone(),
-                state: if is_here && lost { Some(RoomState::Unreachable) } else { *state },
-                with: with.iter().map(&named).collect(),
-                together: is_here || mates.contains(&p.uuid),
-                twin: false,
-            }
+        .map(|m| Line {
+            id: m.room.uuid.clone(),
+            name: clean_text(&m.room.room),
+            address: m.room.address.clone(),
+            state: m.state,
+            with: m.with.iter().map(|p| clean_text(&p.room)).collect(),
+            together: m.together,
+            twin: false,
         })
         .collect();
-    out.sort_by_key(|l| (l.id != here.uuid, !l.together, l.name.to_lowercase(), l.id.clone()));
     let names: Vec<String> = out.iter().map(|l| l.name.to_lowercase()).collect();
     for l in out.iter_mut() {
         l.twin = names.iter().filter(|n| **n == l.name.to_lowercase()).count() > 1;
@@ -103,15 +81,15 @@ pub fn lines(here: &Player, here_group: &[String], glance: &[RoomLine], known: &
 }
 
 /// What a room says it is doing: its own word, "With Kitchen" for a room that plays together with others elsewhere, "Can't reach" for one
-/// that does not answer. Empty while it is not known.
-pub fn state_word(l: &Line) -> String {
+/// that does not answer. None while it is not known.
+pub fn state_word(l: &Line) -> Option<String> {
     match l.state {
-        Some(RoomState::Unreachable) => msg!("window-rooms-unreachable"),
-        _ if !l.together && !l.with.is_empty() => msg!("window-rooms-with", rooms = list_and(&l.with)),
-        Some(RoomState::Playing) => msg!("window-rooms-playing"),
-        Some(RoomState::Paused) => msg!("window-rooms-paused"),
-        Some(RoomState::Quiet) => msg!("window-rooms-quiet"),
-        None => String::new(),
+        Some(RoomState::Unreachable) => Some(msg!("window-rooms-unreachable")),
+        _ if !l.together && !l.with.is_empty() => Some(msg!("window-rooms-with", rooms = list_and(&l.with))),
+        Some(RoomState::Playing) => Some(msg!("window-rooms-playing")),
+        Some(RoomState::Paused) => Some(msg!("window-rooms-paused")),
+        Some(RoomState::Quiet) => Some(msg!("window-rooms-quiet")),
+        None => None,
     }
 }
 
@@ -146,13 +124,15 @@ pub struct Pick {
 }
 
 fn pick_of(l: &Line) -> Pick {
-    let name = short_name(&l.name, SHORT);
+    let name = short_name(&l.name, PAIR);
     Pick { id: l.id.clone(), shown: if l.twin { format!("{name}, {}", l.address) } else { name } }
 }
 
 /// What can be done with the room that is controlled. Only what applies: no list is there when it would be empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Actions {
+    /// The name of the room that is controlled, as the buttons that name two rooms say it.
+    pub here: String,
     /// Rooms to play together with: every other room that is not in the group already.
     pub join: Vec<Pick>,
     /// The room plays together with others, and can leave.
@@ -173,17 +153,25 @@ impl Actions {
     }
 }
 
-/// The actions for the room `here`, from the rooms listed. `line_in_rooms` are the other rooms that have a line-in.
-pub fn actions(here: &str, lines: &[Line], line_in_rooms: &[Player], own_line_in: bool, can_move: bool) -> Actions {
-    let others: Vec<&Line> = lines.iter().filter(|l| l.id != here && l.state != Some(RoomState::Unreachable)).collect();
+/// The buttons for the room `here` from who can be picked (the rules are in `room_list::choices`).
+pub fn actions_from(here: &str, lines: &[Line], c: &Choices, own_line_in: bool) -> Actions {
+    let picks = |ids: &[String]| -> Vec<Pick> { ids.iter().filter_map(|id| lines.iter().find(|l| l.id == *id)).map(pick_of).collect() };
     Actions {
-        join: others.iter().filter(|l| !l.together).map(|l| pick_of(l)).collect(),
-        leave: lines.iter().any(|l| l.together && l.id != here),
-        move_here: others.iter().filter(|l| l.state != Some(RoomState::Quiet)).map(|l| pick_of(l)).collect(),
-        move_to: if can_move { others.iter().map(|l| pick_of(l)).collect() } else { Vec::new() },
+        here: lines.iter().find(|l| l.id == here).map(|l| short_name(&l.name, PAIR)).unwrap_or_default(),
+        join: picks(&c.join),
+        leave: c.leave,
+        move_here: picks(&c.move_here),
+        move_to: picks(&c.move_to),
         line_in_own: own_line_in,
-        line_in: others.iter().filter(|l| line_in_rooms.iter().any(|p| p.uuid == l.id)).map(|l| pick_of(l)).collect(),
+        line_in: picks(&c.line_in),
     }
+}
+
+/// The actions for the room `here`, from the rooms listed (for the tests: the page gets its choices from the members).
+#[cfg(test)]
+pub fn actions(here: &str, lines: &[Line], line_in_rooms: &[Player], own_line_in: bool, can_move: bool) -> Actions {
+    let members: Vec<Member> = lines.iter().map(|l| Member { room: Player::new(&l.address, &l.id, &l.name), state: l.state, with: Vec::new(), together: l.together }).collect();
+    actions_from(here, lines, &room_list::choices(&members, here, line_in_rooms, can_move), own_line_in)
 }
 
 /// Which of the lists of rooms under the actions is open.
@@ -236,6 +224,29 @@ pub struct Model {
     pub volume: Option<Volume>,
     /// An announcement holds the room: the volume sliders are dimmed, with a line that says why.
     pub volume_held: bool,
+    /// An action runs: what it is doing, and which button started it.
+    pub working: Option<Working>,
+    /// The last look could not read the rooms: the list may be out of date.
+    pub stale: bool,
+}
+
+/// The button that started an action, said by what it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    PauseAll,
+    ResumeAll,
+    Join(String),
+    Leave,
+    MoveHere(String),
+    MoveTo(String),
+    LineIn(Option<String>),
+}
+
+/// An action that runs: the words at the top of the page, and the button that keeps its pressed look while the others that would clash are dimmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Working {
+    pub said: String,
+    pub key: Key,
 }
 
 /// What a person pressed on the page. Rooms are named by their unit id.
@@ -257,6 +268,8 @@ pub struct Reply {
     /// The slider that moves this room only, when the levels of the group can't be read.
     pub this_room_volume: Option<i64>,
     pub level_all: bool,
+    /// The button that started an action.
+    pub key: Option<Key>,
 }
 
 /// What a row of the page does when it is pressed.
@@ -357,11 +370,20 @@ fn label(ui: &mut egui::Ui, text: &str) {
 /// Draw the page. `open` is what is folded out, and the page changes it itself.
 pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
     let mut reply = Reply::default();
-    if m.pause_all && phone_widgets::text_action(ui, &msg!("window-rooms-pause-all")).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
-        reply.pause_all = true;
+    if let Some(w) = &m.working {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().size(18.0).color(MUTED));
+            ui.add(egui::Label::new(prose_sized(w.said.clone(), 14.0)).wrap());
+        });
     }
-    if m.resume_all && phone_widgets::text_action(ui, &msg!("window-rooms-resume-all")).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
+    if m.pause_all && text_button(ui, &m.working, Key::PauseAll, &msg!("window-rooms-pause-all"), &msg!("window-pause-everywhere-tip")) {
+        reply.pause_all = true;
+        reply.key = Some(Key::PauseAll);
+    }
+    if m.resume_all && text_button(ui, &m.working, Key::ResumeAll, &msg!("window-rooms-resume-all"), &msg!("window-resume-everywhere-tip")) {
         reply.resume_all = true;
+        reply.key = Some(Key::ResumeAll);
     }
     if m.searching {
         ui.add_space(6.0);
@@ -369,6 +391,9 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
             ui.add(egui::Spinner::new().size(18.0).color(MUTED));
             ui.add(egui::Label::new(prose_sized(msg!("window-searching"), 14.0)).wrap());
         });
+    }
+    if open.actions && !m.actions.any() {
+        *open = Open::default();
     }
     let together = m.lines.iter().filter(|l| l.together).count() > 1;
     let mut section = None;
@@ -382,17 +407,21 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
         }
         let here = l.id == m.here;
         let word = state_word(l);
+        let shown = word.as_deref().unwrap_or("");
         let spoken = spoken_name(l);
         let reach = l.state != Some(RoomState::Unreachable);
         let tap = if here { if m.actions.any() { Tap::Actions(open.actions) } else { Tap::Nothing } } else if reach { Tap::Switch } else { Tap::Nothing };
-        let label = if word.is_empty() { spoken.clone() } else { msg!("window-rooms-row", room = spoken.as_str(), state = word.as_str()) };
+        let label = match &word {
+            Some(w) => msg!("window-rooms-row", room = spoken.as_str(), state = w.as_str()),
+            None => spoken.clone(),
+        };
         let hint = match tap {
             Tap::Switch => msg!("window-rooms-row-hint"),
             Tap::Actions(_) => msg!("window-rooms-row-here-hint"),
             Tap::Nothing if here => msg!("window-rooms-row-here-plain"),
             Tap::Nothing => String::new(),
         };
-        let r = row(ui, &Row { name: &l.name, sub: l.twin.then_some(l.address.as_str()), state: &word, here, tap, label: &label, hint: &hint });
+        let r = row(ui, &Row { name: &l.name, sub: l.twin.then_some(l.address.as_str()), state: shown, here, tap, label: &label, hint: &hint });
         if r.clicked() {
             match tap {
                 Tap::Switch => reply.switch = Some(l.id.clone()),
@@ -404,12 +433,19 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
             }
         }
         if here && open.actions && m.actions.any() {
-            actions_block(ui, &m.actions, open, &mut reply);
+            actions_block(ui, &m.actions, &m.working, open, &mut reply);
         }
     }
-    if m.lines.len() <= 1 && !m.searching {
+    if m.lines.iter().any(|l| l.twin) {
+        ui.add_space(10.0);
+        ui.add(egui::Label::new(prose_sized(msg!("window-rooms-twin-note"), 14.0).color(MUTED)).wrap());
+    }
+    let alone = m.lines.len() <= 1;
+    if (alone || m.stale) && !m.searching {
         ui.add_space(14.0);
-        ui.add(egui::Label::new(prose_sized(msg!("window-rooms-alone"), 16.0).color(PAPER)).wrap());
+        // one line: the list may be old, or there is no other room
+        let said = if m.stale { msg!("window-rooms-stale") } else { msg!("window-rooms-alone") };
+        ui.add(egui::Label::new(prose_sized(said, 16.0).color(PAPER)).wrap());
         if phone_widgets::text_action(ui, &super::theme::capitalised(&msg!("window-look-again"))).clicked() {
             reply.look_again = true;
         }
@@ -420,55 +456,148 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
     reply
 }
 
-/// What can be done with the room that is controlled, under its row.
-fn actions_block(ui: &mut egui::Ui, a: &Actions, open: &mut Open, reply: &mut Reply) {
-    ui.add_space(6.0);
-    let mut fold = |ui: &mut egui::Ui, menu: Menu, text: String, picks: &[Pick], note: String, took: &mut Option<String>| {
-        if phone_widgets::text_action(ui, &text).clicked() {
+/// Whether a button may be pressed while an action runs: the one that started it keeps its pressed look, the rest dim.
+fn gate<R>(ui: &mut egui::Ui, working: &Option<Working>, key: &Key, draw: impl FnOnce(&mut egui::Ui, bool) -> R) -> R {
+    match working {
+        None => draw(ui, false),
+        Some(w) if &w.key == key => draw(ui, true),
+        Some(_) => ui.add_enabled_ui(false, |ui| draw(ui, false)).inner,
+    }
+}
+
+/// A text action. True when it was pressed.
+fn text_button(ui: &mut egui::Ui, working: &Option<Working>, key: Key, label: &str, tip: &str) -> bool {
+    let label = super::theme::capitalised(label);
+    let ours = working.as_ref().is_some_and(|w| w.key == key);
+    gate(ui, working, &key, |ui, _| {
+        let r = phone_widgets::text_action(ui, &label).on_hover_text(tip);
+        r.clicked() && !ours
+    })
+}
+
+/// A button that names its result. True when it was pressed.
+fn do_button(ui: &mut egui::Ui, working: &Option<Working>, key: Key, label: &str) -> bool {
+    gate(ui, working, &key, |ui, pressed| if pressed { phone_widgets::button_filled(ui, label); false } else { phone_widgets::button(ui, label).clicked() })
+}
+
+/// The name of an action that opens or does something: its words at the left, a chevron at the right that turns while it is open (`None`: it opens
+/// nothing), a line under it. At least 52 tall, and the words wrap.
+fn head(ui: &mut egui::Ui, label: &str, open: Option<bool>) -> egui::Response {
+    let width = ui.available_width();
+    let mark = if open.is_some() { CHEVRON } else { 0.0 };
+    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some((width - mark - SIDE).max(24.0)));
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 20.0).max(52.0)), Sense::click());
+    let painter = ui.painter();
+    painter.galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
+    if let Some(open) = open {
+        let c = egui::pos2(rect.right() - SIDE - 4.0, rect.center().y);
+        let stroke = Stroke::new(2.0, if open || r.is_pointer_button_down_on() { PAPER } else { MUTED });
+        let tip = if open { -4.0 } else { 4.0 };
+        painter.line_segment([egui::pos2(c.x - 7.0, c.y - tip * 0.75), egui::pos2(c.x, c.y + tip)], stroke);
+        painter.line_segment([egui::pos2(c.x, c.y + tip), egui::pos2(c.x + 7.0, c.y - tip * 0.75)], stroke);
+    }
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, if open == Some(true) { PAPER } else { LINE }));
+    phone_widgets::focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    if let Some(open) = open {
+        ui.ctx().accesskit_node_builder(r.id, |b| b.set_expanded(open));
+    }
+    r
+}
+
+/// What can be done with the room that is controlled, under its row. Each action is a block of its own: its name, then (when it opens) what it does
+/// in a sentence, then the buttons that each say their result.
+fn actions_block(ui: &mut egui::Ui, a: &Actions, working: &Option<Working>, open: &mut Open, reply: &mut Reply) {
+    // a list that has no room left to pick from is not left open
+    let empty = match open.menu {
+        Some(Menu::Join) => a.join.is_empty(),
+        Some(Menu::MoveHere) => a.move_here.is_empty(),
+        Some(Menu::MoveTo) => a.move_to.is_empty(),
+        Some(Menu::LineIn) => !a.line_in_own && a.line_in.is_empty(),
+        None => false,
+    };
+    if empty {
+        open.menu = None;
+    }
+    ui.add_space(8.0);
+    let here = a.here.as_str();
+    // the name of an action that opens a list: true while it is open
+    let fold = |ui: &mut egui::Ui, open: &mut Open, menu: Menu, text: String, tip: Option<String>| -> bool {
+        let mut r = head(ui, &text, Some(open.menu == Some(menu)));
+        if let Some(tip) = tip {
+            r = r.on_hover_text(tip);
+        }
+        if r.clicked() {
             open.menu = if open.menu == Some(menu) { None } else { Some(menu) };
         }
-        if open.menu == Some(menu) {
-            for p in picks {
-                if phone_widgets::button(ui, &p.shown).clicked() {
-                    *took = Some(p.id.clone());
-                    open.menu = None;
-                }
-            }
-            ui.add(egui::Label::new(prose_sized(note, 14.0)).wrap());
-            ui.add_space(6.0);
-        }
+        open.menu == Some(menu)
+    };
+    let note = |ui: &mut egui::Ui, text: String| {
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(prose_sized(text, 14.0).color(MUTED)).wrap());
+        ui.add_space(8.0);
     };
     if !a.join.is_empty() {
-        fold(ui, Menu::Join, msg!("window-rooms-join"), &a.join, msg!("window-join-note"), &mut reply.join);
-    }
-    if a.leave && phone_widgets::text_action(ui, &msg!("window-rooms-leave")).on_hover_text(msg!("window-leave-group-tip")).clicked() {
-        reply.leave = true;
-    }
-    if !a.move_here.is_empty() {
-        fold(ui, Menu::MoveHere, msg!("window-rooms-move-here"), &a.move_here, msg!("window-move-note"), &mut reply.move_here);
-    }
-    if !a.move_to.is_empty() {
-        fold(ui, Menu::MoveTo, msg!("window-rooms-move-to"), &a.move_to, msg!("window-move-note"), &mut reply.move_to);
-    }
-    if a.line_in_own || !a.line_in.is_empty() {
-        let text = msg!("window-rooms-line-in");
-        if phone_widgets::text_action(ui, &text).on_hover_text(msg!("window-line-in-tip")).clicked() {
-            open.menu = if open.menu == Some(Menu::LineIn) { None } else { Some(Menu::LineIn) };
-        }
-        if open.menu == Some(Menu::LineIn) {
-            if a.line_in_own && phone_widgets::button(ui, &msg!("window-line-in-own")).clicked() {
-                reply.line_in = Some(None);
-                open.menu = None;
-            }
-            for p in &a.line_in {
-                if phone_widgets::button(ui, &msg!("window-line-in-other", room = p.shown.as_str())).clicked() {
-                    reply.line_in = Some(Some(p.id.clone()));
-                    open.menu = None;
+        if fold(ui, open, Menu::Join, msg!("window-rooms-join"), None) {
+            note(ui, msg!("window-rooms-join-note"));
+            for p in &a.join {
+                if do_button(ui, working, Key::Join(p.id.clone()), &msg!("window-rooms-do-join", room = p.shown.as_str())) {
+                    reply.join = Some(p.id.clone());
+                    reply.key = Some(Key::Join(p.id.clone()));
                 }
             }
-            ui.add(egui::Label::new(prose_sized(msg!("window-line-in-note"), 14.0)).wrap());
-            ui.add_space(6.0);
         }
+        ui.add_space(12.0);
+    }
+    if a.leave {
+        let ours = working.as_ref().is_some_and(|w| w.key == Key::Leave);
+        let pressed = gate(ui, working, &Key::Leave, |ui, _| head(ui, &msg!("window-rooms-leave"), None).on_hover_text(msg!("window-leave-group-tip")).clicked());
+        if pressed && !ours {
+            reply.leave = true;
+            reply.key = Some(Key::Leave);
+        }
+        ui.add_space(12.0);
+    }
+    if !a.move_here.is_empty() {
+        if fold(ui, open, Menu::MoveHere, msg!("window-rooms-move-here"), None) {
+            note(ui, msg!("window-rooms-move-here-note"));
+            for p in &a.move_here {
+                if do_button(ui, working, Key::MoveHere(p.id.clone()), &msg!("window-rooms-do-move-here", room = p.shown.as_str(), here = here)) {
+                    reply.move_here = Some(p.id.clone());
+                    reply.key = Some(Key::MoveHere(p.id.clone()));
+                }
+            }
+        }
+        ui.add_space(12.0);
+    }
+    if !a.move_to.is_empty() {
+        if fold(ui, open, Menu::MoveTo, msg!("window-rooms-move-to"), None) {
+            note(ui, msg!("window-rooms-move-to-note"));
+            for p in &a.move_to {
+                if do_button(ui, working, Key::MoveTo(p.id.clone()), &msg!("window-rooms-do-move-to", room = p.shown.as_str())) {
+                    reply.move_to = Some(p.id.clone());
+                    reply.key = Some(Key::MoveTo(p.id.clone()));
+                }
+            }
+        }
+        ui.add_space(12.0);
+    }
+    if a.line_in_own || !a.line_in.is_empty() {
+        if fold(ui, open, Menu::LineIn, msg!("window-rooms-line-in"), Some(msg!("window-line-in-tip"))) {
+            note(ui, msg!("window-rooms-line-in-note"));
+            if a.line_in_own && do_button(ui, working, Key::LineIn(None), &msg!("window-rooms-do-line-in-own", here = here)) {
+                reply.line_in = Some(None);
+                reply.key = Some(Key::LineIn(None));
+            }
+            for p in &a.line_in {
+                if do_button(ui, working, Key::LineIn(Some(p.id.clone())), &msg!("window-rooms-do-line-in-other", room = p.shown.as_str(), here = here)) {
+                    reply.line_in = Some(Some(p.id.clone()));
+                    reply.key = Some(Key::LineIn(Some(p.id.clone())));
+                }
+            }
+        }
+        ui.add_space(12.0);
     }
 }
 
@@ -540,16 +669,23 @@ pub struct Picture {
     pub gone: bool,
     pub searching: bool,
     pub open: Open,
+    /// An action that runs (the page says so, and the button that started it keeps its look).
+    pub working: Option<Key>,
+    /// What the line at the top says: how the last action went.
+    pub status: Option<Result<String, String>>,
+    /// Something was paused, so Resume is offered.
+    pub resume: bool,
 }
 
 /// The words of `SONOSTUNE_LOOK` that are for this page: `rooms` (three other rooms, one playing, one paused, one quiet), `group` (this room plays
 /// with Kitchen, Den and Bedroom play together elsewhere), `same` (two rooms called Kitchen), `lost` (Bedroom does not answer), `longname` (the
 /// name of Kitchen is 300 letters long), `levels` (the group's volume and each room's), `fixed` (the volume of every room is fixed), `unreadable`
 /// (the levels can't be read), `searching`, `gone` (this room can't be reached), `actions`, and `join`, `movehere`, `moveto` or `linein` (that list
-/// is open). None when none of them is there.
+/// is open). Also `roomresume` (Resume what I paused is offered), `roomworkmove` and `roomworkpause` (that action runs), `roomdonemove`, `roomfailmove`,
+/// `roomdonepause` and `roomfailpause` (the line at the top says how it went). None when none of them is there.
 pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
     let has = |w: &str| looks.iter().any(|l| l == w);
-    const WORDS: [&str; 16] = ["rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone"];
+    const WORDS: [&str; 23] = ["rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone", "roomresume", "roomworkmove", "roomworkpause", "roomdonemove", "roomfailmove", "roomdonepause", "roomfailpause"];
     if !WORDS.iter().any(|w| has(w)) {
         return None;
     }
@@ -587,9 +723,11 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
         (40, vec![(here.clone(), 30, fixed), (kitchen.clone(), 50, fixed)])
     });
     let open = Open {
-        actions: ["actions", "join", "movehere", "moveto", "linein"].iter().any(|w| has(w)),
-        menu: [("join", Menu::Join), ("movehere", Menu::MoveHere), ("moveto", Menu::MoveTo), ("linein", Menu::LineIn)].iter().find(|(w, _)| has(w)).map(|(_, m)| *m),
+        actions: ["actions", "join", "movehere", "moveto", "linein", "roomworkmove"].iter().any(|w| has(w)),
+        menu: [("join", Menu::Join), ("movehere", Menu::MoveHere), ("moveto", Menu::MoveTo), ("roomworkmove", Menu::MoveTo), ("linein", Menu::LineIn)].iter().find(|(w, _)| has(w)).map(|(_, m)| *m),
     };
+    let here_name = clean_text(&here.room);
+    let paused_names = list_and(&[here_name.clone(), "Kitchen".to_string()]);
     Some(Picture {
         glance: all.into_iter().map(|(room, state, with)| RoomLine { room, state, with }).collect(),
         together,
@@ -599,19 +737,73 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
         gone: has("roomgone"),
         searching: has("roomsearch"),
         open,
+        working: if has("roomworkmove") { Some(Key::MoveTo("RINCON_DEN".into())) } else if has("roomworkpause") { Some(Key::PauseAll) } else { None },
+        status: if has("roomdonemove") {
+            Some(Ok(msg!("move-done", room = here_name.as_str(), other = "Den", volume = 30)))
+        } else if has("roomfailmove") {
+            Some(Err(msg!("move-target-busy", other = "Den")))
+        } else if has("roomdonepause") {
+            Some(Ok(msg!("everywhere-paused", rooms = paused_names.as_str())))
+        } else if has("roomfailpause") {
+            Some(Err(msg!("window-cant-see-rooms")))
+        } else {
+            None
+        },
+        resume: has("roomresume") || has("roomdonepause"),
     })
 }
 
-/// The rooms of the house, looked at on a thread of its own: every few seconds while the page is open, and at once when asked.
+/// How the rooms are looked at: gives what the look found, or None when the rooms could not be read at all.
+pub type Looker = Arc<dyn Fn(&Arc<dyn Device>, &Look) -> Option<Vec<RoomLine>> + Send + Sync>;
+
+/// The real look: the rooms of the network, each asked at the same time (see `room_list::glance`).
+fn look_at_the_house(sp: &Arc<dyn Device>, look: &Look) -> Option<Vec<RoomLine>> {
+    let me = sp.player().clone();
+    let list = crate::adapters::upnp::discovery::rooms(&me.address).ok()?;
+    let open: Opener = Arc::new(|p| Box::new(crate::adapters::upnp::UpnpSpeaker::new(p)));
+    Some(room_list::glance(&**sp, &list, &open, look))
+}
+
+/// Ends a look however its thread ends: the flag is cleared, and a look that sent nothing (a panic) says it failed.
+struct EndOfLook {
+    looking: Arc<AtomicBool>,
+    tx: Sender<Option<Vec<RoomLine>>>,
+    sent: bool,
+}
+
+impl EndOfLook {
+    fn send(&mut self, found: Option<Vec<RoomLine>>) {
+        self.sent = true;
+        let _ = self.tx.send(found);
+    }
+}
+
+impl Drop for EndOfLook {
+    fn drop(&mut self) {
+        if !self.sent {
+            let _ = self.tx.send(None);
+        }
+        self.looking.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The rooms of the house, looked at on a thread of its own: every few seconds while the page is open (the page draws `poll`; closed, nothing asks
+/// again), and at once when asked. One look at a time, and none while an earlier one still has a room out.
 pub struct Watch {
-    tx: Sender<Vec<RoomLine>>,
-    rx: Receiver<Vec<RoomLine>>,
+    tx: Sender<Option<Vec<RoomLine>>>,
+    rx: Receiver<Option<Vec<RoomLine>>>,
     looking: Arc<AtomicBool>,
     asked: Option<Instant>,
-    /// What the last look said.
+    look: Look,
+    looker: Looker,
+    /// What the last good look said.
     pub glance: Vec<RoomLine>,
     /// A person asked to look again, and the answer has not come.
     again: bool,
+    /// The last look could not read the rooms: the list is the one from before, and may be out of date.
+    pub failed: bool,
+    /// Rooms this window joined to the room that is controlled since the last good look (their unit ids).
+    pub joined: Vec<String>,
     /// A picture of the page while it searches (see [picture]).
     pub pretend_searching: bool,
     pub open: Open,
@@ -619,17 +811,33 @@ pub struct Watch {
 
 impl Watch {
     pub fn new() -> Watch {
+        Watch::with(Arc::new(look_at_the_house), Look::new())
+    }
+
+    pub fn with(looker: Looker, look: Look) -> Watch {
         let (tx, rx) = channel();
-        Watch { tx, rx, looking: Arc::new(AtomicBool::new(false)), asked: None, glance: Vec::new(), again: false, pretend_searching: false, open: Open::default() }
+        Watch { tx, rx, looking: Arc::new(AtomicBool::new(false)), asked: None, look, looker, glance: Vec::new(), again: false, failed: false, joined: Vec::new(), pretend_searching: false, open: Open::default() }
     }
 
     /// Take what a look found, and start the next when it is due (`force`: now). The demo has one made-up room and nothing to look at.
     pub fn poll(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, force: bool) {
+        self.poll_with(ctx, sp, force, crate::adapters::demo::active());
+    }
+
+    fn poll_with(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, force: bool, demo: bool) {
         while let Ok(found) = self.rx.try_recv() {
-            self.glance = found;
             self.again = false;
+            match found {
+                Some(list) => {
+                    self.glance = list;
+                    self.failed = false;
+                    self.joined.clear();
+                }
+                // the list stays as it was, and the page says so
+                None => self.failed = true,
+            }
         }
-        if crate::adapters::demo::active() {
+        if demo {
             self.again = false;
             return;
         }
@@ -637,16 +845,14 @@ impl Watch {
         if force {
             self.again = true;
         }
-        if (due || force) && !self.looking.swap(true, Ordering::SeqCst) {
+        if (due || force) && !self.look.busy() && !self.looking.swap(true, Ordering::SeqCst) {
             self.asked = Some(Instant::now());
-            let (sp, tx, looking, ctx) = (sp.clone(), self.tx.clone(), self.looking.clone(), ctx.clone());
+            let (sp, look, looker, ctx) = (sp.clone(), self.look.clone(), self.looker.clone(), ctx.clone());
+            let mut end = EndOfLook { looking: self.looking.clone(), tx: self.tx.clone(), sent: false };
             std::thread::spawn(move || {
-                let me = sp.player().clone();
-                if let Ok(list) = crate::adapters::upnp::discovery::rooms(&me.address) {
-                    let seen = crate::app::room_list::glance(&*sp, &list, &|p| Box::new(crate::adapters::upnp::UpnpSpeaker::new(p)));
-                    let _ = tx.send(seen);
-                }
-                looking.store(false, Ordering::SeqCst);
+                let found = looker(&sp, &look);
+                end.send(found);
+                drop(end);
                 ctx.request_repaint();
             });
         }
@@ -719,7 +925,7 @@ mod tests {
         let seen = lines(&here(), &[], &[], &known, false);
         assert_eq!(names(&seen), ["Demo room", "Kitchen"], "one unit heard twice is one room");
         assert!(seen.iter().all(|l| l.state.is_none()));
-        assert_eq!(state_word(&seen[1]), "");
+        assert_eq!(state_word(&seen[1]), None);
         // this room is there even when nobody has listed it
         assert_eq!(names(&lines(&here(), &[], &[], &[], false)), ["Demo room"]);
     }
@@ -763,19 +969,19 @@ mod tests {
         let line = |state, with: &[&str], together| Line { id: "a".into(), name: "Kitchen".into(), address: "x".into(), state, with: with.iter().map(|s| s.to_string()).collect(), together, twin: false };
         for language in ["en", "nl", "xx"] {
             in_language(language, || {
-                let words: Vec<String> = [Some(RoomState::Playing), Some(RoomState::Paused), Some(RoomState::Quiet), Some(RoomState::Unreachable)].into_iter().map(|s| state_word(&line(s, &[], false))).collect();
+                let words: Vec<String> = [Some(RoomState::Playing), Some(RoomState::Paused), Some(RoomState::Quiet), Some(RoomState::Unreachable)].into_iter().map(|s| state_word(&line(s, &[], false)).unwrap()).collect();
                 assert!(words.iter().all(|w| !w.is_empty()), "{language}: {words:?}");
                 let mut sorted = words.clone();
                 sorted.dedup();
                 assert_eq!(sorted.len(), 4, "{language}: four states, four words: {words:?}");
-                let with = state_word(&line(Some(RoomState::Playing), &["Den", "Hall"], false));
+                let with = state_word(&line(Some(RoomState::Playing), &["Den", "Hall"], false)).unwrap();
                 assert!(with.contains("Den") && with.contains("Hall"), "{language}: {with}");
                 // in this room's own group the word is the room's, not "with"
-                assert_eq!(state_word(&line(Some(RoomState::Playing), &["Den"], true)), words[0]);
+                assert_eq!(state_word(&line(Some(RoomState::Playing), &["Den"], true)).as_deref(), Some(words[0].as_str()));
             });
         }
-        assert_eq!(state_word(&line(Some(RoomState::Playing), &["Den", "Hall"], false)), "With Den and Hall");
-        assert_eq!(state_word(&line(None, &[], false)), "");
+        assert_eq!(state_word(&line(Some(RoomState::Playing), &["Den", "Hall"], false)).as_deref(), Some("With Den and Hall"));
+        assert_eq!(state_word(&line(None, &[], false)), None);
     }
 
     #[test]
@@ -1001,23 +1207,21 @@ mod tests {
     }
 
     #[test]
-    fn each_action_says_which_room_it_is_about() {
+    fn each_button_says_what_it_does_and_which_rooms_it_is_about() {
         let m = full(false);
-        let (mut a, mut b, mut c, mut d, mut e) = (Open::default(), Open::default(), Open::default(), Open::default(), Open::default());
-        a.actions = true;
-        a.menu = Some(Menu::Join);
-        assert_eq!(tap(&m, "Attic", &mut a).unwrap().join.as_deref(), Some("RINCON_A"));
-        assert_eq!(a.menu, None, "the list closes once a room is picked");
-        b.actions = true;
-        b.menu = Some(Menu::MoveHere);
-        assert_eq!(tap(&m, "Den", &mut b).unwrap().move_here.as_deref(), Some("RINCON_D"));
-        c.actions = true;
-        c.menu = Some(Menu::MoveTo);
-        assert_eq!(tap(&m, "Bedroom", &mut c).unwrap().move_to.as_deref(), Some("RINCON_B"));
-        d.actions = true;
-        d.menu = Some(Menu::LineIn);
-        assert_eq!(tap(&m, "this room's line-in", &mut d).unwrap().line_in, Some(None));
-        e.actions = true;
+        let open_with = |menu| Open { actions: true, menu: Some(menu) };
+        let mut a = open_with(Menu::Join);
+        let r = tap(&m, "Play together with Attic", &mut a).unwrap();
+        assert_eq!((r.join.as_deref(), r.key), (Some("RINCON_A"), Some(Key::Join("RINCON_A".into()))));
+        let mut b = open_with(Menu::MoveHere);
+        assert_eq!(tap(&m, "Move the music from Den to Demo room", &mut b).unwrap().move_here.as_deref(), Some("RINCON_D"));
+        let mut c = open_with(Menu::MoveTo);
+        assert_eq!(tap(&m, "Move the music to Bedroom", &mut c).unwrap().move_to.as_deref(), Some("RINCON_B"));
+        let mut d = open_with(Menu::LineIn);
+        assert_eq!(tap(&m, "Play the line-in of Demo room", &mut d).unwrap().line_in, Some(None));
+        let mut d = open_with(Menu::LineIn);
+        assert_eq!(tap(&m, "Play the line-in of Attic in Demo room", &mut d).unwrap().line_in, Some(Some("RINCON_A".into())));
+        let mut e = Open { actions: true, menu: None };
         assert!(tap(&m, "Leave the group", &mut e).unwrap().leave);
         // the lists are folded away until their action is tapped
         let mut folded = Open { actions: true, menu: None };
@@ -1025,6 +1229,144 @@ mod tests {
         assert_eq!(folded.menu, Some(Menu::Join));
         tap(&m, "Play together with...", &mut folded).unwrap();
         assert_eq!(folded.menu, None);
+    }
+
+    #[test]
+    fn the_sentence_of_an_action_is_over_its_buttons_and_the_opened_action_sits_right_above_them() {
+        for (menu, note, button) in [
+            (Menu::Join, msg!("window-rooms-join-note"), "Play together with Attic"),
+            (Menu::MoveHere, msg!("window-rooms-move-here-note"), "Move the music from Den to Demo room"),
+            (Menu::MoveTo, msg!("window-rooms-move-to-note"), "Move the music to Den"),
+            (Menu::LineIn, msg!("window-rooms-line-in-note"), "Play the line-in of Demo room"),
+        ] {
+            let m = full(false);
+            let window = narrow::Window::new();
+            window.context().enable_accesskit();
+            let frame = narrow::settled(&window, 316.0, &mut |ui| {
+                show(ui, &m, &mut Open { actions: true, menu: Some(menu) });
+            });
+            let words_at = frame.words.iter().find(|(_, t)| note.starts_with(t.as_str()) || t.starts_with(&note[..12])).map(|(r, _)| r.top());
+            let button_at = frame.nodes.iter().find(|n| n.label() == Some(button)).and_then(|n| n.bounds()).map(|b| b.y0 as f32);
+            let (words_at, button_at) = (words_at.unwrap_or_else(|| panic!("{note:?} is not drawn: {:?}", frame.rows)), button_at.unwrap_or_else(|| panic!("{button} is not there")));
+            assert!(words_at < button_at, "{menu:?}: the sentence is at {words_at}, the first button at {button_at}");
+        }
+    }
+
+    #[test]
+    fn the_actions_are_told_apart_by_space_and_the_open_one_is_marked() {
+        let m = full(false);
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open { actions: true, menu: Some(Menu::Join) });
+        });
+        let node = |name: &str| frame.nodes.iter().find(|n| n.label() == Some(name)).unwrap_or_else(|| panic!("{name} is not there")).clone();
+        // the open action says it is open, the others that they are not
+        assert_eq!(node("Play together with...").is_expanded(), Some(true));
+        assert_eq!(node("Move the music to...").is_expanded(), Some(false));
+        // at least 10 points of clear space between one action and the next
+        let (leave, move_here) = (node("Leave the group").bounds().unwrap(), node("Move the music here from...").bounds().unwrap());
+        let last_join = node("Play together with Den").bounds().unwrap();
+        assert!(leave.y0 - last_join.y1 >= 10.0, "Leave the group is {} under the last button of the open list", leave.y0 - last_join.y1);
+        assert!(move_here.y0 - leave.y1 >= 10.0, "no space between Leave the group and the next action: {}", move_here.y0 - leave.y1);
+    }
+
+    #[test]
+    fn the_line_in_note_says_who_hears_it_and_that_it_cannot_be_paused() {
+        let note = msg!("window-rooms-line-in-note");
+        assert!(note.contains("in this room and in the rooms that play together with it"), "{note}");
+        assert!(note.contains("can't pause"), "{note}");
+        assert!(!note.contains("leads"), "{note}");
+    }
+
+    #[test]
+    fn the_address_is_only_there_for_rooms_with_one_name_and_a_sentence_says_why() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let note = msg!("window-rooms-twin-note");
+        let mut twins = house();
+        twins.push(glance_of(&[("Kitchen", "RINCON_K2", RoomState::Paused, &[])]).remove(0));
+        let m = model(lines(&here(), &[], &twins, &[], false), Actions::default());
+        let with = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        assert!(with.text.contains(&note), "{:?}", with.rows);
+        assert!(with.text.contains("192.0.2."), "the address of a twin is shown");
+        let m = model(lines(&here(), &[], &house(), &[], false), Actions::default());
+        let without = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        assert!(!without.text.contains(&note) && !without.text.contains("192.0.2."), "no sentence and no address when every name is its own");
+    }
+
+    #[test]
+    fn alone_the_sentence_does_not_say_look_again_and_the_link_does() {
+        let m = model(lines(&here(), &[], &glance_of(&[("Demo room", "RINCON_HERE", RoomState::Playing, &[])]), &[], false), Actions::default());
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        assert!(frame.text.contains("No other room found.") && !frame.text.contains("No other room found. Look again."), "{:?}", frame.rows);
+        assert_eq!(frame.nodes.iter().filter(|n| n.label() == Some("Look again")).count(), 1);
+    }
+
+    #[test]
+    fn while_an_action_runs_the_page_is_not_grey_and_only_what_would_clash_is_dimmed() {
+        let mut m = full(false);
+        m.working = Some(Working { said: msg!("window-rooms-working-move"), key: Key::MoveTo("RINCON_B".into()) });
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let mut open = Open { actions: true, menu: Some(Menu::MoveTo) };
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut open);
+        });
+        let node = |name: &str| frame.nodes.iter().find(|n| n.label() == Some(name)).unwrap_or_else(|| panic!("{name} is not there"));
+        assert!(frame.text.contains("Moving the music..."), "the page says it works: {:?}", frame.rows);
+        assert!(!node("Move the music to Bedroom").is_disabled(), "the button that was pressed keeps its look");
+        assert!(node("Move the music to Den").is_disabled(), "another choice of the same list is dimmed");
+        assert!(node("Pause everywhere").is_disabled(), "a second action would clash");
+        assert!(!node("Kitchen, Playing").is_disabled(), "the other rooms can still be picked");
+        assert!(!node("volume, whole group higher").is_disabled(), "the volume works while the music moves");
+        // tapping the button that runs does nothing a second time
+        assert_eq!(tap(&m, "Move the music to Bedroom", &mut open), Some(Reply::default()));
+        // nothing runs: nothing is dimmed
+        m.working = None;
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut open);
+        });
+        assert!(frame.nodes.iter().all(|n| !n.is_disabled()), "nothing is dimmed when nothing runs");
+    }
+
+    #[test]
+    fn a_room_that_you_control_and_cannot_reach_says_so_on_its_own_row_and_has_no_actions() {
+        let seen = lines(&here(), &[], &house(), &[], true);
+        assert_eq!(seen[0].state, Some(RoomState::Unreachable));
+        assert_eq!(state_word(&seen[0]).as_deref(), Some("Can't reach"));
+        // the others stay rooms to pick
+        let m = model(seen.clone(), Actions::default());
+        let mut open = Open::default();
+        let kitchen = seen.iter().find(|l| l.id == "RINCON_K").unwrap();
+        let word = state_word(kitchen).unwrap();
+        let label = msg!("window-rooms-row", room = kitchen.name.as_str(), state = word.as_str());
+        assert_eq!(tap(&m, &label, &mut open).unwrap().switch.as_deref(), Some("RINCON_K"));
+        assert!(!m.actions.any());
+    }
+
+    #[test]
+    fn the_state_word_keeps_clear_of_the_chevron_at_the_largest_text() {
+        let m = full(false);
+        let window = narrow::Window::sized(1.5);
+        let frame = narrow::settled(&window, 316.0 / 1.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        // every word at the right of a row ends at least 10 points before the chevron, which is 16 points from the edge
+        let edge = frame.width;
+        for (r, t) in &frame.words {
+            if matches!(t.as_str(), "PLAYING" | "PAUSED" | "NOTHING PLAYING" | "WITH BEDROOM" | "WITH DEN") && r.left() > 150.0 {
+                assert!(r.right() <= edge - 12.0 - 36.0 + 1.0, "{t} ends at {} in a window {edge} wide", r.right());
+            }
+        }
     }
 
     #[test]
@@ -1104,6 +1446,162 @@ mod tests {
         });
         assert!(frame.text.contains("announcement") || frame.text.to_lowercase().contains("announc"), "{}", frame.text);
         assert!(tap(&m, "volume higher", &mut Open::default()).is_none_or(|r| r.this_room_volume.is_none()));
+    }
+
+    #[test]
+    fn a_list_that_may_be_old_says_so_once_and_the_line_goes_with_the_next_good_look() {
+        let mut m = model(lines(&here(), &[], &house(), &[], false), Actions::default());
+        m.stale = true;
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        assert!(frame.text.contains("could not be read just now") || frame.text.contains(&msg!("window-rooms-stale")), "{}", frame.text);
+        assert!(frame.text.contains("Kitchen"), "the old list stays: {}", frame.text);
+        assert_eq!(frame.nodes.iter().filter(|n| n.label() == Some("Look again")).count(), 1, "one way to look again");
+        assert!(tap(&m, "Look again", &mut Open::default()).is_some_and(|r| r.look_again));
+        m.stale = false;
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        assert!(!frame.text.contains(&msg!("window-rooms-stale")) && frame.nodes.iter().all(|n| n.label() != Some("Look again")), "{}", frame.text);
+    }
+
+    #[test]
+    fn an_open_menu_closes_when_its_list_has_run_dry() {
+        // the Join menu is open and the last room it could join has gone
+        let alone = lines(&here(), &[], &glance_of(&[("Demo room", "RINCON_HERE", RoomState::Playing, &[])]), &[], false);
+        let m = model(alone, Actions::default());
+        let mut open = Open { actions: true, menu: Some(Menu::Join) };
+        let window = narrow::Window::new();
+        narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut open);
+        });
+        assert_eq!(open.menu, None);
+    }
+
+    /// Wait until `done` says yes, for up to five seconds.
+    fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    fn device() -> Arc<dyn Device> {
+        Arc::new(crate::app::fakes::FakeSpeaker::new())
+    }
+
+    /// A watch whose looks are counted and answer what `answer` says. Nothing waits six seconds: every look is asked for.
+    fn watch_with(answer: impl Fn(usize) -> Option<Vec<RoomLine>> + Send + Sync + 'static) -> (Watch, Arc<std::sync::atomic::AtomicUsize>) {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = count.clone();
+        let looker: Looker = Arc::new(move |_, _| answer(c.fetch_add(1, Ordering::SeqCst) + 1));
+        (Watch::with(looker, Look::new()), count)
+    }
+
+    #[test]
+    fn a_page_that_is_not_drawn_never_looks() {
+        let (watch, count) = watch_with(|_| Some(Vec::new()));
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(watch.glance.is_empty());
+    }
+
+    #[test]
+    fn the_page_looks_when_it_is_drawn_and_never_two_looks_at_once() {
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        let held = gate.lock().unwrap();
+        let g = gate.clone();
+        let running = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (r, m) = (running.clone(), most.clone());
+        let looker: Looker = Arc::new(move |_, _| {
+            let now = r.fetch_add(1, Ordering::SeqCst) + 1;
+            m.fetch_max(now, Ordering::SeqCst);
+            let _wait = g.lock().unwrap();
+            r.fetch_sub(1, Ordering::SeqCst);
+            Some(Vec::new())
+        });
+        let mut watch = Watch::with(looker, Look::new());
+        let (ctx, sp) = (egui::Context::default(), device());
+        for _ in 0..20 {
+            watch.poll_with(&ctx, &sp, true, false);
+        }
+        assert!(wait_for(|| running.load(Ordering::SeqCst) == 1), "the look started");
+        for _ in 0..20 {
+            watch.poll_with(&ctx, &sp, true, false);
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 1, "one look at a time");
+        drop(held);
+        assert!(wait_for(|| running.load(Ordering::SeqCst) == 0));
+        assert!(wait_for(|| !watch.looking.load(Ordering::SeqCst)), "the flag is back down");
+    }
+
+    #[test]
+    fn the_demo_looks_at_nothing() {
+        let (mut watch, count) = watch_with(|_| Some(Vec::new()));
+        let (ctx, sp) = (egui::Context::default(), device());
+        watch.poll_with(&ctx, &sp, true, true);
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!watch.searching());
+    }
+
+    #[test]
+    fn a_failed_look_keeps_the_old_list_and_the_next_good_look_clears_it() {
+        let (mut watch, count) = watch_with(|n| match n {
+            1 | 3 => Some(house()),
+            _ => None,
+        });
+        let (ctx, sp) = (egui::Context::default(), device());
+        let look = |watch: &mut Watch, n: usize| {
+            watch.poll_with(&ctx, &sp, true, false);
+            assert!(wait_for(|| count.load(Ordering::SeqCst) == n && !watch.looking.load(Ordering::SeqCst)), "look {n} ended");
+            watch.poll_with(&ctx, &sp, false, true);
+        };
+        look(&mut watch, 1);
+        assert_eq!(watch.glance.len(), 5);
+        assert!(!watch.failed);
+        look(&mut watch, 2);
+        assert!(watch.failed, "the look failed");
+        assert_eq!(watch.glance.len(), 5, "the old list stays");
+        assert!(!watch.again, "the answer came, even if it was no");
+        // the look goes on after a failed one
+        look(&mut watch, 3);
+        assert!(!watch.failed, "a good look takes the line away");
+    }
+
+    #[test]
+    fn a_look_that_panics_frees_the_watch_and_counts_as_failed() {
+        let (mut watch, count) = watch_with(|n| if n == 1 { panic!("the look broke") } else { Some(house()) });
+        let (ctx, sp) = (egui::Context::default(), device());
+        watch.poll_with(&ctx, &sp, true, false);
+        assert!(wait_for(|| count.load(Ordering::SeqCst) == 1 && !watch.looking.load(Ordering::SeqCst)), "the flag is cleared");
+        watch.poll_with(&ctx, &sp, false, true);
+        assert!(watch.failed);
+        watch.poll_with(&ctx, &sp, true, false);
+        assert!(wait_for(|| count.load(Ordering::SeqCst) == 2 && !watch.looking.load(Ordering::SeqCst)), "the next look runs");
+        watch.poll_with(&ctx, &sp, false, true);
+        assert!(!watch.failed && watch.glance.len() == 5);
+    }
+
+    #[test]
+    fn no_new_look_starts_while_an_earlier_one_still_has_a_room_out() {
+        let (mut watch, count) = watch_with(|_| Some(Vec::new()));
+        watch.look.running.fetch_add(1, Ordering::SeqCst);
+        let (ctx, sp) = (egui::Context::default(), device());
+        watch.poll_with(&ctx, &sp, true, false);
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        watch.look.running.fetch_sub(1, Ordering::SeqCst);
+        watch.poll_with(&ctx, &sp, true, false);
+        assert!(wait_for(|| count.load(Ordering::SeqCst) == 1));
     }
 
     #[test]

@@ -274,8 +274,30 @@ window-rooms-leave = Leave the group
 window-rooms-move-here = Move the music here from...
 window-rooms-move-to = Move the music to...
 window-rooms-line-in = Line-in...
-# Said under the only room there is, with the action "Look again" under it.
-window-rooms-alone = No other room found. Look again.
+# What a button of the Rooms page does, said whole: the result and the rooms it is about. { $room } is the room you pick, { $here } the room you control.
+window-rooms-do-join = Play together with { $room }
+window-rooms-do-move-here = Move the music from { $room } to { $here }
+window-rooms-do-move-to = Move the music to { $room }
+window-rooms-do-line-in-other = Play the line-in of { $room } in { $here }
+window-rooms-do-line-in-own = Play the line-in of { $here }
+# The sentence over the buttons of an action on the Rooms page: what it does, said before you tap.
+window-rooms-join-note = This room plays what the room you pick plays. A soundbar on the TV loses the TV sound until it leaves the group and you press TV.
+window-rooms-move-here-note = The music, the place in it and the volume come here from the room you pick. This room can't take them while it plays something or is in another group.
+window-rooms-move-to-note = The music, the place in it and the volume go to the room you pick. A room that plays something or is in another group can't take them.
+window-rooms-line-in-note = The line-in plays in this room and in the rooms that play together with it. You can't pause a line-in. To stop it, play something else.
+# Said once, when two rooms have the same name (their addresses are shown to tell them apart).
+window-rooms-twin-note = Two rooms have the same name. Give one of them another name in the Sonos app and they are easy to tell apart.
+# Said at the top of the Rooms page while the action just tapped runs.
+window-rooms-working-pause = Pausing every room...
+window-rooms-working-resume = Starting what was paused...
+window-rooms-working-join = Putting the rooms together...
+window-rooms-working-leave = Leaving the group...
+window-rooms-working-move = Moving the music...
+window-rooms-working-line-in = Switching to the line-in...
+# Said under the only room there is, over the action "Look again".
+window-rooms-alone = No other room found.
+# Said over "Look again" when the last look could not read the rooms: the list shown is the one from before.
+window-rooms-stale = Couldn't read the rooms just now. The list may be out of date.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv input

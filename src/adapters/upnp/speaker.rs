@@ -795,6 +795,13 @@ impl Speaker for UpnpSpeaker {
         coordinator_of(&layout, uuid).ok_or_else(|| msg!("speaker-other-not-in-layout").into())
     }
 
+    fn coordinators(&self, uuids: &[String]) -> Vec<Option<String>> {
+        match topology(&self.player.address) {
+            Ok(layout) => uuids.iter().map(|u| coordinator_of(&layout, u)).collect(),
+            Err(_) => vec![None; uuids.len()],
+        }
+    }
+
     fn layout_rooms(&self) -> R<Vec<Player>> {
         Ok(rooms_in(&topology(&self.player.address)?))
     }

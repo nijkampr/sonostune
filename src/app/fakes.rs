@@ -83,6 +83,7 @@ pub struct FakeSpeaker {
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
+    layout_reads: AtomicUsize,
     /// The rooms this speaker's layout lists; None: it can't say.
     layout: Mutex<Option<Vec<Player>>>,
     stay_grouped: AtomicBool,
@@ -303,6 +304,7 @@ impl FakeSpeaker {
             scripted_play: Mutex::new(std::collections::VecDeque::new()),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
+            layout_reads: AtomicUsize::new(0),
             layout: Mutex::new(None),
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
@@ -599,6 +601,10 @@ impl FakeSpeaker {
         *self.layout.lock().unwrap() = None;
     }
     /// The group's coordinator can't be found in the layout.
+    /// How many times the room layout was read for a whole list of rooms at once.
+    pub fn layout_reads(&self) -> usize {
+        self.layout_reads.load(Ordering::SeqCst)
+    }
     pub fn fail_coordinator(&self, on: bool) {
         self.fail_coordinator.store(on, Ordering::SeqCst)
     }
@@ -1141,6 +1147,10 @@ impl Speaker for FakeSpeaker {
             return Err("GetZoneGroupState failed (HTTP 500)".into());
         }
         Ok(self.state().grouped_with)
+    }
+    fn coordinators(&self, uuids: &[String]) -> Vec<Option<String>> {
+        self.layout_reads.fetch_add(1, Ordering::SeqCst);
+        uuids.iter().map(|u| self.coordinator_of(u).ok()).collect()
     }
     fn coordinator_of(&self, uuid: &str) -> R<String> {
         if self.fail_group_check.load(Ordering::SeqCst) {
@@ -2541,6 +2551,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn seek_track(&self, n: usize) -> R<()> { (**self).seek_track(n) }
     fn grouped_with(&self) -> R<Vec<String>> { (**self).grouped_with() }
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
+    fn coordinators(&self, uuids: &[String]) -> Vec<Option<String>> { (**self).coordinators(uuids) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
     fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
     fn identity(&self) -> super::ports::Identity { (**self).identity() }
