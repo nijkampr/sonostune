@@ -210,7 +210,8 @@ impl Outcome {
     /// What the result says, for the command line: the same answer as `window_verdict`, with the options to try.
     pub fn verdict_text(&self) -> String {
         match &self.report.verdict {
-            Verdict::NoClear => msg!("subfit-no-winner"),
+            Verdict::NoClear => msg!("subfit-no-winner", flag = "--pairs"),
+            Verdict::Mic { .. } => self.mic_text(),
             Verdict::TooFew => msg!("subfit-too-few", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"), flag = "--volume"),
             _ => self.found_text(),
         }
@@ -220,8 +221,17 @@ impl Outcome {
     pub fn window_verdict(&self) -> String {
         match &self.report.verdict {
             Verdict::NoClear => msg!("window-subfit-no-winner"),
+            Verdict::Mic { .. } => self.mic_text(),
             Verdict::TooFew => msg!("window-subfit-too-few"),
             _ => self.found_text(),
+        }
+    }
+
+    /// The flattest level moves with the microphone's roll-off: the levels it lies between, and that the microphone may explain it.
+    fn mic_text(&self) -> String {
+        match &self.report.verdict {
+            Verdict::Mic { from, to } => msg!("subfit-mic-may-explain", low = shown(self.report.rows[*from].level), high = shown(self.report.rows[*to].level)),
+            _ => String::new(),
         }
     }
 
@@ -564,10 +574,23 @@ mod tests {
     }
 
     #[test]
+    fn a_winner_that_moves_with_the_microphone_says_so_and_names_the_levels_and_does_not_ask_for_more_rounds() {
+        let row = |level| crate::domain::subfit::Row { level, now: false, shape_db: vec![], wobble_db: vec![], uneven_db: 1.0, wobble: 0.2 };
+        let report = crate::domain::subfit::Report { hz: vec![], rows: vec![row(-8), row(-4), row(0)], verdict: Verdict::Mic { from: 0, to: 1 } };
+        let out = Outcome { was: 0, report };
+        for said in [out.verdict_text(), out.window_verdict()] {
+            assert!(said.starts_with("No clear winner") && said.contains("microphone") && said.contains("between -8 and -4"), "{said}");
+            assert!(!said.contains("--pairs") && said.contains("will not change"), "{said}");
+        }
+        assert_eq!(out.better_level(), None);
+        crate::i18n::tests::in_language("xx", || assert!(out.verdict_text().starts_with("xx: ")));
+    }
+
+    #[test]
     fn a_wobble_bigger_than_the_gap_says_no_clear_winner() {
         let out = run_with(6.0);
         assert_eq!(out.better_level(), None);
-        assert!(out.text().contains("No clear winner") && !out.text().contains("--pairs") && !out.text().contains("more rounds do"), "{}", out.text());
+        assert!(out.text().contains("No clear winner") && out.text().contains("--pairs"), "{}", out.text());
     }
 
     #[test]
