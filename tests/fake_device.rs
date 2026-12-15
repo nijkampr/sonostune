@@ -2626,6 +2626,7 @@ mod tuning_watch {
     use std::sync::atomic::AtomicBool;
 
     const TOKEN: &str = "MADE-UP-TOKEN-5d2e71";
+    const WATCH_SAFETY_LIMIT: Duration = Duration::from_secs(60);
 
     fn esc(s: &str) -> String {
         s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
@@ -2656,18 +2657,35 @@ mod tuning_watch {
         Plan { tick: Duration::from_millis(20), subscribe_wait: Duration::from_secs(5), first_notice: Duration::from_secs(3), status_every: Duration::from_millis(150), retry_every: Duration::from_millis(100), refused_every: Duration::from_millis(500), status_fast: Duration::from_millis(100), limit: Some(limit), clock: tuning_watch::system_unix }
     }
 
-    /// Watches until `done` says what the test needs has happened, then stops it through the stop flag. The limit is
-    /// only a safety net (a slow machine takes longer, not fails): if it is reached, the test fails and says what was told.
-    fn watch_until(units: &[Unit], store: &FileStore, mut done: impl FnMut(&[Happened]) -> bool) -> (tuning_watch::Watched, Vec<Happened>) {
-        let stop = AtomicBool::new(false);
-        let mut told: Vec<Happened> = Vec::new();
-        let watched = tuning_watch::watch(units, store, 1_000_000_000, "Living Room", plan(Duration::from_secs(60)), &stop, &mut |_, h| {
-            told.push(h);
-            if done(&told) {
-                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    /// Watches until `done` says what the test needs has happened, then stops it through the stop flag. `done` is looked
+    /// at every few milliseconds by a helper thread, not only when something is told, because a condition can come true
+    /// without any later event (a fake that has now seen its second request tells nobody). The limit is only a safety
+    /// net (a slow machine takes longer, not fails): if it is reached, the test fails and says what was told.
+    fn watch_until(units: &[Unit], store: &FileStore, done: impl Fn(&[Happened]) -> bool + Sync) -> (tuning_watch::Watched, Vec<Happened>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        /// Ends the helper thread on every way out of the watch, a failure and a panic too.
+        struct Finished<'a>(&'a AtomicBool);
+        impl Drop for Finished<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, SeqCst);
             }
-        })
-        .unwrap();
+        }
+        let stop = AtomicBool::new(false);
+        let (finished, told) = (AtomicBool::new(false), Mutex::new(Vec::<Happened>::new()));
+        let watched = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !finished.load(SeqCst) {
+                    if done(&told.lock().unwrap()) {
+                        stop.store(true, SeqCst);
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let _end = Finished(&finished);
+            tuning_watch::watch(units, store, 1_000_000_000, "Living Room", plan(WATCH_SAFETY_LIMIT), &stop, &mut |_, h| told.lock().unwrap().push(h)).unwrap()
+        });
+        let told = told.into_inner().unwrap();
         assert_eq!(watched.ended, Ended::Stopped, "what the test waits for did not happen in time: {told:?}");
         (watched, told)
     }
@@ -2779,18 +2797,18 @@ mod tuning_watch {
         }
         let before: Vec<HashMap<String, String>> = bonded.iter().map(state_of).collect();
         let labels = ["Sub", "Left rear speaker", "Right rear speaker"];
-        let mut flipped = false;
         // Trueplay "runs" once every bonded speaker's starting status was reported: they change their status. The watch
         // ends when each reported the change as well and each was tried again for listening (seen >= 2).
+        let flipped = AtomicBool::new(false);
         let (watched, told) = watch_until(&units, &store, |told| {
-            if !flipped && labels.iter().all(|l| statuses_from(told, l) >= 1) {
-                flipped = true;
+            if !flipped.load(std::sync::atomic::Ordering::SeqCst) && labels.iter().all(|l| statuses_from(told, l) >= 1) {
+                flipped.store(true, std::sync::atomic::Ordering::SeqCst);
                 for f in &bonded {
                     f.store.lock().unwrap().insert("RoomCalibrationEnabled".into(), "1".into());
                 }
                 return false;
             }
-            flipped && labels.iter().all(|l| statuses_from(told, l) >= 2) && bonded.iter().all(|f| f.events.lock().unwrap().seen.len() >= 2)
+            flipped.load(std::sync::atomic::Ordering::SeqCst) && labels.iter().all(|l| statuses_from(told, l) >= 2) && bonded.iter().all(|f| f.events.lock().unwrap().seen.len() >= 2)
         });
 
         let text = std::fs::read_to_string(&watched.path).unwrap();
