@@ -300,7 +300,7 @@ pub(super) enum ProfileCmd {
         /// For a level (bass, treble, sub, ...): the two values to compare, like 0 4. A switch takes none
         #[arg(num_args = 0..=2, allow_negative_numbers = true)]
         values: Vec<String>,
-        /// How many rounds (3 to 10)
+        /// How many rounds (5 to 10)
         #[arg(long, default_value_t = 5)]
         rounds: usize,
         /// Keep the winner without asking (when there is one)

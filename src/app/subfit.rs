@@ -178,7 +178,7 @@ impl Outcome {
         }
     }
 
-    /// The curves side by side, then what they say. `flag_pairs` and `flag_volume` are the options a person can add.
+    /// The curves side by side, then what they say.
     pub fn text(&self) -> String {
         let r = &self.report;
         let mut out = vec![msg!("subfit-heading", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"))];
@@ -211,6 +211,7 @@ impl Outcome {
     pub fn verdict_text(&self) -> String {
         match &self.report.verdict {
             Verdict::NoClear => msg!("subfit-no-winner", flag = "--pairs"),
+            Verdict::Mic { .. } => self.mic_text(),
             Verdict::TooFew => msg!("subfit-too-few", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"), flag = "--volume"),
             _ => self.found_text(),
         }
@@ -220,8 +221,17 @@ impl Outcome {
     pub fn window_verdict(&self) -> String {
         match &self.report.verdict {
             Verdict::NoClear => msg!("window-subfit-no-winner"),
+            Verdict::Mic { .. } => self.mic_text(),
             Verdict::TooFew => msg!("window-subfit-too-few"),
             _ => self.found_text(),
+        }
+    }
+
+    /// The flattest level moves with the microphone's roll-off: the levels it lies between, and that the microphone may explain it.
+    fn mic_text(&self) -> String {
+        match &self.report.verdict {
+            Verdict::Mic { from, to } => msg!("subfit-mic-may-explain", low = shown(self.report.rows[*from].level), high = shown(self.report.rows[*to].level)),
+            _ => String::new(),
         }
     }
 
@@ -561,6 +571,19 @@ mod tests {
         let said = out.text();
         assert!(said.contains("The sub at +1 is the flattest between 50 and 150 Hz"), "{said}");
         assert!(said.contains("sub +1") && said.contains("sub +3 (now)") && said.contains("sub +5") && said.contains("\u{b1}0.3"), "{said}");
+    }
+
+    #[test]
+    fn a_winner_that_moves_with_the_microphone_says_so_and_names_the_levels_and_does_not_ask_for_more_rounds() {
+        let row = |level| crate::domain::subfit::Row { level, now: false, shape_db: vec![], wobble_db: vec![], uneven_db: 1.0, wobble: 0.2 };
+        let report = crate::domain::subfit::Report { hz: vec![], rows: vec![row(-8), row(-4), row(0)], verdict: Verdict::Mic { from: 0, to: 1 } };
+        let out = Outcome { was: 0, report };
+        for said in [out.verdict_text(), out.window_verdict()] {
+            assert!(said.starts_with("No clear winner") && said.contains("microphone") && said.contains("between -8 and -4"), "{said}");
+            assert!(!said.contains("--pairs") && said.contains("will not change"), "{said}");
+        }
+        assert_eq!(out.better_level(), None);
+        crate::i18n::tests::in_language("xx", || assert!(out.verdict_text().starts_with("xx: ")));
     }
 
     #[test]

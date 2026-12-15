@@ -55,7 +55,12 @@ pub struct Outcome {
     pub was: Value,
     pub rounds: Vec<Round>,
     pub tally: Tally,
-    /// The value with more votes. None for a tie, for no difference heard, and for a test that was stopped.
+    /// The value with more votes, even when that could be luck. None for a tie, for no difference heard, and for a test that
+    /// was stopped.
+    pub leading: Option<Value>,
+    /// The lead is small enough for luck to give it (see `Tally::could_be_luck`): no preference is named.
+    pub could_be_luck: bool,
+    /// The value that was preferred, more than luck would give. The only one that is offered to keep.
     pub winner: Option<Value>,
     pub stopped: bool,
     /// The winner stays on the speaker. False: the setting is back to `was`.
@@ -66,6 +71,8 @@ pub struct Outcome {
 pub fn check_rounds(rounds: usize) -> Result<(), String> {
     if (MIN_ROUNDS..=MAX_ROUNDS).contains(&rounds) {
         Ok(())
+    } else if rounds < MIN_ROUNDS {
+        Err(msg!("blind-too-few-rounds", rounds = (rounds as i64), min = (MIN_ROUNDS as i64), max = (MAX_ROUNDS as i64)))
     } else {
         Err(msg!("blind-bad-rounds", min = (MIN_ROUNDS as i64), max = (MAX_ROUNDS as i64)))
     }
@@ -137,6 +144,11 @@ fn value_of(change: &Change, a_is_second: bool, label: Label) -> Value {
 /// Run the test. `log` gets short lines about the room, never a value before the reveal.
 pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool, judge: &mut dyn Judge, log: &mut dyn FnMut(&str)) -> R<Outcome> {
     check_rounds(o.rounds)?;
+    run_rounds(sp, store, o, cancel, judge, log)
+}
+
+/// The test itself, for any number of rounds: the minimum is a rule of `blind`, which says it before anything is touched.
+fn run_rounds(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool, judge: &mut dyn Judge, log: &mut dyn FnMut(&str)) -> R<Outcome> {
     if let Some(why) = o.change.problem() {
         return Err(why.into());
     }
@@ -212,14 +224,16 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
         // a Ctrl-C after the last answer still stops the test: no reveal, no winner, nothing kept
         stopped |= cancel.load(Ordering::SeqCst);
         let tally = Tally::of(&done, o.change.first);
-        let winner = if stopped { None } else { tally.winner().map(|w| if w == Which::First { o.change.first } else { o.change.second }) };
-        let mut out = Outcome { change: o.change, was, rounds: done.clone(), tally, winner, stopped, kept: false };
+        let leading = if stopped { None } else { tally.winner().map(|w| if w == Which::First { o.change.first } else { o.change.second }) };
+        let could_be_luck = leading.is_some() && tally.could_be_luck();
+        let winner = leading.filter(|_| !could_be_luck);
+        let mut out = Outcome { change: o.change, was, rounds: done.clone(), tally, leading, could_be_luck, winner, stopped, kept: false };
         // a Ctrl-C leaves the reveal to whoever called us: they are not at the keyboard to answer
         if !done.is_empty() && !cancel.load(Ordering::SeqCst) {
             kept = judge.finish(&out)? && winner.is_some() && !stopped;
             // a Ctrl-C while the question was open stops the test: the winner is not kept
             if cancel.load(Ordering::SeqCst) {
-                (kept, out.stopped, out.winner) = (false, true, None);
+                (kept, out.stopped, out.leading, out.could_be_luck, out.winner) = (false, true, None, false, None);
             }
         }
         outcome = Some(out);
@@ -283,7 +297,10 @@ pub fn reveal(out: &Outcome) -> Vec<String> {
     lines.push(match (out.winner, out.stopped) {
         (Some(w), _) => msg!("blind-winner", name = s.name(), value = s.shown(w)),
         (None, true) => msg!("blind-no-winner-stopped"),
-        (None, false) => msg!("blind-no-winner-tie"),
+        (None, false) => match out.leading {
+            Some(v) if out.could_be_luck => msg!("blind-no-preference", votes = (out.tally.first.max(out.tally.second) as i64), of = (out.tally.votes() as i64), value = s.shown(v)),
+            _ => msg!("blind-no-winner-tie"),
+        },
     });
     lines
 }
@@ -413,7 +430,8 @@ mod tests {
 
     fn run(sp: &FakeSpeaker, store: &MemStore, o: &Opts, j: &mut Script) -> R<Outcome> {
         let cancel = AtomicBool::new(false);
-        blind(sp, store, o, &cancel, j, &mut |_| {})
+        // few rounds are refused by `blind` (tested below); these tests are about what the rounds do, so they may be three
+        run_rounds(sp, store, o, &cancel, j, &mut |_| {})
     }
 
     fn opts(change: Change, rounds: usize, seed: u64) -> Opts {
@@ -471,10 +489,10 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = Change::levels(Setting::Bass, -2, 3).unwrap();
         let was = sp.state().bass;
-        let mut j = script(&sp, c, 3, 3);
+        let mut j = script(&sp, c, 3, 5);
         j.likes = Some(Value::Level(3));
         j.keep = true;
-        let out = run(&sp, &store, &opts(c, 3, 3), &mut j).unwrap();
+        let out = run(&sp, &store, &opts(c, 5, 3), &mut j).unwrap();
         assert!(out.kept);
         assert_eq!(out.winner, Some(Value::Level(3)));
         assert_eq!(sp.state().bass, 3);
@@ -482,6 +500,59 @@ mod tests {
         let undo = store.load_undo(&sp.player().uuid).unwrap().expect("an undo step");
         assert!(undo.contains(&(Setting::Bass, Value::Level(was))));
         assert_eq!(closing(&out), format!("bass stays at +3. To go back to {was:+}, run sonostune undo."));
+    }
+
+    #[test]
+    fn a_lead_that_luck_can_give_is_no_preference_and_is_not_offered_to_keep() {
+        let c = Change::levels(Setting::Bass, -2, 3).unwrap();
+        for (first_votes, lucky) in [(3, true), (4, true), (5, false)] {
+            let (sp, store) = (playing(), MemStore::default());
+            let was = sp.state().bass;
+            let mut j = script(&sp, c, 7, 5);
+            // the first value gets `first_votes` of the 5 votes, whichever letter it is behind
+            let answers: VecDeque<Option<Answer>> = plan(5, 7)
+                .iter()
+                .enumerate()
+                .map(|(i, &a_second)| {
+                    let first_letter = if a_second { Label::B } else { Label::A };
+                    let other = if first_letter == Label::A { Label::B } else { Label::A };
+                    Some(Answer::Prefer(if i < first_votes { first_letter } else { other }))
+                })
+                .collect();
+            j.scripted = Some(answers);
+            j.keep = true;
+            let out = run(&sp, &store, &opts(c, 5, 7), &mut j).unwrap();
+            assert_eq!((out.tally.first, out.tally.second), (first_votes, 5 - first_votes));
+            assert_eq!(out.could_be_luck, lucky, "{first_votes} of 5");
+            assert_eq!(out.leading, Some(Value::Level(-2)), "the lead is still said");
+            assert_eq!(out.winner.is_some(), !lucky);
+            assert_eq!(out.kept, !lucky, "a lead that could be luck is never kept, even with --keep");
+            assert_eq!(sp.state().bass, if lucky { was } else { -2 });
+            let text = reveal(&out).join("\n");
+            if lucky {
+                assert!(text.contains("No clear preference") && text.contains(&format!("{first_votes} of 5 votes")) && !text.contains("You preferred"), "{text}");
+                assert!(text.contains(&format!("Votes for {}: {first_votes}", Setting::Bass.shown(Value::Level(-2)))), "the votes are shown: {text}");
+            } else {
+                assert!(text.contains("You preferred"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_vote_among_rounds_with_no_difference_reads_in_the_singular() {
+        let c = Change::levels(Setting::Bass, -2, 3).unwrap();
+        let (sp, store) = (playing(), MemStore::default());
+        let mut j = script(&sp, c, 7, 5);
+        let first_letter = if plan(5, 7)[0] { Label::B } else { Label::A };
+        let mut answers: VecDeque<Option<Answer>> = VecDeque::new();
+        answers.push_back(Some(Answer::Prefer(first_letter)));
+        answers.extend((0..4).map(|_| Some(Answer::Same)));
+        j.scripted = Some(answers);
+        let out = run(&sp, &store, &opts(c, 5, 7), &mut j).unwrap();
+        assert_eq!((out.tally.first, out.tally.second, out.tally.same), (1, 0, 4));
+        let text = reveal(&out).join("\n");
+        assert!(text.contains("1 of 1 vote went to") && !text.contains("1 of 1 votes"), "{text}");
+        assert!(text.contains("Run the test again, or trust your ears.") && !text.contains("more rounds"), "{text}");
     }
 
     #[test]
@@ -534,8 +605,8 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
         let flag = AtomicBool::new(true);
-        let mut j = script(&sp, c, 2, 3);
-        let e = blind(&*sp, &store, &opts(c, 3, 2), &flag, &mut j, &mut |_| {}).unwrap_err().to_string();
+        let mut j = script(&sp, c, 2, 5);
+        let e = blind(&*sp, &store, &opts(c, 5, 2), &flag, &mut j, &mut |_| {}).unwrap_err().to_string();
         assert!(e.contains("Nothing was changed"), "{e}");
         assert!(sp.writes().is_empty());
         assert_eq!(store.note_count(), 0);
@@ -596,14 +667,14 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
         let flag = std::sync::Arc::new(AtomicBool::new(false));
-        let mut j = script(&sp, c, 6, 3);
+        let mut j = script(&sp, c, 6, 5);
         j.likes = Some(Value::On(false));
         j.keep = true;
-        j.cancel_after_round = Some((3, flag.clone()));
-        let out = blind(&*sp, &store, &opts(c, 3, 6), &flag, &mut j, &mut |_| {}).unwrap();
+        j.cancel_after_round = Some((5, flag.clone()));
+        let out = blind(&*sp, &store, &opts(c, 5, 6), &flag, &mut j, &mut |_| {}).unwrap();
         assert!(out.stopped && !out.kept);
         assert_eq!(out.winner, None);
-        assert_eq!(out.rounds.len(), 3);
+        assert_eq!(out.rounds.len(), 5);
         assert!(j.finished.is_none(), "no question after a Ctrl-C");
         assert!(sp.state().loudness, "put back");
         assert_eq!(store.note_count(), 0);
@@ -614,11 +685,11 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
         let flag = std::sync::Arc::new(AtomicBool::new(false));
-        let mut j = script(&sp, c, 6, 3);
+        let mut j = script(&sp, c, 6, 5);
         j.likes = Some(Value::On(false));
         j.keep = true;
         j.cancel_in_finish = Some(flag.clone());
-        let out = blind(&*sp, &store, &opts(c, 3, 6), &flag, &mut j, &mut |_| {}).unwrap();
+        let out = blind(&*sp, &store, &opts(c, 5, 6), &flag, &mut j, &mut |_| {}).unwrap();
         assert!(out.stopped && !out.kept && out.winner.is_none());
         assert!(sp.state().loudness);
         assert_eq!(store.note_count(), 0);
@@ -746,11 +817,15 @@ mod tests {
     fn the_rounds_and_the_values_are_checked_before_the_speaker_is_asked() {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
-        for bad in [0, 2, 11, 100] {
-            let e = run(&sp, &store, &opts(c, bad, 1), &mut script(&sp, c, 1, bad)).unwrap_err().to_string();
-            assert!(e.contains("3 to 10") && e.contains("try again"), "{bad}: {e}");
+        for bad in [0, 1, 2, 11, 100] {
+            let e = blind(&*sp, &store, &opts(c, bad, 1), &AtomicBool::new(false), &mut script(&sp, c, 1, bad), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("5 to 10") && e.contains("try again"), "{bad}: {e}");
+            assert_eq!(e.contains("by luck"), bad < 5, "only a number too low says why: {bad}: {e}");
         }
-        assert!(check_rounds(3).is_ok() && check_rounds(10).is_ok());
+        let one = check_rounds(1).unwrap_err();
+        assert!(one.starts_with("1 round is too few") && !one.contains("1 rounds"), "{one}");
+        assert!(check_rounds(2).unwrap_err().starts_with("2 rounds are too few"));
+        assert!(check_rounds(5).is_ok() && check_rounds(4).is_err() && check_rounds(3).is_err() && check_rounds(10).is_ok());
         assert_eq!(sp.reads(), 0, "the speaker was never read");
         let same = Change { setting: Setting::Loudness, first: Value::On(true), second: Value::On(true) };
         assert!(run(&sp, &store, &opts(same, 3, 1), &mut script(&sp, same, 1, 3)).is_err());

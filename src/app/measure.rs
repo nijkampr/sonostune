@@ -547,6 +547,11 @@ fn run(
     let software = crate::domain::check::scrub(&sp.software().unwrap_or_default());
     let mut mic = open_mic()?;
     log(&msg!("measure-log-mic", name = mic.name().to_string(), rate = mic.rate().to_string()));
+    // a pass with less than one analysis window gives no frames and then "0 bands changed": refuse before anything is touched
+    let least = crate::domain::measurement::least_pass_secs(mic.rate());
+    if o.secs < least {
+        return Err(msg!("measure-pass-too-short", secs = format!("{:.1}", o.secs), rate = mic.rate().to_string(), least = format!("{least:.1}"), flag = "--secs").into());
+    }
     // The microphone is open first, so one that won't open never costs the person their music. What plays is stopped before
     // the quiet room is recorded: music in it would count as the room's noise. The note a killed run needs, with the
     // source in it, was saved before `run` was called.
@@ -1707,6 +1712,32 @@ mod tests {
     }
 
     #[test]
+    fn a_microphone_that_listens_slowly_needs_longer_passes_and_is_refused_before_any_noise() {
+        use crate::domain::measurement::least_pass_secs;
+        assert_eq!(least_pass_secs(8_000), 5.2);
+        assert_eq!(least_pass_secs(48_000), 0.9);
+        assert!(least_pass_secs(0).is_infinite());
+        /// An 8 kHz microphone.
+        struct Slow;
+        impl Microphone for Slow {
+            fn name(&self) -> &str { "Slow Mic" }
+            fn rate(&self) -> u32 { 8_000 }
+            fn capture(&mut self, secs: f64) -> Vec<f32> { vec![0.01; (secs * 8_000.0) as usize] }
+        }
+        for secs in [3.0, 4.1, 5.1] {
+            let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+            let uri = sp.media().unwrap().uri;
+            let mut m = || -> R<Box<dyn Microphone>> { Ok(Box::new(Slow)) };
+            let e = measure(&sp, &host, &store, &mut m, &Opts { secs, ..quick() }, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("5.2 seconds") && e.contains("--secs") && e.contains("8000"), "{secs}: {e}");
+            assert_eq!(sp.state().volume, 12, "the volume is where it was");
+            assert!(sp.volumes_written().iter().all(|&v| v == 12), "no noise volume was ever set: {:?}", sp.volumes_written());
+            assert_eq!(sp.media().unwrap().uri, uri);
+            assert_eq!(store.curve_count(), 0);
+        }
+    }
+
+    #[test]
     fn a_room_recording_that_is_cut_short_is_refused_and_nothing_is_changed() {
         /// Hears half of what it was asked for, like a microphone that was unplugged.
         struct HalfMic;
@@ -1725,6 +1756,67 @@ mod tests {
         assert!(sp.volumes_written().iter().all(|&v| v == 12), "no noise volume was ever set: {:?}", sp.volumes_written());
         assert_eq!(sp.media().unwrap().uri, uri);
         assert_eq!(store.curve_count(), 0);
+    }
+
+    /// The quiet room at gain 0.01, then every pass at `gain` and `len` times the length it was asked for.
+    struct PassMic {
+        takes: usize,
+        gain: f32,
+        len: f64,
+    }
+    impl Microphone for PassMic {
+        fn name(&self) -> &str { "Pass Mic" }
+        fn rate(&self) -> u32 { 48_000 }
+        fn capture(&mut self, secs: f64) -> Vec<f32> {
+            let (gain, len) = if self.takes == 0 { (0.01, 1.0) } else { (self.gain, self.len) };
+            self.takes += 1;
+            let mut s = 0x9E37_79B9_7F4A_7C15u64 ^ self.takes as u64;
+            (0..(secs * len * 48_000.0) as usize)
+                .map(|_| {
+                    s ^= s << 13;
+                    s ^= s >> 7;
+                    s ^= s << 17;
+                    ((s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32 * gain
+                })
+                .collect()
+        }
+    }
+
+    fn pass_result(gain: f32, len: f64) -> (Result<(), String>, Arc<FakeSpeaker>, MemStore) {
+        let (sp, store, host) = (Arc::new(FakeSpeaker::new()), MemStore::default(), FakeHost::default());
+        let mut m = move || -> R<Box<dyn Microphone>> { Ok(Box::new(PassMic { takes: 0, gain, len })) };
+        let r = measure(&*sp, &host, &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).map(|_| ()).map_err(|e| e.to_string());
+        (r, sp, store)
+    }
+
+    #[test]
+    fn a_pass_that_is_not_clearly_louder_than_the_room_is_refused_and_everything_is_put_back() {
+        // the room is at 0.01 (white noise): 3 dB above it is a gain of 0.01 * 10^(3/20) = 0.01413
+        for gain in [0.01f32, 0.0120, 0.0140] {
+            let (r, sp, store) = pass_result(gain, 1.0);
+            assert_eq!(r.unwrap_err(), too_quiet(), "gain {gain}");
+            assert_eq!(sp.state().volume, 12, "the volume is where it was");
+            assert_eq!(store.curve_count(), 0, "nothing is saved from a pass nobody heard");
+        }
+        // a hair above 3 dB is heard
+        let (r, sp, store) = pass_result(0.0143, 1.0);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!((sp.state().volume, store.curve_count()), (12, 1));
+    }
+
+    #[test]
+    fn a_pass_the_microphone_stopped_in_the_middle_of_is_refused_even_when_it_was_loud() {
+        // the pass is much louder than the room, but only 70 % of it arrived: a microphone that dropped out
+        for len in [0.5, 0.7, 0.79] {
+            let (r, sp, store) = pass_result(0.1, len);
+            assert_eq!(r.unwrap_err(), too_quiet(), "{len} of the pass");
+            assert_eq!(sp.state().volume, 12);
+            assert_eq!(store.curve_count(), 0);
+        }
+        // 80 % is the line: from there it counts as heard
+        let (r, _, store) = pass_result(0.1, 0.81);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(store.curve_count(), 1);
     }
 
     #[test]

@@ -3,6 +3,11 @@
 //! Each step is one measurement of the room with the sub at its current level (the baseline, `off_db`) and at one other
 //! level (`diff_db` louder or quieter than the baseline, with its own confidence band). Levels from separate runs are
 //! never compared raw: they drift between runs. Every candidate is the one baseline plus the difference its own run saw.
+//!
+//! The microphone is not to be trusted in this range: a laptop or phone microphone rolls off in the bass, and that roll-off is
+//! the same unknown at every level. So the best level is worked out for a whole range of roll-offs (see `ROLL_OFF_CORNERS_HZ`).
+//! The same level winning over all of them is named; a winner that moves with the roll-off is said to be the microphone's
+//! to explain, with the levels it lies between.
 
 use std::collections::HashMap;
 
@@ -18,6 +23,21 @@ pub const MIN_BANDS: usize = 5;
 pub const MIN_MARGIN_DB: f64 = 0.5;
 /// A band heard less than this far above the room noise is left out.
 const MIN_SNR_DB: f64 = 6.0;
+/// The roll-offs of the microphone that a level is judged against, as the corner of a second-order high-pass (12 dB an octave,
+/// which is what the small microphones of laptops and phones do): 0 is no roll-off. The top, 150 Hz, is where
+/// `TRUSTED_FLOOR_HZ` says the microphone starts to be believed: there such a microphone is 3 dB down and falls from there to
+/// 19 dB down at 50 Hz, the steepest this tool allows for. Nothing steeper is taken seriously, so a winner that holds over
+/// the whole range does not depend on a microphone that is worse than that.
+pub const ROLL_OFF_CORNERS_HZ: [f64; 6] = [0.0, 50.0, 75.0, 100.0, 125.0, 150.0];
+
+/// What a microphone with its roll-off at `corner` Hz does to the level at `hz` (dB, never above 0).
+fn roll_off_db(corner: f64, hz: f64) -> f64 {
+    if corner <= 0.0 {
+        0.0
+    } else {
+        -10.0 * (1.0 + (corner / hz).powi(4)).log10()
+    }
+}
 
 /// One sub level in the result.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,8 +61,12 @@ pub struct Row {
 pub enum Verdict {
     /// The row at `index` is smoother than every other by `better_db`, more than the noise can explain.
     Clear { index: usize, better_db: f64 },
-    /// The differences are inside what the measurement can tell apart.
+    /// The differences are inside what the measurement can tell apart. More rounds can narrow that.
     NoClear,
+    /// The flattest level moves with how much the microphone is taken to roll off in the bass: it lies between the rows at
+    /// `from` and `to` (indices into the rows, lowest level first), and the microphone may explain the difference.
+    /// More rounds do not help.
+    Mic { from: usize, to: usize },
     /// Too few bands of the zone were heard well enough in every run.
     TooFew,
 }
@@ -105,8 +129,62 @@ pub fn judge(now: i64, runs: &[(i64, Curve)]) -> Report {
         }
         rows.sort_by_key(|r| r.level);
     }
-    let verdict = if hz.len() < MIN_BANDS { Verdict::TooFew } else { verdict(&rows) };
+    let (verdict, shown) = if hz.len() < MIN_BANDS { (Verdict::TooFew, None) } else { verdict_over_roll_offs(&hz, &rows) };
+    if let Some(corner) = shown {
+        // the table shows the unevenness the named win was measured on
+        let at_corner = unrolled(&hz, &rows, ROLL_OFF_CORNERS_HZ[corner]);
+        for (row, u) in rows.iter_mut().zip(at_corner) {
+            row.uneven_db = u.uneven_db;
+        }
+    }
     Report { hz, rows, verdict }
+}
+
+/// The rows as they would be if the microphone rolled off like this: its roll-off taken back out of every shape.
+fn unrolled(hz: &[f64], rows: &[Row], corner: f64) -> Vec<Row> {
+    rows.iter()
+        .map(|r| {
+            let levels: Vec<f64> = r.shape_db.iter().zip(hz).map(|(s, h)| s - roll_off_db(corner, *h)).collect();
+            let mean = levels.iter().sum::<f64>() / levels.len().max(1) as f64;
+            let uneven = (levels.iter().map(|l| (l - mean) * (l - mean)).sum::<f64>() / levels.len().max(1) as f64).sqrt();
+            Row { uneven_db: uneven, ..r.clone() }
+        })
+        .collect()
+}
+
+/// The verdict for every roll-off of the microphone in the range, put together. One level that is clearly flattest under all of
+/// them is named. When a clear winner is there under some roll-off but the flattest level moves with it, the microphone may
+/// explain the difference. When no roll-off gives a clear winner, the measurement is simply too wobbly. With a named level
+/// comes the corner (an index into `ROLL_OFF_CORNERS_HZ`) whose win is the narrowest: that is where `better_db` comes
+/// from, so the table shows the unevenness of that roll-off too.
+fn verdict_over_roll_offs(hz: &[f64], rows: &[Row]) -> (Verdict, Option<usize>) {
+    let mut results: Vec<(Verdict, usize)> = Vec::new();
+    for corner in ROLL_OFF_CORNERS_HZ {
+        let unrolled = unrolled(hz, rows, corner);
+        let best = unrolled.iter().enumerate().min_by(|a, b| a.1.uneven_db.total_cmp(&b.1.uneven_db)).map(|(i, _)| i).unwrap_or(0);
+        results.push((verdict(&unrolled), best));
+    }
+    let clear: Vec<usize> = results.iter().filter_map(|(v, _)| if let Verdict::Clear { index, .. } = v { Some(*index) } else { None }).collect();
+    if clear.len() == results.len() && clear.windows(2).all(|w| w[0] == w[1]) {
+        let mut narrowest = (f64::INFINITY, 0);
+        for (c, (v, _)) in results.iter().enumerate() {
+            if let Verdict::Clear { better_db, .. } = v {
+                if *better_db < narrowest.0 {
+                    narrowest = (*better_db, c);
+                }
+            }
+        }
+        return (Verdict::Clear { index: clear[0], better_db: narrowest.0 }, Some(narrowest.1));
+    }
+    if clear.is_empty() {
+        return (Verdict::NoClear, None);
+    }
+    let (from, to) = results.iter().fold((usize::MAX, 0), |(lo, hi), (_, best)| (lo.min(*best), hi.max(*best)));
+    if from == to {
+        // the same level is the flattest every time, but not clearly so under every roll-off: too close to call
+        return (Verdict::NoClear, None);
+    }
+    (Verdict::Mic { from, to }, None)
 }
 
 fn verdict(rows: &[Row]) -> Verdict {
@@ -137,14 +215,19 @@ mod tests {
     /// A curve of a room whose sub sits `bump` dB high below 90 Hz at the starting level, and `diff_low` dB moves it at this
     /// run's level. `snr` and `ci` are the same everywhere.
     fn curve(bump: f64, diff_low: f64, ci: f64, snr: f64) -> Curve {
+        shaped(|hz| if hz < 90.0 { 1.0 } else { 0.0 }, bump, diff_low, ci, snr)
+    }
+
+    /// The same, with the sub's reach in each band given by `reach` (0 to 1) instead of a step at 90 Hz.
+    fn shaped(reach: impl Fn(f64) -> f64, bump: f64, diff_low: f64, ci: f64, snr: f64) -> Curve {
         let bands = band_centres(48_000)
             .into_iter()
             .filter(|hz| *hz < 400.0)
             .map(|hz| {
                 // a flat room reads as `-10 log10(hz/1000)` in raw band levels: room_db takes the slope out
                 let flat = -10.0 * (hz / 1000.0).log10();
-                let low = hz < 90.0;
-                Band { hz, on_db: flat, off_db: flat + if low { bump } else { 0.0 }, diff_db: if low { diff_low } else { 0.0 }, null_db: 0.2, ci_db: ci, snr_db: snr }
+                let r = reach(hz);
+                Band { hz, on_db: flat, off_db: flat + r * bump, diff_db: r * diff_low, null_db: 0.2, ci_db: ci, snr_db: snr }
             })
             .collect();
         Curve {
@@ -182,6 +265,125 @@ mod tests {
         for row in &r.rows {
             assert!(row.shape_db.iter().sum::<f64>().abs() < 1e-9);
         }
+    }
+
+    /// The same curve as heard by a microphone that rolls off below `corner` Hz (second order), the same at every level.
+    fn rolled(corner: f64, mut c: Curve) -> Curve {
+        for b in c.bands.iter_mut() {
+            let m = roll_off_db(corner, b.hz);
+            b.on_db += m;
+            b.off_db += m;
+        }
+        c
+    }
+
+    /// Three smooth shelves falling from 50 to 150 Hz, and the step the other tests use.
+    type Shelf = (&'static str, fn(f64) -> f64);
+
+    fn shelves() -> Vec<Shelf> {
+        fn t(hz: f64) -> f64 {
+            ((hz / 50.0).log2() / 3f64.log2()).clamp(0.0, 1.0)
+        }
+        vec![
+            ("straight", |hz| 1.0 - t(hz)),
+            ("cosine", |hz| 0.5 * (1.0 + (std::f64::consts::PI * t(hz)).cos())),
+            ("exponential", |hz| (-(hz - 50.0) / 35.0).exp()),
+            ("step", |hz| if hz < 90.0 { 1.0 } else { 0.0 }),
+        ]
+    }
+
+    /// Levels -8, -4, 4 and 8 against the starting level 0, in a room where the sub is `bump` dB too loud at 0, as heard by a
+    /// microphone that rolls off from `corner` Hz.
+    fn heard(reach: fn(f64) -> f64, bump: f64, corner: f64) -> Report {
+        let runs: Vec<(i64, Curve)> = [-8i64, -4, 4, 8].iter().map(|&l| (l, rolled(corner, shaped(reach, bump, l as f64, 0.2, 20.0)))).collect();
+        judge(0, &runs)
+    }
+
+    fn level_of(r: &Report, index: usize) -> i64 {
+        r.rows[index].level
+    }
+
+    #[test]
+    fn a_sub_8_db_too_loud_is_named_when_the_microphone_does_not_roll_off() {
+        for (name, reach) in shelves() {
+            let r = heard(reach, 8.0, 0.0);
+            match r.verdict {
+                Verdict::Clear { index, .. } => assert_eq!(level_of(&r, index), -8, "{name}"),
+                v => panic!("{name}: {v:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_sub_8_db_too_loud_behind_a_rolling_off_microphone_is_not_named_but_the_range_holds_the_right_level() {
+        // the levels it lies between: from -8 (the sub is right) up to where the microphone's own roll-off would be cancelled
+        for (name, reach) in shelves() {
+            for corner in [60.0, 100.0, 150.0] {
+                let r = heard(reach, 8.0, corner);
+                match r.verdict {
+                    Verdict::Mic { from, to } => {
+                        let (lo, hi) = (level_of(&r, from), level_of(&r, to));
+                        assert!(lo == -8 && hi > -8, "{name} at {corner} Hz: {lo}..{hi}");
+                    }
+                    v => panic!("{name} at {corner} Hz: {v:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn six_clear_verdicts_that_name_different_levels_are_not_a_winner() {
+        // row k is a flat room as heard through a microphone that rolls off at corner k: under that corner it is the only
+        // flat one, clearly, so every corner has a clear winner, and each names another level
+        let hz: Vec<f64> = (0..13).map(|i| 50.0 * 2f64.powf(i as f64 / 11.0 * 1.585)).collect();
+        let rows: Vec<Row> = ROLL_OFF_CORNERS_HZ
+            .iter()
+            .enumerate()
+            .map(|(k, c)| {
+                let raw: Vec<f64> = hz.iter().map(|h| roll_off_db(*c, *h)).collect();
+                let mean = raw.iter().sum::<f64>() / raw.len() as f64;
+                Row { level: k as i64, now: k == 0, shape_db: raw.iter().map(|x| x - mean).collect(), wobble_db: vec![0.01; hz.len()], uneven_db: 0.0, wobble: 0.01 }
+            })
+            .collect();
+        for (k, corner) in ROLL_OFF_CORNERS_HZ.iter().enumerate() {
+            assert!(matches!(verdict(&unrolled(&hz, &rows, *corner)), Verdict::Clear { index, .. } if index == k), "corner {corner}");
+        }
+        assert_eq!(verdict_over_roll_offs(&hz, &rows).0, Verdict::Mic { from: 0, to: 5 });
+    }
+
+    #[test]
+    fn the_table_and_the_margin_come_from_the_same_roll_off() {
+        for (name, reach) in shelves() {
+            let r = heard(reach, 8.0, 0.0);
+            let Verdict::Clear { index, better_db } = r.verdict else { panic!("{name}: {:?}", r.verdict) };
+            let best = r.rows[index].uneven_db;
+            let next = r.rows.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, x)| x.uneven_db).fold(f64::INFINITY, f64::min);
+            assert!((next - best - better_db).abs() < 1e-9, "{best} {next} {better_db}");
+        }
+    }
+
+    #[test]
+    fn a_flat_room_never_names_a_level_that_only_cancels_the_microphone() {
+        for (name, reach) in shelves() {
+            for corner in [0.0, 60.0, 100.0, 150.0] {
+                let r = heard(reach, 0.0, corner);
+                if let Verdict::Clear { index, .. } = r.verdict {
+                    assert_eq!(level_of(&r, index), 0, "{name} at {corner} Hz named {}", level_of(&r, index));
+                }
+            }
+        }
+        // the roll-off of the old false winner: levels 4 apart, a microphone at 100 Hz
+        let r = heard(shelves()[3].1, 0.0, 100.0);
+        assert!(!matches!(r.verdict, Verdict::Clear { .. }), "{:?}", r.verdict);
+    }
+
+    #[test]
+    fn the_range_is_a_microphone_that_is_3_db_down_at_150_hz_and_nothing_milder_than_none() {
+        assert_eq!(ROLL_OFF_CORNERS_HZ[0], 0.0);
+        assert_eq!(*ROLL_OFF_CORNERS_HZ.last().unwrap(), 150.0);
+        assert_eq!(roll_off_db(0.0, 50.0), 0.0);
+        assert!((roll_off_db(150.0, 150.0) + 3.01).abs() < 0.01);
+        assert!((roll_off_db(150.0, 50.0) + 19.1).abs() < 0.1);
     }
 
     #[test]

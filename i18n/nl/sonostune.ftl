@@ -610,6 +610,11 @@ window-chart-summary = { $bands ->
     [one] { $real } van { $bands } band is echt veranderd. De meetruis is ±{ $noise } dB.
    *[other] { $real } van { $bands } banden zijn echt veranderd. De meetruis is ±{ $noise } dB.
   }
+# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when the bands that moved are spread out and no more than luck gives. Shown with the next message.
+window-chart-summary-chance = { $bands ->
+    [one] Geen duidelijke verandering. { $real } van { $bands } band bewoog met meer dan de meetruis (±{ $noise } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde band weer beweegt, is de verandering echt.
+   *[other] Geen duidelijke verandering. { $real } van { $bands } banden bewogen met meer dan de meetruis (±{ $noise } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer bewegen, is de verandering echt.
+  }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
     [one] { $pairs } paar van { $secs } s op volume { $volume }.
@@ -1246,7 +1251,7 @@ compare-wobble-3 = Schommeling: hoeveel een meting van zichzelf verschilt als er
 compare-wobble-4 = Een band wordt gemarkeerd als hij meer verschilt dan de schommeling van beide metingen samen.
 compare-wobble-5 = Een verschil dat kleiner is dan de schommeling kan toch echt zijn.
 compare-wobble-6 = Bij zoveel banden kunnen er een of twee bij toeval gemarkeerd zijn.
-compare-wobble-7 = Vertrouw een verandering die in naburige banden terugkomt, of opnieuw in een nieuwe meting.
+compare-wobble-7 = Vertrouw een verandering die in drie of meer naburige banden terugkomt, of opnieuw in een nieuwe meting.
 compare-wobble-8 = Meet voor een eerlijke vergelijking beide keren vanaf dezelfde plek, met de microfoon op dezelfde plek en hoogte.
 compare-which-on = met Trueplay aan (wat je nu hoort)
 compare-which-off = met Trueplay uit (de kamer zelf)
@@ -1280,6 +1285,8 @@ compare-judged = { $bands ->
 compare-no-change = Geen enkele band veranderde genoeg om mee te tellen.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = { $list }, en geen enkele andere band veranderde genoeg om mee te tellen.
+# Said after the changes of a comparison when the bands that changed are spread out, none far beyond the noise, and no more than luck gives.
+compare-chance-note = Te weinig banden veranderden om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer veranderen, is de verandering echt.
 # Frequencies. { $value } is a number.
 compare-hz = { $value } Hz
 compare-khz = { $value } kHz
@@ -2463,6 +2470,8 @@ measure-mic-blocked = We hoorden alleen stilte van de microfoon, dus die wordt w
 
 # The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
 measure-short-quiet = De microfoon stopte met luisteren voordat het stille deel klaar was, dus de uitkomst zou niets betekenen. Controleer of de microfoon nog is aangesloten en probeer het opnieuw.
+# { $secs } is the length of a pass in seconds, { $rate } the microphone's sample rate in Hz, { $least } the shortest pass that works in seconds. { $flag } is an option: keep it as it is.
+measure-pass-too-short = Elke meting duurt { $secs } seconden, en dat is te kort voor deze microfoon (hij luistert op { $rate } Hz), dus er zou niets te meten zijn. Gebruik metingen van minstens { $least } seconden met { $flag } en probeer het opnieuw.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
 measure-too-quiet = De microfoon hoorde de testruis in een van de rondes nauwelijks, dus de uitkomst zou niets betekenen. Controleer of de speaker speelt en de microfoon niet is afgedekt. Misschien is het ook te rumoerig in de kamer: zet ventilatoren en andere geluiden uit, zet de microfoon dichter bij de speaker en probeer het opnieuw.
@@ -3204,6 +3213,8 @@ cli-curve-quiet = te zacht om te zeggen
 
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = { $changed } van { $total } banden veranderden met meer dan de eigen ruis van de meting (±{ $db } dB, uit twee keer dezelfde instelling spelen)
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when the bands that moved are spread out and no more than luck gives.
+cli-curve-summary-chance = Geen duidelijke verandering: { $changed } van { $total } banden bewogen met meer dan de eigen ruis van de meting (±{ $db } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer bewegen, is de verandering echt.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = verandering van het totale niveau { $db } dB
@@ -3406,6 +3417,8 @@ playback-leader-unreadable = Kon de kamer die de groep leidt niet lezen, dus er 
 clock-nothing = Er is nu niets te doen voor de tijdregels.
 clock-past = De tijd van die regel is voorbij, dus er is niets veranderd.
 clock-away = Kon de speaker niet bereiken, dus een tijdregel is niet uitgevoerd. Hij blijft bewaard. Open sonostune thuis om hem nu toe te passen of over te slaan.
+# Said to the phone app when it asks for a minute of the day that does not exist. This should not happen in practice.
+clock-bad-minute = Dat is geen tijdstip van de dag. Open sonostune opnieuw en probeer het nog eens.
 clock-busy = Een andere sonostune gebruikt deze kamer, dus een tijdregel is niet uitgevoerd. Hij blijft bewaard. Open sonostune om hem nu toe te passen of over te slaan.
 # { $why } is the reason.
 clock-cant-keep = We konden hier geen notitie van bewaren: { $why } Maak ruimte vrij op de telefoon en open dan sonostune.
@@ -3844,7 +3857,7 @@ net-guard = Het netwerk is uitgezet omdat { $var } is ingesteld, dus er is niets
 ceiling-bad = '{ $raw }' is geen volumegrens. Typ een getal van 1 tot 100, of off om de grens weg te halen.
 # { $room } is a room name. { $level } is the ceiling. { $command } is a command to type: keep it exactly as it is.
 # { $service } is a command to type: keep it exactly as it is.
-ceiling-set = Het volume in { $room } komt niet boven { $level }. Dit werkt alleen zolang sonostune draait: laat het venster open, voer { $command } uit en laat dat draaien, of installeer de achtergronddienst met { $service }.
+ceiling-set = Het volume in { $room } blijft niet boven { $level } staan. Dit werkt alleen zolang sonostune draait: laat het venster open, voer { $command } uit en laat dat draaien, of installeer de achtergronddienst met { $service }.
 # { $volume } is the volume now. { $level } is the ceiling.
 ceiling-set-above = Het staat nu op { $volume } en gaat naar { $level } zodra sonostune meekijkt.
 # { $room } is a room name.
@@ -4294,10 +4307,10 @@ announce-leader-missing = Kon de kamer die de groep van { $room } leidt niet vin
 voice-stopped = Gestopt voordat de boodschap klaar was. Er is niets afgespeeld.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
-ceiling-set-window = Het volume in { $room } komt niet boven { $level } zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
+ceiling-set-window = Het volume in { $room } blijft niet boven { $level } staan zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
 
 # { $room } is a room name. { $level } is the ceiling. Said on the phone, which has no background service.
-ceiling-set-phone = Het volume in { $room } komt niet boven { $level } zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
+ceiling-set-phone = Het volume in { $room } blijft niet boven { $level } staan zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Regel { $number } van { $file } is geen grens. Het hoort een volume van 1 tot 100 te zijn, het id van de kamer en zijn naam. Herstel die regel, of verwijder het bestand en stel de grenzen opnieuw in.
 # { $why } is the reason the ceilings could not be read, with what to do.
@@ -4379,7 +4392,9 @@ window-suggest-tried = Geprobeerd: { $change }. Meet opnieuw om te zien wat er v
 suggest-old = Deze meting komt van een oudere versie van sonostune en zegt niet waar de sub, bas en hoge tonen stonden, dus een suggestie eruit kan onjuist zijn.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = Het geluid is { $db } dB zachter dan de rest rond { $hz } Hz op de plek waar je mat. Zo'n smalle dip is meestal de kamer en meer bas vult hem nauwelijks, dus de knoppen blijven met rust. Probeer de speaker of je plek een beetje te verschuiven en meet dan opnieuw.
-suggest-rolloff = De bovenkant van het geluid is { $db } dB zachter dan de rest vanaf ongeveer { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
+suggest-rolloff = De bovenkant van het geluid is { $db } dB zachter dan de rest, vooral rond { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-bright = De bovenkant van het geluid is { $db } dB luider dan de rest, vooral rond { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Niets te suggereren uit deze meting.
 # { $room } is the name of the room.
@@ -4436,6 +4451,8 @@ subfit-winner-now = De sub staat al op het vlakste niveau, { $level }. Er valt n
 
 # { $flag } is an option: keep it as it is.
 subfit-no-winner = Geen duidelijke winnaar. De sub-niveaus verschillen minder dan deze meting kan onderscheiden. Vertrouw op je oren, of meet opnieuw met meer rondes ({ $flag }).
+# { $low } and { $high } are sub levels, for example "+2". Said when the flattest level depends on how much the microphone is taken to roll off in the bass.
+subfit-mic-may-explain = Geen duidelijke winnaar. Welk niveau het vlakst lijkt, hangt af van hoeveel de microfoon in de bas wegvalt, en een microfoon van een computer of telefoon kan dat verklaren. Het vlakste niveau ligt ergens tussen { $low } en { $high }. Meer rondes veranderen dat niet, dus vertrouw op je oren.
 
 # { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
 subfit-too-few = De microfoon hoorde niet genoeg van { $from } tot { $to } Hz om te kunnen oordelen. Zet de microfoon dichter bij de sub, of meet iets harder ({ $flag }), en probeer het opnieuw.
@@ -4498,6 +4515,11 @@ demo-no-hold = De demo kan geen uren wachten. Laat --for weg om het profiel nu t
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = Het aantal rondes loopt van { $min } tot { $max }. Kies een getal in dat bereik en probeer het opnieuw.
+# { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
+blind-too-few-rounds = { $rounds ->
+    [one] { $rounds } ronde is te weinig: bij zo weinig kan het puur toeval zijn dat alle antwoorden dezelfde kant op gaan, dus de test zou je niets kunnen vertellen. Kies een getal van { $min } tot { $max } en probeer het opnieuw.
+   *[other] { $rounds } rondes zijn te weinig: bij zo weinig kan het puur toeval zijn dat alle antwoorden dezelfde kant op gaan, dus de test zou je niets kunnen vertellen. Kies een getal van { $min } tot { $max } en probeer het opnieuw.
+  }
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = { $name } kan niet op deze manier worden vergeleken. Deze wel: { $list }. Kies er een, bijvoorbeeld { $command }. De woorden om te typen staan in { $help }. Probeer het daarna opnieuw.
 # { $name } is a setting that is on or off.
@@ -4539,6 +4561,11 @@ blind-tally = Stemmen voor { $first }: { $first_votes }. Stemmen voor { $second 
 blind-winner = Je gaf de voorkeur aan { $name } op { $value }.
 blind-no-winner-stopped = Je stopte eerder, dus er is geen winnaar.
 blind-no-winner-tie = Het was gelijk, dus er is geen winnaar.
+# { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when a lead like that can easily come from luck.
+blind-no-preference = { $of ->
+    [one] Geen duidelijke voorkeur. { $votes } van { $of } stem ging naar { $value }, en dat is te weinig om toeval uit te sluiten. Doe de test opnieuw, of vertrouw op je oren.
+   *[other] Geen duidelijke voorkeur. { $votes } van { $of } stemmen gingen naar { $value }, en dat is te weinig om toeval uit te sluiten. Doe de test opnieuw, of vertrouw op je oren.
+  }
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was }, voer je { $command } uit.
 # { $name } is a setting and { $was } the value it is back to.

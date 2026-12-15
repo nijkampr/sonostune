@@ -557,12 +557,14 @@ fn the_blind_test_speaks_the_language() {
             Round { a: Value::On(false), b: Value::On(true), answer: Answer::Same },
         ];
         let tally = Tally::of(&rounds, loud.first);
-        let out = Outcome { change: loud, was: Value::On(true), rounds, tally, winner: None, stopped: false, kept: false };
+        let out = Outcome { change: loud, was: Value::On(true), rounds, tally, leading: None, could_be_luck: false, winner: None, stopped: false, kept: false };
         for line in reveal(&out) {
             assert!(marked(&line), "{line}");
         }
         assert!(marked(&closing(&out)));
-        assert!(marked(&closing(&Outcome { kept: true, winner: Some(Value::On(false)), ..out })));
+        assert!(marked(&closing(&Outcome { kept: true, winner: Some(Value::On(false)), ..out.clone() })));
+        let lucky = Outcome { leading: Some(Value::On(false)), could_be_luck: true, ..out };
+        assert!(reveal(&lucky).iter().all(|l| marked(l)) && reveal(&lucky).iter().any(|l| l.contains("luck")), "{:?}", reveal(&lucky));
     });
 }
 

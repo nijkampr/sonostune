@@ -3,8 +3,10 @@
 use super::tracklist::shuffle;
 use super::Value;
 
-/// The fewest and the most rounds. Three is enough to see a pattern, ten is as long as anyone keeps listening.
-pub const MIN_ROUNDS: usize = 3;
+/// The fewest and the most rounds. Five is the fewest where all the votes one way (1 in 32 for a named side, 1 in 16 for either) is more than luck: with three or
+/// four rounds, even every vote the same way happens by chance too often to name a preference. Ten is as long as anyone keeps
+/// listening.
+pub const MIN_ROUNDS: usize = 5;
 pub const MAX_ROUNDS: usize = 10;
 pub const DEFAULT_ROUNDS: usize = 5;
 
@@ -78,6 +80,17 @@ impl Tally {
         t
     }
 
+    /// The votes that were for one value or the other (not the rounds with no difference).
+    pub fn votes(&self) -> usize {
+        self.first + self.second
+    }
+
+    /// Could the lead be luck? Five rounds all one way is rare when each answer is a coin toss (1 in 32 for the side that leads, 1 in 16 for either side; the rule asks about the side that leads); three of five, or
+    /// all of three, is not. A tie has no lead, so nothing to explain by luck.
+    pub fn could_be_luck(&self) -> bool {
+        self.winner().is_some() && !super::chance::beyond_luck(self.votes(), self.first.max(self.second), 0.5)
+    }
+
     /// The value with more votes. A tie, or nothing but "no difference", has no winner.
     pub fn winner(&self) -> Option<Which> {
         match self.first.cmp(&self.second) {
@@ -124,6 +137,22 @@ mod tests {
         assert_eq!(t.winner(), Some(Which::Second));
         assert_eq!(rounds[1].preferred(), Some(Value::Level(4)));
         assert_eq!(rounds[3].preferred(), None);
+    }
+
+    #[test]
+    fn a_lead_is_more_than_luck_only_when_a_coin_toss_would_rarely_give_it() {
+        let t = |first, second, same| Tally { first, second, same };
+        assert!(t(3, 2, 0).could_be_luck(), "3 of 5");
+        assert!(t(4, 1, 0).could_be_luck(), "4 of 5");
+        assert!(!t(5, 0, 0).could_be_luck(), "5 of 5 hardly");
+        assert!(!t(0, 5, 0).could_be_luck(), "either side");
+        assert!(t(3, 0, 0).could_be_luck(), "3 of 3 is only 1 in 8");
+        assert!(t(4, 0, 1).could_be_luck(), "4 of 4 with a round with no difference: 1 in 16");
+        assert!(!t(6, 0, 0).could_be_luck());
+        assert!(!t(9, 1, 0).could_be_luck(), "9 of 10");
+        assert!(t(8, 2, 0).could_be_luck(), "8 of 10");
+        assert!(!t(2, 2, 1).could_be_luck(), "a tie has no lead");
+        assert_eq!(t(2, 2, 1).votes(), 4);
     }
 
     #[test]
