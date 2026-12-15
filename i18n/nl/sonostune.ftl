@@ -4388,9 +4388,9 @@ window-suggest-tried = Geprobeerd: { $change }. Meet opnieuw om te zien wat er v
 suggest-old = Deze meting komt van een oudere versie van sonostune en zegt niet waar de sub, bas en hoge tonen stonden, dus een suggestie eruit kan onjuist zijn.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = Het geluid is { $db } dB zachter dan de rest rond { $hz } Hz op de plek waar je mat. Zo'n smalle dip is meestal de kamer en meer bas vult hem nauwelijks, dus de knoppen blijven met rust. Probeer de speaker of je plek een beetje te verschuiven en meet dan opnieuw.
-suggest-rolloff = De bovenkant van het geluid is { $db } dB zachter dan de rest vanaf ongeveer { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
+suggest-rolloff = De bovenkant van het geluid is { $db } dB zachter dan de rest, vooral rond { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
-suggest-bright = De bovenkant van het geluid is { $db } dB luider dan de rest vanaf ongeveer { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
+suggest-bright = De bovenkant van het geluid is { $db } dB luider dan de rest, vooral rond { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Niets te suggereren uit deze meting.
 # { $room } is the name of the room.
@@ -4511,6 +4511,8 @@ demo-no-hold = De demo kan geen uren wachten. Laat --for weg om het profiel nu t
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = Het aantal rondes loopt van { $min } tot { $max }. Kies een getal in dat bereik en probeer het opnieuw.
+# { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
+blind-too-few-rounds = { $rounds } rondes is te weinig: bij zo weinig kan het puur toeval zijn dat alle antwoorden dezelfde kant op gaan, dus de test zou je niets kunnen vertellen. Kies een getal van { $min } tot { $max } en probeer het opnieuw.
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = { $name } kan niet op deze manier worden vergeleken. Deze wel: { $list }. Kies er een, bijvoorbeeld { $command }. De woorden om te typen staan in { $help }. Probeer het daarna opnieuw.
 # { $name } is a setting that is on or off.

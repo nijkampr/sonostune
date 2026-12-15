@@ -746,7 +746,7 @@ mod tests {
     #[test]
     fn music_that_comes_back_lets_the_test_carry_on() {
         let (sp, store) = (playing(), MemStore::default());
-        let (done, seen) = drive(&sp, &store, 3, &Arc::default(), |w| match w {
+        let (done, seen) = drive(&sp, &store, 5, &Arc::default(), |w| match w {
             Say::Round { round: 1, .. } => {
                 sp.edit(|s| s.transport = "STOPPED".into());
                 Some(vec![Reply::Hear(Label::A), Reply::Hear(Label::B), Reply::Answer(Answer::Same)])
@@ -758,7 +758,7 @@ mod tests {
             Say::Finish(_) => Some(vec![Reply::Keep(false)]),
             w => like_a(w),
         });
-        assert_eq!(done.unwrap().rounds.len(), 3);
+        assert_eq!(done.unwrap().rounds.len(), 5);
         assert_eq!(seen.iter().filter(|s| *s == "silent").count(), 1);
     }
 
@@ -766,7 +766,7 @@ mod tests {
     fn an_answer_before_both_letters_were_heard_is_not_taken() {
         let (sp, store) = (playing(), MemStore::default());
         let was = sp.state().loudness;
-        let (done, _) = drive(&sp, &store, 3, &Arc::default(), |w| match w {
+        let (done, _) = drive(&sp, &store, 5, &Arc::default(), |w| match w {
             // an answer first, then A only, then an answer: neither counts; then stop
             Say::Round { .. } => Some(vec![Reply::Answer(Answer::Same), Reply::Hear(Label::A), Reply::Answer(Answer::Prefer(Label::A)), Reply::Stop]),
             _ => Some(vec![]),

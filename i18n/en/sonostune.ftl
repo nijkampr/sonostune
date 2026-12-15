@@ -4378,9 +4378,9 @@ window-suggest-tried = Tried it: { $change }. Measure again to see what changed,
 suggest-old = This measurement is from an older version of sonostune and does not say where the sub, bass and treble were, so a suggestion from it could be wrong.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = The sound is { $db } dB quieter than the rest around { $hz } Hz at the spot where you measured. A narrow dip like this is usually the room, and more bass barely fills it, so the dials are left alone. Try moving the speaker or your seat a little, then measure again.
-suggest-rolloff = The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+suggest-rolloff = The top of the sound is { $db } dB quieter than the rest, most of all around { $hz } Hz. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
-suggest-bright = The top of the sound is { $db } dB louder than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+suggest-bright = The top of the sound is { $db } dB louder than the rest, most of all around { $hz } Hz. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Nothing to suggest from this measurement.
 # { $room } is the name of the room.
@@ -4501,6 +4501,8 @@ demo-no-hold = The demo can't wait for hours. Leave out --for to try the profile
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
+# { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
+blind-too-few-rounds = { $rounds } rounds is too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = { $name } can't be compared this way. These can: { $list }. Pick one of them, for example { $command }. The words to type are in { $help }. Then try again.
 # { $name } is a setting that is on or off.

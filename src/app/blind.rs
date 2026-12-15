@@ -71,6 +71,8 @@ pub struct Outcome {
 pub fn check_rounds(rounds: usize) -> Result<(), String> {
     if (MIN_ROUNDS..=MAX_ROUNDS).contains(&rounds) {
         Ok(())
+    } else if rounds < MIN_ROUNDS {
+        Err(msg!("blind-too-few-rounds", rounds = (rounds as i64), min = (MIN_ROUNDS as i64), max = (MAX_ROUNDS as i64)))
     } else {
         Err(msg!("blind-bad-rounds", min = (MIN_ROUNDS as i64), max = (MAX_ROUNDS as i64)))
     }
@@ -142,6 +144,11 @@ fn value_of(change: &Change, a_is_second: bool, label: Label) -> Value {
 /// Run the test. `log` gets short lines about the room, never a value before the reveal.
 pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool, judge: &mut dyn Judge, log: &mut dyn FnMut(&str)) -> R<Outcome> {
     check_rounds(o.rounds)?;
+    run_rounds(sp, store, o, cancel, judge, log)
+}
+
+/// The test itself, for any number of rounds: the minimum is a rule of `blind`, which says it before anything is touched.
+fn run_rounds(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool, judge: &mut dyn Judge, log: &mut dyn FnMut(&str)) -> R<Outcome> {
     if let Some(why) = o.change.problem() {
         return Err(why.into());
     }
@@ -423,7 +430,8 @@ mod tests {
 
     fn run(sp: &FakeSpeaker, store: &MemStore, o: &Opts, j: &mut Script) -> R<Outcome> {
         let cancel = AtomicBool::new(false);
-        blind(sp, store, o, &cancel, j, &mut |_| {})
+        // few rounds are refused by `blind` (tested below); these tests are about what the rounds do, so they may be three
+        run_rounds(sp, store, o, &cancel, j, &mut |_| {})
     }
 
     fn opts(change: Change, rounds: usize, seed: u64) -> Opts {
@@ -580,8 +588,8 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
         let flag = AtomicBool::new(true);
-        let mut j = script(&sp, c, 2, 3);
-        let e = blind(&*sp, &store, &opts(c, 3, 2), &flag, &mut j, &mut |_| {}).unwrap_err().to_string();
+        let mut j = script(&sp, c, 2, 5);
+        let e = blind(&*sp, &store, &opts(c, 5, 2), &flag, &mut j, &mut |_| {}).unwrap_err().to_string();
         assert!(e.contains("Nothing was changed"), "{e}");
         assert!(sp.writes().is_empty());
         assert_eq!(store.note_count(), 0);
@@ -642,14 +650,14 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
         let flag = std::sync::Arc::new(AtomicBool::new(false));
-        let mut j = script(&sp, c, 6, 3);
+        let mut j = script(&sp, c, 6, 5);
         j.likes = Some(Value::On(false));
         j.keep = true;
-        j.cancel_after_round = Some((3, flag.clone()));
-        let out = blind(&*sp, &store, &opts(c, 3, 6), &flag, &mut j, &mut |_| {}).unwrap();
+        j.cancel_after_round = Some((5, flag.clone()));
+        let out = blind(&*sp, &store, &opts(c, 5, 6), &flag, &mut j, &mut |_| {}).unwrap();
         assert!(out.stopped && !out.kept);
         assert_eq!(out.winner, None);
-        assert_eq!(out.rounds.len(), 3);
+        assert_eq!(out.rounds.len(), 5);
         assert!(j.finished.is_none(), "no question after a Ctrl-C");
         assert!(sp.state().loudness, "put back");
         assert_eq!(store.note_count(), 0);
@@ -660,11 +668,11 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
         let flag = std::sync::Arc::new(AtomicBool::new(false));
-        let mut j = script(&sp, c, 6, 3);
+        let mut j = script(&sp, c, 6, 5);
         j.likes = Some(Value::On(false));
         j.keep = true;
         j.cancel_in_finish = Some(flag.clone());
-        let out = blind(&*sp, &store, &opts(c, 3, 6), &flag, &mut j, &mut |_| {}).unwrap();
+        let out = blind(&*sp, &store, &opts(c, 5, 6), &flag, &mut j, &mut |_| {}).unwrap();
         assert!(out.stopped && !out.kept && out.winner.is_none());
         assert!(sp.state().loudness);
         assert_eq!(store.note_count(), 0);
@@ -793,10 +801,11 @@ mod tests {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
         for bad in [0, 2, 11, 100] {
-            let e = run(&sp, &store, &opts(c, bad, 1), &mut script(&sp, c, 1, bad)).unwrap_err().to_string();
-            assert!(e.contains("3 to 10") && e.contains("try again"), "{bad}: {e}");
+            let e = blind(&*sp, &store, &opts(c, bad, 1), &AtomicBool::new(false), &mut script(&sp, c, 1, bad), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("5 to 10") && e.contains("try again"), "{bad}: {e}");
+            assert_eq!(e.contains("by luck"), bad < 5, "only a number too low says why: {bad}: {e}");
         }
-        assert!(check_rounds(3).is_ok() && check_rounds(10).is_ok());
+        assert!(check_rounds(5).is_ok() && check_rounds(4).is_err() && check_rounds(3).is_err() && check_rounds(10).is_ok());
         assert_eq!(sp.reads(), 0, "the speaker was never read");
         let same = Change { setting: Setting::Loudness, first: Value::On(true), second: Value::On(true) };
         assert!(run(&sp, &store, &opts(same, 3, 1), &mut script(&sp, same, 1, 3)).is_err());

@@ -3,8 +3,10 @@
 use super::tracklist::shuffle;
 use super::Value;
 
-/// The fewest and the most rounds. Three is enough to see a pattern, ten is as long as anyone keeps listening.
-pub const MIN_ROUNDS: usize = 3;
+/// The fewest and the most rounds. Five is the fewest where all the votes one way (1 in 32) is more than luck: with three or
+/// four rounds, even every vote the same way happens by chance too often to name a preference. Ten is as long as anyone keeps
+/// listening.
+pub const MIN_ROUNDS: usize = 5;
 pub const MAX_ROUNDS: usize = 10;
 pub const DEFAULT_ROUNDS: usize = 5;
 
