@@ -179,20 +179,42 @@ Three ways to go deeper, highest effort last, with what each buys:
    record the traffic. This would reveal the real cloud calibration payloads and,
    if the microphone curves are server-side, the curves themselves. The cost is
    the certificate pinning the Trueroom symbols imply: a plain proxy is refused,
-   so this needs an instrumented device to get past the pinning. It yields real
-   data, not code.
-3. Decrypt the binary. The code pages are only encrypted on disk; an owner can
-   obtain a decrypted image from a device they own and run it through a
-   decompiler. The native C++ (the `sonos::spatial` estimators, the BLAS solve)
-   and the Swift decompile cleanly once decrypted, which would turn the type
-   names in this doc into real algorithms. Two caveats: the Flutter and Dart
-   layer stays painful to decompile even decrypted, and this is a heavier,
-   legally greyer path than the two above. It is the only route to the exact
-   algorithm, but for replicating the method you do not need the exact algorithm.
+   so this needs an instrumented device to get past the pinning, the same wall
+   as path 3 below: without a jailbroken or otherwise instrumented device you do
+   not get past it. It yields real data, not code.
+3. Decrypt the binary. The code pages are only encrypted on disk, so in
+   principle an owner can obtain a decrypted image from a device they own and
+   run it through a decompiler, and the native C++ (the `sonos::spatial`
+   estimators, the BLAS solve) and the Swift decompile cleanly once decrypted.
+   In practice this needs a jailbroken device. The offline decryptors that
+   derive the page keys from the IPA's own SINF and SUPF records still need the
+   account's 16-byte FairPlay credential, and that credential can only be pulled
+   from a jailbroken device that has an App Store app from the same Apple ID
+   installed. No jailbreak, no credential, no decryption. Two further caveats:
+   the Flutter and Dart layer stays painful to decompile even decrypted, and
+   this is a heavier, legally greyer path than the two above. It is the only
+   route to the exact algorithm, but for replicating the method you do not need
+   the exact algorithm.
 
 So: this app, as a file on disk, is read out. Going deeper means a decrypted
-dump or a live capture, both of which need a device you own and real effort, and
-neither of which is required to build the feature in sonostune.
+dump or a live capture, both of which need a jailbroken or instrumented device
+and real effort, and neither of which is required to build the feature in
+sonostune.
+
+### The borrowed-iPhone play (no jailbreak, no decryption)
+
+This is the route that fits a borrowed phone, and it is the one worth doing. You
+do not touch the app binary and you do not touch the cloud traffic. You let the
+tune run and read what it leaves on the speaker.
+
+1. Put the borrowed iPhone, the speaker, and the machine running sonostune on the same network.
+2. Start sonostune's tuning watch (the listen-while-Trueplay-runs path), then run an Advanced Tune (the wave) from the Sonos app on the borrowed phone, start to finish.
+3. sonostune listens to the RenderingControl LastChange event while the tune runs and captures the real RoomCalibrationCoefficients the app pushes, with GetRoomCalibrationStatus for the enabled and calibration-id state. Whatever transport the modern app used, local or cloud, the result lands on the speaker, and the speaker is not pinned against you.
+4. Decode the captured block with the codec from the companion doc. That is Sonos's own ground-truth output for your room: the exact biquad cascade in the exact wire format.
+
+This closes both open items from the companion doc's section 4.4 in a single
+capture: no decrypt key, no jailbreak, no proxy. Hand the phone back and keep
+the block.
 
 ---
 
