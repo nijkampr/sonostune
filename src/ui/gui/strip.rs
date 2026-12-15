@@ -690,6 +690,12 @@ self.sleep_chosen(ui.ctx(), after);
                 }
             }
         });
+        // Off is for a timer that runs, with the lengths it replaces: the speaker only says how long is left, so no length is marked
+        if self.sleep.is_some() || waiting {
+            if super::phone_widgets::button(ui, &msg!("window-phone-sleep-off")).clicked() {
+                chosen = Some(None);
+            }
+        }
         // a switch, like the other switches of the phone (it says On or Off)
         let can_fade = !fading_by_hand && !waiting && !announcing;
         let box_ = ui.add_enabled_ui(can_fade, |ui| super::phone_widgets::switch(ui, &msg!("window-sleep-fade", time = when::left(SLEEP_FADE)), self.sleep_fade)).inner;
@@ -699,9 +705,6 @@ self.sleep_chosen(ui.ctx(), after);
         box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
         if waiting {
             ui.label(mono_sized(msg!("window-sleep-fade-waiting"), 11.5));
-        }
-        if super::phone_widgets::button(ui, &msg!("window-sleep-off")).clicked() {
-            chosen = Some(None);
         }
         if let Some(after) = chosen {
             self.sleep_chosen(ui.ctx(), after);

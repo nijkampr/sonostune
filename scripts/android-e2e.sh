@@ -638,7 +638,9 @@ back_to_room
 wait_for 60 "the Sound place of the bar is tapped" tap_bar sound
 wait_for 60 "the sound screen is up (its heading)" on_screen sound
 wait_for 60 "the sound screen shows the fixed profiles" has_control "film"
-wait_for 60 "the name box is tapped" tap_box
+# the box is below the first screenful of Sound: scroll to it by its hint, then tap the first text box in view
+tap_name_box() { tap_scrolled "Name" || tap_box; }
+wait_for 60 "the name box is tapped" tap_name_box
 sleep 2
 adb shell input text "Quiet"
 adb shell input keyevent KEYCODE_ENTER
@@ -665,7 +667,7 @@ wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=
 back_once alarms more
 back_once more playing
 
-# the queue: opened from Playing. A tap on a song opens its row (Play from here, Remove) and changes nothing; Remove takes it out
+# the queue: opened from Playing. A tap on a song opens its row (Play from here, Remove) and changes nothing; Remove asks, and the answer Remove takes it out
 wait_for 60 "the queue button on Playing is tapped" tap_scrolled "queue"
 wait_for 60 "the queue screen is up (its heading)" on_screen queue
 wait_for 60 "the queue screen shows a first row" has_control "1  *"
@@ -673,10 +675,20 @@ has_control "remove" && fail "the queue shows remove before a row was tapped"
 shot queue
 asks=$(removes)
 wait_for 60 "the first row is tapped" tap_scrolled "1  *"
-wait_for 60 "the row opens with play from here" has_control "play from here"
+# the song that plays has only Remove; the others also have Play from here
+wait_for 60 "the row opens with remove" has_control "Remove *"
 shot queue-row
 [ "$(removes)" -eq "$asks" ] || fail "a track was taken out by the tap on its row"
-wait_for 60 "the remove button of the open row is tapped" tap_scrolled remove
+# there is no undo: Remove asks first, and Keep takes nothing out
+wait_for 60 "the remove button of the open row is tapped" tap_scrolled "Remove *"
+wait_for 60 "the screen asks first" has_control "keep"
+shot queue-remove-question
+[ "$(removes)" -eq "$asks" ] || fail "a track was taken out before the question was answered"
+wait_for 60 "the question's Keep is tapped" tap_scrolled keep
+sleep 1
+[ "$(removes)" -eq "$asks" ] || fail "a track was taken out by Keep"
+wait_for 60 "the remove button of the open row is tapped again" tap_scrolled "Remove *"
+wait_for 60 "the question's Remove is tapped" tap_scrolled remove
 wait_for 60 "the fake speaker was asked to take a track out" more_removes "$asks"
 wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"
 back_once queue playing

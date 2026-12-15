@@ -220,6 +220,7 @@ window-phone-fade = fade the volume
 window-phone-sleep-nothing = Nothing is playing, so there is nothing to stop. Start some music, then set the timer.
 # Said on the sleep timer screen while no timer is set.
 window-phone-sleep-none = No sleep timer is set. Pick how long the music should play.
+window-phone-sleep-off = Turn the timer off
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = switch automatic profiles off
 window-phone-auto-on = switch automatic profiles on
@@ -512,8 +513,11 @@ window-queue-remove = remove
 window-queue-remove-tip = Takes this track out of the queue.
 window-phone-queue-play-here = Play from here
 window-phone-queue-row-tip = Shows what you can do with this track.
+# The question before a track is taken out of the queue. { $track } is the title and artist.
+window-queue-remove-title = Remove this track?
+window-queue-remove-question = Remove { $track }? You can't get it back.
 window-phone-queue-empty = The queue is empty.
-window-phone-queue-empty-hint = Add songs in the Sonos app. They show up here.
+window-phone-queue-empty-hint = Add songs in the Sonos app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Reads the queue from the speaker again.

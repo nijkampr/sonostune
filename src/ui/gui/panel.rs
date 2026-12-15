@@ -3324,10 +3324,12 @@ impl Session {
     /// The sound sliders as the phone draws them: one row each, with a minus and a plus. The values go to the speaker the way the
     /// computer's sliders send them: every change is kept in `pending`, and the speaker is written to when it has settled.
     fn phone_eq(&mut self, ui: &mut egui::Ui) {
+        /// How far the first slider is pulled up under the equaliser's heading.
+        const EQ_FIRST_SLIDER_PULL: f32 = 14.0;
         section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
         // the first slider's name belongs to the slider, not to a band of empty space under the heading: the space that the spacing and the
         // slider's own top leave there is taken back
-        ui.add_space(-14.0);
+        ui.add_space(-EQ_FIRST_SLIDER_PULL);
         let mut rows = self.eq_rows();
         let mut changed = None;
         for (s, val, min, max) in rows.iter_mut() {
@@ -3866,8 +3868,16 @@ impl Session {
 
     /// A profile for a while, then back.
     fn hold(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        ui.label(mono(msg!("window-hold-title")));
+        /// The space between the parts of one block on the phone's page.
+        const PHONE_PART_GAP: f32 = 12.0;
+        let phone_shell = phone::shell_for(ui.ctx().content_rect().width()) == phone::Shell::Phone;
+        if phone_shell {
+            // a block of the phone's page like the others: the same space above it and between its parts
+            section(ui, &msg!("window-hold-title"), None);
+        } else {
+            ui.add_space(6.0);
+            ui.label(mono(msg!("window-hold-title")));
+        }
         // whatever took the run away (a measurement, the end of it) ends the hold on the screen too
         if !hold_alive(self.held.is_some(), self.autopilot.as_ref().map(|h| h.is_done())) {
             self.held = None;
@@ -3889,7 +3899,6 @@ impl Session {
         }
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-hold-length")));
-            let phone_shell = phone::shell_for(ui.ctx().content_rect().width()) == phone::Shell::Phone;
             for m in crate::domain::hold::MENU_MINUTES {
                 let label = crate::domain::sleep::menu_label(m);
                 let pick = if phone_shell { super::theme::choice(ui, &label, self.hold_minutes == m) } else { toggle(ui, &label, self.hold_minutes == m) };
@@ -3898,6 +3907,9 @@ impl Session {
                 }
             }
         });
+        if phone_shell {
+            ui.add_space(PHONE_PART_GAP);
+        }
         let mut pick = None;
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-hold-start")));
@@ -3907,6 +3919,9 @@ impl Session {
                 }
             }
         });
+        if phone_shell {
+            ui.add_space(PHONE_PART_GAP);
+        }
         ui.label(prose(msg!("window-hold-needs-open")));
         if let Some(n) = pick {
             self.start_hold(&ui.ctx().clone(), n);

@@ -349,15 +349,19 @@ fn step_button(ui: &egui::Ui, r: &Response, plus: bool, at_limit: bool) {
 pub fn switch(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
     let width = ui.available_width();
     let word = |on: bool| mono_sized(if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, 12.0).color(MUTED);
-    let word_room = width_of(ui, word(true)).max(width_of(ui, word(false)));
-    let label = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - word_room - SWITCH.x - 3.0 * SIDE).max(24.0)));
-    let height = (label.size().y + 16.0).max(TOUCH);
+    let (beside, widest) = switch_room(ui, name, width);
+    // no word of the label may break: when its widest word does not fit beside the state and the switch, the label has a full-width line
+    // of its own and the state and the switch go under it
+    let stacked = widest > beside;
+    let label = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(if stacked { width.max(24.0) } else { beside }));
+    let height = if stacked { label.size().y + 8.0 + SWITCH.y + 12.0 } else { (label.size().y + 16.0).max(TOUCH) };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
-    painter.galley(egui::pos2(rect.left(), rect.center().y - label.size().y / 2.0), label, PAPER);
-    let track = Rect::from_center_size(egui::pos2(rect.right() - SWITCH.x / 2.0, rect.center().y), SWITCH);
+    let (label_y, line_y) = if stacked { (rect.top() + 4.0, rect.bottom() - 6.0 - SWITCH.y / 2.0) } else { (rect.center().y - label.size().y / 2.0, rect.center().y) };
+    painter.galley(egui::pos2(rect.left(), label_y), label, PAPER);
+    let track = Rect::from_center_size(egui::pos2(rect.right() - SWITCH.x / 2.0, line_y), SWITCH);
     let word = galley(ui, word(on), None);
-    painter.galley(egui::pos2(track.left() - SIDE - word.size().x, rect.center().y - word.size().y / 2.0), word, MUTED);
+    painter.galley(egui::pos2(track.left() - SIDE - word.size().x, line_y - word.size().y / 2.0), word, MUTED);
     painter.rect(track, 2, if on { PAPER } else { INK }, Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let knob = Vec2::splat(SWITCH.y - 8.0);
     let knob_x = if on { track.right() - 4.0 - knob.x / 2.0 } else { track.left() + 4.0 + knob.x / 2.0 };
@@ -367,6 +371,16 @@ pub fn switch(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, name));
     r
+}
+
+/// The width a switch row of this `width` gives its label when the state and the switch sit beside it, and the width of the label's widest word.
+fn switch_room(ui: &egui::Ui, name: &str, width: f32) -> (f32, f32) {
+    let on = mono_sized(msg!("window-switch-on"), 12.0);
+    let off = mono_sized(msg!("window-switch-off"), 12.0);
+    let word_room = width_of(ui, on).max(width_of(ui, off));
+    let beside = (width - word_room - SWITCH.x - 3.0 * SIDE).max(24.0);
+    let widest = name.split_whitespace().map(|w| width_of(ui, prose_sized(w, 16.0))).fold(0.0, f32::max);
+    (beside, widest)
 }
 
 /// A joined row of choices, one of them selected (white, with dark text). Returns the one that was tapped. When the words do not fit
@@ -476,16 +490,23 @@ pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
     r
 }
 
+/// Less room than this beside a queue title and the length goes under the title.
+const TIME_BESIDE_MIN: f32 = 140.0;
+
 /// A row of the queue: its place, the track and its length, 64 tall. The track that plays has a bar at its left edge and a lighter ground (never
 /// blue: blue is the play button); a row that is open has the lighter ground too. A screen reader hears `label`.
 pub fn queue_row(ui: &mut egui::Ui, place: &str, title: &str, time: &str, label: &str, playing: bool, open: bool) -> Response {
     let width = ui.available_width();
     let (pg, tg) = (galley(ui, mono_sized(place, 12.0).color(MUTED), None), galley(ui, mono_sized(time, 12.0).color(MUTED), None));
     let place_room = 36.0;
-    let text_room = (width - place_room - tg.size().x - 3.0 * SIDE).max(24.0);
+    let beside = (width - place_room - tg.size().x - 3.0 * SIDE).max(24.0);
+    // with little room beside the title (the largest text) the length goes under it and the title gets the whole width
+    let under = beside < TIME_BESIDE_MIN;
+    let text_room = if under { (width - place_room - 2.0 * SIDE).max(24.0) } else { beside };
     // a long title wraps (the largest text has little room): the row grows, no title is cut
     let name = galley(ui, prose_sized(title, 16.0).color(PAPER), Some(text_room));
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (name.size().y + 24.0).max(64.0)), Sense::click());
+    let below = if under { tg.size().y + 4.0 } else { 0.0 };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (name.size().y + below + 24.0).max(64.0)), Sense::click());
     let painter = ui.painter();
     if playing || open {
         painter.rect_filled(rect, 0, INK_2);
@@ -494,8 +515,14 @@ pub fn queue_row(ui: &mut egui::Ui, place: &str, title: &str, time: &str, label:
         painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0, PAPER);
     }
     painter.galley(egui::pos2(rect.left() + SIDE, rect.center().y - pg.size().y / 2.0), pg, MUTED);
-    painter.galley(egui::pos2(rect.left() + SIDE + place_room, rect.center().y - name.size().y / 2.0), name, PAPER);
-    painter.galley(egui::pos2(rect.right() - SIDE - tg.size().x, rect.center().y - tg.size().y / 2.0), tg, MUTED);
+    let text_top = rect.center().y - (name.size().y + below) / 2.0;
+    let name_bottom = text_top + name.size().y;
+    painter.galley(egui::pos2(rect.left() + SIDE + place_room, text_top), name, PAPER);
+    if under {
+        painter.galley(egui::pos2(rect.left() + SIDE + place_room, name_bottom + 4.0), tg, MUTED);
+    } else {
+        painter.galley(egui::pos2(rect.right() - SIDE - tg.size().x, rect.center().y - tg.size().y / 2.0), tg, MUTED);
+    }
     painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
     focus_ring(ui, &r, rect);
     let enabled = ui.is_enabled();
@@ -568,6 +595,71 @@ pub fn scroll_fade(ui: &egui::Ui, view: Rect, offset: f32, content: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_queue_row_with_little_room_puts_the_length_under_the_title() {
+        use crate::ui::gui::phone::narrow;
+        let row = |width: f32| {
+            let window = narrow::Window::sized(2.0);
+            narrow::settled(&window, width, &mut |ui| {
+                queue_row(ui, "1", "A Rather Long Title Of A Song", "3:12", "1  A Rather Long Title Of A Song", false, false);
+            })
+        };
+        let find = |frame: &narrow::Frame, text: &str| frame.words.iter().filter(|(_, t)| t == text).map(|(r, _)| *r).collect::<Vec<_>>();
+        let small = row(180.0);
+        let time = find(&small, "3:12");
+        let title: Vec<_> = small.words.iter().filter(|(_, t)| t != "3:12" && t != "1").map(|(r, _)| *r).collect();
+        assert!(!time.is_empty() && !title.is_empty(), "{:?}", small.words);
+        let bottom = title.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
+        assert!(time[0].top() >= bottom - 0.5, "the length is under the title: {:?}", small.words);
+        assert!(title.iter().all(|r| r.right() <= 180.0), "and the title has the width: {:?}", small.words);
+        // with room the length stays at the right of the title
+        let wide = row(400.0);
+        let time = find(&wide, "3:12")[0];
+        let title: Vec<_> = wide.words.iter().filter(|(_, t)| t != "3:12" && t != "1").map(|(r, _)| *r).collect();
+        assert!(title.iter().all(|r| r.right() <= time.left()), "{:?}", wide.words);
+    }
+
+    #[test]
+    fn a_switch_row_never_breaks_a_word_of_its_label_at_any_width() {
+        use crate::ui::gui::phone::narrow;
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                for width in [180.0_f32, 196.0, 240.0, 316.0] {
+                    let window = narrow::Window::sized(2.0);
+                    // a label whose widest word is a little too wide to sit beside the state and the switch: measured here with the
+                    // same fonts as the row, so a font that is narrower than a phone's cannot hide it
+                    let mut name = String::from("Loudness");
+                    let mut measured = (0.0, 0.0);
+                    narrow::settled(&window, width, &mut |ui| {
+                        measured = switch_room(ui, &name, ui.available_width());
+                    });
+                    while measured.1 <= measured.0 && name.len() < 60 {
+                        name.push('s');
+                        narrow::settled(&window, width, &mut |ui| {
+                            measured = switch_room(ui, &name, ui.available_width());
+                        });
+                    }
+                    assert!(measured.1 > measured.0 && measured.1 < width - 24.0, "{language} {width}: a word of {} for room of {} in a page of {width}", measured.1, measured.0);
+                    let frame = narrow::settled(&window, width, &mut |ui| {
+                        switch(ui, &name, true);
+                    });
+                    let label: Vec<_> = frame.words.iter().filter(|(_, t)| name.starts_with(t.as_str()) && t.len() > 3).collect();
+                    assert!(label.iter().any(|(_, t)| *t == name), "{language} {width}: the word \"{name}\" is broken: {:?}", frame.words);
+                    let state = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-switch-on"))).expect("the state word");
+                    let (at, _) = label.iter().find(|(_, t)| *t == name).unwrap();
+                    assert!(state.0.top() >= at.bottom() - 0.5, "{language} {width}: the state and the switch go under the label");
+                    // and a short label stays beside them
+                    let frame = narrow::settled(&window, width.max(240.0), &mut |ui| {
+                        switch(ui, "Night", false);
+                    });
+                    let night = frame.words.iter().find(|(_, t)| t == "Night").unwrap();
+                    let state = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-switch-off"))).unwrap();
+                    assert!(state.0.top() < night.0.bottom(), "{language}: a short label has the state beside it");
+                }
+            });
+        }
+    }
+
     use super::*;
     use eframe::egui::{accesskit, epaint::Shape, Event, Modifiers, PointerButton, RawInput};
 

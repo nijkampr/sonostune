@@ -19,10 +19,19 @@ const CROSS: f32 = 22.0;
 
 struct Ask {
     name: String,
+    /// The two sentences of the question, made when it was asked (a profile's or a track's).
+    title: String,
+    question: String,
     /// The x that opened the question: focus goes back to it when the question is closed with Keep.
     back_to: egui::Id,
     /// Focus has been put on Keep.
     focused: bool,
+}
+
+impl Ask {
+    fn profile(name: &str, back_to: egui::Id) -> Ask {
+        Ask { name: name.to_string(), title: msg!("window-profile-remove-title"), question: msg!("window-profile-remove-question", name = name), back_to, focused: false }
+    }
 }
 
 /// The profile the person pressed the x of, while the question about it is up.
@@ -61,7 +70,7 @@ impl Remove {
         ui.spacing_mut().item_spacing.x = spacing;
         ui.add_space(GAP);
         if cross.clicked() {
-            self.asking = Some(Ask { name: name.to_string(), back_to: cross.id, focused: false });
+            self.asking = Some(Ask::profile(name, cross.id));
         }
         picked
     }
@@ -69,7 +78,12 @@ impl Remove {
     /// Open the question for this name from somewhere else (the phone's Remove). `back_to` is the widget that gets the focus back when
     /// the question is closed with Keep.
     pub fn ask(&mut self, name: &str, back_to: egui::Id) {
-        self.asking = Some(Ask { name: name.to_string(), back_to, focused: false });
+        self.asking = Some(Ask::profile(name, back_to));
+    }
+
+    /// The same question about something else (the phone's queue asks it about a track): its own title and sentence, Keep first.
+    pub fn ask_about(&mut self, key: &str, title: String, question: String, back_to: egui::Id) {
+        self.asking = Some(Ask { name: key.to_string(), title, question, back_to, focused: false });
     }
 
     /// Is the question up? Back closes it (the answer is Keep).
@@ -90,19 +104,27 @@ impl Remove {
     pub fn dialog(&mut self, ctx: &egui::Context) -> Option<String> {
         let ask = self.asking.as_mut()?;
         let name = ask.name.clone();
+        let (title, question) = (ask.title.clone(), ask.question.clone());
         let mut answer = None;
         let phone = phone::shell_for(ctx.content_rect().width()) == Shell::Phone;
-        let modal = egui::Modal::new(egui::Id::unique(egui::IdSalt::new("remove-saved-profile"))).show(ctx, |ui| {
+        let id = egui::Id::unique(egui::IdSalt::new("remove-saved-profile"));
+        let mut modal = egui::Modal::new(id);
+        if phone {
+            // room inside the card, and the card sits above the small player and the bar when it fits there
+            let shift = ((super::shell::BAR + super::shell::MINI + super::shell::insets(ctx).bottom - super::shell::insets(ctx).top) / 2.0).max(0.0);
+            modal = modal.frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(18))).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -shift)));
+        }
+        let modal = modal.show(ctx, |ui| {
             if phone {
                 // the largest text is wider than the question: the words wrap inside the window (with the modal's own margins left of it)
                 ui.set_max_width((ctx.content_rect().width() - 64.0).max(120.0));
-                ui.add(egui::Label::new(egui::RichText::new(msg!("window-profile-remove-title")).heading()).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(title.as_str()).heading()).wrap());
                 ui.add_space(4.0);
-                ui.add(egui::Label::new(msg!("window-profile-remove-question", name = name.as_str())).wrap());
+                ui.add(egui::Label::new(question.as_str()).wrap());
             } else {
-                ui.heading(msg!("window-profile-remove-title"));
+                ui.heading(title.as_str());
                 ui.add_space(4.0);
-                ui.label(msg!("window-profile-remove-question", name = name.as_str()));
+                ui.label(question.as_str());
             }
             ui.add_space(8.0);
             if phone {

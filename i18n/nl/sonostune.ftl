@@ -220,6 +220,7 @@ window-phone-fade = volume laten uitfaden
 window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Start eerst wat muziek en zet dan de timer.
 # Said on the sleep timer screen while no timer is set.
 window-phone-sleep-none = Er is geen slaaptimer ingesteld. Kies hoe lang de muziek moet spelen.
+window-phone-sleep-off = Timer uitzetten
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
@@ -512,8 +513,11 @@ window-queue-remove = verwijderen
 window-queue-remove-tip = Haalt dit nummer uit de wachtrij.
 window-phone-queue-play-here = Vanaf hier afspelen
 window-phone-queue-row-tip = Laat zien wat je met dit nummer kunt doen.
+# The question before a track is taken out of the queue. { $track } is the title and artist.
+window-queue-remove-title = Dit nummer verwijderen?
+window-queue-remove-question = { $track } verwijderen? Je krijgt het niet terug.
 window-phone-queue-empty = De wachtrij is leeg.
-window-phone-queue-empty-hint = Zet nummers erin met de Sonos-app. Dan zie je ze hier.
+window-phone-queue-empty-hint = Voeg nummers toe in de Sonos-app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.

@@ -411,7 +411,7 @@ fn anchor(screen: Screen) -> String {
         // the room's name: the demo's track changes while the test runs
         Screen::Playing => "DEMO ROOM".into(),
         Screen::Sound => msg!("window-section-eq").to_uppercase(),
-        Screen::Sleep => msg!("window-sleep-off").to_uppercase(),
+        Screen::Sleep => "15 MIN".into(),
         Screen::More => super::theme::capitalised(&Screen::Rooms.title()),
         Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => screen.title().to_uppercase(),
         Screen::Queue => "The Lantern Club".into(),
@@ -1727,6 +1727,16 @@ fn sound_removes() {
     if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-phone-share-title"))) || frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-share-title"))) {
         problems.push("the share line on Sound is not the short one".to_string());
     }
+    // "For a while" is a block like the others: the same space above its heading as above "Your profiles"
+    let above = |title: &str| -> Option<f32> {
+        let (r, _) = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(title))?;
+        let before = frame.words.iter().filter(|(w, _)| w.bottom() <= r.top() + 0.5).map(|(w, _)| w.bottom()).fold(f32::MIN, f32::max);
+        Some(r.top() - before)
+    };
+    match (above(&msg!("window-phone-your-profiles")), above(&msg!("window-hold-title"))) {
+        (Some(profiles), Some(hold)) if hold >= profiles - 2.0 => {}
+        other => problems.push(format!("the space above For a while is not the space above Your profiles: {other:?}")),
+    }
     // no large empty gap under the equaliser's heading: the first slider's name follows it closely
     let flat = msg!("window-eq-flat");
     match frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&flat)) {
@@ -1888,7 +1898,7 @@ fn sleep_screen() {
     let dp = (400.0, 3000.0);
     let window = narrow::Window::new();
     let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
-    for name in ["30 min", "1 h", &msg!("window-sleep-off")] {
+    for name in ["30 min", "1 h"] {
         if named(&frame, name).map(|n| n.role()) != Some(Role::Button) {
             problems.push(format!("{name:?} is not a button on Sleep"));
         }
@@ -1900,7 +1910,12 @@ fn sleep_screen() {
         problems.push("Sleep has a check box".to_string());
     }
     let out_row = msg!("window-fade-out", time = "5 min");
-    let (heading, out_at) = (top_of(&frame, &msg!("window-sleep-off")), top_of(&frame, &out_row));
+    // Off is for a timer that runs: with none set there is no button for it
+    let off = msg!("window-phone-sleep-off");
+    if named(&frame, &off).is_some() {
+        problems.push("Sleep offers to turn off a timer that is not set".to_string());
+    }
+    let (heading, out_at) = (top_of(&frame, "1 h 30 min"), top_of(&frame, &out_row));
     if !matches!((heading, out_at), (Some(off), Some(out)) if off < out) {
         problems.push(format!("the fade by hand is not under the timer: {heading:?} {out_at:?} (looked for {out_row:?})"));
     }
@@ -1908,6 +1923,12 @@ fn sleep_screen() {
     session_of(&mut app).pretend_looks(&["plain", "timer", "fading"]);
     let frame = drawn(&window, &mut app, dp, 3);
     let left = msg!("window-sleep-left", time = crate::domain::sleep::left(Duration::from_secs(29 * 60 + 40)));
+    // with a timer running Off is there, with the lengths: under the last of them and above the switch for the fade
+    let fade_switch = frame.nodes.iter().filter(|n| n.role() == Role::Switch).filter_map(|n| n.bounds()).map(|b| b.y0 as f32).next();
+    match (top_of(&frame, "1 h 30 min"), top_of(&frame, &off), fade_switch) {
+        (Some(last), Some(at), Some(switch)) if last < at && at < switch => {}
+        other => problems.push(format!("Off is not between the lengths and the fade switch: {other:?}")),
+    }
     if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&left)) {
         problems.push(format!("the time left of the timer is not shown: {left:?}"));
     }
