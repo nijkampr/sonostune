@@ -1799,7 +1799,7 @@ fn sound_focus_and_hold() {
     let window = narrow::Window::new();
     let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
     let Some(b) = frame.nodes.iter().find(|n| n.role() == Role::TextInput).and_then(|n| n.bounds()) else { panic!("the name box is not on Sound") };
-    let frame = finger_at(&window, &mut app, dp, egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+    finger_at(&window, &mut app, dp, egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
     let focused = window.context().memory(|m| m.focused());
     if focused.is_none() {
         problems.push("a tap on the name box did not focus it".to_string());
