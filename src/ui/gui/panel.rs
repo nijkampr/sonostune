@@ -1826,6 +1826,7 @@ impl Session {
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `own` gives the window profiles of its own, which the demo does not keep, and `ask`
     /// puts up the question about removing the first of them.
     fn for_a_picture(&mut self) {
+        self.strip.for_a_picture(&self.looks);
         if self.looks.iter().any(|l| l == "own") {
             self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
             if self.looks.iter().any(|l| l == "ask") && !self.picture_asked {

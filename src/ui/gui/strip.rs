@@ -602,6 +602,17 @@ self.sleep_chosen(ui.ctx(), after);
         })
     }
 
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `timer` shows a sleep timer that runs, `fading` a fade by hand that runs.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        if looks.iter().any(|l| l == "timer") {
+            self.sleep = Some(Duration::from_secs(29 * 60 + 40));
+        }
+        if looks.iter().any(|l| l == "fading") && self.fade.is_none() {
+            let (_note, rx) = channel();
+            self.fade = Some(RunningFade { stop: Arc::default(), rx, ends: Instant::now() + Duration::from_secs(4 * 60 + 12), sleep: false, quiet: Arc::default(), thread: None });
+        }
+    }
+
     /// A press of the phone's transport or progress bar.
     pub fn press_action(&mut self, a: Action) {
         self.press(a);
@@ -663,7 +674,8 @@ self.sleep_chosen(ui.ctx(), after);
             return;
         }
         match self.sleep {
-            Some(left) => ui.label(mono(msg!("window-sleep-left", time = when::left(left))).color(ACCENT)),
+            // blue means that something plays: the time left is plain
+            Some(left) => ui.label(mono(msg!("window-sleep-left", time = when::left(left))).color(PAPER)),
             None => ui.label(prose(msg!("window-phone-sleep-none"))),
         };
         ui.add_space(6.0);
@@ -673,18 +685,22 @@ self.sleep_chosen(ui.ctx(), after);
         let mut chosen = None;
         ui.add_enabled_ui(!waiting, |ui| {
             for m in when::MENU_MINUTES {
-                if super::phone::wide_button(ui, &when::menu_label(m)).clicked() {
+                if super::phone_widgets::button(ui, &when::menu_label(m)).clicked() {
                     chosen = Some(Some(Duration::from_secs(m * 60)));
                 }
             }
         });
-        let fade_on = &mut self.sleep_fade;
-        let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, super::theme::checkbox_text(msg!("window-sleep-fade", time = when::left(SLEEP_FADE)))));
+        // a switch, like the other switches of the phone (it says On or Off)
+        let can_fade = !fading_by_hand && !waiting && !announcing;
+        let box_ = ui.add_enabled_ui(can_fade, |ui| super::phone_widgets::switch(ui, &msg!("window-sleep-fade", time = when::left(SLEEP_FADE)), self.sleep_fade)).inner;
+        if box_.clicked() {
+            self.sleep_fade = !self.sleep_fade;
+        }
         box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
         if waiting {
             ui.label(mono_sized(msg!("window-sleep-fade-waiting"), 11.5));
         }
-        if super::phone::wide_button(ui, &msg!("window-sleep-off")).clicked() {
+        if super::phone_widgets::button(ui, &msg!("window-sleep-off")).clicked() {
             chosen = Some(None);
         }
         if let Some(after) = chosen {
@@ -705,8 +721,8 @@ self.sleep_chosen(ui.ctx(), after);
         if let Some(f) = &self.fade {
             let left = f.ends.saturating_duration_since(Instant::now());
             let note = if f.sleep { if sleep_fading_now(f.ends, Instant::now()) { msg!("window-sleep-fade-now") } else { msg!("window-sleep-fade-waiting") } } else { msg!("window-fade-left", time = when::left(left)) };
-            ui.label(mono(note).color(ACCENT));
-            if super::phone::wide_button(ui, &msg!("window-fade-stop")).on_hover_text(if f.sleep { msg!("window-sleep-fade-stop-hover") } else { msg!("window-fade-stop-hover") }).clicked() {
+            ui.label(mono(note).color(PAPER));
+            if super::phone_widgets::button(ui, &msg!("window-fade-stop")).on_hover_text(if f.sleep { msg!("window-sleep-fade-stop-hover") } else { msg!("window-fade-stop-hover") }).clicked() {
                 chosen = Some(None);
             }
             // the time left counts down
@@ -718,7 +734,7 @@ self.sleep_chosen(ui.ctx(), after);
             return chosen;
         }
         for m in fading::MENU_MINUTES {
-            if super::phone::wide_button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
+            if super::phone_widgets::button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
                 chosen = Some(Some((fading::Way::Out, m)));
             }
         }
@@ -726,7 +742,7 @@ self.sleep_chosen(ui.ctx(), after);
         let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
         ui.add_enabled_ui(!playing, |ui| {
             for m in fading::MENU_MINUTES {
-                if super::phone::wide_button(ui, &msg!("window-fade-in", time = when::menu_label(m))).on_disabled_hover_text(msg!("window-fade-in-hover")).clicked() {
+                if super::phone_widgets::button(ui, &msg!("window-fade-in", time = when::menu_label(m))).on_disabled_hover_text(msg!("window-fade-in-hover")).clicked() {
                     chosen = Some(Some((fading::Way::In, m)));
                 }
             }

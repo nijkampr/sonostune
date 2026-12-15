@@ -1841,3 +1841,85 @@ fn sound_focus_and_hold() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+// --- Sleep (#284): the timer, and under it the fade by hand; blue is only for what plays
+
+/// How many shapes of the page are in the accent colour.
+fn accent_shapes(window: &narrow::Window, app: &mut super::App, dp: (f32, f32)) -> usize {
+    use egui::epaint::Shape;
+    fn uses(shape: &Shape) -> bool {
+        let blue = super::theme::ACCENT;
+        match shape {
+            Shape::Rect(r) => r.fill == blue || r.stroke.color == blue,
+            Shape::Path(p) => p.fill == blue || p.stroke.color == egui::epaint::ColorMode::Solid(blue),
+            Shape::LineSegment { stroke, .. } => stroke.color == blue,
+            Shape::Circle(c) => c.fill == blue || c.stroke.color == blue,
+            Shape::Text(t) => t.override_text_color == Some(blue) || t.galley.job.sections.iter().any(|s| s.format.color == blue),
+            Shape::Vec(v) => v.iter().any(uses),
+            _ => false,
+        }
+    }
+    let mut last = 0;
+    for _ in 0..3 {
+        session_of(app).logic(window.context());
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(dp.0, dp.1))), ..Default::default() };
+        let out = window.context().run_ui(input, |ui| {
+            super::phone::touch_spacing(ui.spacing_mut());
+            app.draw(ui)
+        });
+        last = out.shapes.iter().filter(|c| uses(&c.shape)).count();
+    }
+    last
+}
+
+#[test]
+fn sleep_has_a_switch_for_the_fade_and_the_fade_by_hand_under_the_timer_and_no_blue() {
+    in_a_copy_of_the_program("sleep_has_a_switch_for_the_fade_and_the_fade_by_hand_under_the_timer_and_no_blue", sleep_screen);
+}
+
+fn sleep_screen() {
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Sleep);
+    let mut problems = Vec::new();
+    let dp = (400.0, 3000.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    for name in ["30 min", "1 h", &msg!("window-sleep-off")] {
+        if named(&frame, name).map(|n| n.role()) != Some(Role::Button) {
+            problems.push(format!("{name:?} is not a button on Sleep"));
+        }
+    }
+    if !frame.nodes.iter().any(|n| n.role() == Role::Switch && n.toggled().is_some()) {
+        problems.push("the fade of the sleep timer is not a switch".to_string());
+    }
+    if frame.nodes.iter().any(|n| n.role() == Role::CheckBox) {
+        problems.push("Sleep has a check box".to_string());
+    }
+    let out_row = msg!("window-fade-out", time = "5 min");
+    let (heading, out_at) = (top_of(&frame, &msg!("window-sleep-off")), top_of(&frame, &out_row));
+    if !matches!((heading, out_at), (Some(off), Some(out)) if off < out) {
+        problems.push(format!("the fade by hand is not under the timer: {heading:?} {out_at:?} (looked for {out_row:?})"));
+    }
+    let idle = accent_shapes(&window, &mut app, dp);
+    session_of(&mut app).pretend_looks(&["plain", "timer", "fading"]);
+    let frame = drawn(&window, &mut app, dp, 3);
+    let left = msg!("window-sleep-left", time = crate::domain::sleep::left(Duration::from_secs(29 * 60 + 40)));
+    if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&left)) {
+        problems.push(format!("the time left of the timer is not shown: {left:?}"));
+    }
+    if named(&frame, &msg!("window-fade-stop")).map(|n| n.role()) != Some(Role::Button) {
+        problems.push("a fade that runs has no stop button".to_string());
+    }
+    if named(&frame, &out_row).is_some() {
+        problems.push("a fade by hand runs and the rows to start another are still there".to_string());
+    }
+    let running = accent_shapes(&window, &mut app, dp);
+    if running != idle {
+        problems.push(format!("a timer and a fade that run use the accent ({running} shapes against {idle} when idle): blue is for what plays"));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
