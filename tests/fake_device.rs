@@ -2626,6 +2626,7 @@ mod tuning_watch {
     use std::sync::atomic::AtomicBool;
 
     const TOKEN: &str = "MADE-UP-TOKEN-5d2e71";
+    const WATCH_SAFETY_LIMIT: Duration = Duration::from_secs(60);
 
     fn esc(s: &str) -> String {
         s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
@@ -2656,6 +2657,43 @@ mod tuning_watch {
         Plan { tick: Duration::from_millis(20), subscribe_wait: Duration::from_secs(5), first_notice: Duration::from_secs(3), status_every: Duration::from_millis(150), retry_every: Duration::from_millis(100), refused_every: Duration::from_millis(500), status_fast: Duration::from_millis(100), limit: Some(limit), clock: tuning_watch::system_unix }
     }
 
+    /// Watches until `done` says what the test needs has happened, then stops it through the stop flag. `done` is looked
+    /// at every few milliseconds by a helper thread, not only when something is told, because a condition can come true
+    /// without any later event (a fake that has now seen its second request tells nobody). The limit is only a safety
+    /// net (a slow machine takes longer, not fails): if it is reached, the test fails and says what was told.
+    fn watch_until(units: &[Unit], store: &FileStore, done: impl Fn(&[Happened]) -> bool + Sync) -> (tuning_watch::Watched, Vec<Happened>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        /// Ends the helper thread on every way out of the watch, a failure and a panic too.
+        struct Finished<'a>(&'a AtomicBool);
+        impl Drop for Finished<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, SeqCst);
+            }
+        }
+        let stop = AtomicBool::new(false);
+        let (finished, told) = (AtomicBool::new(false), Mutex::new(Vec::<Happened>::new()));
+        let watched = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !finished.load(SeqCst) {
+                    if done(&told.lock().unwrap()) {
+                        stop.store(true, SeqCst);
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let _end = Finished(&finished);
+            tuning_watch::watch(units, store, 1_000_000_000, "Living Room", plan(WATCH_SAFETY_LIMIT), &stop, &mut |_, h| told.lock().unwrap().push(h)).unwrap()
+        });
+        let told = told.into_inner().unwrap();
+        assert_eq!(watched.ended, Ended::Stopped, "what the test waits for did not happen in time: {told:?}");
+        (watched, told)
+    }
+
+    fn statuses_from(told: &[Happened], who: &str) -> usize {
+        told.iter().filter(|h| matches!(h, Happened::Status { speaker, .. } if speaker == who)).count()
+    }
+
     /// Nothing but listening: the room's speakers are subscribed to, asked for the tuning status, and said goodbye
     /// to. The list of what the fakes were asked is checked against what is allowed, not against what is forbidden.
     #[test]
@@ -2671,11 +2709,9 @@ mod tuning_watch {
             f.events.lock().unwrap().actions.clear();
         }
         let before = (state_of(&bar), state_of(&sub));
-        let mut told = Vec::new();
-        let stop = AtomicBool::new(false);
-        let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(900)), &stop, &mut |_, h| told.push(h)).unwrap();
+        // until both speakers were asked for their status and the person was told they can start
+        let (watched, told) = watch_until(&units, &store, |told| told.iter().any(|h| matches!(h, Happened::Ready { .. })) && statuses_from(told, "Main speaker") >= 1 && statuses_from(told, "Sub") >= 1);
 
-        assert_eq!(watched.ended, Ended::TimeUp);
         assert!(told.iter().any(|h| matches!(h, Happened::Ready { .. })), "{told:?}");
         for f in [&bar, &sub] {
             let actions = f.events.lock().unwrap().actions.clone();
@@ -2696,6 +2732,22 @@ mod tuning_watch {
             assert!(!place.contains(TOKEN), "{place}");
         }
         assert!(text.contains("AccountToken") && !text.contains(&bar.addr) && !text.contains(&sub.addr), "names yes, addresses no: {text}");
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    /// The limit ends the watch by itself. Nothing else is claimed here, so a slow machine cannot fail it.
+    #[test]
+    fn a_watch_with_a_time_limit_ends_when_the_time_is_up() {
+        let bar = Fake::start();
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID")]));
+        let store = temp("timeup");
+        let (speaker, events) = (bar.speaker(), UpnpEvents::new(&bar.addr));
+        let units = [Unit { role: Role::Main, events: &events, speaker: &speaker }];
+        let stop = AtomicBool::new(false);
+        let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(400)), &stop, &mut |_, _| {}).unwrap();
+        assert_eq!(watched.ended, Ended::TimeUp);
+        assert!(watched.elapsed >= Duration::from_millis(400), "{:?}", watched.elapsed);
+        assert_eq!(bar.live_subs(), 0, "nobody is left subscribed");
         let _ = std::fs::remove_dir_all(store.dir().unwrap());
     }
 
@@ -2744,20 +2796,20 @@ mod tuning_watch {
             f.events.lock().unwrap().actions.clear();
         }
         let before: Vec<HashMap<String, String>> = bonded.iter().map(state_of).collect();
-        let mut told = Vec::new();
-        let stop = AtomicBool::new(false);
-        // half way, Trueplay "runs": the bonded speakers change their status
-        let halfway = thread::spawn({
-            let flags: Vec<Store> = bonded.iter().map(|f| f.store.clone()).collect();
-            move || {
-                thread::sleep(Duration::from_millis(1200));
-                for s in flags {
-                    s.lock().unwrap().insert("RoomCalibrationEnabled".into(), "1".into());
+        let labels = ["Sub", "Left rear speaker", "Right rear speaker"];
+        // Trueplay "runs" once every bonded speaker's starting status was reported: they change their status. The watch
+        // ends when each reported the change as well and each was tried again for listening (seen >= 2).
+        let flipped = AtomicBool::new(false);
+        let (watched, told) = watch_until(&units, &store, |told| {
+            if !flipped.load(std::sync::atomic::Ordering::SeqCst) && labels.iter().all(|l| statuses_from(told, l) >= 1) {
+                flipped.store(true, std::sync::atomic::Ordering::SeqCst);
+                for f in &bonded {
+                    f.store.lock().unwrap().insert("RoomCalibrationEnabled".into(), "1".into());
                 }
+                return false;
             }
+            flipped.load(std::sync::atomic::Ordering::SeqCst) && labels.iter().all(|l| statuses_from(told, l) >= 2) && bonded.iter().all(|f| f.events.lock().unwrap().seen.len() >= 2)
         });
-        let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(2600)), &stop, &mut |_, h| told.push(h)).unwrap();
-        halfway.join().unwrap();
 
         let text = std::fs::read_to_string(&watched.path).unwrap();
         for who in ["sub", "left-rear", "right-rear"] {
@@ -2800,9 +2852,10 @@ mod tuning_watch {
         let (bar_speaker, gone_speaker) = (bar.speaker(), gone.speaker());
         let (bar_events, gone_events) = (UpnpEvents::new(&bar.addr), UpnpEvents::new(&gone.addr));
         let units = [Unit { role: Role::Main, events: &bar_events, speaker: &bar_speaker }, Unit { role: Role::LeftRear, events: &gone_events, speaker: &gone_speaker }];
-        let mut told = Vec::new();
-        let stop = AtomicBool::new(false);
-        let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(600)), &stop, &mut |_, h| told.push(h)).unwrap();
+        // until the bar was heard and the other speaker was named
+        let (watched, told) = watch_until(&units, &store, |told| {
+            told.iter().any(|h| matches!(h, Happened::Value { speaker, .. } if speaker == "Main speaker")) && told.iter().any(|h| matches!(h, Happened::WontListen { speaker } if speaker == "Left rear speaker"))
+        });
         let said: Vec<String> = told.iter().map(Happened::text).collect();
         assert_eq!(said.iter().filter(|t| t.starts_with("Left rear speaker: does not let us listen")).count(), 1, "named once: {said:?}");
         assert!(watched.tuning_came_in() && watched.units[0].heard && !watched.units[1].heard);
