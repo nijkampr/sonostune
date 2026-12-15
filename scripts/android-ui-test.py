@@ -237,21 +237,22 @@ class AboveIme(unittest.TestCase):
         self.assertNotIn("lies under", run_above_ime((57, 856, 786, 982), window)[1])
 
 
-def paged_tree(clip, inside):
-    """A room window with the bar of four places and a page that clips (a ListView in the tree) at `clip`; `inside`: (name, bounds) buttons in it.
-    Made up, for a screen 2400 high."""
-    node = '<node text="" class="android.widget.%s" package="p" content-desc="%s" bounds="[%d,%d][%d,%d]"/>'
-    bar_views = "".join(node % (("View", name) + (270 * i, 2189, 270 * i + 270, 2336)) for i, name in enumerate(ui.BAR))
+def paged_tree(clip, inside, below):
+    """A window with a page that clips (a ListView in the tree) at `clip`; `inside`: (name, bounds) buttons in it; `below`: what stands under
+    the page, as in room_tree. Made up, for a screen 2400 high."""
+    node = '<node text="" class="android.%s" package="p" content-desc="%s" bounds="[%d,%d][%d,%d]"/>'
+    fixed = "".join(node % ((KINDS[kind].removeprefix("android."), name) + box) for name, box, kind, _ in below)
     page = ('<node text="" class="android.widget.ListView" package="p" content-desc="" bounds="[%d,%d][%d,%d]">' % clip
-            + "".join(node % (("Button", name) + box) for name, box in inside) + "</node>")
-    return '<hierarchy rotation="0"><node text="" class="android.widget.FrameLayout" package="p" bounds="[0,0][1080,2400]">' + bar_views + page + "</node></hierarchy>"
+            + "".join(node % (("widget.Button", name) + box) for name, box in inside) + "</node>")
+    return '<hierarchy rotation="0"><node text="" class="android.widget.FrameLayout" package="p" bounds="[0,0][1080,2400]">' + fixed + page + "</node></hierarchy>"
 
 
-def place_on_page(clip, inside, word):
+def place_on_page(clip, inside, word, below=None):
+    """`below` is the bar of four places unless it is given."""
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "ui.xml")
         with open(path, "w") as f:
-            f.write(paged_tree(clip, inside))
+            f.write(paged_tree(clip, inside, bar("playing") if below is None else below))
         return run_file(ui.place, path, "p", 2400, [word])
 
 
@@ -277,6 +278,16 @@ class TopOfThePage(unittest.TestCase):
 
     def test_a_control_past_the_bottom_edge_of_the_page_is_down(self):
         self.assertEqual(place_on_page((57, 110, 1022, 2142), [("queue", (896, 2142, 1022, 2268))], "queue"), (3, "down"))
+
+    def test_a_control_under_the_small_player_is_down_also_when_the_page_goes_on_behind_it(self):
+        clip = (57, 110, 1022, 2190)
+        button = [("queue", (896, 2050, 1022, 2176))]
+        self.assertEqual(place_on_page(clip, button, "queue", bar("playing") + MINI), (3, "down"))
+        self.assertEqual(place_on_page(clip, button, "queue"), (0, "959 2113"))
+
+    def test_without_a_bar_a_control_at_the_bottom_of_the_screen_is_down_also_on_a_page_that_clips(self):
+        self.assertEqual(place_on_page((57, 110, 1022, 2400), [("next", (57, 2250, 1022, 2376))], "next", []), (3, "down"))
+        self.assertEqual(place_on_page((57, 110, 1022, 2400), [("next", (57, 2100, 1022, 2226))], "next", []), (0, "539 2163"))
 
     def test_without_a_page_that_clips_the_share_of_the_height_is_the_fallback(self):
         self.assertEqual(run_ui(ui.place, [("title", (40, 100, 1040, 200), "button", False)], 2400, ["title"]), (3, "up"))
