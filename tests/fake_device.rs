@@ -95,6 +95,15 @@ type EventLog = Arc<Mutex<Subs>>;
 /// real coordinator does.
 static HOUSE: LazyLock<Mutex<HashMap<String, Store>>> = LazyLock::new(Default::default);
 
+/// Taken while a fake takes a port. A test that needs a port nobody listens on holds it from the moment it frees one until it has
+/// used it, so no other test of this run takes that port in between (the system hands a freed port out again).
+static BINDING: Mutex<()> = Mutex::new(());
+
+fn bind_local() -> TcpListener {
+    let _binding = BINDING.lock().unwrap_or_else(|e| e.into_inner());
+    TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
 struct Fake {
     addr: String,
     store: Store,
@@ -108,7 +117,7 @@ impl Fake {
     /// Listen on `bind`. `advertise` is the address the fake tells callers to use for itself, when that
     /// differs from the one it listens on (the Android emulator reaches the computer at 10.0.2.2).
     fn start_at(bind: &str, advertise: Option<&str>) -> Fake {
-        let listener = TcpListener::bind(bind).unwrap();
+        let listener = if bind == "127.0.0.1:0" { bind_local() } else { TcpListener::bind(bind).unwrap() };
         let addr = advertise.map_or_else(|| listener.local_addr().unwrap().to_string(), str::to_string);
         let mut map = defaults();
         map.insert("Layout".into(), layout(&addr, true));
@@ -1205,12 +1214,16 @@ fn switching_to_the_tv_and_reading_the_source_back() {
 
 #[test]
 fn a_dead_address_fails_fast_instead_of_hanging() {
+    // no other test takes the freed port while this one uses it: a fake that listens there would answer (or never answer)
+    let _no_other_binds = BINDING.lock().unwrap_or_else(|e| e.into_inner());
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap().to_string();
     drop(l);
     let t = std::time::Instant::now();
-    assert!(UpnpNetwork.resolve(&addr).is_err());
-    assert!(t.elapsed() < Duration::from_secs(5));
+    let e = UpnpNetwork.resolve(&addr).unwrap_err();
+    // the connection was refused (or gave up at the connect limit): not a slow answer that ran into the total limit
+    assert!(e.downcast_ref::<sonostune::app::ports::Unreachable>().is_some(), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 }
 
 #[test]
@@ -3481,7 +3494,7 @@ mod nas {
 
     impl Nas {
         pub fn start() -> Nas {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let listener = super::bind_local();
             let addr = listener.local_addr().unwrap().to_string();
             let asked: Arc<Mutex<Vec<String>>> = Arc::default();
             let (a2, k2) = (addr.clone(), asked.clone());

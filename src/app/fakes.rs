@@ -1485,6 +1485,55 @@ impl QueueSpeaker for FakeSpeaker {
     }
 }
 
+/// The fake speaker's alarms with something that happens in the middle of a use case: another sonostune changes a list
+/// while this one waits for the speaker. The step runs once, right after the speaker has answered.
+pub struct Racing<'a> {
+    inner: &'a FakeSpeaker,
+    after_alarms: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+    after_create: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+}
+
+impl<'a> Racing<'a> {
+    /// The step runs after the alarms were asked for.
+    pub fn after_alarms(inner: &'a FakeSpeaker, step: impl FnOnce() + Send + 'a) -> Racing<'a> {
+        Racing { inner, after_alarms: Mutex::new(Some(Box::new(step))), after_create: Mutex::new(None) }
+    }
+
+    /// The step runs after an alarm was made.
+    pub fn after_create(inner: &'a FakeSpeaker, step: impl FnOnce() + Send + 'a) -> Racing<'a> {
+        Racing { inner, after_alarms: Mutex::new(None), after_create: Mutex::new(Some(Box::new(step))) }
+    }
+}
+
+impl AlarmClock for Racing<'_> {
+    fn alarms(&self) -> R<crate::domain::alarm::AlarmList> {
+        let list = self.inner.alarms();
+        if let Some(step) = self.after_alarms.lock().unwrap().take() {
+            step();
+        }
+        list
+    }
+    fn rooms(&self) -> R<Vec<Player>> {
+        self.inner.rooms()
+    }
+    fn create(&self, alarm: &crate::domain::alarm::Alarm) -> R<String> {
+        let id = self.inner.create(alarm);
+        if let Some(step) = self.after_create.lock().unwrap().take() {
+            step();
+        }
+        id
+    }
+    fn update(&self, alarm: &crate::domain::alarm::Alarm) -> R<()> {
+        self.inner.update(alarm)
+    }
+    fn destroy(&self, id: &str) -> R<()> {
+        self.inner.destroy(id)
+    }
+    fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
+        self.inner.time_now()
+    }
+}
+
 impl AlarmClock for FakeSpeaker {
     fn alarms(&self) -> R<crate::domain::alarm::AlarmList> {
         self.alarms_reachable()?;
