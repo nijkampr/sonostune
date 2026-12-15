@@ -259,7 +259,9 @@ mod tests {
     }
 
     /// Three smooth shelves falling from 50 to 150 Hz, and the step the other tests use.
-    fn shelves() -> Vec<(&'static str, fn(f64) -> f64)> {
+    type Shelf = (&'static str, fn(f64) -> f64);
+
+    fn shelves() -> Vec<Shelf> {
         fn t(hz: f64) -> f64 {
             ((hz / 50.0).log2() / 3f64.log2()).clamp(0.0, 1.0)
         }
