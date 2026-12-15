@@ -40,7 +40,8 @@ If the headers show something worth reading, reading contents is a separate deci
 
 - **The phone's owner agrees.** It is their phone and their traffic, even though only headers are looked at.
 - **Everyone who lives there agrees.** A tune plays loud test sounds from the speaker for a minute or more. Tell them when.
-- Nothing is written to a speaker, and the tune is run from the Sonos app as normal.
+- **The speaker's owner agrees, and knows the old tuning will be gone.** The tune is run from the Sonos app as normal, and the app replaces the tuning the speaker has now. sonostune can't put the old one back: on firmware 98.1 a saved tuning holds no coefficients. The only way to get a tuning again is to run Trueplay again, and the result can be different.
+- sonostune itself changes nothing on the speaker.
 
 ## Order
 
@@ -89,5 +90,5 @@ Write the result in issue #271, also if it is nothing: ports seen, directions, r
 ## Not part of this
 
 - Reading contents of what is sent. A separate decision, with its own plan and its own handling of tokens.
-- Writing anything to a speaker.
+- Writing anything to a speaker with sonostune or by hand.
 - The security research on Sonos hardware, which opens the speaker itself (see the list in `docs/trueplay-reverse-engineering.md`).

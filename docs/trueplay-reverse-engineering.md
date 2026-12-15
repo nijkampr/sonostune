@@ -85,7 +85,7 @@ Read only, 15 December 2026, mostly on the Arc Ultra. The speaker's discovery pa
 
 - **iPhone only for Advanced Tuning.** Sonos says it measured every iOS model's microphone and has a correction curve for it. Android microphones vary too much. Quick Tune uses the speaker's own microphones instead.
 - **The measurement.** The speaker plays a repeating chirp from a file it serves itself, for about 45 seconds. The phone records many positions, averages them, and compares the result to a target curve for that product.
-- **The fit.** The correction is computed on the phone as an FIR filter, then fitted with about 16 biquads (the blog's number) and sent to the speaker. Amplitude only, no phase.
+- **The fit.** The correction is computed on the phone as an FIR filter, then fitted with about 16 biquads (the blog's number) and, says Sonos, sent to the speaker. Amplitude only, no phase.
 - The patent US9860670 says calibration data may include the coefficients of a biquad filter, and that filters may be applied per audio driver. US11877139 says the room response may be represented as impulse responses or biquad coefficients.
 
 ## Do not write a made-up tuning to a speaker

@@ -37,7 +37,7 @@ On 15 December 2026, from a copy of the iPhone app (version 92.01.00). We ran th
 
 **Quality checks per capture.** Names such as `SpectralSimilarity`, `leadingEdgeSpectralSimilarity`, `correlationMaxValue`, `Coherence`, `noiseRms`, `signalRms`, `snr`, `normalisedResiduals`, `peakMagnitudeRatios`, `decayConstant`, `Kurtosis`, `RiseTime`, `thresholdPeak`, `PriorEnergy`, `PosteriorEnergy`. Some of these are parts of one longer name.
 
-**Room estimators (`sonos::spatial`).** `RIRBank`, `EnergyDecayCurve`, `estimate_edt`, `estimate_t60`, `estimate_features`, and their settings types. `estimate_drr` is there in two pieces: the tool splits the name, but the piece with `DRRParams` is next to the others.
+**Room estimators (`sonos::spatial`).** `RIRBank`, `EnergyDecayCurve`, `estimate_edt`, `estimate_t60`, `estimate_features`, and their settings types. `estimate_drr` shows up in two pieces, `estimate_` and `drr`.
 
 **Screens.** `SpatialTuneWizard`, `SpatialTuneSubwiz`, `TestSpatialTunePage`, `SpatialTuneTestTonesPage`, `shouldAttemptSpatialTune`. A `sonarState` property.
 
