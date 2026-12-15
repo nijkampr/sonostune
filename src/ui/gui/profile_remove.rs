@@ -93,9 +93,17 @@ impl Remove {
         let mut answer = None;
         let phone = phone::shell_for(ctx.content_rect().width()) == Shell::Phone;
         let modal = egui::Modal::new(egui::Id::unique(egui::IdSalt::new("remove-saved-profile"))).show(ctx, |ui| {
-            ui.heading(msg!("window-profile-remove-title"));
-            ui.add_space(4.0);
-            ui.label(msg!("window-profile-remove-question", name = name.as_str()));
+            if phone {
+                // the largest text is wider than the question: the words wrap inside the window (with the modal's own margins left of it)
+                ui.set_max_width((ctx.content_rect().width() - 64.0).max(120.0));
+                ui.add(egui::Label::new(egui::RichText::new(msg!("window-profile-remove-title")).heading()).wrap());
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(msg!("window-profile-remove-question", name = name.as_str())).wrap());
+            } else {
+                ui.heading(msg!("window-profile-remove-title"));
+                ui.add_space(4.0);
+                ui.label(msg!("window-profile-remove-question", name = name.as_str()));
+            }
             ui.add_space(8.0);
             if phone {
                 // a finger: two buttons as wide as the question, 48 tall, Keep first (no key goes to a button here, so nothing is focused)
