@@ -336,6 +336,17 @@ fn tuning_watch_asks_the_network_guard_and_reads_its_length_first() {
     assert!(!home.0.join("tuning").exists(), "no watch file");
 }
 
+/// Every error `tuning watch` ends with goes through the one place that takes an address out: a length that is an address (what a
+/// person typed in the wrong box) is said back without it.
+#[test]
+fn tuning_watch_shows_no_address_in_an_error_that_ends_it() {
+    let home = Home::new("watch-no-address");
+    let o = home.run(&["tuning", "watch", "--for", "192.168.9.9"]);
+    assert_ne!(o.status.code(), Some(0));
+    let said = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(said.contains("(address hidden)") && !said.contains("192.168.9.9"), "{said}");
+}
+
 /// With the switch on, the error says why, so a person who left it set knows what to do.
 #[test]
 fn the_switch_is_named_in_the_error() {

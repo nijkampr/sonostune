@@ -397,12 +397,25 @@ pub fn keeps_room_for_window(room: &str) -> String {
     msg!("service-keeps-room-window", room = room)
 }
 
+/// How long a service that is starting waits for the lock. A look at whether the service runs (`running`) takes the lock for
+/// a moment, and a service that started in that moment must not take it for another service.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+
 /// Take the service's lock: one service at a time. The lock goes when the process ends, however it ends. None when
 /// another service runs already (the caller ends quietly: a login item must not start it again and again).
 pub fn take_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
-    match store.lock_raw(LOCK)? {
-        LockOutcome::Got(lock) => Ok(Some(lock)),
-        _ => Ok(None),
+    take_lock_within(store, LOCK_WAIT)
+}
+
+/// [take_lock], trying again for `wait`: a lock that is held for a moment only is the look of `running`, not a service.
+pub fn take_lock_within(store: &dyn Store, wait: Duration) -> R<Option<Box<dyn Send>>> {
+    let until = Instant::now() + wait;
+    loop {
+        match store.lock_raw(LOCK)? {
+            LockOutcome::Got(lock) => return Ok(Some(lock)),
+            _ if Instant::now() >= until => return Ok(None),
+            _ => thread::sleep(Duration::from_millis(20)),
+        }
     }
 }
 
@@ -839,8 +852,9 @@ impl Service {
             let mine = picked.as_deref() == Some(p.uuid.as_str());
             let want = !hold
                 && match &ceilings {
-                    Some(list) => list.contains(&p.uuid) || (mine && rules_wanted.unwrap_or(false)),
+                    Some(list) => list.contains(&p.uuid) || (mine && rules_wanted.unwrap_or(room.rules.is_some() && room.full)),
                     // the files can't be read now: what runs keeps running, and nothing new is started
+                    // (the same when only the rules file can't be read: the picked room's rules loop stays as it is)
                     None => room.rules.is_some(),
                 };
             if room.rules.as_ref().is_some_and(|h| h.refused() || h.is_done()) {
@@ -1377,6 +1391,77 @@ mod tests {
     }
 
     #[test]
+    fn a_service_that_starts_while_another_program_only_looks_at_the_lock_still_gets_it() {
+        let store = Arc::new(MemStore::default());
+        // the look of `running` holds the lock for a moment
+        store.foreign.lock().unwrap().push(LOCK.to_string());
+        let release = {
+            let store = store.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                store.foreign.lock().unwrap().clear();
+            })
+        };
+        assert!(take_lock(&*store).unwrap().is_some(), "a held lock that goes within a moment is not another service");
+        release.join().unwrap();
+    }
+
+    #[test]
+    fn a_service_that_runs_keeps_its_lock_and_the_one_that_starts_gives_up_after_a_short_wait() {
+        let store = MemStore::default();
+        let first = take_lock(&store).unwrap().unwrap();
+        let started = Instant::now();
+        assert!(take_lock_within(&store, Duration::from_millis(150)).unwrap().is_none());
+        assert!(started.elapsed() >= Duration::from_millis(150), "it waited: {:?}", started.elapsed());
+        assert!(running(&store));
+        drop(first);
+        assert!(take_lock_within(&store, Duration::ZERO).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_rules_file_that_can_not_be_read_for_a_moment_does_not_end_the_rules_loop_and_the_radio_goes_on() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 +play \"Morning radio\" +volume 15");
+        ready(&mut r.service);
+        eventually("the rule started the radio", || den_sp.actions().contains(&"play".to_string()));
+        // the file is unreadable for a few looks: nothing new starts, and what runs keeps running
+        r.store.fail_auto_loads.store(true, Ordering::SeqCst);
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        r.store.fail_auto_loads.store(false, Ordering::SeqCst);
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!den_sp.actions().contains(&"pause".to_string()), "the radio was paused by a failed read: {:?}", den_sp.actions());
+        assert!(r.service.rooms.values().any(|room| room.rules.is_some() && room.full), "the picked room's rules loop is still ours");
+        // the same loop still holds the radio (it was not started again) and its note, so the rule can still end it
+        assert_eq!(den_sp.actions().iter().filter(|a| *a == "play").count(), 1, "{:?}", den_sp.actions());
+        assert_eq!(r.store.note_count(), 1);
+        // and when the loop ends, the radio it started is paused
+        r.service.end();
+        assert!(den_sp.actions().contains(&"pause".to_string()), "{:?}", den_sp.actions());
+        assert_eq!(r.store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_rules_file_that_can_not_be_read_starts_nothing_new() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        r.store.fail_auto_loads.store(true, Ordering::SeqCst);
+        ready(&mut r.service);
+        for _ in 0..10 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!touched(&den_sp));
+        assert!(r.service.rooms.values().all(|room| room.rules.as_ref().is_none_or(|_| !room.full)), "no rules loop starts while the file can't be read");
+        r.service.end();
+    }
+
+    #[test]
     fn picking_another_room_moves_the_rules_and_puts_the_first_rooms_sound_back() {
         let (mut r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
         one_rule(&r.store, "any 12:00-13:00 late");
@@ -1437,6 +1522,33 @@ mod tests {
         assert!(den_sp.state().night, "the put-back did not write to another speaker");
         assert_eq!(den_sp.writes().len(), before, "not one more write");
         assert_eq!(r.store.note_count(), 1, "the note stays, to put the sound back when the den is found");
+    }
+
+    #[test]
+    fn the_loops_let_go_of_a_room_while_another_speaker_answers_at_its_address_and_start_again_when_it_is_back() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        ready(&mut r.service);
+        eventually("the rule ran in the den", || den_sp.state().night);
+        let den_loop = |s: &Service| s.rooms.get(&den().uuid).is_some_and(|room| room.rules.is_some());
+        assert!(den_loop(&r.service));
+        swap_den(&den_sp);
+        // the loop is let go of (not only refused at each write): the room holds none while another speaker answers
+        eventually("the loop of the den was let go of", || {
+            r.service.pass();
+            !den_loop(&r.service)
+        });
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!den_loop(&r.service), "and none is started while the other speaker answers");
+        den_sp.knows(&den().address, "RINCON_DEN");
+        eventually("the loop is back when the den answers as itself", || {
+            r.service.pass();
+            den_loop(&r.service)
+        });
+        r.service.end();
     }
 
     #[test]
