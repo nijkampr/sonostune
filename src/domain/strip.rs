@@ -138,6 +138,8 @@ pub enum Origin {
     Action,
     /// The strip could not read the speaker.
     StripRead,
+    /// A profile was applied. The phone's Playing says it in its own notice and leaves this line out; everywhere else it is a line like any other.
+    ProfileApplied,
 }
 
 /// A line under the controls: what happened, and where it came from.
@@ -150,6 +152,10 @@ pub struct Status {
 impl Status {
     pub fn action(result: Result<String, String>) -> Status {
         Status { result, origin: Origin::Action }
+    }
+
+    pub fn profile_applied(said: String) -> Status {
+        Status { result: Ok(said), origin: Origin::ProfileApplied }
     }
 
     pub fn read_problem(text: &str) -> Status {

@@ -15,6 +15,7 @@ const PNG: &[u8] = include_bytes!("../../../assets/icon/sonostune-mac-512.png");
 const PNG: &[u8] = include_bytes!("../../../assets/icon/sonostune-256.png");
 
 /// None when the picture can't be read: the window then opens with the system's own icon.
+#[cfg(not(target_os = "android"))]
 fn decode(png: &[u8]) -> Option<eframe::egui::IconData> {
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgba8();
     Some(eframe::egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() })

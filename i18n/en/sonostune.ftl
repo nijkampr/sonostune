@@ -1090,6 +1090,7 @@ auto-unread-line = Couldn't read this line in the rules file, so it does nothing
 control-no-setting = there's no setting called '{ $key }'
 # { $room } is the name of a room.
 control-nothing-to-undo = There is nothing to undo yet for { $room }. Undo puts back the sound from before your last change, so change something first.
+control-undo-changed-again = The sound was changed again after this. To undo the latest change, use Undo on the Sound screen.
 control-undone = put back the sound from before the last change
 control-undo-partly = Undo only partly worked
 control-undo-then = Run sonostune undo again to try once more.
@@ -5134,3 +5135,15 @@ recover-left-not-kept = Sonostune could not save a message for you about { $room
 recover-left-busy = Sonostune could not save a message for you about { $room } just now, because another sonostune was using the list. Nothing is lost. Sonostune keeps what it found and tries again by itself in a moment. If this keeps happening, close the other sonostune windows and commands.
 # Shown in the window when pressing the Got it button did not work.
 service-left-not-cleared = Sonostune could not take that message away, so it stays. Try again in a moment. If it keeps failing, check that sonostune may write in its settings folder.
+# Playing, when nothing plays: the title.
+window-play-idle = Nothing is playing
+# Playing, when nothing plays: what to do.
+window-play-idle-hint = Start a favourite or play something from the Sonos app. It shows up here.
+# Playing, while the TV is the source: the title in place of a song.
+window-play-tv = TV sound
+# Said under the room name on Playing after a profile was applied. { $name } is the name of the profile. Undo stands beside it.
+window-profile-changed = Sound changed to { $name }.
+# Playing, when the speaker went away: the action next to the sentence that says so.
+window-lost-choose = Choose another room
+# Playing, on the TV page: opens what to check when the TV sends no sound or less than it could.
+window-tv-check = No sound? What to check

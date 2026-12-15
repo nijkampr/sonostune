@@ -6,6 +6,13 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
+- **The Undo beside the "what changed" line on Playing undoes only its own profile.** Each undo step now carries an identity. If an automatic rule, the service or another copy of sonostune saved a newer step after your profile tap, Undo there changes nothing and says "The sound was changed again after this. To undo the latest change, use Undo on the Sound screen." Undo on Sound and `sonostune undo` work as before, and an undo file from an older version still works.
+- **At the largest text, nothing playing says one sentence** and a long room name gets a smaller size before it is cut.
+- **At the largest text size the volume row on Playing is in view,** with the artist on one line, and a fade at the foot of the page shows when it goes on. Profiles with long names of your own go two to a row, so the names are not cut. In Dutch the line after a profile reads "Geluid staat nu op Film."
+- **A new Playing screen on the phone:** a large cover, title and artist, the source, progress, previous, play or pause and next as icons, one volume slider and your profiles in rows of four. Your own profiles come in extra rows. A TV, nothing playing, a muted room and a speaker that can't be reached each have their own screen, and the page scrolls only when text is very large or you have many profiles.
+- **After a profile tap, a line says what changed, with Undo beside it** for 8 seconds, or until you change anything else: a volume step, the slider, a setting on Sound or another profile. It floats over the cover, stays in the part of the page you can see and takes no room. Undo on Sound moved to the top right, always in view, and Sound says what the profile did.
+- **The bars of the app icon move while something plays** and stand still when it is paused or the phone has animations off.
+- **The volume ceiling, the key limit, "for a while", share and the NFC tag moved to Sound,** under your profiles.
 - **A bar at the bottom of the phone: Playing, Sound, Sleep, More.** The place you are in has a line over it and brighter words, and a screen reader says which one is selected. The bar reaches the bottom of the screen with its words above the gesture bar, and goes away while the keyboard is up.
 - **A small player above the bar** on every screen except Playing: the song and a pause or play button. A tap beside the button opens Playing.
 - **Back goes one page back.** From a page under More to More, from Sound, Sleep, More and the queue to Playing, and out of the app from Playing. The list of rooms goes back to where you opened it from. An open question or menu is closed first.

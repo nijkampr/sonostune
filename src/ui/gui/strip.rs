@@ -176,6 +176,20 @@ pub struct Card {
     pub tv: Option<TvCard>,
 }
 
+/// What the phone's Playing screen shows of the track.
+pub struct Track {
+    pub title: String,
+    pub by: String,
+    pub source: String,
+    pub is_tv: bool,
+    pub buttons: strip::Buttons,
+    pub position: Option<Duration>,
+    pub length: Option<Duration>,
+    pub cover: Option<egui::TextureId>,
+    /// The last read failed: what is shown is the last good one.
+    pub stale: bool,
+}
+
 /// One short status label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chip {
@@ -567,6 +581,30 @@ self.sleep_chosen(ui.ctx(), after);
         let n = self.now.as_ref().filter(|n| strip::visible(n))?;
         let b = strip::buttons(n);
         Some(super::phone_chrome::Mini { title: strip::headline(n), by: strip::byline(n), cover: self.art.texture.as_ref().map(|t| t.id()), playing: b.playing, can_toggle: b.play_pause })
+    }
+
+    /// What the phone's Playing screen shows of the track, when something plays that can be shown.
+    pub fn track(&mut self) -> Option<Track> {
+        let n = self.now.clone().filter(strip::visible)?;
+        // what the card used to keep each frame: a refusal is forgotten when the source changes, a drag ends with its track
+        self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
+        let b = strip::buttons(&n);
+        Some(Track {
+            title: strip::headline(&n),
+            by: strip::byline(&n),
+            source: n.source.word(),
+            is_tv: n.source == Source::Tv,
+            buttons: b,
+            position: strip::position_now(&n, self.read_at.elapsed()),
+            length: n.duration,
+            cover: self.art.texture.as_ref().map(|t| t.id()),
+            stale: self.stale,
+        })
+    }
+
+    /// A press of the phone's transport or progress bar.
+    pub fn press_action(&mut self, a: Action) {
+        self.press(a);
     }
 
     /// The small player's button: pause what plays, play what waits. The same press as the card's button.
