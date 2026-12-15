@@ -8,15 +8,26 @@ use crate::i18n::msg;
 use crate::domain::{profile, AudioFormat, Media, Setting, Sound, Speech, Value};
 use crate::R;
 
-/// Keep the sound from before a change as this room's undo step. With no sound (the read failed) or no
-/// way to save it, the room has no step at all: an older one would also undo an earlier change, which
-/// is not what `undo` promises. A step full of values we never read would be worse.
-pub(super) fn keep_undo(store: &dyn Store, room: &str, before: Option<&Sound>) {
+/// A new identity for an undo step: the time, this process and a count, so no two steps get the same one, also when two
+/// copies of sonostune or the service save a step at the same moment. Letters, digits and dashes only.
+pub fn new_step_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{now:x}-{:x}-{:x}", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst))
+}
+
+/// Keep the sound from before a change as this room's undo step, and give back the step's identity. With no sound (the read
+/// failed) or no way to save it, the room has no step at all (and there is no identity): an older one would also undo an
+/// earlier change, which is not what `undo` promises. A step full of values we never read would be worse.
+pub(super) fn keep_undo(store: &dyn Store, room: &str, before: Option<&Sound>) -> Option<String> {
     // a room has a sound step or a group volume step, whichever change came last
     store.clear_group_undo(room);
-    if !before.is_some_and(|s| store.save_undo(room, s).is_ok()) {
+    let id = before.and_then(|s| store.save_undo_marked(room, s).ok());
+    if id.is_none() {
         store.clear_undo(room);
     }
+    id
 }
 
 /// Change one setting. With `undoable`, the sound from before is kept first
@@ -75,29 +86,58 @@ pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
     finish(msg!("control-undone"), msg!("control-undo-partly"), msg!("control-undo-then"), &failed)
 }
 
+/// Put back the sound from before the change that made the step `step`, and only that step: when the room's saved step is
+/// another one (a rule, the service or another copy of sonostune saved a newer one after this change; `step` is None when
+/// the change left no step), nothing on the speaker changes and the answer says the sound was changed again after this.
+/// With no step at all it is the ordinary "nothing to undo".
+///
+/// How the check is kept apart from other undos: the window runs this on the one thread that sends its commands, and after
+/// the volume changes on their way have settled (`once_settled`), so two undos or a profile of this window never overlap. A
+/// step saved by another program at the same moment cannot be held off by a lock (there is none between programs); the step
+/// is read once, and the identity is compared with the sound that is written, from that one read.
+pub fn undo_step(sp: &dyn Speaker, store: &dyn Store, step: Option<&str>) -> R<String> {
+    let room = &sp.player().uuid;
+    match store.load_undo_step(room)? {
+        Some((sound, now)) if step.is_some() && now.as_deref() == step => {
+            let failed = write_all(sp, &sound);
+            finish(msg!("control-undone"), msg!("control-undo-partly"), msg!("control-undo-then"), &failed)
+        }
+        Some(_) => Err(msg!("control-undo-changed-again").into()),
+        // a group volume step is a newer change of another kind
+        None if store.load_group_undo(room)?.is_some() => Err(msg!("control-undo-changed-again").into()),
+        None => undo(sp, store),
+    }
+}
+
 /// Apply a built-in or saved profile. Undoable; settings for hardware the
 /// speaker lacks are skipped.
 pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
+    apply_profile_step(sp, store, name).map(|(said, _)| said)
+}
+
+/// The same, and the identity of the undo step it made (None when it made none: the speaker could not be read).
+pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<(String, Option<String>)> {
     let sound = profile_sound(store, name)?;
     let room = &sp.player().uuid;
-    let sound: Sound = match sp.read() {
+    let (sound, step): (Sound, Option<String>) = match sp.read() {
         Ok(st) => {
-            keep_undo(store, room, Some(&st.sound()));
-            sound.into_iter().filter(|(s, _)| st.supports(*s)).collect()
+            let step = keep_undo(store, room, Some(&st.sound()));
+            (sound.into_iter().filter(|(s, _)| st.supports(*s)).collect(), step)
         }
         Err(_) => {
-            keep_undo(store, room, None);
+            let step = keep_undo(store, room, None);
             // without a read we don't know what this speaker has: only what every speaker has is written
-            sound.into_iter().filter(|(s, _)| !s.is_extra()).collect()
+            (sound.into_iter().filter(|(s, _)| !s.is_extra()).collect(), step)
         }
     };
     let failed = write_all(sp, &sound);
-    finish(
+    let said = finish(
         msg!("control-profile-applied", name = name, count = ((sound.len() - failed.len()) as i64)),
         msg!("control-profile-partly", name = name),
         msg!("control-profile-then"),
         &failed,
-    )
+    )?;
+    Ok((said, step))
 }
 
 /// What a built-in or saved profile holds.
@@ -454,6 +494,92 @@ mod tests {
         assert_eq!((kitchen.state().sub, living.state().bass), (4, -3), "each undo touches only its own room");
         undo(&living, &store).unwrap();
         assert_eq!(living.state().bass, 1);
+    }
+
+    /// What a tap on a profile leaves: the speaker as the profile made it, and the identity of the step.
+    fn profile_made_step(sp: &FakeSpeaker, store: &MemStore) -> (Sound, String) {
+        let before = sp.state().sound();
+        let (_, step) = apply_profile_step(sp, store, "party").unwrap();
+        (before, step.expect("a profile that was applied has a step"))
+    }
+
+    #[test]
+    fn undo_of_a_step_puts_back_what_that_profile_changed_when_it_is_still_the_newest_step() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let (before, step) = profile_made_step(&sp, &store);
+        assert_ne!(sp.state().sound(), before);
+        undo_step(&sp, &store, Some(&step)).unwrap();
+        assert_eq!(sp.state().sound(), before);
+        // the same step again is still the step (an undo does not make a new one), like the ordinary undo
+        assert_eq!(store.undo_id(&sp.player().uuid), Some(step));
+    }
+
+    #[test]
+    fn a_step_a_rule_saved_after_the_profile_is_not_undone_by_the_profiles_undo() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let (_, step) = profile_made_step(&sp, &store);
+        // a rule switches the sound: it saves the sound it found as the undo step (app/auto.rs does just that) and writes its own
+        let found = sp.state().sound();
+        store.save_undo(&sp.player().uuid, &found).unwrap();
+        sp.write(Setting::Bass, Value::Level(-7)).unwrap();
+        let (writes, now) = (sp.writes().len(), sp.state().sound());
+        let said = undo_step(&sp, &store, Some(&step)).unwrap_err().to_string();
+        assert_eq!(said, msg!("control-undo-changed-again"));
+        assert_eq!((sp.writes().len(), sp.state().sound()), (writes, now), "nothing on the speaker changed");
+        // the ordinary undo (Undo on Sound) is as it always was: it goes back to the rule's step
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().sound(), found);
+    }
+
+    #[test]
+    fn a_step_another_copy_of_the_program_saved_is_the_same_case() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let (_, step) = profile_made_step(&sp, &store);
+        // another window, the command line or the service changes a setting with an undo step of its own
+        change_text(&sp, &store, "sub", "9", true).unwrap();
+        let writes = sp.writes().len();
+        assert_eq!(undo_step(&sp, &store, Some(&step)).unwrap_err().to_string(), msg!("control-undo-changed-again"));
+        assert_eq!((sp.writes().len(), sp.state().sub), (writes, 9));
+    }
+
+    #[test]
+    fn a_step_without_an_identity_is_never_the_profiles_step_and_the_ordinary_undo_still_takes_it() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let (_, step) = profile_made_step(&sp, &store);
+        // an undo file from an older version: a step, and no identity
+        store.forget_undo_id(&sp.player().uuid);
+        assert_eq!(store.undo_id(&sp.player().uuid), None);
+        assert_eq!(undo_step(&sp, &store, Some(&step)).unwrap_err().to_string(), msg!("control-undo-changed-again"));
+        assert_eq!(undo_step(&sp, &store, None).unwrap_err().to_string(), msg!("control-undo-changed-again"), "a change that left no step is not that step either");
+        undo(&sp, &store).unwrap();
+    }
+
+    #[test]
+    fn no_step_at_all_is_the_ordinary_nothing_to_undo_and_a_group_step_is_a_newer_change() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        assert_eq!(code_of(&*undo_step(&sp, &store, Some("x")).unwrap_err()), Code::NothingToUndo);
+        let (_, step) = profile_made_step(&sp, &store);
+        store.clear_undo(&sp.player().uuid);
+        store.save_group_undo(&sp.player().uuid, &crate::app::ports::GroupStep { lead: "RINCON_X".into(), volumes: vec![("RINCON_X".into(), 10)] }).unwrap();
+        assert_eq!(undo_step(&sp, &store, Some(&step)).unwrap_err().to_string(), msg!("control-undo-changed-again"));
+    }
+
+    #[test]
+    fn every_step_saved_has_an_identity_of_its_own() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let room = sp.player().uuid.clone();
+        let sound = sp.state().sound();
+        let ids: Vec<String> = (0..50).map(|_| store.save_undo_marked(&room, &sound).unwrap()).collect();
+        let mut sorted = ids.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 50);
+        assert!(ids.iter().all(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')), "{ids:?}");
+        // a profile with no read of the speaker leaves no step, and so no identity
+        sp.fail_reads(true);
+        let (_, step) = apply_profile_step(&sp, &store, "party").unwrap();
+        assert_eq!(step, None);
+        assert_eq!(store.undo_id(&room), None);
     }
 
     #[test]

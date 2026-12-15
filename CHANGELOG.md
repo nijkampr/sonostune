@@ -6,6 +6,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
+- **The Undo beside the "what changed" line on Playing undoes only its own profile.** Each undo step now carries an identity. If an automatic rule, the service or another copy of sonostune saved a newer step after your profile tap, Undo there changes nothing and says "The sound was changed again after this, so there is nothing to undo here." Undo on Sound and `sonostune undo` work as before, and an undo file from an older version still works.
+- **At the largest text, nothing playing says one sentence** and a long room name gets a smaller size before it is cut.
 - **At the largest text size the volume row on Playing is in view,** with the artist on one line, and a fade at the foot of the page shows when it goes on. Profiles with long names of your own go two to a row, so the names are not cut. In Dutch the line after a profile reads "Geluid staat nu op Film."
 - **A new Playing screen on the phone:** a large cover, title and artist, the source, progress, previous, play or pause and next as icons, one volume slider and your profiles in rows of four. Your own profiles come in extra rows. A TV, nothing playing, a muted room and a speaker that can't be reached each have their own screen, and the page scrolls only when text is very large or you have many profiles.
 - **After a profile tap, a line says what changed, with Undo beside it** for 8 seconds, or until you change anything else: a volume step, the slider, a setting on Sound or another profile. It floats over the cover, stays in the part of the page you can see and takes no room. Undo on Sound moved to the top right, always in view, and Sound says what the profile did.

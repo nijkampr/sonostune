@@ -119,13 +119,18 @@ pub fn bar_heights(t: f64, moving: bool) -> [f32; 5] {
 pub struct Notice {
     pub name: String,
     since: Instant,
-    /// The number of the change it is for: it is up only while that is the newest change.
-    pub at: u64,
+    /// The identity of the undo step its profile made: its Undo undoes that step only.
+    pub step: Option<String>,
 }
 
 impl Notice {
-    pub fn new(name: String, now: Instant, at: u64) -> Notice {
-        Notice { name, since: now, at }
+    pub fn new(name: String, now: Instant) -> Notice {
+        Notice { name, since: now, step: None }
+    }
+
+    pub fn with_step(mut self, step: Option<String>) -> Notice {
+        self.step = step;
+        self
     }
 
     pub fn left(&self, now: Instant) -> Option<Duration> {
@@ -283,7 +288,7 @@ fn header(ui: &mut egui::Ui, m: &Model, compact: bool, env: Env, r: &mut Reply) 
     // very large text: no room for the mark, and the name wraps
     let mark = if m.look == Look::Gone || compact { 0.0 } else { 34.0 };
     let name_w = (width - TOUCH - mark - 22.0).max(24.0);
-    let (size, fits) = super::theme::heading_size(ui, &m.room, 20.0, 12.0, name_w);
+    let (size, fits) = super::theme::heading_size(ui, &m.room, 20.0, if compact { 9.0 } else { 12.0 }, name_w);
     let g = if fits {
         galley(ui, big(&m.room, size), Some(name_w))
     } else {
@@ -532,7 +537,10 @@ fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool,
         }
         Look::Nothing => {
             line(ui, prose_sized(msg!("window-play-idle"), t).color(PAPER), width, 28.0, true);
-            line(ui, prose_sized(msg!("window-play-idle-hint"), b).color(MUTED), width, 24.0, true);
+            // at the largest text the second sentence would push the volume under the bar: the first says it, and Favourites is below
+            if !wrap {
+                line(ui, prose_sized(msg!("window-play-idle-hint"), b).color(MUTED), width, 24.0, true);
+            }
             if phone_widgets::text_action(ui, &super::phone::Screen::Favourites.title()).clicked() {
                 r.favourites = true;
             }
@@ -842,7 +850,7 @@ mod tests {
     #[test]
     fn a_notice_is_gone_after_8_seconds_and_not_before() {
         let t = Instant::now();
-        let n = Notice::new("Film".into(), t, 1);
+        let n = Notice::new("Film".into(), t);
         assert_eq!(n.left(t), Some(NOTICE_FOR));
         assert!(n.left(t + Duration::from_millis(7999)).is_some());
         assert_eq!(n.left(t + NOTICE_FOR), None);
@@ -1108,6 +1116,32 @@ mod tests {
                 assert!(r.right() <= width + 0.5, "{width}: {text:?} reaches {} and the window ends at {width}", r.right());
             }
         }
+    }
+
+    #[test]
+    fn at_the_largest_text_nothing_playing_says_one_sentence_and_the_volume_stays_in_view() {
+        let hint = msg!("window-play-idle-hint");
+        let mut m = song();
+        m.look = Look::Nothing;
+        m.title.clear();
+        m.by.clear();
+        m.source_line.clear();
+        m.progress = None;
+        m.transport = None;
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let said = |width: f32, zoom: f32| {
+            window.context().set_zoom_factor(zoom);
+            let (out, _) = settled(&window, width, 520.0, &m);
+            let all = texts(&out).into_iter().map(|(t, _)| t).collect::<Vec<_>>().join(" ");
+            let volume = tree_of(&out).iter().find(|(_, n)| n.label() == Some(msg!("window-slider-lower", name = "Volume").as_str())).and_then(|(_, n)| n.bounds()).map(|b| b.y1);
+            window.context().set_zoom_factor(1.0);
+            (all.contains(&hint), volume)
+        };
+        assert!(said(316.0, 1.0).0, "at the usual size both sentences are there");
+        let (has, volume) = said(240.0, 1.5);
+        assert!(!has, "at the largest text the second sentence is left out");
+        assert!(volume.is_some_and(|y| y <= (780.0 - 49.0 - 24.0) / 1.5 - 56.0), "the volume row is in view: {volume:?}");
     }
 
     #[test]

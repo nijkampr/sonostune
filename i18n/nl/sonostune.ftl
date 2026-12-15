@@ -1090,6 +1090,7 @@ auto-unread-line = Kon deze regel in het regelbestand niet lezen, dus hij doet n
 control-no-setting = er is geen instelling die '{ $key }' heet
 # { $room } is the name of a room.
 control-nothing-to-undo = Er valt voor { $room } nog niets ongedaan te maken. Ongedaan maken zet het geluid van vóór je laatste wijziging terug, dus verander eerst iets.
+control-undo-changed-again = Het geluid is hierna nog een keer veranderd, dus hier valt niets ongedaan te maken.
 control-undone = het geluid van vóór de laatste wijziging is teruggezet
 control-undo-partly = Ongedaan maken lukte maar gedeeltelijk
 control-undo-then = Voer sonostune undo opnieuw uit om het nog een keer te proberen.

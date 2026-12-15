@@ -698,7 +698,23 @@ pub struct GroupStep {
 /// What sonostune keeps between runs.
 pub trait Store: Send + Sync {
     /// The undo step is kept per room, by its Sonos unit id, so undo in one room never applies another room's sound.
-    fn save_undo(&self, room: &str, sound: &Sound) -> R<()>;
+    ///
+    /// Every step saved gets an identity of its own (see `save_undo_marked`), so a caller that wants to undo one particular step
+    /// can tell it from a newer one, whoever saved that: this window, a rule, the service or another copy of sonostune.
+    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
+        self.save_undo_marked(room, sound).map(|_| ())
+    }
+    /// Save the step and say which one it is: a value that was never given to any other step (see `control::new_step_id`), kept
+    /// with the step. It is the identity that `undo_id` and `load_undo_step` give back until the step is replaced or cleared.
+    fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String>;
+    /// The identity of the step that is kept now. None when there is no step, or when it was saved by a version that gave
+    /// none (an old file keeps working: it is a step, with no identity, and nothing is ever "still the same step" as it).
+    fn undo_id(&self, room: &str) -> Option<String>;
+    /// The step and its identity, read in one go. None when there is no step.
+    fn load_undo_step(&self, room: &str) -> R<Option<(Sound, Option<String>)>> {
+        let step = self.load_undo(room)?;
+        Ok(step.map(|s| (s, self.undo_id(room))))
+    }
     /// None when there is no step. A step that is there but can't be read is an error that says what to do.
     fn load_undo(&self, room: &str) -> R<Option<Sound>>;
     /// Forget the step for a room: what it holds no longer matches what undo would go back to.

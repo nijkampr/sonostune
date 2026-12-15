@@ -763,6 +763,74 @@ fn playing() {
         }
         session_of(&mut app).forget_notice();
     }
+    // the notice's Undo is for the step its own profile made: a step another program saved after it (a rule, the service, another
+    // window) is not undone by it, and the person is told
+    {
+        use crate::app::ports::Speaker;
+        let speaker = crate::adapters::demo::shared_speaker();
+        let room = speaker.player().uuid.clone();
+        let wait_for_notice = |app: &mut super::App| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !session_of(app).notice_up() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            }
+        };
+        let settle_frames = |app: &mut super::App| {
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(40));
+                window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            }
+        };
+        // the ordinary case: nothing newer, and Undo puts the sound back
+        settle_frames(&mut app);
+        session_of(&mut app).forget_notice();
+        let before = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        session_of(&mut app).profile_for_test("Late");
+        wait_for_notice(&mut app);
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        if !tap(&mut app, &window, &frame, &undo) {
+            problems.push("the notice has no Undo to tap".to_string());
+        }
+        settle_frames(&mut app);
+        let back = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        if back != before {
+            problems.push("the notice's Undo did not put the sound back when nothing newer was saved".to_string());
+        }
+        // a rule switched the sound after the profile: it saved a newer step and wrote its own sound
+        session_of(&mut app).forget_notice();
+        session_of(&mut app).profile_for_test("Film");
+        wait_for_notice(&mut app);
+        let found = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        let _ = store.save_undo(&room, &found);
+        let _ = speaker.write(Setting::Bass, Value::Level(-5));
+        let writes_now = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        if !tap(&mut app, &window, &frame, &undo) {
+            problems.push("the notice is gone before a rule saved a step (it should stay: nothing of this window changed)".to_string());
+        }
+        settle_frames(&mut app);
+        if speaker.read().map(|s| s.sound()).unwrap_or_default() != writes_now {
+            problems.push("the notice's Undo changed the speaker after a rule had saved a newer step".to_string());
+        }
+        match session_of(&mut app).status_for_test() {
+            Some((said, true)) if said == msg!("control-undo-changed-again") => {}
+            other => problems.push(format!("the notice's Undo after a rule's step should say the sound was changed again, and says {other:?}")),
+        }
+        session_of(&mut app).forget_status();
+        store.clear_undo(&room);
+    }
+    // the rules' loop of this window reports a switch: its undo step is newer than the notice's, so the notice goes
+    session_of(&mut app).pretend_notice("music", 1);
+    session_of(&mut app).rules_say_for_test("Switched to Film because it is evening.");
+    window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    if session_of(&mut app).notice_up() {
+        problems.push("the notice is still up after the rules' loop said it switched the sound".to_string());
+    }
+    window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    if session_of(&mut app).status_for_test().is_none_or(|(s, _)| !s.contains("Switched to Film")) {
+        problems.push("what the rules' loop said did not reach the status line".to_string());
+    }
     // a speaker that is gone, or not read yet, is said once, by Playing itself: no second line or spinner from the page around it
     for (unread, lost, words) in [(true, true, msg!("window-lost")), (true, false, msg!("window-reading-speaker"))] {
         session_of(&mut app).pretend_looks(&["plain"]);
@@ -984,6 +1052,16 @@ fn rules() {
             }
         }
     }
+    // a plus at the limit changes nothing, so it takes nothing away either: the notice stays
+    session_of(&mut app).pretend_key_limit(Some(30));
+    session_of(&mut app).hold_reads_for_test(true);
+    session_of(&mut app).pretend(|s| s.volume = 30);
+    session_of(&mut app).pretend_notice("music", 1);
+    if !tap(&mut app, &up) || !session_of(&mut app).notice_up() {
+        problems.push("a plus at the volume limit took the notice away, and it changed nothing".to_string());
+    }
+    session_of(&mut app).hold_reads_for_test(false);
+    session_of(&mut app).forget_notice();
     session_of(&mut app).pretend_key_limit(None);
     // the notice belongs to the change that made it: any newer change a person makes takes it away, whichever way it is made
     let settle = |app: &mut super::App| {

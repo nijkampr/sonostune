@@ -1090,6 +1090,7 @@ auto-unread-line = Couldn't read this line in the rules file, so it does nothing
 control-no-setting = there's no setting called '{ $key }'
 # { $room } is the name of a room.
 control-nothing-to-undo = There is nothing to undo yet for { $room }. Undo puts back the sound from before your last change, so change something first.
+control-undo-changed-again = The sound was changed again after this, so there is nothing to undo here.
 control-undone = put back the sound from before the last change
 control-undo-partly = Undo only partly worked
 control-undo-then = Run sonostune undo again to try once more.

@@ -140,6 +140,8 @@ pub enum Leave {
 // the backup buttons need a file picker, which a phone does not have yet
 #[cfg_attr(target_os = "android", allow(dead_code))]
 enum Cmd {
+    /// Undo the step a profile made (its identity), and nothing newer: the notice's Undo.
+    UndoStep(Option<String>),
     /// Back up every room into a new file in this folder.
     BackUp(PathBuf),
     /// Read this backup file and show what putting it back would change. Nothing is written.
@@ -596,7 +598,12 @@ pub struct Session {
     ceiling_edit: Instant,
     status_rx: Receiver<Result<String, String>>,
     /// A profile was applied (its name).
-    profile_rx: Receiver<(String, String, u64)>,
+    profile_rx: Receiver<(String, String, u64, Option<String>)>,
+    /// What the rules loop (and the loop that holds a profile) says, on its way to the status line: a report is news that the sound
+    /// may have been switched, so the notice goes (see `ui`).
+    auto_rx: Receiver<Result<String, String>>,
+    /// Where the rules' reports go on to: the status line's own channel.
+    status_fwd: Sender<Result<String, String>>,
     /// Tests: changes wait for as long as the test likes, however late its frames come.
     #[cfg(test)]
     keep_pending: bool,
@@ -889,7 +896,7 @@ impl Session {
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
         // a profile that was applied, by name: the phone says so on Playing (never read from the status text)
-        let (profile_tx, profile_rx) = channel::<(String, String, u64)>();
+        let (profile_tx, profile_rx) = channel::<(String, String, u64, Option<String>)>();
         let (rooms_tx, rooms_rx) = channel();
         let (line_in_tx, line_in_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<(u64, Cmd)>();
@@ -906,7 +913,8 @@ impl Session {
             })
         };
         let settle = volume.gauge();
-        let auto_say = status_tx.clone();
+        let (auto_say, auto_rx) = channel::<Result<String, String>>();
+        let status_fwd = status_tx.clone();
         // nothing runs, and nothing is said, for someone who never switched it on
         // a loop from the room we just left may still be putting its sound back: wait for it first
         let after = LAST_LOOP.lock().ok().and_then(|mut l| l.take());
@@ -1034,6 +1042,7 @@ impl Session {
                             Err(_) => break,
                         }
                     };
+                    // `made` is the number of the change the command was made with: a profile's answer carries it back
                     let Some((made, cmd)) = cmd else {
                         if asked.elapsed() >= Duration::from_secs(1) {
                             asked = Instant::now();
@@ -1046,7 +1055,8 @@ impl Session {
                         continue;
                     };
                     let applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
-                    // the number of the change this command was made with, kept for the answer of a profile
+                    // the identity of the undo step a profile made: the notice's Undo is for that step and no other
+                    let mut step_made: Option<String> = None;
                     let res = match cmd {
                         Cmd::PlayList(path) => {
                             serving = None;
@@ -1113,7 +1123,12 @@ impl Session {
                             settle.once_settled(VOLUME_WAIT, || volume::set(&*sp, &*store, v, volume::Way::LevelAll, true))
                         }
                         Cmd::Profile(n) => {
-                            settle.once_settled(VOLUME_WAIT, || control::apply_profile(&*sp, &*store, &n))
+                            settle.once_settled(VOLUME_WAIT, || {
+                                control::apply_profile_step(&*sp, &*store, &n).map(|(said, step)| {
+                                    step_made = step;
+                                    said
+                                })
+                            })
                         }
                         Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
                         Cmd::Remove(n) => control::remove_profile(&*store, &n),
@@ -1131,6 +1146,10 @@ impl Session {
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
                             settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &*store))
+                        }
+                        // the notice's Undo: only if the saved step is still the one the profile made
+                        Cmd::UndoStep(step) => {
+                            settle.once_settled(VOLUME_WAIT, || control::undo_step(&*sp, &*store, step.as_deref()))
                         }
                         Cmd::Group(to) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
@@ -1195,7 +1214,7 @@ impl Session {
                     match (res, applied) {
                         // a profile that applied: its name and what was said, for the status line (as always) and the notice on Playing
                         (Ok(said), Some(name)) => {
-                            let _ = profile_tx.send((name, said, made));
+                            let _ = profile_tx.send((name, said, made, step_made));
                         }
                         (res, _) => {
                             let _ = status_tx.send(res.map_err(|e| e.to_string()));
@@ -1229,6 +1248,8 @@ impl Session {
             ceiling_edit: Instant::now() - Duration::from_secs(60),
             status_rx,
             profile_rx,
+            auto_rx,
+            status_fwd,
             #[cfg(test)]
             keep_pending: false,
             notice: None,
@@ -1404,7 +1425,7 @@ impl Session {
     /// A profile was applied `seconds` ago (tests).
     #[cfg(test)]
     pub(super) fn pretend_notice(&mut self, name: &str, seconds: u64) {
-        self.notice = Some(super::phone_playing::Notice::new(name.to_string(), Instant::now() - Duration::from_secs(seconds), self.changes));
+        self.notice = Some(super::phone_playing::Notice::new(name.to_string(), Instant::now() - Duration::from_secs(seconds)));
     }
 
     /// The line a window says after a few seconds without notices from the speaker, put there on purpose (tests).
@@ -1495,6 +1516,12 @@ impl Session {
     #[cfg(test)]
     pub(super) fn hold_reads_for_test(&mut self, on: bool) {
         self.hold_reads = on;
+    }
+
+    /// The rules' loop says something, as it does when it switches the sound (tests).
+    #[cfg(test)]
+    pub(super) fn rules_say_for_test(&mut self, said: &str) {
+        let _ = self.auto_say.send(Ok(said.to_string()));
     }
 
     /// Take the notice away (tests).
@@ -1952,19 +1979,20 @@ impl Session {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
         }
-        while let Ok((name, said, made)) = self.profile_rx.try_recv() {
+        // the rules' loop reported (it switched the sound, or put it back): its undo step is newer than the notice's
+        while let Ok(report) = self.auto_rx.try_recv() {
+            self.notice = None;
+            let _ = self.status_fwd.send(report);
+        }
+        while let Ok((name, said, made, step)) = self.profile_rx.try_recv() {
             self.saved = saved_profiles();
             if made == self.changes {
                 self.status = Some(Status::profile_applied(said));
-                self.notice = Some(super::phone_playing::Notice::new(name, Instant::now(), made));
+                self.notice = Some(super::phone_playing::Notice::new(name, Instant::now()).with_step(step));
             } else if !self.status.as_ref().is_some_and(|s| s.result.is_err()) {
                 // the answer came after something newer was done: it says what it did, but is no news and never covers a problem
                 self.status = Some(Status::profile_applied(said));
             }
-        }
-        // the notice is for the change that made it, and for nothing newer
-        if self.notice.as_ref().is_some_and(|n| n.at != self.changes) {
-            self.notice = None;
         }
         if let Some(left) = self.notice.as_ref().map(|n| n.left(Instant::now())) {
             match left {
@@ -2477,7 +2505,9 @@ impl Session {
             self.send(Cmd::Profile(name));
         }
         if reply.undo {
-            self.send(Cmd::Undo);
+            // the notice's Undo is for the step its profile made: if another change saved a newer one meanwhile, it says so and does nothing
+            let step = self.notice.as_ref().and_then(|n| n.step.clone());
+            self.send(Cmd::UndoStep(step));
         }
         if reply.toggle_check {
             self.tv_check_open = !self.tv_check_open;

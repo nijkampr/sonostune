@@ -498,6 +498,7 @@ impl Network for DemoNetwork {
 #[derive(Default)]
 struct Kept {
     undo: BTreeMap<String, Sound>,
+    undo_ids: BTreeMap<String, String>,
     group_undo: BTreeMap<String, GroupStep>,
     profiles: BTreeMap<String, Sound>,
     remembered: Option<Player>,
@@ -528,15 +529,23 @@ impl MemoryStore {
 }
 
 impl Store for MemoryStore {
-    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
-        self.kept().undo.insert(room.into(), sound.clone());
-        Ok(())
+    fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String> {
+        let id = crate::app::control::new_step_id();
+        let mut kept = self.kept();
+        kept.undo.insert(room.into(), sound.clone());
+        kept.undo_ids.insert(room.into(), id.clone());
+        Ok(id)
+    }
+    fn undo_id(&self, room: &str) -> Option<String> {
+        self.kept().undo_ids.get(room).cloned()
     }
     fn load_undo(&self, room: &str) -> R<Option<Sound>> {
         Ok(self.kept().undo.get(room).cloned())
     }
     fn clear_undo(&self, room: &str) {
-        self.kept().undo.remove(room);
+        let mut kept = self.kept();
+        kept.undo.remove(room);
+        kept.undo_ids.remove(room);
     }
     fn save_group_undo(&self, room: &str, step: &GroupStep) -> R<()> {
         self.kept().group_undo.insert(room.into(), step.clone());
