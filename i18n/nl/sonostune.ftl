@@ -509,8 +509,10 @@ window-queue-down = omlaag
 window-queue-down-tip = Zet dit nummer een plek lager.
 window-queue-remove = verwijderen
 window-queue-remove-tip = Haalt dit nummer uit de wachtrij.
-# The phone's second press for taking a track out of the queue. Short: it is a label.
-window-phone-queue-yes-remove = ja, haal dit nummer weg
+window-phone-queue-play-here = Vanaf hier afspelen
+window-phone-queue-row-tip = Laat zien wat je met dit nummer kunt doen.
+window-phone-queue-empty = De wachtrij is leeg.
+window-phone-queue-empty-hint = Zet nummers erin met de Sonos-app. Dan zie je ze hier.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.

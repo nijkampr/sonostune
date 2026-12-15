@@ -507,5 +507,14 @@ class Crashes(unittest.TestCase):
                     self.assertIn("Fatal signal 6", said)
 
 
+class NamedLike(unittest.TestCase):
+    def test_a_name_matches_by_its_whole_words_or_by_a_star_prefix(self):
+        self.assertTrue(ui.is_named("Remove", ["remove"]))
+        self.assertTrue(ui.is_named("1  The Lantern Club - Evening Drive", ["1  *"]))
+        self.assertFalse(ui.is_named("11  Another", ["1  *"]))
+        self.assertFalse(ui.is_named("Remove Quiet", ["remove"]), "a longer name is not the word")
+        self.assertFalse(ui.is_named("2  Song", ["1  *"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -449,6 +449,33 @@ pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
     r
 }
 
+/// A row of the queue: its place, the track and its length, 64 tall. The track that plays has a bar at its left edge and a lighter ground (never
+/// blue: blue is the play button); a row that is open has the lighter ground too. A screen reader hears `label`.
+pub fn queue_row(ui: &mut egui::Ui, place: &str, title: &str, time: &str, label: &str, playing: bool, open: bool) -> Response {
+    let width = ui.available_width();
+    let (pg, tg) = (galley(ui, mono_sized(place, 12.0).color(MUTED), None), galley(ui, mono_sized(time, 12.0).color(MUTED), None));
+    let place_room = 36.0;
+    let text_room = (width - place_room - tg.size().x - 3.0 * SIDE).max(24.0);
+    // a long title wraps (the largest text has little room): the row grows, no title is cut
+    let name = galley(ui, prose_sized(title, 16.0).color(PAPER), Some(text_room));
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (name.size().y + 24.0).max(64.0)), Sense::click());
+    let painter = ui.painter();
+    if playing || open {
+        painter.rect_filled(rect, 0, INK_2);
+    }
+    if playing {
+        painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0, PAPER);
+    }
+    painter.galley(egui::pos2(rect.left() + SIDE, rect.center().y - pg.size().y / 2.0), pg, MUTED);
+    painter.galley(egui::pos2(rect.left() + SIDE + place_room, rect.center().y - name.size().y / 2.0), name, PAPER);
+    painter.galley(egui::pos2(rect.right() - SIDE - tg.size().x, rect.center().y - tg.size().y / 2.0), tg, MUTED);
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    r
+}
+
 /// A row with a name at the left (it wraps when it is long) and a word with a line under it at the right, for something to do with that name
 /// (Remove). At least 48 points tall. The returned response is the word's; a screen reader hears `about` for it, which names what it is about.
 pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str) -> Response {

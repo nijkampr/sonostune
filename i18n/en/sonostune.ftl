@@ -509,8 +509,10 @@ window-queue-down = down
 window-queue-down-tip = Moves this track down one place.
 window-queue-remove = remove
 window-queue-remove-tip = Takes this track out of the queue.
-# The phone's second press for taking a track out of the queue. Short: it is a label.
-window-phone-queue-yes-remove = yes, remove this track
+window-phone-queue-play-here = Play from here
+window-phone-queue-row-tip = Shows what you can do with this track.
+window-phone-queue-empty = The queue is empty.
+window-phone-queue-empty-hint = Add songs in the Sonos app. They show up here.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Reads the queue from the speaker again.

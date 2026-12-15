@@ -633,6 +633,28 @@ wait_for 30 "the fake speaker holds a sleep timer of 30 minutes" fake_said "Slee
 wait_for 30 "the sleep screen shows the time left" has_control "30 min left"
 back_to_room
 
+# a profile of your own: saved on Sound (typed, and the Enter key saves it), then removed after the question. The fake speaker is read for the sound,
+# nothing on it changes. The hand-made profile is gone again at the end, so the steps after this one start as before.
+wait_for 60 "the Sound place of the bar is tapped" tap_bar sound
+wait_for 60 "the sound screen is up (its heading)" on_screen sound
+wait_for 60 "the sound screen shows the fixed profiles" has_control "film"
+wait_for 60 "the name box is tapped" tap_box
+sleep 2
+adb shell input text "Quiet"
+adb shell input keyevent KEYCODE_ENTER
+sleep 2
+# Back closes the keyboard first
+adb shell input keyevent KEYCODE_BACK
+wait_for 60 "the new profile is a button of Sound" has_control "Quiet"
+shot sound-own
+wait_for 60 "the remove button of the new profile is tapped" tap_scrolled "Remove Quiet"
+wait_for 60 "the screen asks first" has_control "keep"
+shot sound-remove-question
+wait_for 60 "the question's Remove is tapped" tap_scrolled remove
+gone_profile() { ! has_control "Quiet"; }
+wait_for 60 "the profile is gone from Sound" gone_profile
+back_to_room
+
 # the alarms: a row of More. The fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
 open_page "alarms" alarms "remove"
 asks=$(fake_acts UpdateAlarm)
@@ -643,16 +665,18 @@ wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=
 back_once alarms more
 back_once more playing
 
-# the queue: opened from Playing. Take the first track out, after the question
+# the queue: opened from Playing. A tap on a song opens its row (Play from here, Remove) and changes nothing; Remove takes it out
 wait_for 60 "the queue button on Playing is tapped" tap_scrolled "queue"
 wait_for 60 "the queue screen is up (its heading)" on_screen queue
-wait_for 60 "the queue screen shows remove" has_control "remove"
+wait_for 60 "the queue screen shows a first row" has_control "1  *"
+has_control "remove" && fail "the queue shows remove before a row was tapped"
 shot queue
 asks=$(removes)
-wait_for 60 "the first remove button is tapped" tap_scrolled remove
-wait_for 60 "the screen asks first" has_control "yes, remove this track"
-[ "$(removes)" -eq "$asks" ] || fail "a track was taken out before the second press"
-wait_for 60 "the yes button is tapped" tap_scrolled "yes, remove this track"
+wait_for 60 "the first row is tapped" tap_scrolled "1  *"
+wait_for 60 "the row opens with play from here" has_control "play from here"
+shot queue-row
+[ "$(removes)" -eq "$asks" ] || fail "a track was taken out by the tap on its row"
+wait_for 60 "the remove button of the open row is tapped" tap_scrolled remove
 wait_for 60 "the fake speaker was asked to take a track out" more_removes "$asks"
 wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"
 back_once queue playing

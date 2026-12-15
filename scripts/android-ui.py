@@ -174,6 +174,13 @@ def on_the_page(n, r, top):
     return top is None or (r[1] + r[3]) // 2 < top
 
 
+def is_named(name, wanted):
+    """Does this control's name match one of the words? A word that ends in * matches every name that starts with what comes before it
+    (a row of the queue is named with the song, which the test does not know: "1  *" is the first row)."""
+    name = name.lower()
+    return any(name == w or (w.endswith("*") and name.startswith(w[:-1])) for w in wanted)
+
+
 def find(path, package, words):
     found = nodes(path, package)
     if not found:
@@ -183,7 +190,7 @@ def find(path, package, words):
     for n in found:
         r = rect(n.get("bounds"))
         # a node out of the view has the bounds [0,0][0,0]: that is no place to tap
-        if r and r != (0, 0, 0, 0) and name_of(n).lower() in wanted and on_the_page(n, r, top):
+        if r and r != (0, 0, 0, 0) and is_named(name_of(n), wanted) and on_the_page(n, r, top):
             print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
             return 0
     return 1
@@ -276,7 +283,7 @@ def place(path, package, height, words):
     items = bar_items(found)
     top = fixed_top(found)
     for n in found:
-        if name_of(n).lower() not in wanted:
+        if not is_named(name_of(n), wanted):
             continue
         r = rect(n.get("bounds"))
         if r is None:

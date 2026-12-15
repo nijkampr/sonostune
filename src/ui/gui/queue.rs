@@ -24,9 +24,6 @@ use crate::i18n::msg;
 use crate::R;
 
 
-/// The least a track's button is worth next to the remove button. With less room the remove button goes under the track.
-const MIN_TRACK_WIDTH: f32 = 140.0;
-
 enum Job {
     Reload,
     Play(Snapshot, usize),
@@ -62,8 +59,13 @@ pub struct QueuePanel {
     busy: bool,
     /// Emptying was pressed once: waiting for the second press.
     confirm_clear: bool,
-    /// The phone: the track whose remove button was pressed once, waiting for the second press.
+    /// The desktop: the track whose remove button was pressed once, waiting for the second press.
     confirm_remove: Option<usize>,
+    /// The phone: the place of the row that is open, with Play from here and Remove under it. A new reading of the list closes it (the
+    /// place may hold another song now), and so does any change.
+    open_row: Option<usize>,
+    /// Only for a picture: the row was opened once.
+    picture_opened: bool,
     /// The name typed for a playlist. It stays until saving works.
     name: String,
     /// A save is out: the name is cleared when it worked.
@@ -135,7 +137,7 @@ impl QueuePanel {
                 ctx.request_repaint();
             }
         });
-        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, confirm_remove: None, name: String::new(), saving: false, taken: None, ended: false }
+        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, confirm_remove: None, open_row: None, picture_opened: false, name: String::new(), saving: false, taken: None, ended: false }
     }
 
     /// Take what the worker found. Returns what each change said, for the status line.
@@ -155,6 +157,8 @@ impl QueuePanel {
         for s in said {
             match s {
                 Said::Read(Ok(shown)) => {
+                    // the place may hold another song now: Remove must never sit under a song that was not the one tapped
+                    self.open_row = None;
                     self.shown = Some(shown);
                     self.problem = None;
                     self.busy = false;
@@ -183,18 +187,20 @@ impl QueuePanel {
         self.busy = true;
         self.confirm_clear = false;
         self.confirm_remove = None;
+        self.open_row = None;
         self.taken = None;
         self.saving = matches!(job, Job::Save(..));
         let _ = self.job_tx.send(job);
     }
 
-    /// The phone's screen: each track is a button that plays it, with a button beside it that takes it out. What
-    /// is read, and every change, is the same as in `ui`; moving, emptying and saving a playlist stay on the computer.
+    /// The phone's screen: each track is a row. A tap on a row opens it, with Play from here and Remove under it (a second tap on the row closes
+    /// it); nothing plays or goes by a tap on the row alone. What is read, and every change, is the same as in `ui`; moving, emptying and saving
+    /// a playlist stay on the computer.
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
         super::phone_chrome::screen_title(ui, &msg!("window-phone-queue"));
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
-            if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {
+            if super::phone_widgets::button(ui, &msg!("window-try-again")).clicked() {
                 self.send(Job::Reload);
             }
         }
@@ -211,49 +217,65 @@ impl QueuePanel {
         let mut job = None;
         ui.add_enabled_ui(!self.busy, |ui| {
             if snap.tracks.is_empty() {
-                ui.label(mono(msg!("window-queue-empty")));
-                ui.label(prose_sized(msg!("window-queue-empty-hint"), 12.0).color(MUTED));
+                // a screen of its own: what it is and what to do, not a list with a line missing
+                ui.add_space(24.0);
+                ui.label(prose_sized(msg!("window-phone-queue-empty"), 22.0).color(PAPER));
+                ui.add_space(8.0);
+                ui.label(prose_sized(msg!("window-phone-queue-empty-hint"), 14.0).color(MUTED));
+                ui.add_space(16.0);
             }
             for (i, t) in snap.tracks.iter().enumerate() {
                 let n = i + 1;
                 let playing = snap.current == Some(n);
-                let text = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
-                ui.horizontal_wrapped(|ui| {
-                    let gap = ui.spacing().item_spacing.x;
-                    let full = ui.available_width();
-                    // the remove button is as wide as its word, whole; the track gets what is left, and when that is too little for a
-                    // title the button goes under it
-                    let remove_text = msg!("window-queue-remove");
-                    let remove = super::theme::width_of(ui, mono_sized(&remove_text, 13.0)) + 2.0 * ui.spacing().button_padding.x + 2.0;
-                    let beside = full - remove - gap;
-                    let stacked = beside < MIN_TRACK_WIDTH;
-                    let width = if stacked { full } else { beside };
-                    if super::phone::list_button(ui, &text, width, playing).on_hover_text(msg!("window-queue-play-tip")).clicked() {
+                let open = self.open_row == Some(n);
+                let label = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
+                let row = super::phone_widgets::queue_row(ui, &n.to_string(), &pq::label(t), &pq::length(t), &label, playing, open).on_hover_text(msg!("window-phone-queue-row-tip"));
+                if row.clicked() {
+                    self.open_row = if open { None } else { Some(n) };
+                }
+                if open {
+                    ui.add_space(4.0);
+                    if super::phone_widgets::button(ui, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
                         job = Some(Job::Play(snap.clone(), n));
                     }
-                    // a finger lands on this one by accident: the first press asks
-                    let width = if stacked { full } else { remove };
-                    if super::phone::button_of_width(ui, &remove_text, width, self.confirm_remove == Some(n)).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
-                        self.confirm_remove = Some(n);
-                    }
-                });
-                ui.label(mono_sized(pq::length(t), 10.0).color(MUTED));
-                if self.confirm_remove == Some(n) {
-                    if super::phone::wide_button(ui, &msg!("window-phone-queue-yes-remove")).clicked() {
+                    ui.add_space(4.0);
+                    if super::phone_widgets::button(ui, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
                         job = Some(Job::Remove(snap.clone(), n));
                     }
-                    if super::phone::wide_button(ui, &msg!("window-queue-keep-it")).clicked() {
-                        self.confirm_remove = None;
-                    }
+                    ui.add_space(8.0);
                 }
             }
             ui.add_space(6.0);
-            if super::phone::wide_button(ui, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
+            if super::phone_widgets::button(ui, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
                 job = Some(Job::Reload);
             }
         });
         if let Some(j) = job {
             self.send(j);
+        }
+    }
+
+    /// Is a row of the phone's queue open, with its two buttons? Back closes it.
+    pub fn row_open(&self) -> bool {
+        self.open_row.is_some()
+    }
+
+    /// Close the open row.
+    pub fn close_row(&mut self) {
+        self.open_row = None;
+    }
+
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `row` opens the second row of the queue, `empty` empties the list.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        if looks.iter().any(|l| l == "empty") {
+            if let Some(shown) = &mut self.shown {
+                shown.snap.tracks.clear();
+                shown.snap.current = None;
+            }
+        }
+        if looks.iter().any(|l| l == "row") && self.shown.as_ref().is_some_and(|s| s.snap.tracks.len() > 1) && !self.picture_opened {
+            self.picture_opened = true;
+            self.open_row = Some(2);
         }
     }
 
@@ -389,64 +411,89 @@ mod tests {
         }
     }
 
+    fn show(q: &mut QueuePanel, window: &narrow::Window) -> narrow::Frame {
+        window.frame(vec![], &mut |ui| q.phone_ui(ui))
+    }
+
     #[test]
-    fn the_phone_screen_has_a_play_and_a_remove_button_for_each_track_in_a_narrow_window() {
+    fn the_phone_screen_has_one_row_for_each_track_and_nothing_else_until_a_row_is_opened() {
         let (_sp, mut q) = read(6);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        assert_eq!(frame.pressable.len(), 6 * 2 + 1, "two for each track, and reload");
+        let frame = show(&mut q, &window);
+        assert_eq!(frame.pressable.len(), 6 + 1, "a row for each track, and reload");
         assert_eq!(narrow::problem(&frame), None);
-        // the track and its remove button share a row without spilling over
         assert!(frame.pressable.iter().all(|r| r.right() <= narrow::WIDTH));
     }
 
     #[test]
-    fn tapping_a_track_plays_it() {
+    fn a_tap_on_a_track_opens_play_from_here_and_remove_and_plays_nothing() {
         let (sp, mut q) = read(4);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        // the third track is the fifth button: its own, after two for each of the tracks before it
-        window.tap(frame.pressable[4].center(), &mut |ui| q.phone_ui(ui));
+        let frame = show(&mut q, &window);
+        let before = sp.queue_log().len();
+        window.tap(frame.pressable[2].center(), &mut |ui| q.phone_ui(ui));
+        settle(&mut q);
+        assert_eq!(sp.queue_log().len(), before, "a tap on the row changes nothing: {:?}", sp.queue_log());
+        assert!(q.row_open());
+        let opened = show(&mut q, &window);
+        assert_eq!(opened.pressable.len(), frame.pressable.len() + 2, "play from here and remove, at that row");
+        assert_eq!(narrow::problem(&opened), None);
+        // they are under the third track and above the fourth
+        assert!(opened.pressable[3].top() > opened.pressable[2].bottom() && opened.pressable[5].top() > opened.pressable[4].bottom());
+        // a second tap on the row closes it again, and nothing was sent
+        window.tap(opened.pressable[2].center(), &mut |ui| q.phone_ui(ui));
+        assert!(!q.row_open());
+        assert_eq!(sp.queue_log().len(), before);
+        // open it again and play from here
+        let frame = show(&mut q, &window);
+        window.tap(frame.pressable[2].center(), &mut |ui| q.phone_ui(ui));
+        let opened = show(&mut q, &window);
+        window.tap(opened.pressable[3].center(), &mut |ui| q.phone_ui(ui));
         settle(&mut q);
         assert!(sp.queue_log().iter().any(|l| l.contains('3')), "{:?}", sp.queue_log());
+        assert!(!q.row_open(), "a change closes the row");
     }
 
     #[test]
-    fn the_remove_button_takes_out_that_track_only_after_a_second_press() {
+    fn remove_in_the_open_row_takes_out_that_track() {
         let (sp, mut q) = read(3);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        // the remove button of the second track asks first: nothing is removed
-        window.tap(frame.pressable[3].center(), &mut |ui| q.phone_ui(ui));
-        settle(&mut q);
-        assert_eq!(sp.queue().len(), 3);
-        let asked = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        assert_eq!(asked.pressable.len(), frame.pressable.len() + 2, "yes and keep");
-        assert_eq!(narrow::problem(&asked), None);
-        // keep: back as it was, still nothing removed
-        window.tap(asked.pressable[5].center(), &mut |ui| q.phone_ui(ui));
-        assert_eq!(q.confirm_remove, None);
-        assert_eq!(sp.queue().len(), 3);
-        let again = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        assert_eq!(again.pressable.len(), frame.pressable.len());
-        // ask again, then yes (the button right under the second track's row)
-        window.tap(again.pressable[3].center(), &mut |ui| q.phone_ui(ui));
-        let asked = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        window.tap(asked.pressable[4].center(), &mut |ui| q.phone_ui(ui));
+        let frame = show(&mut q, &window);
+        window.tap(frame.pressable[1].center(), &mut |ui| q.phone_ui(ui));
+        let opened = show(&mut q, &window);
+        window.tap(opened.pressable[3].center(), &mut |ui| q.phone_ui(ui));
         settle(&mut q);
         let left: Vec<_> = sp.queue().into_iter().map(|e| e.info.title).collect();
         assert_eq!(left, ["Old 0", "Old 2"]);
-        let after = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        assert_eq!(after.pressable.len(), 2 * 2 + 1);
+        assert_eq!(show(&mut q, &window).pressable.len(), 2 + 1);
     }
 
     #[test]
-    fn an_empty_queue_says_so_and_still_offers_reload() {
+    fn a_new_reading_of_the_list_closes_the_open_row_so_remove_never_sits_under_another_song() {
+        let (sp, mut q) = read(3);
+        let window = narrow::Window::new();
+        let frame = show(&mut q, &window);
+        window.tap(frame.pressable[1].center(), &mut |ui| q.phone_ui(ui));
+        assert!(q.row_open());
+        // the queue changed in the Sonos app: the next reading puts other songs at these places
+        sp.fill_queue(5);
+        q.busy = true;
+        q.job_tx.send(Job::Reload).unwrap();
+        settle(&mut q);
+        assert!(!q.row_open());
+        assert_eq!(show(&mut q, &window).pressable.len(), 5 + 1);
+    }
+
+    #[test]
+    fn an_empty_queue_has_a_screen_of_its_own_with_reload() {
         let (_sp, mut q) = read(0);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
+        let frame = show(&mut q, &window);
         assert_eq!(frame.pressable.len(), 1);
         assert_eq!(narrow::problem(&frame), None);
+        assert!(frame.text.contains(&msg!("window-phone-queue-empty")) && frame.text.contains(&msg!("window-phone-queue-empty-hint")), "{}", frame.text);
+        // the hint does not send a phone to "queue a folder", which it has not got
+        assert!(!msg!("window-phone-queue-empty-hint").contains("folder"));
     }
 
     #[test]

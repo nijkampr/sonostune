@@ -1923,3 +1923,55 @@ fn sleep_screen() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+// --- Queue (#284): a tap on a song opens its row, and Back closes the row before it goes a page back
+
+#[test]
+fn back_closes_an_open_queue_row_before_it_leaves_the_queue() {
+    in_a_copy_of_the_program("back_closes_an_open_queue_row_before_it_leaves_the_queue", queue_back);
+}
+
+fn queue_back() {
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Queue);
+    let mut problems = Vec::new();
+    let dp = (400.0, 1600.0);
+    let window = narrow::Window::new();
+    let (mut frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    // the demo's queue is read by a worker a moment after the window opens
+    let until = Instant::now() + Duration::from_secs(5);
+    while !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.starts_with("2  "))) && Instant::now() < until {
+        frame = drawn(&window, &mut app, dp, 2);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let row = frame.nodes.iter().filter_map(|n| n.label()).find(|l| l.starts_with("2  ")).map(String::from);
+    let Some(row) = row else { panic!("the queue has no second song: {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>()) };
+    let frame = finger(&window, &mut app, dp, &frame, &row).unwrap();
+    let (play_here, remove) = (msg!("window-phone-queue-play-here"), msg!("window-queue-remove"));
+    if named(&frame, &play_here).is_none() || named(&frame, &remove).is_none() {
+        problems.push("a tap on a song did not open Play from here and Remove".to_string());
+    }
+    if !session_of(&mut app).question_open(window.context()) {
+        problems.push("an open row is not something for Back to close".to_string());
+    }
+    let pressed = super::back::press();
+    let frame = until_drawn(&window, &mut app, dp, |f, _| named(f, &play_here).is_none());
+    if !pressed || named(&frame, &play_here).is_some() || session_of(&mut app).screen() != Screen::Queue {
+        problems.push(format!("Back did not close the row and stay on the queue (pressed {pressed}, screen {:?})", session_of(&mut app).screen()));
+    }
+    // the next Back goes a page back
+    super::back::press();
+    drawn(&window, &mut app, dp, 2);
+    if session_of(&mut app).screen() != Screen::Playing {
+        problems.push(format!("the second Back did not leave the queue: {:?}", session_of(&mut app).screen()));
+    }
+    // an open row that was left behind is no question on another page
+    session_of(&mut app).open_screen(Screen::Sound);
+    if session_of(&mut app).question_open(window.context()) {
+        problems.push("a queue row is a question on Sound".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

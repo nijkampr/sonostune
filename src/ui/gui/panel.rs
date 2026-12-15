@@ -1605,7 +1605,7 @@ impl Session {
     /// Is a question or a menu open that Back should close first? The questions the window asks (replace the queue, interrupt another app's
     /// session, close anyway, the restore preview) and a menu that is open (join, move, line-in).
     pub(super) fn question_open(&self, ctx: &egui::Context) -> bool {
-        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
+        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
     }
 
     /// What Back does with an open question: the answer is no, and the person stays on the page. A menu is closed.
@@ -1622,6 +1622,8 @@ impl Session {
             self.removing.close();
             return;
         }
+        // a row of the queue that is open on the phone
+        self.queue_panel.close_row();
         self.quit_asked = false;
     }
 
@@ -1827,6 +1829,7 @@ impl Session {
     /// puts up the question about removing the first of them.
     fn for_a_picture(&mut self) {
         self.strip.for_a_picture(&self.looks);
+        self.queue_panel.for_a_picture(&self.looks);
         if self.looks.iter().any(|l| l == "own") {
             self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
             if self.looks.iter().any(|l| l == "ask") && !self.picture_asked {
