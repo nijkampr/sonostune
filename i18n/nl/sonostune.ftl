@@ -4558,7 +4558,10 @@ blind-winner = Je gaf de voorkeur aan { $name } op { $value }.
 blind-no-winner-stopped = Je stopte eerder, dus er is geen winnaar.
 blind-no-winner-tie = Het was gelijk, dus er is geen winnaar.
 # { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when a lead like that can easily come from luck.
-blind-no-preference = Geen duidelijke voorkeur. { $votes } van { $of } stemmen gingen naar { $value }, en dat zijn te weinig stemmen om toeval uit te sluiten. Doe de test opnieuw met meer rondes, of vertrouw op je oren.
+blind-no-preference = { $of ->
+    [one] Geen duidelijke voorkeur. { $votes } van { $of } stem ging naar { $value }, en dat is te weinig om toeval uit te sluiten. Doe de test opnieuw, of vertrouw op je oren.
+   *[other] Geen duidelijke voorkeur. { $votes } van { $of } stemmen gingen naar { $value }, en dat is te weinig om toeval uit te sluiten. Doe de test opnieuw, of vertrouw op je oren.
+  }
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was }, voer je { $command } uit.
 # { $name } is a setting and { $was } the value it is back to.

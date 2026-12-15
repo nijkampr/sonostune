@@ -3,7 +3,7 @@
 use super::tracklist::shuffle;
 use super::Value;
 
-/// The fewest and the most rounds. Five is the fewest where all the votes one way (1 in 32) is more than luck: with three or
+/// The fewest and the most rounds. Five is the fewest where all the votes one way (1 in 32 for a named side, 1 in 16 for either) is more than luck: with three or
 /// four rounds, even every vote the same way happens by chance too often to name a preference. Ten is as long as anyone keeps
 /// listening.
 pub const MIN_ROUNDS: usize = 5;
@@ -85,7 +85,7 @@ impl Tally {
         self.first + self.second
     }
 
-    /// Could the lead be luck? Five rounds all one way is rare when each answer is a coin toss (1 in 32); three of five, or
+    /// Could the lead be luck? Five rounds all one way is rare when each answer is a coin toss (1 in 32 for the side that leads, 1 in 16 for either side; the rule asks about the side that leads); three of five, or
     /// all of three, is not. A tie has no lead, so nothing to explain by luck.
     pub fn could_be_luck(&self) -> bool {
         self.winner().is_some() && !super::chance::beyond_luck(self.votes(), self.first.max(self.second), 0.5)

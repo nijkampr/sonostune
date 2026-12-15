@@ -353,9 +353,9 @@ mod tests {
 
     #[test]
     fn the_table_and_the_margin_come_from_the_same_roll_off() {
-        for corner in [0.0, 100.0] {
-            let r = heard(shelves()[3].1, 8.0, corner);
-            let Verdict::Clear { index, better_db } = r.verdict else { continue };
+        for (name, reach) in shelves() {
+            let r = heard(reach, 8.0, 0.0);
+            let Verdict::Clear { index, better_db } = r.verdict else { panic!("{name}: {:?}", r.verdict) };
             let best = r.rows[index].uneven_db;
             let next = r.rows.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, x)| x.uneven_db).fold(f64::INFINITY, f64::min);
             assert!((next - best - better_db).abs() < 1e-9, "{best} {next} {better_db}");

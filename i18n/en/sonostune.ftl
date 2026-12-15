@@ -4548,7 +4548,10 @@ blind-winner = You preferred { $name } at { $value }.
 blind-no-winner-stopped = You stopped early, so there is no winner.
 blind-no-winner-tie = It was a tie, so there is no winner.
 # { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when that many votes are too few to rule out luck.
-blind-no-preference = No clear preference. { $votes } of { $of } votes went to { $value }, which is too few votes to rule out luck. Run the test again with more rounds, or trust your ears.
+blind-no-preference = { $of ->
+    [one] No clear preference. { $votes } of { $of } vote went to { $value }, which is too few to rule out luck. Run the test again, or trust your ears.
+   *[other] No clear preference. { $votes } of { $of } votes went to { $value }, which is too few to rule out luck. Run the test again, or trust your ears.
+  }
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = { $name } stays at { $value }. To go back to { $was }, run { $command }.
 # { $name } is a setting and { $was } the value it is back to.

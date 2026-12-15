@@ -539,6 +539,23 @@ mod tests {
     }
 
     #[test]
+    fn one_vote_among_rounds_with_no_difference_reads_in_the_singular() {
+        let c = Change::levels(Setting::Bass, -2, 3).unwrap();
+        let (sp, store) = (playing(), MemStore::default());
+        let mut j = script(&sp, c, 7, 5);
+        let first_letter = if plan(5, 7)[0] { Label::B } else { Label::A };
+        let mut answers: VecDeque<Option<Answer>> = VecDeque::new();
+        answers.push_back(Some(Answer::Prefer(first_letter)));
+        answers.extend((0..4).map(|_| Some(Answer::Same)));
+        j.scripted = Some(answers);
+        let out = run(&sp, &store, &opts(c, 5, 7), &mut j).unwrap();
+        assert_eq!((out.tally.first, out.tally.second, out.tally.same), (1, 0, 4));
+        let text = reveal(&out).join("\n");
+        assert!(text.contains("1 of 1 vote went to") && !text.contains("1 of 1 votes"), "{text}");
+        assert!(text.contains("Run the test again, or trust your ears.") && !text.contains("more rounds"), "{text}");
+    }
+
+    #[test]
     fn a_tie_has_no_winner_to_keep_and_the_setting_goes_back() {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();

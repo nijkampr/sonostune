@@ -1181,7 +1181,7 @@ struct Compare {
     bands_too_quiet: usize,
     bands_without_wobble: usize,
     bands_in_one_file: usize,
-    /// True when some bands changed, but no more than luck alone gives with this many bands: one or two can be chance.
+    /// True when a few bands changed, but too few to rule out chance.
     changes_within_chance: bool,
     bands: Vec<BandItem>,
     skipped_files: Vec<String>,
