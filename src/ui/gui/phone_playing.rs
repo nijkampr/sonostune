@@ -50,6 +50,19 @@ pub fn per_row_for(ui: &egui::Ui, names: &[String], compact: bool, width: f32) -
     }
 }
 
+/// The space to leave above the profile rows so that the foot of the first screenful falls between two rows and not through one. `room` is the height
+/// from the top of the rows to the foot of the page (the page at its start), `rows` how many rows there are. Nothing when all of them fit.
+pub fn fold_pad(room: f32, rows: usize) -> f32 {
+    let pitch = TOUCH + PROFILE_GAP;
+    if rows == 0 || rows as f32 * pitch - PROFILE_GAP <= room || room <= 0.0 {
+        return 0.0;
+    }
+    room - (room / pitch).floor() * pitch
+}
+
+/// The space between two rows of profile buttons.
+const PROFILE_GAP: f32 = 8.0;
+
 pub fn rows(profiles: usize, per_row: usize) -> usize {
     profiles.div_ceil(per_row.max(1))
 }
@@ -236,6 +249,9 @@ pub struct Reply {
     pub toggle_check: bool,
 }
 
+/// The profiles of your own that `SONOSTUNE_LOOK=own` shows (on Playing and on Sound).
+pub const OWN_FOR_PICTURE: [&str; 5] = ["Evening", "Cooking", "Friends round", "Sunday morning", "Late film"];
+
 /// Make the screen look like a state the demo does not have, for a picture (`SONOSTUNE_LOOK=tv,muted,own,notice`, only with `SONOSTUNE_SHOT`). The
 /// words: tv, nothing, loading, gone, muted, own (five made-up profiles of your own, never saved) and notice.
 pub fn look_for_picture(m: &mut Model, looks: &[String]) {
@@ -270,7 +286,11 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
                     v.muted = true;
                 }
             }
-            "own" => m.profiles.extend(["Evening", "Cooking", "Friends round", "Sunday morning", "Late film"].map(String::from)),
+            "own" => {
+                // (the window itself may have them already, from `SONOSTUNE_LOOK=own` on its list of saved profiles)
+                let missing: Vec<String> = OWN_FOR_PICTURE.iter().filter(|n| !m.profiles.iter().any(|p| p == *n)).map(|n| n.to_string()).collect();
+                m.profiles.extend(missing);
+            }
             "notice" => m.notice = Some(msg!("window-profile-changed", name = "Sunday morning")),
             _ => {}
         }
@@ -408,14 +428,25 @@ struct NoticePlace {
 
 /// It stays inside `view` (the part of the page that is in sight, also when the page is scrolled), and where it is as tall as the block under it
 /// (`at_least`, the very large text) it covers that block whole, so no line of it is cut in half at the notice's edge.
-fn notice_over(ctx: &egui::Context, place: NoticePlace, text: &str, undo: (bool, bool), r: &mut Reply) {
+fn notice_over(ctx: &egui::Context, place: NoticePlace, text: &str, undo: (bool, bool), r: &mut Reply) -> f32 {
     let NoticePlace { at, width, view, at_least } = place;
     let at = pos2(at.x.clamp(view.left(), (view.right() - width).max(view.left())), at.y.max(view.top()));
-    egui::Area::new(egui::Id::NULL.with("player-notice-area")).order(egui::Order::Foreground).fixed_pos(at).constrain_to(view).interactable(true).show(ctx, |ui| {
+    let shown = egui::Area::new(egui::Id::NULL.with("player-notice-area")).order(egui::Order::Foreground).fixed_pos(at).constrain_to(view).interactable(true).show(ctx, |ui| {
         ui.set_width(width.min(view.width()));
         ui.spacing_mut().item_spacing.y = 0.0;
         notice(ui, text, undo.0, undo.1, at_least, r);
     });
+    shown.response.rect.height()
+}
+
+/// Where the notice goes: the first of these places that covers none of `keep_clear` (the progress, the transport and the volume: what a finger
+/// reaches for), else the one that covers the least of it. The notice is `height` tall and `width` wide.
+pub fn notice_place(candidates: &[egui::Pos2], width: f32, height: f32, keep_clear: Option<Rect>) -> egui::Pos2 {
+    let covered = |at: egui::Pos2| keep_clear.map_or(0.0, |k| {
+        let i = Rect::from_min_size(at, vec2(width, height)).intersect(k);
+        if i.is_positive() { i.width() * i.height() } else { 0.0 }
+    });
+    candidates.iter().copied().min_by(|a, b| covered(*a).total_cmp(&covered(*b))).unwrap_or(egui::Pos2::ZERO)
 }
 
 /// The plate says the title itself, large, where there is no picture and it is big enough; then the line under it does not say it again.
@@ -732,6 +763,7 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
         });
         let block_bottom = ui.cursor().top();
         let enabled = m.enabled;
+        let mut controls = (ui.cursor().top(), ui.cursor().top());
         ui.add_enabled_ui(enabled, |ui| {
             if let Some(p) = &m.progress {
                 progress(ui, p, compact, &mut r);
@@ -758,7 +790,17 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
                 }
                 Err(fixed) => sentence(ui, fixed, false),
             }
-            ui.add_space(12.0);
+            controls.1 = ui.cursor().top();
+            // where the page's first screenful ends must not be in the middle of a row: the space above the rows is what puts it between two
+            let pad_key = egui::Id::NULL.with("player-fold-pad");
+            let was: f32 = ui.data(|d| d.get_temp(pad_key)).unwrap_or(0.0);
+            let room = ui.clip_rect().height() - (ui.cursor().top() + 12.0 - start);
+            let pad = fold_pad(room, n_rows);
+            if (pad - was).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(pad_key, pad));
+                ctx.request_repaint();
+            }
+            ui.add_space(12.0 + was);
             if let Some(i) = phone_widgets::profile_buttons(ui, &m.profiles, per) {
                 r.profile = Some(m.profiles[i].clone());
             }
@@ -777,10 +819,22 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
         }
         if let Some(n) = &m.notice {
             let view = ui.clip_rect();
-            let at = pos2(notice_at.x, notice_at.y.max(view.top()));
+            // its height from the last frame: where it goes depends on it
+            let key = egui::Id::NULL.with("player-notice-height");
+            let height: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(TOUCH + 8.0);
+            let natural = pos2(notice_at.x, notice_at.y.max(view.top()));
+            // the page scrolled: the notice stays in view, but never on the progress, the transport or the volume. Under the bar of the page, at
+            // its foot, it covers the profiles at worst.
+            let low = pos2(notice_at.x, (view.bottom() - height).max(view.top()));
+            let keep_clear = (controls.0 < controls.1).then(|| Rect::from_min_max(pos2(view.left(), controls.0), pos2(view.right(), controls.1)));
+            let at = notice_place(&[natural, low], notice_width, height, keep_clear);
             // the block under the notice is covered whole at the very large text: its lines are small and a cut one would be read as a mistake
-            let cover_it = if compact { (block_bottom - at.y).max(0.0) } else { 0.0 };
-            notice_over(&ctx, NoticePlace { at: notice_at, width: notice_width, view, at_least: cover_it }, n, (m.undo_offered, m.undo_enabled), &mut r);
+            let cover_it = if compact && at == natural { (block_bottom - at.y).max(0.0) } else { 0.0 };
+            let h = notice_over(&ctx, NoticePlace { at, width: notice_width, view, at_least: cover_it }, n, (m.undo_offered, m.undo_enabled), &mut r);
+            if (h - height).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(key, h));
+                ctx.request_repaint();
+            }
         }
     });
     r
@@ -803,6 +857,25 @@ mod tests {
         let at = |rows: usize| cover_side(600.0, 400.0, 300.0 + 56.0 * rows as f32);
         assert_eq!((at(0), at(1), at(2)), (300.0, 244.0, 188.0));
         assert_eq!(at(3), 160.0, "and the floor holds");
+    }
+
+    #[test]
+    fn the_foot_of_the_first_screenful_falls_between_two_rows_of_profiles() {
+        let pitch = TOUCH + PROFILE_GAP;
+        // everything fits: nothing is added
+        assert_eq!(fold_pad(300.0, 4), 0.0);
+        assert_eq!(fold_pad(0.0, 3), 0.0);
+        assert_eq!(fold_pad(100.0, 0), 0.0);
+        // it does not fit: the rows end up either wholly above the foot or wholly below it
+        for room in [60.0, 99.0, 100.0, 120.0, 150.0, 200.0, 233.5, 300.0] {
+            let rows = 9;
+            let pad = fold_pad(room, rows);
+            assert!((0.0..pitch).contains(&pad), "{room}: {pad}");
+            for k in 0..rows {
+                let (top, bottom) = (pad + k as f32 * pitch, pad + k as f32 * pitch + TOUCH);
+                assert!(bottom <= room + 0.001 || top >= room - 0.001, "room {room}, pad {pad}: row {k} ({top}..{bottom}) is cut by the foot");
+            }
+        }
     }
 
     #[test]

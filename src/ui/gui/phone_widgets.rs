@@ -109,6 +109,26 @@ fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
     }
 }
 
+fn fling_id() -> egui::Id {
+    egui::Id::NULL.with("page-fling")
+}
+
+/// The page goes on scrolling after a finger that began on a slider's thumb scrolled it and let go (the page's own drag keeps going by itself, the
+/// thumb's does not). Called once a frame inside the page; it uses the same slow-down as the page's own scrolling, and a new touch stops it.
+pub fn keep_flinging(ui: &mut egui::Ui) {
+    let Some(speed) = ui.data(|d| d.get_temp::<f32>(fling_id())) else { return };
+    let kinetic = ui.spacing().scroll.kinetic;
+    let (dt, down) = ui.input(|i| (i.stable_dt.min(0.1), i.pointer.any_down()));
+    if down || kinetic.decay_time <= 0.0 || speed.abs() * kinetic.decay_time < kinetic.stop_distance {
+        ui.data_mut(|d| d.remove::<f32>(fling_id()));
+        return;
+    }
+    let slower = speed * (-dt / kinetic.decay_time).exp();
+    ui.scroll_with_delta_animation(egui::vec2(0.0, kinetic.decay_time * (speed - slower)), egui::style::ScrollAnimation::none());
+    ui.data_mut(|d| d.insert_temp(fling_id(), slower));
+    ui.request_repaint();
+}
+
 /// A slider with a minus and a plus at its ends. The name and the value stand above it in one style. While the thumb is held, a ring
 /// stands around it and the value stands again above the finger. The thumb stays white: blue only means that something is playing.
 ///
@@ -197,6 +217,12 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
             }
             grab = Some(state);
         }
+    }
+    // a finger that scrolled the page from the thumb and let go: the page goes on with the speed it had, like it does for a finger that began beside the slider
+    if thumb.drag_stopped() && matches!(grab, Some(Grab::Scroll)) {
+        let speed = ui.input(|i| i.pointer.velocity().y);
+        ui.data_mut(|d| d.insert_temp(fling_id(), speed));
+        ui.request_repaint();
     }
     if thumb.drag_stopped() || (!thumb.dragged() && !thumb.drag_started()) {
         grab = None;
@@ -323,15 +349,20 @@ fn step_button(ui: &egui::Ui, r: &Response, plus: bool, at_limit: bool) {
 pub fn switch(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
     let width = ui.available_width();
     let word = |on: bool| mono_sized(if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, 12.0).color(MUTED);
-    let word_room = width_of(ui, word(true)).max(width_of(ui, word(false)));
-    let label = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - word_room - SWITCH.x - 3.0 * SIDE).max(24.0)));
-    let height = (label.size().y + 16.0).max(TOUCH);
+    let (beside, widest) = switch_room(ui, name, width);
+    // no word of the label may break: when its widest word does not fit beside the state and the switch, the label has a full-width line
+    // of its own and the state and the switch go under it
+    // (a label that would need more than two short lines beside them has the line of its own too)
+    let stacked = widest > beside || galley(ui, prose_sized(name, 16.0), Some(beside)).rows.len() > 2;
+    let label = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(if stacked { width.max(24.0) } else { beside }));
+    let height = if stacked { label.size().y + 8.0 + SWITCH.y + 12.0 } else { (label.size().y + 16.0).max(TOUCH) };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
-    painter.galley(egui::pos2(rect.left(), rect.center().y - label.size().y / 2.0), label, PAPER);
-    let track = Rect::from_center_size(egui::pos2(rect.right() - SWITCH.x / 2.0, rect.center().y), SWITCH);
+    let (label_y, line_y) = if stacked { (rect.top() + 4.0, rect.bottom() - 6.0 - SWITCH.y / 2.0) } else { (rect.center().y - label.size().y / 2.0, rect.center().y) };
+    painter.galley(egui::pos2(rect.left(), label_y), label, PAPER);
+    let track = Rect::from_center_size(egui::pos2(rect.right() - SWITCH.x / 2.0, line_y), SWITCH);
     let word = galley(ui, word(on), None);
-    painter.galley(egui::pos2(track.left() - SIDE - word.size().x, rect.center().y - word.size().y / 2.0), word, MUTED);
+    painter.galley(egui::pos2(track.left() - SIDE - word.size().x, line_y - word.size().y / 2.0), word, MUTED);
     painter.rect(track, 2, if on { PAPER } else { INK }, Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let knob = Vec2::splat(SWITCH.y - 8.0);
     let knob_x = if on { track.right() - 4.0 - knob.x / 2.0 } else { track.left() + 4.0 + knob.x / 2.0 };
@@ -341,6 +372,16 @@ pub fn switch(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, name));
     r
+}
+
+/// The width a switch row of this `width` gives its label when the state and the switch sit beside it, and the width of the label's widest word.
+fn switch_room(ui: &egui::Ui, name: &str, width: f32) -> (f32, f32) {
+    let on = mono_sized(msg!("window-switch-on"), 12.0);
+    let off = mono_sized(msg!("window-switch-off"), 12.0);
+    let word_room = width_of(ui, on).max(width_of(ui, off));
+    let beside = (width - word_room - SWITCH.x - 3.0 * SIDE).max(24.0);
+    let widest = name.split_whitespace().map(|w| width_of(ui, prose_sized(w, 16.0))).fold(0.0, f32::max);
+    (beside, widest)
 }
 
 /// A joined row of choices, one of them selected (white, with dark text). Returns the one that was tapped. When the words do not fit
@@ -436,8 +477,9 @@ pub fn list_row(ui: &mut egui::Ui, label: &str) -> Response {
 
 /// Words with a line under them, for what is not the main thing on the screen (Undo, Save): 48 points tall, as wide as the words.
 pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
-    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), None);
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(TOUCH), TOUCH), Sense::click());
+    // wraps when the words are wider than the page (the largest text, a long translation)
+    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some(ui.available_width()));
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(TOUCH), g.size().y.max(TOUCH)), Sense::click());
     let painter = ui.painter();
     let at = egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0);
     let line = at.y + g.size().y + 3.0;
@@ -449,14 +491,92 @@ pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
     r
 }
 
+/// Less room than this beside a queue title and the length goes under the title.
+const TIME_BESIDE_MIN: f32 = 140.0;
+
+/// A row of the queue: its place, the track and its length, 64 tall. The track that plays has a bar at its left edge and a lighter ground (never
+/// blue: blue is the play button); a row that is open has the lighter ground too. A screen reader hears `label`.
+pub fn queue_row(ui: &mut egui::Ui, place: &str, title: &str, time: &str, label: &str, playing: bool, open: bool) -> Response {
+    let width = ui.available_width();
+    let (pg, tg) = (galley(ui, mono_sized(place, 12.0).color(MUTED), None), galley(ui, mono_sized(time, 12.0).color(MUTED), None));
+    let place_room = 36.0;
+    let beside = (width - place_room - tg.size().x - 3.0 * SIDE).max(24.0);
+    // with little room beside the title (the largest text) the length goes under it and the title gets the whole width
+    let under = beside < TIME_BESIDE_MIN;
+    let text_room = if under { (width - place_room - 2.0 * SIDE).max(24.0) } else { beside };
+    // a long title wraps (the largest text has little room): the row grows, no title is cut
+    let name = galley(ui, prose_sized(title, 16.0).color(PAPER), Some(text_room));
+    let below = if under { tg.size().y + 4.0 } else { 0.0 };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (name.size().y + below + 24.0).max(64.0)), Sense::click());
+    let painter = ui.painter();
+    if playing || open {
+        painter.rect_filled(rect, 0, INK_2);
+    }
+    if playing {
+        painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0, PAPER);
+    }
+    painter.galley(egui::pos2(rect.left() + SIDE, rect.center().y - pg.size().y / 2.0), pg, MUTED);
+    let text_top = rect.center().y - (name.size().y + below) / 2.0;
+    let name_bottom = text_top + name.size().y;
+    painter.galley(egui::pos2(rect.left() + SIDE + place_room, text_top), name, PAPER);
+    if under {
+        painter.galley(egui::pos2(rect.left() + SIDE + place_room, name_bottom + 4.0), tg, MUTED);
+    } else {
+        painter.galley(egui::pos2(rect.right() - SIDE - tg.size().x, rect.center().y - tg.size().y / 2.0), tg, MUTED);
+    }
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    focus_ring(ui, &r, rect);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    r
+}
+
+/// A row with a name at the left (it wraps when it is long) and a word with a line under it at the right, for something to do with that name
+/// (Remove). At least 48 points tall. The returned response is the word's; a screen reader hears `about` for it, which names what it is about.
+pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str) -> Response {
+    let width = ui.available_width();
+    let ag = galley(ui, prose_sized(action, 16.0).color(PAPER), None);
+    let room = ag.size().x.max(TOUCH);
+    let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - room - 16.0).max(24.0)));
+    let height = (ng.size().y + 16.0).max(TOUCH);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let edge = rect.right();
+    let hit = Rect::from_min_size(egui::pos2(edge - room, rect.top()), egui::vec2(room, height));
+    let r = ui.interact(hit, ui.make_persistent_id(("name-action", name)), Sense::click());
+    let painter = ui.painter();
+    painter.galley(egui::pos2(rect.left(), rect.center().y - ng.size().y / 2.0), ng, PAPER);
+    let at = egui::pos2(edge - ag.size().x, rect.center().y - ag.size().y / 2.0);
+    painter.hline(at.x..=at.x + ag.size().x, at.y + ag.size().y + 3.0, Stroke::new(1.0, if r.is_pointer_button_down_on() { PAPER } else { EDGE }));
+    painter.galley(at, ag, PAPER);
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    focus_ring(ui, &r, hit);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, about));
+    r
+}
+
 /// A button as wide as the screen with its words at the left: outlined in EDGE, so the outline is a line a person can see.
 pub fn button(ui: &mut egui::Ui, label: &str) -> Response {
+    button_looking(ui, label, false)
+}
+
+/// The same button filled in white with dark words, the look of a picked choice: for the answer that is the safe one of a question.
+pub fn button_filled(ui: &mut egui::Ui, label: &str) -> Response {
+    button_looking(ui, label, true)
+}
+
+fn button_looking(ui: &mut egui::Ui, label: &str, filled: bool) -> Response {
     let width = ui.available_width();
-    let g = galley(ui, mono_sized(label, 13.0).color(PAPER), Some((width - 28.0).max(24.0)));
+    let g = galley(ui, mono_sized(label, 13.0).color(if filled { INK } else { PAPER }), Some((width - 28.0).max(24.0)));
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
     let painter = ui.painter();
-    painter.rect(rect, 2, if r.is_pointer_button_down_on() { LINE } else { INK }, Stroke::new(1.0, if r.hovered() { MUTED } else { EDGE }), StrokeKind::Inside);
-    painter.galley(egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, PAPER);
+    let (fill, stroke) = if filled {
+        (if r.is_pointer_button_down_on() { MUTED } else { PAPER }, PAPER)
+    } else {
+        (if r.is_pointer_button_down_on() { LINE } else { INK }, if r.hovered() { MUTED } else { EDGE })
+    };
+    painter.rect(rect, 2, fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    painter.galley(egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, if filled { INK } else { PAPER });
     focus_ring(ui, &r, rect);
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
@@ -489,6 +609,78 @@ pub fn scroll_fade(ui: &egui::Ui, view: Rect, offset: f32, content: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_queue_row_with_little_room_puts_the_length_under_the_title() {
+        use crate::ui::gui::phone::narrow;
+        let row = |width: f32| {
+            let window = narrow::Window::sized(2.0);
+            narrow::settled(&window, width, &mut |ui| {
+                queue_row(ui, "1", "A Rather Long Title Of A Song", "3:12", "1  A Rather Long Title Of A Song", false, false);
+            })
+        };
+        let find = |frame: &narrow::Frame, text: &str| frame.words.iter().filter(|(_, t)| t == text).map(|(r, _)| *r).collect::<Vec<_>>();
+        let small = row(180.0);
+        let time = find(&small, "3:12");
+        let title: Vec<_> = small.words.iter().filter(|(_, t)| t != "3:12" && t != "1").map(|(r, _)| *r).collect();
+        assert!(!time.is_empty() && !title.is_empty(), "{:?}", small.words);
+        let bottom = title.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
+        assert!(time[0].top() >= bottom - 0.5, "the length is under the title: {:?}", small.words);
+        assert!(title.iter().all(|r| r.right() <= 180.0), "and the title has the width: {:?}", small.words);
+        // with room the length stays at the right of the title
+        let wide = row(400.0);
+        let time = find(&wide, "3:12")[0];
+        let title: Vec<_> = wide.words.iter().filter(|(_, t)| t != "3:12" && t != "1").map(|(r, _)| *r).collect();
+        assert!(title.iter().all(|r| r.right() <= time.left()), "{:?}", wide.words);
+    }
+
+    #[test]
+    fn a_switch_row_never_breaks_a_word_of_its_label_at_any_width() {
+        use crate::ui::gui::phone::narrow;
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                for width in [180.0_f32, 196.0, 240.0, 316.0] {
+                    let window = narrow::Window::sized(2.0);
+                    // a label whose widest word is a little too wide to sit beside the state and the switch: measured here with the
+                    // same fonts as the row, so a font that is narrower than a phone's cannot hide it
+                    let mut name = String::from("Loudness");
+                    let mut measured = (0.0, 0.0);
+                    narrow::settled(&window, width, &mut |ui| {
+                        measured = switch_room(ui, &name, ui.available_width());
+                    });
+                    while measured.1 <= measured.0 && name.len() < 60 {
+                        name.push('s');
+                        narrow::settled(&window, width, &mut |ui| {
+                            measured = switch_room(ui, &name, ui.available_width());
+                        });
+                    }
+                    assert!(measured.1 > measured.0 && measured.1 < width - 24.0, "{language} {width}: a word of {} for room of {} in a page of {width}", measured.1, measured.0);
+                    let frame = narrow::settled(&window, width, &mut |ui| {
+                        switch(ui, &name, true);
+                    });
+                    let label: Vec<_> = frame.words.iter().filter(|(_, t)| name.starts_with(t.as_str()) && t.len() > 3).collect();
+                    assert!(label.iter().any(|(_, t)| *t == name), "{language} {width}: the word \"{name}\" is broken: {:?}", frame.words);
+                    let state = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-switch-on"))).expect("the state word");
+                    let (at, _) = label.iter().find(|(_, t)| *t == name).unwrap();
+                    assert!(state.0.top() >= at.bottom() - 0.5, "{language} {width}: the state and the switch go under the label");
+                    // a label that would take many short lines beside the state and the switch is stacked too
+                    let frame = narrow::settled(&window, width, &mut |ui| {
+                        switch(ui, "Fade out over the last five minutes of the timer", true);
+                    });
+                    let state = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-switch-on"))).unwrap();
+                    let label_bottom = frame.words.iter().filter(|(_, t)| !t.eq_ignore_ascii_case(&msg!("window-switch-on"))).map(|(r, _)| r.bottom()).fold(f32::MIN, f32::max);
+                    assert!(state.0.top() >= label_bottom - 0.5 || width >= 316.0, "{language} {width}: a long label is stacked: {:?}", frame.words);
+                    // and a short label stays beside them
+                    let frame = narrow::settled(&window, width.max(240.0), &mut |ui| {
+                        switch(ui, "Night", false);
+                    });
+                    let night = frame.words.iter().find(|(_, t)| t == "Night").unwrap();
+                    let state = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-switch-off"))).unwrap();
+                    assert!(state.0.top() < night.0.bottom(), "{language}: a short label has the state beside it");
+                }
+            });
+        }
+    }
+
     use super::*;
     use eframe::egui::{accesskit, epaint::Shape, Event, Modifiers, PointerButton, RawInput};
 
@@ -524,6 +716,7 @@ mod tests {
             let mut out = self.ctx.run_ui(input, |ui| {
                 crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
                 let area = egui::ScrollArea::vertical().id_salt("page").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource::DRAG).show(ui, |ui| {
+                    keep_flinging(ui);
                     ui.add_space(30.0);
                     let at = ui.cursor().min;
                     let r = slider(ui, "bass", &mut value, -10, 10, SHOW);
@@ -787,6 +980,57 @@ mod tests {
         b.release(from);
         assert_ne!(b.value, 2, "sideways moves the thumb");
         assert_eq!(b.offset, 0.0, "and leaves the page");
+    }
+
+    /// A swipe up that ends with the finger still moving, from here, and how far the page is after 30 frames more.
+    fn flung_from(start: impl Fn(&Bench) -> Pos2) -> (f32, f32) {
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let from = start(&b);
+        b.press(from);
+        for step in 1..=10 {
+            b.moved(egui::pos2(from.x + 1.0, from.y - 12.0 * step as f32));
+        }
+        let end = egui::pos2(from.x + 1.0, from.y - 120.0);
+        b.frame(vec![pointer(end, false)]);
+        let at_release = b.offset;
+        for _ in 0..30 {
+            b.frame(vec![]);
+        }
+        (at_release, b.offset)
+    }
+
+    #[test]
+    fn a_fling_that_starts_on_the_thumb_scrolls_on_like_one_that_starts_beside_the_slider() {
+        let (_, beside) = flung_from(|b| {
+            let lay = b.lay();
+            egui::pos2(x_of(-8, -10, 10, lay.left, lay.right), b.row.center().y)
+        });
+        let (released, from_thumb) = flung_from(|b| b.thumb());
+        assert!(beside > released, "a fling beside the slider goes on after the finger left");
+        assert!(from_thumb > released + 50.0, "the page went on after the finger left the thumb: {released} then {from_thumb}");
+        assert!((from_thumb - beside).abs() < 0.35 * beside, "about as far as one beside the slider: {from_thumb} against {beside}");
+    }
+
+    #[test]
+    fn a_page_that_is_held_still_does_not_fling_and_a_touch_stops_one() {
+        let mut b = Bench::new(400.0, 2);
+        b.settle();
+        let from = b.thumb();
+        b.press(from);
+        for step in 1..=10 {
+            b.moved(egui::pos2(from.x + 1.0, from.y - 12.0 * step as f32));
+        }
+        // the finger waits a moment before it lets go: no speed to go on with
+        for _ in 0..12 {
+            b.frame(vec![]);
+        }
+        let held = b.offset;
+        b.release(egui::pos2(from.x + 1.0, from.y - 120.0));
+        for _ in 0..20 {
+            b.frame(vec![]);
+        }
+        assert!((b.offset - held).abs() < 5.0, "no fling from a finger that stood still: {held} then {}", b.offset);
     }
 
     #[test]

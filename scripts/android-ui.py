@@ -59,7 +59,22 @@ def nodes(path, package):
     tree = load(path)
     if tree is None:
         return None
-    return [n.attrib for n in tree.iter("node") if n.get("package") == package]
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    out = []
+    for n in tree.iter("node"):
+        if n.get("package") != package:
+            continue
+        attrib = dict(n.attrib)
+        # the page that clips (a ListView with a size): what lies outside it is not drawn, though the tree lists the first control past its edge
+        up = parents.get(n)
+        while up is not None:
+            c = rect(up.get("bounds"))
+            if c and "ListView" in up.get("class", "") and c[2] > c[0] and c[3] > c[1]:
+                attrib["_clip"] = ",".join(str(v) for v in c)
+                break
+            up = parents.get(up)
+        out.append(attrib)
+    return out
 
 
 def placed(path, package):
@@ -174,6 +189,28 @@ def on_the_page(n, r, top):
     return top is None or (r[1] + r[3]) // 2 < top
 
 
+def past_the_clip(n, r):
+    """down or up when the middle of the control lies below or above the page that clips it (the tree lists the first control past the edge,
+    and it is not drawn there), else None."""
+    clip = n.get("_clip")
+    if not clip:
+        return None
+    left, top, right, bottom = (int(v) for v in clip.split(","))
+    y = (r[1] + r[3]) // 2
+    if y >= bottom:
+        return "down"
+    if y < top:
+        return "up"
+    return None
+
+
+def is_named(name, wanted):
+    """Does this control's name match one of the words? A word that ends in * matches every name that starts with what comes before it
+    (a row of the queue is named with the song, which the test does not know: "1  *" is the first row)."""
+    name = name.lower()
+    return any(name == w or (w.endswith("*") and name.startswith(w[:-1])) for w in wanted)
+
+
 def find(path, package, words):
     found = nodes(path, package)
     if not found:
@@ -183,7 +220,7 @@ def find(path, package, words):
     for n in found:
         r = rect(n.get("bounds"))
         # a node out of the view has the bounds [0,0][0,0]: that is no place to tap
-        if r and r != (0, 0, 0, 0) and name_of(n).lower() in wanted and on_the_page(n, r, top):
+        if r and r != (0, 0, 0, 0) and is_wanted(n, wanted) and on_the_page(n, r, top) and past_the_clip(n, r) is None:
             print((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
             return 0
     return 1
@@ -268,6 +305,23 @@ PAGE_TOP = 8
 PAGE_BOTTOM = 93
 
 
+EDIT_BOX = "@edittext"
+
+
+def is_wanted(n, wanted):
+    """Is this the control asked for: by its name, or (the word @edittext) as a text box, whatever it is named (a hint is often no name)."""
+    return (EDIT_BOX in wanted and "EditText" in n.get("class", "")) or is_named(name_of(n), wanted)
+
+
+def present(path, package, words):
+    """0 when a control with one of these names is in the tree at all (also one that is out of view), else 1. For what must be gone."""
+    found = nodes(path, package)
+    if not found:
+        return 2
+    wanted = [w.lower() for w in words]
+    return 0 if any(is_wanted(n, wanted) for n in found) else 1
+
+
 def place(path, package, height, words):
     found = nodes(path, package)
     if not found:
@@ -276,7 +330,7 @@ def place(path, package, height, words):
     items = bar_items(found)
     top = fixed_top(found)
     for n in found:
-        if name_of(n).lower() not in wanted:
+        if not is_wanted(n, wanted):
             continue
         r = rect(n.get("bounds"))
         if r is None:
@@ -288,6 +342,11 @@ def place(path, package, height, words):
             print("unknown")
             return 3
         x, y = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+        # past the edge of the page that clips it, a control is not drawn: the page has to go on first
+        past = past_the_clip(n, r)
+        if past:
+            print(past)
+            return 3
         # under the fixed area at the bottom a control is hidden: it has to be scrolled up first, and is never tapped there
         if (top is not None and y >= top) or (top is None and y > height * PAGE_BOTTOM // 100):
             print("down")
@@ -510,6 +569,8 @@ def main(argv):
             return find(argv[1], argv[2], argv[3:])
         if argv[0] == "place":
             return place(argv[1], argv[2], int(argv[3]), argv[4:])
+        if argv[0] == "present":
+            return present(argv[1], argv[2], argv[3:])
         if argv[0] == "bar":
             return bar_place(argv[1], argv[2], argv[3])
         if argv[0] == "mini":

@@ -232,8 +232,12 @@ fn heading(ui: &mut egui::Ui, fold: Option<bool>, title: &str, right: Option<Ric
         }
         name = Some(ui.add(egui::Label::new(mono(title)).wrap().sense(title_sense)));
     };
+    // a heading that only names a part is as tall as a line of text, also on the phone where every control is 48: the empty band of a touch
+    // sized row above and below it made a large gap after it. One that folds is pressed, and keeps the room for a finger.
+    let line = if fold.is_none() { ui.spacing().interact_size.y.min(26.0) } else { ui.spacing().interact_size.y };
     if side_by_side {
         ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = line;
             show_title(ui);
             if let Some(r) = right {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -242,7 +246,10 @@ fn heading(ui: &mut egui::Ui, fold: Option<bool>, title: &str, right: Option<Ric
             }
         });
     } else {
-        ui.horizontal(&mut show_title);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = line;
+            show_title(ui);
+        });
         if let Some(r) = right {
             ui.add(egui::Label::new(r).wrap());
         }
@@ -260,6 +267,18 @@ pub fn section(ui: &mut egui::Ui, title: &str, right: Option<RichText>) {
     ui.add_space(8.0);
     heading(ui, None, title, right, egui::Sense::hover());
     ui.add_space(6.0);
+}
+
+/// A section heading that leaves exactly `below` points under it (`section` leaves its own 6 and the spacing of the page): for a block whose
+/// first row has room of its own at the top.
+pub fn section_with_gap(ui: &mut egui::Ui, title: &str, right: Option<RichText>, below: f32) {
+    ui.add_space(14.0);
+    hairline(ui);
+    ui.add_space(8.0);
+    let between = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+    heading(ui, None, title, right, egui::Sense::hover());
+    ui.spacing_mut().item_spacing.y = between;
+    ui.add_space(below);
 }
 
 pub fn hairline(ui: &mut egui::Ui) {

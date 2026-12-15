@@ -35,7 +35,7 @@ use super::phone_widgets;
 use super::shell;
 use super::strip::{Chip, Strip};
 use super::keys;
-use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
+use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
@@ -675,6 +675,10 @@ pub struct Session {
     saved: Vec<String>,
     /// The question before a saved profile is removed.
     removing: super::profile_remove::Remove,
+    /// A profile that a rule still uses was asked to be removed: its name and the refusal (which names the rule), shown under its row.
+    remove_refused: Option<(String, String)>,
+    /// Only for a picture: the question about removing a profile has been put up once.
+    picture_asked: bool,
     new_name: String,
     /// The room and the profile a tag is being written for (#145), so what the phone says about it can name them.
     tag_for: Option<(String, String)>,
@@ -1294,6 +1298,8 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             removing: Default::default(),
+            remove_refused: None,
+            picture_asked: false,
             new_name: String::new(),
             tag_for: None,
             shared_text: String::new(),
@@ -1420,6 +1426,24 @@ impl Session {
     #[cfg(test)]
     pub(super) fn pretend_looks(&mut self, looks: &[&str]) {
         self.looks = looks.iter().map(|l| l.to_string()).collect();
+    }
+
+    /// The profiles you saved, as the window last read them (tests): the window is told by a change of the folder only after a command.
+    #[cfg(test)]
+    pub(super) fn pretend_saved(&mut self, names: &[&str]) {
+        self.saved = names.iter().map(|n| n.to_string()).collect();
+    }
+
+    /// How many changes a person has made (tests): a tap that changes nothing leaves it where it was.
+    #[cfg(test)]
+    pub(super) fn changes_made(&self) -> u64 {
+        self.changes
+    }
+
+    /// The question about removing a profile is up (tests).
+    #[cfg(test)]
+    pub(super) fn removing_asked(&self) -> bool {
+        self.removing.is_open()
     }
 
     /// A profile was applied `seconds` ago (tests).
@@ -1581,7 +1605,7 @@ impl Session {
     /// Is a question or a menu open that Back should close first? The questions the window asks (replace the queue, interrupt another app's
     /// session, close anyway, the restore preview) and a menu that is open (join, move, line-in).
     pub(super) fn question_open(&self, ctx: &egui::Context) -> bool {
-        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
+        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
     }
 
     /// What Back does with an open question: the answer is no, and the person stays on the page. A menu is closed.
@@ -1593,6 +1617,13 @@ impl Session {
         if self.asking.take().is_some() || self.session_asking.take().is_some() || self.restoring.take().is_some() {
             return;
         }
+        // the question about removing a profile: the answer is Keep
+        if self.removing.is_open() {
+            self.removing.close();
+            return;
+        }
+        // a row of the queue that is open on the phone
+        self.queue_panel.close_row();
         self.quit_asked = false;
     }
 
@@ -1794,6 +1825,23 @@ impl Session {
         self.last_edit = Instant::now() - Duration::from_secs(10);
     }
 
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `own` gives the window profiles of its own, which the demo does not keep, and `ask`
+    /// puts up the question about removing the first of them.
+    fn for_a_picture(&mut self) {
+        self.strip.for_a_picture(&self.looks);
+        self.queue_panel.for_a_picture(&self.looks);
+        if self.looks.iter().any(|l| l == "own") {
+            self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
+            if self.looks.iter().any(|l| l == "longname") {
+                self.saved[0] = "word ".repeat(60).trim().to_string();
+            }
+            if self.looks.iter().any(|l| l == "ask") && !self.picture_asked {
+                self.picture_asked = true;
+                self.removing.ask(&self.saved[0], egui::Id::NULL);
+            }
+        }
+    }
+
     /// A tap on plus or minus, or a press of a phone key: go `delta` up or down from wherever the speaker is. What
     /// the window shows moves at once; the speaker says where it really got to when it is done. With a limit for
     /// the keys, a step up stops there, and the speaker's own level decides, not what the window shows.
@@ -1963,6 +2011,7 @@ impl Session {
         while let Ok(list) = self.rooms_rx.try_recv() {
             self.rooms = list;
         }
+        self.for_a_picture();
         // a ceiling changed from the command line shows here too, unless the person is changing it right now
         let seen = self.ceiling_seen.load(Ordering::SeqCst);
         if seen >= 0 && self.ceiling_edit.elapsed() > Duration::from_secs(3) {
@@ -2136,6 +2185,11 @@ impl Session {
         if shell == Shell::Phone && self.nav.screen() == phone::Screen::Sound && !self.measuring() && self.state.is_some() {
             egui::Panel::top("sound-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.sound_header(ui));
         }
+        // the queue's way back and heading stay at the top too: its rows scroll under them, not up to the status bar
+        if shell == Shell::Phone && self.nav.screen() == phone::Screen::Queue && !self.measuring() && self.state.is_some() {
+            phone_chrome::set_back(&ctx, phone::Screen::Queue.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
+            egui::Panel::top("queue-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.queue_panel.phone_title(ui));
+        }
         // each phone screen keeps its own place in the scroll
         let mut area = egui::ScrollArea::vertical().id_salt(self.nav.screen() as u8).auto_shrink([false, false]);
         if shell == Shell::Phone {
@@ -2147,6 +2201,9 @@ impl Session {
         }
         let show = |ui: &mut egui::Ui| {
         let out = area.show(ui, |ui| {
+            if shell == Shell::Phone {
+                phone_widgets::keep_flinging(ui);
+            }
             if self.header(ui, busy || self.closing, shell) {
                 leave = Some(Leave::SwitchRoom);
             }
@@ -2323,7 +2380,9 @@ impl Session {
         let page = self.nav.screen();
         phone_chrome::set_back(ui.ctx(), page.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
         for part in phone::parts(page, self.running()) {
-            match part {
+            // each block has its own ids: a block that comes or goes (own profiles, a slider that appears) must not shift the ids of what
+            // follows, or the keyboard closes under a text box
+            ui.push_id(*part as u8, |ui| match part {
                 Part::Title => {
                     phone_chrome::screen_title(ui, &self.nav.screen().title());
                     ui.response()
@@ -2368,14 +2427,15 @@ impl Session {
                         }
                     })
                     .response,
-                Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_ui(ui)).response,
+                Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_list(ui)).response,
+                Part::SoundProfiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_sound_profiles(ui))).response,
                 Part::YourProfiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_profiles(ui))).response,
                 Part::Limits => ui.add_enabled_ui(!busy, |ui| self.phone_limits(ui)).response,
                 Part::Automatic => ui.add_enabled_ui(!busy, |ui| self.phone_automatic(ui)).response,
                 Part::Clock => ui.add_enabled_ui(!busy, |ui| self.phone_clock(ui)).response,
                 // the one place where the phone's own controls are chosen: the computer's window never comes through here (see `phone_widgets`)
-                Part::Eq => ui.add_enabled_ui(!busy, |ui| self.phone_eq(ui)).response,
-                Part::Modes => ui.add_enabled_ui(!busy, |ui| self.phone_modes(ui)).response,
+                Part::Eq => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_eq(ui))).response,
+                Part::Modes => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_modes(ui))).response,
                 Part::Measurement => {
                     #[cfg(feature = "measure")]
                     {
@@ -2391,7 +2451,7 @@ impl Session {
                     super::status_line(ui, &self.status);
                     ui.response()
                 }
-            };
+            });
         }
         phone_chrome::set_back(ui.ctx(), None);
         if phone_chrome::back_pressed(ui.ctx()) {
@@ -3272,7 +3332,8 @@ impl Session {
     /// The sound sliders as the phone draws them: one row each, with a minus and a plus. The values go to the speaker the way the
     /// computer's sliders send them: every change is kept in `pending`, and the speaker is written to when it has settled.
     fn phone_eq(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
+        // the first slider's name belongs to the slider: no band of empty space under the heading
+        section_with_gap(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))), 2.0);
         let mut rows = self.eq_rows();
         let mut changed = None;
         for (s, val, min, max) in rows.iter_mut() {
@@ -3345,26 +3406,92 @@ impl Session {
     }
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
-        self.profiles_block(ui, true)
+        self.profiles_block(ui)
     }
 
-    /// The profiles' actions on the phone's Sound: your own profiles (the four fixed ones are the buttons on Playing), saving, for a while, sharing and the tag.
+    /// The top of the phone's Sound: the four fixed profiles and your own, as the buttons of Playing (two to a row when a name does not fit four).
+    fn phone_sound_profiles(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-profiles"), None);
+        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        names.extend(self.saved.iter().cloned());
+        let ctx = ui.ctx().clone();
+        let compact = super::phone_playing::compact(ctx.zoom_factor(), ctx.content_rect().width());
+        let per = super::phone_playing::per_row_for(ui, &names, compact, ui.available_width());
+        if let Some(i) = phone_widgets::profile_buttons(ui, &names, per) {
+            // the part is greyed out while an announcement holds the room (see `held_while_announcing`)
+            self.send(Cmd::Profile(names[i].clone()));
+        }
+    }
+
+    /// Under the sound on the phone's Sound: save this sound, remove a profile of your own (after a question), for a while, share and the tag.
     fn phone_profiles(&mut self, ui: &mut egui::Ui) {
-        self.profiles_block(ui, false)
+        section(ui, &msg!("window-phone-your-profiles"), None);
+        // its own id and its own block: profiles that come and go around it must not close the keyboard
+        let mut save = false;
+        ui.push_id("sound-save", |ui| {
+            let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width()));
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            save = phone_widgets::text_action(ui, &msg!("window-phone-save-sound")).clicked() || entered;
+        });
+        if save && !self.new_name.trim().is_empty() {
+            let name = self.new_name.trim().to_string();
+            self.new_name.clear();
+            self.send(Cmd::Save(name));
+        }
+        self.phone_remove_rows(ui);
+        self.hold(ui);
+        self.share(ui);
+        self.tag(ui);
     }
 
-    fn profiles_block(&mut self, ui: &mut egui::Ui, fixed_buttons: bool) {
+    /// A row for each profile you saved, with Remove. Remove asks first (the same question as on the computer); a profile an automatic rule
+    /// still uses is not asked about, and the refusal, which names the rule, stands under its row where the finger was.
+    fn phone_remove_rows(&mut self, ui: &mut egui::Ui) {
+        if self.saved.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        let remove = msg!("window-profile-remove-it");
+        let mut asked = None;
+        for name in self.saved.clone() {
+            let about = msg!("window-profile-remove-tip", name = name.as_str());
+            let r = phone_widgets::name_with_action(ui, &name, &remove, &about);
+            if r.clicked() {
+                asked = Some((name.clone(), r.id));
+            }
+            if let Some((_, said)) = self.remove_refused.as_ref().filter(|(n, _)| *n == name) {
+                ui.add_space(4.0);
+                ui.label(prose_sized(said, 13.0).color(PAPER));
+                ui.add_space(4.0);
+            }
+        }
+        if let Some((name, id)) = asked {
+            match control::can_remove_profile(&*store(), &name) {
+                Ok(()) => {
+                    self.remove_refused = None;
+                    self.removing.ask(&name, id);
+                }
+                Err(e) => self.remove_refused = Some((name, e.to_string())),
+            }
+        }
+        // a profile that is gone takes its refusal with it
+        if let Some((n, _)) = &self.remove_refused {
+            if !self.saved.contains(n) {
+                self.remove_refused = None;
+            }
+        }
+    }
+
+    fn profiles_block(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-section-profiles"), Some(prose(msg!("window-profiles-undo"))));
         let mut apply = None;
-        if fixed_buttons {
-            ui.horizontal_wrapped(|ui| {
-                for name in profile::BUILT_IN {
-                    if toggle(ui, name, false).on_hover_text(profile::about(name).unwrap_or_default()).clicked() {
-                        apply = Some(name.to_string());
-                    }
+        ui.horizontal_wrapped(|ui| {
+            for name in profile::BUILT_IN {
+                if toggle(ui, name, false).on_hover_text(profile::about(name).unwrap_or_default()).clicked() {
+                    apply = Some(name.to_string());
                 }
-            });
-        }
+            }
+        });
         if !self.saved.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-profiles-yours")));
@@ -3449,7 +3576,9 @@ impl Session {
 
     /// Share a profile as a text, and take one in. Importing only saves it: the person applies it with the buttons above.
     fn share(&mut self, ui: &mut egui::Ui) {
-        if !folded_line(ui, "share", &msg!("window-share-title")) {
+        // the phone has a short name: the rest is what the screen under it says
+        let title = if phone::shell_for(ui.ctx().content_rect().width()) == Shell::Phone { msg!("window-phone-share-title") } else { msg!("window-share-title") };
+        if !folded_line(ui, "share", &title) {
             return;
         }
         let mut shared = None;
@@ -3743,8 +3872,16 @@ impl Session {
 
     /// A profile for a while, then back.
     fn hold(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        ui.label(mono(msg!("window-hold-title")));
+        /// The space between the parts of one block on the phone's page.
+        const PHONE_PART_GAP: f32 = 12.0;
+        let phone_shell = phone::shell_for(ui.ctx().content_rect().width()) == phone::Shell::Phone;
+        if phone_shell {
+            // a block of the phone's page like the others: the same space above it and between its parts
+            section(ui, &msg!("window-hold-title"), None);
+        } else {
+            ui.add_space(6.0);
+            ui.label(mono(msg!("window-hold-title")));
+        }
         // whatever took the run away (a measurement, the end of it) ends the hold on the screen too
         if !hold_alive(self.held.is_some(), self.autopilot.as_ref().map(|h| h.is_done())) {
             self.held = None;
@@ -3766,7 +3903,6 @@ impl Session {
         }
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-hold-length")));
-            let phone_shell = phone::shell_for(ui.ctx().content_rect().width()) == phone::Shell::Phone;
             for m in crate::domain::hold::MENU_MINUTES {
                 let label = crate::domain::sleep::menu_label(m);
                 let pick = if phone_shell { super::theme::choice(ui, &label, self.hold_minutes == m) } else { toggle(ui, &label, self.hold_minutes == m) };
@@ -3775,6 +3911,9 @@ impl Session {
                 }
             }
         });
+        if phone_shell {
+            ui.add_space(PHONE_PART_GAP);
+        }
         let mut pick = None;
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-hold-start")));
@@ -3784,6 +3923,9 @@ impl Session {
                 }
             }
         });
+        if phone_shell {
+            ui.add_space(PHONE_PART_GAP);
+        }
         ui.label(prose(msg!("window-hold-needs-open")));
         if let Some(n) = pick {
             self.start_hold(&ui.ctx().clone(), n);

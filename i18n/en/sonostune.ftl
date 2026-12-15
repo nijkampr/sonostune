@@ -215,11 +215,16 @@ window-phone-room-open = Tap to switch room or group rooms.
 window-mini-open = open the player
 window-mini-open-tip = Go to the player.
 # The heading over the fade buttons on the sleep screen.
-window-phone-fade = fade the volume
+window-phone-fade = fade the volume now
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Nothing is playing, so there is nothing to stop. Start some music, then set the timer.
 # Said on the sleep timer screen while no timer is set.
 window-phone-sleep-none = No sleep timer is set. Pick how long the music should play.
+window-phone-sleep-off = Turn the timer off
+# The switch on the phone that fades the music out at the end of the sleep timer (the computer says how long in window-sleep-fade).
+window-phone-sleep-fade = Fade out at the end
+# Under that switch while it is greyed out because a fade runs or waits.
+window-phone-sleep-fade-locked = Stop the fade first to change this.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = switch automatic profiles off
 window-phone-auto-on = switch automatic profiles on
@@ -332,6 +337,9 @@ window-profile-remove-it = Remove
 window-profile-keep-it = Keep
 # { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
 window-profile-remove-tip = Remove { $name }
+window-phone-your-profiles = Your profiles
+window-phone-save-sound = Save this sound
+window-phone-profile-name-hint = Name
 
 # --- automatic profiles
 
@@ -507,8 +515,13 @@ window-queue-down = down
 window-queue-down-tip = Moves this track down one place.
 window-queue-remove = remove
 window-queue-remove-tip = Takes this track out of the queue.
-# The phone's second press for taking a track out of the queue. Short: it is a label.
-window-phone-queue-yes-remove = yes, remove this track
+window-phone-queue-play-here = Play from here
+window-phone-queue-row-tip = Shows what you can do with this track.
+# The question before a track is taken out of the queue. { $track } is the title and artist.
+window-queue-remove-title = Remove this track?
+window-queue-remove-question = Take { $track } out of the queue?
+window-phone-queue-empty = The queue is empty.
+window-phone-queue-empty-hint = Add songs in the Sonos app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Reads the queue from the speaker again.
@@ -3592,6 +3605,7 @@ share-imported-nothing = Saved '{ $name }'. This room has none of its settings, 
 qr-too-long = That profile is too long to fit in a code. Send its text instead.
 
 window-share-title = share a profile (copies its text and shows a code)
+window-phone-share-title = Share a profile
 window-share-tip = Copy this profile as a text you can send to someone
 # { $name } is the name of a profile.
 window-share-copied = Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.

@@ -215,11 +215,16 @@ window-phone-room-open = Tik om van kamer te wisselen of kamers te groeperen.
 window-mini-open = open de speler
 window-mini-open-tip = Ga naar de speler.
 # The heading over the fade buttons on the sleep screen.
-window-phone-fade = volume laten uitfaden
+window-phone-fade = volume nu laten uitfaden
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Start eerst wat muziek en zet dan de timer.
 # Said on the sleep timer screen while no timer is set.
 window-phone-sleep-none = Er is geen slaaptimer ingesteld. Kies hoe lang de muziek moet spelen.
+window-phone-sleep-off = Timer uitzetten
+# The switch on the phone that fades the music out at the end of the sleep timer (the computer says how long in window-sleep-fade).
+window-phone-sleep-fade = Aan het eind uitfaden
+# Under that switch while it is greyed out because a fade runs or waits.
+window-phone-sleep-fade-locked = Stop eerst de fade om dit te wijzigen.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
@@ -328,10 +333,13 @@ window-profiles-save = bewaren
 window-profile-remove-title = Profiel verwijderen?
 # { $name } is the name of a profile you saved.
 window-profile-remove-question = { $name } verwijderen? Je krijgt het niet terug.
-window-profile-remove-it = Verwijder
+window-profile-remove-it = Verwijderen
 window-profile-keep-it = Laat staan
 # { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
 window-profile-remove-tip = Verwijder { $name }
+window-phone-your-profiles = Je profielen
+window-phone-save-sound = Dit geluid bewaren
+window-phone-profile-name-hint = Naam
 
 # --- automatic profiles
 
@@ -507,8 +515,13 @@ window-queue-down = omlaag
 window-queue-down-tip = Zet dit nummer een plek lager.
 window-queue-remove = verwijderen
 window-queue-remove-tip = Haalt dit nummer uit de wachtrij.
-# The phone's second press for taking a track out of the queue. Short: it is a label.
-window-phone-queue-yes-remove = ja, haal dit nummer weg
+window-phone-queue-play-here = Vanaf hier afspelen
+window-phone-queue-row-tip = Laat zien wat je met dit nummer kunt doen.
+# The question before a track is taken out of the queue. { $track } is the title and artist.
+window-queue-remove-title = Dit nummer verwijderen?
+window-queue-remove-question = { $track } uit de wachtrij halen?
+window-phone-queue-empty = De wachtrij is leeg.
+window-phone-queue-empty-hint = Voeg nummers toe in de Sonos-app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.
@@ -3590,6 +3603,7 @@ share-imported-nothing = '{ $name }' is bewaard. Deze kamer heeft geen van de in
 qr-too-long = Dat profiel is te lang voor een code. Stuur de tekst ervan.
 
 window-share-title = profiel delen (kopieert de tekst ervan)
+window-phone-share-title = Een profiel delen
 window-share-tip = Kopieer dit profiel als tekst die je naar iemand kunt sturen
 # { $name } is the name of a profile.
 window-share-copied = '{ $name }' is gekopieerd. Plak het in een bericht, of in sonostune op een andere computer of telefoon.

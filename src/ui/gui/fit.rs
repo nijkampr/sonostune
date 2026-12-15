@@ -68,7 +68,7 @@ fn a_queue_with_long_titles_stays_inside_the_window() {
     }
     assert!(q.has_read(), "the queue was read");
     let frame = narrow::settled(&narrow::Window::new(), 400.0, &mut |ui| q.phone_ui(ui));
-    assert!(frame.text.contains("ANOTHER VERY LONG"), "the long title is drawn: {}", frame.text);
+    assert!(frame.text.contains("Another very long"), "the long title is drawn: {}", frame.text);
     let problems = narrow::everywhere("queue", &mut |ui| q.phone_ui(ui));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
@@ -411,10 +411,10 @@ fn anchor(screen: Screen) -> String {
         // the room's name: the demo's track changes while the test runs
         Screen::Playing => "DEMO ROOM".into(),
         Screen::Sound => msg!("window-section-eq").to_uppercase(),
-        Screen::Sleep => msg!("window-sleep-off").to_uppercase(),
+        Screen::Sleep => "15 MIN".into(),
         Screen::More => super::theme::capitalised(&Screen::Rooms.title()),
         Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => screen.title().to_uppercase(),
-        Screen::Queue => "LANTERN".into(),
+        Screen::Queue => "The Lantern Club".into(),
     }
 }
 
@@ -922,7 +922,7 @@ fn playing() {
                 session_of(app).scroll_to(Some(0.0));
                 let window = narrow::Window::sized(1.0);
                 let mut seen = String::new();
-                for scroll in [0.0, 400.0, 800.0, 1200.0, 1.0e6] {
+                for scroll in [0.0, 400.0, 800.0, 1200.0, 1600.0, 2000.0, 2400.0, 1.0e6] {
                     session_of(app).scroll_to(Some(scroll));
                     let (frame, ..) = phone_frame(&window, app, (400.0, 860.0), 1.0, portrait);
                     seen.push_str(&frame.text.to_lowercase());
@@ -938,7 +938,7 @@ fn playing() {
             };
             let sound = on(Screen::Sound, &mut app);
             let playing = on(Screen::Playing, &mut app);
-            for t in [msg!("window-ceiling"), msg!("window-profiles-save"), msg!("window-hold-title"), msg!("window-share-title")] {
+            for t in [msg!("window-ceiling"), msg!("window-phone-save-sound"), msg!("window-hold-title"), msg!("window-phone-share-title")] {
                 let t = t.to_lowercase();
                 if !sound.contains(&t) {
                     problems.push(format!("{language}: {t:?} is not on Sound"));
@@ -1628,4 +1628,585 @@ fn the_bar_and_the_small_player(app: &mut super::App) -> Vec<String> {
     }
     session_of(app).scroll_to(None);
     problems
+}
+
+// --- Sound, final (#284): the profiles first, own profiles removed after a question, the name box that keeps its keyboard
+
+/// The most that may stand empty between a heading and the first line under it, in points.
+const GAP_AFTER_HEADING: f32 = 40.0;
+
+fn portrait() -> super::shell::Insets {
+    super::shell::Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 }
+}
+
+/// Press and let go on the middle of the control a screen reader knows by this name, as a finger does, and draw until the window has settled.
+fn finger(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), frame: &narrow::Frame, name: &str) -> Option<narrow::Frame> {
+    let b = named(frame, name).and_then(|n| n.bounds())?;
+    Some(finger_at(window, app, dp, egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)))
+}
+
+fn finger_at(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), at: egui::Pos2) -> narrow::Frame {
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+        session_of(app).logic(window.context());
+        window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+    }
+    drawn(window, app, dp, 4)
+}
+
+/// Draw frames the way the window does: what the session does between two frames (Back, what the worker answered), then the page.
+fn drawn(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), frames: usize) -> narrow::Frame {
+    let mut frame = None;
+    for _ in 0..frames.max(1) {
+        session_of(app).logic(window.context());
+        frame = Some(window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui)));
+    }
+    frame.unwrap()
+}
+
+/// Draw until `done` says yes of what is drawn (the worker answers a command a moment later), for at most 5 seconds.
+fn until_drawn(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), done: impl Fn(&narrow::Frame, &mut Session) -> bool) -> narrow::Frame {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let frame = drawn(window, app, dp, 2);
+        if done(&frame, session_of(app)) || Instant::now() > end {
+            return frame;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn top_of(frame: &narrow::Frame, name: &str) -> Option<f32> {
+    named(frame, name).and_then(|n| n.bounds()).map(|b| b.y0 as f32)
+}
+
+fn sound_app(own: &[&str]) -> (egui::Context, super::App) {
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let store = super::store();
+    for name in own {
+        store.save_profile(name, &Sound::default()).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Sound);
+    (ctx, app)
+}
+
+#[test]
+fn sound_has_the_profiles_first_and_removes_one_of_your_own_only_after_a_question() {
+    in_a_copy_of_the_program("sound_has_the_profiles_first_and_removes_one_of_your_own_only_after_a_question", sound_removes);
+}
+
+fn sound_removes() {
+    let (_ctx, mut app) = sound_app(&["Own 0", "Own 1"]);
+    let store = super::store();
+    let mut problems = Vec::new();
+    // a window as tall as the page, so every control is in the tree
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let (film, own, bass, loudness, save, remove, ceiling) = (
+        top_of(&frame, "film"),
+        top_of(&frame, "Own 0"),
+        top_of(&frame, &msg!("window-setting-bass")),
+        top_of(&frame, &msg!("window-mode-loudness")),
+        top_of(&frame, &msg!("window-phone-save-sound")),
+        top_of(&frame, &msg!("window-profile-remove-tip", name = "Own 0")),
+        top_of(&frame, &msg!("window-ceiling")),
+    );
+    match (film, own, bass, loudness, save, remove, ceiling) {
+        (Some(film), Some(own), Some(bass), Some(loudness), Some(save), Some(remove), Some(ceiling)) => {
+            if !(film < bass && own < bass && bass < loudness && loudness < save && save < remove && remove < ceiling) {
+                problems.push(format!("Sound is not in the order profiles, sliders, switches, save, remove, limits: {film} {own} {bass} {loudness} {save} {remove} {ceiling}"));
+            }
+        }
+        other => problems.push(format!("Sound lacks a part: {other:?}")),
+    }
+    // the share line has the phone's short name, not the computer's long one
+    if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-phone-share-title"))) || frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-share-title"))) {
+        problems.push("the share line on Sound is not the short one".to_string());
+    }
+    // "For a while" is a block like the others: the same space above its heading as above "Your profiles"
+    let above = |title: &str| -> Option<f32> {
+        let (r, _) = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(title))?;
+        let before = frame.words.iter().filter(|(w, _)| w.bottom() <= r.top() + 0.5).map(|(w, _)| w.bottom()).fold(f32::MIN, f32::max);
+        Some(r.top() - before)
+    };
+    match (above(&msg!("window-phone-your-profiles")), above(&msg!("window-hold-title"))) {
+        (Some(profiles), Some(hold)) if hold >= profiles - 2.0 => {}
+        other => problems.push(format!("the space above For a while is not the space above Your profiles: {other:?}")),
+    }
+    // no large empty gap under the equaliser's heading: the first slider's name follows it closely
+    let flat = msg!("window-eq-flat");
+    match frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&flat)) {
+        Some((r, _)) => {
+            let next = frame.words.iter().filter(|(w, _)| w.top() >= r.bottom() - 0.5).map(|(w, _)| w.top()).fold(f32::MAX, f32::min);
+            if next - r.bottom() > GAP_AFTER_HEADING {
+                problems.push(format!("a gap of {} points under the equaliser's heading", next - r.bottom()));
+            }
+        }
+        None => problems.push("no '0 = flat' on Sound".to_string()),
+    }
+    // Remove asks first, and Keep keeps
+    let ask = msg!("window-profile-remove-tip", name = "Own 0");
+    let keep = msg!("window-profile-keep-it");
+    let frame = finger(&window, &mut app, dp, &frame, &ask).unwrap_or(frame);
+    if named(&frame, &keep).is_none() || !session_of(&mut app).removing_asked() {
+        problems.push("a tap on Remove put no question up".to_string());
+    }
+    if store.saved_profiles().len() != 2 {
+        problems.push("the profile went before the question was answered".to_string());
+    }
+    let frame = finger(&window, &mut app, dp, &frame, &keep).unwrap_or(frame);
+    if named(&frame, &keep).is_some() || store.saved_profiles().len() != 2 {
+        problems.push("Keep did not close the question and keep the profile".to_string());
+    }
+    // Back closes the question and stays on Sound
+    let frame = finger(&window, &mut app, dp, &frame, &ask).unwrap_or(frame);
+    let was = session_of(&mut app).removing_asked();
+    let pressed = super::back::press();
+    let frame_after_back = until_drawn(&window, &mut app, dp, |_, s| !s.removing_asked());
+    if !was || session_of(&mut app).removing_asked() || session_of(&mut app).screen() != Screen::Sound || store.saved_profiles().len() != 2 {
+        problems.push(format!("Back did not close the question and stay on Sound (asked {was}, pressed {pressed}, still asked {}, screen {:?}, profiles {:?})", session_of(&mut app).removing_asked(), session_of(&mut app).screen(), store.saved_profiles()));
+    }
+    drop(frame);
+    // Remove removes it, and the buttons follow
+    let frame = finger(&window, &mut app, dp, &frame_after_back, &ask).unwrap_or(frame_after_back);
+    let remove_it = msg!("window-profile-remove-it");
+    let _ = finger(&window, &mut app, dp, &frame, &remove_it);
+    let frame = until_drawn(&window, &mut app, dp, |f, _| named(f, "Own 0").is_none());
+    if store.saved_profiles() != ["Own 1"] || named(&frame, "Own 0").is_some() || named(&frame, "Own 1").is_none() {
+        problems.push(format!("Remove left {:?}", store.saved_profiles()));
+    }
+    // a profile a rule uses is not asked about, and the refusal names the rule, under its row
+    crate::app::auto::add(&*store, &["music", "Own 1"]).unwrap();
+    let refusal = crate::app::control::can_remove_profile(&*store, "Own 1").unwrap_err().to_string();
+    let ask1 = msg!("window-profile-remove-tip", name = "Own 1");
+    let frame = finger(&window, &mut app, dp, &frame, &ask1).unwrap_or(frame);
+    if named(&frame, &keep).is_some() || session_of(&mut app).removing_asked() {
+        problems.push("a profile that a rule uses was asked about".to_string());
+    }
+    if !frame.words.iter().any(|(_, t)| *t == refusal) {
+        problems.push(format!("the refusal is not under the row: {refusal:?}"));
+    }
+    if store.saved_profiles() != ["Own 1"] {
+        problems.push("the profile that a rule uses was removed".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_name_box_on_sound_keeps_its_keyboard_when_profiles_come_and_go_and_an_announcement_holds_the_room() {
+    in_a_copy_of_the_program("the_name_box_on_sound_keeps_its_keyboard_when_profiles_come_and_go_and_an_announcement_holds_the_room", sound_focus_and_hold);
+}
+
+fn sound_focus_and_hold() {
+    use egui::accesskit::Role;
+    let (_ctx, mut app) = sound_app(&[]);
+    let mut problems = Vec::new();
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let Some(b) = frame.nodes.iter().find(|n| n.role() == Role::TextInput).and_then(|n| n.bounds()) else { panic!("the name box is not on Sound") };
+    finger_at(&window, &mut app, dp, egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+    let focused = window.context().memory(|m| m.focused());
+    if focused.is_none() {
+        problems.push("a tap on the name box did not focus it".to_string());
+    }
+    // own profiles come (a rule, the other window or the command line saved some) above and around the box, and the box keeps what it had
+    session_of(&mut app).pretend_saved(&["Own 0", "Own 1", "Own 2", "Own 3", "Own 4"]);
+    let frame = drawn(&window, &mut app, dp, 3);
+    if named(&frame, "Own 4").is_none() {
+        problems.push("the profiles that came are not on Sound".to_string());
+    }
+    if window.context().memory(|m| m.focused()) != focused {
+        problems.push("profiles that came took the focus from the name box".to_string());
+    }
+    session_of(&mut app).pretend_saved(&["Own 1"]);
+    let _ = drawn(&window, &mut app, dp, 3);
+    if window.context().memory(|m| m.focused()) != focused {
+        problems.push("profiles that went took the focus from the name box".to_string());
+    }
+    // while an announcement holds the room nothing that changes the speaker answers: a profile, a slider, a switch, Undo
+    session_of(&mut app).pretend_announcing(true);
+    let frame = drawn(&window, &mut app, dp, 3);
+    let before = session_of(&mut app).changes_made();
+    let bass_up = msg!("window-slider-higher", name = msg!("window-setting-bass"));
+    for name in ["film".to_string(), "Own 1".to_string(), bass_up, msg!("window-mode-loudness"), msg!("window-undo")] {
+        let Some(f) = finger(&window, &mut app, dp, &frame, &name) else {
+            problems.push(format!("{name:?} is not on Sound"));
+            continue;
+        };
+        drop(f);
+    }
+    if session_of(&mut app).changes_made() != before {
+        problems.push("a control changed the speaker while an announcement held the room".to_string());
+    }
+    session_of(&mut app).pretend_announcing(false);
+    let frame = drawn(&window, &mut app, dp, 3);
+    let _ = finger(&window, &mut app, dp, &frame, "film");
+    if session_of(&mut app).changes_made() == before {
+        problems.push("the profile did not answer once the room was free".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+// --- Sleep (#284): the timer, and under it the fade by hand; blue is only for what plays
+
+/// How many shapes of the page are in the accent colour.
+fn accent_shapes(window: &narrow::Window, app: &mut super::App, dp: (f32, f32)) -> usize {
+    use egui::epaint::Shape;
+    fn uses(shape: &Shape) -> bool {
+        let blue = super::theme::ACCENT;
+        match shape {
+            Shape::Rect(r) => r.fill == blue || r.stroke.color == blue,
+            Shape::Path(p) => p.fill == blue || p.stroke.color == egui::epaint::ColorMode::Solid(blue),
+            Shape::LineSegment { stroke, .. } => stroke.color == blue,
+            Shape::Circle(c) => c.fill == blue || c.stroke.color == blue,
+            Shape::Text(t) => t.override_text_color == Some(blue) || t.galley.job.sections.iter().any(|s| s.format.color == blue),
+            Shape::Vec(v) => v.iter().any(uses),
+            _ => false,
+        }
+    }
+    let mut last = 0;
+    for _ in 0..3 {
+        session_of(app).logic(window.context());
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(dp.0, dp.1))), ..Default::default() };
+        let out = window.context().run_ui(input, |ui| {
+            super::phone::touch_spacing(ui.spacing_mut());
+            app.draw(ui)
+        });
+        last = out.shapes.iter().filter(|c| uses(&c.shape)).count();
+    }
+    last
+}
+
+#[test]
+fn sleep_has_a_switch_for_the_fade_and_the_fade_by_hand_under_the_timer_and_no_blue() {
+    in_a_copy_of_the_program("sleep_has_a_switch_for_the_fade_and_the_fade_by_hand_under_the_timer_and_no_blue", sleep_screen);
+}
+
+fn sleep_screen() {
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Sleep);
+    let mut problems = Vec::new();
+    let dp = (400.0, 3000.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    for name in ["30 min", "1 h"] {
+        if named(&frame, name).map(|n| n.role()) != Some(Role::Button) {
+            problems.push(format!("{name:?} is not a button on Sleep"));
+        }
+    }
+    if !frame.nodes.iter().any(|n| n.role() == Role::Switch && n.toggled().is_some()) {
+        problems.push("the fade of the sleep timer is not a switch".to_string());
+    }
+    if frame.nodes.iter().any(|n| n.role() == Role::CheckBox) {
+        problems.push("Sleep has a check box".to_string());
+    }
+    let out_row = msg!("window-fade-out", time = "5 min");
+    // Off is for a timer that runs: with none set there is no button for it
+    let off = msg!("window-phone-sleep-off");
+    if named(&frame, &off).is_some() {
+        problems.push("Sleep offers to turn off a timer that is not set".to_string());
+    }
+    let (heading, out_at) = (top_of(&frame, "1 h 30 min"), top_of(&frame, &out_row));
+    if !matches!((heading, out_at), (Some(off), Some(out)) if off < out) {
+        problems.push(format!("the fade by hand is not under the timer: {heading:?} {out_at:?} (looked for {out_row:?})"));
+    }
+    let idle = accent_shapes(&window, &mut app, dp);
+    session_of(&mut app).pretend_looks(&["plain", "timer", "fading"]);
+    let frame = drawn(&window, &mut app, dp, 3);
+    let left = msg!("window-sleep-left", time = crate::domain::sleep::left(Duration::from_secs(29 * 60 + 40)));
+    // with a timer running Off is there, with the lengths: under the last of them and above the switch for the fade
+    let fade_switch = frame.nodes.iter().filter(|n| n.role() == Role::Switch).filter_map(|n| n.bounds()).map(|b| b.y0 as f32).next();
+    match (top_of(&frame, "1 h 30 min"), top_of(&frame, &off), fade_switch) {
+        (Some(last), Some(at), Some(switch)) if last < at && at < switch => {}
+        other => problems.push(format!("Off is not between the lengths and the fade switch: {other:?}")),
+    }
+    if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&left)) {
+        problems.push(format!("the time left of the timer is not shown: {left:?}"));
+    }
+    // the time left is the main fact on the page while a timer runs: clearly larger than the lengths under it
+    let size_of = |text: &str| frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(text)).map(|(r, _)| r.height());
+    match (size_of(&left), size_of("30 min")) {
+        (Some(big), Some(small)) if big >= small * 1.6 => {}
+        other => problems.push(format!("the time left is not clearly larger than a length: {other:?}")),
+    }
+    if named(&frame, &msg!("window-fade-stop")).map(|n| n.role()) != Some(Role::Button) {
+        problems.push("a fade that runs has no stop button".to_string());
+    }
+    if named(&frame, &out_row).is_some() {
+        problems.push("a fade by hand runs and the rows to start another are still there".to_string());
+    }
+    let running = accent_shapes(&window, &mut app, dp);
+    if running != idle {
+        problems.push(format!("a timer and a fade that run use the accent ({running} shapes against {idle} when idle): blue is for what plays"));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+// --- Queue (#284): a tap on a song opens its row, and Back closes the row before it goes a page back
+
+#[test]
+fn the_queue_heading_and_way_back_stay_at_the_top_while_the_rows_scroll() {
+    in_a_copy_of_the_program("the_queue_heading_and_way_back_stay_at_the_top_while_the_rows_scroll", queue_heading_fixed);
+}
+
+fn queue_heading_fixed() {
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Queue);
+    let dp = (400.0, 420.0);
+    let window = narrow::Window::new();
+    let (mut frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let until = Instant::now() + Duration::from_secs(5);
+    while !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.starts_with("4  "))) && Instant::now() < until {
+        frame = drawn(&window, &mut app, dp, 2);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let title = msg!("window-phone-queue");
+    let place = |f: &narrow::Frame, name: &str| f.nodes.iter().find(|n| n.label() == Some(name) || n.value() == Some(name)).and_then(|n| n.bounds()).map(|b| b.y0 as f32);
+    let heading_at = |f: &narrow::Frame| f.nodes.iter().find(|n| n.role() == Role::Heading && n.value() == Some(title.as_str()) || n.role() == Role::Heading && n.label() == Some(title.as_str())).and_then(|n| n.bounds()).map(|b| b.y0 as f32);
+    let (before, row_before) = (heading_at(&frame), frame.nodes.iter().filter_map(|n| n.label()).find(|l| l.starts_with("1  ")).map(String::from).and_then(|l| place(&frame, &l)));
+    assert!(before.is_some() && row_before.is_some(), "the heading and the first row are in the tree: {:?}", frame.nodes.iter().filter_map(|n| n.label().or(n.value())).collect::<Vec<_>>());
+    // the finger drags the rows up: the mouse wheel does the same to the page
+    for _ in 0..6 {
+        session_of(&mut app).logic(window.context());
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -120.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+        window.frame_in(dp.0, dp.1, vec![egui::Event::PointerMoved(egui::pos2(200.0, 200.0)), wheel], &mut |ui| app.draw(ui));
+    }
+    let scrolled = drawn(&window, &mut app, dp, 4);
+    let moved = scrolled.nodes.iter().filter_map(|n| n.label()).find(|l| l.starts_with("1  ")).map(String::from).and_then(|l| place(&scrolled, &l));
+    assert_ne!(moved, row_before, "the rows did scroll");
+    assert_eq!(heading_at(&scrolled), before, "the heading did not move with them");
+}
+
+#[test]
+fn back_closes_an_open_queue_row_before_it_leaves_the_queue() {
+    in_a_copy_of_the_program("back_closes_an_open_queue_row_before_it_leaves_the_queue", queue_back);
+}
+
+fn queue_back() {
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Queue);
+    let mut problems = Vec::new();
+    let dp = (400.0, 1600.0);
+    let window = narrow::Window::new();
+    let (mut frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    // the demo's queue is read by a worker a moment after the window opens
+    let until = Instant::now() + Duration::from_secs(5);
+    while !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.starts_with("2  "))) && Instant::now() < until {
+        frame = drawn(&window, &mut app, dp, 2);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let row = frame.nodes.iter().filter_map(|n| n.label()).find(|l| l.starts_with("2  ")).map(String::from);
+    let Some(row) = row else { panic!("the queue has no second song: {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>()) };
+    let frame = finger(&window, &mut app, dp, &frame, &row).unwrap();
+    let play_here = msg!("window-phone-queue-play-here");
+    let remove = msg!("window-profile-remove-tip", name = row.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start());
+    if named(&frame, &play_here).is_none() || named(&frame, &remove).is_none() {
+        problems.push("a tap on a song did not open Play from here and Remove".to_string());
+    }
+    if !session_of(&mut app).question_open(window.context()) {
+        problems.push("an open row is not something for Back to close".to_string());
+    }
+    // Remove asks: Back with the question up closes only the question, and the row stays open on the queue
+    let title = msg!("window-queue-remove-title");
+    let track = row.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start().to_string();
+    let frame = drawn(&window, &mut app, dp, 2);
+    let frame = finger(&window, &mut app, dp, &frame, &msg!("window-profile-remove-tip", name = track.as_str())).unwrap_or(frame);
+    if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&title)) {
+        problems.push("a tap on Remove put no question up".to_string());
+    }
+    if !super::back::press() {
+        problems.push("Back was not taken with the question up".to_string());
+    }
+    let frame = until_drawn(&window, &mut app, dp, |f, _| !f.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&title)));
+    if frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&title)) || named(&frame, &play_here).is_none() || session_of(&mut app).screen() != Screen::Queue {
+        problems.push(format!("Back did not close only the question (screen {:?}, row open {})", session_of(&mut app).screen(), named(&frame, &play_here).is_some()));
+    }
+    if !session_of(&mut app).question_open(window.context()) {
+        problems.push("the row is not something for Back to close after the question".to_string());
+    }
+    let pressed = super::back::press();
+    let frame = until_drawn(&window, &mut app, dp, |f, _| named(f, &play_here).is_none());
+    if !pressed || named(&frame, &play_here).is_some() || session_of(&mut app).screen() != Screen::Queue {
+        problems.push(format!("Back did not close the row and stay on the queue (pressed {pressed}, screen {:?})", session_of(&mut app).screen()));
+    }
+    // the next Back goes a page back
+    super::back::press();
+    drawn(&window, &mut app, dp, 2);
+    if session_of(&mut app).screen() != Screen::Playing {
+        problems.push(format!("the second Back did not leave the queue: {:?}", session_of(&mut app).screen()));
+    }
+    // an open row that was left behind is no question on another page
+    session_of(&mut app).open_screen(Screen::Sound);
+    if session_of(&mut app).question_open(window.context()) {
+        problems.push("a queue row is a question on Sound".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+// --- A fling that starts on a slider's thumb scrolls the page on, in the real window (#284)
+
+#[test]
+fn a_fling_from_a_thumb_on_sound_goes_on_after_the_finger_left() {
+    in_a_copy_of_the_program("a_fling_from_a_thumb_on_sound_goes_on_after_the_finger_left", fling_on_sound);
+}
+
+fn fling_on_sound() {
+    use egui::accesskit::Role;
+    let (_ctx, mut app) = sound_app(&[]);
+    let dp = (400.0, 700.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let bass = msg!("window-setting-bass");
+    let thumb = frame.nodes.iter().find(|n| n.label() == Some(bass.as_str()) && n.role() == Role::Slider).and_then(|n| n.bounds()).expect("the bass slider is on Sound");
+    let y_of_bass = |f: &narrow::Frame| f.nodes.iter().find(|n| n.label() == Some(bass.as_str()) && n.role() == Role::Slider).and_then(|n| n.bounds()).map(|b| b.y0 as f32);
+    let from = egui::pos2(((thumb.x0 + thumb.x1) / 2.0) as f32, ((thumb.y0 + thumb.y1) / 2.0) as f32);
+    let events = |e: Vec<egui::Event>, window: &narrow::Window, app: &mut super::App| {
+        session_of(app).logic(window.context());
+        window.frame_in(dp.0, dp.1, e, &mut |ui| app.draw(ui))
+    };
+    let button = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    events(vec![egui::Event::PointerMoved(from)], &window, &mut app);
+    events(vec![button(from, true)], &window, &mut app);
+    let mut at = from;
+    for _ in 0..10 {
+        at = egui::pos2(from.x + 1.0, at.y - 12.0);
+        events(vec![egui::Event::PointerMoved(at)], &window, &mut app);
+    }
+    let released = events(vec![button(at, false)], &window, &mut app);
+    let y1 = y_of_bass(&released);
+    let mut last = released;
+    for _ in 0..30 {
+        last = events(vec![], &window, &mut app);
+    }
+    let y2 = y_of_bass(&last);
+    // the slider may have left the tree (scrolled out of the page): then it went far, which is the answer too
+    match (y1, y2) {
+        (Some(a), Some(b)) => assert!(b < a - 40.0, "the page stopped when the finger left the thumb: {a} then {b}"),
+        (Some(_), None) => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+// --- The notice after a profile tap never covers the transport or the volume, at the largest text, at any place of the page (#284)
+
+#[test]
+fn the_notice_on_playing_covers_no_transport_or_volume_control_at_the_largest_text() {
+    in_a_copy_of_the_program("the_notice_on_playing_covers_no_transport_or_volume_control_at_the_largest_text", notice_clear);
+}
+
+fn notice_clear() {
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain", "own"]);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let mut problems = Vec::new();
+    let dp = (360.0, 780.0);
+    let zoom = 2.0;
+    let window = narrow::Window::sized(zoom);
+    let said = msg!("window-profile-changed", name = "music");
+    let volume = msg!("window-section-volume");
+    let controls = [msg!("window-strip-pause"), msg!("window-strip-play"), msg!("window-strip-previous"), msg!("window-strip-next"), msg!("window-slider-lower", name = volume.clone()), msg!("window-slider-higher", name = volume.clone()), volume];
+    let (area, points);
+    {
+        let (_, a, p) = phone_frame(&window, &mut app, dp, zoom, portrait());
+        (area, points) = (a, p);
+    }
+    let _ = points;
+    for offset in [0.0, 40.0, 90.0, 140.0, 200.0, 260.0, 330.0] {
+        session_of(&mut app).scroll_to(Some(offset));
+        session_of(&mut app).pretend_notice("music", 0);
+        let mut frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+        for _ in 0..4 {
+            session_of(&mut app).pretend_notice("music", 0);
+            frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+        }
+        let Some(n) = frame.nodes.iter().find(|n| n.label() == Some(said.as_str())).and_then(|n| n.bounds()) else {
+            problems.push(format!("scrolled to {offset}: the notice is not on the screen"));
+            continue;
+        };
+        for name in &controls {
+            for node in frame.nodes.iter().filter(|c| c.label() == Some(name.as_str())) {
+                let Some(b) = node.bounds() else { continue };
+                if b.x1 <= b.x0 || b.y1 <= b.y0 {
+                    continue;
+                }
+                let overlap = (n.x1.min(b.x1) - n.x0.max(b.x0)).max(0.0) * (n.y1.min(b.y1) - n.y0.max(b.y0)).max(0.0);
+                if overlap > 1.0 {
+                    problems.push(format!("scrolled to {offset}: the notice ({:.0}..{:.0}) covers {name:?} ({:.0}..{:.0})", n.y0, n.y1, b.y0, b.y1));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+// --- No row of profiles is cut in half by the bar at the start of Playing (#284)
+
+#[test]
+fn the_first_screenful_of_playing_ends_between_two_rows_of_profiles() {
+    in_a_copy_of_the_program("the_first_screenful_of_playing_ends_between_two_rows_of_profiles", fold_between_rows);
+}
+
+fn fold_between_rows() {
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain", "own"]);
+    session_of(&mut app).pretend_saved(&crate::ui::gui::phone_playing::OWN_FOR_PICTURE);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let mut problems = Vec::new();
+    let names: Vec<String> = ["film", "music", "late", "party"].iter().map(|s| s.to_string()).chain(crate::ui::gui::phone_playing::OWN_FOR_PICTURE.iter().map(|s| s.to_string())).collect();
+    for (dp, zoom) in [((400.0, 860.0), 1.0), ((360.0, 780.0), 1.0), ((360.0, 780.0), 2.0)] {
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let window = narrow::Window::sized(zoom);
+                session_of(&mut app).scroll_to(Some(0.0));
+                let (mut frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait());
+                for _ in 0..6 {
+                    frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+                }
+                let layout = super::shell::layout(area, points, super::shell::chrome_of(window.context()));
+                let foot = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
+                let mut shown = 0;
+                for n in frame.nodes.iter().filter(|n| n.role() == Role::Button && n.label().is_some_and(|l| names.iter().any(|x| x == l))) {
+                    let Some(b) = n.bounds() else { continue };
+                    if b.y1 <= b.y0 {
+                        continue;
+                    }
+                    // the page ends 18 points above the bar (the margin of its frame): what starts there or lower is not shown at all
+                    let clip = foot - 18.0;
+                    if (b.y1 as f32) <= clip + 0.5 {
+                        shown += 1;
+                    } else if (b.y0 as f32) < clip - 0.5 {
+                        problems.push(format!("{language} {dp:?} text {zoom}: the button {:?} ({:.0}..{:.0}) is cut by the foot of the page at {clip:.0}", n.label(), b.y0, b.y1));
+                    }
+                }
+                // (at the largest text the first screenful ends under the volume, and none is in view: the cut must still not be through one)
+                if zoom == 1.0 && shown < 4 {
+                    problems.push(format!("{language} {dp:?} text {zoom}: only {shown} profile buttons are in view"));
+                }
+            });
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
