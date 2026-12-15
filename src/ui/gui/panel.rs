@@ -4311,7 +4311,6 @@ impl Session {
 
 /// Keep the language the person picked (`None`: follow the computer) and say when it starts to apply: the language is
 /// chosen once when sonostune starts, so the window in front of them stays as it is until then.
-#[cfg(not(target_os = "android"))]
 fn change_language(store: &FileStore, choice: Option<&str>) -> Result<String, String> {
     store.save_language(choice).map_err(|e| e.to_string())?;
     Ok(match choice {

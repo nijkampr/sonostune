@@ -5311,3 +5311,6 @@ window-phone-demo-no-measuring = xx: The demo has no measurements and no blind t
 
 # The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
 window-phone-replace-question = xx: { $notice } Play { $title } now?
+
+# Said after the phone's language page is set back to following the phone.
+window-phone-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this phone.

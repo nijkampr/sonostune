@@ -194,7 +194,8 @@ impl Session {
         if let Some(i) = phone_widgets::choices(ui, &msg!("window-phone-language"), &options, at) {
             let choice = i.checked_sub(1).map(|k| shown[k].clone());
             if i != at {
-                let said = change_language(&FileStore::open(), choice.as_deref());
+                // on the phone, following the language means the phone's own
+                let said = change_language(&FileStore::open(), choice.as_deref()).map(|m| if choice.is_none() { msg!("window-phone-language-restart-auto") } else { m });
                 if said.is_ok() {
                     self.language_saved = choice;
                 }
