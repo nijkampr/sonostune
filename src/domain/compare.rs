@@ -200,6 +200,21 @@ impl Comparison {
         out
     }
 
+    /// True when some bands count but too few to rule out luck: no three neighbours, none far beyond its noise, and no more than luck gives among the bands that could be judged.
+    pub fn changes_within_chance(&self) -> bool {
+        self.bands_changed().1 == super::chance::BandsChanged::Chance
+    }
+
+    /// How many bands changed and whether that picture is more than luck: the same rule as the summary of a measurement.
+    pub fn bands_changed(&self) -> (usize, super::chance::BandsChanged) {
+        let moved: Vec<super::chance::Moved> = self
+            .bands
+            .iter()
+            .map(|b| if !b.counts { super::chance::Moved::NOT } else { super::chance::Moved { sign: if b.diff_db > 0.0 { 1 } else { -1 }, far: super::chance::is_far(b.diff_db.abs(), b.wobble_db) } })
+            .collect();
+        super::chance::bands_changed(&moved, self.judged)
+    }
+
     /// True when no band has a wobble to judge by (a file from the first version): nothing can count.
     pub fn cannot_judge(&self) -> bool {
         self.bands.iter().all(|b| !b.wobble_db.is_finite())
@@ -257,6 +272,9 @@ impl Comparison {
         } else {
             let parts: Vec<String> = changes.iter().map(describe).collect();
             out.push(msg!("compare-changes", list = list_and(&parts)));
+            if self.changes_within_chance() {
+                out.push(msg!("compare-chance-note"));
+            }
         }
         out.extend(self.quiet_note());
         out.extend(self.other_notes());
@@ -315,6 +333,24 @@ mod tests {
         let hz = [63.0, 100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0];
         let rows: Vec<_> = hz.iter().map(|&h| (h, raw(h, f(h)), raw(h, f(h)), 0.5)).collect();
         curve(&rows)
+    }
+
+    #[test]
+    fn a_small_stray_change_says_it_can_be_chance_and_one_far_beyond_the_noise_does_not() {
+        let before = room(|_| 0.0);
+        // 1.8 dB against a wobble of 0.71: counts, but is not far beyond the noise
+        let small = compare(&before, &room(|h| if h < 70.0 { 1.8 } else { 0.0 }), Which::TrueplayOn);
+        assert!(small.changes_within_chance());
+        let said = small.summary();
+        assert!(said.starts_with("Bass around 63 Hz is 2 dB louder") && said.ends_with("Too few bands changed to rule out chance. Measure again: if the same bands change again, the change is real."), "{said}");
+        assert!(!said.contains("no clear change"), "the note must not contradict the sentence before it: {said}");
+        // 4 dB is more than five times the wobble: a change on its own
+        let big = compare(&before, &room(|h| if h < 70.0 { 4.0 } else { 0.0 }), Which::TrueplayOn);
+        assert!(!big.changes_within_chance());
+        assert!(!big.summary().contains("chance"), "{}", big.summary());
+        // three neighbours that moved the same small way are not chance either
+        let bump = compare(&before, &room(|h| if h < 300.0 { 1.8 } else { 0.0 }), Which::TrueplayOn);
+        assert!(!bump.changes_within_chance() && !bump.summary().contains("chance"), "{}", bump.summary());
     }
 
     #[test]

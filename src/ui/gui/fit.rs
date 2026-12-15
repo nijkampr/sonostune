@@ -81,6 +81,8 @@ fn every_screen() {
     store.save_profile("Evening with the whole family", &Sound::default()).unwrap();
     let ctx = egui::Context::default();
     let mut session = Session::start(&ctx, crate::adapters::demo::player());
+    // what a tap queues is looked at below: it must not be sent in the meantime because a frame came late on a busy machine
+    session.keep_pending(true);
     let mut problems = Vec::new();
     let mut seen = 0;
     for language in ["en", "nl", "xx"] {
@@ -105,6 +107,9 @@ fn every_screen() {
                     let waiting = Instant::now() + Duration::from_secs(10);
                     let mut frame;
                     loop {
+                        // the line that comes after a few seconds without notices from the speaker is on every screen, so a slow machine
+                        // that gets there in the middle of the test finds the same layout as a fast one
+                        session.pretend_live_note();
                         frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
                         // the room is read in the background: draw until what it says is there
                         if (session.has_read() && frame.text.contains(&anchor(screen))) || Instant::now() > waiting {
@@ -113,6 +118,7 @@ fn every_screen() {
                         std::thread::sleep(Duration::from_millis(20));
                     }
                     for _ in 0..3 {
+                        session.pretend_live_note();
                         frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
                     }
                     assert!(frame.text.contains(&anchor(screen)), "{language} {points} {screen:?}: the screen was not drawn, only: {}", frame.text);
@@ -256,19 +262,28 @@ fn the_modes_follow_the_speaker(window: &narrow::Window, session: &mut Session, 
     problems
 }
 
-/// Undo keeps its old look (a button as wide as the screen) on the room screen, and has the new one (words with a line under them) on the sound screen.
+/// Undo is not on Playing any more (a notice has one for a few seconds), and on the sound screen it is words with a line under them at the top
+/// right, outside the scroll: always in view, also when the page is scrolled to its end.
 fn undo_looks(session: &mut Session) -> Vec<String> {
     let mut problems = Vec::new();
-    for (screen, wide) in [(Screen::Playing, true), (Screen::Sound, false)] {
-        session.open_screen(screen);
+    let undo = msg!("window-undo");
+    session.open_screen(Screen::Playing);
+    let window = narrow::Window::new();
+    let frame = settled_with_names(&window, session, 400.0, Screen::Playing);
+    if named(&frame, &undo).is_some() {
+        problems.push("Playing shows Undo with no profile tapped".to_string());
+    }
+    session.open_screen(Screen::Sound);
+    for scroll in [0.0, 1.0e6] {
+        session.scroll_to(Some(scroll));
         let window = narrow::Window::new();
-        let frame = settled_with_names(&window, session, 400.0, screen);
-        let width = named(&frame, &msg!("window-undo")).or_else(|| named(&frame, &msg!("window-undo").to_uppercase())).and_then(|n| n.bounds()).map(|b| b.x1 - b.x0);
-        match width {
-            Some(w) if (w > 300.0) == wide => {}
-            other => problems.push(format!("{screen:?}: Undo is {other:?} points wide, and should be {}", if wide { "as wide as the screen" } else { "as wide as its words" })),
+        let frame = settled_with_names(&window, session, 400.0, Screen::Sound);
+        match named(&frame, &undo).and_then(|n| n.bounds()) {
+            Some(b) if b.x1 as f32 > 300.0 && (b.x1 - b.x0) < 200.0 && (b.y1 as f32) < 160.0 => {}
+            other => problems.push(format!("Undo on Sound, scrolled to {scroll}, is {other:?}: it should be words at the top right, in view")),
         }
     }
+    session.scroll_to(None);
     problems
 }
 
@@ -296,6 +311,8 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
     for language in ["en", "nl", "xx"] {
         in_language(language, || {
             session.open_screen(Screen::Sound);
+            // what the last language queued is not this one's business
+            session.clear_pending();
             let window = narrow::Window::new();
             let frame = settled_with_names(&window, session, 400.0, Screen::Sound);
             for name in [msg!("window-setting-bass"), msg!("window-setting-treble")] {
@@ -573,6 +590,370 @@ fn below(tree: &[(egui::accesskit::NodeId, egui::accesskit::Node)], id: egui::ac
 /// The rooms a room plays together with are one list in the language of the person ("Keuken en Badkamer"), on the phone's Playing and in the
 /// computer's window alike.
 #[test]
+fn playing_fits_the_phone_with_its_real_bars_and_says_what_a_profile_changed() {
+    in_a_copy_of_the_program("playing_fits_the_phone_with_its_real_bars_and_says_what_a_profile_changed", playing);
+}
+
+fn playing() {
+    use super::shell::Insets;
+    // the room the page keeps under its last row, so the row can be scrolled clear of the bar
+    const END_ROOM: f32 = 24.0;
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    // the demo's banner is not on a real speaker's screens, and it would take the cover's room
+    super::phone::set_plain(true);
+    let store = super::store();
+    let ctx = egui::Context::default();
+    let mut problems = Vec::new();
+    // the status bar is about 49 points and the gesture bar about 24
+    let portrait = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+    let button_bottom = |frame: &narrow::Frame, name: &str| frame.nodes.iter().find(|n| n.label() == Some(name) && n.role() == Role::Button).and_then(|n| n.bounds()).map(|b| b.y1 as f32);
+    for own in [0usize, 4] {
+        for i in 0..own {
+            store.save_profile(&format!("Own {i}"), &Sound::default()).unwrap();
+        }
+        let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+        session_of(&mut app).pretend_looks(&["plain"]);
+        for (dp, zoom) in [((400.0, 860.0), 1.0), ((360.0, 780.0), 1.0), ((360.0, 780.0), 2.0)] {
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    session_of(&mut app).open_screen(Screen::Playing);
+                    let window = narrow::Window::sized(zoom);
+                    session_of(&mut app).scroll_to(Some(0.0));
+                    let (mut frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait);
+                    let bars = super::shell::chrome_of(window.context());
+                    let layout = super::shell::layout(area, points, bars);
+                    let fixed_top = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
+                    let what = format!("{language} {dp:?} dp, text size {zoom}, {own} own profiles");
+                    // the play or pause button is in view without scrolling. After a few seconds without a notice from the speaker (a slow machine
+                    // gets there in the middle of the test) the room says "Updates every 2 seconds ..." above the song; that line is not what is
+                    // measured here, so it is taken away and the page drawn again
+                    let toggle_of = |frame: &narrow::Frame| [msg!("window-strip-pause"), msg!("window-strip-play")].into_iter().find_map(|n| button_bottom(frame, &n));
+                    let until = Instant::now() + Duration::from_secs(5);
+                    while toggle_of(&frame).is_none_or(|y| y > fixed_top + 0.5) && Instant::now() < until {
+                        session_of(&mut app).forget_status();
+                        for _ in 0..3 {
+                            frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+                        }
+                    }
+                    let toggle = toggle_of(&frame);
+                    match toggle {
+                        Some(y) if y <= fixed_top + 0.5 => {}
+                        other => problems.push(format!("{what}: pause or play ends at {other:?}, the page at {fixed_top}")),
+                    }
+                    if zoom == 1.0 {
+                        // nothing scrolls: the last profile button is in view, and scrolling to the end moves nothing
+                        let last = if own == 0 { "party".to_string() } else { format!("Own {}", own - 1) };
+                        match button_bottom(&frame, &last) {
+                            Some(y) if y <= fixed_top + 0.5 => {}
+                            other => problems.push(format!("{what}: the last profile button {last:?} ends at {other:?}, the page at {fixed_top}")),
+                        }
+                    } else {
+                        // the largest text: the volume row (the minus, the plus) is in view too, and the page goes on under it
+                        for name in [msg!("window-slider-lower", name = msg!("window-section-volume")), msg!("window-slider-higher", name = msg!("window-section-volume"))] {
+                            match button_bottom(&frame, &name) {
+                                Some(y) if y <= fixed_top + 0.5 => {}
+                                other => problems.push(format!("{what}: {name:?} ends at {other:?}, the page at {fixed_top}")),
+                            }
+                        }
+                        // scrolled to its end, the last profile has room under it: it is clear of the bar
+                        let last = if own == 0 { "party".to_string() } else { format!("Own {}", own - 1) };
+                        // (scrolled by exactly what it takes: the page goes that far only when it has the room under the last row)
+                        let to_clear = button_bottom(&frame, &last).map_or(0.0, |y| (y - (fixed_top - END_ROOM)).max(0.0));
+                        // the scroll is in dp of the window, and the page is drawn at the layout zoom
+                        session_of(&mut app).scroll_to(Some(to_clear));
+                        for _ in 0..4 {
+                            frame = window.frame_in(area.width(), area.height(), vec![], &mut |ui| app.draw(ui));
+                        }
+                        match button_bottom(&frame, &last) {
+                            Some(y) if y <= fixed_top - END_ROOM + 0.5 => {}
+                            other => problems.push(format!("{what}: scrolled to the end, {last:?} ends at {other:?} and the page at {fixed_top}, with {} to spare", END_ROOM)),
+                        }
+                        session_of(&mut app).scroll_to(Some(0.0));
+                    }
+                });
+            }
+        }
+    }
+    // after a tap on a profile a line says what changed, with Undo beside it; Undo takes it away again, and after 8 seconds it is gone by itself
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain"]);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let window = narrow::Window::new();
+    let dp = (400.0, 860.0);
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait);
+    let mut frame = frame;
+    let said = msg!("window-profile-changed", name = "music");
+    let undo = msg!("window-undo");
+    if frame.nodes.iter().any(|n| n.label() == Some(said.as_str()) || n.label() == Some(undo.as_str())) {
+        problems.push("a notice is up before any profile was tapped".to_string());
+    }
+    let tap = |app: &mut super::App, window: &narrow::Window, frame: &narrow::Frame, name: &str| {
+        let Some(b) = frame.nodes.iter().find(|n| n.label() == Some(name)).and_then(|n| n.bounds()) else { return false };
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+        }
+        true
+    };
+    if !tap(&mut app, &window, &frame, "music") {
+        problems.push("there is no profile button called Music".to_string());
+    }
+    // the worker answers on its own thread
+    let until = Instant::now() + Duration::from_secs(5);
+    while !session_of(&mut app).notice_up() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+        window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    }
+    frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    match frame.nodes.iter().find(|n| n.label() == Some(said.as_str())) {
+        Some(n) if n.role() == Role::Status && n.live() == Some(egui::accesskit::Live::Polite) => {}
+        other => problems.push(format!("the notice {said:?} is not a live status line: {other:?}")),
+    }
+    if !tap(&mut app, &window, &frame, &undo) || session_of(&mut app).notice_up() {
+        problems.push("a tap on Undo beside the notice did not take it away".to_string());
+    }
+    session_of(&mut app).pretend_notice("music", 9);
+    let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    if session_of(&mut app).notice_up() || frame.nodes.iter().any(|n| n.label() == Some(said.as_str())) {
+        problems.push("the notice is still up after 9 seconds".to_string());
+    }
+    session_of(&mut app).pretend_notice("music", 7);
+    window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    if !session_of(&mut app).notice_up() {
+        problems.push("the notice is gone after 7 seconds".to_string());
+    }
+    // a held room (an announcement runs) turns Undo in the notice off: it is there, and it does not answer
+    session_of(&mut app).pretend_announcing(true);
+    session_of(&mut app).pretend_notice("music", 1);
+    {
+        window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        match frame.nodes.iter().find(|n| n.label() == Some(undo.as_str())) {
+            Some(n) if n.is_disabled() => {}
+            other => problems.push(format!("while an announcement holds the room, Undo in the notice should be there and off, and is {:?}", other.map(|n| n.is_disabled()))),
+        }
+    }
+    session_of(&mut app).pretend_announcing(false);
+    session_of(&mut app).forget_notice();
+    // what a profile tap did is said by the notice and not again in the line under the room
+    {
+        session_of(&mut app).profile_for_test("Film");
+        let mut seen = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(50));
+            let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            if session_of(&mut app).notice_up() {
+                let line = session_of(&mut app).status_for_test().map(|(t, _)| t);
+                match line {
+                    Some(line) if !line.is_empty() => {
+                        seen = true;
+                        if frame.text.to_lowercase().contains(&line.to_lowercase()) {
+                            problems.push(format!("Playing says {line:?} under the room, and the notice says it already"));
+                        }
+                    }
+                    _ => {}
+                }
+                break;
+            }
+        }
+        if !seen {
+            problems.push("a profile tap left no line for the other screens (Sound) to show, so the line under the room was not tested".to_string());
+        }
+        session_of(&mut app).forget_notice();
+    }
+    // the notice's Undo is for the step its own profile made: a step another program saved after it (a rule, the service, another
+    // window) is not undone by it, and the person is told
+    {
+        use crate::app::ports::Speaker;
+        let speaker = crate::adapters::demo::shared_speaker();
+        let room = speaker.player().uuid.clone();
+        let wait_for_notice = |app: &mut super::App| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !session_of(app).notice_up() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            }
+        };
+        let settle_frames = |app: &mut super::App| {
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(40));
+                window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            }
+        };
+        // the ordinary case: nothing newer, and Undo puts the sound back
+        settle_frames(&mut app);
+        session_of(&mut app).forget_notice();
+        let before = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        session_of(&mut app).profile_for_test("Late");
+        wait_for_notice(&mut app);
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        if !tap(&mut app, &window, &frame, &undo) {
+            problems.push("the notice has no Undo to tap".to_string());
+        }
+        settle_frames(&mut app);
+        let back = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        if back != before {
+            problems.push("the notice's Undo did not put the sound back when nothing newer was saved".to_string());
+        }
+        // a rule switched the sound after the profile: it saved a newer step and wrote its own sound
+        session_of(&mut app).forget_notice();
+        session_of(&mut app).profile_for_test("Film");
+        wait_for_notice(&mut app);
+        let found = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        let _ = store.save_undo(&room, &found);
+        let _ = speaker.write(Setting::Bass, Value::Level(-5));
+        let writes_now = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        if !tap(&mut app, &window, &frame, &undo) {
+            problems.push("the notice is gone before a rule saved a step (it should stay: nothing of this window changed)".to_string());
+        }
+        settle_frames(&mut app);
+        if speaker.read().map(|s| s.sound()).unwrap_or_default() != writes_now {
+            problems.push("the notice's Undo changed the speaker after a rule had saved a newer step".to_string());
+        }
+        match session_of(&mut app).status_for_test() {
+            Some((said, true)) if said == msg!("control-undo-changed-again") => {}
+            other => problems.push(format!("the notice's Undo after a rule's step should say the sound was changed again, and says {other:?}")),
+        }
+        session_of(&mut app).forget_status();
+        store.clear_undo(&room);
+    }
+    // the rules' loop of this window reports: a switch saved a newer undo step, so the notice goes; news that saved none (a volume ceiling)
+    // leaves the notice, and its Undo still works
+    {
+        use crate::app::ports::Speaker;
+        let speaker = crate::adapters::demo::shared_speaker();
+        let room = speaker.player().uuid.clone();
+        let frames = |app: &mut super::App| {
+            for _ in 0..3 {
+                window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            }
+        };
+        session_of(&mut app).forget_notice();
+        session_of(&mut app).profile_for_test("Film");
+        let until = Instant::now() + Duration::from_secs(5);
+        while !session_of(&mut app).notice_up() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        }
+        session_of(&mut app).rules_say_for_test("The volume ceiling turned the volume down.");
+        frames(&mut app);
+        if !session_of(&mut app).notice_up() {
+            problems.push("a report that saved no undo step (a ceiling) took the notice, and its Undo, away".to_string());
+        }
+        let found = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        let _ = store.save_undo(&room, &found);
+        session_of(&mut app).rules_say_for_test("Switched to Late because it is evening.");
+        frames(&mut app);
+        if session_of(&mut app).notice_up() {
+            problems.push("the notice is still up after a rule saved a newer undo step".to_string());
+        }
+        if session_of(&mut app).status_for_test().is_none_or(|(s, _)| !s.contains("Switched to Late")) {
+            problems.push("what the rules' loop said did not reach the status line".to_string());
+        }
+        store.clear_undo(&room);
+        // a profile that left no undo step (the speaker could not be read): the notice says it, and has no Undo that could only fail
+        session_of(&mut app).pretend_notice_without_step("music");
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        let frame = if frame.nodes.iter().any(|n| n.label() == Some(said.as_str())) { frame } else { window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui)) };
+        if !frame.nodes.iter().any(|n| n.label() == Some(said.as_str())) {
+            problems.push("a notice without an undo step is not shown".to_string());
+        }
+        if frame.nodes.iter().any(|n| n.label() == Some(undo.as_str())) {
+            problems.push("a notice whose profile left no undo step still has an Undo".to_string());
+        }
+        session_of(&mut app).forget_notice();
+    }
+    // a speaker that is gone, or not read yet, is said once, by Playing itself: no second line or spinner from the page around it
+    for (unread, lost, words) in [(true, true, msg!("window-lost")), (true, false, msg!("window-reading-speaker"))] {
+        session_of(&mut app).pretend_looks(&["plain"]);
+        let kept = session_of(&mut app).pretend_unread(unread, lost);
+        let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait);
+        let words_low = words.to_lowercase();
+        let said = frame.text.to_lowercase().matches(words_low.as_str()).count() + frame.nodes.iter().filter(|n| n.label().is_some_and(|l| l.to_lowercase() == words_low)).count();
+        if said != 1 {
+            problems.push(format!("with the speaker {} {words:?} is on the screen {said} times, not once: {}", if lost { "lost," } else { "unread," }, frame.text));
+        }
+        if !frame.nodes.iter().any(|n| n.label() == Some(msg!("window-strip-pause").as_str())) {
+            problems.push(format!("with the speaker {}, Playing is not drawn (the page stopped after its own line)", if lost { "lost" } else { "unread" }));
+        }
+        session_of(&mut app).give_back_state(kept);
+    }
+    session_of(&mut app).pretend_looks(&["plain"]);
+    // the designed states: each has its words and its next step, in both languages
+    for language in ["en", "nl"] {
+        in_language(language, || {
+            let states: [(&str, Vec<String>, Vec<String>); 5] = [
+                ("tv", vec![msg!("window-play-tv")], vec![msg!("window-strip-pause"), msg!("window-strip-previous")]),
+                ("nothing", vec![msg!("window-play-idle"), msg!("window-play-idle-hint")], vec![msg!("window-strip-pause"), msg!("window-strip-previous")]),
+                ("muted", vec![msg!("window-muted")], vec![]),
+                ("gone", vec![msg!("window-lost"), msg!("window-lost-choose")], vec![]),
+                ("loading", vec![msg!("window-reading-speaker")], vec![]),
+            ];
+            for (look, texts, absent) in states {
+                session_of(&mut app).pretend_looks(&["plain", look]);
+                session_of(&mut app).open_screen(Screen::Playing);
+                let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait);
+                let shown = frame.text.to_lowercase();
+                for t in texts {
+                    if !shown.contains(&t.to_lowercase().replace("  ", " ")) && !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.to_lowercase() == t.to_lowercase())) {
+                        problems.push(format!("{language} {look}: {t:?} is not on the screen: {}", frame.text));
+                    }
+                }
+                for t in absent {
+                    if button_bottom(&frame, &t).is_some() {
+                        problems.push(format!("{language} {look}: {t:?} is there, and should not be"));
+                    }
+                }
+                if look == "gone" && !frame.nodes.iter().any(|n| n.label() == Some(msg!("window-strip-pause").as_str()) && n.is_disabled()) {
+                    problems.push(format!("{language} gone: the controls are not disabled"));
+                }
+            }
+        });
+    }
+    session_of(&mut app).pretend_looks(&["plain"]);
+    // what left Playing is on Sound, and the other way round
+    for language in ["en", "nl"] {
+        in_language(language, || {
+            let on = |screen: Screen, app: &mut super::App| {
+                session_of(app).open_screen(screen);
+                session_of(app).scroll_to(Some(0.0));
+                let window = narrow::Window::sized(1.0);
+                let mut seen = String::new();
+                for scroll in [0.0, 400.0, 800.0, 1200.0, 1.0e6] {
+                    session_of(app).scroll_to(Some(scroll));
+                    let (frame, ..) = phone_frame(&window, app, (400.0, 860.0), 1.0, portrait);
+                    seen.push_str(&frame.text.to_lowercase());
+                    seen.push('\n');
+                    for n in &frame.nodes {
+                        if let Some(l) = n.label() {
+                            seen.push_str(&l.to_lowercase());
+                            seen.push('\n');
+                        }
+                    }
+                }
+                seen
+            };
+            let sound = on(Screen::Sound, &mut app);
+            let playing = on(Screen::Playing, &mut app);
+            for t in [msg!("window-ceiling"), msg!("window-profiles-save"), msg!("window-hold-title"), msg!("window-share-title")] {
+                let t = t.to_lowercase();
+                if !sound.contains(&t) {
+                    problems.push(format!("{language}: {t:?} is not on Sound"));
+                }
+                if playing.contains(&t) {
+                    problems.push(format!("{language}: {t:?} is still on Playing"));
+                }
+            }
+        });
+    }
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
+}
+
+#[test]
 fn the_rooms_a_room_plays_together_with_are_named_as_a_list_in_the_language_of_the_person() {
     in_a_copy_of_the_program("the_rooms_a_room_plays_together_with_are_named_as_a_list_in_the_language_of_the_person", group_line);
 }
@@ -617,6 +998,227 @@ fn group_line() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The rules the buttons of Playing share with the rest of the window: the minus and the plus stop at the limit for the keys, a profile says what it
+/// did on every screen (the computer's window as it always did), the notice goes when its undo step is not the last one any more.
+#[test]
+fn the_volume_buttons_keep_the_limit_and_a_profile_tap_says_so_and_the_notice_follows_its_undo_step() {
+    in_a_copy_of_the_program("the_volume_buttons_keep_the_limit_and_a_profile_tap_says_so_and_the_notice_follows_its_undo_step", rules);
+}
+
+fn rules() {
+    use super::shell::Insets;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain"]);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let window = narrow::Window::new();
+    let insets = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+    let dp = (400.0, 860.0);
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, insets);
+    let mut problems = Vec::new();
+    // a tap on the plus or the minus of Playing: the volume it ends at, and what the speaker's window says
+    let tap = |app: &mut super::App, name: &str| {
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        let Some(b) = named(&frame, name).and_then(|n| n.bounds()) else { return false };
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+        }
+        true
+    };
+    let (up, down) = (msg!("window-slider-higher", name = msg!("window-section-volume")), msg!("window-slider-lower", name = msg!("window-section-volume")));
+    if named(&frame, &up).is_none() {
+        problems.push(format!("there is no plus on Playing: {up:?}"));
+    }
+    // (volume now, limit, the button, the volume after it)
+    for (now, limit, plus, want, what) in [
+        (30, Some(30), true, 30, "at the limit the plus does nothing"),
+        (55, Some(30), true, 55, "above the limit the plus does not pull the volume down"),
+        (55, Some(30), false, 54, "the minus always works"),
+        (20, Some(30), true, 21, "below the limit the plus is one step"),
+        (20, None, true, 21, "no limit"),
+    ] {
+        // what the last case sent has been answered before the next one starts
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_millis(60));
+            window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        }
+        session_of(&mut app).pretend_key_limit(limit);
+        session_of(&mut app).pretend(|s| s.volume = now);
+        if !tap(&mut app, if plus { &up } else { &down }) {
+            problems.push(format!("{what}: the button is not there"));
+            continue;
+        }
+        let got = session_of(&mut app).shown();
+        if got != want {
+            problems.push(format!("{what}: {now} with limit {limit:?} and a tap on {} gave {got}, not {want}", if plus { "plus" } else { "minus" }));
+        }
+    }
+    // the limit is held against how loud the speaker really is, not what the window shows: the window is behind (it says 5), the speaker is
+    // above the limit, and a plus must leave the speaker where it is
+    {
+        use crate::app::ports::Speaker;
+        let speaker = crate::adapters::demo::shared_speaker();
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_millis(60));
+            window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        }
+        let real = speaker.read().map(|s| s.volume).unwrap_or(0);
+        session_of(&mut app).pretend_key_limit(Some(real - 3));
+        // (what the speaker says is thrown away for the moment, or the window would catch up with it before the tap)
+        session_of(&mut app).hold_reads_for_test(true);
+        session_of(&mut app).pretend(|s| s.volume = 5);
+        let tapped = tap(&mut app, &up);
+        if !tapped {
+            problems.push("the plus is not there for the speaker side limit".to_string());
+        }
+        if tapped {
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(60));
+                window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            }
+            session_of(&mut app).hold_reads_for_test(false);
+            let after = speaker.read().map(|s| s.volume).unwrap_or(-1);
+            if after != real {
+                problems.push(format!("a plus with a limit under the speaker's level moved the speaker from {real} to {after}"));
+            }
+        }
+    }
+    // a plus at the limit changes nothing, so it takes nothing away either: the notice stays
+    session_of(&mut app).pretend_key_limit(Some(30));
+    session_of(&mut app).hold_reads_for_test(true);
+    session_of(&mut app).pretend(|s| s.volume = 30);
+    session_of(&mut app).pretend_notice("music", 1);
+    if !tap(&mut app, &up) || !session_of(&mut app).notice_up() {
+        problems.push("a plus at the volume limit took the notice away, and it changed nothing".to_string());
+    }
+    session_of(&mut app).hold_reads_for_test(false);
+    session_of(&mut app).forget_notice();
+    session_of(&mut app).pretend_key_limit(None);
+    // the notice belongs to the change that made it: any newer change a person makes takes it away, whichever way it is made
+    let settle = |app: &mut super::App| {
+        for _ in 0..3 {
+            window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        }
+    };
+    type Change = (&'static str, fn(&mut Session));
+    let changes: [Change; 6] = [
+        ("Undo from Sound", |s| s.undo_for_test()),
+        ("a step of the volume buttons", |s| s.step_for_test(1)),
+        ("the volume slider", |s| s.slide_volume_for_test(40)),
+        ("a bass change on Sound (queued)", |s| {
+            s.keep_pending(true);
+            s.edit_for_test(Setting::Bass, Value::Level(3));
+        }),
+        ("a later profile that fails", |s| s.profile_for_test("no such profile")),
+        ("the queued bass change when it is sent", |s| {
+            // queued a moment ago, and the notice made after it: the sending is a change too
+            s.keep_pending(true);
+            s.edit_for_test(Setting::Bass, Value::Level(4));
+        }),
+    ];
+    for (i, (what, change)) in changes.iter().enumerate() {
+        session_of(&mut app).keep_pending(true);
+        session_of(&mut app).pretend_notice("Film", 0);
+        settle(&mut app);
+        if !session_of(&mut app).notice_up() {
+            problems.push(format!("{what}: the notice was not up to begin with"));
+            continue;
+        }
+        if i == changes.len() - 1 {
+            // the change was queued before the notice came; sending it is what takes the notice away
+            session_of(&mut app).clear_pending();
+            change(session_of(&mut app));
+            session_of(&mut app).pretend_notice("Film", 0);
+            settle(&mut app);
+            if !session_of(&mut app).notice_up() {
+                problems.push("a change that is only queued took the notice away after it was made".into());
+            }
+            session_of(&mut app).keep_pending(false);
+            std::thread::sleep(Duration::from_millis(200));
+            settle(&mut app);
+        } else {
+            change(session_of(&mut app));
+            settle(&mut app);
+        }
+        if session_of(&mut app).notice_up() {
+            problems.push(format!("{what} did not take the notice away"));
+        }
+    }
+    session_of(&mut app).keep_pending(false);
+    session_of(&mut app).clear_pending();
+    // a profile whose answer comes after something newer: no notice, and it never covers a problem
+    for (problem, what) in [(false, "a late answer"), (true, "a late answer after an error line")] {
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(60));
+            settle(&mut app);
+        }
+        session_of(&mut app).forget_status();
+        session_of(&mut app).profile_for_test("music");
+        // something newer, made at once: a change queued on Sound (it is not sent, so nothing else is said about it)
+        session_of(&mut app).keep_pending(true);
+        session_of(&mut app).edit_for_test(Setting::Treble, Value::Level(2));
+        session_of(&mut app).clear_pending();
+        if problem {
+            session_of(&mut app).tell("Something else went wrong.".into());
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut said = None;
+        while Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(30));
+            settle(&mut app);
+            let line = session_of(&mut app).status_for_test();
+            if line.as_ref().is_some_and(|(t, bad)| !bad && t.contains("music")) {
+                said = line;
+                break;
+            }
+            if problem && Instant::now() + Duration::from_secs(2) > until {
+                break;
+            }
+        }
+        if session_of(&mut app).notice_up() {
+            problems.push(format!("{what} put a notice up for a profile that is no longer the last change"));
+        }
+        if problem {
+            if said.is_some() || session_of(&mut app).status_for_test() != Some(("Something else went wrong.".to_string(), true)) {
+                problems.push(format!("{what} took the place of the error line: {:?}", session_of(&mut app).status_for_test()));
+            }
+        } else if said.is_none() {
+            problems.push(format!("{what} did not say what it did"));
+        }
+    }
+    // a profile that applies: the line the computer's window always showed, and the notice for the phone (what the volume steps above are
+    // still saying is let go of first)
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(60));
+        window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    }
+    session_of(&mut app).forget_status();
+    session_of(&mut app).profile_for_test("music");
+    let until = Instant::now() + Duration::from_secs(5);
+    while !session_of(&mut app).notice_up() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+        window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+    }
+    if !session_of(&mut app).notice_up() {
+        problems.push("a profile that applied has no notice".into());
+    }
+    // (read when the notice came: other lines may take the place of this one later)
+    match session_of(&mut app).status_for_test() {
+        Some((said, false)) if !said.is_empty() => {}
+        other => problems.push(format!("a profile that applied has no line in the status area: {other:?}")),
+    }
+    // Sound is where the line is read on the phone: its status part is the same line (a test of the parts keeps it there)
+    if !super::phone::parts(Screen::Sound, super::phone::Running::default()).contains(&super::phone::Part::Status) {
+        problems.push("Sound has no status line for what a profile did".into());
+    }
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 /// The keyboard comes up when a text box is tapped, and the window then makes room for it (the insets change). The box must keep its focus
 /// through that: a box that loses it hides the keyboard again. egui names a widget by the order its ui was made in, so nothing that comes
 /// and goes with the keyboard, the bar or the small player may be made before the box in a way that moves the names.
@@ -635,6 +1237,7 @@ fn keyboard_focus() {
     // the phone upright, the phone sideways (the computer's layout), as Java gives the insets
     let cases = [("upright", (360.0, 780.0), Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 24.0, keyboard: 0.0 }), ("sideways", (914.0, 411.0), Insets { left: 30.0, top: 24.0, right: 30.0, bottom: 24.0, keyboard: 0.0 })];
     let mut tried = 0;
+    let mut reached: Vec<(String, usize)> = Vec::new();
     for (what, dp, insets) in cases {
         // the address screen (no room yet), then every screen of a room
         let mut apps: Vec<(String, super::App)> = vec![("the address screen".to_string(), super::App::for_test(super::Phase::Problem(super::Trouble { why: "no speaker".into(), upnp_off: false, not_found: true, details: None })))];
@@ -667,6 +1270,7 @@ fn keyboard_focus() {
                 frame
             };
             let mut done = Vec::new();
+            let (mut seen_here, mut hit_here) = (0usize, 0usize);
             for scroll in [0.0, 500.0, 1000.0, 1.0e6] {
                 if let super::Phase::Ready(s) = &mut app.phase {
                     s.scroll_to(Some(scroll));
@@ -680,6 +1284,7 @@ fn keyboard_focus() {
                     .map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
                     .filter(|p| p.x > 1.0 && p.y > 1.0 && p.x < dp.0 && p.y < dp.1 - 130.0)
                     .collect();
+                seen_here += boxes.len();
                 for at in boxes {
                     if done.iter().any(|d: &egui::Pos2| (d.x - at.x).abs() < 2.0 && (d.y - at.y).abs() < 2.0 && scroll == 0.0) {
                         continue;
@@ -695,6 +1300,7 @@ fn keyboard_focus() {
                         continue;
                     };
                     tried += 1;
+                    hit_here += 1;
                     let label = format!("{what}, {name}, scrolled to {scroll}, the box at {at:?}");
                     // the keyboard comes up: 340 dp of it
                     let keyboard = Insets { keyboard: 340.0, ..insets };
@@ -725,9 +1331,20 @@ fn keyboard_focus() {
                     draw(&mut app, insets, vec![]);
                 }
             }
+            // a screen that shows a text box and yields none that can be tapped is a screen the test did not reach
+            if seen_here > 0 && hit_here == 0 {
+                problems.push(format!("{what}, {name}: {seen_here} text boxes are drawn, and the test reached none of them"));
+            }
+            reached.push((format!("{what}, {name}"), hit_here));
         }
     }
     super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    // the screens a phone shows a text box on, named: the address, the profile boxes on Sound, and the time of a new alarm
+    for must in ["upright, the address screen", "upright, Sound", "upright, Alarms"] {
+        if !reached.iter().any(|(n, hit)| n == must && *hit > 0) {
+            problems.push(format!("{must}: no text box was reached (reached: {reached:?})"));
+        }
+    }
     assert!(tried >= 4, "only {tried} text boxes were found and tapped");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

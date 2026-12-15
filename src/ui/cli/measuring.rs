@@ -618,9 +618,14 @@ pub(super) fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) 
         let low = if b.snr_db < 6.0 { format!(" {}", paint.dim(&msg!("cli-curve-quiet"))) } else { String::new() };
         println!("  {label:>6} Hz {l}│{r} {mark}{d:+5.1} {}{low}", paint.dim(&format!("{ci:>5}")));
     }
-    let sig = c.bands.iter().filter(|b| b.significant(c.offset_db)).count();
+    let (sig, reading) = c.bands_changed();
     println!();
-    println!("  {}", msg!("cli-curve-summary", changed = (sig as i64), total = (c.bands.len() as i64), db = format!("{:.1}", c.typical_null_db())));
+    let (total, db) = (c.bands.len() as i64, format!("{:.1}", c.typical_null_db()));
+    if reading == crate::domain::chance::BandsChanged::Chance {
+        println!("  {}", msg!("cli-curve-summary-chance", changed = (sig as i64), total = total, db = db));
+    } else {
+        println!("  {}", msg!("cli-curve-summary", changed = (sig as i64), total = total, db = db));
+    }
     println!("  {} {}", msg!("cli-curve-overall", db = format!("{:+.1}", c.offset_db)), paint.dim(&msg!("cli-curve-overall-note")));
     println!("  {}", msg!("cli-curve-run", pairs = (c.pairs as i64), secs = format!("{:.0}", c.secs), vol = c.vol.to_string(), mic = c.mic.as_str(), rate = c.mic_sr.to_string()));
     if let Some(p) = &c.file {

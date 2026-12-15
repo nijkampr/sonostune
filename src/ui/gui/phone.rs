@@ -276,24 +276,14 @@ impl Nav {
 pub enum Part {
     /// The name of the page, as a heading.
     Title,
-    /// The room's name at the top of Playing: it opens [Screen::Rooms].
-    RoomName,
-    /// Under the room's name on Playing, while the room plays in a group: who with, in one line (the volume slider moves them all).
-    GroupLine,
     /// Who this room plays together with, the way to join or leave, moving the music, and the line-in.
     Group,
-    /// What plays, and its buttons.
-    NowPlaying,
-    /// What the speaker is doing with the sound (the big word).
-    Hud,
-    /// The volume: one slider, or the group's slider.
-    Volume,
+    /// All of Playing: the room's name and the queue, the cover, what plays, the transport, the volume and the profiles (`phone_playing`).
+    Player,
     /// The volume of each room of a group, and the button that puts them all level.
     EachRoom,
     /// Pause everywhere, resume what was paused, and the way to the list of rooms.
     RoomButtons,
-    /// The button that opens [Screen::Queue].
-    QueueButton,
     /// The rows of [Screen::More].
     MoreList,
     /// The body of [Screen::Favourites].
@@ -306,13 +296,15 @@ pub enum Part {
     AlarmList,
     /// The body of [Screen::Queue].
     QueueList,
-    Profiles,
+    /// Under the sound: saving a profile, for a while, sharing and the NFC tag.
+    YourProfiles,
+    /// The last block of Sound: the volume ceiling and the limit of the volume keys.
+    Limits,
     /// The switch for automatic profiles, shown while they are on or running: they change the speaker by themselves,
     /// so the phone must be able to turn them off.
     Automatic,
     /// Clock rules that run with the app closed (#88). Only where the phone can schedule alarms.
     Clock,
-    Undo,
     Eq,
     Modes,
     /// The measurement: the button that starts one (#38), and while one runs its stop button, which must stay in reach.
@@ -330,9 +322,9 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         return &[Measurement, Status];
     }
     match screen {
-        Screen::Playing => &[RoomName, GroupLine, NowPlaying, Hud, Volume, Undo, QueueButton, Profiles, Status],
+        Screen::Playing => &[Player],
         Screen::Queue => &[QueueList, Status],
-        Screen::Sound => &[Title, Eq, Modes, Undo, Status],
+        Screen::Sound => &[Eq, Modes, YourProfiles, Limits, Status],
         Screen::Sleep => &[SleepTimer, FadeByHand, Status],
         Screen::More => &[Title, MoreList, Status],
         Screen::Rooms => &[Title, RoomButtons, Group, EachRoom, Status],
@@ -451,6 +443,28 @@ pub fn touch_spacing(spacing: &mut egui::style::Spacing) {
     spacing.interact_size.y = spacing.interact_size.y.max(TOUCH);
     spacing.button_padding.x = spacing.button_padding.x.max(14.0);
     spacing.item_spacing.y = spacing.item_spacing.y.max(10.0);
+}
+
+/// Does the phone allow animations? Java says so when the window opens and when it comes back; a computer always does.
+static ANIMATIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The demo's banner left out of the phone's screens, to see them as on a real speaker (a picture, and the tests of the layout).
+static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_plain(on: bool) {
+    PLAIN.store(on, Ordering::Relaxed);
+}
+
+pub fn plain() -> bool {
+    PLAIN.load(Ordering::Relaxed)
+}
+
+pub fn set_animations(on: bool) {
+    ANIMATIONS.store(on, Ordering::Relaxed);
+}
+
+pub fn animations_on() -> bool {
+    ANIMATIONS.load(Ordering::Relaxed)
 }
 
 /// The phone's text size setting (Android's `fontScale`, 1.0 is normal), as the bits of an f32. Java hands it
@@ -713,7 +727,7 @@ pub(super) mod narrow {
 
     /// What may be cut short with "...": the titles and names of other people's things, whose length no message can know. Every other text
     /// (a button, a heading, a sentence) has to fit, or wrap.
-    const TITLES: [&str; 8] = ["A name that goes", "A favourite with", "Another very long", "Lantern Club", "Marit Okoye", "A room with a name", "Demo room", "Demokamer"];
+    const TITLES: [&str; 9] = ["Evening with the whole", "A name that goes", "A favourite with", "Another very long", "Lantern Club", "Marit Okoye", "A room with a name", "Demo room", "Demokamer"];
 
     /// Say if a text that is not a title or a name was cut short.
     /// A hint in a box as wide as the screen may be cut too, at the largest text size (`points` under 280: 400 dp at layout 1.5): there is no room for more.
@@ -788,7 +802,8 @@ mod tests {
     fn playing_has_what_the_decisions_leave_there_and_nothing_from_this_computer() {
         use Part::*;
         let idle = Running::default();
-        assert_eq!(parts(Screen::Playing, idle), [RoomName, GroupLine, NowPlaying, Hud, Volume, Undo, QueueButton, Profiles, Status]);
+        // the whole player is one block (`phone_playing`), and it keeps its own status line under the room's name
+        assert_eq!(parts(Screen::Playing, idle), [Player]);
         // the grouping, the other rooms' volumes, automatic profiles and measuring moved to More
         for gone in [Group, EachRoom, RoomButtons, Automatic, Clock, Measurement, MoreList] {
             assert!(!parts(Screen::Playing, idle).contains(&gone), "{gone:?} is not on Playing");
@@ -799,7 +814,8 @@ mod tests {
     fn every_page_is_one_tap_or_two_from_a_place_of_the_bar_and_has_a_title() {
         use Part::*;
         let idle = Running::default();
-        assert_eq!(parts(Screen::Sound, idle), [Title, Eq, Modes, Undo, Status]);
+        // its heading and Undo are pinned above the scroll, so Undo is always in view
+        assert_eq!(parts(Screen::Sound, idle), [Eq, Modes, YourProfiles, Limits, Status]);
         assert_eq!(parts(Screen::More, idle), [Title, MoreList, Status]);
         assert_eq!(parts(Screen::Rooms, idle), [Title, RoomButtons, Group, EachRoom, Status]);
         assert_eq!(parts(Screen::Automatic, idle), [Title, Automatic, Clock, Status]);
@@ -823,22 +839,20 @@ mod tests {
     const ALL_SCREENS: [Screen; 10] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure];
 
     #[test]
-    fn undo_is_on_the_screens_where_the_sliders_are_and_close_to_the_volume() {
+    fn what_left_playing_is_on_sound_and_nothing_is_on_both() {
         use Part::*;
-        for running in [Running::default(), Running { measuring: false, automatic: true, clock: true }] {
-            for screen in [Screen::Playing, Screen::Sound] {
-                assert!(parts(screen, running).contains(&Undo), "{screen:?}: a change made here is undone from here");
-            }
-            // on Playing it comes right after the volume, not at the bottom of the long page
-            let playing = parts(Screen::Playing, running);
-            let at = |p: Part| playing.iter().position(|x| *x == p).unwrap();
-            assert_eq!(at(Undo), at(Volume) + 1);
-            // and on the sound screen right after the sliders and the modes
-            let sound = parts(Screen::Sound, running);
-            assert_eq!(sound.iter().position(|x| *x == Undo), sound.iter().position(|x| *x == Modes).map(|i| i + 1));
-        }
-        // while a measurement runs, only it is shown: it puts the sound back itself
-        assert!(!parts(Screen::Sound, Running { measuring: true, ..Running::default() }).contains(&Undo));
+        let idle = Running::default();
+        // the profiles' actions and the limits of the volume are the last blocks of Sound, in this order, and not on Playing
+        let sound = parts(Screen::Sound, idle);
+        let at = |p: Part| sound.iter().position(|x| *x == p).unwrap();
+        assert!(at(Modes) < at(YourProfiles) && at(YourProfiles) < at(Limits) && at(Limits) < at(Status));
+        assert!(!parts(Screen::Playing, idle).contains(&YourProfiles) && !parts(Screen::Playing, idle).contains(&Limits));
+    }
+
+    #[test]
+    fn the_bars_move_only_when_the_phone_allows_it() {
+        // on until Java says otherwise; the gate itself is `phone_playing::bars_repaint`, tested there without touching the setting of the process
+        assert!(animations_on());
     }
 
     #[test]

@@ -25,6 +25,9 @@ final class Bridge {
     /** The phone's text size setting ({@code fontScale}, 1.0 is normal). The window zooms its text by it. Called at creation and when it changes. */
     static native void textScale(float scale);
 
+    /** Whether the phone allows animations (false when "remove animations" or the animator scale is 0). The moving bars on Playing stand still without them. */
+    static native void animations(boolean on);
+
     /**
      * The spaces the phone keeps for itself, in dp (not pixels): the status bar and the camera hole, the sides, the gesture bar or buttons, and how much of the bottom the keyboard
      * takes (0 when there is none). The window is drawn edge to edge and keeps clear of them itself, so its bar can reach the bottom of the screen. Called when they change.

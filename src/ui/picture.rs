@@ -53,8 +53,12 @@ pub fn legend(c: &Curve) -> String {
 
 /// How many bands really changed in this run, and how it was measured.
 pub fn summary(c: &Curve) -> String {
-    let real = c.bands.iter().filter(|b| b.significant(c.offset_db)).count();
-    let bands = msg!("window-chart-summary", real = (real as i64), bands = (c.bands.len() as i64), noise = format!("{:.1}", c.typical_null_db()));
+    let (real, reading) = c.bands_changed();
+    let noise = format!("{:.1}", c.typical_null_db());
+    let bands = match reading {
+        crate::domain::chance::BandsChanged::Chance => msg!("window-chart-summary-chance", real = (real as i64), bands = (c.bands.len() as i64), noise = noise),
+        _ => msg!("window-chart-summary", real = (real as i64), bands = (c.bands.len() as i64), noise = noise),
+    };
     let run = msg!("window-chart-summary-run", pairs = (c.pairs as i64), secs = format!("{:.0}", c.secs), volume = c.vol);
     format!("{bands} {run}")
 }
@@ -329,6 +333,23 @@ mod tests {
     use super::*;
     use crate::domain::{Change, Setting};
     use crate::i18n::tests::in_language;
+
+    #[test]
+    fn a_count_that_luck_gives_is_not_called_a_change() {
+        // 60 bands, two of them over their interval: that happens by chance alone
+        let band = |i: usize| Band { hz: 100.0 + i as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < 2 { 1.2 } else { 0.0 }, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
+        let c = Curve { bands: (0..60).map(band).collect(), ..curve() };
+        let said = summary(&c);
+        assert!(said.starts_with("No clear change.") && said.contains("2 of 60 bands") && !said.contains("for real"), "{said}");
+        // twelve of them are not luck
+        let band = |i: usize| Band { hz: 100.0 + i as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < 12 { 1.2 } else { 0.0 }, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
+        let c = Curve { bands: (0..60).map(band).collect(), ..curve() };
+        assert!(summary(&c).starts_with("12 of 60 bands changed for real."), "{}", summary(&c));
+        // none is still said as it was
+        let c = Curve { bands: (0..60).map(|i| Band { hz: 100.0 + i as f64, on_db: 0.0, off_db: 0.0, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }).collect(), ..curve() };
+        assert!(summary(&c).starts_with("0 of 60 bands changed for real."), "{}", summary(&c));
+        crate::i18n::tests::in_language("xx", || assert!(summary(&Curve { bands: (0..60).map(band).collect(), ..curve() }).starts_with("xx: ")));
+    }
 
     fn curve() -> Curve {
         let band = |hz: f64, diff: f64, snr: f64| {

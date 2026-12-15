@@ -97,7 +97,7 @@ enum Grab {
     Scroll,
 }
 
-fn galley(ui: &egui::Ui, text: RichText, wrap: Option<f32>) -> Arc<egui::Galley> {
+pub(super) fn galley(ui: &egui::Ui, text: RichText, wrap: Option<f32>) -> Arc<egui::Galley> {
     let mode = if wrap.is_some() { egui::TextWrapMode::Wrap } else { egui::TextWrapMode::Extend };
     egui::WidgetText::from(text).into_galley(ui, Some(mode), wrap.unwrap_or(f32::INFINITY), egui::TextStyle::Body)
 }
@@ -118,6 +118,18 @@ fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
 /// A finger that goes down on the line (not on the thumb) only counts when it goes up again without moving, so a page that is swiped
 /// from there scrolls. A finger on the thumb that moves up or down (more than sideways) scrolls the page too and changes nothing.
 pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> Response {
+    slider_core(ui, name, value, min, max, show, None)
+}
+
+/// The same slider, but a tap on the minus or the plus does not move the value: it is handed back (-1 or 1) for the caller to take as a
+/// step by its own rules (the volume's key limit), and the value follows when the caller has moved it.
+pub fn slider_stepping(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> (Response, Option<i64>) {
+    let mut step = None;
+    let r = slider_core(ui, name, value, min, max, show, Some(&mut step));
+    (r, step)
+}
+
+fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, mut stepping: Option<&mut Option<i64>>) -> Response {
     let id = ui.make_persistent_id(("phone-slider", name));
     let width = ui.available_width();
     let text = |v: i64| mono_sized(show(v), VALUE_SIZE).color(PAPER);
@@ -142,11 +154,13 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
     let thumb = ui.interact(thumb_box, id.with("thumb"), Sense::drag());
     let plus = ui.interact(lay.plus, id.with("plus"), Sense::click());
 
-    if minus.clicked() {
-        *value = stepped(*value, -1, min, max);
-    }
-    if plus.clicked() {
-        *value = stepped(*value, 1, min, max);
+    for (button, by) in [(&minus, -1), (&plus, 1)] {
+        if button.clicked() {
+            match stepping.as_deref_mut() {
+                Some(asked) => *asked = Some(by),
+                None => *value = stepped(*value, by, min, max),
+            }
+        }
     }
     // a tap on the line (down and up without moving): the thumb goes there, as it does with the slider of the computer's window
     if rail.clicked() {
@@ -367,30 +381,39 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
     tapped
 }
 
-/// The room's name at the top of Playing: Archivo, 20, as many lines as it needs (a name is never cut short), and a tap on it opens the
-/// page of the rooms. It has a chevron at the right, the same as the rows of a list, so it looks like something to tap. A heading for a
-/// screen reader, with a note that it can be pressed, and a thing to press.
-pub fn room_name(ui: &mut egui::Ui, name: &str) -> Response {
+/// The profile buttons: square buttons in rows of `per_row`, 8 apart, each as wide as an equal share of the row. A name that does not fit ends in
+/// "..."; a screen reader hears the whole name. Returns the one that was tapped.
+pub fn profile_buttons(ui: &mut egui::Ui, names: &[String], per_row: usize) -> Option<usize> {
     let width = ui.available_width();
-    let wrap = (width - 32.0).max(24.0);
-    // wraps between words; a word that does not fit gets a smaller size before it is broken, and only one that does not fit even then is cut
-    let (size, fits) = super::theme::heading_size(ui, name, 20.0, 12.0, wrap);
-    let g = if fits {
-        galley(ui, super::theme::big(name, size), Some(wrap))
-    } else {
-        egui::WidgetText::from(super::theme::big(name, size)).into_galley(ui, Some(egui::TextWrapMode::Truncate), wrap, egui::TextStyle::Body)
-    };
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
-    ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
-    let c = egui::pos2(rect.right() - 10.0, rect.center().y);
-    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { MUTED });
-    ui.painter().line_segment([egui::pos2(c.x - 5.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y)], stroke);
-    ui.painter().line_segment([egui::pos2(c.x + 3.0, c.y), egui::pos2(c.x - 5.0, c.y + 8.0)], stroke);
-    focus_ring(ui, &r, rect);
-    let enabled = ui.is_enabled();
-    r.widget_info(|| WidgetInfo::labeled(Role::Heading, enabled, name));
-    ui.ctx().accesskit_node_builder(r.id, |b| b.set_description(crate::i18n::msg!("window-phone-room-open")));
-    r
+    let per_row = per_row.max(1);
+    let gap = 8.0;
+    let each = ((width - gap * (per_row as f32 - 1.0)) / per_row as f32).max(8.0);
+    let mut tapped = None;
+    for (n, chunk) in names.chunks(per_row).enumerate() {
+        if n > 0 {
+            ui.add_space(gap);
+        }
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
+        for (k, name) in chunk.iter().enumerate() {
+            let seg = Rect::from_min_size(egui::pos2(row.left() + k as f32 * (each + gap), row.top()), egui::vec2(each, TOUCH));
+            let r = ui.interact(seg, ui.make_persistent_id(("phone-profile", name)), Sense::click());
+            let g = egui::WidgetText::from(prose_sized(name, 16.0).color(PAPER)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (each - 12.0).max(8.0), egui::TextStyle::Body);
+            let cut = g.elided;
+            let painter = ui.painter();
+            painter.rect(seg, 2, if r.is_pointer_button_down_on() { LINE } else { INK }, Stroke::new(1.0, if r.hovered() { MUTED } else { EDGE }), StrokeKind::Inside);
+            painter.galley(seg.center() - g.size() / 2.0, g, PAPER);
+            focus_ring(ui, &r, seg);
+            let enabled = ui.is_enabled();
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+            if cut {
+                r.clone().on_hover_text(name);
+            }
+            if r.clicked() {
+                tapped = Some(n * per_row + k);
+            }
+        }
+    }
+    tapped
 }
 
 /// A row of a list of pages: its name at the left, a chevron at the right, a hairline under it, 52 points tall.
@@ -438,6 +461,30 @@ pub fn button(ui: &mut egui::Ui, label: &str) -> Response {
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
     r
+}
+
+/// How tall the fade at the foot of a page that goes on is.
+const FADE: f32 = 28.0;
+
+/// Whether a page has more below what is in view: the offset and the content are in points of the page.
+pub fn goes_on(view: f32, offset: f32, content: f32) -> bool {
+    offset + view < content - 1.0
+}
+
+/// A fade into the ground at the foot of the page while it goes on below: a row that is cut by the bar is then seen to continue.
+pub fn scroll_fade(ui: &egui::Ui, view: Rect, offset: f32, content: f32) {
+    if !goes_on(view.height(), offset, content) {
+        return;
+    }
+    let top = Rect::from_min_max(egui::pos2(view.left(), view.bottom() - FADE), view.right_bottom());
+    let (clear, solid) = (INK.gamma_multiply(0.0), INK);
+    let mut mesh = egui::Mesh::default();
+    let i = mesh.vertices.len() as u32;
+    for (pos, colour) in [(top.left_top(), clear), (top.right_top(), clear), (top.right_bottom(), solid), (top.left_bottom(), solid)] {
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv: egui::epaint::WHITE_UV, color: colour });
+    }
+    mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+    ui.painter().with_clip_rect(view).add(egui::Shape::mesh(mesh));
 }
 
 #[cfg(test)]
@@ -921,6 +968,34 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_goes_on_below_the_bar_fades_at_its_foot_and_one_that_ends_does_not() {
+        assert!(goes_on(400.0, 0.0, 600.0));
+        assert!(goes_on(400.0, 100.0, 600.0));
+        assert!(!goes_on(400.0, 200.0, 600.0), "scrolled to its end");
+        assert!(!goes_on(400.0, 0.0, 300.0), "a page that fits");
+        let ctx = egui::Context::default();
+        let fades = |offset: f32, content: f32| {
+            let mut out = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 300.0))), ..Default::default() }, |ui| {
+                let shown = egui::ScrollArea::vertical().max_height(100.0).vertical_scroll_offset(offset).show(ui, |ui| ui.allocate_space(egui::vec2(100.0, content)));
+                scroll_fade(ui, shown.inner_rect, shown.state.clamped_offset().y, shown.content_size.y);
+            });
+            out.textures_delta.clear();
+            fn meshes(s: &Shape) -> usize {
+                match s {
+                    // the fade: four corners, clear at the top and solid at the foot (the scroll bar and the text are other shapes)
+                    Shape::Mesh(m) => usize::from(m.vertices.len() == 4 && m.vertices.iter().any(|v| v.color.a() == 0) && m.vertices.iter().any(|v| v.color == INK)),
+                    Shape::Vec(v) => v.iter().map(meshes).sum(),
+                    _ => 0,
+                }
+            }
+            out.shapes.iter().map(|c| meshes(&c.shape)).sum::<usize>()
+        };
+        assert_eq!(fades(0.0, 400.0), 1, "it goes on below: a fade");
+        assert_eq!(fades(0.0, 90.0), 0, "it fits: none");
+        assert_eq!(fades(1.0e6, 400.0), 0, "scrolled to the end: none");
+    }
+
+    #[test]
     fn minus_and_plus_at_the_end_of_the_range_stay_in_view_and_only_dim() {
         let signs = |value: i64| {
             let mut b = Bench::new(400.0, value);
@@ -1102,49 +1177,5 @@ mod tests {
             }
             assert_eq!(got, want);
         }
-    }
-
-    #[test]
-    fn the_room_name_looks_tappable_and_says_so_to_a_screen_reader() {
-        use crate::ui::gui::phone::narrow;
-        let window = narrow::Window::new();
-        window.context().enable_accesskit();
-        let frame = narrow::settled(&window, 360.0, &mut |ui| {
-            room_name(ui, "Living Room");
-        });
-        // a chevron at the right of the row: two short strokes, as a row of a list has
-        let strokes = frame.drawn.iter().filter(|(r, t)| t.is_none() && r.width() <= 10.0 && r.height() >= 10.0 && r.center().x > 360.0 - 24.0).count();
-        assert_eq!(strokes, 2, "{:?}", frame.drawn);
-        let node = frame.nodes.iter().find(|n| n.label() == Some("Living Room")).expect("the name is in the tree");
-        assert_eq!(node.description().map(str::to_string), Some(crate::i18n::msg!("window-phone-room-open")), "it says that a tap switches room");
-        assert!(frame.pressable.iter().any(|r| r.height() >= 48.0), "a finger can hit it: {:?}", frame.pressable);
-        // a long name wraps before the chevron and is never cut
-        let long = "A name that goes on and on and on and then some more, much longer than any screen";
-        let frame = narrow::settled(&window, 360.0, &mut |ui| {
-            room_name(ui, long);
-        });
-        assert!(frame.cut.is_empty(), "{:?}", frame.cut);
-        assert!(frame.words.iter().all(|(r, _)| r.right() <= 360.0 - 32.0 + 1.0), "the words stop before the chevron: {:?}", frame.words);
-    }
-
-    #[test]
-    fn at_the_largest_text_a_room_name_wraps_between_words_and_only_a_word_that_never_fits_is_cut() {
-        use crate::ui::gui::phone::narrow;
-        let window = narrow::Window::sized(2.0);
-        let points = 360.0 / crate::ui::gui::phone::layout_zoom_for(2.0);
-        let drawn = |name: &str| narrow::settled(&window, points - 44.0, &mut |ui| {
-            room_name(ui, name);
-        });
-        // a name of several words wraps between them, and a long word in it gets a smaller size before it is broken
-        for name in ["Living Room", "Master Bedroom Upstairs", "Kitchen", "Woonkamer beneden", "Slaapkamer", "Badkamer boven"] {
-            let frame = drawn(name);
-            assert!(frame.cut.is_empty(), "{name:?} is cut: {:?}", frame.cut);
-            for word in name.to_uppercase().split_whitespace() {
-                assert!(frame.rows.iter().any(|r| r.split_whitespace().any(|w| w == word)), "{word} is broken inside, the rows are {:?}", frame.rows);
-            }
-        }
-        // one word that is too long even at the least size is cut short, and that is the only case
-        let frame = drawn("Supercalifragilisticexpialidocious");
-        assert_eq!(frame.cut.len(), 1, "{:?}", frame.cut);
     }
 }

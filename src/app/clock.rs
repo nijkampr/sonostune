@@ -240,6 +240,11 @@ pub fn away(store: &dyn Store, minute: u16, now: u64) -> Outcome {
     Outcome::Away(said(msg!("clock-away"), warn))
 }
 
+/// What the phone is told when it asks for a minute of the day that does not exist (not 0 to 1439).
+pub fn bad_minute() -> String {
+    msg!("clock-bad-minute")
+}
+
 /// Is a clock rule's profile on this room right now, so that opening the window must not put it back?
 /// True while the rule is still in the rules file, its time is on, and the note it needs is still there.
 pub fn holds(store: &dyn Store, room: &str, minute: u16) -> bool {
@@ -903,5 +908,12 @@ mod tests {
         assert!(matches!(&out, Outcome::Switched(m) if m.contains("couldn't keep a note")), "{out:?}");
         assert!(sp.state().night, "the switch itself stands, and its note is kept");
         assert!(store.note_text(&room(&sp)).is_some());
+    }
+
+    #[test]
+    fn a_minute_that_is_not_a_time_of_day_is_a_message_in_every_language_and_says_what_to_do() {
+        let said = bad_minute();
+        assert!(said.contains("not a time of day") && said.contains("try again"), "{said}");
+        crate::i18n::tests::in_language("xx", || assert!(bad_minute().starts_with("xx: ")));
     }
 }

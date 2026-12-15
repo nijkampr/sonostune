@@ -6,6 +6,13 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
+- **The Undo beside the "what changed" line on Playing undoes only its own profile.** Each undo step now carries an identity. If an automatic rule, the service or another copy of sonostune saved a newer step after your profile tap, Undo there changes nothing and says "The sound was changed again after this. To undo the latest change, use Undo on the Sound screen." Undo on Sound and `sonostune undo` work as before, and an undo file from an older version still works.
+- **At the largest text, nothing playing says one sentence** and a long room name gets a smaller size before it is cut.
+- **At the largest text size the volume row on Playing is in view,** with the artist on one line, and a fade at the foot of the page shows when it goes on. Profiles with long names of your own go two to a row, so the names are not cut. In Dutch the line after a profile reads "Geluid staat nu op Film."
+- **A new Playing screen on the phone:** a large cover, title and artist, the source, progress, previous, play or pause and next as icons, one volume slider and your profiles in rows of four. Your own profiles come in extra rows. A TV, nothing playing, a muted room and a speaker that can't be reached each have their own screen, and the page scrolls only when text is very large or you have many profiles.
+- **After a profile tap, a line says what changed, with Undo beside it** for 8 seconds, or until you change anything else: a volume step, the slider, a setting on Sound or another profile. It floats over the cover, stays in the part of the page you can see and takes no room. Undo on Sound moved to the top right, always in view, and Sound says what the profile did.
+- **The bars of the app icon move while something plays** and stand still when it is paused or the phone has animations off.
+- **The volume ceiling, the key limit, "for a while", share and the NFC tag moved to Sound,** under your profiles.
 - **A bar at the bottom of the phone: Playing, Sound, Sleep, More.** The place you are in has a line over it and brighter words, and a screen reader says which one is selected. The bar reaches the bottom of the screen with its words above the gesture bar, and goes away while the keyboard is up.
 - **A small player above the bar** on every screen except Playing: the song and a pause or play button. A tap beside the button opens Playing.
 - **Back goes one page back.** From a page under More to More, from Sound, Sleep, More and the queue to Playing, and out of the app from Playing. The list of rooms goes back to where you opened it from. An open question or menu is closed first.
@@ -59,6 +66,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
+- **Docs and one message.** The docs no longer say the window has no blind test, and a phone message about a bad time of day now follows the phone's language.
+- **A pass that is too short for the microphone is refused.** Before, a short pass ended in "0 bands changed". Now it says so before any noise plays and tells you how long to make it.
+- **Dutch: the volume limit messages say what the limit does.** They said the volume "komt niet boven" the limit. They now say it "blijft niet boven" it, like the English.
+- **The blind test takes 5 to 10 rounds.** With fewer, every answer going one way happens by luck too often, so a lower number is refused and the message says why.
+- **The blind test only names a winner when it is more than luck.** 3 of 5 now says "No clear preference" and 5 of 5 still wins. `blind --json` has two new fields, `leading` and `could_be_luck`, and `winner` is null for a lead that could be luck.
+- **"N of M bands changed" no longer sounds like a finding when only a few bands moved.** The summary in the command, the window and `compare` now says "No clear change" and to measure again. A run of neighbouring bands, or one band that moved a lot, is still reported. `compare --json` has a new field, `changes_within_chance`.
+- **The sub helper no longer names a winner that only cancels the microphone's bass roll-off.** When the best level depends on how much the microphone rolls off, it says the microphone may explain it and names the levels it lies between.
+- **`suggest` no longer blames the room for a bright microphone.** A top end that is too loud may be the microphone, so it leaves the treble dial alone and says so (`bright` in `--json`).
 - **The background service no longer stops a radio that a `+play` rule started when the rules file can't be read for a moment.** Before, one failed read ended the rule early and left the radio paused. Now what runs keeps running, and the rule still ends at its time. Tested against a test speaker.
 - **A quick look at whether the service runs no longer keeps it from starting.** A service that started at the same moment as a status look (the window looks every few seconds) took the look for another service and quit without starting. It waits up to a second for the lock now.
 - **A rule starts and ends in the right minute when the clocks change.** The computer's time zone was only looked at once a minute, so for up to a minute after summer time started or ended a rule could be missed or run twice. It is looked at in every minute now. Tested with the dates of the clock change, not on a computer at 2 in the morning.
@@ -108,6 +123,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Behind the scenes
 
+- **The emulator test now runs its microphone step and sees native crashes.** A leftover `exit 0` skipped that step; it uses only the test speaker and makes no noise. A crash in the Rust library now fails the test too.
 - **The emulator test opens the four phone screens.** The Android emulator test now starts with a test speaker that has favourites, queued songs and an alarm, opens the sleep timer, alarms, queue and favourites screens from the room screen, takes one step on each, and checks what the test speaker received. It passed on the emulator at API 34 and 36.
 - **The test speaker can be in more states.** It now plays Spotify from the Spotify app and through Sonos, AirPlay, a radio station with and without a track title, music while the TV input is idle, and the TV on. It can refuse to load a source again or to seek in it, hand out album art, and send its notices twice, late, or all at once when the subscription starts. Each state has a test that follows it from the speaker's answer to what the window shows and to what is put back after an announcement. The demo has the same states, for tests and screenshots.
 

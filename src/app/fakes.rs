@@ -1629,6 +1629,8 @@ pub struct MemStore {
     /// While set, every append to a watch file fails (a disk that is full, until someone makes room).
     watch_broken: Arc<std::sync::atomic::AtomicBool>,
     undo: Mutex<BTreeMap<String, Sound>>,
+    /// The identity of each undo step (a step saved without one, like an old file's, has no entry).
+    undo_ids: Mutex<BTreeMap<String, String>>,
     group_undo: Mutex<BTreeMap<String, super::ports::GroupStep>>,
     /// Reading an undo step fails while this is set.
     pub fail_undo_loads: AtomicBool,
@@ -1856,10 +1858,22 @@ impl TuningLog for MemStore {
     }
 }
 
+impl MemStore {
+    /// The step as an old version left it: there, and with no identity (tests).
+    pub fn forget_undo_id(&self, room: &str) {
+        self.undo_ids.lock().unwrap().remove(room);
+    }
+}
+
 impl Store for MemStore {
-    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
+    fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String> {
+        let id = super::control::new_step_id();
         self.undo.lock().unwrap().insert(room.into(), sound.clone());
-        Ok(())
+        self.undo_ids.lock().unwrap().insert(room.into(), id.clone());
+        Ok(id)
+    }
+    fn undo_id(&self, room: &str) -> Option<String> {
+        self.undo_ids.lock().unwrap().get(room).cloned()
     }
     fn load_undo(&self, room: &str) -> R<Option<Sound>> {
         if self.fail_undo_loads.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1869,6 +1883,7 @@ impl Store for MemStore {
     }
     fn clear_undo(&self, room: &str) {
         self.undo.lock().unwrap().remove(room);
+        self.undo_ids.lock().unwrap().remove(room);
     }
     fn save_group_undo(&self, room: &str, step: &super::ports::GroupStep) -> R<()> {
         self.group_undo.lock().unwrap().insert(room.into(), step.clone());

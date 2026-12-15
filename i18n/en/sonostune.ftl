@@ -608,6 +608,11 @@ window-chart-summary = { $bands ->
     [one] { $real } of { $bands } band changed for real. Measurement noise is ±{ $noise } dB.
    *[other] { $real } of { $bands } bands changed for real. Measurement noise is ±{ $noise } dB.
   }
+# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when too few bands moved to rule out luck. Shown with the next message.
+window-chart-summary-chance = { $bands ->
+    [one] No clear change. { $real } of { $bands } band moved by more than the measurement noise (±{ $noise } dB), which is too few to rule out chance. Measure again: if the same band moves again, the change is real.
+   *[other] No clear change. { $real } of { $bands } bands moved by more than the measurement noise (±{ $noise } dB), which is too few to rule out chance. Measure again: if the same bands move again, the change is real.
+  }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
     [one] { $pairs } pair of { $secs } s at volume { $volume }.
@@ -1090,6 +1095,7 @@ auto-unread-line = Couldn't read this line in the rules file, so it does nothing
 control-no-setting = there's no setting called '{ $key }'
 # { $room } is the name of a room.
 control-nothing-to-undo = There is nothing to undo yet for { $room }. Undo puts back the sound from before your last change, so change something first.
+control-undo-changed-again = The sound was changed again after this. To undo the latest change, use Undo on the Sound screen.
 control-undone = put back the sound from before the last change
 control-undo-partly = Undo only partly worked
 control-undo-then = Run sonostune undo again to try once more.
@@ -1243,7 +1249,7 @@ compare-wobble-3 = Wobble: how much a measurement differs from itself when nothi
 compare-wobble-4 = A band is marked when it differs by more than the wobble of both measurements together.
 compare-wobble-5 = A difference smaller than the wobble can still be real.
 compare-wobble-6 = With this many bands, one or two can be marked by chance.
-compare-wobble-7 = Trust a change that shows up in neighbouring bands, or again in a new measurement.
+compare-wobble-7 = Trust a change that shows up in three or more neighbouring bands, or again in a new measurement.
 compare-wobble-8 = For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.
 compare-which-on = with Trueplay on (what you hear now)
 compare-which-off = with Trueplay off (the room itself)
@@ -1277,6 +1283,8 @@ compare-judged = { $bands ->
 compare-no-change = No band changed enough to count.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = { $list }, and no other band changed enough to count.
+# Said after the changes of a comparison when too few bands changed to rule out luck: no three neighbours, none far beyond the noise, and no more than luck gives.
+compare-chance-note = Too few bands changed to rule out chance. Measure again: if the same bands change again, the change is real.
 # Frequencies. { $value } is a number.
 compare-hz = { $value } Hz
 compare-khz = { $value } kHz
@@ -2460,6 +2468,8 @@ measure-mic-blocked = We heard only silence from the microphone, so it is probab
 
 # The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
 measure-short-quiet = The microphone stopped listening before the quiet part was done, so the result would be meaningless. Check that the microphone is still connected, then try again.
+# { $secs } is the length of a pass in seconds, { $rate } the microphone's sample rate in Hz, { $least } the shortest pass that works in seconds. { $flag } is an option: keep it as it is.
+measure-pass-too-short = Each pass is { $secs } seconds, which is too short for this microphone (it listens at { $rate } Hz), so there would be nothing to measure. Use passes of at least { $least } seconds with { $flag }, then try again.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
 measure-too-quiet = The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered. The room may also be too noisy: switch off fans and other sounds, move the microphone closer to the speaker, then try again.
@@ -3204,6 +3214,8 @@ cli-curve-quiet = too quiet to tell
 
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = { $changed } of { $total } bands changed by more than the measurement's own noise (±{ $db } dB, from playing the same setting twice)
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when too few bands moved to rule out luck.
+cli-curve-summary-chance = No clear change: { $changed } of { $total } bands moved by more than the measurement's own noise (±{ $db } dB), which is too few to rule out chance. Measure again: if the same bands move again, the change is real.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = overall level change { $db } dB
@@ -3406,6 +3418,8 @@ playback-leader-unreadable = Couldn't read the room that leads the group, so not
 clock-nothing = Nothing to do for the clock rules right now.
 clock-past = That rule's time is over, so nothing was changed.
 clock-away = Couldn't reach the speaker, so a clock rule did not run. It is kept. Open sonostune at home to apply it now or skip it.
+# Said to the phone app when it asks for a minute of the day that does not exist. This should not happen in practice.
+clock-bad-minute = That is not a time of day. Open sonostune again and try again.
 clock-busy = Another sonostune is using this room, so a clock rule did not run. It is kept. Open sonostune to apply it now or skip it.
 # { $why } is the reason.
 clock-cant-keep = We couldn't keep a note of this: { $why } Free some space on the phone, then open sonostune.
@@ -4365,7 +4379,9 @@ window-suggest-tried = Tried it: { $change }. Measure again to see what changed,
 suggest-old = This measurement is from an older version of sonostune and does not say where the sub, bass and treble were, so a suggestion from it could be wrong.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = The sound is { $db } dB quieter than the rest around { $hz } Hz at the spot where you measured. A narrow dip like this is usually the room, and more bass barely fills it, so the dials are left alone. Try moving the speaker or your seat a little, then measure again.
-suggest-rolloff = The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+suggest-rolloff = The top of the sound is { $db } dB quieter than the rest, most of all around { $hz } Hz. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-bright = The top of the sound is { $db } dB louder than the rest, most of all around { $hz } Hz. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Nothing to suggest from this measurement.
 # { $room } is the name of the room.
@@ -4422,6 +4438,8 @@ subfit-winner-now = The sub is already at the flattest level, { $level }. Nothin
 
 # { $flag } is an option: keep it as it is.
 subfit-no-winner = No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or measure again with more rounds ({ $flag }).
+# { $low } and { $high } are sub levels, for example "+2". Said when the flattest level depends on how much the microphone is taken to roll off in the bass.
+subfit-mic-may-explain = No clear winner. Which level looks flattest depends on how much the microphone rolls off in the bass, and a computer or phone microphone can explain that. The flattest level lies somewhere between { $low } and { $high }. More rounds will not change that, so trust your ears.
 
 # { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
 subfit-too-few = The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the microphone closer to the sub, or measure a little louder ({ $flag }), then try again.
@@ -4484,6 +4502,11 @@ demo-no-hold = The demo can't wait for hours. Leave out --for to try the profile
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
+# { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
+blind-too-few-rounds = { $rounds ->
+    [one] { $rounds } round is too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+   *[other] { $rounds } rounds are too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+  }
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = { $name } can't be compared this way. These can: { $list }. Pick one of them, for example { $command }. The words to type are in { $help }. Then try again.
 # { $name } is a setting that is on or off.
@@ -4525,6 +4548,11 @@ blind-tally = Votes for { $first }: { $first_votes }. Votes for { $second }: { $
 blind-winner = You preferred { $name } at { $value }.
 blind-no-winner-stopped = You stopped early, so there is no winner.
 blind-no-winner-tie = It was a tie, so there is no winner.
+# { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when that many votes are too few to rule out luck.
+blind-no-preference = { $of ->
+    [one] No clear preference. { $votes } of { $of } vote went to { $value }, which is too few to rule out luck. Run the test again, or trust your ears.
+   *[other] No clear preference. { $votes } of { $of } votes went to { $value }, which is too few to rule out luck. Run the test again, or trust your ears.
+  }
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = { $name } stays at { $value }. To go back to { $was }, run { $command }.
 # { $name } is a setting and { $was } the value it is back to.
@@ -5134,3 +5162,15 @@ recover-left-not-kept = Sonostune could not save a message for you about { $room
 recover-left-busy = Sonostune could not save a message for you about { $room } just now, because another sonostune was using the list. Nothing is lost. Sonostune keeps what it found and tries again by itself in a moment. If this keeps happening, close the other sonostune windows and commands.
 # Shown in the window when pressing the Got it button did not work.
 service-left-not-cleared = Sonostune could not take that message away, so it stays. Try again in a moment. If it keeps failing, check that sonostune may write in its settings folder.
+# Playing, when nothing plays: the title.
+window-play-idle = Nothing is playing
+# Playing, when nothing plays: what to do.
+window-play-idle-hint = Start a favourite or play something from the Sonos app. It shows up here.
+# Playing, while the TV is the source: the title in place of a song.
+window-play-tv = TV sound
+# Said under the room name on Playing after a profile was applied. { $name } is the name of the profile. Undo stands beside it.
+window-profile-changed = Sound changed to { $name }.
+# Playing, when the speaker went away: the action next to the sentence that says so.
+window-lost-choose = Choose another room
+# Playing, on the TV page: opens what to check when the TV sends no sound or less than it could.
+window-tv-check = No sound? What to check

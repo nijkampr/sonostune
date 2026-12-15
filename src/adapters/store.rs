@@ -89,6 +89,15 @@ fn read_lines(txt: &str, parse: impl Fn(Setting, &str) -> Result<crate::domain::
         .collect()
 }
 
+/// The comment line that starts an undo file with the identity of its step.
+const STEP_MARK: &str = "# step ";
+
+/// The identity in an undo file's text. None for a file with none (one an older version wrote) or one that is not plain.
+fn step_id_of(text: &str) -> Option<String> {
+    let id = text.trim_start_matches('\u{feff}').lines().next()?.strip_prefix(STEP_MARK)?.trim();
+    (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| id.to_string())
+}
+
 /// The most rooms kept in the list of the house: a real home has a handful.
 const MAX_HOUSE: usize = 16;
 
@@ -667,12 +676,20 @@ impl BackupFiles for BackupDisk {
 }
 
 impl Store for FileStore {
-    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
-        self.write(self.undo_path(room)?, &to_text(sound))
+    fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String> {
+        // the identity is the first line, a comment: a version that does not know it skips the line, and an old file has none
+        let id = crate::app::control::new_step_id();
+        self.write(self.undo_path(room)?, &format!("{STEP_MARK}{id}\n{}", to_text(sound)))?;
+        Ok(id)
     }
 
-    fn load_undo(&self, room: &str) -> R<Option<Sound>> {
-        // no settings folder: nothing was saved, and saving says why
+    fn undo_id(&self, room: &str) -> Option<String> {
+        let path = self.undo_path(room).ok()?;
+        step_id_of(&read_capped(&path, MAX_SMALL_FILE).ok()??)
+    }
+
+    fn load_undo_step(&self, room: &str) -> R<Option<(Sound, Option<String>)>> {
+        // one read, so the sound and its identity are from the same file
         let Ok(path) = self.undo_path(room) else { return Ok(None) };
         let text = match read_capped(&path, MAX_SMALL_FILE) {
             Ok(Some(t)) => t,
@@ -683,7 +700,11 @@ impl Store for FileStore {
         if sound.is_empty() {
             return Err(unreadable_undo(&path, "it holds no settings"));
         }
-        Ok(Some(sound))
+        Ok(Some((sound, step_id_of(&text))))
+    }
+
+    fn load_undo(&self, room: &str) -> R<Option<Sound>> {
+        Ok(self.load_undo_step(room)?.map(|(sound, _)| sound))
     }
 
     fn clear_undo(&self, room: &str) {
@@ -2715,6 +2736,31 @@ mod tests {
         s.save_undo("../../x", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
         assert!(s.load_undo("../../x").unwrap().is_some());
         assert!(!s.dir().unwrap().join("x.kv").exists());
+    }
+
+    #[test]
+    fn an_undo_step_keeps_its_identity_in_the_file_and_an_old_file_without_one_still_works() {
+        let s = temp_store("undo-identity");
+        let sound = vec![(Setting::Sub, Value::Level(9))];
+        let first = s.save_undo_marked("RINCON_K", &sound).unwrap();
+        assert_eq!(s.undo_id("RINCON_K"), Some(first.clone()));
+        assert_eq!(s.load_undo_step("RINCON_K").unwrap(), Some((sound.clone(), Some(first.clone()))));
+        // a newer step, by whoever saves it, is another identity; the plain save marks too
+        s.save_undo("RINCON_K", &sound).unwrap();
+        let second = s.undo_id("RINCON_K").unwrap();
+        assert_ne!(first, second);
+        // what is in the file is plain: the identity is a comment line first, the settings as before
+        let text = fs::read_to_string(s.dir().unwrap().join("undo").join("RINCON_K.kv")).unwrap();
+        assert_eq!(text, format!("# step {second}\nsub=9\n"));
+        // an undo file an older version wrote has no line: it loads, and has no identity
+        fs::write(s.dir().unwrap().join("undo").join("RINCON_K.kv"), "sub=+5\n").unwrap();
+        assert_eq!(s.load_undo("RINCON_K").unwrap(), Some(vec![(Setting::Sub, Value::Level(5))]));
+        assert_eq!(s.undo_id("RINCON_K"), None);
+        // a line that is not one of ours is no identity (and the settings under it still load)
+        fs::write(s.dir().unwrap().join("undo").join("RINCON_K.kv"), "# step ../../x y\nsub=+5\n").unwrap();
+        assert_eq!((s.undo_id("RINCON_K"), s.load_undo("RINCON_K").unwrap().is_some()), (None, true));
+        s.clear_undo("RINCON_K");
+        assert_eq!((s.undo_id("RINCON_K"), s.load_undo_step("RINCON_K").unwrap()), (None, None));
     }
 
     #[test]
