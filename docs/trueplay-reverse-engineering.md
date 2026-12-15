@@ -61,7 +61,7 @@ Read only, on 13, 14 and 15 December 2026. Arc Ultra, Sub 4 and two Era 300 spea
 - **Bonded speakers refuse a notice subscription** with HTTP 503 but still answer `GetRoomCalibrationStatus`.
 ## Still open
 
-- How the Sonos app writes a tuning on current firmware. Perhaps over the newer local connection (port 1443). Nobody has looked.
+- How the Sonos app writes a tuning on current firmware. The newer local connection (port 1443) has now been looked at, on one Arc Ultra: it opens with the public key `123e4567-e89b-12d3-a456-426655440000`, and its `homeTheater/options` exposes `enableTrueRoom` and `enableVirtualHeight`, but no calibration or coefficient resource turned up at the REST layer. The write path and the self-tune trigger are still unseen; they are a websocket command or a capture away. See `docs/trueplay-capture-runbook.md`.
 - Whether current firmware uses the same Coefficients layout at all, or the same block and element names.
 - The sign of a1 and a2 (see above).
 - The internal sample rate. 44100 Hz is the figure community sources give for Sonos DSP. It is not confirmed.
