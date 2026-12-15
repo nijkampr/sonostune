@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check the maths of the Sonar/Trueplay biquad text form and show an encoder.
 
+For study only. Do not send this output to a speaker.
+
 Read docs/trueplay-reverse-engineering.md first. The facts below come from
 2017 firmware (v7.1). They are NOT confirmed on current firmware (98.1), where
 the speaker does not even list SetRoomCalibrationX. This script only does
@@ -69,15 +71,11 @@ bq = peaking(62.0, -4.0, 3.0)
 print(f"  peaking(62Hz,-4dB,Q3) normalized b0,b1,b2,a1,a2 = {[round(v,6) for v in bq]}")
 print(f"  verify gain at 62 Hz: {Hmag_db(*bq,62):+.2f} dB (expect ~-4)")
 
-# Both sign readings are printed because the sign is not proven. The first is the likely one.
-def encode_custom(bq, flip_a=False):
-    b0,b1,b2,a1,a2 = bq
-    if flip_a:
-        a1,a2 = -a1,-a2
-    return ", ".join(float_to_hex8(x, True) for x in (b0,b1,b2,a1,a2))
+# The sign of a1 and a2 is not proven; this uses the likely reading (as is).
+def encode_custom(bq):
+    return ", ".join(float_to_hex8(x, True) for x in bq)
 
-print(f"  custom value (a1,a2 as is, likely reading): {encode_custom(bq)}")
-print(f"  custom value (a1,a2 negated, other reading): {encode_custom(bq, flip_a=True)}")
+print(f"  custom value: {encode_custom(bq)}")
 
 # round-trip check
 rt = [hex8_to_float(h) for h in encode_custom(bq).split(", ")]
