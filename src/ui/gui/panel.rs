@@ -122,19 +122,12 @@ fn wanted_start(measure: bool, blind: bool, restoring: bool) -> Wanted {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VolumePart {
-    /// Everything, as the computer's window shows it.
-    All,
-    /// The one slider (the group's, in a group) with its steps and limits.
-    Main,
-    /// The level of each room of a group.
-    EachRoom,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Leave {
+    /// Back to the list of rooms.
     SwitchRoom,
+    /// Control this room, found on the Rooms page.
+    Room(Player),
 }
 
 // the backup buttons need a file picker, which a phone does not have yet
@@ -176,11 +169,13 @@ enum Cmd {
     PreviousTrack,
     /// Every room of the group at this volume.
     LevelAll(i64),
-    /// Join the room with this name.
+    /// Join the room with this name, or this id or address (the phone's Rooms page names a room by its id: two rooms can have one name).
     Group(String),
     Ungroup,
     /// Move what plays here to the room with this name. The flag says the person agreed to go on although what plays can't be put back.
     Move(String, bool),
+    /// Move the music of the room with this id (or name) to this room. The flag is the same as for `Move`.
+    MoveHere(String, bool),
     /// Play a line-in here: another room's (by name), or this room's own. The flag is the same as for `Move`.
     LineIn(Option<String>, bool),
     /// Pause every room that plays (not the TV), and remember which.
@@ -227,6 +222,7 @@ fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk
 /// What a question about a session from another app (the Spotify app, AirPlay) will do once the person says go on.
 enum Then {
     Move(String),
+    MoveHere(String),
     LineIn(Option<String>),
     /// The announcement from the "say something" section, asked again.
     Announce,
@@ -613,12 +609,16 @@ pub struct Session {
     tv_check_open: bool,
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): how Playing is made to look.
     looks: Vec<String>,
+    /// Only for a picture: what is folded out on the Rooms page was set once.
+    picture_rooms_open: bool,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
     rooms: Vec<Player>,
     /// The other rooms that have a line-in, asked with the room lookup.
     line_in_rx: Receiver<Vec<Player>>,
     line_in_rooms: Vec<Player>,
+    /// The phone's Rooms page: the look at the house, and what is folded out.
+    rooms_page: super::phone_rooms::Watch,
     cmd_tx: Sender<(u64, Cmd)>,
     /// The number of the last change a person made, counted at the one place every command and every queued setting goes through. A notice
     /// on Playing is for the change that had this number, and is only there, and its Undo only works, while no newer change has been made.
@@ -1164,6 +1164,14 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &*store, anyway))
                             .or_else(|e| ask_instead(&session_tx, e, Then::Move(to.clone()))),
+                        Cmd::MoveHere(from, anyway) => rooms_on_network(&sp.player().address)
+                            .map_err(|_| msg!("window-cant-see-rooms").into())
+                            .and_then(|list| match crate::domain::player::find_room(&list, &from) {
+                                crate::domain::player::Found::One(source) => move_music(&UpnpSpeaker::new(source.clone()), &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &sp.player().uuid, &*store, anyway),
+                                crate::domain::player::Found::Several(same) => Err(crate::app::connect::several_called(&from, &same)),
+                                crate::domain::player::Found::Nobody => Err(msg!("rooms-no-room", wanted = from.as_str(), rooms = crate::i18n::list_comma(&list.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>())).into()),
+                            })
+                            .or_else(|e| ask_instead(&session_tx, e, Then::MoveHere(from.clone()))),
                         Cmd::LineIn(from, anyway) => match from.clone() {
                             None => line_in::select_line_in_with(&*sp, &[], &|p| Box::new(UpnpSpeaker::new(p)), None, anyway),
                             Some(from) => rooms_on_network(&sp.player().address)
@@ -1259,10 +1267,12 @@ impl Session {
             notice: None,
             tv_check_open: false,
             looks: if shot { std::env::var("SONOSTUNE_LOOK").map(|v| v.split(',').map(|w| w.trim().to_string()).collect()).unwrap_or_default() } else { Vec::new() },
+            picture_rooms_open: false,
             rooms_rx,
             rooms: Vec::new(),
             line_in_rx,
             line_in_rooms: Vec::new(),
+            rooms_page: super::phone_rooms::Watch::new(),
             cmd_tx,
             changes: 0,
             #[cfg(test)]
@@ -1825,6 +1835,37 @@ impl Session {
         self.last_edit = Instant::now() - Duration::from_secs(10);
     }
 
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): the rooms and levels the Rooms page shows, which the demo (one room, alone) does not have.
+    /// Called after the reads are taken in, so a read does not put the demo's own state back over it.
+    fn rooms_for_a_picture(&mut self) {
+        if let Some(pic) = super::phone_rooms::picture(&self.looks, self.sp.player()) {
+            // (the reader puts the real state back on every read, so this is said again each frame)
+            self.rooms_page.glance = pic.glance;
+            self.rooms_page.pretend_searching = pic.searching;
+            if !self.picture_rooms_open {
+                self.picture_rooms_open = true;
+                self.rooms_page.open = pic.open;
+            }
+            self.line_in_rooms = pic.line_in;
+            if let Some(st) = self.state.as_mut().filter(|_| !pic.together.is_empty()) {
+                st.grouped_with = pic.together;
+            }
+            if let Some((group, rooms)) = pic.levels {
+                self.levels = Some(Levels { group, rooms: rooms.iter().map(|(p, v, _)| (p.clone(), *v)).collect(), fixed: rooms.iter().filter(|(_, _, f)| *f).map(|(p, _, _)| p.uuid.clone()).collect() });
+                self.group_mirror = group;
+                self.room_mirror = rooms.iter().map(|(p, v, _)| (p.uuid.clone(), *v)).collect();
+            } else if pic.unreadable {
+                self.levels = None;
+            }
+            if pic.unreadable || self.levels.is_some() {
+                self.levels_seen = true;
+            }
+            if pic.gone {
+                self.lost = Some(super::Trouble { why: String::new(), upnp_off: false, not_found: false, details: None });
+            }
+        }
+    }
+
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `own` gives the window profiles of its own, which the demo does not keep, and `ask`
     /// puts up the question about removing the first of them.
     fn for_a_picture(&mut self) {
@@ -2119,6 +2160,7 @@ impl Session {
             }
         }
 
+        self.rooms_for_a_picture();
         while let Ok(ask) = self.ask_rx.try_recv() {
             self.asking = Some(ask);
         }
@@ -2190,6 +2232,13 @@ impl Session {
             phone_chrome::set_back(&ctx, phone::Screen::Queue.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
             egui::Panel::top("queue-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.queue_panel.phone_title(ui));
         }
+        // the heading and the way back of the Rooms page stay at the top too
+        if shell == Shell::Phone && self.nav.screen() == phone::Screen::Rooms && !self.measuring() && self.state.is_some() {
+            phone_chrome::set_back(&ctx, phone::Screen::Rooms.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
+            egui::Panel::top("rooms-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+                phone_chrome::screen_title(ui, &phone::Screen::Rooms.title());
+            });
+        }
         // each phone screen keeps its own place in the scroll
         let mut area = egui::ScrollArea::vertical().id_salt(self.nav.screen() as u8).auto_shrink([false, false]);
         if shell == Shell::Phone {
@@ -2238,8 +2287,8 @@ impl Session {
             }
             self.service_left_ui(ui);
             if shell == Shell::Phone {
-                if self.phone_parts(ui, busy) {
-                    leave = Some(Leave::SwitchRoom);
+                if let Some(to) = self.phone_parts(ui, busy) {
+                    leave = Some(to);
                 }
                 return;
             }
@@ -2374,8 +2423,8 @@ impl Session {
     }
 
     /// One screen of the room on a phone. What is on it comes from `phone::parts`. True when the person asked for another room.
-    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
-        let mut switch_room = false;
+    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) -> Option<Leave> {
+        let mut leave = None;
         // a page under More, and the queue, have a way back at the top, drawn with their heading
         let page = self.nav.screen();
         phone_chrome::set_back(ui.ctx(), page.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
@@ -2389,21 +2438,13 @@ impl Session {
                 }
                 Part::Player => {
                     if self.phone_player(ui, busy) {
-                        switch_room = true;
+                        leave = Some(Leave::SwitchRoom);
                     }
                     ui.response()
                 }
-                Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
-                Part::EachRoom => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume_part(ui, VolumePart::EachRoom))).response,
-                Part::RoomButtons => {
-                    let mut everywhere = None;
-                    ui.add_enabled_ui(!busy, |ui| ui.vertical(|ui| everywhere = self.everywhere_buttons(ui, busy)));
-                    if let Some(cmd) = everywhere {
-                        self.send(cmd);
-                    }
-                    ui.add_space(6.0);
-                    if ui.add_enabled_ui(!busy, |ui| phone_widgets::button(ui, &msg!("window-switch-room")).on_hover_text(msg!("window-switch-room-tip"))).inner.clicked() {
-                        switch_room = true;
+                Part::RoomsPage => {
+                    if let Some(to) = ui.add_enabled_ui(!busy, |ui| self.phone_rooms(ui)).inner {
+                        leave = Some(to);
                     }
                     ui.response()
                 }
@@ -2457,7 +2498,97 @@ impl Session {
         if phone_chrome::back_pressed(ui.ctx()) {
             self.nav.back();
         }
-        switch_room
+        leave
+    }
+
+    /// What the Rooms page shows, from what the speakers said, and what was pressed on it. `Some` when the person picked another room.
+    fn phone_rooms(&mut self, ui: &mut egui::Ui) -> Option<Leave> {
+        use super::phone_rooms as pr;
+        let ctx = ui.ctx().clone();
+        self.rooms_page.poll(&ctx, &self.sp, false);
+        let me = self.sp.player().clone();
+        let lost = self.lost.is_some();
+        let here_group = self.state.as_ref().map(|s| s.grouped_with.clone()).unwrap_or_default();
+        let lines = pr::lines(&me, &here_group, &self.rooms_page.glance, &self.rooms, lost);
+        let own_line_in = self.state.as_ref().is_some_and(|s| s.caps.line_in);
+        // a room that can't be reached has nothing to do: its actions would all fail
+        let actions = if lost { pr::Actions::default() } else { pr::actions(&me.uuid, &lines, &self.line_in_rooms, own_line_in, self.strip.can_move()) };
+        let grouped = !here_group.is_empty();
+        let volume = match &self.levels {
+            Some(l) if !l.group_can_change() => Some(pr::Volume::FixedGroup),
+            Some(l) => Some(pr::Volume::Group {
+                group: self.group_mirror,
+                rooms: l.rooms.iter().map(|(p, _)| pr::RoomLevel { id: p.uuid.clone(), name: clean_text(&p.room), level: self.room_mirror.get(&p.uuid).copied().unwrap_or(0), fixed: l.is_fixed(p) }).collect(),
+            }),
+            None if grouped && self.levels_seen => Some(pr::Volume::ThisRoomOnly { level: self.mirror.volume }),
+            None => None,
+        };
+        let held = self.announcer.holds_room();
+        let model = pr::Model {
+            here: me.uuid.clone(),
+            pause_all: !crate::adapters::demo::active() || lines.len() > 1,
+            resume_all: self.paused_any.load(Ordering::SeqCst),
+            searching: self.rooms_page.searching(),
+            lines,
+            actions,
+            volume,
+            volume_held: held,
+        };
+        let reply = pr::show(ui, &model, &mut self.rooms_page.open);
+        if reply.look_again {
+            self.rooms_page.poll(&ctx, &self.sp, true);
+        }
+        if reply.pause_all {
+            self.send(Cmd::PauseAll);
+        }
+        if reply.resume_all {
+            self.send(Cmd::ResumeAll);
+        }
+        // what changes the group is looked at again a moment later, when the speakers have settled
+        let changes = reply.join.is_some() || reply.leave || reply.move_here.is_some() || reply.move_to.is_some() || reply.line_in.is_some();
+        if let Some(id) = reply.join {
+            self.send(Cmd::Group(id));
+        }
+        if reply.leave {
+            self.send(Cmd::Ungroup);
+        }
+        if let Some(id) = reply.move_here {
+            self.send(Cmd::MoveHere(id, false));
+        }
+        if let Some(id) = reply.move_to {
+            self.send(Cmd::Move(id, false));
+        }
+        if let Some(from) = reply.line_in {
+            self.send(Cmd::LineIn(from, false));
+        }
+        if changes {
+            self.rooms_page.look_soon();
+        }
+        if !held {
+            if let Some(v) = reply.group_volume {
+                self.set_shown_volume(v);
+                self.change_volume(Aim::Group, v);
+            }
+            if let Some((id, v)) = reply.room_volume {
+                let room = self.levels.as_ref().and_then(|l| l.rooms.iter().find(|(p, _)| p.uuid == id).map(|(p, _)| p.clone()));
+                if let Some(room) = room {
+                    self.room_mirror.insert(id, v);
+                    self.change_volume(Aim::Room(room), v);
+                }
+            }
+            if let Some(v) = reply.this_room_volume {
+                self.mirror.volume = v;
+                self.change_volume(Aim::Own, v);
+            }
+            if reply.level_all {
+                let level = self.group_mirror;
+                self.room_mirror.values_mut().for_each(|v| *v = level);
+                self.last_edit = Instant::now();
+                self.send(Cmd::LevelAll(level));
+            }
+        }
+        // another room: control it, and go to Playing there
+        reply.switch.and_then(|id| self.rooms_page.glance.iter().map(|l| &l.room).chain(self.rooms.iter()).find(|p| p.uuid == id).cloned()).map(Leave::Room)
     }
 
     /// What Playing shows, from what the speaker said, and what was pressed on it. True when the person asked for another room.
@@ -2907,19 +3038,11 @@ impl Session {
         while_held(ui, held, |ui| part(self, ui));
     }
 
+    /// The computer's volume block. The phone has its own: the one slider on Playing, and each room's on the Rooms page.
     fn volume(&mut self, ui: &mut egui::Ui) {
-        self.volume_part(ui, VolumePart::All)
-    }
-
-    /// The volume, or one part of it: on the phone Playing has the one slider (the group's, in a group) and the rooms page has each room's.
-    fn volume_part(&mut self, ui: &mut egui::Ui, part: VolumePart) {
         // in a group the main slider is the group's, and each room has its own underneath
         if let Some(rooms) = self.levels.as_ref().map(|l| l.rooms.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
-            return self.group_volume(ui, &rooms, part);
-        }
-        // alone in the room there is no volume of each room
-        if part == VolumePart::EachRoom {
-            return;
+            return self.group_volume(ui, &rooms);
         }
         section(ui, &msg!("window-section-volume"), None);
         // a fixed volume ignores the slider, the steps and a ceiling: none of them is shown, and one line says why
@@ -3105,14 +3228,10 @@ impl Session {
 
     /// The volume of a room that plays with others: the whole group on top, each room under it, and a button
     /// that puts every room at the level of the group slider.
-    fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player], part: VolumePart) {
+    fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player]) {
         let full = ui.available_width();
-        if part != VolumePart::EachRoom {
-            self.group_main(ui, full);
-        }
-        if part != VolumePart::Main {
-            self.each_room(ui, rooms, full);
-        }
+        self.group_main(ui, full);
+        self.each_room(ui, rooms, full);
     }
 
     /// The group's own slider, its steps, and the limits.
@@ -4191,6 +4310,7 @@ impl Session {
             if let Some(ask) = self.session_asking.take().filter(|_| yes) {
                 self.send(match ask.then {
                     Then::Move(to) => Cmd::Move(to, true),
+                    Then::MoveHere(from) => Cmd::MoveHere(from, true),
                     Then::LineIn(from) => Cmd::LineIn(from, true),
                     Then::Announce => {
                         self.announcer.go_on();

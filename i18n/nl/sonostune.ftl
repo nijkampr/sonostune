@@ -245,6 +245,38 @@ window-line-in-other = de line-in van { $room }
 window-line-in-own = de line-in van deze kamer
 window-line-in-note = de hele groep speelt het af als deze kamer een groep leidt. Een line-in kan niet op pauze.
 
+# --- the phone's Rooms page
+# The label over the rooms that play together with the room you control.
+window-rooms-together = Spelen samen
+# The label over the other rooms, shown only when some rooms play together.
+window-rooms-others = Andere kamers
+# What a room is doing, at the right of its name on the Rooms page. Short: it is a label.
+window-rooms-playing = Speelt
+window-rooms-paused = Gepauzeerd
+window-rooms-quiet = Speelt niets
+# A room that does not answer. The other rooms stay usable.
+window-rooms-unreachable = Niet bereikbaar
+# What a room that plays together with other rooms elsewhere shows. { $rooms } is the names of those rooms as a list, for example "Kitchen and Den".
+window-rooms-with = Met { $rooms }
+# What a screen reader says for a room that has the same name as another room. { $room } is the name, { $address } the speaker's address.
+window-rooms-at = { $room } op { $address }
+# What a screen reader says for a room's row. { $room } is its name, { $state } what it is doing (for example "Playing").
+window-rooms-row = { $room }, { $state }
+# The hint a screen reader adds to a row: the first for another room, the second for the room you control while it has actions, the third while it has none.
+window-rooms-row-hint = Tik om deze kamer te bedienen.
+window-rooms-row-here-hint = Dit is de kamer die je bedient. Tik om te tonen of te verbergen wat je ermee kunt doen.
+window-rooms-row-here-plain = Dit is de kamer die je bedient.
+# The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
+window-rooms-pause-all = Overal pauzeren
+window-rooms-resume-all = Hervat wat ik gepauzeerd heb
+window-rooms-join = Samen spelen met...
+window-rooms-leave = Verlaat de groep
+window-rooms-move-here = Verplaats de muziek hierheen vanaf...
+window-rooms-move-to = Verplaats de muziek naar...
+window-rooms-line-in = Line-in...
+# Said under the only room there is, with the action "Look again" under it.
+window-rooms-alone = Geen andere kamer gevonden. Zoek opnieuw.
+
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv-ingang
 window-hud-now = nu

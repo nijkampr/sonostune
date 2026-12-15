@@ -51,7 +51,7 @@ pub enum Screen {
     More,
     /// The queue: the tracks, tap one to play it, take one out. Opened from Playing.
     Queue,
-    /// Under More: grouping, moving the music, pausing everywhere, the volume of each room, and switching room.
+    /// The rooms: switch room, play together, move the music, pause everywhere, the volume of each room. Opened from the room's name and from More.
     Rooms,
     /// Under More: the speaker's favourites, one tap plays.
     Favourites,
@@ -276,14 +276,10 @@ impl Nav {
 pub enum Part {
     /// The name of the page, as a heading.
     Title,
-    /// Who this room plays together with, the way to join or leave, moving the music, and the line-in.
-    Group,
     /// All of Playing: the room's name and the queue, the cover, what plays, the transport, the volume and the profiles (`phone_playing`).
     Player,
-    /// The volume of each room of a group, and the button that puts them all level.
-    EachRoom,
-    /// Pause everywhere, resume what was paused, and the way to the list of rooms.
-    RoomButtons,
+    /// The body of [Screen::Rooms] (`phone_rooms`): the rooms, what can be done with them, and the volume of each room of a group.
+    RoomsPage,
     /// The rows of [Screen::More].
     MoreList,
     /// The body of [Screen::Favourites].
@@ -329,7 +325,7 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         Screen::Sound => &[SoundProfiles, Eq, Modes, YourProfiles, Limits, Status],
         Screen::Sleep => &[SleepTimer, FadeByHand, Status],
         Screen::More => &[Title, MoreList, Status],
-        Screen::Rooms => &[Title, RoomButtons, Group, EachRoom, Status],
+        Screen::Rooms => &[Status, RoomsPage],
         Screen::Favourites => &[FavouritesList, Status],
         Screen::Alarms => &[AlarmList, Status],
         Screen::Automatic => &[Title, Automatic, Clock, Status],
@@ -807,7 +803,7 @@ mod tests {
         // the whole player is one block (`phone_playing`), and it keeps its own status line under the room's name
         assert_eq!(parts(Screen::Playing, idle), [Player]);
         // the grouping, the other rooms' volumes, automatic profiles and measuring moved to More
-        for gone in [Group, EachRoom, RoomButtons, Automatic, Clock, Measurement, MoreList] {
+        for gone in [RoomsPage, Automatic, Clock, Measurement, MoreList] {
             assert!(!parts(Screen::Playing, idle).contains(&gone), "{gone:?} is not on Playing");
         }
     }
@@ -819,7 +815,8 @@ mod tests {
         // its heading and Undo are pinned above the scroll, so Undo is always in view
         assert_eq!(parts(Screen::Sound, idle), [SoundProfiles, Eq, Modes, YourProfiles, Limits, Status]);
         assert_eq!(parts(Screen::More, idle), [Title, MoreList, Status]);
-        assert_eq!(parts(Screen::Rooms, idle), [Title, RoomButtons, Group, EachRoom, Status]);
+        // the heading and the way back are pinned above the scroll, as the queue's are
+        assert_eq!(parts(Screen::Rooms, idle), [Status, RoomsPage]);
         assert_eq!(parts(Screen::Automatic, idle), [Title, Automatic, Clock, Status]);
         assert_eq!(parts(Screen::Measure, idle), [Title, Measurement, Status]);
         // these draw their own heading, as their phone_ui always did

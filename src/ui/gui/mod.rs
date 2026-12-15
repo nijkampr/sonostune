@@ -23,6 +23,7 @@ mod panel;
 mod phone;
 mod phone_chrome;
 mod phone_playing;
+mod phone_rooms;
 mod phone_widgets;
 mod profile_remove;
 mod queue;
@@ -678,6 +679,7 @@ impl App {
         let mut next = if take_look_again() && matches!(self.phase, Phase::Problem(_)) { Some(search(&ctx, None, false)) } else { None };
         let mut open_check = false;
         let mut start_demo = false;
+        let mut chosen: Option<Player> = None;
         // the bar at the bottom reaches the edges of the window: it goes in before the page, which is what is left
         if let Phase::Ready(s) = &mut self.phase {
             s.chrome(ui);
@@ -723,11 +725,11 @@ impl App {
                     next = Some(search(&ctx, wanted, false));
                 }
             }
-            Phase::Ready(s) => {
-                if let Some(Leave::SwitchRoom) = s.ui(ui) {
-                    next = Some(search(&ctx, None, true));
-                }
-            }
+            Phase::Ready(s) => match s.ui(ui) {
+                Some(Leave::SwitchRoom) => next = Some(search(&ctx, None, true)),
+                Some(Leave::Room(p)) => chosen = Some(p),
+                None => {}
+            },
             }
         });
         if start_demo {
@@ -740,6 +742,12 @@ impl App {
         }
         if open_check {
             next = Some(Phase::Check(check::Page::start(&ctx)));
+        }
+        // a room picked on the Rooms page: the room we leave is let go of first (its volume keys, its loops), then the new one starts
+        if let Some(p) = chosen {
+            let (_tx, rx) = channel();
+            drop(std::mem::replace(&mut self.phase, Phase::Searching(rx)));
+            next = Some(Phase::Ready(Box::new(Session::start(&ctx, pick(&*store(), p)))));
         }
         if let Some(n) = next {
             // "look again" reads the kept rooms again: one that did not answer a moment ago may be back

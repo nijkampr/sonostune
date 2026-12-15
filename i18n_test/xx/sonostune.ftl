@@ -246,6 +246,38 @@ window-line-in-other = xx: the line-in of { $room }
 window-line-in-own = xx: this room's line-in
 window-line-in-note = xx: the whole group plays it when this room leads one. A line-in can't be paused.
 
+# --- the phone's Rooms page
+# The label over the rooms that play together with the room you control.
+window-rooms-together = xx: Playing together
+# The label over the other rooms, shown only when some rooms play together.
+window-rooms-others = xx: Other rooms
+# What a room is doing, at the right of its name on the Rooms page. Short: it is a label.
+window-rooms-playing = xx: Playing
+window-rooms-paused = xx: Paused
+window-rooms-quiet = xx: Nothing playing
+# A room that does not answer. The other rooms stay usable.
+window-rooms-unreachable = xx: Can't reach
+# What a room that plays together with other rooms elsewhere shows. { $rooms } is the names of those rooms as a list, for example "Kitchen and Den".
+window-rooms-with = xx: With { $rooms }
+# What a screen reader says for a room that has the same name as another room. { $room } is the name, { $address } the speaker's address.
+window-rooms-at = xx: { $room } at { $address }
+# What a screen reader says for a room's row. { $room } is its name, { $state } what it is doing (for example "Playing").
+window-rooms-row = xx: { $room }, { $state }
+# The hint a screen reader adds to a row: the first for another room, the second for the room you control while it has actions, the third while it has none.
+window-rooms-row-hint = xx: Tap to control this room.
+window-rooms-row-here-hint = xx: This is the room you control. Tap to show or hide what you can do with it.
+window-rooms-row-here-plain = xx: This is the room you control.
+# The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
+window-rooms-pause-all = xx: Pause everywhere
+window-rooms-resume-all = xx: Resume what I paused
+window-rooms-join = xx: Play together with...
+window-rooms-leave = xx: Leave the group
+window-rooms-move-here = xx: Move the music here from...
+window-rooms-move-to = xx: Move the music to...
+window-rooms-line-in = xx: Line-in...
+# Said under the only room there is, with the action "Look again" under it.
+window-rooms-alone = xx: No other room found. Look again.
+
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = xx: tv input
 window-hud-now = xx: now

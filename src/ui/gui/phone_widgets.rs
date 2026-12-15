@@ -103,7 +103,7 @@ pub(super) fn galley(ui: &egui::Ui, text: RichText, wrap: Option<f32>) -> Arc<eg
 }
 
 /// A ring around what has the keyboard focus (not after a tap: only when it got there with Tab or the arrow keys).
-fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
+pub(super) fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
     if response.has_focus() && response.focused_via().is_some_and(|via| via != FocusDirection::None) {
         ui.painter().rect_stroke(around.expand(2.0), 2, Stroke::new(2.0, PAPER), StrokeKind::Outside);
     }

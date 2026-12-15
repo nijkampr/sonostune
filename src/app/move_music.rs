@@ -82,13 +82,14 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let ceilings = store.load_ceilings()?;
     let me = sp.player();
     let mine = clean_text(&me.room);
-    let others: Vec<Player> = rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).cloned().collect();
+    // a room that has this room's name is another room (two speakers can be called the same): only its id or address picks it
+    let others: Vec<Player> = rooms.iter().filter(|p| p.uuid != me.uuid).cloned().collect();
     let list = || list_comma(&others.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>());
     let wanted = target.trim();
     if wanted.is_empty() {
         return Err(msg!("move-say-which", rooms = list()).into());
     }
-    if wanted.eq_ignore_ascii_case(me.room.trim()) {
+    if wanted.eq_ignore_ascii_case(me.room.trim()) && !others.iter().any(|p| p.uuid == wanted || p.address == wanted) {
         return Err(msg!("move-itself", room = mine.as_str(), rooms = list()).into());
     }
     let to = match find_room(&others, wanted) {
@@ -566,6 +567,21 @@ mod tests {
         assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K", "Kitchen is out of the group");
         assert_eq!(sp.volume_of("RINCON_K"), 10);
         assert_eq!(lead_of(&sp, ME), ME);
+    }
+
+    #[test]
+    fn a_room_with_the_same_name_as_this_one_is_another_room_and_an_id_picks_it() {
+        let sp = house(Source::Queue);
+        let mut all = rooms();
+        all.push(p("Fake Room", "RINCON_F2"));
+        let go = |to: &str| move_with(&sp, &all, &|_| None, &quiet, to, &MemStore::default(), fast(17), false);
+        // the name alone is this room's own: it is never guessed to be the other one
+        assert!(go("Fake Room").is_err());
+        assert!(sp.changes().is_empty(), "nothing was asked of any speaker");
+        // the id says which
+        let said = go("RINCON_F2");
+        assert!(said.is_ok(), "{said:?}");
+        assert!(sp.changes().iter().any(|c| c.contains("RINCON_F2")), "{:?}", sp.changes());
     }
 
     #[test]

@@ -15,13 +15,14 @@ use crate::R;
 pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
     let me = sp.player();
     let mine = clean_text(&me.room);
-    let others: Vec<&Player> = rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).collect();
+    // a room that has this room's name is another room (two speakers can be called the same): only its id or address picks it
+    let others: Vec<&Player> = rooms.iter().filter(|p| p.uuid != me.uuid).collect();
     let wanted = target.trim();
     let list = || list_comma(&others.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>());
     if wanted.is_empty() {
         return Err(msg!("group-say-which", room = mine.as_str(), rooms = list()).into());
     }
-    if wanted.eq_ignore_ascii_case(me.room.trim()) {
+    if wanted.eq_ignore_ascii_case(me.room.trim()) && !others.iter().any(|p| p.uuid == wanted || p.address == wanted) {
         return Err(msg!("group-join-itself", room = mine.as_str(), rooms = list()).into());
     }
     let pool: Vec<Player> = others.iter().map(|p| (*p).clone()).collect();
@@ -135,6 +136,20 @@ mod tests {
         assert!(e.to_string().contains("--room <address or id>") && e.to_string().contains("RINCON_K2") && e.to_string().contains("RINCON_K"), "{e}");
         assert!(sp.grouped_with().unwrap().is_empty(), "nobody joined");
         assert!(group(&sp, &all, "RINCON_K2").is_ok(), "an id says which");
+    }
+
+    #[test]
+    fn a_room_with_the_same_name_as_this_one_is_another_room_and_an_id_picks_it() {
+        let sp = on_music();
+        sp.will_group_with(&["Fake Room"]);
+        let mut all = rooms();
+        all.push(p("Fake Room", "RINCON_F2"));
+        // the name alone is this room's own: it is never guessed to be the other one
+        assert!(group(&sp, &all, "Fake Room").is_err());
+        assert!(sp.changes().is_empty());
+        // the id says which
+        assert!(group(&sp, &all, "RINCON_F2").is_ok());
+        assert_eq!(sp.changes(), ["join RINCON_F2"]);
     }
 
     #[test]
