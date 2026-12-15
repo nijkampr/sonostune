@@ -184,7 +184,7 @@ $ sonostune --json sleep
 {"version":1,"active":true,"seconds_left":5400}
 
 $ sonostune --json compare
-{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.","note":null,"before_software":null,"after_software":null,"software_note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"changes_within_chance":true,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
+{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count. The bands that changed are spread out and not next to each other, so this can be chance and is no clear change.","note":null,"before_software":null,"after_software":null,"software_note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"changes_within_chance":true,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
 ```
 
 **What the fields mean**

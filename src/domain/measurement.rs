@@ -157,10 +157,11 @@ impl Curve {
         self.trusted().map(|t| t.from_hz)
     }
 
-    /// How many bands changed by more than the measurement's own noise, and whether that many is more than luck gives.
+    /// How many bands changed by more than the measurement's own noise, and whether that picture (neighbours moving together,
+    /// or many bands) is more than luck gives.
     pub fn bands_changed(&self) -> (usize, super::chance::BandsChanged) {
-        let sig = self.bands.iter().filter(|b| b.significant(self.offset_db)).count();
-        (sig, super::chance::bands_changed(sig, self.bands.len()))
+        let signs: Vec<i8> = self.bands.iter().map(|b| if !b.significant(self.offset_db) { 0 } else if b.diff_db - self.offset_db > 0.0 { 1 } else { -1 }).collect();
+        super::chance::bands_changed(&signs, self.bands.len())
     }
 
     /// Median null-test error across bands with usable signal.

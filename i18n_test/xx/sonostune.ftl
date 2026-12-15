@@ -609,10 +609,10 @@ window-chart-summary = { $bands ->
     [one] xx: { $real } of { $bands } band changed for real. Measurement noise is ±{ $noise } dB.
    *[other] xx: { $real } of { $bands } bands changed for real. Measurement noise is ±{ $noise } dB.
   }
-# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when that many bands is what luck alone gives. Shown with the next message.
+# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when the bands that moved are spread out and no more than luck gives. Shown with the next message.
 window-chart-summary-chance = xx: { $bands ->
-    [one] No clear change. { $real } of { $bands } band moved by more than the measurement noise (±{ $noise } dB), which can be chance.
-   *[other] xx: No clear change. { $real } of { $bands } bands moved by more than the measurement noise (±{ $noise } dB), and one or two moving can be chance.
+    [one] xx: No clear change. { $real } of { $bands } band moved by more than the measurement noise (±{ $noise } dB), which can be chance.
+   *[other] xx: No clear change. { $real } of { $bands } bands moved by more than the measurement noise (±{ $noise } dB), but they are spread out, which can be chance alone.
   }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
@@ -1283,6 +1283,8 @@ compare-judged = { $bands ->
 compare-no-change = xx: No band changed enough to count.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = xx: { $list }, and no other band changed enough to count.
+# Said after the changes of a comparison when the bands that changed are spread out and no more than luck gives.
+compare-chance-note = xx: The bands that changed are spread out and not next to each other, so this can be chance and is no clear change.
 # Frequencies. { $value } is a number.
 compare-hz = xx: { $value } Hz
 compare-khz = xx: { $value } kHz
@@ -3212,8 +3214,8 @@ cli-curve-quiet = xx: too quiet to tell
 
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = xx: { $changed } of { $total } bands changed by more than the measurement's own noise (±{ $db } dB, from playing the same setting twice)
-# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when that many bands is what luck alone gives.
-cli-curve-summary-chance = xx: No clear change: { $changed } of { $total } bands moved by more than the measurement's own noise (±{ $db } dB), and with this many bands, one or two moving can be chance.
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when the bands that moved are spread out and no more than luck gives.
+cli-curve-summary-chance = xx: No clear change: { $changed } of { $total } bands moved by more than the measurement's own noise (±{ $db } dB), but they are spread out, and that can happen by chance alone.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = xx: overall level change { $db } dB

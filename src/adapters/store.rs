@@ -1645,7 +1645,7 @@ pub mod curve_csv {
             // both formats take part in a comparison, with Trueplay on and for the room alone
             for which in [Which::TrueplayOn, Which::RoomOnly] {
                 let c = compare(&old, &new, which);
-                assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
+                assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count. The bands that changed are spread out and not next to each other, so this can be chance and is no clear change.");
             }
         }
 

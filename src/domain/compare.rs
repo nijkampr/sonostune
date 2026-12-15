@@ -200,9 +200,10 @@ impl Comparison {
         out
     }
 
-    /// True when some bands count but no more than luck gives among the bands that could be judged: one or two can be chance.
+    /// True when some bands count but they are spread out and no more than luck gives among the bands that could be judged.
     pub fn changes_within_chance(&self) -> bool {
-        super::chance::bands_changed(self.bands.iter().filter(|b| b.counts).count(), self.judged) == super::chance::BandsChanged::Chance
+        let signs: Vec<i8> = self.bands.iter().map(|b| if !b.counts { 0 } else if b.diff_db > 0.0 { 1 } else { -1 }).collect();
+        super::chance::bands_changed(&signs, self.judged).1 == super::chance::BandsChanged::Chance
     }
 
     /// True when no band has a wobble to judge by (a file from the first version): nothing can count.
@@ -262,6 +263,9 @@ impl Comparison {
         } else {
             let parts: Vec<String> = changes.iter().map(describe).collect();
             out.push(msg!("compare-changes", list = list_and(&parts)));
+            if self.changes_within_chance() {
+                out.push(msg!("compare-chance-note"));
+            }
         }
         out.extend(self.quiet_note());
         out.extend(self.other_notes());
@@ -329,7 +333,7 @@ mod tests {
         let c = compare(&before, &after, Which::TrueplayOn);
         let counted: Vec<f64> = c.bands.iter().filter(|b| b.counts).map(|b| b.hz).collect();
         assert_eq!(counted, vec![63.0]);
-        assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
+        assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count. The bands that changed are spread out and not next to each other, so this can be chance and is no clear change.");
     }
 
     #[test]
@@ -473,7 +477,7 @@ mod tests {
         loud.bands[3].snr_db = 1.0;
         assert_eq!(
             compare(&before, &loud, Which::TrueplayOn).summary(),
-            "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count. 1 band was too quiet to judge (less than 6 dB above the room's own noise)."
+            "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count. The bands that changed are spread out and not next to each other, so this can be chance and is no clear change. 1 band was too quiet to judge (less than 6 dB above the room's own noise)."
         );
         assert_eq!(compare(&before, &before, Which::TrueplayOn).too_quiet, 0);
     }
