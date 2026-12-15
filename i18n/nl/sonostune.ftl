@@ -1095,6 +1095,7 @@ auto-unread-line = Kon deze regel in het regelbestand niet lezen, dus hij doet n
 control-no-setting = er is geen instelling die '{ $key }' heet
 # { $room } is the name of a room.
 control-nothing-to-undo = Er valt voor { $room } nog niets ongedaan te maken. Ongedaan maken zet het geluid van vóór je laatste wijziging terug, dus verander eerst iets.
+control-undo-changed-again = Het geluid is hierna nog een keer veranderd. Wil je de laatste wijziging ongedaan maken, gebruik dan Ongedaan maken op het scherm Geluid.
 control-undone = het geluid van vóór de laatste wijziging is teruggezet
 control-undo-partly = Ongedaan maken lukte maar gedeeltelijk
 control-undo-then = Voer sonostune undo opnieuw uit om het nog een keer te proberen.
@@ -5247,3 +5248,9 @@ window-service-left-ok = Begrepen
 recover-left-not-kept = Sonostune kon geen bericht voor je bewaren over { $room }. Misschien is de schijf vol, of mag sonostune niet schrijven in zijn instellingenmap. Maak ruimte vrij of kijk de rechten van die map na. Sonostune houdt vast wat het vond en probeert het zelf opnieuw.
 recover-left-busy = Sonostune kon nu even geen bericht voor je bewaren over { $room }, omdat een andere sonostune de lijst gebruikte. Er gaat niets verloren. Sonostune houdt vast wat het vond en probeert het zo zelf opnieuw. Blijft dit gebeuren, sluit dan de andere sonostune-vensters en -opdrachten.
 service-left-not-cleared = Sonostune kon dat bericht niet weghalen, dus het blijft staan. Probeer het zo nog een keer. Lukt het steeds niet, kijk dan of sonostune mag schrijven in zijn instellingenmap.
+window-play-idle = Er speelt niets
+window-play-idle-hint = Start een favoriet of speel iets af in de Sonos-app. Het verschijnt dan hier.
+window-play-tv = Geluid van de tv
+window-profile-changed = Geluid staat nu op { $name }.
+window-lost-choose = Kies een andere kamer
+window-tv-check = Geen geluid? Dit kun je nakijken
