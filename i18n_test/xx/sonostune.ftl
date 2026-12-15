@@ -216,7 +216,7 @@ window-phone-room-open = xx: Tap to switch room or group rooms.
 window-mini-open = xx: open the player
 window-mini-open-tip = xx: Go to the player.
 # The heading over the fade buttons on the sleep screen.
-window-phone-fade = xx: fade the volume
+window-phone-fade = xx: fade the volume now
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = xx: Nothing is playing, so there is nothing to stop. Start some music, then set the timer.
 # Said on the sleep timer screen while no timer is set.
@@ -516,7 +516,7 @@ window-phone-queue-play-here = xx: Play from here
 window-phone-queue-row-tip = xx: Shows what you can do with this track.
 # The question before a track is taken out of the queue. { $track } is the title and artist.
 window-queue-remove-title = xx: Remove this track?
-window-queue-remove-question = xx: Remove { $track }? You can't get it back.
+window-queue-remove-question = xx: Take { $track } out of the queue?
 window-phone-queue-empty = xx: The queue is empty.
 window-phone-queue-empty-hint = xx: Add songs in the Sonos app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.

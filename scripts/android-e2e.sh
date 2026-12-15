@@ -428,6 +428,42 @@ tap_scrolled() {
   done
   return 1
 }
+# seek_far [look] <word>...: tap a control (or, with look, only make sure it is in view) that may be far down a long page. The tree lists only
+# what is in view and the first control past the edge, so a control far below is NOT IN THE TREE (not even with empty bounds): `place` says
+# 1 (absent) and tap_scrolled would give up at once. Here absent means: swipe on and look again, down to the end of the page (the tree no
+# longer changes after a swipe), then up to the start the same way, then fail. Use it for controls on a page that is longer than a screen
+# (the name box of Sound, the rows under it, the buttons of an opened queue row); tap_scrolled stays the quick one for the others.
+seek_far() {
+  mode=tap
+  [ "$1" = look ] && { mode=look; shift; }
+  phase=down; prev=""; unknown=0
+  for _ in $(seq 1 60); do
+    ui_dump "$OUT/ui.xml" || { sleep 1; continue; }
+    spot=$($UI place "$OUT/ui.xml" "$PKG" "$height" "$@"); code=$?
+    case "$code" in
+      0) [ "$mode" = look ] && return 0
+         set -- $spot
+         adb shell input tap "$1" "$2"
+         return 0 ;;
+      3) case "$spot" in
+           down) swipe_page down ;;
+           up) swipe_page up ;;
+           *) unknown=$((unknown + 1))
+              if [ "$unknown" -le 8 ]; then swipe_page down; else swipe_page up; fi ;;
+         esac ;;
+      1) now=$(cksum < "$OUT/ui.xml")
+         if [ "$now" = "$prev" ]; then
+           # the swipe changed nothing: the end of the page (going up: its start)
+           [ "$phase" = up ] && return 1
+           phase=up
+         fi
+         prev=$now
+         swipe_page "$phase" ;;
+    esac
+    sleep 1
+  done
+  return 1
+}
 # swipe_page down|up: scroll the page towards its end (down) or its start (up). The fixed area at the bottom (the bar, and above it the small
 # player on every screen but Playing) is never where a swipe starts or ends: it is read from the tree each time (0 when there is none).
 swipe_page() {
@@ -638,25 +674,42 @@ back_to_room
 wait_for 60 "the Sound place of the bar is tapped" tap_bar sound
 wait_for 60 "the sound screen is up (its heading)" on_screen sound
 wait_for 60 "the sound screen shows the fixed profiles" has_control "film"
-# the box is below the first screenful of Sound: it is found as a text box (its class: a hint is not a name in the tree) and the page is
-# scrolled to it, down first, as for any other control
-wait_for 60 "the name box is tapped" tap_scrolled "@edittext"
+# The page of Sound is longer than a screen. The tree lists what is in view and the first control past the edge, so the name box, far below, is
+# not in the tree until the page has been swiped to it: seek_far swipes on until it is there. The swipes start in the middle of the page, over
+# sliders: a drag there scrolls the page (a slider moves by a tap on its line or a drag that starts sideways), and the fake speaker is checked for it.
+sets() { grep -c -- 'fake speaker: asked Set' "$FAKE_LOG" 2>/dev/null; }
+sets_before=$(sets)
+# The end of the list of your own profiles is proved by what stands around it: the name box above and the heading "For a while" below are
+# both in view, and between them there is no "Remove Quiet". (In the tree "absent" alone would also be true of a row that has scrolled away.)
+quiet_list_in_view() {
+  for _ in $(seq 1 8); do
+    seek_far look "for a while" || return 1
+    ui_dump "$OUT/ui.xml" || return 1
+    if $UI find "$OUT/ui.xml" "$PKG" "@edittext" > /dev/null && $UI find "$OUT/ui.xml" "$PKG" "for a while" > /dev/null; then return 0; fi
+    # the box is above: back up a screenful so both are in view
+    swipe_page up
+    sleep 1
+  done
+  return 1
+}
+quiet_absent() { quiet_list_in_view && ! $UI present "$OUT/ui.xml" "$PKG" "Remove Quiet"; }
+quiet_there() { quiet_list_in_view && $UI present "$OUT/ui.xml" "$PKG" "Remove Quiet" && $UI find "$OUT/ui.xml" "$PKG" "Remove Quiet" > /dev/null; }
+wait_for 90 "there is no Quiet on Sound before it is saved (the list is in view, with no Remove Quiet)" quiet_absent
+wait_for 90 "the name box is tapped" seek_far "@edittext"
 sleep 2
 adb shell input text "Quiet"
 adb shell input keyevent KEYCODE_ENTER
 sleep 2
 # Back closes the keyboard first
 adb shell input keyevent KEYCODE_BACK
-# the page stays where the box was: the profile's own button is above, out of view, so the tree is asked, not the screen
-in_tree() { ui_dump "$OUT/ui.xml" && $UI present "$OUT/ui.xml" "$PKG" "$@"; }
-wait_for 60 "the new profile has its remove row on Sound" in_tree "Remove Quiet"
+wait_for 90 "the new profile has its remove row in view, between the name box and For a while" quiet_there
 shot sound-own
-wait_for 60 "the remove button of the new profile is tapped" tap_scrolled "Remove Quiet"
+wait_for 90 "the remove button of the new profile is tapped" seek_far "Remove Quiet"
 wait_for 60 "the screen asks first" has_control "keep"
 shot sound-remove-question
 wait_for 60 "the question's Remove is tapped" tap_scrolled remove
-gone_profile() { ui_dump "$OUT/ui.xml" && ! $UI present "$OUT/ui.xml" "$PKG" "Remove Quiet"; }
-wait_for 60 "the profile is gone from Sound" gone_profile
+wait_for 90 "the profile is gone: the list is in view and has no Remove Quiet" quiet_absent
+[ "$(sets)" -eq "$sets_before" ] || fail "the swipes or the steps on Sound wrote to the fake speaker ($(sets) Set calls, $sets_before before)"
 back_to_room
 
 # the alarms: a row of More. The fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
@@ -677,19 +730,21 @@ has_control "remove" && fail "the queue shows remove before a row was tapped"
 shot queue
 asks=$(removes)
 wait_for 60 "the first row is tapped" tap_scrolled "1  *"
-# the song that plays has only Remove; the others also have Play from here
-wait_for 60 "the row opens with remove" has_control "Remove *"
+# the song that plays has only Remove; the others also have Play from here. The page scrolls once to the opened row and its buttons.
+# ("Remove *" also matches the title of the question, "Remove <song>?" in the tree: it may only be used while no question is up.)
+wait_for 60 "the row opens with remove in view" seek_far look "Remove *"
 shot queue-row
 [ "$(removes)" -eq "$asks" ] || fail "a track was taken out by the tap on its row"
 # there is no undo: Remove asks first, and Keep takes nothing out
-wait_for 60 "the remove button of the open row is tapped" tap_scrolled "Remove *"
+wait_for 60 "the remove button of the open row is tapped (no question is up yet)" seek_far "Remove *"
 wait_for 60 "the screen asks first" has_control "keep"
 shot queue-remove-question
 [ "$(removes)" -eq "$asks" ] || fail "a track was taken out before the question was answered"
 wait_for 60 "the question's Keep is tapped" tap_scrolled keep
 sleep 1
 [ "$(removes)" -eq "$asks" ] || fail "a track was taken out by Keep"
-wait_for 60 "the remove button of the open row is tapped again" tap_scrolled "Remove *"
+# the question is gone (Keep was tapped), so "Remove *" can only be the row's own button again
+wait_for 60 "the remove button of the open row is tapped again" seek_far "Remove *"
 wait_for 60 "the question's Remove is tapped" tap_scrolled remove
 wait_for 60 "the fake speaker was asked to take a track out" more_removes "$asks"
 wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"

@@ -658,6 +658,8 @@ self.sleep_chosen(ui.ctx(), after);
 
     /// The phone's sleep screen: the time left, the same lengths as the computer's menu and off, each a full-width button.
     pub fn phone_sleep(&mut self, ui: &mut egui::Ui) {
+        /// The size of the time left of the sleep timer.
+        const TIME_LEFT_SIZE: f32 = 26.0;
         super::phone_chrome::screen_title(ui, &msg!("window-sleep"));
         // the speaker has not been read yet: not the same as nothing playing
         if self.now.is_none() {
@@ -674,8 +676,8 @@ self.sleep_chosen(ui.ctx(), after);
             return;
         }
         match self.sleep {
-            // blue means that something plays: the time left is plain
-            Some(left) => ui.label(mono(msg!("window-sleep-left", time = when::left(left))).color(PAPER)),
+            // the time left is the main fact on the page while a timer runs: large and in the bright text colour (blue means that something plays)
+            Some(left) => ui.add(egui::Label::new(mono_sized(msg!("window-sleep-left", time = when::left(left)), TIME_LEFT_SIZE).color(PAPER)).wrap()),
             None => ui.label(prose(msg!("window-phone-sleep-none"))),
         };
         ui.add_space(6.0);

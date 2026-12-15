@@ -1832,6 +1832,9 @@ impl Session {
         self.queue_panel.for_a_picture(&self.looks);
         if self.looks.iter().any(|l| l == "own") {
             self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
+            if self.looks.iter().any(|l| l == "longname") {
+                self.saved[0] = "word ".repeat(60).trim().to_string();
+            }
             if self.looks.iter().any(|l| l == "ask") && !self.picture_asked {
                 self.picture_asked = true;
                 self.removing.ask(&self.saved[0], egui::Id::NULL);

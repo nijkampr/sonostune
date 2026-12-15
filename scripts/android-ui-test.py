@@ -537,6 +537,59 @@ class TextBox(unittest.TestCase):
         self.assertEqual(run_ui(ui.present, bar("sound"), ["remove quiet"])[0], 1)
 
 
+# the top of Sound as the emulator wrote it (API 34, e2e run 49648743322): the page is a ListView, and the tree stops at the first control past its
+# edge ("height lower"): the name box, far below, is not in the tree at all, not even with empty bounds
+SOUND_TOP = '''<hierarchy rotation="0"><node text="" class="android.widget.FrameLayout" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][1080,2400]"><node text="" class="android.widget.LinearLayout" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][1080,2400]"><node text="" class="android.widget.FrameLayout" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][1080,2400]"><node text="" class="android.widget.LinearLayout" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][1080,2400]"><node text="" class="android.widget.FrameLayout" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][1080,2400]"><node text="" class="android.widget.FrameLayout" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][1080,2400]"><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][0,0]"><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][0,0]"><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="playing" clickable="false" selected="false" bounds="[0,2189][270,2336]" /><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="sound" clickable="false" selected="true" bounds="[270,2189][540,2336]" /><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="sleep" clickable="false" selected="false" bounds="[540,2189][810,2336]" /><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="more" clickable="false" selected="false" bounds="[810,2189][1080,2336]" /></node><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][0,0]"><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="open the player" clickable="false" selected="false" bounds="[0,2042][933,2189]" /><node text="" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="Tom &amp; Jerry" clickable="false" selected="false" bounds="[178,2053][389,2097]" /><node text="" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="The Band - Cartoons" clickable="false" selected="false" bounds="[178,2097][489,2135]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="pause" clickable="false" selected="false" bounds="[933,2053][1059,2179]" /></node><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][0,0]" /><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][0,0]"><node text="SOUND" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="sound" clickable="false" selected="false" bounds="[57,183][356,251]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="undo" clickable="false" selected="false" bounds="[896,178][1022,304]" /></node><node text="" class="android.widget.ListView" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[57,304][1022,1995]"><node text="PROFILES" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="PROFILES" clickable="false" selected="false" bounds="[57,435][212,473]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="film" clickable="false" selected="false" bounds="[57,559][283,685]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="music" clickable="false" selected="false" bounds="[304,559][529,685]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="late" clickable="false" selected="false" bounds="[550,559][775,685]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="party" clickable="false" selected="false" bounds="[796,559][1022,685]" /><node text="EQ" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="EQ" clickable="false" selected="false" bounds="[57,842][94,880]" /><node text="0 = FLAT" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="0 = FLAT" clickable="false" selected="false" bounds="[867,842][1022,880]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="sub lower" clickable="false" selected="false" bounds="[57,1021][183,1147]" /><node text="+4" class="android.widget.SeekBar" package="nl.itsrene.tune.debug" content-desc="sub" clickable="false" selected="false" bounds="[560,1021][686,1147]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="sub higher" clickable="false" selected="false" bounds="[896,1021][1022,1147]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="bass lower" clickable="false" selected="false" bounds="[57,1265][183,1391]" /><node text="+1" class="android.widget.SeekBar" package="nl.itsrene.tune.debug" content-desc="bass" clickable="false" selected="false" bounds="[508,1265][634,1391]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="bass higher" clickable="false" selected="false" bounds="[896,1265][1022,1391]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="treble lower" clickable="false" selected="false" bounds="[57,1509][183,1635]" /><node text="0" class="android.widget.SeekBar" package="nl.itsrene.tune.debug" content-desc="treble" clickable="false" selected="false" bounds="[477,1509][603,1635]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="treble higher" clickable="false" selected="false" bounds="[896,1509][1022,1635]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="surround lower" clickable="false" selected="false" bounds="[57,1753][183,1879]" /><node text="0" class="android.widget.SeekBar" package="nl.itsrene.tune.debug" content-desc="surround" clickable="false" selected="false" bounds="[477,1753][603,1879]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="surround higher" clickable="false" selected="false" bounds="[896,1753][1022,1879]" /><node text="" class="android.widget.Button" package="nl.itsrene.tune.debug" content-desc="height lower" clickable="false" selected="false" bounds="[57,1997][183,2123]" /><node text="" class="android.widget.TextView" package="nl.itsrene.tune.debug" content-desc="Sleep timer set: Fake Room stops in 30 min" clickable="false" selected="false" bounds="[0,0][0,0]" /><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[996,304][1022,1995]" /></node></node></node></node></node></node></node><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,0][1080,128]" /><node text="" class="android.view.View" package="nl.itsrene.tune.debug" content-desc="" clickable="false" selected="false" bounds="[0,2337][1080,2400]" /></node></hierarchy>'''
+
+
+def sound_with(extra=(), scrolled=0):
+    """SOUND_TOP with more children in its page (each: class, name, bounds), and the first controls moved up by `scrolled` pixels."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(SOUND_TOP)
+    page = next(n for n in root.iter("node") if n.get("class", "").endswith("ListView"))
+    if scrolled:
+        for n in page.iter("node"):
+            r = ui.rect(n.get("bounds"))
+            if n is not page and r and r != (0, 0, 0, 0):
+                n.set("bounds", "[%d,%d][%d,%d]" % (r[0], r[1] - scrolled, r[2], r[3] - scrolled))
+    for cls, name, bounds in extra:
+        ET.SubElement(page, "node", {"text": "", "class": cls, "package": PKG, "content-desc": name, "clickable": "false", "selected": "false", "bounds": bounds})
+    return ET.tostring(root, encoding="unicode")
+
+
+class FarDownThePage(unittest.TestCase):
+    """A control far down a long page is not in the tree until the page has been scrolled to it: absent is not the same as not there."""
+
+    def test_the_name_box_is_absent_at_the_top_and_that_is_exit_1_so_the_caller_must_scroll_on(self):
+        self.assertEqual(run_real(ui.place, 2400, ["@edittext"], xml=SOUND_TOP), (1, ""))
+        self.assertEqual(run_real(ui.present, ["@edittext"], xml=SOUND_TOP)[0], 1)
+        self.assertEqual(run_real(ui.present, ["remove quiet"], xml=SOUND_TOP)[0], 1)
+
+    def test_the_first_control_past_the_pages_edge_is_down_and_not_found_as_in_view(self):
+        # "height lower" lies at 1997..2123, below the page (which ends at 1995) and above the small player: it is not drawn
+        self.assertEqual(run_real(ui.place, 2400, ["height lower"], xml=SOUND_TOP), (3, "down"))
+        self.assertEqual(run_real(ui.find, ["height lower"], xml=SOUND_TOP)[0], 1)
+        self.assertEqual(run_real(ui.find, ["sub higher"], xml=SOUND_TOP)[0], 0)
+
+    def test_after_a_swipe_the_box_is_in_the_tree_and_is_tapped(self):
+        xml = sound_with([("android.widget.EditText", "", "[57,1400][1022,1526]"), ("android.widget.Button", "save this sound", "[57,1560][400,1640]")], scrolled=600)
+        self.assertEqual(run_real(ui.place, 2400, ["@edittext"], xml=xml), (0, "539 1463"))
+
+    def test_the_list_of_own_profiles_is_proved_by_its_neighbours_in_view(self):
+        # the box and the heading after the list are both in view, and there is no row of Quiet between them
+        base = [("android.widget.EditText", "", "[57,800][1022,926]"), ("android.widget.Button", "save this sound", "[57,960][400,1040]"), ("android.widget.TextView", "FOR A WHILE", "[57,1100][400,1140]")]
+        none = sound_with(base)
+        self.assertEqual(run_real(ui.find, ["@edittext"], xml=none)[0], 0)
+        self.assertEqual(run_real(ui.find, ["for a while"], xml=none)[0], 0)
+        self.assertEqual(run_real(ui.present, ["remove quiet"], xml=none)[0], 1)
+        # with the row, it is there (present sees it)
+        withrow = sound_with(base + [("android.widget.Button", "Remove Quiet", "[57,1000][1022,1090]")])
+        self.assertEqual(run_real(ui.present, ["remove quiet"], xml=withrow)[0], 0)
+        # a heading that is past the page's edge is not in view, so the end of the list is not proved
+        below = sound_with(base[:2] + [("android.widget.TextView", "FOR A WHILE", "[57,2000][400,2040]")])
+        self.assertEqual(run_real(ui.find, ["for a while"], xml=below)[0], 1)
+
+
 class NamedLike(unittest.TestCase):
     def test_a_name_matches_by_its_whole_words_or_by_a_star_prefix(self):
         self.assertTrue(ui.is_named("Remove", ["remove"]))

@@ -215,7 +215,7 @@ window-phone-room-open = Tik om van kamer te wisselen of kamers te groeperen.
 window-mini-open = open de speler
 window-mini-open-tip = Ga naar de speler.
 # The heading over the fade buttons on the sleep screen.
-window-phone-fade = volume laten uitfaden
+window-phone-fade = volume nu laten uitfaden
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Start eerst wat muziek en zet dan de timer.
 # Said on the sleep timer screen while no timer is set.
@@ -329,7 +329,7 @@ window-profiles-save = bewaren
 window-profile-remove-title = Profiel verwijderen?
 # { $name } is the name of a profile you saved.
 window-profile-remove-question = { $name } verwijderen? Je krijgt het niet terug.
-window-profile-remove-it = Verwijder
+window-profile-remove-it = Verwijderen
 window-profile-keep-it = Laat staan
 # { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
 window-profile-remove-tip = Verwijder { $name }
@@ -515,7 +515,7 @@ window-phone-queue-play-here = Vanaf hier afspelen
 window-phone-queue-row-tip = Laat zien wat je met dit nummer kunt doen.
 # The question before a track is taken out of the queue. { $track } is the title and artist.
 window-queue-remove-title = Dit nummer verwijderen?
-window-queue-remove-question = { $track } verwijderen? Je krijgt het niet terug.
+window-queue-remove-question = { $track } uit de wachtrij halen?
 window-phone-queue-empty = De wachtrij is leeg.
 window-phone-queue-empty-hint = Voeg nummers toe in de Sonos-app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.

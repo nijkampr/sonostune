@@ -1932,6 +1932,12 @@ fn sleep_screen() {
     if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&left)) {
         problems.push(format!("the time left of the timer is not shown: {left:?}"));
     }
+    // the time left is the main fact on the page while a timer runs: clearly larger than the lengths under it
+    let size_of = |text: &str| frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(text)).map(|(r, _)| r.height());
+    match (size_of(&left), size_of("30 min")) {
+        (Some(big), Some(small)) if big >= small * 1.6 => {}
+        other => problems.push(format!("the time left is not clearly larger than a length: {other:?}")),
+    }
     if named(&frame, &msg!("window-fade-stop")).map(|n| n.role()) != Some(Role::Button) {
         problems.push("a fade that runs has no stop button".to_string());
     }

@@ -68,6 +68,8 @@ pub struct QueuePanel {
     /// closes it, so a Remove can never take out another song than the one that was asked about.
     removing: super::profile_remove::Remove,
     removing_place: Option<usize>,
+    /// The row that was just opened: the page is scrolled to it and its buttons once (so a person can scroll away again).
+    scroll_open: Option<usize>,
     /// Only for a picture: the row was opened once.
     picture_opened: bool,
     /// The name typed for a playlist. It stays until saving works.
@@ -141,7 +143,7 @@ impl QueuePanel {
                 ctx.request_repaint();
             }
         });
-        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, confirm_remove: None, open_row: None, removing: Default::default(), removing_place: None, picture_opened: false, name: String::new(), saving: false, taken: None, ended: false }
+        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, confirm_remove: None, open_row: None, removing: Default::default(), removing_place: None, scroll_open: None, picture_opened: false, name: String::new(), saving: false, taken: None, ended: false }
     }
 
     /// Take what the worker found. Returns what each change said, for the status line.
@@ -238,9 +240,11 @@ impl QueuePanel {
                 let row = super::phone_widgets::queue_row(ui, &n.to_string(), &pq::label(t), &pq::length(t), &label, playing, open).on_hover_text(msg!("window-phone-queue-row-tip"));
                 if row.clicked() {
                     self.open_row = if open { None } else { Some(n) };
+                    self.scroll_open = self.open_row;
                 }
                 if open {
                     ui.add_space(4.0);
+                    let buttons_top = ui.cursor().top();
                     // the song that plays is already playing: it only has Remove
                     if !playing {
                         if super::phone_widgets::button(ui, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
@@ -255,10 +259,18 @@ impl QueuePanel {
                     remove.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, about.as_str()));
                     if remove.clicked() {
                         // there is no undo: the question comes first, as for a profile
-                        self.removing.ask_about("track", msg!("window-queue-remove-title"), msg!("window-queue-remove-question", track = track.as_str()), remove.id);
+                        self.removing.ask_about("track", msg!("window-queue-remove-title"), &track, |t| msg!("window-queue-remove-question", track = t), remove.id);
                         self.removing_place = Some(n);
                     }
                     ui.add_space(8.0);
+                    if self.scroll_open == Some(n) {
+                        // once, when the row opened: the row with its buttons in view, and when they do not all fit the buttons win
+                        self.scroll_open = None;
+                        let bottom = ui.cursor().top();
+                        let whole = egui::Rect::from_min_max(egui::pos2(row.rect.left(), row.rect.top()), egui::pos2(row.rect.right(), bottom));
+                        let target = if whole.height() <= ui.clip_rect().height() { whole } else { egui::Rect::from_min_max(egui::pos2(row.rect.left(), buttons_top), whole.max) };
+                        ui.scroll_to_rect(target, None);
+                    }
                 }
             }
             ui.add_space(6.0);
@@ -315,11 +327,20 @@ impl QueuePanel {
         if looks.iter().any(|l| l == "row" || l == "remove") && tracks > 1 && !self.picture_opened {
             self.picture_opened = true;
             self.open_row = Some(2);
+            self.scroll_open = self.open_row;
             if looks.iter().any(|l| l == "remove") {
-                let track = self.shown.as_ref().map(|s| pq::label(&s.snap.tracks[1])).unwrap_or_default();
-                self.removing.ask_about("track", msg!("window-queue-remove-title"), msg!("window-queue-remove-question", track = track.as_str()), egui::Id::NULL.with("picture"));
+                let mut track = self.shown.as_ref().map(|s| pq::label(&s.snap.tracks[1])).unwrap_or_default();
+                if looks.iter().any(|l| l == "longname") {
+                    track = "song ".repeat(60).trim().to_string();
+                }
+                self.removing.ask_about("track", msg!("window-queue-remove-title"), &track, |t| msg!("window-queue-remove-question", track = t), egui::Id::NULL.with("picture"));
                 self.removing_place = Some(2);
             }
+        }
+        if looks.iter().any(|l| l == "last-row") && tracks > 0 && !self.picture_opened {
+            self.picture_opened = true;
+            self.open_row = Some(tracks);
+            self.scroll_open = self.open_row;
         }
         if looks.iter().any(|l| l == "playing-row") && tracks > 0 && !self.picture_opened {
             self.picture_opened = true;
@@ -578,6 +599,55 @@ mod tests {
         assert!(!frame.text.contains(&msg!("window-queue-remove-title")), "the question is gone: {}", frame.text);
         assert_eq!(sp.queue().len(), 5, "no track was taken out");
         assert_eq!(frame.pressable.len(), 5 + 1);
+    }
+
+    /// The queue in a page that scrolls: `height` tall, the way the phone's page does. Returns the frame and how far the page is scrolled.
+    fn page(q: &mut QueuePanel, window: &narrow::Window, height: f32, offset: &mut f32, events: Vec<egui::Event>) -> narrow::Frame {
+        window.frame_in(narrow::WIDTH, height, events, &mut |ui| {
+            let out = egui::ScrollArea::vertical().vertical_scroll_offset(*offset).auto_shrink([false, false]).show(ui, |ui| q.phone_ui(ui));
+            *offset = out.state.clamped_offset().y;
+        })
+    }
+
+    #[test]
+    fn a_row_that_opens_near_the_bottom_is_scrolled_into_view_once_with_its_buttons() {
+        let (_sp, mut q) = read(12);
+        let window = narrow::Window::new();
+        window.context().global_style_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+        let height = 420.0;
+        let mut offset = 0.0;
+        for _ in 0..3 {
+            page(&mut q, &window, height, &mut offset, vec![]);
+        }
+        // scroll so that a row near the foot of the page is the one in reach, and tap it
+        offset = 64.0 * 6.0;
+        let frame = page(&mut q, &window, height, &mut offset, vec![]);
+        let near_foot = frame.pressable.iter().rfind(|r| r.top() >= 0.0 && r.bottom() <= height - 8.0).copied().unwrap();
+        let at = near_foot.center();
+        let b = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)]] {
+            page(&mut q, &window, height, &mut offset, events);
+        }
+        assert!(q.row_open());
+        let before = offset;
+        let mut opened = page(&mut q, &window, height, &mut offset, vec![]);
+        for _ in 0..4 {
+            opened = page(&mut q, &window, height, &mut offset, vec![]);
+        }
+        assert!(offset > before, "the page was scrolled to the opened row: {before} then {offset}");
+        // the row and its two buttons are all in view
+        let in_view: Vec<_> = opened.pressable.iter().filter(|r| r.top() >= 0.0 && r.bottom() <= height).collect();
+        assert!(in_view.iter().any(|r| (r.center().y - near_foot.center().y).abs() < 1.0 + before - offset + 400.0) && in_view.len() >= 3, "{:?}", opened.pressable);
+        let play = opened.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-phone-queue-play-here"))).map(|(r, _)| *r).expect("play from here");
+        let remove = opened.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-queue-remove"))).map(|(r, _)| *r).expect("remove");
+        assert!(play.top() >= 0.0 && remove.bottom() <= height, "{play:?} {remove:?}");
+        // once: a person who scrolls away is not pulled back
+        let settled = offset;
+        offset = settled - 400.0;
+        for _ in 0..4 {
+            page(&mut q, &window, height, &mut offset, vec![]);
+        }
+        assert!((offset - (settled - 400.0)).abs() < 1.0, "the page was pulled back: {offset} after {}", settled - 400.0);
     }
 
     #[test]

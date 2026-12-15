@@ -557,12 +557,26 @@ pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str
 
 /// A button as wide as the screen with its words at the left: outlined in EDGE, so the outline is a line a person can see.
 pub fn button(ui: &mut egui::Ui, label: &str) -> Response {
+    button_looking(ui, label, false)
+}
+
+/// The same button filled in white with dark words, the look of a picked choice: for the answer that is the safe one of a question.
+pub fn button_filled(ui: &mut egui::Ui, label: &str) -> Response {
+    button_looking(ui, label, true)
+}
+
+fn button_looking(ui: &mut egui::Ui, label: &str, filled: bool) -> Response {
     let width = ui.available_width();
-    let g = galley(ui, mono_sized(label, 13.0).color(PAPER), Some((width - 28.0).max(24.0)));
+    let g = galley(ui, mono_sized(label, 13.0).color(if filled { INK } else { PAPER }), Some((width - 28.0).max(24.0)));
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
     let painter = ui.painter();
-    painter.rect(rect, 2, if r.is_pointer_button_down_on() { LINE } else { INK }, Stroke::new(1.0, if r.hovered() { MUTED } else { EDGE }), StrokeKind::Inside);
-    painter.galley(egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, PAPER);
+    let (fill, stroke) = if filled {
+        (if r.is_pointer_button_down_on() { MUTED } else { PAPER }, PAPER)
+    } else {
+        (if r.is_pointer_button_down_on() { LINE } else { INK }, if r.hovered() { MUTED } else { EDGE })
+    };
+    painter.rect(rect, 2, fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    painter.galley(egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, if filled { INK } else { PAPER });
     focus_ring(ui, &r, rect);
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));

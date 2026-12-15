@@ -19,18 +19,53 @@ const CROSS: f32 = 22.0;
 
 struct Ask {
     name: String,
-    /// The two sentences of the question, made when it was asked (a profile's or a track's).
+    /// The title of the question, and the sentence made from a name (a profile's or a track's): the phone cuts a very long name short to
+    /// keep the buttons in view, so the sentence is made again from the part that fits.
     title: String,
-    question: String,
+    shown: String,
+    question: Box<dyn Fn(&str) -> String>,
     /// The x that opened the question: focus goes back to it when the question is closed with Keep.
     back_to: egui::Id,
     /// Focus has been put on Keep.
     focused: bool,
 }
 
+/// The page's margin at the left and right of its text, and the card's own padding.
+const PAGE_MARGIN: f32 = 22.0;
+const CARD_MARGIN: f32 = 18.0;
+/// A name this short is never cut.
+const KEEP_CHARS: usize = 24;
+
+/// The sentence of the question with the name cut short (ending in "…") until the sentence takes at most `rows` lines of `width`. A name that
+/// fits is left whole.
+fn fit_name(ui: &egui::Ui, sentence: &dyn Fn(&str) -> String, name: &str, width: f32, rows: usize) -> String {
+    let rows_of = |text: &str| phone_widgets::galley(ui, egui::RichText::new(text), Some(width)).rows.len();
+    let whole = sentence(name);
+    if rows_of(&whole) <= rows {
+        return whole;
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let cut = |k: usize| format!("{}…", chars[..k].iter().collect::<String>().trim_end());
+    // the most characters of the name that still fit (the sentence only grows with the name)
+    // (a name of a few words is never cut: when even that leaves no room the words scroll, the buttons stay)
+    let (mut low, mut high) = (chars.len().min(KEEP_CHARS), chars.len());
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        if rows_of(&sentence(&cut(mid))) <= rows {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    if low >= chars.len() {
+        return whole;
+    }
+    sentence(&cut(low))
+}
+
 impl Ask {
     fn profile(name: &str, back_to: egui::Id) -> Ask {
-        Ask { name: name.to_string(), title: msg!("window-profile-remove-title"), question: msg!("window-profile-remove-question", name = name), back_to, focused: false }
+        Ask { name: name.to_string(), title: msg!("window-profile-remove-title"), shown: name.to_string(), question: Box::new(|n| msg!("window-profile-remove-question", name = n)), back_to, focused: false }
     }
 }
 
@@ -82,8 +117,8 @@ impl Remove {
     }
 
     /// The same question about something else (the phone's queue asks it about a track): its own title and sentence, Keep first.
-    pub fn ask_about(&mut self, key: &str, title: String, question: String, back_to: egui::Id) {
-        self.asking = Some(Ask { name: key.to_string(), title, question, back_to, focused: false });
+    pub fn ask_about(&mut self, key: &str, title: String, name: &str, question: impl Fn(&str) -> String + 'static, back_to: egui::Id) {
+        self.asking = Some(Ask { name: key.to_string(), title, shown: name.to_string(), question: Box::new(question), back_to, focused: false });
     }
 
     /// Is the question up? Back closes it (the answer is Keep).
@@ -104,7 +139,8 @@ impl Remove {
     pub fn dialog(&mut self, ctx: &egui::Context) -> Option<String> {
         let ask = self.asking.as_mut()?;
         let name = ask.name.clone();
-        let (title, question) = (ask.title.clone(), ask.question.clone());
+        let title = ask.title.clone();
+        let full = (ask.question)(&ask.shown);
         let mut answer = None;
         let phone = phone::shell_for(ctx.content_rect().width()) == Shell::Phone;
         let id = egui::Id::unique(egui::IdSalt::new("remove-saved-profile"));
@@ -112,24 +148,42 @@ impl Remove {
         if phone {
             // room inside the card, and the card sits above the small player and the bar when it fits there
             let shift = ((super::shell::BAR + super::shell::MINI + super::shell::insets(ctx).bottom - super::shell::insets(ctx).top) / 2.0).max(0.0);
-            modal = modal.frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(18))).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -shift)));
+            modal = modal.frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(CARD_MARGIN as i8))).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -shift)));
         }
         let modal = modal.show(ctx, |ui| {
             if phone {
-                // the largest text is wider than the question: the words wrap inside the window (with the modal's own margins left of it)
-                ui.set_max_width((ctx.content_rect().width() - 64.0).max(120.0));
-                ui.add(egui::Label::new(egui::RichText::new(title.as_str()).heading()).wrap());
-                ui.add_space(4.0);
-                ui.add(egui::Label::new(question.as_str()).wrap());
+                // the card is as wide as the page's text plus the page's own margin: its edges line up with the page's
+                ui.set_width((ctx.content_rect().width() - 2.0 * PAGE_MARGIN - 2.0 * CARD_MARGIN - 2.0).max(120.0));
+                let width = ui.available_width();
+                let heading = egui::RichText::new(title.as_str()).heading();
+                let title_height = egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Heading).size().y;
+                // the name is cut so that the sentence, the title and both buttons fit above the small player and the bar, whatever the text size
+                let insets = super::shell::insets(ctx);
+                let room = ctx.content_rect().height() - insets.top - insets.bottom - super::shell::BAR - super::shell::MINI - 2.0 * CARD_MARGIN - 16.0;
+                let buttons = 2.0 * phone::TOUCH + 8.0 + 8.0;
+                let line = phone_widgets::galley(ui, egui::RichText::new("Ag"), Some(width)).size().y.max(1.0);
+                let rows = (((room - buttons - title_height - 4.0) / line).floor() as usize).clamp(1, 6);
+                let sentence = fit_name(ui, &ask.question, &ask.shown, width, rows);
+                // the words scroll when even one line of the name and the title leave no room for the buttons: the buttons are never pushed out
+                egui::ScrollArea::vertical().id_salt("remove-question-words").max_height((room - buttons).max(40.0)).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(egui::Label::new(heading).wrap());
+                    ui.add_space(4.0);
+                    let said = ui.add(egui::Label::new(sentence.as_str()).wrap());
+                    if sentence != full {
+                        // a screen reader hears the whole name
+                        said.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, full.as_str()));
+                    }
+                });
             } else {
                 ui.heading(title.as_str());
                 ui.add_space(4.0);
-                ui.label(question.as_str());
+                ui.label(full.as_str());
             }
             ui.add_space(8.0);
             if phone {
-                // a finger: two buttons as wide as the question, 48 tall, Keep first (no key goes to a button here, so nothing is focused)
-                if phone_widgets::button(ui, &msg!("window-profile-keep-it")).clicked() {
+                // a finger: two buttons as wide as the question, 48 tall, Keep first and filled (the safe answer), Remove an outline (no key goes
+                // to a button here, so nothing is focused)
+                if phone_widgets::button_filled(ui, &msg!("window-profile-keep-it")).clicked() {
                     answer = Some(false);
                 }
                 ui.add_space(8.0);
@@ -231,6 +285,115 @@ mod tests {
         r
     }
 
+    /// The question drawn alone in a phone window `width` wide and `height` tall, settled.
+    fn question_in(window: &narrow::Window, r: &mut Remove, width: f32, height: f32) -> narrow::Frame {
+        window.context().enable_accesskit();
+        let mut frame = None;
+        for _ in 0..4 {
+            frame = Some(window.frame_in(width, height, vec![], &mut |ui| {
+                r.dialog(ui.ctx());
+            }));
+        }
+        frame.unwrap()
+    }
+
+    #[test]
+    fn the_question_keeps_keep_and_remove_in_view_whatever_the_name_the_language_or_the_text() {
+        let long_words = "word ".repeat(60);
+        let one_word = "x".repeat(300);
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                for (zoom, width, height) in [(2.0, 240.0, 520.0), (1.0, 360.0, 780.0), (2.0, 240.0, 380.0)] {
+                    for name in [long_words.trim(), one_word.as_str(), "Evening"] {
+                        for track in [false, true] {
+                            let window = narrow::Window::sized(zoom);
+                            let mut r = Remove::default();
+                            if track {
+                                r.ask_about("track", msg!("window-queue-remove-title"), name, |t| msg!("window-queue-remove-question", track = t), egui::Id::NULL.with("t"));
+                            } else {
+                                r.ask(name, egui::Id::NULL.with("p"));
+                            }
+                            let frame = question_in(&window, &mut r, width, height);
+                            // the small player and the bar take the foot of the window
+                            let floor = height - crate::ui::gui::shell::BAR - crate::ui::gui::shell::MINI;
+                            let who = format!("{language} {width}x{height} zoom {zoom} {} name of {} characters", if track { "track" } else { "profile" }, name.len());
+                            for word in [msg!("window-profile-keep-it"), msg!("window-profile-remove-it")] {
+                                let found = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case(&word)).map(|(rect, _)| *rect).next();
+                                let Some(rect) = found else { panic!("{who}: no {word} in {}", frame.text) };
+                                assert!(rect.top() >= 0.0 && rect.bottom() <= floor && rect.left() >= 0.0 && rect.right() <= width, "{who}: {word} is at {rect:?}, the floor is {floor}");
+                            }
+                            // a long name is cut with an ellipsis, a screen reader hears all of it
+                            // (a window so short that the words scroll shows only the first of them: the buttons are what must be in view there)
+                            if name.len() > 100 && height >= 500.0 {
+                                assert!(frame.text.contains('…'), "{who}: the name is not cut: {}", frame.text);
+                                let sentence = if track { msg!("window-queue-remove-question", track = name) } else { msg!("window-profile-remove-question", name = name) };
+                                assert!(frame.nodes.iter().any(|n| n.label() == Some(sentence.as_str()) || n.value() == Some(sentence.as_str())), "{who}: a screen reader does not hear the whole name: {:?}", frame.nodes.iter().map(|n| (n.role(), n.label().map(|l| l.len()), n.value().map(|l| l.len()))).collect::<Vec<_>>());
+                            } else if name.len() <= 100 {
+                                assert!(!frame.text.contains('…'), "{who}: a short name was cut");
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn the_question_on_the_phone_has_a_filled_keep_and_no_other_filled_button() {
+        use egui::epaint::Shape;
+        fn filled(shape: &Shape, n: &mut usize) {
+            match shape {
+                Shape::Rect(r) if r.fill == crate::ui::gui::theme::PAPER => *n += 1,
+                Shape::Vec(v) => v.iter().for_each(|s| filled(s, n)),
+                _ => {}
+            }
+        }
+        for width in [300.0, 900.0] {
+            let ctx = egui::Context::default();
+            // (the card fades in: without that the colours are not yet whole)
+            ctx.global_style_mut(|s| s.animation_time = 0.0);
+            let mut r = Remove::default();
+            r.ask("Evening", egui::Id::NULL.with("p"));
+            let mut count = 0;
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    r.dialog(ui.ctx());
+                });
+                out.textures_delta.clear();
+                count = 0;
+                out.shapes.iter().for_each(|c| filled(&c.shape, &mut count));
+            }
+            // the computer's window keeps its own look for the question
+            assert_eq!(count, if width < 400.0 { 1 } else { 0 }, "width {width}");
+        }
+    }
+
+    #[test]
+    fn the_phone_question_fills_keep_and_leaves_remove_an_outline() {
+        use egui::epaint::Shape;
+        fn rects(shape: &Shape, out: &mut Vec<egui::epaint::RectShape>) {
+            match shape {
+                Shape::Rect(r) => out.push(r.clone()),
+                Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 300.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            phone_widgets::button_filled(ui, "Keep");
+            phone_widgets::button(ui, "Remove");
+        });
+        out.textures_delta.clear();
+        let mut all = Vec::new();
+        out.shapes.iter().for_each(|c| rects(&c.shape, &mut all));
+        let buttons: Vec<_> = all.iter().filter(|r| r.stroke.width == 1.0).collect();
+        assert_eq!(buttons.len(), 2, "{all:?}");
+        assert_eq!(buttons[0].fill, crate::ui::gui::theme::PAPER, "Keep is filled");
+        assert_ne!(buttons[1].fill, crate::ui::gui::theme::PAPER, "Remove is an outline");
+    }
+
     #[test]
     fn an_x_by_each_saved_name_on_the_computer_and_none_on_the_phone() {
         let window = narrow::Window::new();
@@ -252,7 +415,7 @@ mod tests {
                 assert_eq!(r.asking(), Some("Quiet"));
                 let asked = settle(&window, 640.0, &mut r, &NAMES);
                 let shown = asked.text.to_lowercase();
-                let (question, remove, keep) = if language == "en" { ("remove quiet? you can't get it back.", "remove", "keep") } else { ("quiet verwijderen? je krijgt het niet terug.", "verwijder", "laat staan") };
+                let (question, remove, keep) = if language == "en" { ("remove quiet? you can't get it back.", "remove", "keep") } else { ("quiet verwijderen? je krijgt het niet terug.", "verwijderen", "laat staan") };
                 assert!(shown.contains(question) && shown.contains(keep), "{shown}");
                 let find = |word: &str| asked.words.iter().find(|(_, t)| t.to_lowercase() == word).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("no {word} in {shown}"));
                 let mut again = Remove { asking: r.asking.take(), refocus: None };
