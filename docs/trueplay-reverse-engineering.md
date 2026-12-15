@@ -6,10 +6,10 @@ These are notes, not a spec. Nothing here is something sonostune does.
 
 - None of the four lists `SetRoomCalibrationX` in its RenderingControl description. Only `GetRoomCalibrationStatus` and `SetRoomCalibrationStatus` are there.
 - During one real Quick Tune (14 December), the notices from the speaker held only "available" and "on". No calibration ID, no coefficients, no mode.
-- `GET /getDSP`, tried once on 15 December, answered HTTP 500. A made-up page answers 404, so the page may be there but give nothing. One try proves little.
+- `GET /getDSP` answered HTTP 500 on many tries on 15 December, always 500. We do not know why. A made-up page answers 404, so the page seems to exist.
 - A run with an iPhone (Advanced Tuning) has not been recorded yet.
 
-So treat everything under "Seen in 2017 firmware" as history. Follow-up work, including the iPhone run, is tracked in issue #271.
+So treat everything under "Seen in 2017 firmware" as history. Follow-up work, including the iPhone run, is tracked in issue #271. The names found in the iPhone app are in `docs/trueplay-phone-app.md`, and the plan for finding out where data goes during a tune is in `docs/trueplay-capture-plan.md`.
 
 Where this comes from: the 2017 firmware was read for interoperability, to understand a data format. The other sources are listed at the end.
 
@@ -22,6 +22,8 @@ Where this comes from: the 2017 firmware was read for interoperability, to under
 - **Big-endian:** the most significant byte comes first. `3f800000` is 1.0 read this way.
 - **Notice:** a message the speaker sends on its own when something changes. sonostune reads these for the values it needs.
 - **Firmware:** the software that runs inside the speaker.
+- **Quick Tune:** Trueplay measured with the speaker's own microphones, started from the Sonos app. Sonos has brought it to Android for some speakers.
+- **Advanced Tuning:** Trueplay measured by walking around the room waving an iPhone. iPhone only.
 
 ## Seen in 2017 firmware
 
@@ -56,12 +58,23 @@ Read only, on 13, 14 and 15 December 2026. Arc Ultra, Sub 4 and two Era 300 spea
 
 - **`SetRoomCalibrationX` is not listed** in `/xml/RenderingControl1.xml` on any of the four. The variables `RoomCalibrationID`, `RoomCalibrationCoefficients` and `RoomCalibrationCalibrationMode` are still listed. The call may be gone or only hidden. This was not tried, because it would change the speaker. It contradicts the idea that the 2017 write path still works.
 - **Notices carry no coefficients.** The first notice from the Arc Ultra has only `SonarEnabled` and `SonarCalibrationAvailable`. During a real Quick Tune the notices held only "available" and "on". A tuning saved with `sonostune tuning save` therefore holds no ID, no coefficients and no mode.
-- **`GET /getDSP` answered 500** on one try. The 2017 way to read the filter tree did not work here, and a made-up page answers 404, so the page may exist but give nothing.
+- **`GET /getDSP` answered 500 every time** on many read tries on 15 December: different methods, empty and filled bodies, a few made-up query parameters. The 2017 way to read the filter tree did not work here. We do not know the reason, and we do not know whether anything would make it answer. A made-up page answers 404, so the page seems to exist.
 - **Do not try these pages on a speaker.** `/putDSP` can change it.
 - **Bonded speakers refuse a notice subscription** with HTTP 503 but still answer `GetRoomCalibrationStatus`.
+- **The four on and available values.** Of the four seen flipping during the one Quick Tune on 14 December (`SonarEnabled`, `SonarCalibrationAvailable`, `RoomCalibrationEnabled`, `RoomCalibrationAvailable`), two came from status answers and not from notices. It is a small check, so we say only that no coefficients showed up in either way.
+
+## The newer local connection (port 1443)
+
+Read only, 15 December 2026, mostly on the Arc Ultra. The speaker's discovery page (`/info`) names a second local connection, on port 1443, over TLS, with a web and a websocket address. It wants an API key in a header. The key it accepted is a publicly known one, found in the community project jjlawren/sonos-websocket. It is not printed here.
+
+- **`homeTheater/options`** answered on the Arc Ultra with these fields: `nightMode`, `enhanceDialog`, `enhanceDialogLevel`, `groupingLatency`, `enableTrueRoom` and `enableVirtualHeight`. On that Arc, `enableTrueRoom` was false while `RoomCalibrationEnabled` was 1 (and available). So `enableTrueRoom` is not simply the newer name for `RoomCalibrationEnabled`. What it switches is not known.
+- **Calibration-like names under the player** (`roomCalibration`, `calibration`, `trueplay`, `trueroom`, `tuning`) answered 404.
+- **The Sub and the Era 300 speakers** answered `ERROR_UNSUPPORTED_NAMESPACE` for `homeTheater/options`.
+- **Warning.** This connection accepts writes, and with the public key it does not ask who you are. sonostune sends none, and the notes here are not a way to do it. Do not try changes on a speaker.
+
 ## Still open
 
-- How the Sonos app writes a tuning on current firmware. The newer local connection (port 1443) has now been looked at, on one Arc Ultra: it opens with the public key `123e4567-e89b-12d3-a456-426655440000`, and its `homeTheater/options` exposes `enableTrueRoom` and `enableVirtualHeight`, but no calibration or coefficient resource turned up at the REST layer. The write path and the self-tune trigger are still unseen; they are a websocket command or a capture away. See `docs/trueplay-capture-runbook.md`.
+- How the Sonos app sends a tuning on current firmware, and whether anything goes between phone and speaker at all. The best lead is the `sonos_coreaudio_trueplay_v1` message names in the iPhone app (see `docs/trueplay-phone-app.md`). The port 1443 connection showed no calibration resource. The plan to look at where data goes, without reading contents, is `docs/trueplay-capture-plan.md`.
 - Whether current firmware uses the same Coefficients layout at all, or the same block and element names.
 - The sign of a1 and a2 (see above).
 - The internal sample rate. 44100 Hz is the figure community sources give for Sonos DSP. It is not confirmed.
@@ -70,7 +83,7 @@ Read only, on 13, 14 and 15 December 2026. Arc Ultra, Sub 4 and two Era 300 spea
 
 ## How Trueplay works (from Sonos's own description)
 
-- **iPhone only for Advanced Tuning.** Sonos measures every iOS model's microphone and ships a correction curve for it in the app. Android microphones vary too much. Quick Tune uses the speaker's own microphones instead.
+- **iPhone only for Advanced Tuning.** Sonos says it measured every iOS model's microphone and has a correction curve for it. Android microphones vary too much. Quick Tune uses the speaker's own microphones instead.
 - **The measurement.** The speaker plays a repeating chirp from a file it serves itself, for about 45 seconds. The phone records many positions, averages them, and compares the result to a target curve for that product.
 - **The fit.** The correction is computed on the phone as an FIR filter, then fitted with about 16 biquads (the blog's number) and sent to the speaker. Amplitude only, no phase.
 - The patent US9860670 says calibration data may include the coefficients of a biquad filter, and that filters may be applied per audio driver. US11877139 says the room response may be represented as impulse responses or biquad coefficients.
@@ -91,6 +104,15 @@ Nothing here is a recipe, and it should not be turned into one. A tuning written
 - US9860670 (biquad coefficients, filters per driver): https://patents.google.com/patent/US9860670
 - US11877139 (response as impulse responses or biquad coefficients; nothing per driver): https://patents.google.com/patent/US11877139
 - US9864574 (calibration from representative spectral characteristics; mentions filter coefficients only in general, no biquads): https://patents.google.com/patent/US9864574
+- Community notes on the speaker's internals:
+  - BookCatKid/anacapad-internals (https://github.com/BookCatKid/anacapad-internals): notes on the speaker's audio program, one firmware generation older than 98.x. It lists `RoomDetectionStartChirping` (inputs `Channel`, `DurationMilliseconds`, `ChirpIfPlayingSwappableAudio`, output `PlayId`) and describes it as finding out which speaker is which while arranging surrounds. We do not claim it is Quick Tune.
+  - hermes-gadget/Moggie (https://github.com/hermes-gadget/Moggie): reads `/getDSP` on old firmware. Its own notes say `/getDSP` answered 500 in its earlier recon, so it is no proof the page works on newer firmware.
+  - jjlawren/sonos-websocket (https://github.com/jjlawren/sonos-websocket): a client for the port 1443 connection, source of the public key.
+- Security research that opened Sonos speakers (hardware and firmware, not this feature):
+  - Synacktiv, Sonos One: https://synacktiv.com/publications/dumping-the-sonos-one-smart-speaker
+  - NCC Group, Black Hat USA 2024: https://nccgroup.com/media/uzbp3ttw/bhus24_sonos_whitepaper.pdf
+  - ret2, Pwn2Own 2024: https://blog.ret2.io/2025/06/11/pwn2own-soho-2024-sonos-exploit/
+  - trulyspinach/sonos-fenway: https://github.com/trulyspinach/sonos-fenway
 - svrooij RenderingControl docs: https://sonos.svrooij.io/services/rendering-control
 - SoCo UPnP wiki: https://github.com/SoCo/SoCo/wiki/Sonos-UPnP-Services-and-Functions
 - 2017 firmware v7.1 (build 34.16-37101), read for interoperability: the device DSP page script and the audio daemon's strings.
