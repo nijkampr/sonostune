@@ -1283,8 +1283,8 @@ compare-judged = { $bands ->
 compare-no-change = xx: No band changed enough to count.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = xx: { $list }, and no other band changed enough to count.
-# Said after the changes of a comparison when the bands that changed are spread out and no more than luck gives.
-compare-chance-note = xx: The bands that changed are spread out and not next to each other, so this can be chance and is no clear change.
+# Said after the changes of a comparison when the bands that changed are spread out, none far beyond the noise, and no more than luck gives.
+compare-chance-note = xx: These changes are small and spread out, so they can be chance. Measure again before you act on them.
 # Frequencies. { $value } is a number.
 compare-hz = xx: { $value } Hz
 compare-khz = xx: { $value } kHz

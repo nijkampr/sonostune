@@ -160,8 +160,19 @@ impl Curve {
     /// How many bands changed by more than the measurement's own noise, and whether that picture (neighbours moving together,
     /// or many bands) is more than luck gives.
     pub fn bands_changed(&self) -> (usize, super::chance::BandsChanged) {
-        let signs: Vec<i8> = self.bands.iter().map(|b| if !b.significant(self.offset_db) { 0 } else if b.diff_db - self.offset_db > 0.0 { 1 } else { -1 }).collect();
-        super::chance::bands_changed(&signs, self.bands.len())
+        let moved: Vec<super::chance::Moved> = self
+            .bands
+            .iter()
+            .map(|b| {
+                let d = b.diff_db - self.offset_db;
+                if !b.significant(self.offset_db) {
+                    super::chance::Moved::NOT
+                } else {
+                    super::chance::Moved { sign: if d > 0.0 { 1 } else { -1 }, far: super::chance::is_far(d.abs(), b.ci_db) }
+                }
+            })
+            .collect();
+        super::chance::bands_changed(&moved, self.bands.len())
     }
 
     /// Median null-test error across bands with usable signal.
@@ -644,6 +655,71 @@ mod tests {
         let hiss = curve_of([500.0, 1000.0, 2000.0, 4000.0].iter().map(|&h| flat_band(h, 25.0, 5.0, 0.0)).collect());
         assert_eq!(hiss.trusted_from(), None);
         assert_eq!(curve_of(Vec::new()).trusted_from(), None);
+    }
+
+    /// A run in which nothing changed: the same pink noise every pass, with its own room noise on top each time, so what the
+    /// analysis finds is only what chance makes of the passes. `amp` is the room noise, `seed` picks the noise.
+    fn run_without_a_change(pairs: usize, secs: usize, amp: f32, seed: u64) -> Curve {
+        let sr = 48_000u32;
+        let n = sr as usize * secs;
+        let src = pink(n, sr);
+        let pass = |k: u64| -> Vec<f32> { src.iter().zip(white(n, seed * 131 + k + 1, amp)).map(|(a, b)| a + b).collect() };
+        let on: Vec<Vec<f32>> = (0..pairs as u64).map(|i| pass(2 * i)).collect();
+        let off: Vec<Vec<f32>> = (0..pairs as u64).map(|i| pass(2 * i + 1)).collect();
+        let bands = analyze(&on, &off, &white(n, seed * 131 + 99, 0.002), sr);
+        let offset_db = offset_of(&bands);
+        Curve {
+            bands,
+            offset_db,
+            pairs,
+            secs: secs as f64,
+            vol: 20,
+            mic: "Fake Mic".into(),
+            mic_sr: sr,
+            when: 1,
+            change: crate::domain::Change::trueplay(),
+            dials: Vec::new(),
+            software: String::new(),
+            room: String::new(),
+            seat: String::new(),
+            file: None,
+        }
+    }
+
+    /// How many of `trials` runs without a change are called a change by the summary of one measurement, and how many pairs of
+    /// them by `compare`. The same rule, run through the program's own analysis.
+    fn claims_without_a_change(pairs: usize, secs: usize, amp: f32, trials: u64) -> (usize, usize) {
+        use crate::domain::chance::BandsChanged::Clear;
+        let (mut one, mut two) = (0, 0);
+        for t in 0..trials {
+            let seed = 1000 * pairs as u64 + 7 * t;
+            let (a, b) = (run_without_a_change(pairs, secs, amp, seed), run_without_a_change(pairs, secs, amp, seed + 3_000_003));
+            one += (a.bands_changed().1 == Clear) as usize;
+            two += (crate::domain::compare::compare(&a, &b, crate::domain::compare::Which::TrueplayOn).bands_changed().1 == Clear) as usize;
+        }
+        (one, two)
+    }
+
+    #[test]
+    fn a_few_runs_without_a_change_are_rarely_called_a_change() {
+        // the shortest passes with plenty of room noise: the worst case. A few trials, so the bound is loose; the full run is below
+        for pairs in [2, 3, 4] {
+            let (one, two) = claims_without_a_change(pairs, 3, 0.5, 20);
+            assert!(one <= 3 && two <= 3, "{pairs} pairs: {one} and {two} of 20 called a change with none there");
+        }
+    }
+
+    /// The numbers in the doc of `chance::FAR_FACTOR`. Slow: run it with `cargo test --release -- --ignored claims_without`.
+    #[test]
+    #[ignore]
+    fn claims_without_a_change_in_1500_runs_of_each_kind() {
+        for (secs, amp) in [(3, 0.2f32), (3, 0.5), (6, 0.2)] {
+            for pairs in [2, 3, 4] {
+                let (one, two) = claims_without_a_change(pairs, secs, amp, 1500);
+                eprintln!("CLAIMS secs {secs} amp {amp} pairs {pairs}: measurement {:.4}, compare {:.4}", one as f64 / 1500.0, two as f64 / 1500.0);
+                assert!(one as f64 / 1500.0 <= 0.06 && two as f64 / 1500.0 <= 0.06, "{secs} s, noise {amp}, {pairs} pairs: {one} and {two} of 1500");
+            }
+        }
     }
 
     #[test]

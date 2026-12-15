@@ -2149,9 +2149,9 @@ mod tests {
             assert_eq!(v["before"], "trueplay-1.csv");
             assert_eq!(v["after"], "measurement 2");
             assert_eq!((v["before_volume"].as_i64(), v["after_volume"].as_i64()), (Some(12), Some(14)));
-            assert_eq!(v["summary"], "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count. The bands that changed are spread out and not next to each other, so this can be chance and is no clear change.");
+            assert_eq!(v["summary"], "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
             assert_eq!(v["bands_judged"], 6);
-            assert_eq!(v["changes_within_chance"], true, "one band of six is what luck gives");
+            assert_eq!(v["changes_within_chance"], false, "4 dB with a wobble of 0.71 is far beyond the noise");
             assert_eq!(v["bands"].as_array().unwrap().len(), 6);
             assert!(said.contains(r#""bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true},{"hz":100.0,"#), "{said}");
             assert_eq!(v["bands"][1]["changed"], false);

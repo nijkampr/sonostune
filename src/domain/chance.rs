@@ -42,36 +42,66 @@ pub const BAND_LUCK: f64 = 0.05;
 /// stray band is luck, three in a row (half an octave) are a bump. See `bands_changed`.
 pub const RUN: usize = 3;
 
+/// A band that moved by more than this many times its own 95 % interval is a change on its own. A stray band can be that far
+/// out only now and then, and then mostly when there are only two pairs of passes, where the interval is itself a guess from
+/// two numbers. Worked out by running the program's own analysis on measurements in which nothing changed (3 second passes,
+/// the shortest, and 6 second ones, with room noise on top; 1500 measurements for each of 2, 3 and 4 pairs): the three rules together claimed a
+/// change in 4.3 % (2 pairs), 1.0 % (3 pairs) and 0.07 % (4 pairs) of the noisiest ones (room noise as loud as the sound), in
+/// 1.1 %, 0.2 % and 0 % with less noise, and `compare` of two such runs in at most 0.07 %. So at most about 1 in 20, and the
+/// limit only matters with two pairs. The test is `claims_without_a_change_in_1500_runs_of_each_kind` in `measurement.rs`.
+pub const FAR_FACTOR: f64 = 5.0;
+
+/// Did a band move by more than FAR_FACTOR times its own interval? `moved` is how far it moved (dB, no sign) and `wobble` its
+/// 95 % interval (dB). A band with no interval to judge by is never far.
+pub fn is_far(moved: f64, wobble: f64) -> bool {
+    wobble.is_finite() && moved > FAR_FACTOR * wobble
+}
+
+/// One band as the summary sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moved {
+    /// +1 for a band that rose by more than the noise, -1 for one that fell, 0 for one that did not count.
+    pub sign: i8,
+    /// It moved by more than FAR_FACTOR times its own interval.
+    pub far: bool,
+}
+
+impl Moved {
+    pub const NOT: Moved = Moved { sign: 0, far: false };
+}
+
 /// What a measurement's changed bands say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BandsChanged {
     /// No band changed.
     None,
-    /// Some did, but spread out and not more than luck gives with this many bands: no clear change.
+    /// Some did, but spread out, not far beyond their noise and not more than luck gives with this many bands: no clear change.
     Chance,
-    /// Neighbouring bands moved the same way, or more bands moved than luck gives.
+    /// Neighbouring bands moved the same way, or a band moved far beyond its noise, or more bands moved than luck gives.
     Clear,
 }
 
-/// Read the bands in order of frequency: `signs` is +1 for a band that rose by more than the noise, -1 for one that fell and 0
-/// for one that did not count. `total` is the number of bands that could be judged. A change is clear when RUN or more
-/// neighbours moved the same way (they are not independent chances), or when more bands moved than luck gives (a binomial on
-/// BAND_LUCK, beyond ALPHA). The maths of each band stays as it is; this only says whether the picture is more than luck.
-/// Returns how many bands moved, too. Without a change this calls a change in about one measurement in twenty or fewer.
-pub fn bands_changed(signs: &[i8], total: usize) -> (usize, BandsChanged) {
-    let changed = signs.iter().filter(|s| **s != 0).count();
+/// Read the bands in order of frequency. `total` is the number of bands that could be judged. A change is clear when RUN or
+/// more neighbours moved the same way (they are not independent chances), or when one band moved far beyond its own noise
+/// (FAR_FACTOR), or when more bands moved than luck gives (a binomial on BAND_LUCK, beyond ALPHA). The maths of each band stays
+/// as it is; this only says whether the picture is more than luck. Returns how many bands moved, too. It is the one rule for
+/// `measure`, `compare` and the window, so they cannot disagree. Without a change it calls a change in at most about one
+/// measurement in twenty (see FAR_FACTOR).
+pub fn bands_changed(bands: &[Moved], total: usize) -> (usize, BandsChanged) {
+    let changed = bands.iter().filter(|b| b.sign != 0).count();
     if changed == 0 {
         return (0, BandsChanged::None);
     }
     let mut run = 0;
     let mut longest = 0;
     let mut last = 0;
-    for &s in signs {
-        run = if s != 0 && s == last { run + 1 } else if s != 0 { 1 } else { 0 };
-        last = s;
+    for b in bands {
+        run = if b.sign != 0 && b.sign == last { run + 1 } else if b.sign != 0 { 1 } else { 0 };
+        last = b.sign;
         longest = longest.max(run);
     }
-    let clear = longest >= RUN || beyond_luck(total, changed, BAND_LUCK);
+    let far = bands.iter().any(|b| b.sign != 0 && b.far);
+    let clear = longest >= RUN || far || beyond_luck(total, changed, BAND_LUCK);
     (changed, if clear { BandsChanged::Clear } else { BandsChanged::Chance })
 }
 
@@ -108,9 +138,9 @@ mod tests {
         assert!(beyond_luck(2, 2, 0.05));
     }
 
-    /// Bands in order with the given positions moved (+1), the rest not.
-    fn moved(n: usize, at: &[usize]) -> Vec<i8> {
-        (0..n).map(|i| if at.contains(&i) { 1 } else { 0 }).collect()
+    /// Bands in order with the given positions moved (+1, not far), the rest not.
+    fn moved(n: usize, at: &[usize]) -> Vec<Moved> {
+        (0..n).map(|i| if at.contains(&i) { Moved { sign: 1, far: false } } else { Moved::NOT }).collect()
     }
 
     #[test]
@@ -130,7 +160,7 @@ mod tests {
         assert_eq!(bands_changed(&moved(60, &[10, 11, 13]), 60).1, BandsChanged::Chance);
         // neighbours that moved opposite ways are not a run
         let mut mixed = moved(60, &[10, 11, 12]);
-        mixed[11] = -1;
+        mixed[11].sign = -1;
         assert_eq!(bands_changed(&mixed, 60).1, BandsChanged::Chance);
         // very many bands, however spread out, are more than luck
         let many: Vec<usize> = (0..60).step_by(4).collect();
@@ -138,6 +168,20 @@ mod tests {
         // few bands: three of twelve spread out is more than luck, one of twelve is not
         assert_eq!(bands_changed(&moved(12, &[0, 4, 8]), 12).1, BandsChanged::Clear);
         assert_eq!(bands_changed(&moved(12, &[4]), 12).1, BandsChanged::Chance);
+    }
+
+    #[test]
+    fn one_band_far_beyond_its_own_noise_is_a_change_and_one_just_short_of_it_is_not() {
+        assert!(is_far(5.1, 1.0) && !is_far(5.0, 1.0) && !is_far(4.9, 1.0));
+        assert!(!is_far(9.0, f64::NAN) && !is_far(f64::NAN, 1.0), "no interval, no judging");
+        let mut bands = moved(60, &[30]);
+        assert_eq!(bands_changed(&bands, 60), (1, BandsChanged::Chance));
+        bands[30].far = true;
+        assert_eq!(bands_changed(&bands, 60), (1, BandsChanged::Clear));
+        // a far band that did not count as moved (sign 0) is nothing
+        let mut none = moved(60, &[]);
+        none[3].far = true;
+        assert_eq!(bands_changed(&none, 60), (0, BandsChanged::None));
     }
 
     /// A small fixed-seed generator.
@@ -155,7 +199,7 @@ mod tests {
         let trials = 20_000;
         let mut claimed = 0;
         for _ in 0..trials {
-            let signs: Vec<i8> = (0..60).map(|_| if next(&mut seed) < BAND_LUCK { if next(&mut seed) < 0.5 { 1 } else { -1 } } else { 0 }).collect();
+            let signs: Vec<Moved> = (0..60).map(|_| if next(&mut seed) < BAND_LUCK { Moved { sign: if next(&mut seed) < 0.5 { 1 } else { -1 }, far: false } } else { Moved::NOT }).collect();
             if bands_changed(&signs, 60).1 == BandsChanged::Clear {
                 claimed += 1;
             }
@@ -170,10 +214,10 @@ mod tests {
     fn a_real_bump_of_three_neighbouring_bands_is_reported_among_the_chance_of_the_others() {
         let mut seed = 0x9E37_79B9_7F4A_7C15;
         for trial in 0..2_000 {
-            let mut signs: Vec<i8> = (0..60).map(|_| if next(&mut seed) < BAND_LUCK { if next(&mut seed) < 0.5 { 1 } else { -1 } } else { 0 }).collect();
+            let mut signs: Vec<Moved> = (0..60).map(|_| if next(&mut seed) < BAND_LUCK { Moved { sign: if next(&mut seed) < 0.5 { 1 } else { -1 }, far: false } } else { Moved::NOT }).collect();
             let start = (next(&mut seed) * 57.0) as usize;
             for s in &mut signs[start..start + 3] {
-                *s = -1;
+                *s = Moved { sign: -1, far: false };
             }
             assert_eq!(bands_changed(&signs, 60).1, BandsChanged::Clear, "trial {trial}");
         }
