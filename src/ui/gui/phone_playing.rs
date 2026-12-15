@@ -38,6 +38,18 @@ pub fn per_row(compact: bool, width: f32) -> usize {
     }
 }
 
+/// [per_row] for these names: four to a row only while every name fits its button whole, else two (the names a person gives are as long as they like).
+pub fn per_row_for(ui: &egui::Ui, names: &[String], compact: bool, width: f32) -> usize {
+    let four = per_row(compact, width);
+    let each = (width - 8.0 * 3.0) / 4.0 - 12.0;
+    let whole = |n: &String| egui::WidgetText::from(prose_sized(n, 16.0)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x <= each;
+    if four == 4 && !names.iter().all(whole) {
+        2
+    } else {
+        four
+    }
+}
+
 pub fn rows(profiles: usize, per_row: usize) -> usize {
     profiles.div_ceil(per_row.max(1))
 }
@@ -107,11 +119,13 @@ pub fn bar_heights(t: f64, moving: bool) -> [f32; 5] {
 pub struct Notice {
     pub name: String,
     since: Instant,
+    /// The number of the change it is for: it is up only while that is the newest change.
+    pub at: u64,
 }
 
 impl Notice {
-    pub fn new(name: String, now: Instant) -> Notice {
-        Notice { name, since: now }
+    pub fn new(name: String, now: Instant, at: u64) -> Notice {
+        Notice { name, since: now, at }
     }
 
     pub fn left(&self, now: Instant) -> Option<Duration> {
@@ -332,7 +346,7 @@ fn wrapped_action(ui: &mut egui::Ui, text: &str) -> bool {
 }
 
 /// "Sound changed to Film." and Undo beside it. A screen reader hears it when it comes.
-fn notice(ui: &mut egui::Ui, text: &str, undo_enabled: bool, r: &mut Reply) {
+fn notice(ui: &mut egui::Ui, text: &str, undo_enabled: bool, at_least: f32, r: &mut Reply) {
     let width = ui.available_width();
     let undo = msg!("window-undo");
     let ug = galley(ui, prose_sized(&undo, 16.0).color(PAPER), None);
@@ -342,7 +356,7 @@ fn notice(ui: &mut egui::Ui, text: &str, undo_enabled: bool, r: &mut Reply) {
     let stacked = beside < width * 0.5;
     let room = if stacked { (width - 24.0).max(40.0) } else { beside.max(40.0) };
     let tg = galley(ui, prose_sized(text, 14.0).color(PAPER), Some(room));
-    let height = if stacked { tg.size().y + 16.0 + TOUCH } else { TOUCH.max(tg.size().y + 16.0) };
+    let height = (if stacked { tg.size().y + 16.0 + TOUCH } else { TOUCH.max(tg.size().y + 16.0) }).max(at_least);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     ui.painter().rect(rect, 2, INK_2, Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let undo_rect = if stacked {
@@ -373,11 +387,23 @@ fn notice(ui: &mut egui::Ui, text: &str, undo_enabled: bool, r: &mut Reply) {
 
 /// The notice floats over the top of the cover, on a layer of its own with its own id: it takes no room, so nothing under it moves when it
 /// comes or goes, and the widgets that follow keep the ids they had (a child that comes and goes in the page closes the keyboard).
-fn notice_over(ctx: &egui::Context, at: egui::Pos2, width: f32, text: &str, undo_enabled: bool, r: &mut Reply) {
-    egui::Area::new(egui::Id::NULL.with("player-notice-area")).order(egui::Order::Foreground).fixed_pos(at).interactable(true).show(ctx, |ui| {
-        ui.set_width(width);
+/// Where the notice goes: its top left, its width, the part of the page in sight, and how tall it is at least.
+struct NoticePlace {
+    at: egui::Pos2,
+    width: f32,
+    view: Rect,
+    at_least: f32,
+}
+
+/// It stays inside `view` (the part of the page that is in sight, also when the page is scrolled), and where it is as tall as the block under it
+/// (`at_least`, the very large text) it covers that block whole, so no line of it is cut in half at the notice's edge.
+fn notice_over(ctx: &egui::Context, place: NoticePlace, text: &str, undo_enabled: bool, r: &mut Reply) {
+    let NoticePlace { at, width, view, at_least } = place;
+    let at = pos2(at.x.clamp(view.left(), (view.right() - width).max(view.left())), at.y.max(view.top()));
+    egui::Area::new(egui::Id::NULL.with("player-notice-area")).order(egui::Order::Foreground).fixed_pos(at).constrain_to(view).interactable(true).show(ctx, |ui| {
+        ui.set_width(width.min(view.width()));
         ui.spacing_mut().item_spacing.y = 0.0;
-        notice(ui, text, undo_enabled, r);
+        notice(ui, text, undo_enabled, at_least, r);
     });
 }
 
@@ -483,7 +509,8 @@ fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool,
                 line(ui, prose_sized(&title, t).color(PAPER), width, 28.0, wrap);
             }
             if !m.by.is_empty() && m.look != Look::Tv {
-                line(ui, prose_sized(&m.by, b).color(MUTED), width, 24.0, wrap);
+                // at the largest text the page is short: the artist keeps to a line (the full text is in the queue)
+                line(ui, prose_sized(&m.by, b).color(MUTED), width, 24.0, false);
             }
             if !m.source_line.is_empty() {
                 chips(ui, &m.source_line, c, width);
@@ -516,7 +543,7 @@ fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool,
 
 fn progress(ui: &mut egui::Ui, p: &Progress, compact: bool, r: &mut Reply) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, if compact { 32.0 } else { TOUCH }), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, if compact { 28.0 } else { TOUCH }), Sense::hover());
     // very large text: no times, only the line
     let words = |t: &str| if compact { String::new() } else { t.to_string() };
     let left = galley(ui, mono_sized(words(&p.position), 14.0).color(PAPER), None);
@@ -650,11 +677,13 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
             sentence(ui, text, *bad);
         }
         // where the notice floats: right under what is above the cover, over the cover's top
-        let notice_at = pos2(ui.cursor().left(), ui.cursor().top() + 4.0);
+        // (at the very large text the title starts there: the notice must not cut its first line)
+        let notice_at = pos2(ui.cursor().left(), ui.cursor().top() + if compact { 0.0 } else { 4.0 });
         let notice_width = ui.available_width();
         let gone = m.look == Look::Gone;
         let width = ui.available_width();
-        let n_rows = rows(m.profiles.len(), per_row(compact, width));
+        let per = per_row_for(ui, &m.profiles, compact, width);
+        let n_rows = rows(m.profiles.len(), per);
         let key = below_key(m, compact, n_rows);
         // what a song has under the cover that this look has not (progress, transport): the cover is as big as the song's
         let missing = if m.progress.is_none() { TOUCH } else { 0.0 } + if m.transport.is_none() { 4.0 + 64.0 + 8.0 } else { 0.0 } + if m.by.is_empty() || m.look == Look::Tv { 24.0 } else { 0.0 };
@@ -674,7 +703,7 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
                 info(&mut text, m, width - side - 12.0, true, false, &mut r);
                 let bottom = text.min_rect().bottom().max(cover.bottom());
                 ui.advance_cursor_after_rect(Rect::from_min_max(cover.min, pos2(cover.right(), bottom)));
-                ui.add_space(8.0);
+                ui.add_space(4.0);
             } else {
                 let left = ui.clip_rect().height() - used(ui);
                 let below: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(guess);
@@ -687,15 +716,16 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
                 ui.add_space(4.0);
             }
         });
+        let block_bottom = ui.cursor().top();
         let enabled = m.enabled;
         ui.add_enabled_ui(enabled, |ui| {
             if let Some(p) = &m.progress {
                 progress(ui, p, compact, &mut r);
             }
             if let Some(t) = &m.transport {
-                ui.add_space(4.0);
+                ui.add_space(if compact { 2.0 } else { 4.0 });
                 transport(ui, t, compact, &mut r);
-                ui.add_space(8.0);
+                ui.add_space(if compact { 4.0 } else { 8.0 });
             }
             match &m.volume {
                 Ok(v) => {
@@ -715,7 +745,7 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
                 Err(fixed) => sentence(ui, fixed, false),
             }
             ui.add_space(12.0);
-            if let Some(i) = phone_widgets::profile_buttons(ui, &m.profiles, per_row(compact, width)) {
+            if let Some(i) = phone_widgets::profile_buttons(ui, &m.profiles, per) {
                 r.profile = Some(m.profiles[i].clone());
             }
         });
@@ -732,7 +762,11 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
             ctx.request_repaint_after(d);
         }
         if let Some(n) = &m.notice {
-            notice_over(&ctx, notice_at, notice_width, n, m.undo_enabled, &mut r);
+            let view = ui.clip_rect();
+            let at = pos2(notice_at.x, notice_at.y.max(view.top()));
+            // the block under the notice is covered whole at the very large text: its lines are small and a cut one would be read as a mistake
+            let cover_it = if compact { (block_bottom - at.y).max(0.0) } else { 0.0 };
+            notice_over(&ctx, NoticePlace { at: notice_at, width: notice_width, view, at_least: cover_it }, n, m.undo_enabled, &mut r);
         }
     });
     r
@@ -766,6 +800,29 @@ mod tests {
     }
 
     #[test]
+    fn own_names_that_do_not_fit_four_to_a_row_go_two_to_a_row_and_keep_their_whole_name() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let mut m = song();
+        m.profiles = ["Sunday morning", "Sunday evening", "Film", "Late"].map(String::from).to_vec();
+        let (out, _) = settled(&window, 316.0, 800.0, &m);
+        let tree = tree_of(&out);
+        let at = |name: &str| at_of(&tree, name);
+        // two to a row: the first two names are on one row, the next two under them
+        assert_eq!(at("Sunday morning").y0, at("Sunday evening").y0);
+        assert!(at("Film").y0 > at("Sunday morning").y1, "Film is on the second row");
+        let shown = texts(&out).into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+        assert!(shown.iter().any(|t| t == "Sunday morning") && shown.iter().any(|t| t == "Sunday evening"), "the names are drawn whole: {shown:?}");
+        // short names stay four to a row
+        let (out, _) = settled(&window, 316.0, 800.0, &song());
+        let tree = tree_of(&out);
+        assert_eq!(at_of(&tree, "Film").y0, at_of(&tree, "Party").y0);
+    }
+    fn at_of(tree: &[(egui::accesskit::NodeId, egui::accesskit::Node)], name: &str) -> egui::accesskit::Rect {
+        tree.iter().find(|(_, n)| n.label() == Some(name)).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("{name}"))
+    }
+
+    #[test]
     fn the_bars_ask_for_a_new_frame_only_while_something_plays_on_a_screen_that_is_shown_with_animations_on() {
         assert_eq!(bars_repaint(true, true, true), Some(BARS_EVERY));
         for (playing, shown, animations) in [(false, true, true), (true, false, true), (true, true, false), (false, false, false)] {
@@ -785,7 +842,7 @@ mod tests {
     #[test]
     fn a_notice_is_gone_after_8_seconds_and_not_before() {
         let t = Instant::now();
-        let n = Notice::new("Film".into(), t);
+        let n = Notice::new("Film".into(), t, 1);
         assert_eq!(n.left(t), Some(NOTICE_FOR));
         assert!(n.left(t + Duration::from_millis(7999)).is_some());
         assert_eq!(n.left(t + NOTICE_FOR), None);
@@ -965,7 +1022,7 @@ mod tests {
     #[test]
     fn the_name_in_the_notice_is_never_cut_even_when_it_is_long_and_the_room_is_small() {
         let window = narrow::Window::new();
-        for said in ["Geluid veranderd naar Zondagochtend met de hele familie.", "Sound changed to Friends round for the long Sunday morning."] {
+        for said in ["Geluid staat nu op Zondagochtend met de hele familie.", "Sound changed to Friends round for the long Sunday morning."] {
             let mut m = song();
             m.notice = Some(said.into());
             let (out, _) = settled(&window, 240.0, 520.0, &m);
@@ -973,6 +1030,83 @@ mod tests {
             let text = texts(&out).into_iter().find(|(t, _)| t.contains("hele familie") || t.contains("Sunday morning")).expect("the notice is drawn");
             assert_eq!(text.0, said, "all of it, no dots");
             assert!(text.1.y > 17.0 && text.1.x > 100.0, "it takes more than one line, and a whole line is wide at this width: {:?}", text.1);
+        }
+    }
+
+    /// Every drawn text with its place.
+    fn placed_texts(out: &egui::FullOutput) -> Vec<(String, Rect)> {
+        fn walk(s: &egui::epaint::Shape, into: &mut Vec<(String, Rect)>) {
+            match s {
+                egui::epaint::Shape::Text(t) => into.push((t.galley.text().to_string(), Rect::from_min_size(t.pos, t.galley.size()))),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let mut into = Vec::new();
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut into));
+        into
+    }
+
+    #[test]
+    fn the_notice_stays_inside_the_page_also_when_scrolled_and_cuts_no_line_of_the_text_under_it() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let said = "Sound changed to Film.";
+        let mut m = song();
+        m.notice = Some(said.into());
+        m.title = "Evening Drive and the Long Way Home".into();
+        m.by = "The Lantern Club".into();
+        let (width, view_height) = (240.0, 300.0);
+        for offset in [0.0, 90.0, 400.0] {
+            let mut out = None;
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.0))), ..Default::default() };
+                let mut one = window.context().run_ui(input, |ui| {
+                    crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
+                    // the page is a scroll area that shows the top 300 points, 50 points down from the top of the window, as it is on the phone
+                    ui.add_space(50.0);
+                    egui::ScrollArea::vertical().max_height(view_height).vertical_scroll_offset(offset).show(ui, |ui| {
+                        show_with(ui, &m, ENV);
+                    });
+                });
+                one.textures_delta.clear();
+                out = Some(one);
+            }
+            let out = out.unwrap();
+            let tree = tree_of(&out);
+            let b = tree.iter().find(|(_, n)| n.label() == Some(said)).and_then(|(_, n)| n.bounds()).expect("the notice is in the tree");
+            let (top, bottom) = (50.0, 50.0 + view_height);
+            assert!(b.y0 as f32 >= top - 0.5 && b.y1 as f32 <= bottom + 0.5, "scrolled {offset}: the notice is at {}..{} and the page at {top}..{bottom}", b.y0, b.y1);
+            // no text that is partly under the notice: it is under it whole or not at all
+            for (text, r) in placed_texts(&out) {
+                if text == said || text == msg!("window-undo") {
+                    continue;
+                }
+                let under = r.top() < b.y1 as f32 - 0.5 && r.bottom() > b.y0 as f32 + 0.5;
+                if under && r.top() < b.y1 as f32 - 0.5 {
+                    assert!(r.bottom() <= b.y1 as f32 + 0.5 && r.top() >= b.y0 as f32 - 0.5 || r.top() < top, "scrolled {offset}: {text:?} at {}..{} sticks out of the notice at {}..{}", r.top(), r.bottom(), b.y0, b.y1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_title_an_artist_and_a_source_that_are_too_long_stay_inside_the_width() {
+        let window = narrow::Window::new();
+        let mut m = song();
+        // a picture, so the title is a line of its own and not on the plate
+        m.cover = Some(egui::TextureId::Managed(0));
+        m.title = "Evening".repeat(14);
+        m.by = "TheLanternClub".repeat(9);
+        m.source_line = "Spotify".repeat(12);
+        for width in [316.0, 240.0] {
+            let (out, _) = settled(&window, width, 700.0, &m);
+            let shown = placed_texts(&out);
+            let long: Vec<_> = shown.iter().filter(|(t, _)| t.starts_with("Evening") || t.starts_with("TheLantern") || t.to_lowercase().starts_with("spotify")).collect();
+            assert!(long.len() >= 3, "{width}: the long texts are drawn: {shown:?}");
+            for (text, r) in long {
+                assert!(r.right() <= width + 0.5, "{width}: {text:?} reaches {} and the window ends at {width}", r.right());
+            }
         }
     }
 
@@ -1059,11 +1193,22 @@ mod tests {
         window.context().set_zoom_factor(phone::layout_zoom_for(2.0));
         window.context().enable_accesskit();
         let (w, h) = (360.0 / 1.5, 780.0 / 1.5);
-        let in_view = h - (49.0 + 24.0 + 56.0) / 1.5;
-        let (out, _) = settled(&window, w, h, &song());
+        // the screen without the status bar, the gesture strip and the bar (which is 56 points, whatever the zoom)
+        let in_view = (780.0 - 49.0 - 24.0) / 1.5 - 56.0;
+        let mut model = song();
+        model.by = "The Lantern Club - Night Shift, with a long list of guests".to_string();
+        model.title = "Evening Drive and the Long Way Home".to_string();
+        model.source_line = "Spotify Connect  Trueplay on".to_string();
+        let (out, _) = settled(&window, w, h, &model);
         let tree = out.platform_output.accesskit_update.unwrap().nodes;
         let b = tree.iter().find(|(_, n)| n.label() == Some(msg!("window-strip-pause").as_str())).and_then(|(_, n)| n.bounds()).expect("pause");
         assert!(b.y1 as f32 <= in_view, "the pause button ends at {} and the page at {in_view}", b.y1);
+        // the volume row is in view too: the slider, the minus and the plus, none of them under the bar
+        let volume = song().volume.unwrap().name;
+        for name in [msg!("window-slider-lower", name = volume.clone()), msg!("window-slider-higher", name = volume)] {
+            let b = tree.iter().find(|(_, n)| n.label() == Some(name.as_str())).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("{name}"));
+            assert!(b.y1 as f32 <= in_view, "{name} ends at {} and the page at {in_view}", b.y1);
+        }
         // the cover is small, beside the title
         assert!(tree.iter().all(|(_, n)| n.bounds().is_none_or(|b| (b.x1 as f32) <= w + 1.0)), "nothing is wider than the window");
         window.context().set_zoom_factor(1.0);

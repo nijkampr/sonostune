@@ -463,6 +463,30 @@ pub fn button(ui: &mut egui::Ui, label: &str) -> Response {
     r
 }
 
+/// How tall the fade at the foot of a page that goes on is.
+const FADE: f32 = 28.0;
+
+/// Whether a page has more below what is in view: the offset and the content are in points of the page.
+pub fn goes_on(view: f32, offset: f32, content: f32) -> bool {
+    offset + view < content - 1.0
+}
+
+/// A fade into the ground at the foot of the page while it goes on below: a row that is cut by the bar is then seen to continue.
+pub fn scroll_fade(ui: &egui::Ui, view: Rect, offset: f32, content: f32) {
+    if !goes_on(view.height(), offset, content) {
+        return;
+    }
+    let top = Rect::from_min_max(egui::pos2(view.left(), view.bottom() - FADE), view.right_bottom());
+    let (clear, solid) = (INK.gamma_multiply(0.0), INK);
+    let mut mesh = egui::Mesh::default();
+    let i = mesh.vertices.len() as u32;
+    for (pos, colour) in [(top.left_top(), clear), (top.right_top(), clear), (top.right_bottom(), solid), (top.left_bottom(), solid)] {
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv: egui::epaint::WHITE_UV, color: colour });
+    }
+    mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+    ui.painter().with_clip_rect(view).add(egui::Shape::mesh(mesh));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -941,6 +965,34 @@ mod tests {
         let (above, below) = (name.top() - first.bottom(), second.top() - name.bottom());
         assert!(below > 0.0 && above >= 1.6 * below, "{above} above the name and {below} below it");
         assert!(above <= 2.6 * below, "about two to one, not far apart: {above} and {below}");
+    }
+
+    #[test]
+    fn a_page_that_goes_on_below_the_bar_fades_at_its_foot_and_one_that_ends_does_not() {
+        assert!(goes_on(400.0, 0.0, 600.0));
+        assert!(goes_on(400.0, 100.0, 600.0));
+        assert!(!goes_on(400.0, 200.0, 600.0), "scrolled to its end");
+        assert!(!goes_on(400.0, 0.0, 300.0), "a page that fits");
+        let ctx = egui::Context::default();
+        let fades = |offset: f32, content: f32| {
+            let mut out = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 300.0))), ..Default::default() }, |ui| {
+                let shown = egui::ScrollArea::vertical().max_height(100.0).vertical_scroll_offset(offset).show(ui, |ui| ui.allocate_space(egui::vec2(100.0, content)));
+                scroll_fade(ui, shown.inner_rect, shown.state.clamped_offset().y, shown.content_size.y);
+            });
+            out.textures_delta.clear();
+            fn meshes(s: &Shape) -> usize {
+                match s {
+                    // the fade: four corners, clear at the top and solid at the foot (the scroll bar and the text are other shapes)
+                    Shape::Mesh(m) => usize::from(m.vertices.len() == 4 && m.vertices.iter().any(|v| v.color.a() == 0) && m.vertices.iter().any(|v| v.color == INK)),
+                    Shape::Vec(v) => v.iter().map(meshes).sum(),
+                    _ => 0,
+                }
+            }
+            out.shapes.iter().map(|c| meshes(&c.shape)).sum::<usize>()
+        };
+        assert_eq!(fades(0.0, 400.0), 1, "it goes on below: a fade");
+        assert_eq!(fades(0.0, 90.0), 0, "it fits: none");
+        assert_eq!(fades(1.0e6, 400.0), 0, "scrolled to the end: none");
     }
 
     #[test]

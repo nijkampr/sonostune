@@ -5223,6 +5223,6 @@ service-left-not-cleared = Sonostune kon dat bericht niet weghalen, dus het blij
 window-play-idle = Er speelt niets
 window-play-idle-hint = Start een favoriet of speel iets af in de Sonos-app. Het verschijnt dan hier.
 window-play-tv = Geluid van de tv
-window-profile-changed = Geluid veranderd naar { $name }.
+window-profile-changed = Geluid staat nu op { $name }.
 window-lost-choose = Kies een andere kamer
 window-tv-check = Geen geluid? Dit kun je nakijken

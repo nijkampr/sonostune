@@ -362,6 +362,15 @@ impl Speaker for DemoSpeaker {
         }
         Ok(())
     }
+    // the plus and the minus of the phone's Playing screen: the demo room moves by the step, as a speaker does
+    fn step_room_volume(&self, room: &Player, delta: i64) -> R<i64> {
+        if room.uuid != self.player.uuid {
+            return Err(msg!("speaker-cant-change-rooms").into());
+        }
+        let mut st = self.state();
+        st.volume = (st.volume + delta).clamp(0, 100);
+        Ok(st.volume)
+    }
     fn input_format(&self) -> R<AudioFormat> {
         Ok(self.state().format)
     }

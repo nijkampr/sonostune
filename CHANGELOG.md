@@ -6,8 +6,9 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
+- **At the largest text size the volume row on Playing is in view,** with the artist on one line, and a fade at the foot of the page shows when it goes on. Profiles with long names of your own go two to a row, so the names are not cut. In Dutch the line after a profile reads "Geluid staat nu op Film."
 - **A new Playing screen on the phone:** a large cover, title and artist, the source, progress, previous, play or pause and next as icons, one volume slider and your profiles in rows of four. Your own profiles come in extra rows. A TV, nothing playing, a muted room and a speaker that can't be reached each have their own screen, and the page scrolls only when text is very large or you have many profiles.
-- **After a profile tap, a line says what changed, with Undo beside it** for 8 seconds. It floats over the cover and takes no room. Undo on Sound moved to the top right, always in view, and Sound says what the profile did.
+- **After a profile tap, a line says what changed, with Undo beside it** for 8 seconds, or until you change anything else: a volume step, the slider, a setting on Sound or another profile. It floats over the cover, stays in the part of the page you can see and takes no room. Undo on Sound moved to the top right, always in view, and Sound says what the profile did.
 - **The bars of the app icon move while something plays** and stand still when it is paused or the phone has animations off.
 - **The volume ceiling, the key limit, "for a while", share and the NFC tag moved to Sound,** under your profiles.
 - **A bar at the bottom of the phone: Playing, Sound, Sleep, More.** The place you are in has a line over it and brighter words, and a screen reader says which one is selected. The bar reaches the bottom of the screen with its words above the gesture bar, and goes away while the keyboard is up.
