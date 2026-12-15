@@ -1727,6 +1727,67 @@ mod tests {
         assert_eq!(store.curve_count(), 0);
     }
 
+    /// The quiet room at gain 0.01, then every pass at `gain` and `len` times the length it was asked for.
+    struct PassMic {
+        takes: usize,
+        gain: f32,
+        len: f64,
+    }
+    impl Microphone for PassMic {
+        fn name(&self) -> &str { "Pass Mic" }
+        fn rate(&self) -> u32 { 48_000 }
+        fn capture(&mut self, secs: f64) -> Vec<f32> {
+            let (gain, len) = if self.takes == 0 { (0.01, 1.0) } else { (self.gain, self.len) };
+            self.takes += 1;
+            let mut s = 0x9E37_79B9_7F4A_7C15u64 ^ self.takes as u64;
+            (0..(secs * len * 48_000.0) as usize)
+                .map(|_| {
+                    s ^= s << 13;
+                    s ^= s >> 7;
+                    s ^= s << 17;
+                    ((s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32 * gain
+                })
+                .collect()
+        }
+    }
+
+    fn pass_result(gain: f32, len: f64) -> (Result<(), String>, Arc<FakeSpeaker>, MemStore) {
+        let (sp, store, host) = (Arc::new(FakeSpeaker::new()), MemStore::default(), FakeHost::default());
+        let mut m = move || -> R<Box<dyn Microphone>> { Ok(Box::new(PassMic { takes: 0, gain, len })) };
+        let r = measure(&*sp, &host, &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).map(|_| ()).map_err(|e| e.to_string());
+        (r, sp, store)
+    }
+
+    #[test]
+    fn a_pass_that_is_not_clearly_louder_than_the_room_is_refused_and_everything_is_put_back() {
+        // the room is at 0.01 (white noise): 3 dB above it is a gain of 0.01 * 10^(3/20) = 0.01413
+        for gain in [0.01f32, 0.0120, 0.0140] {
+            let (r, sp, store) = pass_result(gain, 1.0);
+            assert_eq!(r.unwrap_err(), too_quiet(), "gain {gain}");
+            assert_eq!(sp.state().volume, 12, "the volume is where it was");
+            assert_eq!(store.curve_count(), 0, "nothing is saved from a pass nobody heard");
+        }
+        // a hair above 3 dB is heard
+        let (r, sp, store) = pass_result(0.0143, 1.0);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!((sp.state().volume, store.curve_count()), (12, 1));
+    }
+
+    #[test]
+    fn a_pass_the_microphone_stopped_in_the_middle_of_is_refused_even_when_it_was_loud() {
+        // the pass is much louder than the room, but only 70 % of it arrived: a microphone that dropped out
+        for len in [0.5, 0.7, 0.79] {
+            let (r, sp, store) = pass_result(0.1, len);
+            assert_eq!(r.unwrap_err(), too_quiet(), "{len} of the pass");
+            assert_eq!(sp.state().volume, 12);
+            assert_eq!(store.curve_count(), 0);
+        }
+        // 80 % is the line: from there it counts as heard
+        let (r, _, store) = pass_result(0.1, 0.81);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(store.curve_count(), 1);
+    }
+
     #[test]
     fn barely_heard_also_says_the_room_may_be_too_noisy() {
         let t = too_quiet();
