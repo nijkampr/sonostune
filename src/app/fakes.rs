@@ -387,6 +387,10 @@ impl FakeSpeaker {
     pub fn fill_queue(&self, n: usize) {
         *self.queue.lock().unwrap() = (0..n).map(|i| QueueEntry { uri: format!("x-file-cifs://nas/old/{i}.mp3"), info: TrackInfo { title: format!("Old {i}"), ..Default::default() } }).collect();
     }
+    /// The same, with an artist on each track.
+    pub fn fill_queue_by(&self, n: usize, artist: &str) {
+        *self.queue.lock().unwrap() = (0..n).map(|i| QueueEntry { uri: format!("x-file-cifs://nas/old/{i}.mp3"), info: TrackInfo { title: format!("Old {i}"), artist: artist.to_string(), ..Default::default() } }).collect();
+    }
     /// The queue as it is now.
     pub fn queue(&self) -> Vec<QueueEntry> {
         self.queue.lock().unwrap().clone()

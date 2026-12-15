@@ -23,11 +23,16 @@ struct Ask {
     /// keep the buttons in view, so the sentence is made again from the part that fits.
     title: String,
     shown: String,
+    /// The name a screen reader hears when it is more than `shown` (a track: the title is shown, title and artist are heard).
+    heard: String,
     question: Box<dyn Fn(&str) -> String>,
     /// The x that opened the question: focus goes back to it when the question is closed with Keep.
     back_to: egui::Id,
     /// Focus has been put on Keep.
     focused: bool,
+    /// Lines taken off the name's room because the words, as drawn, did not fit their area (the lines are measured before they are drawn; a
+    /// font that is taller than it measured makes up the difference here, one line at a time).
+    shave: usize,
 }
 
 /// The page's margin at the left and right of its text, and the card's own padding.
@@ -78,7 +83,7 @@ fn fit_name(ui: &egui::Ui, sentence: &dyn Fn(&str) -> String, name: &str, width:
 
 impl Ask {
     fn profile(name: &str, back_to: egui::Id) -> Ask {
-        Ask { name: name.to_string(), title: msg!("window-profile-remove-title"), shown: name.to_string(), question: Box::new(|n| msg!("window-profile-remove-question", name = n)), back_to, focused: false }
+        Ask { name: name.to_string(), title: msg!("window-profile-remove-title"), shown: name.to_string(), heard: name.to_string(), question: Box::new(|n| msg!("window-profile-remove-question", name = n)), back_to, focused: false, shave: 0 }
     }
 }
 
@@ -131,7 +136,14 @@ impl Remove {
 
     /// The same question about something else (the phone's queue asks it about a track): its own title and sentence, Keep first.
     pub fn ask_about(&mut self, key: &str, title: String, name: &str, question: impl Fn(&str) -> String + 'static, back_to: egui::Id) {
-        self.asking = Some(Ask { name: key.to_string(), title, shown: name.to_string(), question: Box::new(question), back_to, focused: false });
+        self.asking = Some(Ask { name: key.to_string(), title, shown: name.to_string(), heard: name.to_string(), question: Box::new(question), back_to, focused: false, shave: 0 });
+    }
+
+    /// What a screen reader hears of the name when it is more than what is shown (call after `ask_about`).
+    pub fn also_hear(&mut self, full: &str) {
+        if let Some(ask) = &mut self.asking {
+            ask.heard = full.to_string();
+        }
     }
 
     /// Is the question up? Back closes it (the answer is Keep).
@@ -154,6 +166,7 @@ impl Remove {
         let name = ask.name.clone();
         let title = ask.title.clone();
         let full = (ask.question)(&ask.shown);
+        let heard = (ask.question)(&ask.heard);
         let mut answer = None;
         let phone = phone::shell_for(ctx.content_rect().width()) == Shell::Phone;
         let id = egui::Id::unique(egui::IdSalt::new("remove-saved-profile"));
@@ -177,7 +190,7 @@ impl Remove {
                 let title_height = egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Heading).size().y;
                 // the name is cut so that the sentence, the title and both buttons fit above the small player and the bar, whatever the text size
                 let insets = super::shell::insets(ctx);
-                let room = ctx.content_rect().height() - insets.top - insets.bottom - super::shell::BAR - super::shell::MINI - 2.0 * CARD_MARGIN - 16.0;
+                let room = ctx.content_rect().height() - insets.top - insets.bottom - super::shell::BAR - super::shell::MINI - 2.0 * CARD_MARGIN - 6.0;
                 // under the words: the gaps around the 8 point spaces and between the buttons, and the buttons
                 let gap = ui.spacing().item_spacing.y;
                 let buttons = 2.0 * phone::TOUCH + 16.0 + 4.0 * gap;
@@ -186,18 +199,23 @@ impl Remove {
                 let line = phone_widgets::galley(ui, egui::RichText::new("Ag"), Some(width)).size().y.max(1.0);
                 // three lines for the name is plenty: the rest of the sentence takes the lines it takes without one
                 let rest = phone_widgets::galley(ui, egui::RichText::new((ask.question)("")), Some(width)).rows.len();
-                let rows = (((room - buttons - beside) / line).floor() as usize).clamp(1, rest.saturating_sub(1) + NAME_ROWS);
+                let rows = (((room - buttons - beside) / line).floor() as usize).clamp(1, rest.saturating_sub(1) + NAME_ROWS).saturating_sub(ask.shave).max(1);
                 let sentence = fit_name(ui, &ask.question, &ask.shown, width, rows, (room - buttons - beside).max(line));
                 // the words scroll when even one line of the name and the title leave no room for the buttons: the buttons are never pushed out
-                egui::ScrollArea::vertical().id_salt("remove-question-words").max_height((room - buttons).max(40.0)).auto_shrink([false, true]).show(ui, |ui| {
+                let shown = egui::ScrollArea::vertical().id_salt("remove-question-words").max_height((room - buttons).max(40.0)).auto_shrink([false, true]).show(ui, |ui| {
                     ui.add(egui::Label::new(heading).wrap());
                     ui.add_space(4.0);
                     let said = ui.add(egui::Label::new(sentence.as_str()).wrap());
-                    if sentence != full {
+                    if sentence != heard {
                         // a screen reader hears the whole name
-                        said.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, full.as_str()));
+                        said.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, heard.as_str()));
                     }
                 });
+                // the words did not fit what was made for them: one line less next time
+                if shown.content_size.y > shown.inner_rect.height() + 0.5 && rows > 1 && ask.shave < 8 {
+                    ask.shave += 1;
+                    ctx.request_repaint();
+                }
             } else {
                 ui.heading(title.as_str());
                 ui.add_space(4.0);

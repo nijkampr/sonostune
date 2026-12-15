@@ -222,6 +222,10 @@ window-phone-sleep-nothing = xx: Nothing is playing, so there is nothing to stop
 # Said on the sleep timer screen while no timer is set.
 window-phone-sleep-none = xx: No sleep timer is set. Pick how long the music should play.
 window-phone-sleep-off = xx: Turn the timer off
+# The switch on the phone that fades the music out at the end of the sleep timer (the computer says how long in window-sleep-fade).
+window-phone-sleep-fade = xx: Fade out at the end
+# Under that switch while it is greyed out because a fade runs or waits.
+window-phone-sleep-fade-locked = xx: Stop the fade first to change this.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = xx: switch automatic profiles off
 window-phone-auto-on = xx: switch automatic profiles on

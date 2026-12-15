@@ -221,6 +221,10 @@ window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Sta
 # Said on the sleep timer screen while no timer is set.
 window-phone-sleep-none = Er is geen slaaptimer ingesteld. Kies hoe lang de muziek moet spelen.
 window-phone-sleep-off = Timer uitzetten
+# The switch on the phone that fades the music out at the end of the sleep timer (the computer says how long in window-sleep-fade).
+window-phone-sleep-fade = Aan het eind uitfaden
+# Under that switch while it is greyed out because a fade runs or waits.
+window-phone-sleep-fade-locked = Stop eerst de fade om dit te wijzigen.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten

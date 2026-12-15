@@ -709,8 +709,9 @@ wait_for 90 "the name box is tapped" seek_far "@edittext"
 sleep 2
 adb shell input text "Quiet"
 sleep 2
-# Back closes the keyboard first (the Enter key and the keyboard's Done key are not relied on: they do not reach the box, see android/README.md)
-adb shell input keyevent KEYCODE_BACK
+# Back closes the keyboard, but only when the system says it is showing: with no keyboard up, Back leaves Sound. (The Enter key and the
+# keyboard's Done key are not relied on: Enter did not save here, see android/README.md.)
+if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
 wait_for 90 "Save this sound is tapped" seek_far "Save this sound"
 wait_for 90 "the new profile has its remove row in view, between the name box and For a while" quiet_there
 shot sound-own

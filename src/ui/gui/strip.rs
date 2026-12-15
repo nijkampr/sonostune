@@ -18,7 +18,7 @@ use eframe::egui::{self, RichText};
 
 use crate::i18n::msg;
 
-use super::theme::{prose, big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, prose_sized, big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -698,13 +698,17 @@ self.sleep_chosen(ui.ctx(), after);
         }
         // a switch, like the other switches of the phone (it says On or Off)
         let can_fade = !fading_by_hand && !waiting && !announcing;
-        let box_ = ui.add_enabled_ui(can_fade, |ui| super::phone_widgets::switch(ui, &msg!("window-sleep-fade", time = when::left(SLEEP_FADE)), self.sleep_fade)).inner;
+        let box_ = ui.add_enabled_ui(can_fade, |ui| super::phone_widgets::switch(ui, &msg!("window-phone-sleep-fade"), self.sleep_fade)).inner;
         if box_.clicked() {
             self.sleep_fade = !self.sleep_fade;
         }
         box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
         if waiting {
             ui.label(mono_sized(msg!("window-sleep-fade-waiting"), 11.5));
+        }
+        // greyed out for a fade that runs or waits (stopping it is what changes that); an announcement holds it for another reason, said on hover
+        if fading_by_hand || waiting {
+            ui.label(prose_sized(msg!("window-phone-sleep-fade-locked"), 12.0).color(MUTED));
         }
         if let Some(after) = chosen {
             self.sleep_chosen(ui.ctx(), after);
@@ -1107,6 +1111,32 @@ mod tests {
         assert_eq!(chosen, None, "no fade can be chosen");
         s.set_announcing(false);
         assert!(!s.announcing);
+    }
+
+    #[test]
+    fn the_sleep_switch_has_its_own_words_and_a_greyed_out_one_says_to_stop_the_fade_only_when_that_is_the_reason() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let mut s = strip_of(&sp);
+        let window = narrow::Window::new();
+        let (switch, locked, button) = (msg!("window-phone-sleep-fade"), msg!("window-phone-sleep-fade-locked"), msg!("window-fade-out", time = when::menu_label(when::MENU_MINUTES[0])));
+        let idle = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        let has = |f: &narrow::Frame, word: &str| f.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(word));
+        assert!(has(&idle, &switch), "{}", idle.text);
+        assert!(!has(&idle, &locked), "nothing is greyed out: no reason to give");
+        assert_ne!(switch, msg!("window-sleep-fade", time = when::left(SLEEP_FADE)), "not the computer's words");
+        assert_ne!(switch.to_lowercase(), button.to_lowercase(), "the switch and the fade button do not read alike");
+        // an announcement greys it out, and stopping a fade is not what helps
+        s.set_announcing(true);
+        let announcing = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert!(!has(&announcing, &locked), "{}", announcing.text);
+        s.set_announcing(false);
+        // a fade that waits for the end of the timer greys it out: stopping the fade is what changes that
+        window.tap(idle.pressable[when::MENU_MINUTES.len()].center(), &mut |ui| s.phone_sleep(ui));
+        window.tap(idle.pressable[1].center(), &mut |ui| s.phone_sleep(ui));
+        assert!(s.fade.as_ref().is_some_and(|f| f.sleep), "a fade waits for the end of the timer");
+        let waiting = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert!(has(&waiting, &locked), "{}", waiting.text);
+        assert_eq!(narrow::problem(&waiting), None);
     }
 
     #[test]

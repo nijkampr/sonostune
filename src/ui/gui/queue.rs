@@ -271,7 +271,10 @@ impl QueuePanel {
                     remove.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, about.as_str()));
                     if remove.clicked() {
                         // there is no undo: the question comes first, as for a profile
-                        self.removing.ask_about("track", msg!("window-queue-remove-title"), &track, |t| msg!("window-queue-remove-question", track = t), remove.id);
+                        // the question names the song by its title when it has one (the artist is what a screen reader hears besides)
+                        let named = if t.title.is_empty() { track.clone() } else { t.title.clone() };
+                        self.removing.ask_about("track", msg!("window-queue-remove-title"), &named, |t| msg!("window-queue-remove-question", track = t), remove.id);
+                        self.removing.also_hear(&track);
                         self.removing_place = Some(n);
                     }
                     ui.add_space(8.0);
@@ -341,7 +344,7 @@ impl QueuePanel {
             self.open_row = Some(2);
             self.scroll_open = self.open_row;
             if looks.iter().any(|l| l == "remove") {
-                let mut track = self.shown.as_ref().map(|s| pq::label(&s.snap.tracks[1])).unwrap_or_default();
+                let mut track = self.shown.as_ref().map(|s| s.snap.tracks[1].title.clone()).unwrap_or_default();
                 if looks.iter().any(|l| l == "longname") {
                     track = "song ".repeat(60).trim().to_string();
                 }
@@ -549,6 +552,24 @@ mod tests {
         let at = frame.words.iter().rev().find(|(_, t)| t.eq_ignore_ascii_case(word)).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("no {word} in {}", frame.text));
         window.tap(at, &mut |ui| q.phone_ui(ui));
         show(q, window);
+    }
+
+    #[test]
+    fn the_question_names_the_song_by_its_title_and_a_screen_reader_hears_the_artist_too() {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.fill_queue_by(3, "The Band");
+        let mut q = QueuePanel::start(&egui::Context::default(), sp.clone());
+        settle(&mut q);
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = open_and_tap(&mut q, &window, 1, 3);
+        assert!(q.question_up());
+        let seen = msg!("window-queue-remove-question", track = "Old 1");
+        let heard = msg!("window-queue-remove-question", track = "The Band - Old 1");
+        assert!(frame.words.iter().any(|(_, t)| *t == seen), "the question shows the title only: {:?}", frame.words);
+        assert!(!frame.text.contains("The Band - Old 1?") && !frame.words.iter().any(|(_, t)| *t == heard));
+        // title and artist are what a screen reader is told (here the sentence is whole, so the same label says both)
+        assert!(frame.nodes.iter().any(|n| n.label().is_some_and(|l| l == heard) || n.value().is_some_and(|l| l == heard)), "{:?}", frame.nodes.iter().map(|n| (n.label().map(String::from), n.value().map(String::from))).collect::<Vec<_>>());
     }
 
     #[test]
