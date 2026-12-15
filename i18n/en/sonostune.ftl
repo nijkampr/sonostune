@@ -2462,6 +2462,8 @@ measure-mic-blocked = We heard only silence from the microphone, so it is probab
 
 # The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
 measure-short-quiet = The microphone stopped listening before the quiet part was done, so the result would be meaningless. Check that the microphone is still connected, then try again.
+# { $secs } is the length of a pass in seconds, { $rate } the microphone's sample rate in Hz, { $least } the shortest pass that works in seconds. { $flag } is an option: keep it as it is.
+measure-pass-too-short = Each pass is { $secs } seconds, which is too short for this microphone (it listens at { $rate } Hz), so there would be nothing to measure. Use passes of at least { $least } seconds with { $flag }, then try again.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
 measure-too-quiet = The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered. The room may also be too noisy: switch off fans and other sounds, move the microphone closer to the speaker, then try again.

@@ -2462,6 +2462,8 @@ measure-mic-blocked = We hoorden alleen stilte van de microfoon, dus die wordt w
 
 # The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
 measure-short-quiet = De microfoon stopte met luisteren voordat het stille deel klaar was, dus de uitkomst zou niets betekenen. Controleer of de microfoon nog is aangesloten en probeer het opnieuw.
+# { $secs } is the length of a pass in seconds, { $rate } the microphone's sample rate in Hz, { $least } the shortest pass that works in seconds. { $flag } is an option: keep it as it is.
+measure-pass-too-short = Elke meting duurt { $secs } seconden, en dat is te kort voor deze microfoon (hij luistert op { $rate } Hz), dus er zou niets te meten zijn. Gebruik metingen van minstens { $least } seconden met { $flag } en probeer het opnieuw.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
 measure-too-quiet = De microfoon hoorde de testruis in een van de rondes nauwelijks, dus de uitkomst zou niets betekenen. Controleer of de speaker speelt en de microfoon niet is afgedekt. Misschien is het ook te rumoerig in de kamer: zet ventilatoren en andere geluiden uit, zet de microfoon dichter bij de speaker en probeer het opnieuw.

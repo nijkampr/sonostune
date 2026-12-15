@@ -59,6 +59,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
+- **A pass that is too short for the microphone is refused, with the length that works.** A microphone that listens at 8 kHz with passes under about 5 seconds gave no analysis frames and then "0 bands changed". Now it says so before any noise plays and names `--secs`.
 - **Dutch: the volume limit no longer promises more than it does.** The messages said the volume "komt niet boven" the limit, as if it could never go above. They now say it "blijft niet boven" the limit "staan", like the English: the volume is turned down again when it goes over. The other Dutch limit messages were read against the English and say the same.
 - **The blind test no longer names a winner on any majority.** It works out whether the lead could be luck (3 of 5 can, 5 of 5 hardly) and only says "You preferred ..." and offers to keep it when it is more than luck. Otherwise it says "No clear preference" and shows the votes. `blind --json` has two new fields, `leading` and `could_be_luck`, and `winner` is now null for a lead that could be luck.
 - **"N of M bands changed" no longer sounds like a finding when nothing changed.** With around 60 bands, one or two always look changed by chance. When the count is no more than the 95 % interval gives by luck, the summary in the command and in the window now reads "No clear change" and says one or two can be chance. The maths of each band is the same. `compare --json` has a new field, `changes_within_chance`.

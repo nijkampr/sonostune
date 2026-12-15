@@ -26,6 +26,18 @@ use super::{Change, Setting, State, Value};
 
 pub const WAV_SR: u32 = 44_100;
 pub const NFFT: usize = 32_768;
+/// A pass counts as heard from this share of the time asked (see the per-pass check in `app::measure`).
+pub const HEARD_SHARE: f64 = 0.8;
+
+/// The shortest pass (seconds, to a tenth) that still gives the analysis one full window, for a microphone that listens at
+/// `rate` Hz. A pass shorter than this has no frames, and the answer would be "0 bands changed".
+pub fn least_pass_secs(rate: u32) -> f64 {
+    if rate == 0 {
+        return f64::INFINITY;
+    }
+    (NFFT as f64 / (HEARD_SHARE * f64::from(rate)) * 10.0).ceil() / 10.0
+}
+
 pub const LOWEST_HZ: f64 = 50.0;
 pub const HIGHEST_HZ: f64 = 16_500.0;
 /// The loudest a measurement plays, whatever the volume was left at.
