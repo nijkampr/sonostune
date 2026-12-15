@@ -120,6 +120,51 @@ impl Keyboard {
 mod tests {
     use super::*;
 
+    /// What a one-line box does with what the keyboard's buffer gave: the way from the buffer to egui's text box, as the Sound page's box
+    /// reads it (`lost_focus` and Enter pressed in the same pass).
+    fn typed_into_a_box(events_in_passes: Vec<Vec<egui::Event>>) -> (String, bool) {
+        use crate::ui::gui::phone::narrow;
+        let window = narrow::Window::new();
+        let mut text = String::new();
+        let mut entered = false;
+        let pass = |events: Vec<egui::Event>, text: &mut String, entered: &mut bool| {
+            window.frame(events, &mut |ui| {
+                let field = ui.add(crate::ui::gui::theme::line_edit(text).id_salt("name"));
+                if *entered || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                    *entered = true;
+                }
+            });
+        };
+        // the box is tapped (it takes focus), then the passes come
+        let tap = |pressed| egui::Event::PointerButton { pos: egui::pos2(40.0, 20.0), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        pass(vec![egui::Event::PointerMoved(egui::pos2(40.0, 20.0))], &mut text, &mut entered);
+        pass(vec![tap(true)], &mut text, &mut entered);
+        pass(vec![tap(false)], &mut text, &mut entered);
+        pass(vec![], &mut text, &mut entered);
+        for events in events_in_passes {
+            pass(events, &mut text, &mut entered);
+        }
+        (text, entered)
+    }
+
+    #[test]
+    fn text_and_a_new_line_in_one_pass_type_the_name_and_press_enter_in_the_box() {
+        let (changed, added) = changes(GUARD, &format!("{GUARD}Quiet\n"));
+        assert_eq!(changed, 0);
+        let (text, entered) = typed_into_a_box(vec![events(changed, &added)]);
+        assert_eq!(text, "Quiet");
+        assert!(entered, "Enter after the letters ended the box's focus with Enter pressed");
+    }
+
+    #[test]
+    fn a_new_line_in_a_pass_of_its_own_presses_enter_in_the_box_too() {
+        let (text, entered) = typed_into_a_box(vec![events(0, "Quiet"), events(0, "\n")]);
+        assert_eq!(text, "Quiet");
+        assert!(entered);
+        let (_, entered) = typed_into_a_box(vec![events(0, "Quiet")]);
+        assert!(!entered, "no Enter, nothing entered");
+    }
+
     #[test]
     fn typing_adds_to_the_end() {
         assert_eq!(changes("", "10"), (0, "10".to_string()));

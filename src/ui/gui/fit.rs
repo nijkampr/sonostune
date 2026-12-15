@@ -1954,6 +1954,43 @@ fn sleep_screen() {
 // --- Queue (#284): a tap on a song opens its row, and Back closes the row before it goes a page back
 
 #[test]
+fn the_queue_heading_and_way_back_stay_at_the_top_while_the_rows_scroll() {
+    in_a_copy_of_the_program("the_queue_heading_and_way_back_stay_at_the_top_while_the_rows_scroll", queue_heading_fixed);
+}
+
+fn queue_heading_fixed() {
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Queue);
+    let dp = (400.0, 420.0);
+    let window = narrow::Window::new();
+    let (mut frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let until = Instant::now() + Duration::from_secs(5);
+    while !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.starts_with("4  "))) && Instant::now() < until {
+        frame = drawn(&window, &mut app, dp, 2);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let title = msg!("window-phone-queue");
+    let place = |f: &narrow::Frame, name: &str| f.nodes.iter().find(|n| n.label() == Some(name) || n.value() == Some(name)).and_then(|n| n.bounds()).map(|b| b.y0 as f32);
+    let heading_at = |f: &narrow::Frame| f.nodes.iter().find(|n| n.role() == Role::Heading && n.value() == Some(title.as_str()) || n.role() == Role::Heading && n.label() == Some(title.as_str())).and_then(|n| n.bounds()).map(|b| b.y0 as f32);
+    let (before, row_before) = (heading_at(&frame), frame.nodes.iter().filter_map(|n| n.label()).find(|l| l.starts_with("1  ")).map(String::from).and_then(|l| place(&frame, &l)));
+    assert!(before.is_some() && row_before.is_some(), "the heading and the first row are in the tree: {:?}", frame.nodes.iter().filter_map(|n| n.label().or(n.value())).collect::<Vec<_>>());
+    // the finger drags the rows up: the mouse wheel does the same to the page
+    for _ in 0..6 {
+        session_of(&mut app).logic(window.context());
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -120.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+        window.frame_in(dp.0, dp.1, vec![egui::Event::PointerMoved(egui::pos2(200.0, 200.0)), wheel], &mut |ui| app.draw(ui));
+    }
+    let scrolled = drawn(&window, &mut app, dp, 4);
+    let moved = scrolled.nodes.iter().filter_map(|n| n.label()).find(|l| l.starts_with("1  ")).map(String::from).and_then(|l| place(&scrolled, &l));
+    assert_ne!(moved, row_before, "the rows did scroll");
+    assert_eq!(heading_at(&scrolled), before, "the heading did not move with them");
+}
+
+#[test]
 fn back_closes_an_open_queue_row_before_it_leaves_the_queue() {
     in_a_copy_of_the_program("back_closes_an_open_queue_row_before_it_leaves_the_queue", queue_back);
 }

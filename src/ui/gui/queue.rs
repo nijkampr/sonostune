@@ -204,8 +204,20 @@ impl QueuePanel {
     /// The phone's screen: each track is a row. A tap on a row opens it, with Play from here and Remove under it (a second tap on the row closes
     /// it); nothing plays or goes by a tap on the row alone. What is read, and every change, is the same as in `ui`; moving, emptying and saving
     /// a playlist stay on the computer.
+    /// The whole page in one go: what a test draws (the window draws the heading apart from the rows).
+    #[cfg(test)]
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
+        self.phone_title(ui);
+        self.phone_list(ui);
+    }
+
+    /// The way back and the heading: the window keeps them at the top of the screen while the rows scroll under them.
+    pub fn phone_title(&self, ui: &mut egui::Ui) {
         super::phone_chrome::screen_title(ui, &msg!("window-phone-queue"));
+    }
+
+    /// The rows, the question and the buttons under the heading.
+    pub fn phone_list(&mut self, ui: &mut egui::Ui) {
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if super::phone_widgets::button(ui, &msg!("window-try-again")).clicked() {

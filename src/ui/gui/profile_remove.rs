@@ -33,22 +33,35 @@ struct Ask {
 /// The page's margin at the left and right of its text, and the card's own padding.
 const PAGE_MARGIN: f32 = 22.0;
 const CARD_MARGIN: f32 = 18.0;
+/// The most lines the name itself takes in the question.
+const NAME_ROWS: usize = 3;
+/// Points left over when the words are fitted to their room, for what the scroll area adds to its content.
+const WORDS_SLACK: f32 = 2.0;
+/// The least of a long name that is left when it is cut.
+const SHORTEST_CUT: usize = 8;
 /// A name this short is never cut.
 const KEEP_CHARS: usize = 24;
 
-/// The sentence of the question with the name cut short (ending in "…") until the sentence takes at most `rows` lines of `width`. A name that
-/// fits is left whole.
-fn fit_name(ui: &egui::Ui, sentence: &dyn Fn(&str) -> String, name: &str, width: f32, rows: usize) -> String {
-    let rows_of = |text: &str| phone_widgets::galley(ui, egui::RichText::new(text), Some(width)).rows.len();
+/// The sentence of the question with the name cut short (ending in "…") until the sentence takes at most `rows` lines and `height` points
+/// of `width` (the height as drawn: a line with an ellipsis may be taller than one without). A name that fits is left whole.
+fn fit_name(ui: &egui::Ui, sentence: &dyn Fn(&str) -> String, name: &str, width: f32, rows: usize, height: f32) -> String {
+    let rows_of = |text: &str| {
+        let galley = phone_widgets::galley(ui, egui::RichText::new(text), Some(width));
+        // more lines than there is room for, whichever way it is counted
+        if galley.size().y > height { usize::MAX } else { galley.rows.len() }
+    };
     let whole = sentence(name);
     if rows_of(&whole) <= rows {
         return whole;
     }
     let chars: Vec<char> = name.chars().collect();
+    // a short name is not cut: when even that leaves no room the words scroll and the buttons stay
+    if chars.len() <= KEEP_CHARS {
+        return whole;
+    }
     let cut = |k: usize| format!("{}…", chars[..k].iter().collect::<String>().trim_end());
     // the most characters of the name that still fit (the sentence only grows with the name)
-    // (a name of a few words is never cut: when even that leaves no room the words scroll, the buttons stay)
-    let (mut low, mut high) = (chars.len().min(KEEP_CHARS), chars.len());
+    let (mut low, mut high) = (SHORTEST_CUT, chars.len());
     while low < high {
         let mid = (low + high).div_ceil(2);
         if rows_of(&sentence(&cut(mid))) <= rows {
@@ -156,14 +169,25 @@ impl Remove {
                 ui.set_width((ctx.content_rect().width() - 2.0 * PAGE_MARGIN - 2.0 * CARD_MARGIN - 2.0).max(120.0));
                 let width = ui.available_width();
                 let heading = egui::RichText::new(title.as_str()).heading();
+                let title_galley = egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Heading);
+                // a word that fits with no room left for the space after it would start the next line with that space: the title is
+                // drawn in the lines the galley made, each one from its first letter
+                let title_lines = title_galley.rows.iter().map(|r| r.text().trim().to_string()).filter(|r| !r.is_empty()).collect::<Vec<_>>().join("\n");
+                let heading = if title_galley.rows.iter().any(|r| r.text().starts_with(char::is_whitespace)) { egui::RichText::new(title_lines).heading() } else { heading };
                 let title_height = egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Heading).size().y;
                 // the name is cut so that the sentence, the title and both buttons fit above the small player and the bar, whatever the text size
                 let insets = super::shell::insets(ctx);
                 let room = ctx.content_rect().height() - insets.top - insets.bottom - super::shell::BAR - super::shell::MINI - 2.0 * CARD_MARGIN - 16.0;
-                let buttons = 2.0 * phone::TOUCH + 8.0 + 8.0;
+                // under the words: the gaps around the 8 point spaces and between the buttons, and the buttons
+                let gap = ui.spacing().item_spacing.y;
+                let buttons = 2.0 * phone::TOUCH + 16.0 + 4.0 * gap;
+                // the words' own height: the title, the 4 point space, the sentence, and the gaps between them
+                let beside = title_height + 4.0 + 2.0 * gap + WORDS_SLACK;
                 let line = phone_widgets::galley(ui, egui::RichText::new("Ag"), Some(width)).size().y.max(1.0);
-                let rows = (((room - buttons - title_height - 4.0) / line).floor() as usize).clamp(1, 6);
-                let sentence = fit_name(ui, &ask.question, &ask.shown, width, rows);
+                // three lines for the name is plenty: the rest of the sentence takes the lines it takes without one
+                let rest = phone_widgets::galley(ui, egui::RichText::new((ask.question)("")), Some(width)).rows.len();
+                let rows = (((room - buttons - beside) / line).floor() as usize).clamp(1, rest.saturating_sub(1) + NAME_ROWS);
+                let sentence = fit_name(ui, &ask.question, &ask.shown, width, rows, (room - buttons - beside).max(line));
                 // the words scroll when even one line of the name and the title leave no room for the buttons: the buttons are never pushed out
                 egui::ScrollArea::vertical().id_salt("remove-question-words").max_height((room - buttons).max(40.0)).auto_shrink([false, true]).show(ui, |ui| {
                     ui.add(egui::Label::new(heading).wrap());
@@ -298,6 +322,75 @@ mod tests {
     }
 
     #[test]
+    fn no_line_of_the_question_starts_with_a_space() {
+        for (language, track) in [("en", true), ("en", false), ("nl", true), ("nl", false)] {
+            in_language(language, || {
+                for (zoom, width) in [(2.0, 240.0), (2.0, 200.0), (1.0, 360.0)] {
+                    let window = narrow::Window::sized(zoom);
+                    let mut r = Remove::default();
+                    if track {
+                        r.ask_about("track", msg!("window-queue-remove-title"), "Evening", |t| msg!("window-queue-remove-question", track = t), egui::Id::NULL.with("t"));
+                    } else {
+                        r.ask("Evening", egui::Id::NULL.with("p"));
+                    }
+                    let frame = question_in(&window, &mut r, width, 700.0);
+                    // a line that starts with a space starts to the right of the others
+                    assert!(frame.rows.iter().all(|r| !r.starts_with(char::is_whitespace)), "{language} track {track} zoom {zoom} width {width}: {:?}", frame.rows);
+                    assert!(zoom < 2.0 || frame.rows.len() > 4, "the title is broken into lines at this size: {:?}", frame.rows);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_question_that_fits_is_never_cut_at_its_foot_at_any_height() {
+        let long_words = "word ".repeat(60);
+        for track in [false, true] {
+            // the gap from the last line to Keep in a window with room to spare
+            let mut roomy = Remove::default();
+            roomy.ask("Evening", egui::Id::NULL.with("p"));
+            let roomy = question_in(&narrow::Window::sized(2.0), &mut roomy, 240.0, 3000.0);
+            let at = roomy.words.iter().position(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-profile-keep-it"))).expect("Keep");
+            let spare = roomy.words[at].0.top() - roomy.words[at - 1].0.bottom();
+            for height in (360..=700).step_by(2) {
+                let window = narrow::Window::sized(2.0);
+                let mut r = Remove::default();
+                if track {
+                    r.ask_about("track", msg!("window-queue-remove-title"), long_words.trim(), |t| msg!("window-queue-remove-question", track = t), egui::Id::NULL.with("t"));
+                } else {
+                    r.ask(long_words.trim(), egui::Id::NULL.with("p"));
+                }
+                let frame = question_in(&window, &mut r, 240.0, height as f32);
+                let at = frame.words.iter().position(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-profile-keep-it"))).expect("Keep");
+                // (a window so short that the sentence has scrolled out of the little room there is draws only the title)
+                if at < 2 {
+                    continue;
+                }
+                let gap = frame.words[at].0.top() - frame.words[at - 1].0.bottom();
+                // less room than that between the last line and Keep means the words overflow their scroll area, which is only right when the name is already down to its least (a window too short for more)
+                assert!(gap >= spare - 0.5 || frame.text.contains("Remove word wor…") || frame.text.contains("Take word wor…"), "track {track} height {height}: {gap} from the last line to Keep, {:?}", frame.words);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_name_takes_three_lines_at_most_even_when_there_is_room_for_more() {
+        let long_words = "word ".repeat(60);
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                for (zoom, width, height) in [(1.0, 360.0, 780.0), (2.0, 240.0, 700.0)] {
+                    let window = narrow::Window::sized(zoom);
+                    let mut r = Remove::default();
+                    r.ask(long_words.trim(), egui::Id::NULL.with("p"));
+                    let frame = question_in(&window, &mut r, width, height);
+                    let with_name = frame.rows.iter().filter(|row| row.contains("word")).count();
+                    assert!((1..=NAME_ROWS).contains(&with_name), "{language} zoom {zoom}: the name takes {with_name} lines: {:?}", frame.rows);
+                }
+            });
+        }
+    }
+
+    #[test]
     fn the_question_keeps_keep_and_remove_in_view_whatever_the_name_the_language_or_the_text() {
         let long_words = "word ".repeat(60);
         let one_word = "x".repeat(300);
@@ -321,6 +414,19 @@ mod tests {
                                 let found = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case(&word)).map(|(rect, _)| *rect).next();
                                 let Some(rect) = found else { panic!("{who}: no {word} in {}", frame.text) };
                                 assert!(rect.top() >= 0.0 && rect.bottom() <= floor && rect.left() >= 0.0 && rect.right() <= width, "{who}: {word} is at {rect:?}, the floor is {floor}");
+                            }
+                            // a question that fits is shown whole: the scroll area is as tall as the words, so no line is cut at its foot (the gap
+                            // from the last line to Keep is the one a window with room to spare has)
+                            // (not Dutch at the largest text: its title alone takes four lines there, and the words scroll)
+                            if height >= 500.0 && (language == "en" || zoom < 2.0) {
+                                let gap = |frame: &narrow::Frame| {
+                                    let at = frame.words.iter().position(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-profile-keep-it"))).expect("Keep");
+                                    frame.words[at].0.top() - frame.words[at - 1].0.bottom()
+                                };
+                                let mut roomy = Remove::default();
+                                roomy.ask("Evening", egui::Id::NULL.with("p"));
+                                let spare = gap(&question_in(&narrow::Window::sized(zoom), &mut roomy, width, 3000.0));
+                                assert!(gap(&frame) >= spare - 0.5, "{who}: the last line is cut, {} from Keep where {spare} is whole", gap(&frame));
                             }
                             // a long name is cut with an ellipsis, a screen reader hears all of it
                             // (a window so short that the words scroll shows only the first of them: the buttons are what must be in view there)

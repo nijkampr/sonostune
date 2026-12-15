@@ -2185,6 +2185,11 @@ impl Session {
         if shell == Shell::Phone && self.nav.screen() == phone::Screen::Sound && !self.measuring() && self.state.is_some() {
             egui::Panel::top("sound-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.sound_header(ui));
         }
+        // the queue's way back and heading stay at the top too: its rows scroll under them, not up to the status bar
+        if shell == Shell::Phone && self.nav.screen() == phone::Screen::Queue && !self.measuring() && self.state.is_some() {
+            phone_chrome::set_back(&ctx, phone::Screen::Queue.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
+            egui::Panel::top("queue-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.queue_panel.phone_title(ui));
+        }
         // each phone screen keeps its own place in the scroll
         let mut area = egui::ScrollArea::vertical().id_salt(self.nav.screen() as u8).auto_shrink([false, false]);
         if shell == Shell::Phone {
@@ -2422,7 +2427,7 @@ impl Session {
                         }
                     })
                     .response,
-                Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_ui(ui)).response,
+                Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_list(ui)).response,
                 Part::SoundProfiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_sound_profiles(ui))).response,
                 Part::YourProfiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_profiles(ui))).response,
                 Part::Limits => ui.add_enabled_ui(!busy, |ui| self.phone_limits(ui)).response,

@@ -60,13 +60,19 @@ wait_for() {
   limit=$1
   what=$2
   shift 2
-  for _ in $(seq 1 "$limit"); do
+  # by the clock, not by counting turns: a helper that takes long itself (the seek helpers swipe and read the tree) must not stretch the limit.
+  # HELPER_UNTIL is the second by which a helper has to give up, so a failure is reported about when it says it will be.
+  end=$((SECONDS + limit))
+  while [ "$SECONDS" -lt "$end" ]; do
+    HELPER_UNTIL=$end
     if "$@"; then
       echo "ok: $what"
+      HELPER_UNTIL=
       return 0
     fi
     sleep 1
   done
+  HELPER_UNTIL=
   fail "$what did not happen within $limit seconds"
 }
 
@@ -437,7 +443,10 @@ seek_far() {
   mode=tap
   [ "$1" = look ] && { mode=look; shift; }
   phase=down; prev=""; unknown=0
-  for _ in $(seq 1 60); do
+  # its own deadline: 45 seconds, and never past the step's (see wait_for)
+  stop=$((SECONDS + 45))
+  [ -n "${HELPER_UNTIL:-}" ] && [ "$HELPER_UNTIL" -lt "$stop" ] && stop=$HELPER_UNTIL
+  while [ "$SECONDS" -lt "$stop" ]; do
     ui_dump "$OUT/ui.xml" || { sleep 1; continue; }
     spot=$($UI place "$OUT/ui.xml" "$PKG" "$height" "$@"); code=$?
     case "$code" in
@@ -669,7 +678,7 @@ wait_for 30 "the fake speaker holds a sleep timer of 30 minutes" fake_said "Slee
 wait_for 30 "the sleep screen shows the time left" has_control "30 min left"
 back_to_room
 
-# a profile of your own: saved on Sound (typed, and the Enter key saves it), then removed after the question. The fake speaker is read for the sound,
+# a profile of your own: saved on Sound (typed, and a tap on "Save this sound" saves it), then removed after the question. The fake speaker is read for the sound,
 # nothing on it changes. The hand-made profile is gone again at the end, so the steps after this one start as before.
 wait_for 60 "the Sound place of the bar is tapped" tap_bar sound
 wait_for 60 "the sound screen is up (its heading)" on_screen sound
@@ -683,6 +692,7 @@ sets_before=$(sets)
 # both in view, and between them there is no "Remove Quiet". (In the tree "absent" alone would also be true of a row that has scrolled away.)
 quiet_list_in_view() {
   for _ in $(seq 1 8); do
+    [ -n "${HELPER_UNTIL:-}" ] && [ "$SECONDS" -ge "$HELPER_UNTIL" ] && return 1
     seek_far look "for a while" || return 1
     ui_dump "$OUT/ui.xml" || return 1
     if $UI find "$OUT/ui.xml" "$PKG" "@edittext" > /dev/null && $UI find "$OUT/ui.xml" "$PKG" "for a while" > /dev/null; then return 0; fi
@@ -698,10 +708,10 @@ wait_for 90 "there is no Quiet on Sound before it is saved (the list is in view,
 wait_for 90 "the name box is tapped" seek_far "@edittext"
 sleep 2
 adb shell input text "Quiet"
-adb shell input keyevent KEYCODE_ENTER
 sleep 2
-# Back closes the keyboard first
+# Back closes the keyboard first (the Enter key and the keyboard's Done key are not relied on: they do not reach the box, see android/README.md)
 adb shell input keyevent KEYCODE_BACK
+wait_for 90 "Save this sound is tapped" seek_far "Save this sound"
 wait_for 90 "the new profile has its remove row in view, between the name box and For a while" quiet_there
 shot sound-own
 wait_for 90 "the remove button of the new profile is tapped" seek_far "Remove Quiet"
