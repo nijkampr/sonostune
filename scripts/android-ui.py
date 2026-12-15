@@ -351,7 +351,9 @@ def place(path, package, height, words):
         if (top is not None and y >= top) or (top is None and y > height * PAGE_BOTTOM // 100):
             print("down")
             return 3
-        if y < height * PAGE_TOP // 100:
+        # a page that clips has told above where it starts, and it starts under the status bar; the share of the height is only for a screen
+        # without one (the status bar is 63 or 126 px tall depending on the emulator, so a share says "up" for a control the page shows)
+        if "_clip" not in n and y < height * PAGE_TOP // 100:
             print("up")
             return 3
         print(x, y)
