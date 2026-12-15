@@ -348,10 +348,13 @@ def place(path, package, height, words):
             print(past)
             return 3
         # under the fixed area at the bottom a control is hidden: it has to be scrolled up first, and is never tapped there
-        if (top is not None and y >= top) or (top is None and y > height * PAGE_BOTTOM // 100):
+        # a page that clips has told above where it starts and ends; the share of the height is only for a screen without one (the status
+        # bar is 63 or 126 px tall depending on the emulator, so a share of the height says "up" for a control the page shows)
+        clipped = "_clip" in n
+        if (top is not None and y >= top) or (top is None and not clipped and y > height * PAGE_BOTTOM // 100):
             print("down")
             return 3
-        if y < height * PAGE_TOP // 100:
+        if not clipped and y < height * PAGE_TOP // 100:
             print("up")
             return 3
         print(x, y)

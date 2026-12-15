@@ -237,6 +237,52 @@ class AboveIme(unittest.TestCase):
         self.assertNotIn("lies under", run_above_ime((57, 856, 786, 982), window)[1])
 
 
+def paged_tree(clip, inside):
+    """A room window with the bar of four places and a page that clips (a ListView in the tree) at `clip`; `inside`: (name, bounds) buttons in it.
+    Made up, for a screen 2400 high."""
+    node = '<node text="" class="android.widget.%s" package="p" content-desc="%s" bounds="[%d,%d][%d,%d]"/>'
+    bar_views = "".join(node % (("View", name) + (270 * i, 2189, 270 * i + 270, 2336)) for i, name in enumerate(ui.BAR))
+    page = ('<node text="" class="android.widget.ListView" package="p" content-desc="" bounds="[%d,%d][%d,%d]">' % clip
+            + "".join(node % (("Button", name) + box) for name, box in inside) + "</node>")
+    return '<hierarchy rotation="0"><node text="" class="android.widget.FrameLayout" package="p" bounds="[0,0][1080,2400]">' + bar_views + page + "</node></hierarchy>"
+
+
+def place_on_page(clip, inside, word):
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ui.xml")
+        with open(path, "w") as f:
+            f.write(paged_tree(clip, inside))
+        return run_file(ui.place, path, "p", 2400, [word])
+
+
+class TopOfThePage(unittest.TestCase):
+    """Whether a control is under the top of the page is read from the page's own top edge, not from a share of the screen's height: with
+    the emulator's 63 px status bar (not 126) the page starts at 110 and its first control has its middle at 173, above 8% of 2400."""
+
+    def test_a_control_at_the_top_of_a_page_that_starts_under_a_short_status_bar_is_tapped(self):
+        self.assertEqual(place_on_page((57, 110, 1022, 2142), [("queue", (896, 110, 1022, 236))], "queue"), (0, "959 173"))
+
+    def test_the_same_with_the_tall_status_bar(self):
+        self.assertEqual(place_on_page((57, 173, 1022, 2142), [("queue", (896, 173, 1022, 299))], "queue"), (0, "959 236"))
+
+    def test_a_control_scrolled_above_the_edge_of_the_page_is_up(self):
+        self.assertEqual(place_on_page((57, 110, 1022, 2142), [("queue", (896, 20, 1022, 146))], "queue"), (3, "up"))
+
+    def test_under_a_heading_that_stays_in_place_the_edge_of_the_page_decides(self):
+        # the heading (Sound, Queue) is above the page, which starts at 304: a control whose middle is above that is hidden, one below it is shown
+        clip = (57, 304, 1022, 1995)
+        self.assertEqual(place_on_page(clip, [("undo", (896, 178, 1022, 304))], "undo"), (3, "up"))
+        self.assertEqual(place_on_page(clip, [("undo", (896, 250, 1022, 356))], "undo"), (3, "up"))
+        self.assertEqual(place_on_page(clip, [("undo", (896, 251, 1022, 357))], "undo"), (0, "959 304"))
+
+    def test_a_control_past_the_bottom_edge_of_the_page_is_down(self):
+        self.assertEqual(place_on_page((57, 110, 1022, 2142), [("queue", (896, 2142, 1022, 2268))], "queue"), (3, "down"))
+
+    def test_without_a_page_that_clips_the_share_of_the_height_is_the_fallback(self):
+        self.assertEqual(run_ui(ui.place, [("title", (40, 100, 1040, 200), "button", False)], 2400, ["title"]), (3, "up"))
+        self.assertEqual(run_ui(ui.place, [("title", (40, 300, 1040, 400), "button", False)], 2400, ["title"]), (0, "540 350"))
+
+
 # What the emulator's tree looks like (a real dump, shortened, with the made-up data of the fake speaker): clickable="false" on every node,
 # buttons are class android.widget.Button, the places of the bar and the headings are class android.view.View with a name, and the place
 # that is open has selected="true". Nodes that are out of the view have the bounds [0,0][0,0].
