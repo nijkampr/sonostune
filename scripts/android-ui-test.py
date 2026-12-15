@@ -431,5 +431,60 @@ class FixedArea(unittest.TestCase):
         self.assertEqual(run_ui(ui.place, bar("more"), 2400, ["sound"]), (1, ""))
 
 
+# real lines, as logcat -v threadtime prints them
+JAVA = """12-14 10:15:01.700  4321  4321 E AndroidRuntime: FATAL EXCEPTION: main
+12-14 10:15:01.700  4321  4321 E AndroidRuntime: Process: nl.itsrene.tune, PID: 4321
+12-14 10:15:01.700  4321  4321 E AndroidRuntime: java.lang.IllegalStateException: no
+"""
+SIGNAL = """12-14 10:15:01.123  4321  4321 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 4321 (tune), pid 4321 (nl.itsrene.tune)
+12-14 10:15:01.456  4400  4400 F DEBUG   : Cmdline: nl.itsrene.tune
+12-14 10:15:01.456  4400  4400 F DEBUG   : pid: 4321, tid: 4321, name: tune  >>> nl.itsrene.tune <<<
+"""
+ABORT = """12-14 10:20:00.001  5001  5001 F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 5001 (tune), pid 5001 (nl.itsrene.tune)
+12-14 10:20:00.050  5100  5100 F DEBUG   : pid: 5001, tid: 5001, name: tune  >>> nl.itsrene.tune <<<
+12-14 10:20:00.051  5100  5100 F DEBUG   : Abort message: 'panic in a function that cannot unwind'
+"""
+CLOSED = """12-14 10:30:00.100  1000  1100 I ActivityManager: Process nl.itsrene.tune (pid 6001) has died: cch+5 CEM
+12-14 10:30:00.101  1000  1100 W ActivityManager: Force removing ActivityRecord{1 u0 nl.itsrene.tune/.MainActivity t5}: app died, no saved state
+12-14 10:30:00.200  6002  6002 I sonostune: microphone: asking
+"""
+OTHERS = """12-14 10:40:00.001  7001  7001 E AndroidRuntime: FATAL EXCEPTION: main
+12-14 10:40:00.001  7001  7001 E AndroidRuntime: Process: com.example.other, PID: 7001
+12-14 10:40:01.123  7001  7001 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 7001 (other), pid 7001 (com.example.other)
+12-14 10:40:01.456  7100  7100 F DEBUG   : pid: 7001, tid: 7001, name: other  >>> com.example.other <<<
+12-14 10:40:02.000  7001  7001 E AndroidRuntime: Process: nl.itsrene.tune.test, PID: 7002
+"""
+
+
+class Crashes(unittest.TestCase):
+    pkg = "nl.itsrene.tune"
+
+    def test_a_java_exception_in_our_process_is_a_crash(self):
+        self.assertEqual(len(ui.crash_lines(JAVA, self.pkg)), 1)
+
+    def test_a_signal_in_the_rust_library_is_a_crash_by_its_line_and_by_the_crash_report(self):
+        self.assertEqual(len(ui.crash_lines(SIGNAL, self.pkg)), 2)
+
+    def test_an_abort_is_a_crash(self):
+        self.assertEqual(len(ui.crash_lines(ABORT, self.pkg)), 2)
+
+    def test_the_process_dying_when_the_window_is_closed_is_not_a_crash(self):
+        self.assertEqual(ui.crash_lines(CLOSED, self.pkg), [])
+
+    def test_another_apps_crash_and_a_longer_package_name_are_not_ours(self):
+        self.assertEqual(ui.crash_lines(OTHERS, self.pkg), [])
+
+    def test_a_crash_among_normal_lines_is_found_and_the_exit_code_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "logcat.txt")
+            for log, want in [(CLOSED + OTHERS + ABORT + CLOSED, 1), (CLOSED + OTHERS, 0), ("", 0)]:
+                with open(path, "w") as f:
+                    f.write(log)
+                code, said = run_file(ui.crashes, path, self.pkg)
+                self.assertEqual(code, want, said)
+                if want:
+                    self.assertIn("Fatal signal 6", said)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,8 @@ Only the standard library; the emulator test runs it as `python3 -I scripts/andr
   mini  <ui.xml> <package>             print "x y", the middle of the small player's open button (1 when there is no small player)
   fixed-top <ui.xml> <package>         print the y where the fixed area at the bottom starts (0 when there is none)
   text  <ui.xml> <package>             print the text of the first text box
+  crashes <logcat.txt> <package>       print the lines where our app crashed (a Java exception, or a signal or abort in the Rust
+                                       library) and exit 1; exit 0 when it did not. Another app's crash is not ours
   above-ime <ui.xml> <window.txt> <package>
                                        fail when the text box lies under the keyboard, or the keyboard is showing and has no frame;
                                        2 while no keyboard shows yet
@@ -467,8 +469,40 @@ def above_ime(ui, window, package):
     return 1 if bad else 0
 
 
+def crash_lines(log, package):
+    """The lines of a logcat dump that show our app crashing, whatever the way: a Java exception ("FATAL EXCEPTION" with our
+    process on the next lines), or a signal or abort in the Rust library ("Fatal signal ... pid N (package)", or the crash
+    report's own header, ">>> package <<<"). The same words from another app's process are not ours. The system saying our
+    process has died (what the test asks for when it closes the window) is not a crash."""
+    me = re.escape(package)
+    signal = re.compile(r"Fatal signal \d+ \(\w+\).*\bpid \d+ \(" + me + r"\)")
+    header = re.compile(r">>> " + me + r" <<<")
+    process = re.compile(r"Process: " + me + r"(,|$)")
+    lines = log.splitlines()
+    found = []
+    for i, line in enumerate(lines):
+        if signal.search(line) or header.search(line):
+            found.append(line.strip())
+        elif "FATAL EXCEPTION" in line and any(process.search(x) for x in lines[i + 1:i + 4]):
+            found.append(line.strip())
+    return found
+
+
+def crashes(path, package):
+    """crashes <logcat.txt> <package>: 1 and the lines when the app crashed, 0 when it did not."""
+    with open(path, errors="replace") as f:
+        found = crash_lines(f.read(), package)
+    for line in found:
+        print(line)
+    if not found:
+        print(f"no crash of {package} in the log")
+    return 1 if found else 0
+
+
 def main(argv):
     try:
+        if argv[0] == "crashes":
+            return crashes(argv[1], argv[2])
         if argv[0] == "find":
             return find(argv[1], argv[2], argv[3:])
         if argv[0] == "place":
