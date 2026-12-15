@@ -296,7 +296,9 @@ pub enum Part {
     AlarmList,
     /// The body of [Screen::Queue].
     QueueList,
-    /// Under the sound: saving a profile, for a while, sharing and the NFC tag.
+    /// The top of Sound: the four fixed profiles and your own, as the buttons of Playing.
+    SoundProfiles,
+    /// Under the sound: saving a profile, removing one, for a while, sharing and the NFC tag.
     YourProfiles,
     /// The last block of Sound: the volume ceiling and the limit of the volume keys.
     Limits,
@@ -324,7 +326,7 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
     match screen {
         Screen::Playing => &[Player],
         Screen::Queue => &[QueueList, Status],
-        Screen::Sound => &[Eq, Modes, YourProfiles, Limits, Status],
+        Screen::Sound => &[SoundProfiles, Eq, Modes, YourProfiles, Limits, Status],
         Screen::Sleep => &[SleepTimer, FadeByHand, Status],
         Screen::More => &[Title, MoreList, Status],
         Screen::Rooms => &[Title, RoomButtons, Group, EachRoom, Status],
@@ -815,7 +817,7 @@ mod tests {
         use Part::*;
         let idle = Running::default();
         // its heading and Undo are pinned above the scroll, so Undo is always in view
-        assert_eq!(parts(Screen::Sound, idle), [Eq, Modes, YourProfiles, Limits, Status]);
+        assert_eq!(parts(Screen::Sound, idle), [SoundProfiles, Eq, Modes, YourProfiles, Limits, Status]);
         assert_eq!(parts(Screen::More, idle), [Title, MoreList, Status]);
         assert_eq!(parts(Screen::Rooms, idle), [Title, RoomButtons, Group, EachRoom, Status]);
         assert_eq!(parts(Screen::Automatic, idle), [Title, Automatic, Clock, Status]);
@@ -845,8 +847,9 @@ mod tests {
         // the profiles' actions and the limits of the volume are the last blocks of Sound, in this order, and not on Playing
         let sound = parts(Screen::Sound, idle);
         let at = |p: Part| sound.iter().position(|x| *x == p).unwrap();
-        assert!(at(Modes) < at(YourProfiles) && at(YourProfiles) < at(Limits) && at(Limits) < at(Status));
-        assert!(!parts(Screen::Playing, idle).contains(&YourProfiles) && !parts(Screen::Playing, idle).contains(&Limits));
+        assert!(at(SoundProfiles) < at(Eq) && at(Eq) < at(Modes) && at(Modes) < at(YourProfiles) && at(YourProfiles) < at(Limits) && at(Limits) < at(Status));
+        // the fixed profiles are the first block (they are on Playing too, in the player's own block), the actions of your own come after the sound
+        assert!(!parts(Screen::Playing, idle).contains(&YourProfiles) && !parts(Screen::Playing, idle).contains(&Limits) && !parts(Screen::Playing, idle).contains(&SoundProfiles));
     }
 
     #[test]

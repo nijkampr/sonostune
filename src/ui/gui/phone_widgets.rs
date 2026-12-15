@@ -449,6 +449,29 @@ pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
     r
 }
 
+/// A row with a name at the left (it wraps when it is long) and a word with a line under it at the right, for something to do with that name
+/// (Remove). At least 48 points tall. The returned response is the word's; a screen reader hears `about` for it, which names what it is about.
+pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str) -> Response {
+    let width = ui.available_width();
+    let ag = galley(ui, prose_sized(action, 16.0).color(PAPER), None);
+    let room = ag.size().x.max(TOUCH);
+    let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - room - 12.0).max(24.0)));
+    let height = (ng.size().y + 16.0).max(TOUCH);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let hit = Rect::from_min_size(egui::pos2(rect.right() - room, rect.top()), egui::vec2(room, height));
+    let r = ui.interact(hit, ui.make_persistent_id(("name-action", name)), Sense::click());
+    let painter = ui.painter();
+    painter.galley(egui::pos2(rect.left(), rect.center().y - ng.size().y / 2.0), ng, PAPER);
+    let at = egui::pos2(rect.right() - ag.size().x, rect.center().y - ag.size().y / 2.0);
+    painter.hline(at.x..=at.x + ag.size().x, at.y + ag.size().y + 3.0, Stroke::new(1.0, if r.is_pointer_button_down_on() { PAPER } else { EDGE }));
+    painter.galley(at, ag, PAPER);
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    focus_ring(ui, &r, hit);
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, about));
+    r
+}
+
 /// A button as wide as the screen with its words at the left: outlined in EDGE, so the outline is a line a person can see.
 pub fn button(ui: &mut egui::Ui, label: &str) -> Response {
     let width = ui.available_width();

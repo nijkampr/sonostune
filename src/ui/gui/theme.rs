@@ -232,8 +232,12 @@ fn heading(ui: &mut egui::Ui, fold: Option<bool>, title: &str, right: Option<Ric
         }
         name = Some(ui.add(egui::Label::new(mono(title)).wrap().sense(title_sense)));
     };
+    // a heading that only names a part is as tall as a line of text, also on the phone where every control is 48: the empty band of a touch
+    // sized row above and below it made a large gap after it. One that folds is pressed, and keeps the room for a finger.
+    let line = if fold.is_none() { ui.spacing().interact_size.y.min(26.0) } else { ui.spacing().interact_size.y };
     if side_by_side {
         ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = line;
             show_title(ui);
             if let Some(r) = right {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -242,7 +246,10 @@ fn heading(ui: &mut egui::Ui, fold: Option<bool>, title: &str, right: Option<Ric
             }
         });
     } else {
-        ui.horizontal(&mut show_title);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = line;
+            show_title(ui);
+        });
         if let Some(r) = right {
             ui.add(egui::Label::new(r).wrap());
         }

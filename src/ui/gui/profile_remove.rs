@@ -1,10 +1,12 @@
 //! Removing a profile you saved, from the computer window: a small x kept with each saved name, and the question before it goes.
-//! The phone's Sound screen has its own place for this, so the x is only drawn from the width where the computer's layout
-//! starts. What removing does (and refuses) is all in `control::remove_profile`; this file only asks and shows.
+//! The phone's Sound screen has its own place for this (a Remove beside each saved name, which opens the same question with `ask`),
+//! so the x is only drawn from the width where the computer's layout starts. What removing does (and refuses) is all in
+//! `control::remove_profile`; this file only asks and shows.
 
 use eframe::egui;
 
 use super::phone::{self, Shell};
+use super::phone_widgets;
 use super::theme::{button_room, mono_sized, toggle, MUTED};
 use crate::i18n::msg;
 
@@ -64,6 +66,24 @@ impl Remove {
         picked
     }
 
+    /// Open the question for this name from somewhere else (the phone's Remove). `back_to` is the widget that gets the focus back when
+    /// the question is closed with Keep.
+    pub fn ask(&mut self, name: &str, back_to: egui::Id) {
+        self.asking = Some(Ask { name: name.to_string(), back_to, focused: false });
+    }
+
+    /// Is the question up? Back closes it (the answer is Keep).
+    pub fn is_open(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// Close the question with the answer Keep, as the phone's Back does.
+    pub fn close(&mut self) {
+        if let Some(ask) = self.asking.take() {
+            self.refocus = Some(ask.back_to);
+        }
+    }
+
     /// The question while there is one, over a backdrop that takes every press: nothing behind it can be reached. The name of
     /// the profile when the answer is Remove. Keep, Escape and a press outside all keep it. Focus starts on Keep, so Enter is safe,
     /// and goes back to the x when the question closes.
@@ -71,11 +91,23 @@ impl Remove {
         let ask = self.asking.as_mut()?;
         let name = ask.name.clone();
         let mut answer = None;
+        let phone = phone::shell_for(ctx.content_rect().width()) == Shell::Phone;
         let modal = egui::Modal::new(egui::Id::unique(egui::IdSalt::new("remove-saved-profile"))).show(ctx, |ui| {
             ui.heading(msg!("window-profile-remove-title"));
             ui.add_space(4.0);
             ui.label(msg!("window-profile-remove-question", name = name.as_str()));
             ui.add_space(8.0);
+            if phone {
+                // a finger: two buttons as wide as the question, 48 tall, Keep first (no key goes to a button here, so nothing is focused)
+                if phone_widgets::button(ui, &msg!("window-profile-keep-it")).clicked() {
+                    answer = Some(false);
+                }
+                ui.add_space(8.0);
+                if phone_widgets::button(ui, &msg!("window-profile-remove-it")).clicked() {
+                    answer = Some(true);
+                }
+                return;
+            }
             ui.horizontal(|ui| {
                 if toggle(ui, &msg!("window-profile-remove-it"), false).clicked() {
                     answer = Some(true);

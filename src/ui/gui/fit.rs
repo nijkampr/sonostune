@@ -1629,3 +1629,215 @@ fn the_bar_and_the_small_player(app: &mut super::App) -> Vec<String> {
     session_of(app).scroll_to(None);
     problems
 }
+
+// --- Sound, final (#284): the profiles first, own profiles removed after a question, the name box that keeps its keyboard
+
+/// The most that may stand empty between a heading and the first line under it, in points.
+const GAP_AFTER_HEADING: f32 = 40.0;
+
+fn portrait() -> super::shell::Insets {
+    super::shell::Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 }
+}
+
+/// Press and let go on the middle of the control a screen reader knows by this name, as a finger does, and draw until the window has settled.
+fn finger(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), frame: &narrow::Frame, name: &str) -> Option<narrow::Frame> {
+    let b = named(frame, name).and_then(|n| n.bounds())?;
+    Some(finger_at(window, app, dp, egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)))
+}
+
+fn finger_at(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), at: egui::Pos2) -> narrow::Frame {
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+        session_of(app).logic(window.context());
+        window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+    }
+    drawn(window, app, dp, 4)
+}
+
+/// Draw frames the way the window does: what the session does between two frames (Back, what the worker answered), then the page.
+fn drawn(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), frames: usize) -> narrow::Frame {
+    let mut frame = None;
+    for _ in 0..frames.max(1) {
+        session_of(app).logic(window.context());
+        frame = Some(window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui)));
+    }
+    frame.unwrap()
+}
+
+/// Draw until `done` says yes of what is drawn (the worker answers a command a moment later), for at most 5 seconds.
+fn until_drawn(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), done: impl Fn(&narrow::Frame, &mut Session) -> bool) -> narrow::Frame {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let frame = drawn(window, app, dp, 2);
+        if done(&frame, session_of(app)) || Instant::now() > end {
+            return frame;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn top_of(frame: &narrow::Frame, name: &str) -> Option<f32> {
+    named(frame, name).and_then(|n| n.bounds()).map(|b| b.y0 as f32)
+}
+
+fn sound_app(own: &[&str]) -> (egui::Context, super::App) {
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let store = super::store();
+    for name in own {
+        store.save_profile(name, &Sound::default()).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Sound);
+    (ctx, app)
+}
+
+#[test]
+fn sound_has_the_profiles_first_and_removes_one_of_your_own_only_after_a_question() {
+    in_a_copy_of_the_program("sound_has_the_profiles_first_and_removes_one_of_your_own_only_after_a_question", sound_removes);
+}
+
+fn sound_removes() {
+    let (_ctx, mut app) = sound_app(&["Own 0", "Own 1"]);
+    let store = super::store();
+    let mut problems = Vec::new();
+    // a window as tall as the page, so every control is in the tree
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let (film, own, bass, loudness, save, remove, ceiling) = (
+        top_of(&frame, "film"),
+        top_of(&frame, "Own 0"),
+        top_of(&frame, &msg!("window-setting-bass")),
+        top_of(&frame, &msg!("window-mode-loudness")),
+        top_of(&frame, &msg!("window-phone-save-sound")),
+        top_of(&frame, &msg!("window-profile-remove-tip", name = "Own 0")),
+        top_of(&frame, &msg!("window-ceiling")),
+    );
+    match (film, own, bass, loudness, save, remove, ceiling) {
+        (Some(film), Some(own), Some(bass), Some(loudness), Some(save), Some(remove), Some(ceiling)) => {
+            if !(film < bass && own < bass && bass < loudness && loudness < save && save < remove && remove < ceiling) {
+                problems.push(format!("Sound is not in the order profiles, sliders, switches, save, remove, limits: {film} {own} {bass} {loudness} {save} {remove} {ceiling}"));
+            }
+        }
+        other => problems.push(format!("Sound lacks a part: {other:?}")),
+    }
+    // the share line has the phone's short name, not the computer's long one
+    if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-phone-share-title"))) || frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-share-title"))) {
+        problems.push("the share line on Sound is not the short one".to_string());
+    }
+    // no large empty gap under the equaliser's heading: the first slider's name follows it closely
+    let flat = msg!("window-eq-flat");
+    match frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&flat)) {
+        Some((r, _)) => {
+            let next = frame.words.iter().filter(|(w, _)| w.top() >= r.bottom() - 0.5).map(|(w, _)| w.top()).fold(f32::MAX, f32::min);
+            if next - r.bottom() > GAP_AFTER_HEADING {
+                problems.push(format!("a gap of {} points under the equaliser's heading", next - r.bottom()));
+            }
+        }
+        None => problems.push("no '0 = flat' on Sound".to_string()),
+    }
+    // Remove asks first, and Keep keeps
+    let ask = msg!("window-profile-remove-tip", name = "Own 0");
+    let keep = msg!("window-profile-keep-it");
+    let frame = finger(&window, &mut app, dp, &frame, &ask).unwrap_or(frame);
+    if named(&frame, &keep).is_none() || !session_of(&mut app).removing_asked() {
+        problems.push("a tap on Remove put no question up".to_string());
+    }
+    if store.saved_profiles().len() != 2 {
+        problems.push("the profile went before the question was answered".to_string());
+    }
+    let frame = finger(&window, &mut app, dp, &frame, &keep).unwrap_or(frame);
+    if named(&frame, &keep).is_some() || store.saved_profiles().len() != 2 {
+        problems.push("Keep did not close the question and keep the profile".to_string());
+    }
+    // Back closes the question and stays on Sound
+    let frame = finger(&window, &mut app, dp, &frame, &ask).unwrap_or(frame);
+    let was = session_of(&mut app).removing_asked();
+    let pressed = super::back::press();
+    let frame_after_back = until_drawn(&window, &mut app, dp, |_, s| !s.removing_asked());
+    if !was || session_of(&mut app).removing_asked() || session_of(&mut app).screen() != Screen::Sound || store.saved_profiles().len() != 2 {
+        problems.push(format!("Back did not close the question and stay on Sound (asked {was}, pressed {pressed}, still asked {}, screen {:?}, profiles {:?})", session_of(&mut app).removing_asked(), session_of(&mut app).screen(), store.saved_profiles()));
+    }
+    drop(frame);
+    // Remove removes it, and the buttons follow
+    let frame = finger(&window, &mut app, dp, &frame_after_back, &ask).unwrap_or(frame_after_back);
+    let remove_it = msg!("window-profile-remove-it");
+    let _ = finger(&window, &mut app, dp, &frame, &remove_it);
+    let frame = until_drawn(&window, &mut app, dp, |f, _| named(f, "Own 0").is_none());
+    if store.saved_profiles() != ["Own 1"] || named(&frame, "Own 0").is_some() || named(&frame, "Own 1").is_none() {
+        problems.push(format!("Remove left {:?}", store.saved_profiles()));
+    }
+    // a profile a rule uses is not asked about, and the refusal names the rule, under its row
+    crate::app::auto::add(&*store, &["music", "Own 1"]).unwrap();
+    let refusal = crate::app::control::can_remove_profile(&*store, "Own 1").unwrap_err().to_string();
+    let ask1 = msg!("window-profile-remove-tip", name = "Own 1");
+    let frame = finger(&window, &mut app, dp, &frame, &ask1).unwrap_or(frame);
+    if named(&frame, &keep).is_some() || session_of(&mut app).removing_asked() {
+        problems.push("a profile that a rule uses was asked about".to_string());
+    }
+    if !frame.words.iter().any(|(_, t)| *t == refusal) {
+        problems.push(format!("the refusal is not under the row: {refusal:?}"));
+    }
+    if store.saved_profiles() != ["Own 1"] {
+        problems.push("the profile that a rule uses was removed".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_name_box_on_sound_keeps_its_keyboard_when_profiles_come_and_go_and_an_announcement_holds_the_room() {
+    in_a_copy_of_the_program("the_name_box_on_sound_keeps_its_keyboard_when_profiles_come_and_go_and_an_announcement_holds_the_room", sound_focus_and_hold);
+}
+
+fn sound_focus_and_hold() {
+    use egui::accesskit::Role;
+    let (_ctx, mut app) = sound_app(&[]);
+    let mut problems = Vec::new();
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let Some(b) = frame.nodes.iter().find(|n| n.role() == Role::TextInput).and_then(|n| n.bounds()) else { panic!("the name box is not on Sound") };
+    let frame = finger_at(&window, &mut app, dp, egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+    let focused = window.context().memory(|m| m.focused());
+    if focused.is_none() {
+        problems.push("a tap on the name box did not focus it".to_string());
+    }
+    // own profiles come (a rule, the other window or the command line saved some) above and around the box, and the box keeps what it had
+    session_of(&mut app).pretend_saved(&["Own 0", "Own 1", "Own 2", "Own 3", "Own 4"]);
+    let frame = drawn(&window, &mut app, dp, 3);
+    if named(&frame, "Own 4").is_none() {
+        problems.push("the profiles that came are not on Sound".to_string());
+    }
+    if window.context().memory(|m| m.focused()) != focused {
+        problems.push("profiles that came took the focus from the name box".to_string());
+    }
+    session_of(&mut app).pretend_saved(&["Own 1"]);
+    let _ = drawn(&window, &mut app, dp, 3);
+    if window.context().memory(|m| m.focused()) != focused {
+        problems.push("profiles that went took the focus from the name box".to_string());
+    }
+    // while an announcement holds the room nothing that changes the speaker answers: a profile, a slider, a switch, Undo
+    session_of(&mut app).pretend_announcing(true);
+    let frame = drawn(&window, &mut app, dp, 3);
+    let before = session_of(&mut app).changes_made();
+    let bass_up = msg!("window-slider-higher", name = msg!("window-setting-bass"));
+    for name in ["film".to_string(), "Own 1".to_string(), bass_up, msg!("window-mode-loudness"), msg!("window-undo")] {
+        let Some(f) = finger(&window, &mut app, dp, &frame, &name) else {
+            problems.push(format!("{name:?} is not on Sound"));
+            continue;
+        };
+        drop(f);
+    }
+    if session_of(&mut app).changes_made() != before {
+        problems.push("a control changed the speaker while an announcement held the room".to_string());
+    }
+    session_of(&mut app).pretend_announcing(false);
+    let frame = drawn(&window, &mut app, dp, 3);
+    let _ = finger(&window, &mut app, dp, &frame, "film");
+    if session_of(&mut app).changes_made() == before {
+        problems.push("the profile did not answer once the room was free".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

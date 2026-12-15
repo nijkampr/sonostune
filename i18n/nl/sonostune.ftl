@@ -332,6 +332,8 @@ window-profile-remove-it = Verwijder
 window-profile-keep-it = Laat staan
 # { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
 window-profile-remove-tip = Verwijder { $name }
+window-phone-your-profiles = Je profielen
+window-phone-save-sound = Dit geluid bewaren
 
 # --- automatic profiles
 
@@ -3577,6 +3579,7 @@ share-imported-nothing = '{ $name }' is bewaard. Deze kamer heeft geen van de in
 qr-too-long = Dat profiel is te lang voor een code. Stuur de tekst ervan.
 
 window-share-title = profiel delen (kopieert de tekst ervan)
+window-phone-share-title = Een profiel delen
 window-share-tip = Kopieer dit profiel als tekst die je naar iemand kunt sturen
 # { $name } is the name of a profile.
 window-share-copied = '{ $name }' is gekopieerd. Plak het in een bericht, of in sonostune op een andere computer of telefoon.

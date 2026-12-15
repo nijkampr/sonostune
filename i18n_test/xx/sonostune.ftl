@@ -333,6 +333,8 @@ window-profile-remove-it = xx: Remove
 window-profile-keep-it = xx: Keep
 # { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
 window-profile-remove-tip = xx: Remove { $name }
+window-phone-your-profiles = xx: Your profiles
+window-phone-save-sound = xx: Save this sound
 
 # --- automatic profiles
 
@@ -3579,6 +3581,7 @@ share-imported-nothing = xx: Saved '{ $name }'. This room has none of its settin
 qr-too-long = xx: That profile is too long to fit in a code. Send its text instead.
 
 window-share-title = xx: share a profile (copies its text and shows a code)
+window-phone-share-title = xx: Share a profile
 window-share-tip = xx: Copy this profile as a text you can send to someone
 # { $name } is the name of a profile.
 window-share-copied = xx: Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.

@@ -236,6 +236,9 @@ pub struct Reply {
     pub toggle_check: bool,
 }
 
+/// The profiles of your own that `SONOSTUNE_LOOK=own` shows (on Playing and on Sound).
+pub const OWN_FOR_PICTURE: [&str; 5] = ["Evening", "Cooking", "Friends round", "Sunday morning", "Late film"];
+
 /// Make the screen look like a state the demo does not have, for a picture (`SONOSTUNE_LOOK=tv,muted,own,notice`, only with `SONOSTUNE_SHOT`). The
 /// words: tv, nothing, loading, gone, muted, own (five made-up profiles of your own, never saved) and notice.
 pub fn look_for_picture(m: &mut Model, looks: &[String]) {
@@ -270,7 +273,7 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
                     v.muted = true;
                 }
             }
-            "own" => m.profiles.extend(["Evening", "Cooking", "Friends round", "Sunday morning", "Late film"].map(String::from)),
+            "own" => m.profiles.extend(OWN_FOR_PICTURE.map(String::from)),
             "notice" => m.notice = Some(msg!("window-profile-changed", name = "Sunday morning")),
             _ => {}
         }
