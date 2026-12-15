@@ -75,7 +75,7 @@ impl Moved {
 pub enum BandsChanged {
     /// No band changed.
     None,
-    /// Some did, but spread out, not far beyond their noise and not more than luck gives with this many bands: no clear change.
+    /// Some did, but too few to rule out luck: no three neighbours moved the same way, none far beyond its noise, and no more than luck gives with this many bands: no clear change.
     Chance,
     /// Neighbouring bands moved the same way, or a band moved far beyond its noise, or more bands moved than luck gives.
     Clear,

@@ -611,8 +611,8 @@ window-chart-summary = { $bands ->
   }
 # { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when the bands that moved are spread out and no more than luck gives. Shown with the next message.
 window-chart-summary-chance = xx: { $bands ->
-    [one] xx: No clear change. { $real } of { $bands } band moved by more than the measurement noise (±{ $noise } dB), which can be chance.
-   *[other] xx: No clear change. { $real } of { $bands } bands moved by more than the measurement noise (±{ $noise } dB), but they are spread out, which can be chance alone.
+    [one] xx: No clear change. { $real } of { $bands } band moved by more than the measurement noise (±{ $noise } dB), which is too few to rule out chance. Measure again: if the same band moves again, the change is real.
+   *[other] xx: No clear change. { $real } of { $bands } bands moved by more than the measurement noise (±{ $noise } dB), which is too few to rule out chance. Measure again: if the same bands move again, the change is real.
   }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
@@ -1249,7 +1249,7 @@ compare-wobble-3 = xx: Wobble: how much a measurement differs from itself when n
 compare-wobble-4 = xx: A band is marked when it differs by more than the wobble of both measurements together.
 compare-wobble-5 = xx: A difference smaller than the wobble can still be real.
 compare-wobble-6 = xx: With this many bands, one or two can be marked by chance.
-compare-wobble-7 = xx: Trust a change that shows up in neighbouring bands, or again in a new measurement.
+compare-wobble-7 = xx: Trust a change that shows up in three or more neighbouring bands, or again in a new measurement.
 compare-wobble-8 = xx: For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.
 compare-which-on = xx: with Trueplay on (what you hear now)
 compare-which-off = xx: with Trueplay off (the room itself)
@@ -1284,7 +1284,7 @@ compare-no-change = xx: No band changed enough to count.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = xx: { $list }, and no other band changed enough to count.
 # Said after the changes of a comparison when the bands that changed are spread out, none far beyond the noise, and no more than luck gives.
-compare-chance-note = xx: These changes are small and spread out, so they can be chance. Measure again before you act on them.
+compare-chance-note = xx: Too few bands changed to rule out chance. Measure again: if the same bands change again, the change is real.
 # Frequencies. { $value } is a number.
 compare-hz = xx: { $value } Hz
 compare-khz = xx: { $value } kHz
@@ -3215,7 +3215,7 @@ cli-curve-quiet = xx: too quiet to tell
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = xx: { $changed } of { $total } bands changed by more than the measurement's own noise (±{ $db } dB, from playing the same setting twice)
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when the bands that moved are spread out and no more than luck gives.
-cli-curve-summary-chance = xx: No clear change: { $changed } of { $total } bands moved by more than the measurement's own noise (±{ $db } dB), but they are spread out, and that can happen by chance alone.
+cli-curve-summary-chance = xx: No clear change: { $changed } of { $total } bands moved by more than the measurement's own noise (±{ $db } dB), which is too few to rule out chance. Measure again: if the same bands move again, the change is real.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = xx: overall level change { $db } dB
@@ -4501,7 +4501,10 @@ demo-no-hold = xx: The demo can't wait for hours. Leave out --for to try the pro
 # { $min } and { $max } are numbers.
 blind-bad-rounds = xx: The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
 # { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
-blind-too-few-rounds = xx: { $rounds } rounds is too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+blind-too-few-rounds = xx: { $rounds ->
+    [one] { $rounds } round is too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+   *[other] { $rounds } rounds are too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+  }
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = xx: { $name } can't be compared this way. These can: { $list }. Pick one of them, for example { $command }. The words to type are in { $help }. Then try again.
 # { $name } is a setting that is on or off.
@@ -4544,7 +4547,7 @@ blind-winner = xx: You preferred { $name } at { $value }.
 blind-no-winner-stopped = xx: You stopped early, so there is no winner.
 blind-no-winner-tie = xx: It was a tie, so there is no winner.
 # { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when a lead like that can easily come from luck.
-blind-no-preference = xx: No clear preference. { $votes } of { $of } votes went to { $value }, and a lead that small can happen by luck alone. Run the test again with more rounds, or trust your ears.
+blind-no-preference = xx: No clear preference. { $votes } of { $of } votes went to { $value }, which is too few votes to rule out luck. Run the test again with more rounds, or trust your ears.
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = xx: { $name } stays at { $value }. To go back to { $was }, run { $command }.
 # { $name } is a setting and { $was } the value it is back to.

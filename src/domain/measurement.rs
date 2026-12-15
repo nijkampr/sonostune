@@ -722,6 +722,26 @@ mod tests {
         }
     }
 
+    /// How often runs without a change show two neighbouring bands that moved the same way (a pair is below the run of three
+    /// that counts as a change), and how often the summary says "no clear change" for them. Slow, like the one above.
+    #[test]
+    #[ignore]
+    fn two_neighbours_in_runs_without_a_change() {
+        let trials = 500u64;
+        for (secs, amp) in [(3, 0.2f32), (3, 0.5), (6, 0.2)] {
+            for pairs in [2, 3, 4] {
+                let (mut pair, mut said) = (0, 0);
+                for t in 0..trials {
+                    let c = run_without_a_change(pairs, secs, amp, 1000 * pairs as u64 + 7 * t);
+                    let s: Vec<i8> = c.bands.iter().map(|b| if b.significant(c.offset_db) { if b.diff_db - c.offset_db > 0.0 { 1 } else { -1 } } else { 0 }).collect();
+                    pair += s.windows(2).any(|w| w[0] != 0 && w[0] == w[1]) as usize;
+                    said += (c.bands_changed().1 == crate::domain::chance::BandsChanged::Chance) as usize;
+                }
+                eprintln!("NEIGHBOURS secs {secs} amp {amp} pairs {pairs}: a pair of neighbours in {:.3} of runs, 'no clear change' said in {:.3}", pair as f64 / trials as f64, said as f64 / trials as f64);
+            }
+        }
+    }
+
     #[test]
     fn the_room_noise_is_taken_out_before_the_difference_is_read() {
         // white noise at 0.02 through the speaker, the same noise from the room: the room is as loud as the speaker. The

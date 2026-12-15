@@ -200,7 +200,7 @@ impl Comparison {
         out
     }
 
-    /// True when some bands count but they are spread out and no more than luck gives among the bands that could be judged.
+    /// True when some bands count but too few to rule out luck: no three neighbours, none far beyond its noise, and no more than luck gives among the bands that could be judged.
     pub fn changes_within_chance(&self) -> bool {
         self.bands_changed().1 == super::chance::BandsChanged::Chance
     }
@@ -342,7 +342,7 @@ mod tests {
         let small = compare(&before, &room(|h| if h < 70.0 { 1.8 } else { 0.0 }), Which::TrueplayOn);
         assert!(small.changes_within_chance());
         let said = small.summary();
-        assert!(said.starts_with("Bass around 63 Hz is 2 dB louder") && said.ends_with("so they can be chance. Measure again before you act on them."), "{said}");
+        assert!(said.starts_with("Bass around 63 Hz is 2 dB louder") && said.ends_with("Too few bands changed to rule out chance. Measure again: if the same bands change again, the change is real."), "{said}");
         assert!(!said.contains("no clear change"), "the note must not contradict the sentence before it: {said}");
         // 4 dB is more than five times the wobble: a change on its own
         let big = compare(&before, &room(|h| if h < 70.0 { 4.0 } else { 0.0 }), Which::TrueplayOn);

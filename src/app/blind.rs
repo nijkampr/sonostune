@@ -800,11 +800,14 @@ mod tests {
     fn the_rounds_and_the_values_are_checked_before_the_speaker_is_asked() {
         let (sp, store) = (playing(), MemStore::default());
         let c = loudness();
-        for bad in [0, 2, 11, 100] {
+        for bad in [0, 1, 2, 11, 100] {
             let e = blind(&*sp, &store, &opts(c, bad, 1), &AtomicBool::new(false), &mut script(&sp, c, 1, bad), &mut |_| {}).unwrap_err().to_string();
             assert!(e.contains("5 to 10") && e.contains("try again"), "{bad}: {e}");
             assert_eq!(e.contains("by luck"), bad < 5, "only a number too low says why: {bad}: {e}");
         }
+        let one = check_rounds(1).unwrap_err();
+        assert!(one.starts_with("1 round is too few") && !one.contains("1 rounds"), "{one}");
+        assert!(check_rounds(2).unwrap_err().starts_with("2 rounds are too few"));
         assert!(check_rounds(5).is_ok() && check_rounds(4).is_err() && check_rounds(3).is_err() && check_rounds(10).is_ok());
         assert_eq!(sp.reads(), 0, "the speaker was never read");
         let same = Change { setting: Setting::Loudness, first: Value::On(true), second: Value::On(true) };

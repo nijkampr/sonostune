@@ -129,43 +129,62 @@ pub fn judge(now: i64, runs: &[(i64, Curve)]) -> Report {
         }
         rows.sort_by_key(|r| r.level);
     }
-    let verdict = if hz.len() < MIN_BANDS { Verdict::TooFew } else { verdict_over_roll_offs(&hz, &rows) };
+    let (verdict, shown) = if hz.len() < MIN_BANDS { (Verdict::TooFew, None) } else { verdict_over_roll_offs(&hz, &rows) };
+    if let Some(corner) = shown {
+        // the table shows the unevenness the named win was measured on
+        let at_corner = unrolled(&hz, &rows, ROLL_OFF_CORNERS_HZ[corner]);
+        for (row, u) in rows.iter_mut().zip(at_corner) {
+            row.uneven_db = u.uneven_db;
+        }
+    }
     Report { hz, rows, verdict }
+}
+
+/// The rows as they would be if the microphone rolled off like this: its roll-off taken back out of every shape.
+fn unrolled(hz: &[f64], rows: &[Row], corner: f64) -> Vec<Row> {
+    rows.iter()
+        .map(|r| {
+            let levels: Vec<f64> = r.shape_db.iter().zip(hz).map(|(s, h)| s - roll_off_db(corner, *h)).collect();
+            let mean = levels.iter().sum::<f64>() / levels.len().max(1) as f64;
+            let uneven = (levels.iter().map(|l| (l - mean) * (l - mean)).sum::<f64>() / levels.len().max(1) as f64).sqrt();
+            Row { uneven_db: uneven, ..r.clone() }
+        })
+        .collect()
 }
 
 /// The verdict for every roll-off of the microphone in the range, put together. One level that is clearly flattest under all of
 /// them is named. When a clear winner is there under some roll-off but the flattest level moves with it, the microphone may
-/// explain the difference. When no roll-off gives a clear winner, the measurement is simply too wobbly.
-fn verdict_over_roll_offs(hz: &[f64], rows: &[Row]) -> Verdict {
+/// explain the difference. When no roll-off gives a clear winner, the measurement is simply too wobbly. With a named level
+/// comes the corner (an index into `ROLL_OFF_CORNERS_HZ`) whose win is the narrowest: that is where `better_db` comes
+/// from, so the table shows the unevenness of that roll-off too.
+fn verdict_over_roll_offs(hz: &[f64], rows: &[Row]) -> (Verdict, Option<usize>) {
     let mut results: Vec<(Verdict, usize)> = Vec::new();
     for corner in ROLL_OFF_CORNERS_HZ {
-        // what the room would look like if the microphone rolled off like this: its roll-off taken back out
-        let unrolled: Vec<Row> = rows
-            .iter()
-            .map(|r| {
-                let levels: Vec<f64> = r.shape_db.iter().zip(hz).map(|(s, h)| s - roll_off_db(corner, *h)).collect();
-                let mean = levels.iter().sum::<f64>() / levels.len().max(1) as f64;
-                let uneven = (levels.iter().map(|l| (l - mean) * (l - mean)).sum::<f64>() / levels.len().max(1) as f64).sqrt();
-                Row { uneven_db: uneven, ..r.clone() }
-            })
-            .collect();
+        let unrolled = unrolled(hz, rows, corner);
         let best = unrolled.iter().enumerate().min_by(|a, b| a.1.uneven_db.total_cmp(&b.1.uneven_db)).map(|(i, _)| i).unwrap_or(0);
         results.push((verdict(&unrolled), best));
     }
     let clear: Vec<usize> = results.iter().filter_map(|(v, _)| if let Verdict::Clear { index, .. } = v { Some(*index) } else { None }).collect();
     if clear.len() == results.len() && clear.windows(2).all(|w| w[0] == w[1]) {
-        let better = results.iter().filter_map(|(v, _)| if let Verdict::Clear { better_db, .. } = v { Some(*better_db) } else { None }).fold(f64::INFINITY, f64::min);
-        return Verdict::Clear { index: clear[0], better_db: better };
+        let mut narrowest = (f64::INFINITY, 0);
+        for (c, (v, _)) in results.iter().enumerate() {
+            if let Verdict::Clear { better_db, .. } = v {
+                if *better_db < narrowest.0 {
+                    narrowest = (*better_db, c);
+                }
+            }
+        }
+        return (Verdict::Clear { index: clear[0], better_db: narrowest.0 }, Some(narrowest.1));
     }
     if clear.is_empty() {
-        return Verdict::NoClear;
+        return (Verdict::NoClear, None);
     }
     let (from, to) = results.iter().fold((usize::MAX, 0), |(lo, hi), (_, best)| (lo.min(*best), hi.max(*best)));
     if from == to {
         // the same level is the flattest every time, but not clearly so under every roll-off: too close to call
-        return Verdict::NoClear;
+        return (Verdict::NoClear, None);
     }
-    Verdict::Mic { from, to }
+    (Verdict::Mic { from, to }, None)
 }
 
 fn verdict(rows: &[Row]) -> Verdict {
@@ -309,6 +328,37 @@ mod tests {
                     v => panic!("{name} at {corner} Hz: {v:?}"),
                 }
             }
+        }
+    }
+
+    #[test]
+    fn six_clear_verdicts_that_name_different_levels_are_not_a_winner() {
+        // row k is a flat room as heard through a microphone that rolls off at corner k: under that corner it is the only
+        // flat one, clearly, so every corner has a clear winner, and each names another level
+        let hz: Vec<f64> = (0..13).map(|i| 50.0 * 2f64.powf(i as f64 / 11.0 * 1.585)).collect();
+        let rows: Vec<Row> = ROLL_OFF_CORNERS_HZ
+            .iter()
+            .enumerate()
+            .map(|(k, c)| {
+                let raw: Vec<f64> = hz.iter().map(|h| roll_off_db(*c, *h)).collect();
+                let mean = raw.iter().sum::<f64>() / raw.len() as f64;
+                Row { level: k as i64, now: k == 0, shape_db: raw.iter().map(|x| x - mean).collect(), wobble_db: vec![0.01; hz.len()], uneven_db: 0.0, wobble: 0.01 }
+            })
+            .collect();
+        for (k, corner) in ROLL_OFF_CORNERS_HZ.iter().enumerate() {
+            assert!(matches!(verdict(&unrolled(&hz, &rows, *corner)), Verdict::Clear { index, .. } if index == k), "corner {corner}");
+        }
+        assert_eq!(verdict_over_roll_offs(&hz, &rows).0, Verdict::Mic { from: 0, to: 5 });
+    }
+
+    #[test]
+    fn the_table_and_the_margin_come_from_the_same_roll_off() {
+        for corner in [0.0, 100.0] {
+            let r = heard(shelves()[3].1, 8.0, corner);
+            let Verdict::Clear { index, better_db } = r.verdict else { continue };
+            let best = r.rows[index].uneven_db;
+            let next = r.rows.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, x)| x.uneven_db).fold(f64::INFINITY, f64::min);
+            assert!((next - best - better_db).abs() < 1e-9, "{best} {next} {better_db}");
         }
     }
 

@@ -610,8 +610,8 @@ window-chart-summary = { $bands ->
   }
 # { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when the bands that moved are spread out and no more than luck gives. Shown with the next message.
 window-chart-summary-chance = { $bands ->
-    [one] Geen duidelijke verandering. { $real } van { $bands } band bewoog met meer dan de meetruis (±{ $noise } dB), en dat kan toeval zijn.
-   *[other] Geen duidelijke verandering. { $real } van { $bands } banden bewogen met meer dan de meetruis (±{ $noise } dB), maar ze liggen verspreid en dat kan puur toeval zijn.
+    [one] Geen duidelijke verandering. { $real } van { $bands } band bewoog met meer dan de meetruis (±{ $noise } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde band weer beweegt, is de verandering echt.
+   *[other] Geen duidelijke verandering. { $real } van { $bands } banden bewogen met meer dan de meetruis (±{ $noise } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer bewegen, is de verandering echt.
   }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
@@ -1248,7 +1248,7 @@ compare-wobble-3 = Schommeling: hoeveel een meting van zichzelf verschilt als er
 compare-wobble-4 = Een band wordt gemarkeerd als hij meer verschilt dan de schommeling van beide metingen samen.
 compare-wobble-5 = Een verschil dat kleiner is dan de schommeling kan toch echt zijn.
 compare-wobble-6 = Bij zoveel banden kunnen er een of twee bij toeval gemarkeerd zijn.
-compare-wobble-7 = Vertrouw een verandering die in naburige banden terugkomt, of opnieuw in een nieuwe meting.
+compare-wobble-7 = Vertrouw een verandering die in drie of meer naburige banden terugkomt, of opnieuw in een nieuwe meting.
 compare-wobble-8 = Meet voor een eerlijke vergelijking beide keren vanaf dezelfde plek, met de microfoon op dezelfde plek en hoogte.
 compare-which-on = met Trueplay aan (wat je nu hoort)
 compare-which-off = met Trueplay uit (de kamer zelf)
@@ -1283,7 +1283,7 @@ compare-no-change = Geen enkele band veranderde genoeg om mee te tellen.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = { $list }, en geen enkele andere band veranderde genoeg om mee te tellen.
 # Said after the changes of a comparison when the bands that changed are spread out, none far beyond the noise, and no more than luck gives.
-compare-chance-note = Deze veranderingen zijn klein en liggen verspreid, dus ze kunnen toeval zijn. Meet nog een keer voordat je er iets mee doet.
+compare-chance-note = Te weinig banden veranderden om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer veranderen, is de verandering echt.
 # Frequencies. { $value } is a number.
 compare-hz = { $value } Hz
 compare-khz = { $value } kHz
@@ -3211,7 +3211,7 @@ cli-curve-quiet = te zacht om te zeggen
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = { $changed } van { $total } banden veranderden met meer dan de eigen ruis van de meting (±{ $db } dB, uit twee keer dezelfde instelling spelen)
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when the bands that moved are spread out and no more than luck gives.
-cli-curve-summary-chance = Geen duidelijke verandering: { $changed } van { $total } banden bewogen met meer dan de eigen ruis van de meting (±{ $db } dB), maar ze liggen verspreid en dat kan puur toeval zijn.
+cli-curve-summary-chance = Geen duidelijke verandering: { $changed } van { $total } banden bewogen met meer dan de eigen ruis van de meting (±{ $db } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer bewegen, is de verandering echt.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = verandering van het totale niveau { $db } dB
@@ -4512,7 +4512,10 @@ demo-no-hold = De demo kan geen uren wachten. Laat --for weg om het profiel nu t
 # { $min } and { $max } are numbers.
 blind-bad-rounds = Het aantal rondes loopt van { $min } tot { $max }. Kies een getal in dat bereik en probeer het opnieuw.
 # { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
-blind-too-few-rounds = { $rounds } rondes is te weinig: bij zo weinig kan het puur toeval zijn dat alle antwoorden dezelfde kant op gaan, dus de test zou je niets kunnen vertellen. Kies een getal van { $min } tot { $max } en probeer het opnieuw.
+blind-too-few-rounds = { $rounds ->
+    [one] { $rounds } ronde is te weinig: bij zo weinig kan het puur toeval zijn dat alle antwoorden dezelfde kant op gaan, dus de test zou je niets kunnen vertellen. Kies een getal van { $min } tot { $max } en probeer het opnieuw.
+   *[other] { $rounds } rondes zijn te weinig: bij zo weinig kan het puur toeval zijn dat alle antwoorden dezelfde kant op gaan, dus de test zou je niets kunnen vertellen. Kies een getal van { $min } tot { $max } en probeer het opnieuw.
+  }
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = { $name } kan niet op deze manier worden vergeleken. Deze wel: { $list }. Kies er een, bijvoorbeeld { $command }. De woorden om te typen staan in { $help }. Probeer het daarna opnieuw.
 # { $name } is a setting that is on or off.
@@ -4555,7 +4558,7 @@ blind-winner = Je gaf de voorkeur aan { $name } op { $value }.
 blind-no-winner-stopped = Je stopte eerder, dus er is geen winnaar.
 blind-no-winner-tie = Het was gelijk, dus er is geen winnaar.
 # { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when a lead like that can easily come from luck.
-blind-no-preference = Geen duidelijke voorkeur. { $votes } van { $of } stemmen gingen naar { $value }, en zo'n kleine voorsprong kan puur toeval zijn. Doe de test opnieuw met meer rondes, of vertrouw op je oren.
+blind-no-preference = Geen duidelijke voorkeur. { $votes } van { $of } stemmen gingen naar { $value }, en dat zijn te weinig stemmen om toeval uit te sluiten. Doe de test opnieuw met meer rondes, of vertrouw op je oren.
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was }, voer je { $command } uit.
 # { $name } is a setting and { $was } the value it is back to.
