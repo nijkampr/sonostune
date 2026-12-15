@@ -4979,7 +4979,7 @@ fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winne
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let run = |extra: &[&str]| {
-        let mut args = vec!["--room", fake.addr.as_str(), "--json", "blind", "loudness", "--rounds", "3"];
+        let mut args = vec!["--room", fake.addr.as_str(), "--json", "blind", "loudness", "--rounds", "5"];
         args.extend_from_slice(extra);
         let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en")
             .args(&args)
@@ -4990,8 +4990,8 @@ fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winne
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // Enter after A, Enter after B, then the answer, three times
-        child.stdin.take().unwrap().write_all(b"\n\na\n\n\na\n\n\na\n").unwrap();
+        // Enter after A, Enter after B, then the answer, five times
+        child.stdin.take().unwrap().write_all(b"\n\na\n\n\na\n\n\na\n\n\na\n\n\na\n").unwrap();
         child.wait_with_output().unwrap()
     };
     assert_eq!(fake.get("Loudness"), "1");
@@ -5003,21 +5003,23 @@ fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winne
     assert_eq!(stdout.lines().count(), 1, "only the result on stdout: {stdout:?}");
     let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!((v["setting"].as_str(), v["kept"].as_bool(), v["stopped"].as_bool()), (Some("loudness"), Some(false), Some(false)));
-    assert_eq!(v["rounds"].as_array().unwrap().len(), 3);
-    assert_eq!(v["tally"]["first"], 2);
-    assert_eq!(v["tally"]["second"], 1);
-    assert_eq!(v["winner"], false);
+    assert_eq!(v["rounds"].as_array().unwrap().len(), 5);
+    assert_eq!(v["tally"]["first"], 3);
+    assert_eq!(v["tally"]["second"], 2);
+    // 3 of 5 can easily be luck: no preference is named, the lead is still given
+    assert_eq!((v["winner"].clone(), v["leading"].clone(), v["could_be_luck"].clone()), (serde_json::Value::Null, serde_json::json!(false), serde_json::json!(true)));
     assert_eq!(v["was"], true);
     let questions = String::from_utf8_lossy(&out.stderr).to_string();
-    assert!(questions.contains("Round 1 of 3") && questions.contains("Which sounded better?"), "{questions}");
+    assert!(questions.contains("Round 1 of 5") && questions.contains("Which sounded better?"), "{questions}");
     assert_eq!(fake.get("Loudness"), "1", "back to on");
 
-    // --keep: the winner (off) stays
+    // --keep: a lead that could be luck is not kept either (keeping a real winner is tested against the fake speaker in app/blind.rs)
     let out = run(&["--keep"]);
     let v: serde_json::Value = serde_json::from_str(&String::from_utf8(out.stdout.clone()).unwrap()).unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!((v["kept"].as_bool(), v["winner"].as_bool()), (Some(true), Some(false)));
-    assert_eq!(fake.get("Loudness"), "0", "the winner was kept");
+    assert_eq!((v["kept"].as_bool(), v["could_be_luck"].as_bool()), (Some(false), Some(true)));
+    assert!(v["winner"].is_null());
+    assert_eq!(fake.get("Loudness"), "1", "nothing was kept");
     let _ = std::fs::remove_dir_all(&home);
 }
 

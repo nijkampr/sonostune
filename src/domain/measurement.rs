@@ -26,6 +26,18 @@ use super::{Change, Setting, State, Value};
 
 pub const WAV_SR: u32 = 44_100;
 pub const NFFT: usize = 32_768;
+/// A pass counts as heard from this share of the time asked (see the per-pass check in `app::measure`).
+pub const HEARD_SHARE: f64 = 0.8;
+
+/// The shortest pass (seconds, to a tenth) that still gives the analysis one full window, for a microphone that listens at
+/// `rate` Hz. A pass shorter than this has no frames, and the answer would be "0 bands changed".
+pub fn least_pass_secs(rate: u32) -> f64 {
+    if rate == 0 {
+        return f64::INFINITY;
+    }
+    (NFFT as f64 / (HEARD_SHARE * f64::from(rate)) * 10.0).ceil() / 10.0
+}
+
 pub const LOWEST_HZ: f64 = 50.0;
 pub const HIGHEST_HZ: f64 = 16_500.0;
 /// The loudest a measurement plays, whatever the volume was left at.
@@ -143,6 +155,24 @@ impl Curve {
     /// The lowest frequency of [Curve::trusted].
     pub fn trusted_from(&self) -> Option<f64> {
         self.trusted().map(|t| t.from_hz)
+    }
+
+    /// How many bands changed by more than the measurement's own noise, and whether that picture (neighbours moving together,
+    /// or many bands) is more than luck gives.
+    pub fn bands_changed(&self) -> (usize, super::chance::BandsChanged) {
+        let moved: Vec<super::chance::Moved> = self
+            .bands
+            .iter()
+            .map(|b| {
+                let d = b.diff_db - self.offset_db;
+                if !b.significant(self.offset_db) {
+                    super::chance::Moved::NOT
+                } else {
+                    super::chance::Moved { sign: if d > 0.0 { 1 } else { -1 }, far: super::chance::is_far(d.abs(), b.ci_db) }
+                }
+            })
+            .collect();
+        super::chance::bands_changed(&moved, self.bands.len())
     }
 
     /// Median null-test error across bands with usable signal.
@@ -625,6 +655,169 @@ mod tests {
         let hiss = curve_of([500.0, 1000.0, 2000.0, 4000.0].iter().map(|&h| flat_band(h, 25.0, 5.0, 0.0)).collect());
         assert_eq!(hiss.trusted_from(), None);
         assert_eq!(curve_of(Vec::new()).trusted_from(), None);
+    }
+
+    /// A run in which nothing changed: the same pink noise every pass, with its own room noise on top each time, so what the
+    /// analysis finds is only what chance makes of the passes. `amp` is the room noise, `seed` picks the noise.
+    fn run_without_a_change(pairs: usize, secs: usize, amp: f32, seed: u64) -> Curve {
+        let sr = 48_000u32;
+        let n = sr as usize * secs;
+        let src = pink(n, sr);
+        let pass = |k: u64| -> Vec<f32> { src.iter().zip(white(n, seed * 131 + k + 1, amp)).map(|(a, b)| a + b).collect() };
+        let on: Vec<Vec<f32>> = (0..pairs as u64).map(|i| pass(2 * i)).collect();
+        let off: Vec<Vec<f32>> = (0..pairs as u64).map(|i| pass(2 * i + 1)).collect();
+        let bands = analyze(&on, &off, &white(n, seed * 131 + 99, 0.002), sr);
+        let offset_db = offset_of(&bands);
+        Curve {
+            bands,
+            offset_db,
+            pairs,
+            secs: secs as f64,
+            vol: 20,
+            mic: "Fake Mic".into(),
+            mic_sr: sr,
+            when: 1,
+            change: crate::domain::Change::trueplay(),
+            dials: Vec::new(),
+            software: String::new(),
+            room: String::new(),
+            seat: String::new(),
+            file: None,
+        }
+    }
+
+    /// How many of `trials` runs without a change are called a change by the summary of one measurement, and how many pairs of
+    /// them by `compare`. The same rule, run through the program's own analysis.
+    fn claims_without_a_change(pairs: usize, secs: usize, amp: f32, trials: u64) -> (usize, usize) {
+        use crate::domain::chance::BandsChanged::Clear;
+        let (mut one, mut two) = (0, 0);
+        for t in 0..trials {
+            let seed = 1000 * pairs as u64 + 7 * t;
+            let (a, b) = (run_without_a_change(pairs, secs, amp, seed), run_without_a_change(pairs, secs, amp, seed + 3_000_003));
+            one += (a.bands_changed().1 == Clear) as usize;
+            two += (crate::domain::compare::compare(&a, &b, crate::domain::compare::Which::TrueplayOn).bands_changed().1 == Clear) as usize;
+        }
+        (one, two)
+    }
+
+    #[test]
+    fn a_few_runs_without_a_change_are_rarely_called_a_change() {
+        // the shortest passes with plenty of room noise: the worst case. A few trials, so the bound is loose; the full run is below
+        for pairs in [2, 3, 4] {
+            let (one, two) = claims_without_a_change(pairs, 3, 0.5, 20);
+            assert!(one <= 3 && two <= 3, "{pairs} pairs: {one} and {two} of 20 called a change with none there");
+        }
+    }
+
+    /// The numbers in the doc of `chance::FAR_FACTOR`. Slow: run it with `cargo test --release -- --ignored claims_without`.
+    #[test]
+    #[ignore]
+    fn claims_without_a_change_in_1500_runs_of_each_kind() {
+        for (secs, amp) in [(3, 0.2f32), (3, 0.5), (6, 0.2)] {
+            for pairs in [2, 3, 4] {
+                let (one, two) = claims_without_a_change(pairs, secs, amp, 1500);
+                eprintln!("CLAIMS secs {secs} amp {amp} pairs {pairs}: measurement {:.4}, compare {:.4}", one as f64 / 1500.0, two as f64 / 1500.0);
+                assert!(one as f64 / 1500.0 <= 0.06 && two as f64 / 1500.0 <= 0.06, "{secs} s, noise {amp}, {pairs} pairs: {one} and {two} of 1500");
+            }
+        }
+    }
+
+    /// How often runs without a change show two neighbouring bands that moved the same way (a pair is below the run of three
+    /// that counts as a change), and how often the summary says "no clear change" for them. Slow, like the one above.
+    #[test]
+    #[ignore]
+    fn two_neighbours_in_runs_without_a_change() {
+        let trials = 500u64;
+        for (secs, amp) in [(3, 0.2f32), (3, 0.5), (6, 0.2)] {
+            for pairs in [2, 3, 4] {
+                let (mut pair, mut said) = (0, 0);
+                for t in 0..trials {
+                    let c = run_without_a_change(pairs, secs, amp, 1000 * pairs as u64 + 7 * t);
+                    let s: Vec<i8> = c.bands.iter().map(|b| if b.significant(c.offset_db) { if b.diff_db - c.offset_db > 0.0 { 1 } else { -1 } } else { 0 }).collect();
+                    pair += s.windows(2).any(|w| w[0] != 0 && w[0] == w[1]) as usize;
+                    said += (c.bands_changed().1 == crate::domain::chance::BandsChanged::Chance) as usize;
+                }
+                eprintln!("NEIGHBOURS secs {secs} amp {amp} pairs {pairs}: a pair of neighbours in {:.3} of runs, 'no clear change' said in {:.3}", pair as f64 / trials as f64, said as f64 / trials as f64);
+            }
+        }
+    }
+
+    #[test]
+    fn the_room_noise_is_taken_out_before_the_difference_is_read() {
+        // white noise at 0.02 through the speaker, the same noise from the room: the room is as loud as the speaker. The
+        // "on" passes have the speaker 6.02 dB louder (a factor of two). Without the room taken out, the difference would
+        // shrink to about 4 dB.
+        let sr = 48_000u32;
+        let n = sr as usize * 6;
+        let (mut on, mut off) = (Vec::new(), Vec::new());
+        for i in 0..3u64 {
+            let (a, b) = (white(n, 100 + i, 0.02), white(n, 200 + i, 0.02));
+            let room = white(n, 300 + i, 0.02);
+            let mix = |x: &[f32], k: f32| x.iter().zip(&room).map(|(x, r)| x * k + r).collect::<Vec<f32>>();
+            on.push(mix(&a, 2.0));
+            off.push(mix(&b, 1.0));
+        }
+        let bands = analyze(&on, &off, &white(n, 999, 0.02), sr);
+        let mid: Vec<&Band> = bands.iter().filter(|b| (500.0..=4000.0).contains(&b.hz)).collect();
+        assert!(!mid.is_empty());
+        for b in mid {
+            assert!((b.diff_db - 6.02).abs() < 0.8, "{} Hz: {:.2} dB, want 6.02", b.hz, b.diff_db);
+            assert!(b.snr_db > 2.0 && b.snr_db < 4.5, "the room is as loud as the weakest pass: {:.1}", b.snr_db);
+        }
+    }
+
+    #[test]
+    fn a_pass_quieter_than_the_room_is_kept_finite_and_marked_unheard() {
+        // the room is louder than anything the speaker did: nothing can be subtracted, and the band must not be NaN or -inf
+        let sr = 48_000u32;
+        let n = sr as usize * 6;
+        let quiet: Vec<Vec<f32>> = (0..2).map(|i| white(n, 10 + i, 0.001)).collect();
+        let bands = analyze(&quiet, &quiet, &white(n, 5, 0.05), sr);
+        assert!(!bands.is_empty());
+        for b in &bands {
+            assert!(b.on_db.is_finite() && b.off_db.is_finite() && b.diff_db.is_finite(), "{b:?}");
+            assert!(b.snr_db < 6.0, "{} Hz heard at {:.1} dB over the room", b.hz, b.snr_db);
+            assert!(!b.significant(0.0));
+            // the floor is 20 dB under what was heard, not nothing
+            assert!(b.on_db > -150.0, "{b:?}");
+        }
+    }
+
+    #[test]
+    fn the_interval_is_the_t_value_times_the_null_over_the_square_root_of_the_passes() {
+        let sr = 48_000u32;
+        let n = sr as usize * 6;
+        // two pairs: the null test has two same-setting steps (df 2, t 4.30); three pairs have four (df 4, t 2.78)
+        for (pairs, t) in [(2usize, 4.30f64), (3, 2.78), (4, 2.45)] {
+            let on: Vec<Vec<f32>> = (0..pairs as u64).map(|i| white(n, 40 + i, 0.02 * (1.0 + 0.1 * i as f32))).collect();
+            let off: Vec<Vec<f32>> = (0..pairs as u64).map(|i| white(n, 80 + i, 0.02)).collect();
+            let bands = analyze(&on, &off, &white(n, 7, 0.0005), sr);
+            let mut checked = 0;
+            for b in bands.iter().filter(|b| b.null_db.is_finite() && b.null_db > 0.05) {
+                let want = t * b.null_db / (pairs as f64).sqrt();
+                assert!((b.ci_db - want).abs() < 1e-9, "{pairs} pairs at {} Hz: {} vs {want}", b.hz, b.ci_db);
+                checked += 1;
+            }
+            assert!(checked > 10, "{pairs} pairs: {checked} bands checked");
+        }
+    }
+
+    #[test]
+    fn a_band_counts_from_half_a_decibel_and_not_below_it() {
+        let band = |diff: f64, ci: f64, snr: f64| Band { hz: 1000.0, on_db: 0.0, off_db: 0.0, diff_db: diff, null_db: 0.1, ci_db: ci, snr_db: snr };
+        // a tight interval and a clear signal: only the 0.5 dB floor decides
+        assert!(!band(0.49, 0.01, 20.0).significant(0.0));
+        assert!(band(0.5, 0.01, 20.0).significant(0.0));
+        assert!(band(-0.5, 0.01, 20.0).significant(0.0), "either direction");
+        assert!(!band(-0.49, 0.01, 20.0).significant(0.0));
+        // measured against the broadband offset, not against zero
+        assert!(!band(3.2, 0.01, 20.0).significant(3.0));
+        assert!(band(3.5, 0.01, 20.0).significant(3.0));
+        // the interval is strict, and the signal has to be 6 dB over the room
+        assert!(!band(2.0, 2.0, 20.0).significant(0.0));
+        assert!(band(2.01, 2.0, 20.0).significant(0.0));
+        assert!(!band(2.0, 0.1, 5.99).significant(0.0));
+        assert!(band(2.0, 0.1, 6.0).significant(0.0));
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod backup;
 pub mod auto;
 pub mod blind;
 pub mod ceiling;
+pub mod chance;
 pub mod change;
 pub mod check;
 pub mod setup;

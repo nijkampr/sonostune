@@ -609,6 +609,11 @@ window-chart-summary = { $bands ->
     [one] xx: { $real } of { $bands } band changed for real. Measurement noise is ±{ $noise } dB.
    *[other] xx: { $real } of { $bands } bands changed for real. Measurement noise is ±{ $noise } dB.
   }
+# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when the bands that moved are spread out and no more than luck gives. Shown with the next message.
+window-chart-summary-chance = xx: { $bands ->
+    [one] xx: No clear change. { $real } of { $bands } band moved by more than the measurement noise (±{ $noise } dB), which is too few to rule out chance. Measure again: if the same band moves again, the change is real.
+   *[other] xx: No clear change. { $real } of { $bands } bands moved by more than the measurement noise (±{ $noise } dB), which is too few to rule out chance. Measure again: if the same bands move again, the change is real.
+  }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
     [one] xx: { $pairs } pair of { $secs } s at volume { $volume }.
@@ -1245,7 +1250,7 @@ compare-wobble-3 = xx: Wobble: how much a measurement differs from itself when n
 compare-wobble-4 = xx: A band is marked when it differs by more than the wobble of both measurements together.
 compare-wobble-5 = xx: A difference smaller than the wobble can still be real.
 compare-wobble-6 = xx: With this many bands, one or two can be marked by chance.
-compare-wobble-7 = xx: Trust a change that shows up in neighbouring bands, or again in a new measurement.
+compare-wobble-7 = xx: Trust a change that shows up in three or more neighbouring bands, or again in a new measurement.
 compare-wobble-8 = xx: For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.
 compare-which-on = xx: with Trueplay on (what you hear now)
 compare-which-off = xx: with Trueplay off (the room itself)
@@ -1279,6 +1284,8 @@ compare-judged = { $bands ->
 compare-no-change = xx: No band changed enough to count.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = xx: { $list }, and no other band changed enough to count.
+# Said after the changes of a comparison when the bands that changed are spread out, none far beyond the noise, and no more than luck gives.
+compare-chance-note = xx: Too few bands changed to rule out chance. Measure again: if the same bands change again, the change is real.
 # Frequencies. { $value } is a number.
 compare-hz = xx: { $value } Hz
 compare-khz = xx: { $value } kHz
@@ -2462,6 +2469,8 @@ measure-mic-blocked = xx: We heard only silence from the microphone, so it is pr
 
 # The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
 measure-short-quiet = xx: The microphone stopped listening before the quiet part was done, so the result would be meaningless. Check that the microphone is still connected, then try again.
+# { $secs } is the length of a pass in seconds, { $rate } the microphone's sample rate in Hz, { $least } the shortest pass that works in seconds. { $flag } is an option: keep it as it is.
+measure-pass-too-short = xx: Each pass is { $secs } seconds, which is too short for this microphone (it listens at { $rate } Hz), so there would be nothing to measure. Use passes of at least { $least } seconds with { $flag }, then try again.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
 measure-too-quiet = xx: The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered. The room may also be too noisy: switch off fans and other sounds, move the microphone closer to the speaker, then try again.
@@ -3206,6 +3215,8 @@ cli-curve-quiet = xx: too quiet to tell
 
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = xx: { $changed } of { $total } bands changed by more than the measurement's own noise (±{ $db } dB, from playing the same setting twice)
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when the bands that moved are spread out and no more than luck gives.
+cli-curve-summary-chance = xx: No clear change: { $changed } of { $total } bands moved by more than the measurement's own noise (±{ $db } dB), which is too few to rule out chance. Measure again: if the same bands move again, the change is real.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = xx: overall level change { $db } dB
@@ -3407,6 +3418,8 @@ playback-leader-unreadable = xx: Couldn't read the room that leads the group, so
 clock-nothing = xx: Nothing to do for the clock rules right now.
 clock-past = xx: That rule's time is over, so nothing was changed.
 clock-away = xx: Couldn't reach the speaker, so a clock rule did not run. It is kept. Open sonostune at home to apply it now or skip it.
+# Said to the phone app when it asks for a minute of the day that does not exist. This should not happen in practice.
+clock-bad-minute = xx: That is not a time of day. Open sonostune again and try again.
 clock-busy = xx: Another sonostune is using this room, so a clock rule did not run. It is kept. Open sonostune to apply it now or skip it.
 # { $why } is the reason.
 clock-cant-keep = xx: We couldn't keep a note of this: { $why } Free some space on the phone, then open sonostune.
@@ -4365,7 +4378,9 @@ window-suggest-tried = xx: Tried it: { $change }. Measure again to see what chan
 suggest-old = xx: This measurement is from an older version of sonostune and does not say where the sub, bass and treble were, so a suggestion from it could be wrong.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = xx: The sound is { $db } dB quieter than the rest around { $hz } Hz at the spot where you measured. A narrow dip like this is usually the room, and more bass barely fills it, so the dials are left alone. Try moving the speaker or your seat a little, then measure again.
-suggest-rolloff = xx: The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+suggest-rolloff = xx: The top of the sound is { $db } dB quieter than the rest, most of all around { $hz } Hz. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-bright = xx: The top of the sound is { $db } dB louder than the rest, most of all around { $hz } Hz. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = xx: Nothing to suggest from this measurement.
 # { $room } is the name of the room.
@@ -4422,6 +4437,8 @@ subfit-winner-now = xx: The sub is already at the flattest level, { $level }. No
 
 # { $flag } is an option: keep it as it is.
 subfit-no-winner = xx: No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or measure again with more rounds ({ $flag }).
+# { $low } and { $high } are sub levels, for example "+2". Said when the flattest level depends on how much the microphone is taken to roll off in the bass.
+subfit-mic-may-explain = xx: No clear winner. Which level looks flattest depends on how much the microphone rolls off in the bass, and a computer or phone microphone can explain that. The flattest level lies somewhere between { $low } and { $high }. More rounds will not change that, so trust your ears.
 
 # { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
 subfit-too-few = xx: The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the microphone closer to the sub, or measure a little louder ({ $flag }), then try again.
@@ -4484,6 +4501,11 @@ demo-no-hold = xx: The demo can't wait for hours. Leave out --for to try the pro
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = xx: The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
+# { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
+blind-too-few-rounds = xx: { $rounds ->
+    [one] { $rounds } round is too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+   *[other] { $rounds } rounds are too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+  }
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = xx: { $name } can't be compared this way. These can: { $list }. Pick one of them, for example { $command }. The words to type are in { $help }. Then try again.
 # { $name } is a setting that is on or off.
@@ -4525,6 +4547,11 @@ blind-tally = xx: Votes for { $first }: { $first_votes }. Votes for { $second }:
 blind-winner = xx: You preferred { $name } at { $value }.
 blind-no-winner-stopped = xx: You stopped early, so there is no winner.
 blind-no-winner-tie = xx: It was a tie, so there is no winner.
+# { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when a lead like that can easily come from luck.
+blind-no-preference = xx: { $of ->
+    [one] No clear preference. { $votes } of { $of } vote went to { $value }, which is too few to rule out luck. Run the test again, or trust your ears.
+   *[other] No clear preference. { $votes } of { $of } votes went to { $value }, which is too few to rule out luck. Run the test again, or trust your ears.
+  }
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = xx: { $name } stays at { $value }. To go back to { $was }, run { $command }.
 # { $name } is a setting and { $was } the value it is back to.

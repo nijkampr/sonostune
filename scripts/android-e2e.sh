@@ -36,6 +36,20 @@ finish() {
 }
 trap finish EXIT
 
+# crashed <logcat file>: succeeds when our app crashed in that log, and says where. A Java exception is one way; a signal or
+# an abort in the Rust library is the other, and it ends the process with no exception (scripts/android-ui.py crashes).
+crashed() {
+  if python3 -I scripts/android-ui.py crashes "$1" "$PKG" > "$OUT/crash-lines.txt"; then
+    return 1
+  fi
+  cat "$OUT/crash-lines.txt"
+  return 0
+}
+crashed_now() {
+  adb logcat -d > "$OUT/logcat-now.txt" 2>&1
+  crashed "$OUT/logcat-now.txt"
+}
+
 fail() {
   echo "FAILED: $*"
   exit 1
@@ -82,6 +96,9 @@ sleep 2
 echo "freezer in the system's own words: $(adb shell dumpsys activity settings 2>/dev/null | tr -d '\r' | grep -m 1 'use_freezer' || echo 'not listed')"
 echo "freezer log line: $(adb logcat -d | grep -m 1 'Freezer \(disabled\|enabled\)' | tr -d '\r' || true)"
 adb install -r "$APK" || fail "the APK did not install"
+# a crash line from before this run (an earlier install on the same emulator) is not this run's: the crash checks read from here. A crash
+# fails the script at once, so a line is never reported in one step and counted again in a later one.
+adb logcat -c
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 # A fresh emulator says it has booted while it is still setting up (the launcher, the user's unlock). An app
 # started in that time can be closed again, so wait for the launcher, then start the app, and start it again if
@@ -341,7 +358,7 @@ loops=$(window_events "$LOOP_LINE")
 echo "lines saying '$LOOP_LINE': $loops (limit $LOOP_LIMIT)"
 cp_logcat logcat-after-leaving.txt
 [ "$loops" -le "$LOOP_LIMIT" ] || fail "the Rust side kept calling the closed window: $loops lines in 20 seconds"
-grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-leaving.txt" && fail "the app crashed when the window closed"
+crashed "$OUT/logcat-after-leaving.txt" && fail "the app crashed when the window closed"
 echo "ok: the Rust side stayed quiet after the window closed"
 # leaving the screen tells the Rust side first (#38): onStop logs what it stopped. Nothing is measured here, so nothing to stop.
 grep -q 'the window stopped: {"version":1,"stopped":0,"back":true}' "$OUT/logcat-leaving.txt" || fail "onStop did not tell the Rust side the window left the screen"
@@ -353,7 +370,7 @@ adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did n
 wait_for 60 "the window opened again" sh -c 'adb logcat -d | tail -n +'"$((MARK + 1))"' | grep -q APP_CMD_INIT_WINDOW'
 sleep 5
 cp_logcat logcat-after-return.txt
-grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashed when it opened again"
+crashed "$OUT/logcat-after-return.txt" && fail "the app crashed when it opened again"
 [ "$(window_events "$LOOP_LINE")" -le "$LOOP_LIMIT" ] || fail "the Rust side called a closed window after the app opened again"
 echo "PASSED: the app stayed quiet when its window closed and opened again"
 
@@ -660,7 +677,7 @@ shot small-player
 wait_for 30 "a tap beside the pause button of the small player (above the bar) is made" tap_mini
 wait_for 30 "Playing is up after the tap on the small player" on_screen playing
 
-adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on one of the four phone screens"
+crashed_now && fail "the app crashed on one of the four phone screens"
 # put the fake back as it started: the steps after this one expect the Spotify track
 touch "$FAKE_RESET"
 wait_for 30 "the fake speaker was put back as it started" fake_said "put back as it started"
@@ -714,7 +731,7 @@ wait_for 30 "the tile logged how long its call took" sh -c "adb logcat -d -s son
 adb logcat -d -s sonostune > "$OUT/logcat-tile.txt"
 grep 'tile: ' "$OUT/logcat-tile.txt"
 grep -q 'tile: pause took' "$OUT/logcat-tile.txt" || fail "the tile did not log how long its call took"
-adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on the widget or the tile"
+crashed_now && fail "the app crashed on the widget or the tile"
 adb shell cmd statusbar collapse > /dev/null 2>&1
 adb shell cmd statusbar remove-tile "$TILE" > /dev/null 2>&1
 echo "PASSED: the widget's buttons and the tile worked the fake speaker"
@@ -764,7 +781,7 @@ wait_for 30 "the tag entry refused an intent with no tag" sh -c "adb logcat -d -
 sleep 5
 [ "$(eq_writes)" -eq "$writes" ] || fail "a forged tag wrote to the fake speaker"
 [ "$(loud)" -eq "$noise_before" ] || fail "the fake speaker heard a noise or a volume change from a profile"
-adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on a shortcut or a tag"
+crashed_now && fail "the app crashed on a shortcut or a tag"
 echo "PASSED: a shortcut applied a profile with the app closed, a missing profile and a forged tag changed nothing"
 
 # 8. A clock rule with the app closed (#88). The settings folder gets a rule that holds the whole day and the fake
@@ -813,7 +830,7 @@ wait_for 60 "the sound was put back" more_sets "$after"
 wait_for 20 "the clock file holds nothing any more" not_holding
 wait_for 20 "the note is gone" no_note
 since_mark > "$OUT/logcat-clock.txt"
-grep -q 'FATAL EXCEPTION' "$OUT/logcat-clock.txt" && fail "the app crashed during the clock rule"
+crashed "$OUT/logcat-clock.txt" && fail "the app crashed during the clock rule"
 echo "PASSED: a clock rule switched the fake speaker with the app closed and put it back"
 
 # 9. Not a check, a question for Android 13 and newer (#39): is the media notification shown when the notification
@@ -838,7 +855,6 @@ else
 fi
 adb shell dumpsys activity services "$PKG" > "$OUT/services-without-permission.txt" 2>&1
 adb shell dumpsys media_session > "$OUT/media-session-without-permission.txt" 2>&1
-exit 0
 
 # 9. The microphone question (#38). It is asked only when the person taps measure; a debug build can ask at launch, so this
 # test can answer it. The answer is the system's own dialog, which uiautomator taps. Nothing here makes a noise: no
@@ -898,5 +914,5 @@ wait_for 30 "the third time was not asked" mic_said 'microphone: not asked (stat
 [ "$(mic_lines 'microphone: asking')" -eq "$asked" ] || fail "the microphone was asked for a third time"
 [ "$asked" -eq 2 ] || fail "the microphone was asked $asked times, not two"
 [ "$(fake_noise)" -eq "$noise_before" ] || fail "the fake speaker heard a noise or a volume change during the microphone check"
-adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed during the microphone check"
+crashed_now && fail "the app crashed during the microphone check"
 echo "PASSED: the microphone was asked twice, a third time was refused, and the fake speaker heard nothing"

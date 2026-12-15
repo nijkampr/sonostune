@@ -199,7 +199,7 @@ pub fn clock_edges(dir: &str, minute: i32) -> String {
 /// when it is not there at that address, or another speaker answers, the rule is a miss for the person to see.
 pub fn clock_apply(dir: &str, minute: i32) -> String {
     let store = FileStore::at(dir);
-    let Some(minute) = u16::try_from(minute).ok().filter(|m| *m < 24 * 60) else { return json::clock_result("problem", "That is not a time of day.") };
+    let Some(minute) = u16::try_from(minute).ok().filter(|m| *m < 24 * 60) else { return json::clock_result("problem", &clock::bad_minute()) };
     let now = unix_now();
     let outcome = match store.remembered() {
         None => clock::away(&store, minute, now),
