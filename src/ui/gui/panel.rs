@@ -1851,6 +1851,8 @@ impl Session {
     fn for_a_picture(&mut self) {
         self.strip.for_a_picture(&self.looks);
         self.queue_panel.for_a_picture(&self.looks);
+        self.alarms.for_a_picture(&self.looks);
+        self.favourites.for_a_picture(&self.looks);
         if self.looks.iter().any(|l| l == "own") {
             self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
             if self.looks.iter().any(|l| l == "longname") {
@@ -2217,6 +2219,7 @@ impl Session {
             phone_chrome::set_back(&ctx, page.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
             egui::Panel::top("page-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
                 phone_chrome::screen_title(ui, &page.title());
+                ui.add_space(8.0);
             });
         }
         // each phone screen keeps its own place in the scroll

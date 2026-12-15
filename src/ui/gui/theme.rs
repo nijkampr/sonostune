@@ -193,7 +193,10 @@ pub(super) fn heading_size(ui: &egui::Ui, text: &str, size: f32, least: f32, wid
     let mut at = size;
     loop {
         let widest = text.split_whitespace().map(|w| width_of(ui, big(w, at))).fold(0.0, f32::max);
-        if widest <= width {
+        // room for the space after the widest word too: when the word fills the line, egui puts the space on a line of its own,
+        // which shows as an empty line in the heading
+        let space = if text.split_whitespace().nth(1).is_some() { width_of(ui, big("\u{a0}", at)) } else { 0.0 };
+        if widest + space <= width {
             return (at, true);
         }
         if at <= least {

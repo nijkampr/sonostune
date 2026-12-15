@@ -12,7 +12,7 @@ Only the standard library; the emulator test runs it as `python3 -I scripts/andr
                                        it is hidden there until the page is scrolled
   bar   <ui.xml> <package> <word>      print "x y", the middle of that place of the bar at the bottom (playing, sound, sleep or more)
   screen <ui.xml> <package>            print which screen is up (playing, sound, sleep, more, queue, rooms, favourites, alarms,
-                                       automatic or measure), known by its heading (a view named like the screen) and, for
+                                       automatic, measure, language, check, say, seats or blind), known by its heading (a view named like the screen) and, for
                                        Playing, by the selected place of the bar with no small player; the same word in the bar does not count
   mini  <ui.xml> <package>             print "x y", the middle of the small player's open button (1 when there is no small player)
   fixed-top <ui.xml> <package>         print the y where the fixed area at the bottom starts (0 when there is none)
@@ -139,7 +139,12 @@ HEADINGS = {
     "favourites": "favourites",
     "alarms": "alarms",
     "automatic": "automatic profiles",
-    "measure": "measure",
+    "measure": "measure the room",
+    "language": "language",
+    "check": "check my system",
+    "say": "say something",
+    "seats": "seats",
+    "blind": "blind test",
 }
 
 

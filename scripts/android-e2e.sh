@@ -724,13 +724,43 @@ wait_for 90 "the profile is gone: the list is in view and has no Remove Quiet" q
 back_to_room
 
 # the alarms: a row of More. The fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
-open_page "alarms" alarms "remove"
+open_page "alarms" alarms "Remove the alarm at *"
 asks=$(fake_acts UpdateAlarm)
-wait_for 60 "the alarm's on button is tapped" tap_scrolled on
+# the alarm is a switch row named by its time ("7:00, every day"); the Remove button under it is named for the alarm and asks first
+wait_for 60 "the alarm's switch is tapped" tap_scrolled "7*"
 wait_for 60 "the fake speaker was asked to change the alarm" more_acts UpdateAlarm "$asks"
 wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=0$"
+# Remove asks first, and Keep takes nothing out
+wait_for 60 "the alarm's remove button is tapped" tap_scrolled "Remove the alarm at *"
+wait_for 60 "the screen asks first" has_control "keep"
+shot alarms-remove-question
+wait_for 60 "the question's Keep is tapped" tap_scrolled keep
+wait_for 60 "the alarm's remove button is there again after Keep" has_control "Remove the alarm at *"
 # Back goes one page back from a page under More, and from More to Playing
 back_once alarms more
+
+# the pages of More that only look and set nothing: language, check my system, say something (never "say it": that plays out loud) and the
+# measure page with its rows Seats and Blind test (nothing starts on opening a page). Each is opened from More and left with Back.
+for page in "language|language" "check my system|check" "say something|say"; do
+  row=${page%%|*}; screen=${page##*|}
+  wait_for 60 "the $row row of More is tapped" seek_far "$row"
+  wait_for 60 "the $screen screen is up (its heading)" on_screen "$screen"
+  shot "$screen"
+  # the say page has its button (it only plays when pressed: not here)
+  [ "$screen" = say ] && { wait_for 60 "the say page shows its button" seek_far look "say it"; }
+  back_once "$screen" more
+done
+wait_for 60 "the Measure the room row of More is tapped" seek_far "measure the room"
+wait_for 60 "the measure screen is up (its heading)" on_screen measure
+wait_for 60 "the measure page shows its Seats row" seek_far look "seats"
+shot measure
+wait_for 60 "the Seats row is tapped" seek_far "seats"
+wait_for 60 "the seats screen is up (its heading)" on_screen seats
+back_once seats measure
+wait_for 60 "the Blind test row is tapped" seek_far "blind test"
+wait_for 60 "the blind screen is up (its heading)" on_screen blind
+back_once blind measure
+back_once measure more
 back_once more playing
 
 # the queue: opened from Playing. A tap on a song opens its row (Play from here, Remove) and changes nothing; Remove asks, and the answer Remove takes it out

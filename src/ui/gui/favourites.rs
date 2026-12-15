@@ -17,7 +17,7 @@ use super::panel::direct;
 use super::theme::{prose, prose_sized, mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
 use crate::app::favourites::{self, Started};
 use crate::app::queue::Replacing;
-use crate::domain::library::Entry;
+use crate::domain::library::{Entry, Kind};
 use crate::domain::now::clean_text;
 use crate::i18n::msg;
 
@@ -53,6 +53,21 @@ pub struct Favourites {
 }
 
 impl Favourites {
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `favs` gives the page three favourites (the demo has none), and with `replace`
+    /// the question about replacing the queue before the second one plays.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        if !looks.iter().any(|l| l == "favs") {
+            return;
+        }
+        let entry = |n: usize, title: &str, kind: Kind| Entry { id: format!("FV:2/{n}"), title: title.into(), uri: format!("x-rincon-cpcontainer:{n}"), kind, ..Default::default() };
+        self.list = Some(vec![entry(1, "Radio 2", Kind::Radio), entry(2, "Sunday morning, the long mix of slow songs for a rainy day", Kind::Playlist), entry(3, "Night Shift", Kind::Album)]);
+        self.problem = None;
+        if looks.iter().any(|l| l == "replace") && self.ask.is_none() && !self.asking.is_open() {
+            let entry = entry(2, "Sunday morning, the long mix of slow songs for a rainy day", Kind::Playlist);
+            self.ask = Some((Box::new(entry), Replacing { room: "Demo room".into(), tracks: 12 }));
+        }
+    }
+
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Favourites {
         let (list_tx, list_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
@@ -154,7 +169,7 @@ impl Favourites {
             if !self.asking.is_open() {
                 let notice = r.notice();
                 let title = clean_text(&e.title);
-                self.asking.ask_about_with("replace", msg!("window-replace-title"), &title, move |t| msg!("window-replace-and-play-question", notice = notice.as_str(), title = t), egui::Id::NULL.with("favourites-replace"), msg!("window-replace-and-play"), msg!("window-keep-queue"));
+                self.asking.ask_about_with("replace", msg!("window-replace-title"), &title, move |t| msg!("window-phone-replace-question", notice = notice.as_str(), title = t), egui::Id::NULL.with("favourites-replace"), (msg!("window-replace-and-play"), msg!("window-keep-queue")));
             }
         }
         let was_open = self.asking.is_open();

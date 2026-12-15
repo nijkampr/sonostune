@@ -176,10 +176,10 @@ impl Remove {
 
     /// The same question with its own words on the two answers (`yes` does it, `no` leaves everything as it is): the favourite that replaces
     /// the queue asks it with "Replace and play" and "Keep the queue".
-    pub fn ask_about_with(&mut self, key: &str, title: String, name: &str, question: impl Fn(&str) -> String + 'static, back_to: egui::Id, yes: String, no: String) {
+    pub fn ask_about_with(&mut self, key: &str, title: String, name: &str, question: impl Fn(&str) -> String + 'static, back_to: egui::Id, answers: (String, String)) {
         self.ask_about(key, title, name, question, back_to);
         if let Some(ask) = &mut self.asking {
-            ask.answers = Some((yes, no));
+            ask.answers = Some(answers);
         }
     }
 
@@ -226,12 +226,20 @@ impl Remove {
                 // the card is as wide as the page's text plus the page's own margin: its edges line up with the page's
                 ui.set_width((ctx.content_rect().width() - 2.0 * PAGE_MARGIN - 2.0 * CARD_MARGIN - 2.0).max(120.0));
                 let width = ui.available_width();
-                let heading = egui::RichText::new(title.as_str()).heading();
+                // a word of the title that is wider than the card makes the title smaller, never broken inside the word
+                let widest = title.split_whitespace().map(|w| egui::WidgetText::from(egui::RichText::new(w).heading()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Heading).size().x).fold(0.0, f32::max);
+                let base = ui.style().text_styles.get(&egui::TextStyle::Heading).map_or(20.0, |f| f.size);
+                let smaller = (widest > width - 2.0).then(|| (base * (width - 2.0) / widest).floor().max(12.0));
+                let make = |text: &str| match smaller {
+                    Some(size) => egui::RichText::new(text).heading().size(size),
+                    None => egui::RichText::new(text).heading(),
+                };
+                let heading = make(title.as_str());
                 let title_galley = egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Heading);
                 // a word that fits with no room left for the space after it would start the next line with that space: the title is
                 // drawn in the lines the galley made, each one from its first letter
                 let title_lines = title_galley.rows.iter().map(|r| r.text().trim().to_string()).filter(|r| !r.is_empty()).collect::<Vec<_>>().join("\n");
-                let heading = if title_galley.rows.iter().any(|r| r.text().starts_with(char::is_whitespace)) { egui::RichText::new(title_lines).heading() } else { heading };
+                let heading = if title_galley.rows.iter().any(|r| r.text().starts_with(char::is_whitespace)) { make(&title_lines) } else { heading };
                 let title_height = egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Heading).size().y;
                 // the name is cut so that the sentence, the title and both buttons fit above the small player and the bar, whatever the text size
                 let insets = super::shell::insets(ctx);

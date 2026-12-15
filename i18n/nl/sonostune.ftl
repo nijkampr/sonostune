@@ -5389,3 +5389,6 @@ window-phone-say-no-voice = Dit apparaat heeft nog geen stem om een bericht voor
 
 # The seats page and the blind test page in the demo, which has no measurements and plays no test.
 window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test. Met een echte speaker staan ze hier.
+
+# The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
+window-phone-replace-question = { $notice } { $title } nu afspelen?

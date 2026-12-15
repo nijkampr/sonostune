@@ -5308,3 +5308,6 @@ window-phone-say-no-voice = xx: This device has no voice to read a message yet. 
 
 # The seats page and the blind test page in the demo, which has no measurements and plays no test.
 window-phone-demo-no-measuring = xx: The demo has no measurements and no blind test. With a real speaker, they are here.
+
+# The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
+window-phone-replace-question = xx: { $notice } Play { $title } now?

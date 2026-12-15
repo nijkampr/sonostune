@@ -468,15 +468,25 @@ pub fn list_row_with(ui: &mut egui::Ui, label: &str, value: &str) -> Response {
     let enabled = ui.is_enabled();
     let (ink, quiet) = if enabled { (PAPER, MUTED) } else { (MUTED, DIM) };
     let chevron_room = 32.0;
-    let value_galley = (!value.is_empty()).then(|| galley(ui, mono_sized(value, 13.0).color(ink), Some(((width - chevron_room) * VALUE_SHARE).max(24.0))));
-    let value_room = value_galley.as_ref().map_or(0.0, |g| g.size().x + 12.0);
+    let share = ((width - chevron_room) * VALUE_SHARE).max(24.0);
+    // a value with a word that is wider than its share (a room's long name at the largest text) goes under the name, where it has the whole
+    // width: no word is broken to make it fit
+    let stacked = value.split_whitespace().any(|w| width_of(ui, mono_sized(w, 13.0)) > share);
+    let value_galley = (!value.is_empty()).then(|| galley(ui, mono_sized(value, 13.0).color(ink), Some(if stacked { (width - chevron_room).max(24.0) } else { share })));
+    let value_room = if stacked { 0.0 } else { value_galley.as_ref().map_or(0.0, |g| g.size().x + 12.0) };
     let g = galley(ui, prose_sized(label, 16.0).color(ink), Some((width - chevron_room - value_room).max(24.0)));
-    let height = (g.size().y.max(value_galley.as_ref().map_or(0.0, |v| v.size().y)) + 16.0).max(52.0);
+    let under = if stacked { value_galley.as_ref().map_or(0.0, |v| v.size().y + 4.0) } else { 0.0 };
+    let height = (g.size().y.max(value_galley.as_ref().map_or(0.0, |v| if stacked { 0.0 } else { v.size().y })) + under + 16.0).max(52.0);
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
-    painter.galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, ink);
+    let top = if stacked { rect.top() + 8.0 } else { rect.center().y - g.size().y / 2.0 };
+    painter.galley(egui::pos2(rect.left(), top), g.clone(), ink);
     if let Some(v) = value_galley {
-        painter.galley(egui::pos2(rect.right() - chevron_room + 4.0 - v.size().x, rect.center().y - v.size().y / 2.0), v, ink);
+        if stacked {
+            painter.galley(egui::pos2(rect.left(), top + g.size().y + 4.0), v, ink);
+        } else {
+            painter.galley(egui::pos2(rect.right() - chevron_room + 4.0 - v.size().x, rect.center().y - v.size().y / 2.0), v, ink);
+        }
     }
     let c = egui::pos2(rect.right() - 10.0, rect.center().y);
     let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { quiet });
@@ -1505,7 +1515,7 @@ mod tests {
                     let name: Vec<_> = frame.words.iter().filter(|(_, t)| t.starts_with("Automatic")).collect();
                     let value: Vec<_> = frame.words.iter().filter(|(_, t)| t.to_lowercase().contains("sofa")).collect();
                     assert!(!name.is_empty() && !value.is_empty(), "{width}: {:?}", frame.words);
-                    assert!(name[0].0.right() <= value[0].0.left() + 0.5, "{language} {width}: the name is clear of the value: {:?}", frame.words);
+                    assert!(name[0].0.right() <= value[0].0.left() + 0.5 || name[0].0.bottom() <= value[0].0.top() + 0.5, "{language} {width}: the name is clear of the value: {:?}", frame.words);
                     assert!(value[0].0.right() <= width - 22.0 + 1.5 || width <= 240.0 || value[0].0.right() <= width, "{language} {width}: the value is on the page");
                     // no word of the name is broken
                     assert!(frame.rows.iter().all(|r| !r.ends_with('-')), "{:?}", frame.rows);
@@ -1515,6 +1525,21 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn a_value_that_is_one_long_word_goes_under_the_name_whole() {
+        use crate::ui::gui::phone::narrow;
+        let window = narrow::Window::sized(2.0);
+        let frame = narrow::settled(&window, 360.0, &mut |ui| {
+            ui.set_width(300.0);
+            list_row_with(ui, "Rooms", "DEMOKAMERGROOT");
+        });
+        let value: Vec<_> = frame.words.iter().filter(|(_, t)| t.to_lowercase().contains("demokamer")).collect();
+        assert_eq!(value.len(), 1, "the word stays in one piece: {:?}", frame.words);
+        let name = frame.words.iter().find(|(_, t)| t.starts_with("Rooms")).unwrap();
+        assert!(value[0].0.top() >= name.0.bottom() - 1.0, "the value is under the name: {:?}", frame.words);
+        assert!(frame.cut.is_empty(), "{:?}", frame.cut);
     }
 
     #[test]

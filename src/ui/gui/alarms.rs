@@ -73,6 +73,8 @@ pub struct Alarms {
     with: Vec<String>,
     /// The alarm whose remove button was pressed once.
     confirm: Option<String>,
+    /// A picture asked the question once (see for_a_picture).
+    picture_asked: bool,
     /// The add row's choice to start soft.
     soft: bool,
     /// What brings soft alarms up while the window is open.
@@ -173,6 +175,24 @@ fn make(sp: &dyn Device, store: &dyn Store, me: &Player, time: TimeOfDay, days: 
 }
 
 impl Alarms {
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `alarms` gives the page two alarms of its own (the demo has none), and with
+    /// `ask` the question about removing the first.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        if !looks.iter().any(|l| l == "alarms") {
+            return;
+        }
+        let alarm = |id: &str, hour: u8, minute: u8, recurrence: &Recurrence| crate::domain::alarm::Alarm { id: id.into(), ..crate::domain::alarm::Alarm::new(TimeOfDay { hour, minute }, recurrence, "RINCON_DEMO", 20) };
+        let row = |alarm| alarms::Row { alarm, room: None, with: Vec::new() };
+        let mut second = alarm("2", 8, 15, &Recurrence::Daily);
+        second.enabled = false;
+        self.listing = Some(Listing { rows: vec![row(alarm("1", 6, 45, &Recurrence::Daily)), row(second)], unreadable: 0, rooms: vec!["Kitchen".into(), "Bedroom".into()] });
+        self.problem = None;
+        if looks.iter().any(|l| l == "ask") && !self.removing.is_open() && !self.picture_asked {
+            self.picture_asked = true;
+            self.removing.ask_about("1", msg!("window-phone-alarm-remove-title"), "06:45, every day", |n| msg!("window-phone-alarm-remove-question", alarm = n), egui::Id::NULL.with("picture"));
+        }
+    }
+
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Alarms {
         Alarms::start_with(ctx, sp, super::store())
     }
@@ -231,7 +251,7 @@ impl Alarms {
                 }
             }
         });
-        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), confirm: None, soft: false, climb: climbing, removing: Default::default() }
+        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), confirm: None, picture_asked: false, soft: false, climb: climbing, removing: Default::default() }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
@@ -659,7 +679,7 @@ mod tests {
         let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| {
             a.phone_ui(ui);
         });
-        let yes = asked.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case("remove")).last().unwrap().0.center();
+        let yes = asked.words.iter().rfind(|(_, t)| t.eq_ignore_ascii_case("remove")).unwrap().0.center();
         window.tap(yes, &mut |ui| {
             a.phone_ui(ui);
         });
