@@ -456,7 +456,28 @@ OTHERS = """12-14 10:40:00.001  7001  7001 E AndroidRuntime: FATAL EXCEPTION: ma
 """
 
 
+SERVICE = """12-14 11:00:00.001  8001  8001 E AndroidRuntime: FATAL EXCEPTION: main
+12-14 11:00:00.001  8001  8001 E AndroidRuntime: Process: nl.itsrene.tune:player, PID: 8001
+"""
+SERVICE_SIGNAL = """12-14 11:01:00.123  8002  8002 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 8002 (player), pid 8002 (nl.itsrene.tune:player)
+"""
+SERVICE_HEADER = """12-14 11:01:00.456  8100  8100 F DEBUG   : pid: 8002, tid: 8002, name: player  >>> nl.itsrene.tune:player <<<
+"""
+NEIGHBOURS = """12-14 11:02:00.001  9001  9001 E AndroidRuntime: FATAL EXCEPTION: main
+12-14 11:02:00.001  9001  9001 E AndroidRuntime: Process: nl.itsrene.tunes:player, PID: 9001
+12-14 11:02:00.123  9002  9002 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 9002 (x), pid 9002 (nl.itsrene.tuner:player)
+12-14 11:02:00.456  9100  9100 F DEBUG   : pid: 9002, tid: 9002, name: x  >>> nl.itsrene.tune.other:player <<<
+"""
+
+
 class Crashes(unittest.TestCase):
+    def test_our_own_player_process_is_ours_in_all_three_forms(self):
+        for log in (SERVICE, SERVICE_SIGNAL, SERVICE_HEADER):
+            self.assertEqual(len(ui.crash_lines(log, "nl.itsrene.tune")), 1, log)
+
+    def test_an_app_whose_name_only_starts_like_ours_is_not_ours_even_with_a_process_name(self):
+        self.assertEqual(ui.crash_lines(NEIGHBOURS, "nl.itsrene.tune"), [])
+
     pkg = "nl.itsrene.tune"
 
     def test_a_java_exception_in_our_process_is_a_crash(self):

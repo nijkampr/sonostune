@@ -475,6 +475,9 @@ def crash_lines(log, package):
     report's own header, ">>> package <<<"). The same words from another app's process are not ours. The system saying our
     process has died (what the test asks for when it closes the window) is not a crash."""
     me = re.escape(package)
+    # the manifest runs the player in a second process of ours, named "<package>:player": ":name" after the package is ours too, a
+    # longer package name that only starts like ours is not
+    me = me + r"(:\w+)?"
     signal = re.compile(r"Fatal signal \d+ \(\w+\).*\bpid \d+ \(" + me + r"\)")
     header = re.compile(r">>> " + me + r" <<<")
     process = re.compile(r"Process: " + me + r"(,|$)")

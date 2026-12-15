@@ -96,6 +96,9 @@ sleep 2
 echo "freezer in the system's own words: $(adb shell dumpsys activity settings 2>/dev/null | tr -d '\r' | grep -m 1 'use_freezer' || echo 'not listed')"
 echo "freezer log line: $(adb logcat -d | grep -m 1 'Freezer \(disabled\|enabled\)' | tr -d '\r' || true)"
 adb install -r "$APK" || fail "the APK did not install"
+# a crash line from before this run (an earlier install on the same emulator) is not this run's: the crash checks read from here. A crash
+# fails the script at once, so a line is never reported in one step and counted again in a later one.
+adb logcat -c
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 # A fresh emulator says it has booted while it is still setting up (the launcher, the user's unlock). An app
 # started in that time can be closed again, so wait for the launcher, then start the app, and start it again if
