@@ -820,16 +820,51 @@ fn playing() {
         session_of(&mut app).forget_status();
         store.clear_undo(&room);
     }
-    // the rules' loop of this window reports a switch: its undo step is newer than the notice's, so the notice goes
-    session_of(&mut app).pretend_notice("music", 1);
-    session_of(&mut app).rules_say_for_test("Switched to Film because it is evening.");
-    window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
-    if session_of(&mut app).notice_up() {
-        problems.push("the notice is still up after the rules' loop said it switched the sound".to_string());
-    }
-    window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
-    if session_of(&mut app).status_for_test().is_none_or(|(s, _)| !s.contains("Switched to Film")) {
-        problems.push("what the rules' loop said did not reach the status line".to_string());
+    // the rules' loop of this window reports: a switch saved a newer undo step, so the notice goes; news that saved none (a volume ceiling)
+    // leaves the notice, and its Undo still works
+    {
+        use crate::app::ports::Speaker;
+        let speaker = crate::adapters::demo::shared_speaker();
+        let room = speaker.player().uuid.clone();
+        let frames = |app: &mut super::App| {
+            for _ in 0..3 {
+                window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            }
+        };
+        session_of(&mut app).forget_notice();
+        session_of(&mut app).profile_for_test("Film");
+        let until = Instant::now() + Duration::from_secs(5);
+        while !session_of(&mut app).notice_up() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        }
+        session_of(&mut app).rules_say_for_test("The volume ceiling turned the volume down.");
+        frames(&mut app);
+        if !session_of(&mut app).notice_up() {
+            problems.push("a report that saved no undo step (a ceiling) took the notice, and its Undo, away".to_string());
+        }
+        let found = speaker.read().map(|s| s.sound()).unwrap_or_default();
+        let _ = store.save_undo(&room, &found);
+        session_of(&mut app).rules_say_for_test("Switched to Late because it is evening.");
+        frames(&mut app);
+        if session_of(&mut app).notice_up() {
+            problems.push("the notice is still up after a rule saved a newer undo step".to_string());
+        }
+        if session_of(&mut app).status_for_test().is_none_or(|(s, _)| !s.contains("Switched to Late")) {
+            problems.push("what the rules' loop said did not reach the status line".to_string());
+        }
+        store.clear_undo(&room);
+        // a profile that left no undo step (the speaker could not be read): the notice says it, and has no Undo that could only fail
+        session_of(&mut app).pretend_notice_without_step("music");
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        let frame = if frame.nodes.iter().any(|n| n.label() == Some(said.as_str())) { frame } else { window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui)) };
+        if !frame.nodes.iter().any(|n| n.label() == Some(said.as_str())) {
+            problems.push("a notice without an undo step is not shown".to_string());
+        }
+        if frame.nodes.iter().any(|n| n.label() == Some(undo.as_str())) {
+            problems.push("a notice whose profile left no undo step still has an Undo".to_string());
+        }
+        session_of(&mut app).forget_notice();
     }
     // a speaker that is gone, or not read yet, is said once, by Playing itself: no second line or spinner from the page around it
     for (unread, lost, words) in [(true, true, msg!("window-lost")), (true, false, msg!("window-reading-speaker"))] {

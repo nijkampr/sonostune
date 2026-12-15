@@ -194,6 +194,9 @@ pub struct Model {
     pub notice: Option<String>,
     /// Undo in the notice works (it does not while an announcement holds the room, as on Sound).
     pub undo_enabled: bool,
+    /// The notice has an Undo at all: not when its profile left no undo step (the speaker could not be read, or the step could not be saved), as
+    /// an Undo there could only fail.
+    pub undo_offered: bool,
     pub title: String,
     pub by: String,
     /// The source word, and the format on the TV, then the chips: one mono line.
@@ -351,14 +354,14 @@ fn wrapped_action(ui: &mut egui::Ui, text: &str) -> bool {
 }
 
 /// "Sound changed to Film." and Undo beside it. A screen reader hears it when it comes.
-fn notice(ui: &mut egui::Ui, text: &str, undo_enabled: bool, at_least: f32, r: &mut Reply) {
+fn notice(ui: &mut egui::Ui, text: &str, undo_offered: bool, undo_enabled: bool, at_least: f32, r: &mut Reply) {
     let width = ui.available_width();
     let undo = msg!("window-undo");
     let ug = galley(ui, prose_sized(&undo, 16.0).color(PAPER), None);
     // the name of the profile is the word that matters: the sentence takes as many lines as it needs, and the band grows with it
-    let beside = width - ug.size().x - 24.0 - 12.0 - 12.0;
+    let beside = width - if undo_offered { ug.size().x + 24.0 } else { 0.0 } - 12.0 - 12.0;
     // very large text leaves no room beside Undo: it goes under the sentence then, on the right
-    let stacked = beside < width * 0.5;
+    let stacked = undo_offered && beside < width * 0.5;
     let room = if stacked { (width - 24.0).max(40.0) } else { beside.max(40.0) };
     let tg = galley(ui, prose_sized(text, 14.0).color(PAPER), Some(room));
     let height = (if stacked { tg.size().y + 16.0 + TOUCH } else { TOUCH.max(tg.size().y + 16.0) }).max(at_least);
@@ -375,6 +378,9 @@ fn notice(ui: &mut egui::Ui, text: &str, undo_enabled: bool, at_least: f32, r: &
     let said = ui.interact(rect, id, Sense::hover());
     said.widget_info(|| WidgetInfo::labeled(Role::Status, true, text));
     ui.ctx().accesskit_node_builder(id, |b| b.set_live(egui::accesskit::Live::Polite));
+    if !undo_offered {
+        return;
+    }
     let press = ui.interact(undo_rect, id.with("undo"), if undo_enabled { Sense::click() } else { Sense::hover() });
     let at = pos2(undo_rect.left() + 12.0, undo_rect.center().y - ug.size().y / 2.0);
     let line = at.y + ug.size().y + 3.0;
@@ -402,13 +408,13 @@ struct NoticePlace {
 
 /// It stays inside `view` (the part of the page that is in sight, also when the page is scrolled), and where it is as tall as the block under it
 /// (`at_least`, the very large text) it covers that block whole, so no line of it is cut in half at the notice's edge.
-fn notice_over(ctx: &egui::Context, place: NoticePlace, text: &str, undo_enabled: bool, r: &mut Reply) {
+fn notice_over(ctx: &egui::Context, place: NoticePlace, text: &str, undo: (bool, bool), r: &mut Reply) {
     let NoticePlace { at, width, view, at_least } = place;
     let at = pos2(at.x.clamp(view.left(), (view.right() - width).max(view.left())), at.y.max(view.top()));
     egui::Area::new(egui::Id::NULL.with("player-notice-area")).order(egui::Order::Foreground).fixed_pos(at).constrain_to(view).interactable(true).show(ctx, |ui| {
         ui.set_width(width.min(view.width()));
         ui.spacing_mut().item_spacing.y = 0.0;
-        notice(ui, text, undo_enabled, at_least, r);
+        notice(ui, text, undo.0, undo.1, at_least, r);
     });
 }
 
@@ -774,7 +780,7 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
             let at = pos2(notice_at.x, notice_at.y.max(view.top()));
             // the block under the notice is covered whole at the very large text: its lines are small and a cut one would be read as a mistake
             let cover_it = if compact { (block_bottom - at.y).max(0.0) } else { 0.0 };
-            notice_over(&ctx, NoticePlace { at: notice_at, width: notice_width, view, at_least: cover_it }, n, m.undo_enabled, &mut r);
+            notice_over(&ctx, NoticePlace { at: notice_at, width: notice_width, view, at_least: cover_it }, n, (m.undo_offered, m.undo_enabled), &mut r);
         }
     });
     r
@@ -876,6 +882,7 @@ mod tests {
             status: None,
             notice: None,
             undo_enabled: true,
+            undo_offered: true,
             title: "Evening Drive".into(),
             by: "The Lantern Club".into(),
             source_line: "Spotify".into(),
@@ -1142,6 +1149,23 @@ mod tests {
         let (has, volume) = said(240.0, 1.5);
         assert!(!has, "at the largest text the second sentence is left out");
         assert!(volume.is_some_and(|y| y <= (780.0 - 49.0 - 24.0) / 1.5 - 56.0), "the volume row is in view: {volume:?}");
+    }
+
+    #[test]
+    fn a_notice_without_an_undo_step_has_no_undo_and_says_what_changed() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let said = "Sound changed to Film.";
+        for (offered, width) in [(true, 316.0), (false, 316.0), (false, 240.0)] {
+            let mut m = song();
+            m.notice = Some(said.into());
+            m.undo_offered = offered;
+            let (out, _) = settled(&window, width, 700.0, &m);
+            let tree = tree_of(&out);
+            assert!(tree.iter().any(|(_, n)| n.label() == Some(said)), "the notice is there");
+            let undo = tree.iter().any(|(_, n)| n.label() == Some(msg!("window-undo").as_str()));
+            assert_eq!(undo, offered, "Undo is there only when the profile left a step (width {width})");
+        }
     }
 
     #[test]

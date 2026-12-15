@@ -1425,7 +1425,13 @@ impl Session {
     /// A profile was applied `seconds` ago (tests).
     #[cfg(test)]
     pub(super) fn pretend_notice(&mut self, name: &str, seconds: u64) {
-        self.notice = Some(super::phone_playing::Notice::new(name.to_string(), Instant::now() - Duration::from_secs(seconds)));
+        self.notice = Some(super::phone_playing::Notice::new(name.to_string(), Instant::now() - Duration::from_secs(seconds)).with_step(Some("pretend-step".into())));
+    }
+
+    /// The same for a profile that left no undo step (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_notice_without_step(&mut self, name: &str) {
+        self.notice = Some(super::phone_playing::Notice::new(name.to_string(), Instant::now()));
     }
 
     /// The line a window says after a few seconds without notices from the speaker, put there on purpose (tests).
@@ -1979,9 +1985,13 @@ impl Session {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
         }
-        // the rules' loop reported (it switched the sound, or put it back): its undo step is newer than the notice's
+        // the rules' loop reported: when it saved an undo step (a switch) that one is newer than the notice's, and the notice goes. A report
+        // that saved none (a volume ceiling, other news) leaves the notice, and its Undo still works. A notice with no step has no Undo, and keeps
+        // to its 8 seconds.
         while let Ok(report) = self.auto_rx.try_recv() {
-            self.notice = None;
+            if self.notice.as_ref().and_then(|n| n.step.as_ref()).is_some_and(|step| store().undo_id(&self.sp.player().uuid).as_ref() != Some(step)) {
+                self.notice = None;
+            }
             let _ = self.status_fwd.send(report);
         }
         while let Ok((name, said, made, step)) = self.profile_rx.try_recv() {
@@ -2443,6 +2453,7 @@ impl Session {
             status: playing_status(&self.status),
             notice: self.notice.as_ref().map(|n| msg!("window-profile-changed", name = n.name.as_str())),
             undo_enabled: !held,
+            undo_offered: self.notice.as_ref().is_some_and(|n| n.step.is_some()),
             title: track.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
             by: track.as_ref().map(|t| t.by.clone()).unwrap_or_default(),
             source_line,
