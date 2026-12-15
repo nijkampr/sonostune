@@ -63,7 +63,7 @@ Replace `IFACE` with the computer's network interface that is plugged into the m
 - `-nn`: do not turn addresses or ports into names. Lines stay short and no lookups go out.
 - `-q`: quick output. Prints less of each packet's protocol.
 - `-tt`: print the time as seconds, so the timing can be compared. (`-t` prints no time at all, which would lose the one thing this run is for.)
-- `-s 54`: keep only the first 54 bytes of each packet, which is the headers of a plain network packet and none of its contents. This is a second guard: contents are not printed anyway, because the command never asks for them.
+- `-s 54`: keep only the first 54 bytes of each packet, which is the headers of a plain network packet and none of its contents. This is a second guard: contents are not printed anyway, because the command never asks for them. The number fits IPv4 addresses (like 192.0.2.10). With IPv6 addresses the line is cut short and shows `[|tcp]`, so use the IPv4 ones. Do not make the number bigger: then contents can fit in.
 - The quoted filter keeps only TCP between the two addresses, so nothing else is looked at. It keeps every port on purpose: which port is used is one of the questions. The known ones are 1400 (older connection, not encrypted) and 1443 (newer, encrypted). Traffic that is not TCP is missed.
 
 **Not used, on purpose:** `-w` (writes a capture file), `-A`, `-x`, `-X` (print contents). Do not add them.

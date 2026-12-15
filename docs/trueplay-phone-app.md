@@ -2,12 +2,12 @@
 
 These are notes, not a spec. Nothing here is something sonostune does. Read `docs/trueplay-reverse-engineering.md` first (the speaker side). The plan for finding out more is in `docs/trueplay-capture-plan.md`.
 
-**Status.** Everything below comes from names found in the Sonos iPhone app, version 92.01.00. A name tells us that something exists. It does not tell us what it does, when it runs or whether it is used. The "Seen" parts are facts about the names. The "What we think it means" parts are guesses, each with how sure we are. Nothing was run, measured or decrypted.
+**Status.** Everything below comes from names found in the Sonos iPhone app, version 92.01.00. A name tells us that something exists. It does not tell us what it does, when it runs or whether it is used. The "Seen" parts are facts about the names. The "What we think it means" parts are guesses, each with how sure we are. Nothing in the app was run or decrypted.
 
 ## Words used here
 
 - **Trueplay:** Sonos's room correction. The speaker plays a sound, a microphone listens, and the speaker's equaliser is adjusted to the room.
-- **Quick Tune:** the version of Trueplay that uses the speaker's own microphones. Sonos's support pages list it for Android, for some speakers.
+- **Quick Tune:** the version of Trueplay that uses the speaker's own microphones. Sonos's support pages list it for Android, for some speakers (https://support.sonos.com/en-us/article/trueplay-compatible-devices-and-sonos-products).
 - **Advanced Tuning:** the version where you walk around the room waving an iPhone, which records. It is iPhone only.
 - **Trueroom:** a second name in the app. What it covers is one of the open questions below.
 - **Biquad:** a small filter with five numbers (coefficients). A stack of them makes an equaliser.
@@ -59,7 +59,7 @@ On 15 December 2026, from a copy of the iPhone app (version 92.01.00). We ran th
 
 **The per-capture quality names are probably the "keep waving" and "too loud here" checks.** Fairly sure about the idea, because the names are about noise, signal, similarity and timing. Not sure which name decides what.
 
-**Trueroom is probably the headphones feature (TrueCinema), not Trueplay.** Moderately sure. The Trueroom names sit next to the headphone and TrueCinema names, and there is a headphone setup flow. One check against a speaker on 15 December 2026 (read only) points the same way: an Arc Ultra on software 98.1 reported `RoomCalibrationEnabled` 1 while the newer local API reported `enableTrueRoom` false. If `enableTrueRoom` were just the new name for the room correction switch, those two would agree. They do not, so we do not know what `enableTrueRoom` is. It is one speaker, one reading.
+**Trueroom is probably the headphones feature (TrueCinema), not Trueplay.** Moderately sure, and only because of the names: the Trueroom names sit next to the headphone and TrueCinema names, and there is a headphone setup flow. A reading from a speaker rules out one other idea but does not settle it. On 15 December 2026 (read only) an Arc Ultra on software 98.1 reported `RoomCalibrationEnabled` 1 while the newer local API reported `enableTrueRoom` false. So `enableTrueRoom` is not just the new name for the room correction switch. The speaker does have the field, so Trueroom is not only something inside the headphones. It is one speaker, one reading.
 
 **The `sonos::spatial` estimators (decay time, reverberation, direct to reverberant ratio) probably belong to Trueroom.** Unsure. They may be for headphones. We have no evidence they are used for Trueplay on a speaker.
 
