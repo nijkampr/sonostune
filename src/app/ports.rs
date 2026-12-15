@@ -179,21 +179,47 @@ pub trait Speaker: Send + Sync {
     }
 }
 
+/// Why a lock could not be had.
+#[derive(Debug)]
+pub enum Unlocked {
+    /// Another sonostune held it for the whole wait. Nothing is wrong: the next try may work.
+    Held,
+    /// The lock could not be looked at (no settings folder, a folder that can't be written, a file where the lock folder
+    /// should be). Waiting does not help: the error says why.
+    Failed(Box<dyn std::error::Error + Send + Sync>),
+}
+
 /// Run `f` while holding the lock called `name` (a lock file, like a room's, so another sonostune on this computer waits too).
-/// Waits up to 3 seconds for it; None when it could not be had, and `f` did not run. For a small change to a shared file
-/// that is read, changed and written again.
-pub fn locked<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> T) -> Option<T> {
+/// Waits up to 3 seconds for a lock that is held; then `f` did not run, and the answer says whether the lock was held or could not
+/// be looked at. For a small change to a shared file that is read, changed and written again.
+pub fn try_locked<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> T) -> Result<T, Unlocked> {
     let until = std::time::Instant::now() + Duration::from_secs(3);
     loop {
         match store.lock_raw(name) {
             Ok(LockOutcome::Got(lock)) => {
                 let out = f();
                 drop(lock);
-                return Some(out);
+                return Ok(out);
             }
             Ok(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
-            _ => return None,
+            Ok(_) => return Err(Unlocked::Held),
+            Err(e) => return Err(Unlocked::Failed(e)),
         }
+    }
+}
+
+/// [try_locked] for a caller that only needs to know whether it ran: None when the lock was held or could not be looked at.
+pub fn locked<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> T) -> Option<T> {
+    try_locked(store, name, f).ok()
+}
+
+/// [try_locked] for a change that can fail itself: a lock that stays held is the error [ListBusy], and a lock that can't be looked
+/// at is its own error, with its own text.
+pub fn locked_change<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> R<T>) -> R<T> {
+    match try_locked(store, name, f) {
+        Ok(done) => done,
+        Err(Unlocked::Held) => ListBusy::failed(),
+        Err(Unlocked::Failed(e)) => Err(e),
     }
 }
 

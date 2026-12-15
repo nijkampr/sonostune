@@ -1793,6 +1793,26 @@ mod tests {
     }
 
     #[test]
+    fn a_file_where_the_lock_folder_should_be_is_a_folder_problem_and_not_a_busy_list() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::ports::Speaker;
+        use crate::domain::alarm::{Recurrence, TimeOfDay};
+        let store = temp_store("locks-is-a-file");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("locks"), "not a folder").unwrap();
+        let sp = FakeSpeaker::new();
+        let started = std::time::Instant::now();
+        let e = crate::app::soft::add(&sp, &store, &sp.player().clone(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, std::time::Duration::from_secs(300)).unwrap_err().to_string();
+        assert!(e.contains("was not made") && e.contains("settings folder") && e.contains("try again"), "{e}");
+        assert!(!e.contains("another copy") && !e.contains("Wait a moment"), "waiting would never help: {e}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "no wait for a lock that can't be looked at: {:?}", started.elapsed());
+        assert_eq!(sp.alarm_calls(), ["create", "destroy 1"], "the alarm just made is taken away again");
+        assert!(sp.stored_alarms().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn two_programs_adding_and_clearing_at_once_lose_nothing() {
         use crate::domain::left::{Left, Why};
         let dir = temp_store("left-race").dir().unwrap().to_path_buf();

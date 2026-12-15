@@ -206,7 +206,7 @@ jobs:
           for try in 1 2 3; do
             cargo install cargo-ndk --locked --version 4.1.2 && exit 0
             echo "cargo install failed (try $try of 3)"
-            sleep 20
+            [ "$try" -lt 3 ] && sleep 20
           done
           exit 1
       - run: cargo ndk -P 26 -t arm64-v8a check --locked -p sonostune-android

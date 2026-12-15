@@ -122,12 +122,12 @@ pub(crate) const SOFT_LIST: &str = "soft-list";
 /// Add one entry to the list as it is now. Read and written under the list's lock, so an entry that another sonostune added in
 /// the meantime stays.
 fn keep_entry(store: &dyn Store, entry: Soft) -> R<()> {
-    super::ports::locked(store, SOFT_LIST, || store.save_soft(&soft::with(&store.load_soft()?, entry))).unwrap_or_else(super::ports::ListBusy::failed)
+    super::ports::locked_change(store, SOFT_LIST, || store.save_soft(&soft::with(&store.load_soft()?, entry)))
 }
 
 /// Take entries out of the list as it is now, under the list's lock. Only the ones named go: the others are not ours to judge.
 fn drop_entries(store: &dyn Store, ids: &[String]) -> R<()> {
-    super::ports::locked(store, SOFT_LIST, || {
+    super::ports::locked_change(store, SOFT_LIST, || {
         let list = store.load_soft()?;
         let kept: Vec<Soft> = list.iter().filter(|s| !ids.contains(&s.id)).cloned().collect();
         if kept.len() != list.len() {
@@ -135,7 +135,6 @@ fn drop_entries(store: &dyn Store, ids: &[String]) -> R<()> {
         }
         Ok(())
     })
-    .unwrap_or_else(super::ports::ListBusy::failed)
 }
 
 /// Remove an alarm, and forget that it was a soft one.
@@ -681,6 +680,34 @@ mod tests {
         assert!(!e.contains("settings folder"), "a busy list is not a folder that can't be written: {e}");
         assert_eq!(sp.alarm_calls(), ["create", "destroy 1"]);
         assert!(store.load_soft().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_looked_at_is_not_called_busy_and_keeps_the_folder_advice() {
+        let (sp, store) = room();
+        // an earlier alarm, kept
+        let before = store.load_soft().unwrap();
+        assert_eq!(before.len(), 1);
+        store.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = add(&sp, &store, &sp.player().clone(), at(18, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
+        assert!(e.contains("was not made") && e.contains("settings folder") && e.contains("try again"), "{e}");
+        assert!(e.contains("can't open the lock file"), "it says why: {e}");
+        assert!(!e.contains("another copy") && !e.contains("Wait a moment"), "waiting would never help: {e}");
+        // the alarm just made is taken away again and the earlier one is as it was
+        assert_eq!(sp.alarm_calls().iter().rev().take(2).rev().cloned().collect::<Vec<_>>(), ["create", "destroy 2"]);
+        assert_eq!(sp.stored_alarms().iter().map(|a| a.id.clone()).collect::<Vec<_>>(), ["1"]);
+        assert_eq!(store.load_soft().unwrap(), before);
+    }
+
+    #[test]
+    fn a_list_that_stays_busy_leaves_an_earlier_alarm_alone() {
+        let (sp, store) = room();
+        let before = store.load_soft().unwrap();
+        store.foreign.lock().unwrap().push(SOFT_LIST.to_string());
+        let e = add(&sp, &store, &sp.player().clone(), at(18, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
+        assert!(e.contains("another copy of sonostune"), "{e}");
+        assert_eq!(sp.stored_alarms().iter().map(|a| a.id.clone()).collect::<Vec<_>>(), ["1"]);
+        assert_eq!(store.load_soft().unwrap(), before);
     }
 
     #[test]

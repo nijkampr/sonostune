@@ -256,14 +256,14 @@ fn add_grouped(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOf
     // the file is read again right before it is written: another sonostune may have changed it while the speaker made the alarm,
     // and only this rule is ours to add
     let window = rule.window;
-    let kept = super::ports::locked(store, AUTO_LIST, || {
+    let kept = super::ports::locked_change(store, AUTO_LIST, || {
         let mut file = store.load_auto()?;
         // the first rule that fits wins: an earlier rule for the same time hides this one
         let hidden = file.rules.iter().any(|r| r.trigger == Trigger::Any && window.zip(r.window).is_none_or(|(a, b)| a.overlaps(b)));
         file.rules.push(rule);
         store.save_auto(&file).map(|()| hidden)
     });
-    let hidden = match kept.unwrap_or_else(super::ports::ListBusy::failed) {
+    let hidden = match kept {
         Ok(hidden) => hidden,
         Err(e) => {
             // the alarm would ring in its own room only: take it away again
@@ -773,6 +773,20 @@ mod tests {
     }
 
     #[test]
+    fn a_lock_that_cannot_be_looked_at_is_not_called_busy_and_the_alarm_goes_away_again() {
+        let (sp, store) = house();
+        // an earlier alarm with its rule
+        weekday_alarm(&sp, &store, &["Kitchen"]);
+        let rules = rules_of(&store);
+        store.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = add_under(&sp, &store, sp.player(), at(8, 0), &Recurrence::Weekdays, 25, None, &with(&["Office"])).unwrap_err().to_string();
+        assert!(e.contains("was not made") && e.contains("settings folder") && e.contains("can't open the lock file"), "{e}");
+        assert!(!e.contains("another copy") && !e.contains("Wait a moment"), "waiting would never help: {e}");
+        assert_eq!(sp.stored_alarms().iter().map(|a| a.id.clone()).collect::<Vec<_>>(), ["1"], "only the earlier alarm is left");
+        assert_eq!(rules_of(&store), rules);
+    }
+
+    #[test]
     fn a_rules_file_that_stays_busy_keeps_no_rule_and_takes_the_alarm_away_again() {
         let (sp, store) = house();
         store.foreign.lock().unwrap().push(AUTO_LIST.to_string());
@@ -780,6 +794,18 @@ mod tests {
         assert!(e.contains("was not made") && e.contains("another copy of sonostune") && e.contains("Wait a moment"), "{e}");
         assert!(!e.contains("settings folder"), "a busy list is not a folder that can't be written: {e}");
         assert!(sp.stored_alarms().is_empty() && rules_of(&store).is_empty());
+    }
+
+    #[test]
+    fn a_busy_rules_file_leaves_an_earlier_alarm_and_its_rule_alone() {
+        let (sp, store) = house();
+        weekday_alarm(&sp, &store, &["Kitchen"]);
+        let rules = rules_of(&store);
+        store.foreign.lock().unwrap().push(AUTO_LIST.to_string());
+        let e = add_under(&sp, &store, sp.player(), at(8, 0), &Recurrence::Weekdays, 25, None, &with(&["Office"])).unwrap_err().to_string();
+        assert!(e.contains("another copy of sonostune"), "{e}");
+        assert_eq!(sp.stored_alarms().iter().map(|a| a.id.clone()).collect::<Vec<_>>(), ["1"]);
+        assert_eq!(rules_of(&store), rules);
     }
 
     #[test]
