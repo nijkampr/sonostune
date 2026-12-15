@@ -1319,12 +1319,10 @@ mod tests {
         let mut reference = song();
         reference.title = String::new();
         let song_side = plate_width(&settled(&window, 400.0, 731.0, &reference).0);
-        for look in ["tv"] {
-            let mut m = song();
-            look_for_picture(&mut m, &[look.to_string()]);
-            let side = plate_width(&settled(&window, 400.0, 731.0, &m).0);
-            assert!((side - song_side).abs() < 1.5, "{look}: {side} against {song_side}");
-        }
+        let mut m = song();
+        look_for_picture(&mut m, &["tv".to_string()]);
+        let side = plate_width(&settled(&window, 400.0, 731.0, &m).0);
+        assert!((side - song_side).abs() < 1.5, "tv: {side} against {song_side}");
     }
 
     #[test]
