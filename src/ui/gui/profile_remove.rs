@@ -601,7 +601,7 @@ mod tests {
                 assert_eq!(r.asking(), Some("Quiet"));
                 let asked = settle(&window, 640.0, &mut r, &NAMES);
                 let shown = asked.text.to_lowercase();
-                let (question, remove, keep) = if language == "en" { ("remove quiet? you can't get it back.", "remove", "keep") } else { ("quiet verwijderen? je krijgt het niet terug.", "verwijderen", "laat staan") };
+                let (question, remove, keep) = if language == "en" { ("remove quiet? you can't get it back.", "remove", "keep") } else { ("quiet verwijderen? dit kun je niet terugdraaien.", "verwijderen", "houden") };
                 assert!(shown.contains(question) && shown.contains(keep), "{shown}");
                 let find = |word: &str| asked.words.iter().find(|(_, t)| t.to_lowercase() == word).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("no {word} in {shown}"));
                 let mut again = Remove { asking: r.asking.take(), refocus: None };
