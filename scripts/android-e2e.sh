@@ -762,6 +762,8 @@ own_profile Calm tap
 # and pasted back from the same menu (the clipboard is read only then). Enter saves it. The remove row is named for the text in the box, so a
 # word that arrived twice or not at all shows as the wrong name. The keyboard's own clipboard key and a swiped word are not shown by this
 # (an emulator's keyboard has none); the unit tests cover them with what the keyboard's buffer would say.
+# box_is <text>: the name box holds exactly that text (the tree gives the box's text; the guard spaces are not in it)
+box_is() { [ "$(box_text)" = "$1" ]; }
 own_profile_by_menu() {
   name=$1
   wait_for 90 "there is no $name on Sound before it is saved (the list is in view, with no Remove $name)" quiet_absent "$name"
@@ -771,16 +773,18 @@ own_profile_by_menu() {
   wait_for 30 "the name box has the keyboard for text (text class, capital at the start of a sentence, corrections)" input_type_has 8cfff c001
   adb shell input text "$name"
   sleep 2
+  wait_for 30 "the name arrived once, as typed" box_is "$name"
   wait_for 60 "the long press opened the box's menu with Select all" menu_has "Select all"
   shot sound-menu
   wait_for 30 "Select all is tapped" tap_control "Select all"
   wait_for 30 "the menu stays open after Select all and offers Cut" has_control "Cut"
   wait_for 30 "Cut is tapped" tap_control "Cut"
   sleep 2
-  wait_for 90 "the box is empty after Cut: no profile $name was made" quiet_absent "$name"
+  wait_for 30 "the box is empty after Cut" box_is ""
   wait_for 60 "a long press opened the menu again, with Paste" menu_has "Paste"
   wait_for 30 "Paste is tapped" tap_control "Paste"
   sleep 2
+  wait_for 30 "the pasted text is in the box once, as it was cut" box_is "$name"
   adb shell input keyevent KEYCODE_ENTER || fail "could not press Enter"
   wait_for 90 "the profile $name, typed once, cut and pasted back, has its remove row (so it holds exactly the text that was typed)" quiet_there "$name"
   if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
