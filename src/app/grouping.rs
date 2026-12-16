@@ -1,12 +1,12 @@
 //! Grouping rooms: one room joins another, or leaves its group. Every refusal
 //! is made here, in plain words, before the speaker is asked to change anything.
 
-use super::connect::several_called;
+use super::connect::{noted, pick_list, several_called};
 use super::ports::Speaker;
 use crate::domain::now::clean_text;
 use crate::domain::player::{find_room, is_tv, Found};
 use crate::domain::Player;
-use crate::i18n::{list_and, list_comma, msg};
+use crate::i18n::{list_and, msg};
 use crate::R;
 
 /// Make the room of `sp` play together with the room called `target`. `rooms`
@@ -15,14 +15,15 @@ use crate::R;
 pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
     let me = sp.player();
     let mine = clean_text(&me.room);
-    let others: Vec<&Player> = rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).collect();
+    // a room that has this room's name is another room (two speakers can be called the same): only its id or address picks it
+    let others: Vec<&Player> = rooms.iter().filter(|p| p.uuid != me.uuid).collect();
     let wanted = target.trim();
-    let list = || list_comma(&others.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>());
+    let (list, twins) = pick_list(rooms, me);
     if wanted.is_empty() {
-        return Err(msg!("group-say-which", room = mine.as_str(), rooms = list()).into());
+        return Err(noted(msg!("group-say-which", room = mine.as_str(), rooms = list.as_str()), twins).into());
     }
-    if wanted.eq_ignore_ascii_case(me.room.trim()) {
-        return Err(msg!("group-join-itself", room = mine.as_str(), rooms = list()).into());
+    if wanted.eq_ignore_ascii_case(me.room.trim()) && !others.iter().any(|p| p.uuid == wanted || p.address == wanted) {
+        return Err(noted(msg!("group-join-itself", room = mine.as_str(), rooms = list.as_str()), twins).into());
     }
     let pool: Vec<Player> = others.iter().map(|p| (*p).clone()).collect();
     let other = match find_room(&pool, wanted) {
@@ -33,7 +34,7 @@ pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
         return Err(if others.is_empty() {
             msg!("group-no-other-room", wanted = wanted, room = mine.as_str())
         } else {
-            msg!("rooms-no-room", wanted = wanted, rooms = list())
+            noted(msg!("rooms-no-room", wanted = wanted, rooms = list.as_str()), twins)
         }
         .into());
         }
@@ -135,6 +136,34 @@ mod tests {
         assert!(e.to_string().contains("--room <address or id>") && e.to_string().contains("RINCON_K2") && e.to_string().contains("RINCON_K"), "{e}");
         assert!(sp.grouped_with().unwrap().is_empty(), "nobody joined");
         assert!(group(&sp, &all, "RINCON_K2").is_ok(), "an id says which");
+    }
+
+    #[test]
+    fn the_rooms_to_pick_from_leave_this_room_out_and_a_twin_shows_its_address() {
+        let sp = on_music();
+        let plain = err(group(&sp, &rooms(), ""));
+        assert!(plain.ends_with("Rooms: Kitchen, Office") && !plain.contains("same name"), "this room is not in its own list: {plain}");
+        let mut all = rooms();
+        all.push(Player { address: "192.0.2.88".into(), uuid: "RINCON_F2".into(), room: "Fake Room".into() });
+        for said in [err(group(&sp, &all, "")), err(group(&sp, &all, "fake room"))] {
+            assert!(said.contains("Fake Room (192.0.2.88)") && said.contains("Kitchen") && said.contains("same name") && said.contains("address"), "{said}");
+        }
+        let nobody = err(group(&sp, &all, "Garage"));
+        assert!(nobody.contains("Fake Room (192.0.2.88)") && nobody.contains("same name"), "{nobody}");
+    }
+
+    #[test]
+    fn a_room_with_the_same_name_as_this_one_is_another_room_and_an_id_picks_it() {
+        let sp = on_music();
+        sp.will_group_with(&["Fake Room"]);
+        let mut all = rooms();
+        all.push(p("Fake Room", "RINCON_F2"));
+        // the name alone is this room's own: it is never guessed to be the other one
+        assert!(group(&sp, &all, "Fake Room").is_err());
+        assert!(sp.changes().is_empty());
+        // the id says which
+        assert!(group(&sp, &all, "RINCON_F2").is_ok());
+        assert_eq!(sp.changes(), ["join RINCON_F2"]);
     }
 
     #[test]

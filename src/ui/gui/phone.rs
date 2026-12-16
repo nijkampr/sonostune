@@ -51,7 +51,7 @@ pub enum Screen {
     More,
     /// The queue: the tracks, tap one to play it, take one out. Opened from Playing.
     Queue,
-    /// Under More: grouping, moving the music, pausing everywhere, the volume of each room, and switching room.
+    /// The rooms: switch room, play together, move the music, pause everywhere, the volume of each room. Opened from the room's name and from More.
     Rooms,
     /// Under More: the speaker's favourites, one tap plays.
     Favourites,
@@ -119,9 +119,9 @@ impl Screen {
     }
 
     /// Does the window keep this page's way back and heading at the top while the page scrolls under them? Every page but Playing, which has
-    /// no heading, and Sound and the queue, which keep theirs in their own way. Rooms is not in the list yet: it has its own page for now.
+    /// no heading, and Sound and the queue, which keep theirs in their own way.
     pub fn fixed_heading(self) -> bool {
-        !matches!(self, Screen::Playing | Screen::Sound | Screen::Queue | Screen::Rooms)
+        !matches!(self, Screen::Playing | Screen::Sound | Screen::Queue)
     }
 
     /// Where Back goes from here, or None where Back leaves the app: a page under More goes back to More, everything else to Playing.
@@ -377,16 +377,10 @@ impl Nav {
 /// One block of a phone screen, top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// The name of the page, as a heading.
-    Title,
-    /// Who this room plays together with, the way to join or leave, moving the music, and the line-in.
-    Group,
     /// All of Playing: the room's name and the queue, the cover, what plays, the transport, the volume and the profiles (`phone_playing`).
     Player,
-    /// The volume of each room of a group, and the button that puts them all level.
-    EachRoom,
-    /// Pause everywhere, resume what was paused, and the way to the list of rooms.
-    RoomButtons,
+    /// The body of [Screen::Rooms] (`phone_rooms`): the rooms, what can be done with them, and the volume of each room of a group.
+    RoomsPage,
     /// The rows of [Screen::More].
     MoreList,
     /// The body of [Screen::Language].
@@ -444,7 +438,7 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         Screen::Sound => &[SoundProfiles, Eq, Modes, YourProfiles, Limits, Status],
         Screen::Sleep => &[SleepTimer, FadeByHand, Status],
         Screen::More => &[MoreList, Status],
-        Screen::Rooms => &[Title, RoomButtons, Group, EachRoom, Status],
+        Screen::Rooms => &[Status, RoomsPage],
         Screen::Favourites => &[FavouritesList, Status],
         Screen::Alarms => &[AlarmList, Status],
         Screen::Automatic => &[Automatic, Clock, Status],
@@ -936,7 +930,7 @@ mod tests {
         // the whole player is one block (`phone_playing`), and it keeps its own status line under the room's name
         assert_eq!(parts(Screen::Playing, idle), [Player]);
         // the grouping, the other rooms' volumes, automatic profiles and measuring moved to More
-        for gone in [Group, EachRoom, RoomButtons, Automatic, Clock, Measurement, MoreList] {
+        for gone in [RoomsPage, Automatic, Clock, Measurement, MoreList] {
             assert!(!parts(Screen::Playing, idle).contains(&gone), "{gone:?} is not on Playing");
         }
     }
@@ -948,7 +942,7 @@ mod tests {
         // its heading and Undo are pinned above the scroll, so Undo is always in view
         assert_eq!(parts(Screen::Sound, idle), [SoundProfiles, Eq, Modes, YourProfiles, Limits, Status]);
         assert_eq!(parts(Screen::More, idle), [MoreList, Status]);
-        assert_eq!(parts(Screen::Rooms, idle), [Title, RoomButtons, Group, EachRoom, Status]);
+        assert_eq!(parts(Screen::Rooms, idle), [Status, RoomsPage]);
         assert_eq!(parts(Screen::Automatic, idle), [Automatic, Clock, Status]);
         assert_eq!(parts(Screen::Measure, idle), [Measurement, MeasureRows, Status]);
         assert_eq!(parts(Screen::Language, idle), [LanguageList, Status]);
@@ -1159,14 +1153,10 @@ mod tests {
     #[test]
     fn sleep_and_every_page_under_more_keep_their_heading_at_the_top() {
         for screen in ALL_SCREENS {
-            // Playing has no heading, Sound and the queue keep theirs in their own way, and Rooms has its own page for now
-            let own = matches!(screen, Screen::Playing | Screen::Sound | Screen::Queue | Screen::Rooms);
+            // Playing has no heading, Sound and the queue keep theirs in their own way
+            let own = matches!(screen, Screen::Playing | Screen::Sound | Screen::Queue);
             assert_eq!(screen.fixed_heading(), !own, "{screen:?}");
-            // a page whose heading the window keeps has no heading part of its own: it would be drawn twice
-            assert!(!screen.fixed_heading() || !parts(screen, Running::default()).contains(&Part::Title), "{screen:?}");
         }
-        // measuring takes the window over, with no heading
-        assert!(!parts(Screen::Sleep, Running { measuring: true, ..Running::default() }).contains(&Part::Title));
     }
 
     #[test]

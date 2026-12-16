@@ -24,6 +24,7 @@ mod phone;
 mod phone_chrome;
 mod phone_more;
 mod phone_playing;
+mod phone_rooms;
 mod phone_widgets;
 mod profile_remove;
 mod queue;
@@ -679,6 +680,7 @@ impl App {
         let mut next = if take_look_again() && matches!(self.phase, Phase::Problem(_)) { Some(search(&ctx, None, false)) } else { None };
         let mut open_check = false;
         let mut start_demo = false;
+        let mut chosen: Option<Player> = None;
         // the bar at the bottom reaches the edges of the window: it goes in before the page, which is what is left
         if let Phase::Ready(s) = &mut self.phase {
             s.chrome(ui);
@@ -725,9 +727,11 @@ impl App {
                 }
             }
             Phase::Ready(s) => {
-                if let Some(Leave::SwitchRoom) = s.ui(ui) {
+                let (search_again, picked) = after_leave(s.ui(ui));
+                if search_again {
                     next = Some(search(&ctx, None, true));
                 }
+                chosen = picked;
             }
             }
         });
@@ -741,6 +745,12 @@ impl App {
         }
         if open_check {
             next = Some(Phase::Check(check::Page::start(&ctx, None)));
+        }
+        // a room picked on the Rooms page: the room we leave is let go of first (its volume keys, its loops), then the new one starts
+        if let Some(p) = chosen {
+            let (_tx, rx) = channel();
+            drop(std::mem::replace(&mut self.phase, Phase::Searching(rx)));
+            next = Some(Phase::Ready(Box::new(Session::start(&ctx, pick(&*store(), p)))));
         }
         if let Some(n) = next {
             // "look again" reads the kept rooms again: one that did not answer a moment ago may be back
@@ -758,6 +768,15 @@ impl App {
             Phase::Searching(_) => false,
         };
         self.shot.tick(&ctx, ready);
+    }
+}
+
+/// What the window does when a room's page asks to leave: whether to search for rooms again, and the room to control instead.
+pub(crate) fn after_leave(leave: Option<Leave>) -> (bool, Option<Player>) {
+    match leave {
+        Some(Leave::SwitchRoom) => (true, None),
+        Some(Leave::Room(p)) => (false, Some(p)),
+        None => (false, None),
     }
 }
 
@@ -1009,9 +1028,15 @@ fn write_bmp(path: &std::path::Path, img: &egui::ColorImage) -> std::io::Result<
 
 /// Small text under the controls; problems in full white.
 fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
+    status_line_sized(ui, status, 12.0, None)
+}
+
+/// The line that says what the last action did. The Rooms page makes it as big as its notes and in the normal text colour: it is what the person looks for.
+fn status_line_sized(ui: &mut egui::Ui, status: &Option<Status>, size: f32, ink: Option<egui::Color32>) {
     match status.as_ref().map(|s| &s.result) {
         Some(Ok(m)) => {
-            ui.label(prose_sized(m, 12.0));
+            let text = prose_sized(m, size);
+            ui.label(if let Some(c) = ink { text.color(c) } else { text });
         }
         Some(Err(e)) => {
             ui.label(RichText::new(e).color(PAPER));

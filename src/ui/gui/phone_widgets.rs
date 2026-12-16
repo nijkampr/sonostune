@@ -103,7 +103,7 @@ pub(super) fn galley(ui: &egui::Ui, text: RichText, wrap: Option<f32>) -> Arc<eg
 }
 
 /// A ring around what has the keyboard focus (not after a tap: only when it got there with Tab or the arrow keys).
-fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
+pub(super) fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
     if response.has_focus() && response.focused_via().is_some_and(|via| via != FocusDirection::None) {
         ui.painter().rect_stroke(around.expand(2.0), 2, Stroke::new(2.0, PAPER), StrokeKind::Outside);
     }
@@ -520,6 +520,11 @@ pub fn list_row_with(ui: &mut egui::Ui, label: &str, value: &str) -> Response {
 pub fn group_label(ui: &mut egui::Ui, text: &str) {
     ui.add_space(18.0);
     field_label(ui, text);
+}
+
+/// A line of explanation under a heading or a row: small muted prose that wraps, the same on every page.
+pub fn note(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(prose_sized(text, 12.0).color(MUTED)).wrap());
 }
 
 /// The name over a field or a row of choices (a time, the days), in the small muted mono: the same as the name a row of choices draws itself.

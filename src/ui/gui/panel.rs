@@ -124,19 +124,12 @@ fn wanted_start(measure: bool, blind: bool, restoring: bool) -> Wanted {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VolumePart {
-    /// Everything, as the computer's window shows it.
-    All,
-    /// The one slider (the group's, in a group) with its steps and limits.
-    Main,
-    /// The level of each room of a group.
-    EachRoom,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Leave {
+    /// Back to the list of rooms.
     SwitchRoom,
+    /// Control this room, found on the Rooms page.
+    Room(Player),
 }
 
 // the backup buttons need a file picker, which a phone does not have yet
@@ -178,11 +171,13 @@ enum Cmd {
     PreviousTrack,
     /// Every room of the group at this volume.
     LevelAll(i64),
-    /// Join the room with this name.
+    /// Join the room with this name, or this id or address (the phone's Rooms page names a room by its id: two rooms can have one name).
     Group(String),
     Ungroup,
     /// Move what plays here to the room with this name. The flag says the person agreed to go on although what plays can't be put back.
     Move(String, bool),
+    /// Move the music of the room with this id (or name) to this room. The flag is the same as for `Move`.
+    MoveHere(String, bool),
     /// Play a line-in here: another room's (by name), or this room's own. The flag is the same as for `Move`.
     LineIn(Option<String>, bool),
     /// Pause every room that plays (not the TV), and remember which.
@@ -199,8 +194,16 @@ fn everywhere(sp: &dyn Device, which: pause_all::Which) -> Result<String, Box<dy
     if crate::adapters::demo::active() {
         return Err(Box::new(crate::app::ports::SaidNo(msg!("demo-no-everywhere"))));
     }
-    let found = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
-    let report = crate::ui::everywhere::run(found, which);
+    everywhere_in(rooms_on_network(&sp.player().address), which, crate::ui::everywhere::run)
+}
+
+/// Pause or resume the rooms that were found. Rooms that can't be found are said as such, and that nothing was done.
+fn everywhere_in<E>(found: Result<Vec<Player>, E>, which: pause_all::Which, run: impl FnOnce(Vec<Player>, pause_all::Which) -> pause_all::Report) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let found = found.map_err(|_| match which {
+        pause_all::Which::Pause => msg!("window-cant-see-rooms-pause"),
+        pause_all::Which::Resume => msg!("window-cant-see-rooms-resume"),
+    })?;
+    let report = run(found, which);
     if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
 }
 
@@ -229,6 +232,7 @@ fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk
 /// What a question about a session from another app (the Spotify app, AirPlay) will do once the person says go on.
 enum Then {
     Move(String),
+    MoveHere(String),
     LineIn(Option<String>),
     /// The announcement from the "say something" section, asked again.
     Announce,
@@ -249,6 +253,213 @@ fn ask_instead(tx: &Sender<SessionAsk>, e: Box<dyn std::error::Error + Send + Sy
         }
         None => Err(e),
     }
+}
+
+/// What the Rooms page asks the speakers to do with another room. The rooms are named by their unit id (two rooms may share a name).
+enum RoomsWork<'a> {
+    /// Play together with this room.
+    Group(&'a str),
+    /// Send this room's music to that room.
+    Move(&'a str, bool),
+    /// Bring the music of that room here.
+    MoveHere(&'a str, bool),
+    /// The line-in of this room (None) or of that room.
+    LineIn(Option<&'a str>, bool),
+}
+
+/// A command of the Rooms page that works on other rooms, as the worker runs it: the rooms are read when it is needed, and a command that stops at a
+/// session from another app asks the window about it (`ask`) and says nothing. Anything else is not for this function.
+fn rooms_command(sp: &dyn crate::app::ports::QueueSpeaker, rooms: &dyn Fn() -> crate::R<Vec<Player>>, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, open: crate::app::playback::Open, ours: crate::app::playback::Ours, cmd: Cmd) -> crate::R<String> {
+    match cmd {
+        Cmd::Group(to) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Group(&to))),
+        Cmd::Move(to, anyway) => rooms()
+            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Move(&to, anyway)))
+            .or_else(|e| ask_instead(ask, e, Then::Move(to.clone()))),
+        Cmd::MoveHere(from, anyway) => rooms()
+            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::MoveHere(&from, anyway)))
+            .or_else(|e| ask_instead(ask, e, Then::MoveHere(from.clone()))),
+        Cmd::LineIn(from, anyway) => match &from {
+            None => rooms_work_with(sp, &[], store, open, ours, RoomsWork::LineIn(None, anyway)),
+            Some(other) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::LineIn(Some(other), anyway))),
+        }
+        .or_else(|e| ask_instead(ask, e, Then::LineIn(from.clone()))),
+        _ => Err("not a command for other rooms".into()),
+    }
+}
+
+/// `rooms_command` on the real house.
+fn rooms_command_for_real(sp: &dyn crate::app::ports::QueueSpeaker, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, cmd: Cmd) -> crate::R<String> {
+    let rooms = || rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms").into());
+    rooms_command(sp, &rooms, store, ask, &|p| Box::new(UpnpSpeaker::new(p)), &|s| LocalServer.url_prefix(&s.player().address), cmd)
+}
+
+/// Lets the Rooms page's button go when the work ends, however it ends: a panic in the work is an answer too (a failed one).
+struct Answering<'a> {
+    tx: &'a Sender<(super::phone_rooms::Key, bool)>,
+    key: Option<super::phone_rooms::Key>,
+}
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            let _ = self.tx.send((key, false));
+        }
+    }
+}
+
+/// Run the work of a command, then answer for the button it came from (`key`; none for a command from somewhere else). A question about a session
+/// from another app is an answer too: the work said nothing and did not fail.
+fn answer_rooms(tx: &Sender<(super::phone_rooms::Key, bool)>, key: Option<super::phone_rooms::Key>, run: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
+    let mut answering = Answering { tx, key };
+    let res = run();
+    if let Some(key) = answering.key.take() {
+        let _ = tx.send((key, res.is_ok()));
+    }
+    res
+}
+
+/// How long the page waits for the answer to a button before it lets the buttons go anyway.
+const ROOMS_WAIT_LIMIT: Duration = Duration::from_secs(60);
+
+/// What the page is waiting for, unless it has waited too long.
+fn rooms_waiting(working: &Option<(super::phone_rooms::Working, Instant)>, now: Instant) -> Option<super::phone_rooms::Working> {
+    working.as_ref().filter(|(_, since)| now.saturating_duration_since(*since) < ROOMS_WAIT_LIMIT).map(|(w, _)| w.clone())
+}
+
+/// What the working line says while a button's action runs.
+fn rooms_working_said(key: &super::phone_rooms::Key) -> String {
+    use super::phone_rooms::Key;
+    match key {
+        Key::PauseAll => msg!("window-rooms-working-pause"),
+        Key::ResumeAll => msg!("window-rooms-working-resume"),
+        Key::Join(_) => msg!("window-rooms-working-join"),
+        Key::Leave => msg!("window-rooms-working-leave"),
+        Key::MoveHere(_) | Key::MoveTo(_) => msg!("window-rooms-working-move"),
+        Key::LineIn(_) => msg!("window-rooms-working-line-in"),
+    }
+}
+
+fn rooms_work_with(sp: &dyn crate::app::ports::QueueSpeaker, list: &[Player], store: &dyn crate::app::ports::Store, open: crate::app::playback::Open, ours: crate::app::playback::Ours, work: RoomsWork) -> crate::R<String> {
+    match work {
+        RoomsWork::Group(to) => grouping::group(sp, list, to),
+        RoomsWork::Move(to, anyway) => move_music(sp, list, ours, open, to, store, anyway),
+        RoomsWork::MoveHere(from, anyway) => move_here(&sp.player().uuid, list, from, open, ours, store, anyway),
+        RoomsWork::LineIn(from, anyway) => line_in::select_line_in_with(sp, list, open, from, anyway),
+    }
+}
+
+/// The music of the room `from` (named by its unit id, or a name) moves to the room `here`. A name that two rooms share is refused, not guessed.
+fn move_here(here: &str, list: &[Player], from: &str, open: crate::app::playback::Open, ours: crate::app::playback::Ours, store: &dyn crate::app::ports::Store, anyway: bool) -> crate::R<String> {
+    use crate::domain::player::{find_room, Found};
+    match find_room(list, from) {
+        Found::One(source) => move_music(&*open(source.clone()), list, ours, open, here, store, anyway),
+        Found::Several(same) => Err(crate::app::connect::several_called(from, &same)),
+        Found::Nobody => {
+            let (rooms, twins) = crate::app::connect::pick_list(list, &Player { address: String::new(), uuid: here.into(), room: String::new() });
+            Err(crate::app::connect::noted(msg!("rooms-no-room", wanted = from, rooms = rooms.as_str()), twins).into())
+        }
+    }
+}
+
+/// The Rooms page's button a command came from, to say which answer is its own. None for a command that came from somewhere else.
+fn rooms_key_of(cmd: &Cmd) -> Option<super::phone_rooms::Key> {
+    use super::phone_rooms::Key;
+    match cmd {
+        Cmd::PauseAll => Some(Key::PauseAll),
+        Cmd::ResumeAll => Some(Key::ResumeAll),
+        Cmd::Group(id) => Some(Key::Join(id.clone())),
+        Cmd::Ungroup => Some(Key::Leave),
+        Cmd::MoveHere(id, _) => Some(Key::MoveHere(id.clone())),
+        Cmd::Move(id, _) => Some(Key::MoveTo(id.clone())),
+        Cmd::LineIn(from, _) => Some(Key::LineIn(from.clone())),
+        _ => None,
+    }
+}
+
+/// The worker answered the Rooms page's button `key`: only the button that is waiting is let go (its menu closes), and a join that failed is not counted as together.
+/// True when it was the one that waits.
+fn rooms_answered(key: &super::phone_rooms::Key, worked: bool, working: &mut Option<(super::phone_rooms::Working, Instant)>, joined: &mut Vec<String>, menu: &mut Option<super::phone_rooms::Menu>) -> bool {
+    if let (false, super::phone_rooms::Key::Join(id)) = (worked, key) {
+        joined.retain(|j| j != id);
+    }
+    if working.as_ref().is_some_and(|(w, _)| &w.key == key) {
+        *working = None;
+        *menu = None;
+        return true;
+    }
+    false
+}
+
+/// What runs again, with the yes, once the person agrees to interrupt a session. `None` for an announcement: it goes on by itself.
+fn go_on_with(then: Then) -> Option<Cmd> {
+    match then {
+        Then::Move(to) => Some(Cmd::Move(to, true)),
+        Then::MoveHere(from) => Some(Cmd::MoveHere(from, true)),
+        Then::LineIn(from) => Some(Cmd::LineIn(from, true)),
+        Then::Announce => None,
+    }
+}
+
+/// What a press on the Rooms page sets going, in the order it is sent.
+struct RoomsDo {
+    cmds: Vec<Cmd>,
+    /// The rooms are looked at again a moment later, when the speakers have settled.
+    look_soon: bool,
+    /// The room just asked to join: the page counts it as together before the look says so.
+    joined: Option<String>,
+    /// "Look again" was pressed: look now.
+    look_now: bool,
+}
+
+fn rooms_do(reply: &super::phone_rooms::Reply) -> RoomsDo {
+    let mut cmds = Vec::new();
+    if reply.pause_all {
+        cmds.push(Cmd::PauseAll);
+    }
+    if reply.resume_all {
+        cmds.push(Cmd::ResumeAll);
+    }
+    if let Some(id) = &reply.join {
+        cmds.push(Cmd::Group(id.clone()));
+    }
+    if reply.leave {
+        cmds.push(Cmd::Ungroup);
+    }
+    if let Some(id) = &reply.move_here {
+        cmds.push(Cmd::MoveHere(id.clone(), false));
+    }
+    if let Some(id) = &reply.move_to {
+        cmds.push(Cmd::Move(id.clone(), false));
+    }
+    if let Some(from) = &reply.line_in {
+        cmds.push(Cmd::LineIn(from.clone(), false));
+    }
+    let look_soon = reply.pause_all || reply.resume_all || reply.join.is_some() || reply.leave || reply.move_here.is_some() || reply.move_to.is_some() || reply.line_in.is_some();
+    RoomsDo { cmds, look_soon, joined: reply.join.clone(), look_now: reply.look_again }
+}
+
+/// The last block of the Rooms page: the group's levels, or why there are none.
+fn rooms_volume(levels: Option<&Levels>, group_mirror: i64, room_mirror: &BTreeMap<String, i64>, grouped: bool, levels_seen: bool, own_level: i64) -> Option<super::phone_rooms::Volume> {
+    use super::phone_rooms as pr;
+    match levels {
+        Some(l) if !l.group_can_change() => Some(pr::Volume::FixedGroup),
+        Some(l) => Some(pr::Volume::Group {
+            group: group_mirror,
+            rooms: l.rooms.iter().map(|(p, _)| pr::RoomLevel { id: p.uuid.clone(), name: clean_text(&p.room), level: room_mirror.get(&p.uuid).copied().unwrap_or(0), fixed: l.is_fixed(p) }).collect(),
+        }),
+        None if grouped && levels_seen => Some(pr::Volume::ThisRoomOnly { level: own_level }),
+        None => None,
+    }
+}
+
+/// Pause everywhere is shown unless the demo has only one room.
+fn pause_everywhere_shown(demo: bool, rooms: usize) -> bool {
+    !demo || rooms > 1
+}
+
+/// The room a tap on the Rooms page named, by its unit id (two rooms may share a name).
+fn room_picked(id: &str, seen: &[Player], known: &[Player]) -> Option<Player> {
+    seen.iter().chain(known.iter()).find(|p| p.uuid == id).cloned()
 }
 
 /// Replacing the queue needs a yes first; this is what the dialog shows.
@@ -617,12 +828,22 @@ pub struct Session {
     tv_check_open: bool,
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): how Playing is made to look.
     looks: Vec<String>,
+    /// Only for a picture: what is folded out on the Rooms page was set once.
+    picture_rooms_open: bool,
+    /// A picture of a room without a TV input (see `phone_rooms::picture`).
+    picture_no_tv: bool,
+    /// What the Rooms page is doing for the button just pressed, until the worker answers (or a minute has passed).
+    rooms_working: Option<(super::phone_rooms::Working, Instant)>,
+    /// The answers to what the Rooms page started: which button, and whether it worked.
+    rooms_done: Receiver<(super::phone_rooms::Key, bool)>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
     rooms: Vec<Player>,
     /// The other rooms that have a line-in, asked with the room lookup.
     line_in_rx: Receiver<Vec<Player>>,
     line_in_rooms: Vec<Player>,
+    /// The phone's Rooms page: the look at the house, and what is folded out.
+    rooms_page: super::phone_rooms::Watch,
     cmd_tx: Sender<(u64, Cmd)>,
     /// The number of the last change a person made, counted at the one place every command and every queued setting goes through. A notice
     /// on Playing is for the change that had this number, and is only there, and its Undo only works, while no newer change has been made.
@@ -755,6 +976,14 @@ pub struct Session {
     auto_version: u64,
     auto_checked: Instant,
     scroll: Option<f32>,
+    /// The page goes to the top the next time it is drawn (once): an action on the Rooms page started or ended, and its line is up there.
+    rooms_to_top: bool,
+    /// How far the page was scrolled when it was last drawn (tests).
+    #[cfg(test)]
+    scrolled_to: f32,
+    /// The Rooms page's button that sent the last command, if the last command came from it. A question about another app's session that follows
+    /// is the page's only when this says so: the window's own Move and Line-in buttons send the same commands.
+    rooms_origin: Option<super::phone_rooms::Key>,
     /// Which screen of the room the phone layout shows. It is not looked at by the wide layout and does not
     /// depend on the width, so turning the phone keeps the person where they were.
     nav: phone::Nav,
@@ -907,6 +1136,7 @@ impl Session {
         let (state_tx, state_rx) = channel();
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
+        let (rooms_done_tx, rooms_done_rx) = channel();
         // a profile that was applied, by name: the phone says so on Playing (never read from the status text)
         let (profile_tx, profile_rx) = channel::<(String, String, u64, Option<String>)>();
         let (rooms_tx, rooms_rx) = channel();
@@ -1067,8 +1297,10 @@ impl Session {
                         continue;
                     };
                     let applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
+                    let rooms_key = rooms_key_of(&cmd);
                     // the identity of the undo step a profile made: the notice's Undo is for that step and no other
                     let mut step_made: Option<String> = None;
+                    // (the commands of the Rooms page answer for their button, however the work ends)
                     let res = match cmd {
                         Cmd::PlayList(path) => {
                             serving = None;
@@ -1163,27 +1395,14 @@ impl Session {
                         Cmd::UndoStep(step) => {
                             settle.once_settled(VOLUME_WAIT, || control::undo_step(&*sp, &*store, step.as_deref()))
                         }
-                        Cmd::Group(to) => rooms_on_network(&sp.player().address)
-                            .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| grouping::group(&*sp, &list, &to)),
-                        Cmd::Ungroup => grouping::ungroup(&*sp),
+                        cmd @ (Cmd::Group(_) | Cmd::Move(..) | Cmd::MoveHere(..) | Cmd::LineIn(..)) => answer_rooms(&rooms_done_tx, rooms_key.clone(), || rooms_command_for_real(&*sp, &*store, &session_tx, cmd)),
+                        Cmd::Ungroup => answer_rooms(&rooms_done_tx, rooms_key.clone(), || grouping::ungroup(&*sp)),
                         Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, if cfg!(target_os = "android") { ceiling::Via::Phone } else { ceiling::Via::Window }),
-                        Cmd::Move(to, anyway) => rooms_on_network(&sp.player().address)
-                            .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &*store, anyway))
-                            .or_else(|e| ask_instead(&session_tx, e, Then::Move(to.clone()))),
-                        Cmd::LineIn(from, anyway) => match from.clone() {
-                            None => line_in::select_line_in_with(&*sp, &[], &|p| Box::new(UpnpSpeaker::new(p)), None, anyway),
-                            Some(from) => rooms_on_network(&sp.player().address)
-                                .map_err(|_| msg!("window-cant-see-rooms").into())
-                                .and_then(|list| line_in::select_line_in_with(&*sp, &list, &|p| Box::new(UpnpSpeaker::new(p)), Some(&from), anyway)),
-                        }
-                        .or_else(|e| ask_instead(&session_tx, e, Then::LineIn(from))),
-                        Cmd::PauseAll | Cmd::ResumeAll => {
+                        Cmd::PauseAll | Cmd::ResumeAll => answer_rooms(&rooms_done_tx, rooms_key.clone(), || {
                             let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
                             said
-                        }
+                        }),
                         Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
                             direct(&sp).and_then(|(lead, who)| {
                                 web::start(&*lead, &ready)?;
@@ -1268,10 +1487,15 @@ impl Session {
             notice: None,
             tv_check_open: false,
             looks: if shot { std::env::var("SONOSTUNE_LOOK").map(|v| v.split(',').map(|w| w.trim().to_string()).collect()).unwrap_or_default() } else { Vec::new() },
+            picture_rooms_open: false,
+            picture_no_tv: false,
+            rooms_working: None,
+            rooms_done: rooms_done_rx,
             rooms_rx,
             rooms: Vec::new(),
             line_in_rx,
             line_in_rooms: Vec::new(),
+            rooms_page: super::phone_rooms::Watch::new(),
             cmd_tx,
             changes: 0,
             #[cfg(test)]
@@ -1351,6 +1575,10 @@ impl Session {
             hold_minutes: 120,
             clock_missed: Vec::new(),
             retiring,
+            rooms_to_top: false,
+            #[cfg(test)]
+            scrolled_to: 0.0,
+            rooms_origin: None,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             nav: {
                 // SONOSTUNE_SCREEN=sound (or favourites, sleep, alarms, queue) with SONOSTUNE_SHOT: a picture of that screen
@@ -1379,6 +1607,68 @@ impl Session {
     #[cfg(test)]
     pub fn open_screen(&mut self, screen: phone::Screen) {
         self.nav.start_at(screen);
+    }
+
+    /// The window asks about a session another app plays before a move here from that room (tests).
+    #[cfg(test)]
+    pub(super) fn ask_before_a_move_here(&mut self, from: &str) {
+        self.session_asking = Some(SessionAsk { question: "Go on?".into(), then: Then::MoveHere(from.into()) });
+    }
+
+    /// How far the page was scrolled when it was last drawn (tests).
+    #[cfg(test)]
+    pub(super) fn scrolled_to(&self) -> f32 {
+        self.scrolled_to
+    }
+
+    /// The speaker has a TV input, or not, for a frame (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_tv(&mut self, tv: bool) {
+        self.pretend_state(|st| st.caps.tv = tv);
+    }
+
+    /// The Rooms page shows the list of rooms to play together with (tests).
+    #[cfg(test)]
+    pub(super) fn open_the_join_list(&mut self) {
+        self.rooms_page.open = super::phone_rooms::Open { actions: true, menu: Some(super::phone_rooms::Menu::Join) };
+    }
+
+    /// A button of the window itself sends a command (tests).
+    #[cfg(test)]
+    pub(super) fn send_a_move_here_from_the_window(&mut self, from: &str) {
+        self.send(Cmd::MoveHere(from.into(), false));
+    }
+
+    /// The wait for a button began this long ago (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_wait_began(&mut self, ago: Duration) {
+        if let Some((_, since)) = &mut self.rooms_working {
+            *since = Instant::now() - ago;
+        }
+    }
+
+    /// The person answered that question (tests).
+    #[cfg(test)]
+    pub(super) fn answer_the_session_question(&mut self, yes: bool) {
+        self.session_answered(yes);
+    }
+
+    /// The button the Rooms page waits for (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_waiting_key(&self) -> Option<super::phone_rooms::Key> {
+        self.rooms_working.as_ref().map(|(w, _)| w.key.clone())
+    }
+
+    /// The answers that came from the worker are taken in (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_answer(&mut self, key: super::phone_rooms::Key, worked: bool) {
+        self.rooms_took(key, worked);
+    }
+
+    /// The page will go to the top the next time it is drawn (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_goes_to_top(&self) -> bool {
+        self.rooms_to_top
     }
 
     /// Scroll the page to this place the next time it is drawn: 0 is the start, a very large number the end (tests).
@@ -1412,6 +1702,12 @@ impl Session {
     pub(super) fn pretend_rooms(&mut self, others: &[&str], together: &[&str]) {
         self.rooms = others.iter().enumerate().map(|(i, r)| Player::new(&format!("192.0.2.{}", 20 + i), &format!("RINCON_TEST{i}"), r)).collect();
         self.pretend_state(|st| st.grouped_with = together.iter().map(|r| r.to_string()).collect());
+    }
+
+    /// How many times "Look again" made the Rooms page look (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_looks_asked(&self) -> usize {
+        self.rooms_page.forced
     }
 
     /// An announcement holds the room, as one that runs does (tests).
@@ -1879,6 +2175,51 @@ impl Session {
         self.last_edit = Instant::now() - Duration::from_secs(10);
     }
 
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): the rooms and levels the Rooms page shows, which the demo (one room, alone) does not have.
+    /// Called after the reads are taken in, so a read does not put the demo's own state back over it.
+    fn rooms_for_a_picture(&mut self) {
+        if let Some(pic) = super::phone_rooms::picture(&self.looks, self.sp.player()) {
+            // (the reader puts the real state back on every read, so this is said again each frame)
+            self.rooms_page.glance = pic.glance;
+            self.rooms_page.pretend_searching = pic.searching;
+            self.rooms_page.failed = pic.stale;
+            self.picture_no_tv = pic.no_tv;
+            if !self.picture_rooms_open {
+                self.picture_rooms_open = true;
+                self.rooms_page.open = pic.open;
+            }
+            self.line_in_rooms = pic.line_in;
+            if let Some(st) = self.state.as_mut().filter(|_| !pic.together.is_empty()) {
+                st.grouped_with = pic.together;
+            }
+            if let Some((group, rooms)) = pic.levels {
+                self.levels = Some(Levels { group, rooms: rooms.iter().map(|(p, v, _)| (p.clone(), *v)).collect(), fixed: rooms.iter().filter(|(_, _, f)| *f).map(|(p, _, _)| p.uuid.clone()).collect() });
+                self.group_mirror = group;
+                self.room_mirror = rooms.iter().map(|(p, v, _)| (p.uuid.clone(), *v)).collect();
+            } else if pic.unreadable {
+                self.levels = None;
+            }
+            if pic.unreadable || self.levels.is_some() {
+                self.levels_seen = true;
+            }
+            if let Some(key) = pic.working {
+                let said = if key == super::phone_rooms::Key::PauseAll { msg!("window-rooms-working-pause") } else { msg!("window-rooms-working-move") };
+                self.rooms_working = Some((super::phone_rooms::Working { said, key }, Instant::now()));
+            } else {
+                self.rooms_working = None;
+            }
+            if let Some(said) = pic.status {
+                self.status = Some(Status::action(said));
+            }
+            if pic.resume {
+                self.paused_any.store(true, Ordering::SeqCst);
+            }
+            if pic.gone {
+                self.lost = Some(super::Trouble { why: String::new(), upnp_off: false, not_found: false, details: None });
+            }
+        }
+    }
+
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `own` gives the window profiles of its own, which the demo does not keep, and `ask`
     /// puts up the question about removing the first of them.
     fn for_a_picture(&mut self) {
@@ -2026,7 +2367,32 @@ impl Session {
         }
     }
 
+    /// The worker answered for the Rooms page's button `key`. The working, done or failed line is at the top: the page goes there to show it.
+    pub(super) fn rooms_took(&mut self, key: super::phone_rooms::Key, worked: bool) {
+        if rooms_answered(&key, worked, &mut self.rooms_working, &mut self.rooms_page.joined, &mut self.rooms_page.open.menu) {
+            self.rooms_to_top = self.nav.screen() == phone::Screen::Rooms;
+        }
+    }
+
+    /// A wait that has lasted too long is let go for real: its answer, if it comes at all, is not the page's business any more.
+    fn let_go_of_a_long_wait(&mut self) {
+        if rooms_waiting(&self.rooms_working, Instant::now()).is_none() {
+            self.rooms_working = None;
+        }
+    }
+
+    /// The Rooms page's button `key` started something: the page shows the working line and dims the rest until the answer, and goes to the top to show it.
+    pub(super) fn wait_for_rooms(&mut self, key: super::phone_rooms::Key) {
+        let said = rooms_working_said(&key);
+        self.rooms_working = Some((super::phone_rooms::Working { said, key: key.clone() }, Instant::now()));
+        self.rooms_origin = Some(key);
+        // only the Rooms page has a line up there to show
+        self.rooms_to_top = self.nav.screen() == phone::Screen::Rooms;
+    }
+
     fn send(&mut self, cmd: Cmd) {
+        // a command from anywhere else than the Rooms page's button (which says so right after, in `wait_for_rooms`)
+        self.rooms_origin = None;
         self.last_sent = None; // these keep their own undo step; the next change starts fresh
         let _ = self.dispatch(cmd);
     }
@@ -2108,6 +2474,11 @@ impl Session {
         // a job (a measurement, a restore, a move) is waiting for the background service to let go of a room
         if let Some(line) = crate::app::service::take_asking() {
             self.status = Some(Status::action(Ok(line)));
+        }
+        // the answer to what the Rooms page started: only the button that is waiting is let go, and a join that failed is not counted as together
+        self.let_go_of_a_long_wait();
+        while let Ok((key, worked)) = self.rooms_done.try_recv() {
+            self.rooms_took(key, worked);
         }
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
@@ -2198,6 +2569,7 @@ impl Session {
             }
         }
 
+        self.rooms_for_a_picture();
         while let Ok(ask) = self.ask_rx.try_recv() {
             self.asking = Some(ask);
         }
@@ -2287,6 +2659,10 @@ impl Session {
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
         }
+        // used up on whatever page is open: a page the person left is not scrolled when they come back
+        if std::mem::take(&mut self.rooms_to_top) && self.nav.screen() == phone::Screen::Rooms {
+            area = area.vertical_scroll_offset(0.0);
+        }
         let show = |ui: &mut egui::Ui| {
         let out = area.show(ui, |ui| {
             if shell == Shell::Phone {
@@ -2326,8 +2702,8 @@ impl Session {
             }
             self.service_left_ui(ui);
             if shell == Shell::Phone {
-                if self.phone_parts(ui, busy) {
-                    leave = Some(Leave::SwitchRoom);
+                if let Some(to) = self.phone_parts(ui, busy) {
+                    leave = Some(to);
                 }
                 return;
             }
@@ -2369,6 +2745,10 @@ impl Session {
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
         if shell == Shell::Phone {
+            #[cfg(test)]
+            {
+                self.scrolled_to = out.state.clamped_offset().y;
+            }
             phone_widgets::scroll_fade(ui, out.inner_rect, out.state.clamped_offset().y, out.content_size.y);
         }
         };
@@ -2462,8 +2842,8 @@ impl Session {
     }
 
     /// One screen of the room on a phone. What is on it comes from `phone::parts`. True when the person asked for another room.
-    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
-        let mut switch_room = false;
+    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) -> Option<Leave> {
+        let mut leave = None;
         // a page under More, and the queue, have a way back at the top, drawn with their heading
         let page = self.nav.screen();
         // the report is made again each time the page is opened
@@ -2475,27 +2855,15 @@ impl Session {
             // each block has its own ids: a block that comes or goes (own profiles, a slider that appears) must not shift the ids of what
             // follows, or the keyboard closes under a text box
             ui.push_id(*part as u8, |ui| match part {
-                Part::Title => {
-                    phone_chrome::screen_title(ui, &self.nav.screen().title());
-                    ui.response()
-                }
                 Part::Player => {
                     if self.phone_player(ui, busy) {
-                        switch_room = true;
+                        leave = Some(Leave::SwitchRoom);
                     }
                     ui.response()
                 }
-                Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
-                Part::EachRoom => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume_part(ui, VolumePart::EachRoom))).response,
-                Part::RoomButtons => {
-                    let mut everywhere = None;
-                    ui.add_enabled_ui(!busy, |ui| ui.vertical(|ui| everywhere = self.everywhere_buttons(ui, busy)));
-                    if let Some(cmd) = everywhere {
-                        self.send(cmd);
-                    }
-                    ui.add_space(6.0);
-                    if ui.add_enabled_ui(!busy, |ui| phone_widgets::button(ui, &msg!("window-switch-room")).on_hover_text(msg!("window-switch-room-tip"))).inner.clicked() {
-                        switch_room = true;
+                Part::RoomsPage => {
+                    if let Some(to) = ui.add_enabled_ui(!busy, |ui| self.phone_rooms(ui)).inner {
+                        leave = Some(to);
                     }
                     ui.response()
                 }
@@ -2585,7 +2953,11 @@ impl Session {
                 }
                 Part::Status => {
                     ui.add_space(8.0);
-                    super::status_line(ui, &self.status);
+                    if self.nav.screen() == phone::Screen::Rooms {
+                        super::status_line_sized(ui, &self.status, 14.0, Some(PAPER));
+                    } else {
+                        super::status_line(ui, &self.status);
+                    }
                     ui.response()
                 }
             });
@@ -2594,7 +2966,80 @@ impl Session {
         if phone_chrome::back_pressed(ui.ctx()) {
             self.nav.back();
         }
-        switch_room
+        leave
+    }
+
+    /// What the Rooms page shows, from what the speakers said, and what was pressed on it. `Some` when the person picked another room.
+    fn phone_rooms(&mut self, ui: &mut egui::Ui) -> Option<Leave> {
+        use super::phone_rooms as pr;
+        let ctx = ui.ctx().clone();
+        self.rooms_page.poll(&ctx, &self.sp, false);
+        let me = self.sp.player().clone();
+        let lost = self.lost.is_some();
+        let here_group = self.state.as_ref().map(|s| s.grouped_with.clone()).unwrap_or_default();
+        let members = crate::app::room_list::members(&me, &here_group, &self.rooms_page.glance, &self.rooms, &self.rooms_page.joined, lost);
+        let lines = pr::lines_of(&members);
+        let own_line_in = self.state.as_ref().is_some_and(|s| s.caps.line_in);
+        // a room that can't be reached has nothing to do: its actions would all fail
+        let mut actions = if lost { pr::Actions::default() } else { pr::actions_from(&me.uuid, &lines, &crate::app::room_list::choices(&members, &me.uuid, &self.line_in_rooms, self.strip.can_move()), own_line_in) };
+        actions.tv = self.state.as_ref().is_some_and(|s| s.caps.tv) && !self.picture_no_tv;
+        let grouped = !here_group.is_empty();
+        let volume = rooms_volume(self.levels.as_ref(), self.group_mirror, &self.room_mirror, grouped, self.levels_seen, self.mirror.volume);
+        let held = self.announcer.holds_room();
+        let model = pr::Model {
+            here: me.uuid.clone(),
+            pause_all: pause_everywhere_shown(crate::adapters::demo::active(), lines.len()),
+            resume_all: self.paused_any.load(Ordering::SeqCst),
+            searching: self.rooms_page.searching(),
+            lines,
+            actions,
+            volume,
+            volume_held: held,
+            stale: self.rooms_page.failed,
+            working: rooms_waiting(&self.rooms_working, Instant::now()),
+        };
+        let reply = pr::show(ui, &model, &mut self.rooms_page.open);
+        let to_do = rooms_do(&reply);
+        if to_do.look_now {
+            self.rooms_page.poll(&ctx, &self.sp, true);
+        }
+        if let Some(id) = to_do.joined {
+            self.rooms_page.joined_room(id);
+        }
+        for cmd in to_do.cmds {
+            self.send(cmd);
+        }
+        if let Some(key) = reply.key.clone() {
+            self.wait_for_rooms(key);
+        }
+        if to_do.look_soon {
+            self.rooms_page.look_soon();
+        }
+        if !held {
+            if let Some(v) = reply.group_volume {
+                self.set_shown_volume(v);
+                self.change_volume(Aim::Group, v);
+            }
+            if let Some((id, v)) = reply.room_volume {
+                let room = self.levels.as_ref().and_then(|l| l.rooms.iter().find(|(p, _)| p.uuid == id).map(|(p, _)| p.clone()));
+                if let Some(room) = room {
+                    self.room_mirror.insert(id, v);
+                    self.change_volume(Aim::Room(room), v);
+                }
+            }
+            if let Some(v) = reply.this_room_volume {
+                self.mirror.volume = v;
+                self.change_volume(Aim::Own, v);
+            }
+            if reply.level_all {
+                let level = self.group_mirror;
+                self.room_mirror.values_mut().for_each(|v| *v = level);
+                self.last_edit = Instant::now();
+                self.send(Cmd::LevelAll(level));
+            }
+        }
+        // another room: control it, and go to Playing there
+        reply.switch.and_then(|id| room_picked(&id, &self.rooms_page.glance.iter().map(|l| l.room.clone()).collect::<Vec<_>>(), &self.rooms)).map(Leave::Room)
     }
 
     /// What Playing shows, from what the speaker said, and what was pressed on it. True when the person asked for another room.
@@ -2908,19 +3353,11 @@ impl Session {
         while_held(ui, held, |ui| part(self, ui));
     }
 
+    /// The computer's volume block. The phone has its own: the one slider on Playing, and each room's on the Rooms page.
     fn volume(&mut self, ui: &mut egui::Ui) {
-        self.volume_part(ui, VolumePart::All)
-    }
-
-    /// The volume, or one part of it: on the phone Playing has the one slider (the group's, in a group) and the rooms page has each room's.
-    fn volume_part(&mut self, ui: &mut egui::Ui, part: VolumePart) {
         // in a group the main slider is the group's, and each room has its own underneath
         if let Some(rooms) = self.levels.as_ref().map(|l| l.rooms.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
-            return self.group_volume(ui, &rooms, part);
-        }
-        // alone in the room there is no volume of each room
-        if part == VolumePart::EachRoom {
-            return;
+            return self.group_volume(ui, &rooms);
         }
         section(ui, &msg!("window-section-volume"), None);
         // a fixed volume ignores the slider, the steps and a ceiling: none of them is shown, and one line says why
@@ -3106,14 +3543,10 @@ impl Session {
 
     /// The volume of a room that plays with others: the whole group on top, each room under it, and a button
     /// that puts every room at the level of the group slider.
-    fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player], part: VolumePart) {
+    fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player]) {
         let full = ui.available_width();
-        if part != VolumePart::EachRoom {
-            self.group_main(ui, full);
-        }
-        if part != VolumePart::Main {
-            self.each_room(ui, rooms, full);
-        }
+        self.group_main(ui, full);
+        self.each_room(ui, rooms, full);
     }
 
     /// The group's own slider, its steps, and the limits.
@@ -4189,15 +4622,24 @@ impl Session {
             });
         });
         if let Some(yes) = answer {
-            if let Some(ask) = self.session_asking.take().filter(|_| yes) {
-                self.send(match ask.then {
-                    Then::Move(to) => Cmd::Move(to, true),
-                    Then::LineIn(from) => Cmd::LineIn(from, true),
-                    Then::Announce => {
-                        self.announcer.go_on();
-                        return;
+            self.session_answered(yes);
+        }
+    }
+
+    /// The person answered the question about a session from another app. A yes goes on, with the yes.
+    fn session_answered(&mut self, yes: bool) {
+        if let Some(ask) = self.session_asking.take().filter(|_| yes) {
+            match go_on_with(ask.then) {
+                Some(cmd) => {
+                    // the question's answer let the button go: when the question came from the Rooms page, the move that follows waits for
+                    // its own answer. A question from the window's own buttons has no such page to show it on.
+                    let key = rooms_key_of(&cmd).filter(|k| self.rooms_origin.as_ref() == Some(k));
+                    self.send(cmd);
+                    if let Some(key) = key {
+                        self.wait_for_rooms(key);
                     }
-                });
+                }
+                None => self.announcer.go_on(),
             }
         }
     }
@@ -4664,6 +5106,352 @@ mod tests {
 
     use super::*;
     use crate::i18n::tests::in_language;
+    use crate::app::ports::Speaker as _;
+
+    fn kitchen_at(uuid: &str, address: &str) -> Player {
+        Player { address: address.into(), uuid: uuid.into(), room: "Kitchen".into() }
+    }
+
+    fn pressed() -> super::super::phone_rooms::Reply {
+        super::super::phone_rooms::Reply::default()
+    }
+
+    /// Does this list of commands hold exactly one command, and does `check` accept it?
+    fn only(cmds: &[Cmd], check: impl Fn(&Cmd) -> bool) -> bool {
+        cmds.len() == 1 && check(&cmds[0])
+    }
+
+    #[test]
+    fn each_press_on_the_rooms_page_sends_its_own_command_with_the_room_that_was_named() {
+        let id = || "RINCON_K2".to_string();
+        let one = |reply: super::super::phone_rooms::Reply| rooms_do(&reply);
+        let d = one(super::super::phone_rooms::Reply { join: Some(id()), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Group(to) if to == "RINCON_K2")), "join asks for the room by its id, not an empty one");
+        assert_eq!(d.joined.as_deref(), Some("RINCON_K2"));
+        let d = one(super::super::phone_rooms::Reply { move_here: Some(id()), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::MoveHere(from, false) if from == "RINCON_K2")), "music toward this room is MoveHere, not Move");
+        let d = one(super::super::phone_rooms::Reply { move_to: Some(id()), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Move(to, false) if to == "RINCON_K2")), "music away from this room is Move");
+        let d = one(super::super::phone_rooms::Reply { leave: true, ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Ungroup)));
+        let d = one(super::super::phone_rooms::Reply { line_in: Some(Some(id())), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::LineIn(Some(from), false) if from == "RINCON_K2")));
+        let d = one(super::super::phone_rooms::Reply { line_in: Some(None), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::LineIn(None, false))), "this room's own line-in");
+        let d = one(super::super::phone_rooms::Reply { pause_all: true, ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::PauseAll)));
+        assert!(d.look_soon, "the rooms say Paused a moment after, not only at the next timed look");
+        let d = one(super::super::phone_rooms::Reply { resume_all: true, ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::ResumeAll)));
+        assert!(d.look_soon);
+        assert!(one(pressed()).cmds.is_empty() && !one(pressed()).look_soon && !one(pressed()).look_now, "no press, nothing sent");
+        let d = one(super::super::phone_rooms::Reply { look_again: true, ..pressed() });
+        assert!(d.look_now && d.cmds.is_empty() && !d.look_soon, "Look again looks now and sends nothing");
+    }
+
+    #[test]
+    fn everything_that_changes_what_the_rooms_do_makes_a_new_look_soon() {
+        use super::super::phone_rooms::Reply;
+        for reply in [
+            Reply { pause_all: true, ..pressed() },
+            Reply { resume_all: true, ..pressed() },
+            Reply { join: Some("A".into()), ..pressed() },
+            Reply { leave: true, ..pressed() },
+            Reply { move_here: Some("A".into()), ..pressed() },
+            Reply { move_to: Some("A".into()), ..pressed() },
+            Reply { line_in: Some(None), ..pressed() },
+        ] {
+            assert!(rooms_do(&reply).look_soon);
+        }
+    }
+
+    #[test]
+    fn pause_everywhere_is_there_for_a_real_house_and_for_a_demo_with_more_than_one_room() {
+        assert!(pause_everywhere_shown(false, 1), "a real house with one room");
+        assert!(pause_everywhere_shown(true, 2));
+        assert!(!pause_everywhere_shown(true, 1), "the demo alone has nothing to pause everywhere");
+    }
+
+    #[test]
+    fn the_volume_block_follows_what_the_levels_say() {
+        use super::super::phone_rooms::Volume;
+        let a = kitchen_at("A", "192.0.2.1");
+        let mirror: BTreeMap<String, i64> = [("A".to_string(), 20)].into();
+        let free = Levels { group: 30, rooms: vec![(a.clone(), 20)], fixed: vec![] };
+        let fixed = Levels { group: 30, rooms: vec![(a.clone(), 20)], fixed: vec!["A".into()] };
+        assert!(matches!(rooms_volume(Some(&fixed), 30, &mirror, true, true, 5), Some(Volume::FixedGroup)));
+        match rooms_volume(Some(&free), 33, &mirror, true, true, 5) {
+            Some(Volume::Group { group, rooms }) => {
+                assert_eq!(group, 33);
+                assert_eq!((rooms[0].id.as_str(), rooms[0].level), ("A", 20));
+            }
+            _ => panic!("the group's levels"),
+        }
+        assert!(matches!(rooms_volume(None, 0, &mirror, true, true, 7), Some(Volume::ThisRoomOnly { level: 7 })), "grouped, levels unreadable");
+        assert!(rooms_volume(None, 0, &mirror, false, true, 7).is_none(), "alone: the Playing slider is enough");
+        assert!(rooms_volume(None, 0, &mirror, true, false, 7).is_none(), "levels not asked yet");
+    }
+
+    #[test]
+    fn a_tap_on_a_room_switches_to_the_room_with_that_id_when_two_share_a_name() {
+        let (a, b) = (kitchen_at("RINCON_K1", "192.0.2.1"), kitchen_at("RINCON_K2", "192.0.2.2"));
+        let seen = vec![a.clone()];
+        let known = vec![a, b];
+        assert_eq!(room_picked("RINCON_K2", &seen, &known).unwrap().address, "192.0.2.2");
+        assert_eq!(room_picked("RINCON_K1", &seen, &known).unwrap().address, "192.0.2.1");
+        assert!(room_picked("RINCON_NONE", &seen, &known).is_none());
+    }
+
+    /// Two rooms called Kitchen, and this room. The one called by its id plays from a queue; `playing` is its source.
+    fn two_kitchens(session: Option<&str>) -> (Vec<Player>, Arc<crate::app::fakes::FakeSpeaker>, Player) {
+        use crate::app::fakes::FakeSpeaker;
+        let me = Player { address: "192.0.2.9".into(), uuid: "RINCON_ME".into(), room: "Fake Room".into() };
+        let (k1, k2) = (kitchen_at("RINCON_K1", "192.0.2.1"), kitchen_at("RINCON_K2", "192.0.2.2"));
+        let source = FakeSpeaker::with_player(k2.clone());
+        source.set_now(crate::domain::NowPlaying { source: crate::domain::Source::Queue, state: crate::domain::Play::Playing, ..Default::default() });
+        source.set_room_volume(&me, 10).unwrap();
+        source.set_room_volume(&k1, 10).unwrap();
+        if let Some(uri) = session {
+            source.plays_session(uri);
+        }
+        (vec![me.clone(), k1, k2], Arc::new(source), me)
+    }
+
+    #[test]
+    fn music_moves_here_from_the_room_with_that_id_and_not_from_its_namesake() {
+        let (list, source, me) = two_kitchens(None);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+            seen.lock().unwrap().push(p.uuid.clone());
+            if p.uuid == "RINCON_K2" {
+                Box::new(source.clone())
+            } else {
+                let other = crate::app::fakes::FakeSpeaker::with_player(p);
+                other.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+                Box::new(other)
+            }
+        };
+        let here = crate::app::fakes::FakeSpeaker::with_player(me.clone());
+        let said = rooms_work_with(&here, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::MoveHere("RINCON_K2", false));
+        assert!(said.is_ok(), "{:?}", said.err().map(|e| e.to_string()));
+        assert_eq!(source.coordinator_of("RINCON_ME").unwrap(), "RINCON_ME", "the music went toward this room, which leads now");
+        assert!(seen.lock().unwrap().iter().all(|u| u != "RINCON_K1"), "the other Kitchen was never touched: {:?}", seen.lock().unwrap());
+    }
+
+    #[test]
+    fn a_name_two_rooms_share_is_refused_for_a_move_here() {
+        let (list, _source, me) = two_kitchens(None);
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) };
+        let e = move_here(&me.uuid, &list, "Kitchen", &open, &|_| None, &crate::app::fakes::MemStore::default(), false).unwrap_err();
+        assert!(e.to_string().contains("Kitchen"), "{e}");
+    }
+
+    /// This room ("Fake Room", playing from its queue) and two rooms called Kitchen. Every room but this one is a quiet fake; `opened` says which were opened.
+    fn with_twins() -> (crate::app::fakes::FakeSpeaker, Vec<Player>) {
+        use crate::app::fakes::FakeSpeaker;
+        let me = Player { address: "192.0.2.9".into(), uuid: "RINCON_ME".into(), room: "Fake Room".into() };
+        let (k1, k2) = (kitchen_at("RINCON_K1", "192.0.2.1"), kitchen_at("RINCON_K2", "192.0.2.2"));
+        let sp = FakeSpeaker::with_player(me.clone());
+        sp.set_now(crate::domain::NowPlaying { source: crate::domain::Source::Queue, state: crate::domain::Play::Playing, ..Default::default() });
+        sp.set_room_volume(&k1, 10).unwrap();
+        sp.set_room_volume(&k2, 10).unwrap();
+        (sp, vec![me, k1, k2])
+    }
+
+    fn quiet_rooms(opened: &std::sync::Mutex<Vec<String>>) -> impl Fn(Player) -> Box<dyn crate::app::ports::Speaker> + '_ {
+        move |p| {
+            opened.lock().unwrap().push(p.uuid.clone());
+            let other = crate::app::fakes::FakeSpeaker::with_player(p);
+            other.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+            Box::new(other)
+        }
+    }
+
+    #[test]
+    fn playing_together_joins_the_room_with_that_id_and_not_its_namesake() {
+        let (sp, list) = with_twins();
+        let opened = std::sync::Mutex::new(Vec::new());
+        let open = quiet_rooms(&opened);
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Group("RINCON_K2")).unwrap();
+        assert_eq!(sp.changes(), ["join RINCON_K2"], "this room joined the second Kitchen");
+    }
+
+    #[test]
+    fn moving_the_music_to_a_room_goes_to_the_room_with_that_id_and_not_its_namesake() {
+        let (sp, list) = with_twins();
+        let opened = std::sync::Mutex::new(Vec::new());
+        let open = quiet_rooms(&opened);
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Move("RINCON_K2", false)).unwrap();
+        assert_eq!(sp.coordinator_of("RINCON_K2").unwrap(), "RINCON_K2", "the second Kitchen leads now");
+        assert!(opened.lock().unwrap().iter().all(|u| u != "RINCON_K1"), "the first Kitchen was never opened: {:?}", opened.lock().unwrap());
+        assert!(sp.changes().iter().all(|c| !c.contains("RINCON_K1")), "{:?}", sp.changes());
+    }
+
+    #[test]
+    fn the_line_in_of_the_room_with_that_id_plays_here() {
+        let (sp, list) = with_twins();
+        let opened = std::sync::Mutex::new(Vec::new());
+        let open = quiet_rooms(&opened);
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::LineIn(Some("RINCON_K2"), false)).unwrap();
+        assert_eq!(sp.media().unwrap().uri, "x-rincon-stream:RINCON_K2", "the line-in of the second Kitchen");
+        let own = with_twins();
+        rooms_work_with(&own.0, &own.1, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::LineIn(None, false)).unwrap();
+        assert_eq!(own.0.media().unwrap().uri, "x-rincon-stream:RINCON_ME", "its own line-in");
+    }
+
+    #[test]
+    fn a_join_that_failed_leaves_no_id_behind_and_one_that_worked_keeps_it() {
+        use super::super::phone_rooms::{Key, Menu};
+        let (mut working, mut menu) = (None, Some(Menu::Join));
+        let mut joined = vec!["RINCON_K1".to_string(), "RINCON_K2".to_string()];
+        rooms_answered(&Key::Join("RINCON_K2".into()), false, &mut working, &mut joined, &mut menu);
+        assert_eq!(joined, ["RINCON_K1"], "the failed one is gone, the other stays");
+        rooms_answered(&Key::Join("RINCON_K1".into()), true, &mut working, &mut joined, &mut menu);
+        assert_eq!(joined, ["RINCON_K1"], "a join that worked stays until the next good look");
+        assert_eq!(menu, Some(Menu::Join), "nothing was waiting: the menu stays");
+    }
+
+    #[test]
+    fn only_the_answer_to_the_waiting_button_lets_it_go() {
+        use super::super::phone_rooms::{Key, Menu, Working};
+        let waiting = || Some((Working { said: "Moving the music...".into(), key: Key::MoveTo("RINCON_K2".into()) }, Instant::now()));
+        let (mut working, mut menu, mut joined) = (waiting(), Some(Menu::MoveTo), Vec::new());
+        // a volume change, a pause and a move to another room answer too: none of them is this button's answer
+        for other in [Key::PauseAll, Key::ResumeAll, Key::Leave, Key::MoveTo("RINCON_K1".into()), Key::MoveHere("RINCON_K2".into())] {
+            rooms_answered(&other, true, &mut working, &mut joined, &mut menu);
+            assert!(working.is_some() && menu.is_some(), "{other:?} is not the answer to the move");
+        }
+        rooms_answered(&Key::MoveTo("RINCON_K2".into()), false, &mut working, &mut joined, &mut menu);
+        assert!(working.is_none() && menu.is_none(), "its own answer, good or bad, ends the wait");
+    }
+
+    #[test]
+    fn every_button_of_the_rooms_page_has_its_own_key_and_nothing_else_has() {
+        use super::super::phone_rooms::Key;
+        assert_eq!(rooms_key_of(&Cmd::Group("A".into())), Some(Key::Join("A".into())));
+        assert_eq!(rooms_key_of(&Cmd::MoveHere("A".into(), false)), Some(Key::MoveHere("A".into())));
+        assert_eq!(rooms_key_of(&Cmd::Move("A".into(), true)), Some(Key::MoveTo("A".into())));
+        assert_eq!(rooms_key_of(&Cmd::LineIn(None, false)), Some(Key::LineIn(None)));
+        assert_eq!(rooms_key_of(&Cmd::Ungroup), Some(Key::Leave));
+        assert_eq!(rooms_key_of(&Cmd::PauseAll), Some(Key::PauseAll));
+        assert_eq!(rooms_key_of(&Cmd::ResumeAll), Some(Key::ResumeAll));
+        assert_eq!(rooms_key_of(&Cmd::Ceiling(Some(5))), None);
+    }
+
+    #[test]
+    fn leaving_a_page_for_a_room_controls_that_room_and_a_switch_searches_again() {
+        let p = kitchen_at("RINCON_K2", "192.0.2.2");
+        assert!(matches!(crate::ui::gui::after_leave(Some(Leave::Room(p.clone()))), (false, Some(q)) if q.uuid == "RINCON_K2"));
+        assert!(matches!(crate::ui::gui::after_leave(Some(Leave::SwitchRoom)), (true, None)));
+        assert!(matches!(crate::ui::gui::after_leave(None), (false, None)));
+    }
+
+    #[test]
+    fn a_session_from_another_app_asks_first_and_the_yes_runs_the_same_move_here_again() {
+        let (list, source, me) = two_kitchens(Some("x-sonos-vli:RINCON_K2:2,spotify:6f3a9c"));
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+            if p.uuid == "RINCON_K2" { Box::new(source.clone()) } else { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) }
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ran = move_here(&me.uuid, &list, "RINCON_K2", &open, &|_| None, &crate::app::fakes::MemStore::default(), false)
+            .or_else(|e| ask_instead(&tx, e, Then::MoveHere("RINCON_K2".into())));
+        assert_eq!(ran.unwrap(), "", "the failure became a question, nothing said");
+        let ask = rx.try_recv().expect("the window is asked");
+        assert!(!ask.question.is_empty());
+        assert!(source.changes().is_empty(), "nothing changed before the yes: {:?}", source.changes());
+        assert!(matches!(go_on_with(ask.then), Some(Cmd::MoveHere(from, true)) if from == "RINCON_K2"), "the yes moves toward this room, with the yes");
+        assert!(go_on_with(Then::Announce).is_none());
+        assert!(matches!(go_on_with(Then::Move("X".into())), Some(Cmd::Move(to, true)) if to == "X"));
+        assert!(matches!(go_on_with(Then::LineIn(None)), Some(Cmd::LineIn(None, true))));
+    }
+
+    /// A house of three rooms where `Fake Room` (this one) plays a session from another app, and so does the second Kitchen.
+    fn a_house_with_a_session_from_another_app() -> (Vec<Player>, Arc<crate::app::fakes::FakeSpeaker>, Arc<crate::app::fakes::FakeSpeaker>) {
+        let (list, source, me) = two_kitchens(Some("x-sonos-vli:RINCON_K2:2,spotify:6f3a9c"));
+        let mine = crate::app::fakes::FakeSpeaker::with_player(me);
+        mine.set_now(crate::domain::NowPlaying { source: crate::domain::Source::Queue, state: crate::domain::Play::Playing, ..Default::default() });
+        mine.plays_session("x-sonos-vli:RINCON_ME:2,spotify:6f3a9c");
+        (list, source, Arc::new(mine))
+    }
+
+    #[test]
+    fn the_worker_asks_about_a_session_from_another_app_for_a_move_a_move_here_and_a_line_in_through_one_function() {
+        use super::super::phone_rooms::Key;
+        let (list, source, mine) = a_house_with_a_session_from_another_app();
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+            if p.uuid == "RINCON_K2" { Box::new(source.clone()) } else { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) }
+        };
+        let rooms = || -> crate::R<Vec<Player>> { Ok(list.clone()) };
+        let store = crate::app::fakes::MemStore::default();
+        let cases = [
+            (Cmd::MoveHere("RINCON_K2".into(), false), Key::MoveHere("RINCON_K2".into()), "MoveHere"),
+            (Cmd::Move("RINCON_K2".into(), false), Key::MoveTo("RINCON_K2".into()), "Move"),
+            (Cmd::LineIn(None, false), Key::LineIn(None), "LineIn"),
+        ];
+        for (cmd, key, name) in cases {
+            let (ask_tx, ask_rx) = std::sync::mpsc::channel();
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let sp: &dyn crate::app::ports::QueueSpeaker = &*mine;
+            let said = answer_rooms(&done_tx, rooms_key_of(&cmd), || rooms_command(sp, &rooms, &store, &ask_tx, &open, &|_| None, cmd));
+            assert_eq!(said.unwrap_or_else(|e| panic!("{name}: {e}")), "", "{name}: the failure became a question, nothing said");
+            let ask = ask_rx.try_recv().unwrap_or_else(|_| panic!("{name}: the window is asked"));
+            assert!(!ask.question.is_empty());
+            assert_eq!(done_rx.try_recv().unwrap(), (key, true), "{name}: the question answers for its button, and did not fail");
+            assert!(go_on_with(ask.then).is_some_and(|c| matches!(c, Cmd::MoveHere(_, true) | Cmd::Move(_, true) | Cmd::LineIn(_, true))), "{name}: the yes goes on with the yes");
+        }
+    }
+
+    #[test]
+    fn a_command_that_is_not_for_other_rooms_is_refused_by_the_rooms_function() {
+        let (ask_tx, _ask_rx) = std::sync::mpsc::channel();
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let rooms = || -> crate::R<Vec<Player>> { Ok(Vec::new()) };
+        let said = rooms_command(&sp, &rooms, &crate::app::fakes::MemStore::default(), &ask_tx, &|p| Box::new(crate::app::fakes::FakeSpeaker::with_player(p)), &|_| None, Cmd::PauseAll);
+        assert!(said.is_err());
+    }
+
+    #[test]
+    fn a_rooms_button_is_answered_when_the_work_works_when_it_fails_and_when_it_panics() {
+        use super::super::phone_rooms::Key;
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert_eq!(answer_rooms(&tx, Some(Key::Leave), || Ok("done".into())).unwrap(), "done");
+        assert_eq!(rx.try_recv().unwrap(), (Key::Leave, true));
+        assert!(answer_rooms(&tx, Some(Key::Join("A".into())), || Err("no".into())).is_err());
+        assert_eq!(rx.try_recv().unwrap(), (Key::Join("A".into()), false));
+        // a panic in the work: the button still goes free, as a failure, and the panic goes on
+        let gone = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer_rooms(&tx, Some(Key::PauseAll), || panic!("the work broke"))));
+        assert!(gone.is_err());
+        assert_eq!(rx.try_recv().unwrap(), (Key::PauseAll, false));
+        assert!(rx.try_recv().is_err(), "one answer each");
+        // a command from somewhere else has no button to answer
+        assert_eq!(answer_rooms(&tx, None, || Ok("x".into())).unwrap(), "x");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer_rooms(&tx, None, || panic!("again"))));
+        assert!(rx.try_recv().is_err(), "nothing was sent for it");
+    }
+
+    #[test]
+    fn the_buttons_are_let_go_after_sixty_seconds_without_an_answer() {
+        use super::super::phone_rooms::{Key, Working};
+        let working = |ago: u64| Some((Working { said: "x".into(), key: Key::Leave }, Instant::now() - Duration::from_secs(ago)));
+        assert!(rooms_waiting(&None, Instant::now()).is_none());
+        assert!(rooms_waiting(&working(0), Instant::now()).is_some());
+        assert!(rooms_waiting(&working(59), Instant::now()).is_some(), "still waiting");
+        assert!(rooms_waiting(&working(61), Instant::now()).is_none(), "let go");
+        assert_eq!(ROOMS_WAIT_LIMIT, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn pause_and_resume_everywhere_say_nothing_was_done_when_the_rooms_cannot_be_seen() {
+        let cant = || -> Result<Vec<Player>, ()> { Err(()) };
+        let run = |_: Vec<Player>, _: pause_all::Which| -> pause_all::Report { panic!("no room was found: nothing to run") };
+        let paused = everywhere_in(cant(), pause_all::Which::Pause, run).unwrap_err().to_string();
+        let resumed = everywhere_in(cant(), pause_all::Which::Resume, run).unwrap_err().to_string();
+        assert!(paused.contains("nothing was paused"), "{paused}");
+        assert!(resumed.contains("nothing was resumed"), "{resumed}");
+        assert!(paused.contains("try again") && resumed.contains("try again"), "it says what to do next");
+        let nl = crate::i18n::tests::in_language("nl", || everywhere_in(cant(), pause_all::Which::Pause, run).unwrap_err().to_string());
+        assert!(nl.contains("niets op pauze"), "{nl}");
+    }
 
     #[test]
     fn a_volume_change_is_refused_while_an_announcement_holds_the_room_and_goes_after() {

@@ -369,9 +369,15 @@ impl Blind {
         let stage = if has("blindask") {
             let change = Change::parse(Setting::Loudness, None).expect("a change for a picture");
             let (on, off) = (Value::On(true), Value::On(false));
-            let round = |answer| crate::domain::blind::Round { a: on, b: off, answer };
-            let rounds = vec![round(Answer::Prefer(Label::A)), round(Answer::Prefer(Label::A)), round(Answer::Prefer(Label::B))];
-            let out = Outcome { change, was: off, rounds, tally: crate::domain::blind::Tally { first: 2, second: 1, same: 0 }, leading: Some(on), could_be_luck: false, winner: Some(on), stopped: false, kept: false };
+            // five rounds that all went to "on", worked out the way a real test does it, so the picture says what the app would say
+            let rounds: Vec<crate::domain::blind::Round> = (0..5).map(|i| {
+                let (a, b, liked) = if i % 2 == 0 { (on, off, Label::A) } else { (off, on, Label::B) };
+                crate::domain::blind::Round { a, b, answer: Answer::Prefer(liked) }
+            }).collect();
+            let tally = crate::domain::blind::Tally::of(&rounds, change.first);
+            let leading = tally.winner().map(|w| if w == crate::domain::blind::Which::First { change.first } else { change.second });
+            let could_be_luck = leading.is_some() && tally.could_be_luck();
+            let out = Outcome { change, was: off, rounds, tally, leading, could_be_luck, winner: leading.filter(|_| !could_be_luck), stopped: false, kept: false };
             Some(Stage::Asking(Box::new(out)))
         } else if has("blindsilent") {
             Some(Stage::Silent)
