@@ -5,7 +5,8 @@
 //! (`mask_address`), names and versions are cleaned of anything that looks like an address or a hardware
 //! id (`scrub`), and what a speaker answered is kept as a fact (a flag or a kind), never as the answer's own
 //! text. So the text, the JSON and a debug print are all safe by the way they are built. The speaker's unit id is
-//! never kept at all: it contains the speaker's hardware address.
+//! never kept at all: it contains the speaker's hardware address. Only a fingerprint of it (`unit_key`) is held, to tell
+//! rooms apart in the setup note, and it is not shown.
 
 use std::net::Ipv4Addr;
 
@@ -265,6 +266,9 @@ pub struct SpeakerLine {
     pub signal: Option<Signal>,
     /// The other half of its stereo pair, when that half is connected in another way than this one.
     pub pair_link: Option<Link>,
+    /// A fingerprint of the unit id (`setup::unit_key`), to tell two rooms with one name apart in the setup note. Never
+    /// shown, and the unit id itself is not kept.
+    pub unit_key: String,
 }
 
 impl SpeakerLine {
@@ -280,6 +284,7 @@ impl SpeakerLine {
             link: Link::Unknown,
             signal: None,
             pair_link: None,
+            unit_key: String::new(),
         }
     }
 }

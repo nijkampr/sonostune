@@ -2672,13 +2672,26 @@ mod tuning_watch {
         }
         let stop = AtomicBool::new(false);
         let (finished, told) = (AtomicBool::new(false), Mutex::new(Vec::<Happened>::new()));
+        // what `done` panicked with: the watch is stopped at once and the test fails with that, not at the limit
+        let failure = Mutex::new(None::<String>);
         let watched = std::thread::scope(|scope| {
             scope.spawn(|| {
                 while !finished.load(SeqCst) {
-                    if done(&told.lock().unwrap()) {
-                        stop.store(true, SeqCst);
-                        break;
+                    let told = told.lock().unwrap_or_else(|e| e.into_inner());
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| done(&told))) {
+                        Ok(true) => {
+                            stop.store(true, SeqCst);
+                            break;
+                        }
+                        Ok(false) => {}
+                        Err(why) => {
+                            let said = why.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| why.downcast_ref::<String>().cloned());
+                            *failure.lock().unwrap() = Some(said.unwrap_or_else(|| "the condition panicked".to_string()));
+                            stop.store(true, SeqCst);
+                            break;
+                        }
                     }
+                    drop(told);
                     thread::sleep(Duration::from_millis(5));
                 }
             });
@@ -2686,6 +2699,9 @@ mod tuning_watch {
             tuning_watch::watch(units, store, 1_000_000_000, "Living Room", plan(WATCH_SAFETY_LIMIT), &stop, &mut |_, h| told.lock().unwrap().push(h)).unwrap()
         });
         let told = told.into_inner().unwrap();
+        if let Some(why) = failure.into_inner().unwrap() {
+            panic!("{why}");
+        }
         assert_eq!(watched.ended, Ended::Stopped, "what the test waits for did not happen in time: {told:?}");
         (watched, told)
     }
@@ -2733,6 +2749,19 @@ mod tuning_watch {
         }
         assert!(text.contains("AccountToken") && !text.contains(&bar.addr) && !text.contains(&sub.addr), "names yes, addresses no: {text}");
         let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    /// A condition that panics ends the watch at once and the test fails with the condition's own message, not after the
+    /// 60 second limit with a message about a thread.
+    #[test]
+    #[should_panic(expected = "the condition's own words")]
+    fn a_condition_that_panics_fails_the_test_at_once_with_its_own_message() {
+        let bar = Fake::start();
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID")]));
+        let store = temp("panics");
+        let (speaker, events) = (bar.speaker(), UpnpEvents::new(&bar.addr));
+        let units = [Unit { role: Role::Main, events: &events, speaker: &speaker }];
+        watch_until(&units, &store, |_| panic!("the condition's own words"));
     }
 
     /// The limit ends the watch by itself. Nothing else is claimed here, so a slow machine cannot fail it.

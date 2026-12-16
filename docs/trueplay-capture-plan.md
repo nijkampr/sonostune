@@ -23,7 +23,8 @@ If the headers show something worth reading, reading contents is a separate deci
 - **Switch port:** the socket on the switch a cable plugs into.
 - **Header:** the part of a network packet that says who sends it to whom, on which port, and how big it is. The contents come after it.
 - **TLS:** the encryption on port 1443. Its contents cannot be read without breaking it, and this plan does not try.
-- **Quick Tune and Advanced Tuning:** see the word list in `docs/trueplay-phone-app.md`.
+- **Quick Tune:** Trueplay measured with the speaker's own microphones, started from the Sonos app. Sonos's support pages list it for Android, for some speakers.
+- **Advanced Tuning:** Trueplay measured by walking around the room waving an iPhone, which records. iPhone only.
 
 ## What you need
 
