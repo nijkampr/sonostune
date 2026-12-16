@@ -660,7 +660,6 @@ self.sleep_chosen(ui.ctx(), after);
     pub fn phone_sleep(&mut self, ui: &mut egui::Ui) {
         /// The size of the time left of the sleep timer.
         const TIME_LEFT_SIZE: f32 = 26.0;
-        super::phone_chrome::screen_title(ui, &msg!("window-sleep"));
         // the speaker has not been read yet: not the same as nothing playing
         if self.now.is_none() {
             ui.label(mono(msg!("window-reading-speaker")));

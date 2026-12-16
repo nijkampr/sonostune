@@ -35,6 +35,8 @@ use super::phone_widgets;
 use super::shell;
 use super::strip::{Chip, Strip};
 use super::keys;
+
+mod phone_pages;
 use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
@@ -800,6 +802,8 @@ pub struct Session {
     /// The language chosen in this window and kept in the settings (None: follow the computer's language).
     #[cfg_attr(target_os = "android", allow(dead_code))]
     language_saved: Option<String>,
+    /// The settings folder the language choice is kept in (a test gives it a folder of its own).
+    settings: FileStore,
     /// The highest volume this room may have while sonostune runs (None: no ceiling).
     ceiling: Option<i64>,
     /// What the reading thread last found in the ceilings file for this room: 0 for none, -1 when it can't be read. A
@@ -896,6 +900,10 @@ pub struct Session {
     saved: Vec<String>,
     /// The question before a saved profile is removed.
     removing: super::profile_remove::Remove,
+    /// The question about removing a clock rule on the phone.
+    rule_asking: super::profile_remove::Remove,
+    /// The report of Check my system, while its page is open on the phone.
+    check_page: Option<super::check::Page>,
     /// A profile that a rule still uses was asked to be removed: its name and the refusal (which names the rule), shown under its row.
     remove_refused: Option<(String, String)>,
     /// Only for a picture: the question about removing a profile has been put up once.
@@ -1466,6 +1474,7 @@ impl Session {
             volume_rx,
             key_limit: store().load_key_limit(),
             language_saved: if crate::adapters::demo::active() { None } else { FileStore::open().saved_language() },
+            settings: FileStore::open(),
             ceiling: ceiling::standing(&*store(), &uuid_now).ok().flatten(),
             ceiling_seen,
             ceiling_edit: Instant::now() - Duration::from_secs(60),
@@ -1522,6 +1531,8 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             removing: Default::default(),
+            rule_asking: Default::default(),
+            check_page: None,
             remove_refused: None,
             picture_asked: false,
             new_name: String::new(),
@@ -1584,6 +1595,12 @@ impl Session {
             #[cfg(feature = "measure")]
             seats: Default::default(),
         }
+    }
+
+    /// Keep the language choice in this folder, not the person's settings folder (tests).
+    #[cfg(test)]
+    pub(super) fn keep_settings_in(&mut self, dir: &std::path::Path) {
+        self.settings = FileStore::at(dir);
     }
 
     /// The phone screen a test wants drawn.
@@ -1697,6 +1714,30 @@ impl Session {
     #[cfg(test)]
     pub(super) fn pretend_announcing(&mut self, on: bool) {
         self.announcer.pretend_running(on);
+    }
+
+    /// Read the rules file again now, as the window does when its version changes (the demo's store has no version) (tests).
+    #[cfg(test)]
+    pub(super) fn read_rules_again(&mut self) {
+        self.auto_file = self.auto_store.load_auto().unwrap_or_default();
+    }
+
+    /// Forget the report of Check my system, so the page makes it again (tests).
+    #[cfg(test)]
+    pub(super) fn forget_check_page(&mut self) {
+        self.check_page = None;
+    }
+
+    /// Words typed on the Say page (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_say_text(&mut self, text: &str) {
+        self.announcer.pretend_text(text);
+    }
+
+    /// What the Say page is doing (tests).
+    #[cfg(test)]
+    pub(super) fn say_state(&self) -> super::announce::State {
+        self.announcer.state()
     }
 
     /// A measurement runs, as far as the window can tell (tests).
@@ -1901,7 +1942,7 @@ impl Session {
     /// Is a question or a menu open that Back should close first? The questions the window asks (replace the queue, interrupt another app's
     /// session, close anyway, the restore preview) and a menu that is open (join, move, line-in).
     pub(super) fn question_open(&self, ctx: &egui::Context) -> bool {
-        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
+        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || self.rule_asking.is_open() || self.alarms.question_open() || self.favourites.question_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
     }
 
     /// What Back does with an open question: the answer is no, and the person stays on the page. A menu is closed.
@@ -1916,6 +1957,19 @@ impl Session {
         // the question about removing a profile: the answer is Keep
         if self.removing.is_open() {
             self.removing.close();
+            return;
+        }
+        // the questions of the pages under More: the answer is no
+        if self.rule_asking.is_open() {
+            self.rule_asking.close();
+            return;
+        }
+        if self.alarms.question_open() {
+            self.alarms.close_question();
+            return;
+        }
+        if self.favourites.question_open() {
+            self.favourites.close_question();
             return;
         }
         // a row of the queue that is open on the phone
@@ -2169,8 +2223,33 @@ impl Session {
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `own` gives the window profiles of its own, which the demo does not keep, and `ask`
     /// puts up the question about removing the first of them.
     fn for_a_picture(&mut self) {
+        // `lost`: the speaker can't be reached (the rows that need it are dimmed); set again each frame, as a read that works would clear it
+        if self.looks.iter().any(|l| l == "lost") && self.state.is_some() {
+            self.lost.get_or_insert(super::Trouble { why: "the speaker is not there".into(), upnp_off: false, not_found: false, details: None });
+        }
         self.strip.for_a_picture(&self.looks);
         self.queue_panel.for_a_picture(&self.looks);
+        self.alarms.for_a_picture(&self.looks);
+        self.favourites.for_a_picture(&self.looks);
+        // a running announcement holds the room's reads, so it starts only once the first read is in
+        if self.state.is_some() {
+            self.announcer.for_a_picture(&self.looks);
+        }
+        #[cfg(feature = "measure")]
+        {
+            self.seats.for_a_picture(&self.looks);
+            self.blind.for_a_picture(&self.looks);
+            self.room.for_a_picture(&self.looks);
+        }
+        if self.looks.iter().any(|l| l == "rules") {
+            let rule = |words: &[&str]| crate::domain::auto::Rule::parse(words).expect("a rule for a picture");
+            self.auto_file.rules = vec![rule(&["tv", "film"]), rule(&["any", "22:00-07:00", "late"]), rule(&["any", "06:00-09:30", "film"])];
+            if self.looks.iter().any(|l| l == "ruleask") && !self.rule_asking.is_open() {
+                let second = self.auto_file.rules[1].clone();
+                let says = second.says();
+                self.rule_asking.ask_about(&second.to_line(), msg!("window-phone-auto-remove-title"), "", move |_| msg!("window-phone-auto-remove-question", rule = says.as_str()), egui::Id::NULL.with("picture"));
+            }
+        }
         if self.looks.iter().any(|l| l == "own") {
             self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
             if self.looks.iter().any(|l| l == "longname") {
@@ -2562,11 +2641,13 @@ impl Session {
             phone_chrome::set_back(&ctx, phone::Screen::Queue.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
             egui::Panel::top("queue-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.queue_panel.phone_title(ui));
         }
-        // the heading and the way back of the Rooms page stay at the top too
-        if shell == Shell::Phone && self.nav.screen() == phone::Screen::Rooms && !self.measuring() && self.state.is_some() {
-            phone_chrome::set_back(&ctx, phone::Screen::Rooms.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
-            egui::Panel::top("rooms-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
-                phone_chrome::screen_title(ui, &phone::Screen::Rooms.title());
+        // the pages under More and Sleep keep their way back and heading at the top the same way
+        let page = self.nav.screen();
+        if shell == Shell::Phone && page.fixed_heading() && !self.measuring() && self.state.is_some() {
+            phone_chrome::set_back(&ctx, page.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
+            egui::Panel::top("page-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+                phone_chrome::screen_title(ui, &page.title());
+                ui.add_space(8.0);
             });
         }
         // each phone screen keeps its own place in the scroll
@@ -2765,15 +2846,15 @@ impl Session {
         let mut leave = None;
         // a page under More, and the queue, have a way back at the top, drawn with their heading
         let page = self.nav.screen();
+        // the report is made again each time the page is opened
+        if page != phone::Screen::Check {
+            self.check_page = None;
+        }
         phone_chrome::set_back(ui.ctx(), page.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
         for part in phone::parts(page, self.running()) {
             // each block has its own ids: a block that comes or goes (own profiles, a slider that appears) must not shift the ids of what
             // follows, or the keyboard closes under a text box
             ui.push_id(*part as u8, |ui| match part {
-                Part::Title => {
-                    phone_chrome::screen_title(ui, &self.nav.screen().title());
-                    ui.response()
-                }
                 Part::Player => {
                     if self.phone_player(ui, busy) {
                         leave = Some(Leave::SwitchRoom);
@@ -2787,16 +2868,27 @@ impl Session {
                     ui.response()
                 }
                 Part::MoreList => {
-                    let running = self.running();
-                    let offer = phone::Offer { favourites: !crate::adapters::demo::active(), automatic: running.automatic || running.clock, measure: cfg!(feature = "measure") };
-                    for screen in phone::more_rows(offer) {
-                        if phone_widgets::list_row(ui, &screen.title()).on_hover_text(screen.tip()).clicked() {
-                            self.nav.open(screen);
-                        }
-                    }
+                    self.alarms.count_is_drawn();
+                    self.phone_more(ui);
                     ui.response()
                 }
-                Part::FavouritesList => ui.add_enabled_ui(!busy, |ui| self.favourites.phone_ui(ui)).response,
+                Part::LanguageList => {
+                    self.phone_language(ui);
+                    ui.response()
+                }
+                Part::CheckReport => {
+                    self.phone_check(ui);
+                    ui.response()
+                }
+                // the form may be dimmed, but a running announcement can always be stopped: only the button that starts one is held back
+                Part::SayForm => {
+                    let held_back = busy || self.lost.is_some();
+                    ui.scope(|ui| self.phone_say(ui, held_back)).response
+                }
+                Part::FavouritesList => {
+                    let room = clean_text(&self.sp.player().room);
+                    ui.add_enabled_ui(!busy, |ui| self.favourites.phone_ui(ui, &room)).response
+                }
                 Part::SleepTimer => ui.add_enabled_ui(!busy, |ui| self.strip.phone_sleep(ui)).response,
                 Part::FadeByHand => ui.add_enabled_ui(!busy, |ui| self.strip.phone_fade(ui)).response,
                 Part::AlarmList => ui
@@ -2818,8 +2910,42 @@ impl Session {
                 Part::Measurement => {
                     #[cfg(feature = "measure")]
                     {
-                        // the page has its heading already (the screen's title), but a measurement that takes the window over has none
-                        self.measure_parts(ui, self.running().measuring);
+                        // a measurement that runs takes the window over, with its own heading; the page has the screen's title otherwise
+                        if self.blind.running() {
+                            // a blind test that runs is the whole page: no introduction to measuring, no button that measures
+                            self.blind.phone_running_ui(ui);
+                        } else if self.running().measuring {
+                            // and a measurement that runs shows no blind test
+                            if let Some(st) = &self.state {
+                                self.room.ui(ui, &self.sp, st, false, true);
+                            }
+                            if let Some(s) = self.room.take_try() {
+                                self.send(Cmd::TrySuggestion(s));
+                            }
+                        } else {
+                            self.phone_measure(ui);
+                        }
+                        let (ctx, restoring) = (ui.ctx().clone(), self.restoring());
+                        self.start_wanted(&ctx, restoring);
+                    }
+                    ui.response()
+                }
+                Part::MeasureRows => {
+                    #[cfg(feature = "measure")]
+                    self.phone_measure_rows(ui);
+                    ui.response()
+                }
+                Part::SeatsBody => {
+                    #[cfg(feature = "measure")]
+                    self.seats.phone_ui(ui);
+                    ui.response()
+                }
+                Part::BlindBody => {
+                    #[cfg(feature = "measure")]
+                    {
+                        if let Some(st) = &self.state {
+                            self.blind.phone_ui(ui, &self.sp, st, self.room.running() || self.room.setting_sub());
+                        }
                         let (ctx, restoring) = (ui.ctx().clone(), self.restoring());
                         self.start_wanted(&ctx, restoring);
                     }
@@ -3081,142 +3207,6 @@ impl Session {
             phone_chrome::MiniReply::Open => self.nav.select(phone::Tab::Playing),
             phone_chrome::MiniReply::Toggle => self.strip.toggle_play(),
             phone_chrome::MiniReply::Nothing => {}
-        }
-    }
-
-    /// Only the switch of automatic profiles (the rules are made on a computer for now): it says whether they follow
-    /// the speaker, and turns them off or on.
-    fn phone_automatic(&mut self, ui: &mut egui::Ui) {
-        let on = self.auto_file.on && !self.auto_refused;
-        ui.label(mono(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }));
-        let label = if on { msg!("window-phone-auto-off") } else { msg!("window-phone-auto-on") };
-        if phone::wide_button(ui, &label).on_hover_text(msg!("window-auto-switch-tip")).clicked() {
-            // pressing it is a new try, here
-            self.auto_refused = false;
-            let result = auto::set_switch(&*self.auto_store, !on);
-            self.status = Some(Status::action(result.map_err(|e| e.to_string())));
-            self.sync_auto(ui.ctx(), true);
-        }
-    }
-
-    /// Clock rules on the phone (#88): they run with the app closed, while the phone is at home. Only where the phone
-    /// can schedule alarms. The rules, a form for a new one, and the ones that did not run while the phone was away.
-    fn phone_clock(&mut self, ui: &mut egui::Ui) {
-        let Some(late) = clock::may_be_late() else { return };
-        ui.add_space(12.0);
-        section(ui, &msg!("window-clock-title"), None);
-        ui.label(prose(msg!("window-clock-where")));
-        ui.label(prose(msg!("window-clock-only")));
-        ui.label(prose(if late { msg!("window-clock-late") } else { msg!("window-clock-exact") }));
-        let mut result: Option<crate::R<String>> = None;
-        let mut changed = false;
-        // what did not run while the phone was away: never applied by itself
-        if !self.clock_missed.is_empty() {
-            ui.add_space(6.0);
-            ui.label(mono(msg!("window-clock-missed")).color(PAPER));
-            for w in self.clock_missed.clone() {
-                ui.label(mono(w.text.clone()));
-                let mut done = false;
-                if w.due_now {
-                    if phone::wide_button(ui, &msg!("window-clock-apply-now")).clicked() {
-                        let (sp, say, ctx) = (self.sp.clone(), self.auto_say.clone(), ui.ctx().clone());
-                        let (minute, now) = (local_minute(), crate::app::recover::unix_now());
-                        thread::spawn(move || {
-                            let out = clock::apply_missed(&*sp, &*store(), minute, now, w.at, w.minute);
-                            let _ = say.send(match out {
-                                clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => Err(m),
-                                other => Ok(other.message()),
-                            });
-                            ctx.request_repaint();
-                        });
-                        done = true;
-                    }
-                    if phone::wide_button(ui, &msg!("window-clock-skip")).clicked() {
-                        result = Some(clock::skip(&*self.auto_store, w.at, w.minute));
-                        done = true;
-                    }
-                } else {
-                    ui.label(prose(msg!("window-clock-over")));
-                    if phone::wide_button(ui, &msg!("window-clock-dismiss")).clicked() {
-                        let _ = clock::skip(&*self.auto_store, w.at, w.minute);
-                        done = true;
-                    }
-                }
-                if done {
-                    self.clock_missed.retain(|m| (m.at, m.minute) != (w.at, w.minute));
-                }
-            }
-        }
-        // the clock rules we have, each with a way to take it away
-        ui.add_space(6.0);
-        let mine: Vec<(usize, String)> = self.auto_file.rules.iter().enumerate().filter(|(_, r)| crate::domain::clock::is_clock(r)).map(|(i, r)| (i + 1, r.says())).collect();
-        if mine.is_empty() {
-            ui.label(prose(msg!("window-clock-none")));
-        }
-        for (number, says) in &mine {
-            ui.label(mono(says.clone()));
-            if phone::wide_button(ui, &msg!("window-auto-remove")).clicked() {
-                let r = auto::remove(&*self.auto_store, &number.to_string());
-                changed = r.is_ok();
-                if changed {
-                    // a profile this rule holds goes back at once, not at the next alarm
-                    let (sp, say, ctx) = (self.sp.clone(), self.auto_say.clone(), ui.ctx().clone());
-                    let (minute, now) = (local_minute(), crate::app::recover::unix_now());
-                    thread::spawn(move || {
-                        match clock::put_back_if_over(&*sp, &*store(), minute, now) {
-                            clock::Outcome::PutBack(m) => drop(say.send(Ok(m))),
-                            clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => drop(say.send(Err(m))),
-                            _ => {}
-                        }
-                        ctx.request_repaint();
-                    });
-                }
-                result = Some(r);
-            }
-        }
-        // a new one: two times and a profile
-        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
-        names.extend(self.saved.iter().cloned());
-        if self.auto_profile.is_empty() {
-            self.auto_profile = names[0].clone();
-        }
-        ui.add_space(6.0);
-        // wraps: at the largest text size the two boxes and their words do not fit on one line
-        ui.horizontal_wrapped(|ui| {
-            ui.label(mono(msg!("window-auto-between")));
-            time_box(ui, &mut self.auto_from, "21:00");
-            ui.label(mono(msg!("window-auto-and")));
-            time_box(ui, &mut self.auto_to, "23:00");
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(mono(msg!("window-auto-use")));
-            for n in &names {
-                if toggle(ui, n, self.auto_profile == *n).clicked() {
-                    self.auto_profile = n.clone();
-                }
-            }
-        });
-        if phone::wide_button(ui, &msg!("window-clock-add")).on_hover_text(msg!("window-clock-add-tip")).clicked() {
-            // a rule with no times would always fit: that is not a clock rule
-            let r = if self.auto_from.trim().is_empty() || self.auto_to.trim().is_empty() {
-                Err(msg!("window-clock-need-times").into())
-            } else {
-                auto::add_from_form(&*self.auto_store, Trigger::Any, &self.auto_from, &self.auto_to, &self.auto_profile)
-            };
-            if r.is_ok() {
-                self.auto_from.clear();
-                self.auto_to.clear();
-                changed = true;
-            }
-            result = Some(r);
-        }
-        if let Some(r) = result {
-            self.status = Some(Status::action(r.map_err(|e| e.to_string())));
-            self.sync_auto(ui.ctx(), true);
-        }
-        if changed {
-            // the next alarm moves, and the first clock rule asks for the "Alarms & reminders" access
-            clock::rules_changed();
         }
     }
 
@@ -4717,7 +4707,7 @@ impl Session {
                 }
             }
             if let Some(choice) = picked {
-                let said = change_language(&FileStore::open(), choice.as_deref());
+                let said = change_language(&self.settings, choice.as_deref());
                 if said.is_ok() {
                     self.language_saved = choice;
                 }
@@ -4836,7 +4826,6 @@ impl Session {
 
 /// Keep the language the person picked (`None`: follow the computer) and say when it starts to apply: the language is
 /// chosen once when sonostune starts, so the window in front of them stays as it is until then.
-#[cfg(not(target_os = "android"))]
 fn change_language(store: &FileStore, choice: Option<&str>) -> Result<String, String> {
     store.save_language(choice).map_err(|e| e.to_string())?;
     Ok(match choice {

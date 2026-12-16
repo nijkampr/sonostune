@@ -657,6 +657,8 @@ window-details = details
 window-fold-tip = Opent of sluit dit onderdeel.
 window-measure-stop = stop
 window-measure-stop-tip = Stopt de ruis en zet alles terug.
+# { $room } is the room's name. { $seconds } is a number of seconds. Shown above the measure button, before anything plays.
+window-measure-before-start = Meten speelt ongeveer { $seconds } seconden lang harde roze ruis in { $room }.
 window-measure-start = de kamer meten
 window-measure-noise-title = dit maakt lawaai
 # { $quiet } and { $noise } are numbers of seconds. { $volume } is the volume the noise plays at.
@@ -4821,7 +4823,7 @@ window-section-announce = zeg iets
 
 window-announce-hint = Typ wat de speaker moet zeggen, of speel een geluidsbestand af. Daarna komt de muziek terug.
 
-window-announce-text-hint = Wat moet hij zeggen?
+window-announce-text-hint = Je bericht
 
 window-announce-say = zeg het
 
@@ -5015,7 +5017,7 @@ cli-with-last = --with neemt elk woord erna als kamer, dus zet het als laatste, 
 window-section-seats = plekken
 window-seats-what = dezelfde kamer op verschillende plekken
 # Said when fewer than two seats are measured. There is no command in it.
-window-seats-few = Om plekken te vergelijken meet je er minstens twee. Druk op "de kamer meten", typ in het vak een naam voor de plek, ga zitten waar je luistert en meet. Neem de computer daarna mee naar de volgende plek, geef die een andere naam en meet opnieuw.
+window-seats-few = Om plekken te vergelijken meet je er minstens twee. Druk op "de kamer meten", typ in het vak een naam voor de plek, ga zitten waar je luistert en meet. Ga daarna naar de volgende plek, geef die een andere naam en meet opnieuw.
 # { $name } is the name of a seat. { $vol } is the volume the noise played at, a number. { $when } is the date and time of the measurement.
 window-seats-line = { $name } is gemeten op volume { $vol }, { $when }.
 # Button: read the saved seats again.
@@ -5093,8 +5095,8 @@ window-blind-ok = ok
 # Button: hide the result of the last test.
 window-blind-close = sluiten
 # { $name } is a setting. { $value } is what it is now and { $was } what it was.
-window-blind-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was } druk je onderin het venster op ongedaan maken.
-window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling staat misschien nog omgeschakeld. Kijk er in het venster naar, zet hem zelf terug en probeer het opnieuw.
+window-blind-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was } druk je op ongedaan maken.
+window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling staat misschien nog omgeschakeld. Kijk er in sonostune naar, zet hem zelf terug en probeer het opnieuw.
 # Said on a button that is off because a blind listening test has the room.
 window-measure-blind-busy = Een blinde test gebruikt deze kamer. Maak hem af of stop hem en probeer het dan opnieuw.
 
@@ -5340,3 +5342,164 @@ window-play-tv = Geluid van de tv
 window-profile-changed = Geluid staat nu op { $name }.
 window-lost-choose = Kies een andere kamer
 window-tv-check = Geen geluid? Dit kun je nakijken
+
+## The phone's pages under More (#284)
+
+# The names over the three groups of rows in More on the phone. Short: they are labels.
+window-phone-group-speaker = speaker
+
+window-phone-group-app = deze app
+
+window-phone-group-measure = meten
+
+# The word at the right of the Alarms row in More. { $count } is how many alarms are on.
+window-phone-more-alarms-on = { $count ->
+    [0] Allemaal uit
+   *[other] { $count } aan
+  }
+
+# The word at the right of the Alarms row in More when the speaker has no alarms at all.
+window-phone-more-alarms-none = Geen
+
+# The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
+window-phone-more-rules = { $count ->
+    [one] { $count } regel
+   *[other] { $count } regels
+  }
+
+# The name of the page that measures the room, and of its row in More. Short: it is a label.
+window-phone-measure = de kamer meten
+
+# The name of the page where the language is chosen, and of its row in More. Short: it is a label.
+window-phone-language = taal
+
+window-phone-language-tip = Kies de taal van sonostune.
+
+# The name of the page that says a message out loud in the room, and of its row in More. Short: it is a label.
+window-phone-say = zeg iets
+
+window-phone-say-tip = Laat de speaker een bericht hardop zeggen en zet daarna de muziek terug.
+
+# The way back at the top of the seats page and the blind test page: the name for a screen reader.
+window-phone-back-to-measure = Terug naar De kamer meten
+
+# What a screen reader hears for the Remove beside an alarm. { $time } is the time of the alarm, like 07:30.
+window-phone-alarm-remove-about = Verwijder de wekker van { $time }
+
+# The title of the question before an alarm is removed.
+window-phone-alarm-remove-title = Deze wekker verwijderen?
+
+# The question before an alarm is removed. { $alarm } is its time and days, like 07:30, weekdays.
+window-phone-alarm-remove-question = De wekker van { $alarm } verwijderen? Je krijgt hem niet terug.
+
+# The name over the form for a new alarm on the phone, and the names of its fields. Short: they are labels.
+window-phone-alarm-new = nieuwe wekker
+
+window-phone-alarm-time = tijd
+
+window-phone-alarm-days = dagen
+
+window-phone-alarm-plays = wat er speelt
+
+window-phone-alarm-with = gaat ook af in
+
+# The favourites page on the phone when the speaker has none.
+window-phone-favourites-none = Nog geen favorieten. Voeg ze toe in de Sonos-app en kom dan terug.
+
+# What a screen reader hears for the Play beside a favourite. { $title } is the name of the favourite.
+window-phone-favourite-play-about = Speel { $title } af
+
+# The name over the list of automatic rules on the phone. Short: it is a label.
+window-phone-auto-rules = regels
+
+# The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
+window-phone-auto-none = Nog geen regels. Regels voor de tv en voor muziek maak je in het venster op een computer.
+
+# A rule of the automatic profiles that this speaker can never fire. { $rule } is the rule in words.
+window-phone-auto-rule-never = { $rule } (wordt nooit uitgevoerd)
+
+# What a screen reader hears for the Remove beside a clock rule. { $rule } is the rule in words.
+window-phone-auto-remove-about = Verwijder de regel { $rule }
+
+# The title of the question before a clock rule is removed.
+window-phone-auto-remove-title = Deze regel verwijderen?
+
+# The question before a clock rule is removed. { $rule } is the rule in words.
+window-phone-auto-remove-question = De regel { $rule } verwijderen? Je krijgt hem niet terug.
+
+# What a screen reader hears for the Apply now beside a clock rule that did not run. { $rule } is the rule in words.
+window-phone-clock-apply-about = Pas de regel { $rule } nu toe
+
+# What a screen reader hears for the Got it beside a clock rule that did not run and is over. { $rule } is the rule in words.
+window-phone-clock-dismiss-about = Begrepen, de regel { $rule } is voorbij
+
+# The name over the form for a new clock rule on the phone, and the names of its two time fields. Short: they are labels.
+window-phone-clock-new = nieuwe tijdregel
+
+window-phone-clock-from = van
+
+window-phone-clock-to = tot
+
+# The first choice on the language page of the phone: follow the phone's own language.
+window-phone-language-auto = zoals de telefoon
+
+# The line on the language page of the phone.
+window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start. Om het opnieuw te starten sluit je de app (veeg hem weg bij je recente apps) en open je hem weer.
+
+# The check page on the phone when the check did not finish.
+window-phone-check-failed = De controle is niet afgerond. Ga terug en open Controleer mijn systeem opnieuw.
+
+# The line over the report on the check page of the phone.
+window-phone-check-hint = Dit is wat er gekopieerd zou worden. Er verlaat niets deze telefoon totdat je "verslag kopiëren" kiest.
+
+# The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
+window-phone-say-loud-here = Dit speelt hardop in { $room }.
+
+# The same, when every room is picked.
+window-phone-say-loud-everywhere = Dit speelt hardop in alle kamers.
+
+# The line under it: what to type, and that the music comes back.
+window-phone-say-hint = Typ wat de speaker moet zeggen. Er speelt niets totdat je op "zeg het" drukt. Daarna komt de muziek terug.
+
+# The name over the choice between this room and every room. Short: it is a label.
+window-phone-say-where = waar
+
+# The say something page on a device that has no voice to read a message with.
+window-phone-say-no-voice = Dit apparaat heeft nog geen stem om een bericht voor te lezen. Hier speelt of verandert niets.
+
+# The seats page and the blind test page in the demo, which has no measurements and plays no test.
+window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test. Met een echte speaker staan ze hier.
+
+# The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
+window-phone-replace-question = { $notice } { $title } nu afspelen?
+
+# Said after the phone's language page is set back to following the phone.
+window-phone-language-restart-auto = Opgeslagen. Sluit sonostune en open het opnieuw om de taal van deze telefoon te gebruiken.
+
+# Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
+auto-rule-changed = Die regel staat niet meer in de lijst, of hij is veranderd, dus er is niets verwijderd. Kijk in de lijst en probeer het opnieuw.
+
+# The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
+check-file-server-phone = Een bestand van deze telefoon afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen, speel dan een bestand af met sonostune als je klaar bent voor het lawaai.
+# { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
+check-tried-sources-phone = { $count ->
+    [one] We vroegen vanaf { $count } netwerkverbinding van deze telefoon: { $sources }.
+   *[other] We vroegen vanaf { $count } netwerkverbindingen van deze telefoon: { $sources }.
+  }
+check-tried-sources-unknown-phone = We konden de lijst met netwerkverbindingen van deze telefoon niet lezen, dus we vroegen vanaf degene die het systeem koos.
+check-tried-failed-phone = Het zoeken kon niet beginnen op deze telefoon. Controleer of sonostune het netwerk mag gebruiken en voer de controle opnieuw uit.
+check-vpn-phone = Er staat misschien een VPN aan. Een VPN houdt deze telefoon gescheiden van de speakers. Zet hem uit en voer de controle opnieuw uit.
+check-hint-network-phone = { "  * " }Zit deze telefoon op hetzelfde wifinetwerk als de speaker? Mobiele data kan er niet bij, en een gastnetwerk of een VPN houdt ze uit elkaar.
+check-hint-address-phone = { "  * " }Of geef het adres van de speaker, bijvoorbeeld 192.168.1.20. De Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem. Kies in sonostune "terug" en typ het adres in het vak onder het probleem.
+
+# The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
+window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }. Een afspeellijst of een album vervangt de wachtrij, en vraagt eerst als er nummers in de wachtrij staan.
+
+# The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
+window-phone-more-lost = De gedimde rijen werken weer zodra de speaker terug is.
+
+# The line of a running blind test on the phone. { $round } is the round, { $rounds } how many there are.
+window-phone-blind-round = Ronde { $round } van { $rounds }. Druk op A of B om het te horen en kies daarna wat je mooier vindt.
+
+# The button on the favourites page of the phone that reads the list from the speaker again.
+window-phone-favourites-reload = Lees de lijst opnieuw

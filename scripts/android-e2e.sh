@@ -78,9 +78,9 @@ wait_for() {
 
 fake_said() { grep -q -- "$1" "$FAKE_LOG" 2>/dev/null; }
 
-# 1. the fake speaker: a Spotify track, playing
+# 1. the fake speaker: a Spotify track, playing. SONOSTUNE_FAKE_SECONDS has to outlive the whole test (about 9 minutes and more with the steps of the pages under More)
 echo "starting the fake speaker"
-SONOSTUNE_FAKE_BIND=127.0.0.1:1400 SONOSTUNE_FAKE_ADVERTISE="$ADDRESS" SONOSTUNE_FAKE_SECONDS=900 SONOSTUNE_FAKE_RESET="$FAKE_RESET" \
+SONOSTUNE_FAKE_BIND=127.0.0.1:1400 SONOSTUNE_FAKE_ADVERTISE="$ADDRESS" SONOSTUNE_FAKE_SECONDS=1500 SONOSTUNE_FAKE_RESET="$FAKE_RESET" \
   cargo test --locked --test fake_device serve_for_the_emulator -- --ignored --nocapture > "$FAKE_LOG" 2>&1 &
 wait_for 120 "the fake speaker is listening" fake_said "listening on"
 wait_for 10 "the fake speaker is playing" fake_said "TransportState=PLAYING"
@@ -218,7 +218,7 @@ echo "PASSED: play, next and the volume key worked through the media session"
 # 4c. the share menu (#41): a link shared to the app waits for a room and a yes, so the fake speaker must be asked
 # nothing but reads. A share that is not a link or an audio file is dropped. Nothing shared is played here.
 # everything the fake was asked that is not a read: any request that is not Get... or a Browse counts as a change
-writes() { grep 'fake speaker: asked ' "$FAKE_LOG" | grep -v -E 'asked (Get|Browse)' | wc -l | tr -d ' '; }
+writes() { grep 'fake speaker: asked ' "$FAKE_LOG" | grep -v -E 'asked (Get|Browse|ListAlarms)' | wc -l | tr -d ' '; }
 before=$(writes)
 adb shell "am start -n $PKG/nl.itsrene.tune.ShareActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Radio http://10.0.2.2:1400/radio.mp3'" || fail "the share did not start"
 wait_for 30 "the app took the shared link" sh -c "adb logcat -d -s sonostune | grep -q 'something was shared: text'"
@@ -724,13 +724,46 @@ wait_for 90 "the profile is gone: the list is in view and has no Remove Quiet" q
 back_to_room
 
 # the alarms: a row of More. The fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
-open_page "alarms" alarms "remove"
+open_page "alarms" alarms "Remove the alarm at *"
 asks=$(fake_acts UpdateAlarm)
-wait_for 60 "the alarm's on button is tapped" tap_scrolled on
+# the alarm is a switch row named by its time ("07:00, Every day"); the Remove button under it is named for the alarm and asks first
+wait_for 60 "the alarm's switch is tapped" tap_scrolled "07:00*"
 wait_for 60 "the fake speaker was asked to change the alarm" more_acts UpdateAlarm "$asks"
 wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=0$"
+# Remove asks first, and Keep takes nothing out
+wait_for 60 "the alarm's remove button is tapped" tap_scrolled "Remove the alarm at *"
+wait_for 60 "the screen asks first" has_control "keep"
+shot alarms-remove-question
+wait_for 60 "the question's Keep is tapped" tap_scrolled keep
+wait_for 60 "the alarm's remove button is there again after Keep" has_control "Remove the alarm at *"
 # Back goes one page back from a page under More, and from More to Playing
 back_once alarms more
+
+# the pages of More that only look and set nothing: language, check my system, say something (never "say it": that plays out loud) and the
+# measure page with its rows Seats and Blind test (nothing starts on opening a page). Each is opened from More and left with Back, and the
+# fake is sent no change in all that time.
+only_looked=$(writes)
+for page in "language|language" "check my system|check" "say something|say"; do
+  row=${page%%|*}; screen=${page##*|}
+  wait_for 60 "the $row row of More is tapped" seek_far "$row"
+  wait_for 60 "the $screen screen is up (its heading)" on_screen "$screen"
+  shot "$screen"
+  # the say page has its button (it only plays when pressed: not here)
+  [ "$screen" = say ] && { wait_for 60 "the say page shows its button" seek_far look "say it"; }
+  back_once "$screen" more
+done
+wait_for 60 "the Measure the room row of More is tapped" seek_far "measure the room"
+wait_for 60 "the measure screen is up (its heading)" on_screen measure
+wait_for 60 "the measure page shows its Seats row" seek_far look "seats"
+shot measure
+wait_for 60 "the Seats row is tapped" seek_far "seats"
+wait_for 60 "the seats screen is up (its heading)" on_screen seats
+back_once seats measure
+wait_for 60 "the Blind test row is tapped" seek_far "blind test"
+wait_for 60 "the blind screen is up (its heading)" on_screen blind
+back_once blind measure
+back_once measure more
+[ "$(writes)" = "$only_looked" ] || fail "a page of More that only looks sent the fake a change ($only_looked before, $(writes) after)"
 back_once more playing
 
 # the queue: opened from Playing. A tap on a song opens its row (Play from here, Remove) and changes nothing; Remove asks, and the answer Remove takes it out
@@ -762,9 +795,9 @@ wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"
 back_once queue playing
 
 # the favourites: a row of More. A radio station plays at once (a playlist would ask about the queue first)
-open_page "favourites" favourites "Radio 2"
+open_page "favourites" favourites "Play Radio 2"
 asks=$(fake_acts SetAVTransportURI)
-wait_for 60 "the radio station is tapped" tap_scrolled "Radio 2"
+wait_for 60 "the radio station is tapped" tap_scrolled "Play Radio 2"
 wait_for 60 "the fake speaker was told to load the station" more_acts SetAVTransportURI "$asks"
 wait_for 30 "the fake speaker holds the station" fake_said "TrackURI=x-sonosapi-stream:s6534"
 # the small player is up on every screen but Playing: it shows the song, and a tap beside its pause button opens Playing
@@ -877,7 +910,7 @@ loud() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2
 # Anything still on its way from the steps before (a slow widget button, a late read) must have landed before the count is
 # taken: wait until the fake has heard nothing but reads for 3 seconds (the app reads all the time, so only the
 # lines that are not reads count).
-not_reads() { grep -v -E 'asked (Get|Browse)' "$FAKE_LOG" | wc -l | tr -d ' '; }
+not_reads() { grep -v -E 'asked (Get|Browse|ListAlarms)' "$FAKE_LOG" | wc -l | tr -d ' '; }
 settled_for=0
 last=$(not_reads)
 for _ in $(seq 1 60); do

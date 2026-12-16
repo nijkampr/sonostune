@@ -382,11 +382,9 @@ fn row(ui: &mut egui::Ui, r: &Row) -> Response {
     resp
 }
 
-/// A small label over a block of rooms.
+/// A small label over a block of rooms: the name over a group, as on every other page.
 fn label(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(14.0);
-    ui.add(egui::Label::new(mono_sized(text, 12.0).color(MUTED)).wrap());
-    ui.add_space(2.0);
+    phone_widgets::group_label(ui, text);
 }
 
 /// Draw the page. `open` is what is folded out, and the page changes it itself.
@@ -414,7 +412,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
     }
     if m.pause_all {
         // a phone shows no tooltip: what Pause everywhere does is said on the page
-        ui.add(egui::Label::new(prose_sized(msg!("window-rooms-pause-note"), 14.0).color(MUTED)).wrap());
+        phone_widgets::note(ui, &msg!("window-rooms-pause-note"));
     }
     if m.resume_all && text_button(ui, &m.working, Key::ResumeAll, &msg!("window-rooms-resume-all"), &msg!("window-resume-everywhere-tip")) {
         reply.resume_all = true;
@@ -462,7 +460,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
             // once, where the other rooms start: a tap on one controls it
             hinted = true;
             ui.add_space(4.0);
-            ui.add(egui::Label::new(prose_sized(msg!("window-rooms-tap-hint"), 14.0).color(MUTED)).wrap());
+            phone_widgets::note(ui, &msg!("window-rooms-tap-hint"));
             ui.add_space(4.0);
         }
         let r = row(ui, &Row { name: &l.name, sub: l.twin.then_some(l.address.as_str()), state: shown, here, tap, label: &label, hint: &hint });
@@ -482,7 +480,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
     }
     if m.lines.iter().any(|l| l.twin) {
         ui.add_space(10.0);
-        ui.add(egui::Label::new(prose_sized(msg!("window-rooms-twin-note"), 14.0).color(MUTED)).wrap());
+        phone_widgets::note(ui, &msg!("window-rooms-twin-note"));
     }
     let alone = m.lines.len() <= 1;
     if alone && !m.stale && !m.searching {
@@ -577,7 +575,7 @@ fn actions_block(ui: &mut egui::Ui, a: &Actions, working: &Option<Working>, open
     };
     let note = |ui: &mut egui::Ui, text: String| {
         ui.add_space(6.0);
-        ui.add(egui::Label::new(prose_sized(text, 14.0).color(MUTED)).wrap());
+        phone_widgets::note(ui, &text);
         ui.add_space(8.0);
     };
     if !a.join.is_empty() {

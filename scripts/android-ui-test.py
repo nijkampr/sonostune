@@ -441,6 +441,10 @@ class Screens(unittest.TestCase):
         alarms = [("alarms", HEAD, "view", False)]
         self.assertEqual(run_ui(ui.which_screen, alarms + bar("more") + MINI), (0, "alarms"))
 
+    def test_the_pages_under_more_are_known_by_their_headings(self):
+        for heading, screen in [("language", "language"), ("check my system", "check"), ("say something", "say"), ("measure the room", "measure"), ("seats", "seats"), ("blind test", "blind")]:
+            self.assertEqual(run_ui(ui.which_screen, [(heading, HEAD, "view", False)] + bar("more") + MINI), (0, screen))
+
     def test_a_heading_in_the_fixed_area_does_not_count(self):
         # the song in the small player is called Sound, say: it is under the fixed area's top
         song = [("Sound", (200, 2060, 800, 2120), "view", False)]

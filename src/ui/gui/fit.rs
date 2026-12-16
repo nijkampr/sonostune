@@ -19,7 +19,7 @@ use crate::i18n::{msg, tests::in_language};
 
 const CHILD: &str = "SONOSTUNE_FIT_CHILD";
 
-const SCREENS: [Screen; 10] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure];
+const SCREENS: [Screen; 15] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure, Screen::Language, Screen::Check, Screen::Say, Screen::Seats, Screen::Blind];
 
 const LONG: &str = "A name that goes on and on and on and then some more, much longer than any screen";
 
@@ -412,8 +412,8 @@ fn anchor(screen: Screen) -> String {
         Screen::Playing => "DEMO ROOM".into(),
         Screen::Sound => msg!("window-section-eq").to_uppercase(),
         Screen::Sleep => "15 MIN".into(),
-        Screen::More => super::theme::capitalised(&Screen::Rooms.title()),
-        Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => screen.title().to_uppercase(),
+        Screen::More => msg!("window-phone-group-speaker").to_uppercase(),
+        Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Say | Screen::Seats | Screen::Blind => screen.title().to_uppercase(),
         Screen::Queue => "The Lantern Club".into(),
     }
 }
@@ -2235,6 +2235,470 @@ fn fold_between_rows() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+// --- More and the pages under it (#284): what the window wires between a row, its page, its question and the speaker
+
+/// The room in the demo with the language choice kept in a folder of the test, never in the person's settings folder.
+fn more_app(screen: Screen) -> (egui::Context, super::App) {
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let session = session_of(&mut app);
+    session.keep_settings_in(&settings_here());
+    session.open_screen(screen);
+    (ctx, app)
+}
+
+fn settings_here() -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(std::env::var_os("SONOSTUNE_CONFIG").expect("the copy of the program has a folder of its own")).join("settings-284");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A window whose accessibility tree is on, as a screen reader's, so the tests find controls by their names.
+fn seen_window() -> narrow::Window {
+    let window = narrow::Window::new();
+    window.context().enable_accesskit();
+    window
+}
+
+const TALL: (f32, f32) = (400.0, 3600.0);
+
+fn page_of(window: &narrow::Window, app: &mut super::App) -> narrow::Frame {
+    phone_frame(window, app, TALL, 1.0, portrait()).0
+}
+
+#[test]
+fn the_question_about_a_rule_is_about_the_rule_that_was_tapped_and_removes_it_only_when_answered() {
+    in_a_copy_of_the_program("the_question_about_a_rule_is_about_the_rule_that_was_tapped_and_removes_it_only_when_answered", rule_question);
+}
+
+fn rule_question() {
+    use crate::domain::auto::Rule;
+    let (_ctx, mut app) = more_app(Screen::Automatic);
+    let store = super::store();
+    for words in [["any", "06:00-07:00", "film"], ["any", "22:00-23:00", "film"], ["any", "12:00-13:00", "film"]] {
+        crate::app::auto::add(&*store, &words).unwrap();
+    }
+    let rules = || store.load_auto().unwrap().rules;
+    session_of(&mut app).read_rules_again();
+    let (first, second, third) = (rules()[0].clone(), rules()[1].clone(), rules()[2].clone());
+    let about = |r: &Rule| msg!("window-phone-auto-remove-about", rule = r.says());
+    let (keep, remove_it) = (msg!("window-profile-keep-it"), msg!("window-profile-remove-it"));
+    let window = seen_window();
+    let mut problems = Vec::new();
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &about(&third)).is_some());
+    for r in [&first, &second, &third] {
+        if named(&frame, &about(r)).is_none() {
+            problems.push(format!("no Remove for {:?}", r.says()));
+        }
+    }
+    // the question is about the second rule, which is the one that was tapped, and nothing goes before the answer
+    let frame = finger(&window, &mut app, TALL, &frame, &about(&second)).unwrap();
+    let ctx = window.context().clone();
+    if !session_of(&mut app).question_open(&ctx) || named(&frame, &keep).is_none() || !frame.text.contains(&second.says()) || frame.text.contains(&format!("Remove {}?", first.says())) {
+        problems.push(format!("the question is not about the rule that was tapped: {}", frame.text));
+    }
+    if rules().len() != 3 {
+        problems.push("a rule went before the question was answered".into());
+    }
+    // Keep removes nothing
+    let frame = finger(&window, &mut app, TALL, &frame, &keep).unwrap();
+    if session_of(&mut app).question_open(&ctx) || rules().len() != 3 {
+        problems.push("Keep did not close the question and keep every rule".into());
+    }
+    // Back closes the question and stays on the page
+    let frame = finger(&window, &mut app, TALL, &frame, &about(&second)).unwrap();
+    let was = session_of(&mut app).question_open(&ctx);
+    super::back::press();
+    let frame_back = until_drawn(&window, &mut app, TALL, |_, s| !s.question_open(&ctx));
+    if !was || session_of(&mut app).question_open(&ctx) || session_of(&mut app).screen() != Screen::Automatic || rules().len() != 3 {
+        problems.push(format!("Back did not close the question and stay on Automatic profiles (asked {was}, screen {:?})", session_of(&mut app).screen()));
+    }
+    drop(frame);
+    // Remove takes the second rule out, and only that one
+    let frame = finger(&window, &mut app, TALL, &frame_back, &about(&second)).unwrap();
+    let _ = finger(&window, &mut app, TALL, &frame, &remove_it);
+    if rules() != [first.clone(), third.clone()] {
+        problems.push(format!("Remove took out the wrong rule: {:?}", rules().iter().map(Rule::says).collect::<Vec<_>>()));
+    }
+    // the list changes while the question is up: another rule goes in front of the one asked about, and it is still the one that goes
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &about(&third)).is_some());
+    let frame = finger(&window, &mut app, TALL, &frame, &about(&third)).unwrap();
+    let mut file = store.load_auto().unwrap();
+    file.rules.insert(0, Rule::parse_line("music night").unwrap());
+    store.save_auto(&file).unwrap();
+    session_of(&mut app).read_rules_again();
+    let _ = finger(&window, &mut app, TALL, &frame, &remove_it);
+    if rules().len() != 2 || rules().contains(&third) || !rules().contains(&first) {
+        problems.push(format!("with the list moved, Remove took out the wrong rule: {:?}", rules().iter().map(Rule::says).collect::<Vec<_>>()));
+    }
+    // the rule goes while the question is up (another copy removed it): nothing else goes, and the line says so
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &about(&first)).is_some());
+    let frame = finger(&window, &mut app, TALL, &frame, &about(&first)).unwrap();
+    crate::app::auto::remove_rule(&*store, &first.to_line()).unwrap();
+    session_of(&mut app).read_rules_again();
+    let before = rules();
+    let _ = finger(&window, &mut app, TALL, &frame, &remove_it);
+    let _ = until_drawn(&window, &mut app, TALL, |_, s| s.status_for_test().is_some());
+    let said = session_of(&mut app).status_for_test();
+    if rules() != before || !said.as_ref().is_some_and(|(m, bad)| *bad && m.contains("nothing was removed")) {
+        problems.push(format!("a rule that was gone removed {:?}, and the line says {said:?}", before.len() as i64 - rules().len() as i64));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn more_shows_automatic_always_and_dims_what_needs_the_speaker_when_it_is_gone() {
+    in_a_copy_of_the_program("more_shows_automatic_always_and_dims_what_needs_the_speaker_when_it_is_gone", more_rows_wired);
+}
+
+fn more_rows_wired() {
+    let (_ctx, mut app) = more_app(Screen::More);
+    let window = seen_window();
+    let mut problems = Vec::new();
+    let frame = page_of(&window, &mut app);
+    // the demo has no favourites and keeps no language; automatic profiles is there whenever a room is open
+    for (screen, shown) in [(Screen::Rooms, true), (Screen::Alarms, true), (Screen::Say, true), (Screen::Automatic, true), (Screen::Check, true), (Screen::Favourites, false), (Screen::Language, false)] {
+        if named(&frame, &screen.title()).is_some() != shown {
+            problems.push(format!("the {screen:?} row should be shown: {shown}"));
+        }
+    }
+    // the speaker is gone: the rows that need it are dimmed and answer no press, the others work
+    let state = session_of(&mut app).pretend_unread(false, true);
+    let frame = page_of(&window, &mut app);
+    for (screen, dimmed) in [(Screen::Alarms, true), (Screen::Say, true), (Screen::Automatic, true), (Screen::Check, false), (Screen::Rooms, false)] {
+        match named(&frame, &screen.title()) {
+            Some(n) if n.is_disabled() == dimmed => {}
+            other => problems.push(format!("with the speaker gone the {screen:?} row should be dimmed: {dimmed}, is {:?}", other.map(|n| n.is_disabled()))),
+        }
+    }
+    let _ = finger(&window, &mut app, TALL, &frame, &Screen::Alarms.title());
+    if session_of(&mut app).screen() != Screen::More {
+        problems.push("a dimmed row opened its page".into());
+    }
+    session_of(&mut app).give_back_state(state);
+    let frame = page_of(&window, &mut app);
+    let _ = finger(&window, &mut app, TALL, &frame, &Screen::Alarms.title());
+    if session_of(&mut app).screen() != Screen::Alarms {
+        problems.push(format!("the Alarms row did not open Alarms: {:?}", session_of(&mut app).screen()));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn more_counts_the_alarms_again_when_it_is_drawn() {
+    in_a_copy_of_the_program("more_counts_the_alarms_again_when_it_is_drawn", more_counts_alarms);
+}
+
+fn more_counts_alarms() {
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    let (_ctx, mut app) = more_app(Screen::More);
+    let window = seen_window();
+    let shown = |frame: &narrow::Frame, word: &str| frame.words.iter().any(|(_, t)| t.to_lowercase() == word.to_lowercase());
+    let none = crate::i18n::msg!("window-phone-more-alarms-none");
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| shown(f, &none));
+    assert!(shown(&frame, &none), "no alarms yet: {:?}", frame.text);
+    // More goes off the screen, and an alarm is made somewhere else (the Sonos app) meanwhile
+    session_of(&mut app).open_screen(Screen::Sound);
+    let _ = drawn(&window, &mut app, TALL, 3);
+    let sp = session_of(&mut app).sp.clone();
+    sp.create(&Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, &sp.player().uuid, 20)).unwrap();
+    let one = crate::i18n::msg!("window-phone-more-alarms-on", count = 1);
+    session_of(&mut app).open_screen(Screen::More);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| shown(f, &one));
+    assert!(shown(&frame, &one), "More should count the new alarm: {:?}", frame.text);
+}
+
+#[test]
+fn a_running_blind_test_is_the_whole_page_and_a_running_measurement_has_no_blind_part() {
+    in_a_copy_of_the_program("a_running_blind_test_is_the_whole_page_and_a_running_measurement_has_no_blind_part", running_pages);
+}
+
+#[cfg(feature = "measure")]
+fn running_pages() {
+    let (_ctx, mut app) = more_app(Screen::Blind);
+    let window = seen_window();
+    let mut problems = Vec::new();
+    session_of(&mut app).pretend_looks(&["plain", "blindround"]);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &msg!("window-blind-like")).is_some());
+    let round = msg!("window-phone-blind-round", round = 2_i64, rounds = 5_i64);
+    for name in [msg!("window-blind-a"), msg!("window-blind-b"), msg!("window-blind-like"), msg!("window-blind-same"), msg!("window-blind-stop")] {
+        match named(&frame, &name) {
+            Some(n) if n.bounds().is_some_and(|b| b.y1 - b.y0 >= f64::from(super::phone::TOUCH) - 0.5) => {}
+            other => problems.push(format!("{name:?} is missing or lower than a thumb: {:?}", other.and_then(|n| n.bounds()))),
+        }
+    }
+    // A and B stand side by side
+    if let (Some(a), Some(b)) = (named(&frame, &msg!("window-blind-a")).and_then(|n| n.bounds()), named(&frame, &msg!("window-blind-b")).and_then(|n| n.bounds())) {
+        if (a.y0 - b.y0).abs() > 1.0 || b.x0 < a.x1 {
+            problems.push(format!("A and B are not side by side: {a:?} {b:?}"));
+        }
+    }
+    if !frame.text.contains(&round) {
+        problems.push(format!("the round line is missing: {}", frame.text));
+    }
+    for gone in [msg!("window-measure-start"), msg!("window-measure-what-changed")] {
+        if named(&frame, &gone).is_some() || frame.text.to_lowercase().contains(&gone.to_lowercase()) {
+            problems.push(format!("the running test still shows {gone:?}"));
+        }
+    }
+    // no way back is drawn in any stage of a running test, and the other stages are full-width buttons too
+    let is_back = |f: &narrow::Frame| f.nodes.iter().any(|n| n.label().is_some_and(|l| l.starts_with("Back to")));
+    if is_back(&frame) {
+        problems.push("a back arrow is drawn in a round".into());
+    }
+    for (look, wanted) in [("blindsilent", vec![msg!("window-blind-resume"), msg!("window-blind-stop")]), ("blindask", vec![msg!("window-blind-putback", was = "off"), msg!("window-blind-keep", value = "on")])] {
+        session_of(&mut app).pretend_looks(&["plain"]);
+        let _ = until_drawn(&window, &mut app, TALL, |f, _| named(f, &msg!("window-blind-like")).is_none());
+        session_of(&mut app).pretend_looks(&["plain", look]);
+        let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &wanted[0]).is_some());
+        if is_back(&frame) {
+            problems.push(format!("a back arrow is drawn in {look}"));
+        }
+        for name in &wanted {
+            match named(&frame, name).and_then(|n| n.bounds()) {
+                Some(b) if b.y1 - b.y0 >= f64::from(super::phone::TOUCH) - 0.5 && b.x1 - b.x0 > 250.0 => {}
+                other => problems.push(format!("{look}: {name:?} is missing, low or narrow: {other:?}")),
+            }
+        }
+    }
+    // a measurement that runs shows no blind part
+    session_of(&mut app).pretend_looks(&["plain"]);
+    session_of(&mut app).pretend_measuring(true);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.to_lowercase().contains(&msg!("window-measure-what-changed").to_lowercase()));
+    for gone in [msg!("window-blind-like"), msg!("window-blind-stop"), msg!("window-blind-open")] {
+        if named(&frame, &gone).is_some() {
+            problems.push(format!("the running measurement shows the blind part {gone:?}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[cfg(not(feature = "measure"))]
+fn running_pages() {}
+
+#[test]
+fn rules_for_the_tv_have_remove_like_the_clock_rules_and_the_speaker_is_lost_in_a_line_on_more() {
+    in_a_copy_of_the_program("rules_for_the_tv_have_remove_like_the_clock_rules_and_the_speaker_is_lost_in_a_line_on_more", tv_rule_and_lost_line);
+}
+
+fn tv_rule_and_lost_line() {
+    let (_ctx, mut app) = more_app(Screen::Automatic);
+    let store = super::store();
+    crate::app::auto::add(&*store, &["tv", "film"]).unwrap();
+    crate::app::auto::add(&*store, &["any", "22:00-23:00", "film"]).unwrap();
+    session_of(&mut app).read_rules_again();
+    let window = seen_window();
+    let mut problems = Vec::<String>::new();
+    let tv = store.load_auto().unwrap().rules[0].clone();
+    let about = msg!("window-phone-auto-remove-about", rule = tv.says());
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &about).is_some());
+    let frame = finger(&window, &mut app, TALL, &frame, &about).unwrap();
+    let _ = finger(&window, &mut app, TALL, &frame, &msg!("window-profile-remove-it"));
+    if store.load_auto().unwrap().rules.contains(&tv) || store.load_auto().unwrap().rules.len() != 1 {
+        problems.push("the TV rule was not removed alone".into());
+    }
+    // More says when the speaker is gone, and says nothing when it is there
+    session_of(&mut app).open_screen(Screen::More);
+    let lost = msg!("window-phone-more-lost");
+    if page_of(&window, &mut app).text.contains(&lost) {
+        problems.push("More says the speaker is gone while it is there".into());
+    }
+    let state = session_of(&mut app).pretend_unread(false, true);
+    if !page_of(&window, &mut app).text.contains(&lost) {
+        problems.push("More does not say the speaker is gone".into());
+    }
+    session_of(&mut app).give_back_state(state);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_language_page_is_the_language_page_and_the_choice_is_kept_in_the_settings_folder() {
+    in_a_copy_of_the_program("the_language_page_is_the_language_page_and_the_choice_is_kept_in_the_settings_folder", language_page);
+}
+
+fn language_page() {
+    let (_ctx, mut app) = more_app(Screen::Language);
+    let window = seen_window();
+    let mut problems = Vec::new();
+    let dutch = crate::i18n::name_of("nl").to_string();
+    let frame = page_of(&window, &mut app);
+    if named(&frame, &dutch).is_none() || frame.text.contains(&msg!("window-phone-check-hint")) || !frame.text.contains("close the app") {
+        problems.push(format!("the Language page is not the language choice with its how-to: {}", frame.text));
+    }
+    let kept = settings_here().join("language.txt");
+    let _ = std::fs::remove_file(&kept);
+    let frame = finger(&window, &mut app, TALL, &frame, &dutch).unwrap();
+    if std::fs::read_to_string(&kept).map(|t| t.trim().to_string()).ok().as_deref() != Some("nl") {
+        problems.push(format!("the choice was not kept: {:?}", std::fs::read_to_string(&kept)));
+    }
+    // following the phone again forgets the choice, and says the app starts again to follow it
+    let _ = finger(&window, &mut app, TALL, &frame, &msg!("window-phone-language-auto"));
+    if kept.exists() {
+        problems.push("the choice of following the phone did not forget the saved language".into());
+    }
+    if session_of(&mut app).status_for_test().is_none_or(|(m, bad)| bad || m != msg!("window-phone-language-restart-auto")) {
+        problems.push(format!("the phone's own answer was not said: {:?}", session_of(&mut app).status_for_test()));
+    }
+    // Check my system is the report, not the language choice
+    session_of(&mut app).open_screen(Screen::Check);
+    let frame = page_of(&window, &mut app);
+    if named(&frame, &dutch).is_some() || !frame.text.contains(&msg!("window-phone-check-hint")) {
+        problems.push(format!("the Check page is not the report: {}", frame.text));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn back_closes_the_question_of_the_favourites_before_it_leaves_the_page() {
+    in_a_copy_of_the_program("back_closes_the_question_of_the_favourites_before_it_leaves_the_page", favourites_question);
+}
+
+fn favourites_question() {
+    let (_ctx, mut app) = more_app(Screen::Favourites);
+    session_of(&mut app).pretend_looks(&["plain", "favs", "replace"]);
+    let window = seen_window();
+    let ctx = window.context().clone();
+    let mut problems = Vec::new();
+    // (a dialog's first frame only measures it: the question is up when its button is drawn)
+    let keep = msg!("window-keep-queue");
+    let frame = until_drawn(&window, &mut app, TALL, |f, s| s.question_open(&ctx) && named(f, &keep).is_some());
+    if !session_of(&mut app).question_open(&ctx) || named(&frame, &keep).is_none() {
+        problems.push(format!("the question about replacing the queue is not up: {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>()));
+    }
+    // the picture's look asks again whenever the question is gone: it has done its part
+    session_of(&mut app).pretend_looks(&["plain"]);
+    super::back::press();
+    let _ = until_drawn(&window, &mut app, TALL, |_, s| !s.question_open(&ctx));
+    if session_of(&mut app).question_open(&ctx) || session_of(&mut app).screen() != Screen::Favourites {
+        problems.push(format!("Back did not close the question and stay on the page: screen {:?}", session_of(&mut app).screen()));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn opening_say_is_silent_and_only_the_button_that_starts_is_held_back_while_stop_always_works() {
+    in_a_copy_of_the_program("opening_say_is_silent_and_only_the_button_that_starts_is_held_back_while_stop_always_works", say_page);
+}
+
+fn say_page() {
+    use super::announce::State;
+    let (_ctx, mut app) = more_app(Screen::Say);
+    let window = seen_window();
+    let mut problems = Vec::new();
+    let say = msg!("window-announce-say");
+    let changes = session_of(&mut app).changes_made();
+    page_of(&window, &mut app);
+    for _ in 0..5 {
+        drawn(&window, &mut app, TALL, 2);
+    }
+    if session_of(&mut app).say_state() != State::Idle || session_of(&mut app).changes_made() != changes {
+        problems.push("opening Say made the speaker do something".into());
+    }
+    // with words typed and the speaker there, the button is live; with the speaker gone, it is dimmed
+    session_of(&mut app).pretend_say_text("Dinner is ready");
+    let frame = drawn(&window, &mut app, TALL, 3);
+    let live = named(&frame, &say).is_some_and(|n| !n.is_disabled());
+    let state = session_of(&mut app).pretend_unread(false, true);
+    let frame_lost = drawn(&window, &mut app, TALL, 3);
+    let held = named(&frame_lost, &say).is_some_and(|n| n.is_disabled());
+    if !live || !held {
+        problems.push(format!("the button that starts is live with the speaker there: {live}, held back with it gone: {held}"));
+    }
+    let _ = finger(&window, &mut app, TALL, &frame_lost, &say);
+    if session_of(&mut app).say_state() != State::Idle {
+        problems.push("a dimmed Say button started an announcement".into());
+    }
+    session_of(&mut app).give_back_state(state);
+    // an announcement runs and the speaker is gone: Stop is there and works
+    let stop = msg!("window-announce-stop");
+    session_of(&mut app).pretend_announcing(true);
+    let state = session_of(&mut app).pretend_unread(false, true);
+    let frame = drawn(&window, &mut app, TALL, 3);
+    match named(&frame, &stop) {
+        Some(n) if !n.is_disabled() => {}
+        other => problems.push(format!("Stop is not live while an announcement runs and the speaker is gone: {:?}", other.map(|n| n.is_disabled()))),
+    }
+    let _ = finger(&window, &mut app, TALL, &frame, &stop);
+    if session_of(&mut app).say_state() != State::Stopping {
+        problems.push(format!("Stop did not stop: {:?}", session_of(&mut app).say_state()));
+    }
+    session_of(&mut app).give_back_state(state);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn no_word_is_cut_in_two_and_no_line_starts_with_a_space_on_the_pages_under_more_at_any_text_size() {
+    in_a_copy_of_the_program("no_word_is_cut_in_two_and_no_line_starts_with_a_space_on_the_pages_under_more_at_any_text_size", broken_words);
+}
+
+/// Every page under More, in every look a picture can give it (the favourites, alarms and rules the demo does not have, the questions, a
+/// running announcement, a test of the blind kind), in English and Dutch, in every phone width at the largest text size too.
+fn broken_words() {
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut session = Session::start(&ctx, crate::adapters::demo::player());
+    session.keep_settings_in(&settings_here());
+    session.keep_pending(true);
+    let pages: [(Screen, &[&[&str]]); 10] = [
+        (Screen::More, &[&["plain", "phone"]]),
+        (Screen::Alarms, &[&["plain", "alarms"], &["plain", "alarms", "ask"]]),
+        (Screen::Favourites, &[&["plain", "favs"], &["plain", "favs", "replace"]]),
+        (Screen::Automatic, &[&["plain", "rules"], &["plain", "rules", "ruleask"]]),
+        (Screen::Say, &[&["plain"], &["plain", "saying"]]),
+        (Screen::Language, &[&["plain"]]),
+        (Screen::Check, &[&["plain", "phone"]]),
+        (Screen::Measure, &[&["plain"], &["plain", "phone"]]),
+        (Screen::Seats, &[&["plain", "seats"]]),
+        (Screen::Blind, &[&["plain", "blind"], &["plain", "blindround"]]),
+    ];
+    let mut problems = Vec::new();
+    let mut seen = 0;
+    for language in ["en", "nl"] {
+        in_language(language, || {
+            for (width, zoom, points) in narrow::sizes() {
+                if points >= super::phone::PHONE_MAX_WIDTH {
+                    continue;
+                }
+                for (screen, looks) in pages {
+                    for look in looks {
+                        session.pretend_looks(look);
+                        session.forget_check_page();
+                        session.open_screen(screen);
+                        let window = narrow::Window::sized(zoom);
+                        let mut frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
+                        let waiting = Instant::now() + Duration::from_secs(10);
+                        while !session.has_read() && Instant::now() < waiting {
+                            std::thread::sleep(Duration::from_millis(20));
+                            session.pretend_live_note();
+                            frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
+                        }
+                        for _ in 0..4 {
+                            session.pretend_live_note();
+                            frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
+                        }
+                        // the report is made in the background: look at it, not at the line that says it is coming
+                        let report_by = Instant::now() + Duration::from_secs(5);
+                        while screen == Screen::Check && !frame.text.to_lowercase().contains(&msg!("window-check-copy")) && Instant::now() < report_by {
+                            std::thread::sleep(Duration::from_millis(20));
+                            frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
+                        }
+                        seen += 1;
+                        if let Some(p) = narrow::broken_line(&frame) {
+                            problems.push(format!("{language} {width} (text size {zoom}) {screen:?} {look:?}: {p}"));
+                        }
+                    }
+                }
+            }
+        });
+    }
+    session.pretend_looks(&[]);
+    println!("{seen} pages drawn");
+    assert!(seen >= 10 * 2 * 2 * 2, "only {seen} pages were drawn");
+    assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
+}
+
 /// The demo has one made-up room: Rooms has nothing to pause everywhere there, until a second room is known.
 #[test]
 fn the_rooms_page_of_the_demo_offers_pause_everywhere_only_with_a_second_room() {
@@ -2527,4 +2991,29 @@ fn real_scroll_offsets() {
     session_of(&mut app).wait_for_rooms(Key::PauseAll);
     draw(&mut app, 3);
     assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "the Rooms page goes to the top");
+}
+
+/// The list of More can be taller than its page (a small phone, large text): its last row is reached by scrolling, clear of the small player.
+#[cfg(feature = "measure")]
+#[test]
+fn the_last_row_of_more_is_reached_by_scrolling_to_the_end() {
+    in_a_copy_of_the_program("the_last_row_of_more_is_reached_by_scrolling_to_the_end", last_row_of_more);
+}
+
+#[cfg(feature = "measure")]
+fn last_row_of_more() {
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = demo_app_once_read(&ctx);
+    session_of(&mut app).open_screen(Screen::More);
+    for (dp, zoom) in [((400.0, 860.0), 1.0), ((360.0, 780.0), 2.0)] {
+        let window = narrow::Window::sized(zoom);
+        session_of(&mut app).scroll_to(Some(1.0e6));
+        let (frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait());
+        let layout = super::shell::layout(area, points, super::shell::chrome_of(window.context()));
+        let page_ends = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
+        let row = msg!("window-phone-measure").to_lowercase();
+        let ends = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.to_lowercase().starts_with(&row))).and_then(|n| n.bounds()).map(|b| b.y1 as f32);
+        assert!(ends.is_some_and(|y| y <= page_ends), "{dp:?}, text size {zoom}: the last row ends at {ends:?}, the page at {page_ends}");
+    }
 }

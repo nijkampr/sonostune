@@ -347,6 +347,15 @@ fn step_button(ui: &egui::Ui, r: &Response, plus: bool, at_limit: bool) {
 /// A row of a list with a switch at the right and the word On or Off in front of it: the word is the second cue next to the fill, so a
 /// person who sees no difference between two colours still reads the state. Returns the response of the whole row.
 pub fn switch(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
+    switch_looking(ui, name, on, true)
+}
+
+/// A switch row with no hairline under it, for the top of a block that goes on under it (an alarm: the line comes after the whole block).
+pub fn switch_in_block(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
+    switch_looking(ui, name, on, false)
+}
+
+fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Response {
     let width = ui.available_width();
     let word = |on: bool| mono_sized(if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, 12.0).color(MUTED);
     let (beside, widest) = switch_room(ui, name, width);
@@ -367,7 +376,9 @@ pub fn switch(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
     let knob = Vec2::splat(SWITCH.y - 8.0);
     let knob_x = if on { track.right() - 4.0 - knob.x / 2.0 } else { track.left() + 4.0 + knob.x / 2.0 };
     painter.rect_filled(Rect::from_center_size(egui::pos2(knob_x, track.center().y), knob), 1, if on { INK } else { MUTED });
-    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    if line {
+        painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    }
     focus_ring(ui, &r, track);
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, name));
@@ -457,26 +468,88 @@ pub fn profile_buttons(ui: &mut egui::Ui, names: &[String], per_row: usize) -> O
     tapped
 }
 
-/// A row of a list of pages: its name at the left, a chevron at the right, a hairline under it, 52 points tall.
-pub fn list_row(ui: &mut egui::Ui, label: &str) -> Response {
+/// The most of a row's width its value (the word at the right, in mono) may take: a longer value wraps in that room, so the name keeps the rest.
+const VALUE_SHARE: f32 = 0.45;
+
+/// A page narrower than this (the largest text on a small phone) puts every value of a row under its name.
+const VALUE_UNDER_BELOW: f32 = 260.0;
+
+/// A row of a list of pages: its name at the left, what is behind it at the right (empty: nothing), a chevron, a hairline under it, 52 points tall: `value` is in mono and wraps when it is long (a room's
+/// name), never over the name. A row that is not enabled is drawn in the quiet colour, name, value and chevron, so it is told from a row that
+/// works. A screen reader hears the name, and the value as its description.
+pub fn list_row_with(ui: &mut egui::Ui, label: &str, value: &str) -> Response {
     let width = ui.available_width();
-    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some((width - 32.0).max(24.0)));
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(52.0)), Sense::click());
+    let enabled = ui.is_enabled();
+    let (ink, quiet) = if enabled { (PAPER, MUTED) } else { (MUTED, DIM) };
+    let chevron_room = 32.0;
+    let share = ((width - chevron_room) * VALUE_SHARE).max(24.0);
+    // a value with a word that is wider than its share (a room's long name at the largest text) goes under the name, where it has the whole
+    // width: no word is broken to make it fit
+    // (and at the largest text, where the page is narrow, every value does: the rows all have one shape)
+    let stacked = !value.is_empty() && (width < VALUE_UNDER_BELOW || value.split_whitespace().any(|w| width_of(ui, mono_sized(w, 13.0)) > share));
+    let value_galley = (!value.is_empty()).then(|| galley(ui, mono_sized(value, 13.0).color(ink), Some(if stacked { (width - chevron_room).max(24.0) } else { share })));
+    let value_room = if stacked { 0.0 } else { value_galley.as_ref().map_or(0.0, |g| g.size().x + 12.0) };
+    let g = galley(ui, prose_sized(label, 16.0).color(ink), Some((width - chevron_room - value_room).max(24.0)));
+    let under = if stacked { value_galley.as_ref().map_or(0.0, |v| v.size().y + 4.0) } else { 0.0 };
+    let height = (g.size().y.max(value_galley.as_ref().map_or(0.0, |v| if stacked { 0.0 } else { v.size().y })) + under + 16.0).max(52.0);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
-    painter.galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, PAPER);
+    let top = if stacked { rect.top() + 8.0 } else { rect.center().y - g.size().y / 2.0 };
+    painter.galley(egui::pos2(rect.left(), top), g.clone(), ink);
+    if let Some(v) = value_galley {
+        if stacked {
+            painter.galley(egui::pos2(rect.left(), top + g.size().y + 4.0), v, ink);
+        } else {
+            painter.galley(egui::pos2(rect.right() - chevron_room + 4.0 - v.size().x, rect.center().y - v.size().y / 2.0), v, ink);
+        }
+    }
     let c = egui::pos2(rect.right() - 10.0, rect.center().y);
-    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { MUTED });
+    let stroke = Stroke::new(2.0, if r.is_pointer_button_down_on() { PAPER } else { quiet });
     painter.line_segment([egui::pos2(c.x - 5.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y)], stroke);
     painter.line_segment([egui::pos2(c.x + 3.0, c.y), egui::pos2(c.x - 5.0, c.y + 8.0)], stroke);
     painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
     focus_ring(ui, &r, rect);
-    let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    if !value.is_empty() {
+        ui.ctx().accesskit_node_builder(r.id, |b| b.set_description(value));
+    }
     r
+}
+
+/// The name over a group of rows, in the small muted mono of the other names (a slider's, a choice's): some air above, a little under it.
+pub fn group_label(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(18.0);
+    field_label(ui, text);
+}
+
+/// A line of explanation under a heading or a row: small muted prose that wraps, the same on every page.
+pub fn note(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(prose_sized(text, 12.0).color(MUTED)).wrap());
+}
+
+/// The name over a field or a row of choices (a time, the days), in the small muted mono: the same as the name a row of choices draws itself.
+pub fn field_label(ui: &mut egui::Ui, text: &str) {
+    let g = galley(ui, mono_sized(text, 12.0).color(MUTED), Some(ui.available_width()));
+    let (at, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+    ui.painter().galley(at.min, g, MUTED);
+    ui.add_space(4.0);
+}
+
+/// The end of a block (an alarm, a rule): a hairline with clearly more air around it than there is between the lines inside the block.
+pub fn block_end(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, LINE));
+    ui.add_space(22.0);
 }
 
 /// Words with a line under them, for what is not the main thing on the screen (Undo, Save): 48 points tall, as wide as the words.
 pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
+    text_action_about(ui, label, label)
+}
+
+/// The same, and a screen reader hears `about` (names what the action is for: "Remove the alarm at 7:00").
+pub fn text_action_about(ui: &mut egui::Ui, label: &str, about: &str) -> Response {
     // wraps when the words are wider than the page (the largest text, a long translation)
     let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some(ui.available_width()));
     let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(TOUCH), g.size().y.max(TOUCH)), Sense::click());
@@ -487,7 +560,7 @@ pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
     painter.galley(at, g, PAPER);
     focus_ring(ui, &r, rect);
     let enabled = ui.is_enabled();
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, about));
     r
 }
 
@@ -532,20 +605,38 @@ pub fn queue_row(ui: &mut egui::Ui, place: &str, title: &str, time: &str, label:
 }
 
 /// A row with a name at the left (it wraps when it is long) and a word with a line under it at the right, for something to do with that name
-/// (Remove). At least 48 points tall. The returned response is the word's; a screen reader hears `about` for it, which names what it is about.
+/// (Remove, Play). At least 48 points tall. The returned response is the word's; a screen reader hears `about` for it, which names what it is about.
 pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str) -> Response {
+    name_detail_action(ui, name, "", action, about)
+}
+
+/// The same row with a line of `detail` under the name, in the small muted words (what kind of thing it is). Empty: no line.
+pub fn name_detail_action(ui: &mut egui::Ui, name: &str, detail: &str, action: &str, about: &str) -> Response {
     let width = ui.available_width();
-    let ag = galley(ui, prose_sized(action, 16.0).color(PAPER), None);
+    let ag = galley(ui, prose_sized(action, 16.0).color(PAPER), Some(width.max(24.0)));
     let room = ag.size().x.max(TOUCH);
-    let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some((width - room - 16.0).max(24.0)));
-    let height = (ng.size().y + 16.0).max(TOUCH);
+    // the name keeps at least this share of the width: with less, the action goes under the name and the name has the whole width
+    let stacked = width - room - 16.0 < width * NAME_SHARE;
+    let text_width = if stacked { width.max(24.0) } else { (width - room - 16.0).max(24.0) };
+    let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(text_width));
+    let dg = (!detail.is_empty()).then(|| galley(ui, mono_sized(detail, 11.0).color(MUTED), Some(text_width)));
+    let text_height = ng.size().y + dg.as_ref().map_or(0.0, |d| d.size().y + 2.0);
+    let height = if stacked { text_height + 8.0 + TOUCH.max(ag.size().y) } else { (text_height + 16.0).max(TOUCH) };
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
-    let edge = rect.right();
-    let hit = Rect::from_min_size(egui::pos2(edge - room, rect.top()), egui::vec2(room, height));
-    let r = ui.interact(hit, ui.make_persistent_id(("name-action", name)), Sense::click());
+    let hit = if stacked {
+        Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - TOUCH.max(ag.size().y)), egui::vec2(room, TOUCH.max(ag.size().y)))
+    } else {
+        Rect::from_min_size(egui::pos2(rect.right() - room, rect.top()), egui::vec2(room, height))
+    };
+    let r = ui.interact(hit, ui.make_persistent_id(("name-action", name, action, about)), Sense::click());
     let painter = ui.painter();
-    painter.galley(egui::pos2(rect.left(), rect.center().y - ng.size().y / 2.0), ng, PAPER);
-    let at = egui::pos2(edge - ag.size().x, rect.center().y - ag.size().y / 2.0);
+    let top = if stacked { rect.top() + 8.0 } else { rect.center().y - text_height / 2.0 };
+    let name_bottom = top + ng.size().y;
+    painter.galley(egui::pos2(rect.left(), top), ng, PAPER);
+    if let Some(d) = dg {
+        painter.galley(egui::pos2(rect.left(), name_bottom + 2.0), d, MUTED);
+    }
+    let at = if stacked { egui::pos2(rect.left(), hit.center().y - ag.size().y / 2.0) } else { egui::pos2(rect.right() - ag.size().x, rect.center().y - ag.size().y / 2.0) };
     painter.hline(at.x..=at.x + ag.size().x, at.y + ag.size().y + 3.0, Stroke::new(1.0, if r.is_pointer_button_down_on() { PAPER } else { EDGE }));
     painter.galley(at, ag, PAPER);
     painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
@@ -554,6 +645,9 @@ pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str
     r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, about));
     r
 }
+
+/// The share of a row's width a name keeps beside its action (see `name_detail_action`).
+const NAME_SHARE: f32 = 0.6;
 
 /// A button as wide as the screen with its words at the left: outlined in EDGE, so the outline is a line a person can see.
 pub fn button(ui: &mut egui::Ui, label: &str) -> Response {
@@ -1421,5 +1515,127 @@ mod tests {
             }
             assert_eq!(got, want);
         }
+    }
+
+    /// The colour a text is drawn in, for the text that starts with `start`.
+    fn colour_of(out: &egui::FullOutput, start: &str) -> Color32 {
+        out.shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Text(t) if t.galley.text().to_lowercase().starts_with(&start.to_lowercase()) => Some(t.galley.job.sections.first().map_or(t.fallback_color, |s| s.format.color)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no text starts with {start:?}"))
+    }
+
+    #[test]
+    fn a_row_of_a_list_has_its_value_at_the_right_and_a_screen_reader_hears_it_as_the_description() {
+        let ctx = fresh();
+        let (out, rect) = in_window(400.0, vec![], &ctx, |ui| list_row_with(ui, "Rooms", "Living room").rect);
+        let rect = rect.unwrap();
+        assert!(rect.height() >= 52.0 && rect.width() >= 399.0);
+        let nodes: Vec<accesskit::Node> = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+        let node = named(&nodes, "Rooms");
+        assert_eq!(node.role(), Role::Button);
+        assert_eq!(node.description(), Some("Living room"));
+        // a row without a value has no description, and the old call is that row
+        let (out, _) = in_window(400.0, vec![], &ctx, |ui| list_row_with(ui, "Check my system", ""));
+        let nodes: Vec<accesskit::Node> = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+        assert_eq!(named(&nodes, "Check my system").description(), None);
+    }
+
+    #[test]
+    fn a_long_value_wraps_beside_the_name_and_never_over_it_at_any_width() {
+        use crate::ui::gui::phone::narrow;
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                for width in [180.0_f32, 240.0, 360.0, 400.0] {
+                    let window = narrow::Window::sized(2.0);
+                    let frame = narrow::settled(&window, width, &mut |ui| {
+                        list_row_with(ui, "Automatic profiles", "The living room with the big sofa");
+                    });
+                    let name: Vec<_> = frame.words.iter().filter(|(_, t)| t.starts_with("Automatic")).collect();
+                    let value: Vec<_> = frame.words.iter().filter(|(_, t)| t.to_lowercase().contains("sofa")).collect();
+                    assert!(!name.is_empty() && !value.is_empty(), "{width}: {:?}", frame.words);
+                    assert!(name[0].0.right() <= value[0].0.left() + 0.5 || name[0].0.bottom() <= value[0].0.top() + 0.5, "{language} {width}: the name is clear of the value: {:?}", frame.words);
+                    assert!(value[0].0.right() <= width - 22.0 + 1.5 || width <= 240.0 || value[0].0.right() <= width, "{language} {width}: the value is on the page");
+                    // no word of the name is broken
+                    assert!(frame.rows.iter().all(|r| !r.ends_with('-')), "{:?}", frame.rows);
+                    assert!(frame.cut.is_empty(), "{language} {width}: nothing is cut: {:?}", frame.cut);
+                    // the row grows with its words: nothing is clipped
+                    assert!(frame.pressable[0].height() >= frame.words.iter().map(|(r, _)| r.height()).fold(0.0, f32::max));
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_value_that_is_one_long_word_goes_under_the_name_whole() {
+        use crate::ui::gui::phone::narrow;
+        let window = narrow::Window::sized(2.0);
+        let frame = narrow::settled(&window, 360.0, &mut |ui| {
+            ui.set_width(300.0);
+            list_row_with(ui, "Rooms", "DEMOKAMERGROOT");
+        });
+        let value: Vec<_> = frame.words.iter().filter(|(_, t)| t.to_lowercase().contains("demokamer")).collect();
+        assert_eq!(value.len(), 1, "the word stays in one piece: {:?}", frame.words);
+        let name = frame.words.iter().find(|(_, t)| t.starts_with("Rooms")).unwrap();
+        assert!(value[0].0.top() >= name.0.bottom() - 1.0, "the value is under the name: {:?}", frame.words);
+        assert!(frame.cut.is_empty(), "{:?}", frame.cut);
+    }
+
+    #[test]
+    fn a_row_that_does_not_work_is_drawn_quieter_than_one_that_does() {
+        let ctx = fresh();
+        let (working, _) = in_window(400.0, vec![], &ctx, |ui| list_row_with(ui, "Alarms", "2 on"));
+        let (dimmed, _) = in_window(400.0, vec![], &ctx, |ui| ui.add_enabled_ui(false, |ui| list_row_with(ui, "Alarms", "2 on")).inner);
+        for text in ["Alarms", "2 on"] {
+            assert_eq!(colour_of(&working, text), PAPER, "{text} works");
+            assert_ne!(colour_of(&dimmed, text), PAPER, "{text} is dimmed");
+            assert_eq!(colour_of(&dimmed, text), MUTED, "{text} is the quiet colour");
+        }
+        // and the chevron is quieter too: a different colour of line than the working row
+        let line = |out: &egui::FullOutput| {
+            out.shapes.iter().filter_map(|c| if let Shape::LineSegment { stroke, .. } = &c.shape { Some(stroke.color) } else { None }).find(|c| *c != LINE).expect("the chevron")
+        };
+        assert_ne!(line(&working), line(&dimmed));
+    }
+
+    #[test]
+    fn a_dimmed_row_does_not_answer_a_tap() {
+        let ctx = fresh();
+        let (_, rect) = in_window(400.0, vec![], &ctx, |ui| ui.add_enabled_ui(false, |ui| list_row_with(ui, "Alarms", "")).inner.rect);
+        let at = rect.unwrap().center();
+        let mut clicked = false;
+        for events in [vec![Event::PointerMoved(at)], vec![pointer(at, true)], vec![pointer(at, false)]] {
+            let (_, r) = in_window(400.0, events, &ctx, |ui| ui.add_enabled_ui(false, |ui| list_row_with(ui, "Alarms", "")).inner.clicked());
+            clicked |= r.unwrap();
+        }
+        assert!(!clicked);
+    }
+
+    #[test]
+    fn a_name_with_a_detail_and_an_action_keeps_the_action_in_reach_and_every_word_whole() {
+        use crate::ui::gui::phone::narrow;
+        let window = narrow::Window::sized(2.0);
+        for width in [180.0_f32, 240.0, 400.0] {
+            let frame = narrow::settled(&window, width, &mut |ui| {
+                name_detail_action(ui, "Radio 2 with a long name that goes on", "playlist", "Play", "Play Radio 2");
+            });
+            let action = frame.words.iter().find(|(_, t)| t == "Play").expect("the action");
+            assert!(action.0.right() <= width + 0.5, "{width}: the action is on the page");
+            let detail = frame.words.iter().find(|(_, t)| t.to_lowercase().contains("playlist")).expect("the detail");
+            let name = frame.words.iter().find(|(_, t)| t.starts_with("Radio")).unwrap();
+            assert!(detail.0.top() >= name.0.bottom() - 0.5, "{width}: the detail is under the name");
+            assert!(frame.pressable.iter().any(|r| r.height() >= TOUCH && r.width() >= TOUCH), "{width}: a finger can hit it");
+        }
+    }
+
+    #[test]
+    fn the_name_over_a_group_is_a_label_and_not_a_heading() {
+        let ctx = fresh();
+        let (out, _) = in_window(400.0, vec![], &ctx, |ui| group_label(ui, "Speaker"));
+        let nodes: Vec<accesskit::Node> = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+        assert!(nodes.iter().all(|n| n.role() != Role::Heading), "a screen is known by its one heading");
     }
 }

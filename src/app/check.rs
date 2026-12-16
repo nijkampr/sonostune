@@ -68,7 +68,7 @@ pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Re
         s.pair_link = halves.iter().find(|h| Some(&h.unit) == partner.as_ref() && h.link != Link::Unknown && h.link != s.link).map(|h| h.link);
     }
     let tried = speakers.is_empty().then(|| Tried::new(&searched.sources, searched.sources_known, searched.vpn_may_be_on, searched.failed, searched.addresses.len()));
-    Report { version: env!("CARGO_PKG_VERSION").to_string(), system: std::env::consts::OS.to_string(), speakers, tried, setup: None }
+    Report { version: env!("CARGO_PKG_VERSION").to_string(), system: std::env::consts::OS.to_string(), device: crate::domain::check::Device::here(), speakers, tried, setup: None }
 }
 
 /// The same check, and then a look at whether the setup is still what it was at the last check (#209). The setup is

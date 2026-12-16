@@ -30,9 +30,44 @@ struct Ask {
     back_to: egui::Id,
     /// Focus has been put on Keep.
     focused: bool,
+    /// The words on the two answers when they are not Remove and Keep: the yes first, then the no, which is the safe one.
+    answers: Option<(String, String)>,
     /// Lines taken off the name's room because the words, as drawn, did not fit their area (the lines are measured before they are drawn; a
     /// font that is taller than it measured makes up the difference here, one line at a time).
-    shave: usize,
+    shave: Shave,
+}
+
+/// How many lines the name gives up because the words did not fit, for the room the question had when it was counted. A question that stays
+/// open while the room changes (the phone turned, the text size changed) counts again from nothing: the lines taken off for the old room
+/// would cut the name short in the new one.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Shave {
+    lines: usize,
+    /// The width and the height (in whole points) the lines were counted for.
+    room: Option<(i32, i32)>,
+}
+
+impl Shave {
+    /// The most lines that are taken off.
+    const MOST: usize = 8;
+
+    /// The lines to take off now, for this room: none when the room is not the one they were counted for.
+    fn for_room(&mut self, width: f32, height: f32) -> usize {
+        let room = (width.round() as i32, height.round() as i32);
+        if self.room != Some(room) {
+            *self = Shave { lines: 0, room: Some(room) };
+        }
+        self.lines
+    }
+
+    /// The words did not fit: one more line off. False when it is at the most.
+    fn more(&mut self) -> bool {
+        if self.lines >= Shave::MOST {
+            return false;
+        }
+        self.lines += 1;
+        true
+    }
 }
 
 /// The page's margin at the left and right of its text, and the card's own padding.
@@ -64,7 +99,16 @@ fn fit_name(ui: &egui::Ui, sentence: &dyn Fn(&str) -> String, name: &str, width:
     if chars.len() <= KEEP_CHARS {
         return whole;
     }
-    let cut = |k: usize| format!("{}…", chars[..k].iter().collect::<String>().trim_end());
+    // the cut falls between words when the name has a space before it: a word is never cut in two (a name of one long word is)
+    let cut = |k: usize| {
+        let mut end = k;
+        if end < chars.len() && !chars[end].is_whitespace() && !chars[end - 1].is_whitespace() {
+            if let Some(space) = chars[..end].iter().rposition(|c| c.is_whitespace()) {
+                end = space;
+            }
+        }
+        format!("{}…", chars[..end].iter().collect::<String>().trim_end())
+    };
     // the most characters of the name that still fit (the sentence only grows with the name)
     let (mut low, mut high) = (SHORTEST_CUT, chars.len());
     while low < high {
@@ -83,7 +127,7 @@ fn fit_name(ui: &egui::Ui, sentence: &dyn Fn(&str) -> String, name: &str, width:
 
 impl Ask {
     fn profile(name: &str, back_to: egui::Id) -> Ask {
-        Ask { name: name.to_string(), title: msg!("window-profile-remove-title"), shown: name.to_string(), heard: name.to_string(), question: Box::new(|n| msg!("window-profile-remove-question", name = n)), back_to, focused: false, shave: 0 }
+        Ask { name: name.to_string(), title: msg!("window-profile-remove-title"), shown: name.to_string(), heard: name.to_string(), question: Box::new(|n| msg!("window-profile-remove-question", name = n)), back_to, focused: false, answers: None, shave: Shave::default() }
     }
 }
 
@@ -136,7 +180,16 @@ impl Remove {
 
     /// The same question about something else (the phone's queue asks it about a track): its own title and sentence, Keep first.
     pub fn ask_about(&mut self, key: &str, title: String, name: &str, question: impl Fn(&str) -> String + 'static, back_to: egui::Id) {
-        self.asking = Some(Ask { name: key.to_string(), title, shown: name.to_string(), heard: name.to_string(), question: Box::new(question), back_to, focused: false, shave: 0 });
+        self.asking = Some(Ask { name: key.to_string(), title, shown: name.to_string(), heard: name.to_string(), question: Box::new(question), back_to, focused: false, answers: None, shave: Shave::default() });
+    }
+
+    /// The same question with its own words on the two answers (`yes` does it, `no` leaves everything as it is): the favourite that replaces
+    /// the queue asks it with "Replace and play" and "Keep the queue".
+    pub fn ask_about_with(&mut self, key: &str, title: String, name: &str, question: impl Fn(&str) -> String + 'static, back_to: egui::Id, answers: (String, String)) {
+        self.ask_about(key, title, name, question, back_to);
+        if let Some(ask) = &mut self.asking {
+            ask.answers = Some(answers);
+        }
     }
 
     /// What a screen reader hears of the name when it is more than what is shown (call after `ask_about`).
@@ -165,6 +218,7 @@ impl Remove {
         let ask = self.asking.as_mut()?;
         let name = ask.name.clone();
         let title = ask.title.clone();
+        let (yes_word, no_word) = ask.answers.clone().unwrap_or_else(|| (msg!("window-profile-remove-it"), msg!("window-profile-keep-it")));
         let full = (ask.question)(&ask.shown);
         let heard = (ask.question)(&ask.heard);
         let mut answer = None;
@@ -181,12 +235,20 @@ impl Remove {
                 // the card is as wide as the page's text plus the page's own margin: its edges line up with the page's
                 ui.set_width((ctx.content_rect().width() - 2.0 * PAGE_MARGIN - 2.0 * CARD_MARGIN - 2.0).max(120.0));
                 let width = ui.available_width();
-                let heading = egui::RichText::new(title.as_str()).heading();
+                // a word of the title that is wider than the card makes the title smaller, never broken inside the word
+                let widest = title.split_whitespace().map(|w| egui::WidgetText::from(egui::RichText::new(w).heading()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Heading).size().x).fold(0.0, f32::max);
+                let base = ui.style().text_styles.get(&egui::TextStyle::Heading).map_or(20.0, |f| f.size);
+                let smaller = (widest > width - 2.0).then(|| (base * (width - 2.0) / widest).floor().max(12.0));
+                let make = |text: &str| match smaller {
+                    Some(size) => egui::RichText::new(text).heading().size(size),
+                    None => egui::RichText::new(text).heading(),
+                };
+                let heading = make(title.as_str());
                 let title_galley = egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Heading);
                 // a word that fits with no room left for the space after it would start the next line with that space: the title is
                 // drawn in the lines the galley made, each one from its first letter
                 let title_lines = title_galley.rows.iter().map(|r| r.text().trim().to_string()).filter(|r| !r.is_empty()).collect::<Vec<_>>().join("\n");
-                let heading = if title_galley.rows.iter().any(|r| r.text().starts_with(char::is_whitespace)) { egui::RichText::new(title_lines).heading() } else { heading };
+                let heading = if title_galley.rows.iter().any(|r| r.text().starts_with(char::is_whitespace)) { make(&title_lines) } else { heading };
                 let title_height = egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Heading).size().y;
                 // the name is cut so that the sentence, the title and both buttons fit above the small player and the bar, whatever the text size
                 let insets = super::shell::insets(ctx);
@@ -199,7 +261,8 @@ impl Remove {
                 let line = phone_widgets::galley(ui, egui::RichText::new("Ag"), Some(width)).size().y.max(1.0);
                 // three lines for the name is plenty: the rest of the sentence takes the lines it takes without one
                 let rest = phone_widgets::galley(ui, egui::RichText::new((ask.question)("")), Some(width)).rows.len();
-                let rows = (((room - buttons - beside) / line).floor() as usize).clamp(1, rest.saturating_sub(1) + NAME_ROWS).saturating_sub(ask.shave).max(1);
+                let shave = ask.shave.for_room(width, room);
+                let rows = (((room - buttons - beside) / line).floor() as usize).clamp(1, rest.saturating_sub(1) + NAME_ROWS).saturating_sub(shave).max(1);
                 let sentence = fit_name(ui, &ask.question, &ask.shown, width, rows, (room - buttons - beside).max(line));
                 // the words scroll when even one line of the name and the title leave no room for the buttons: the buttons are never pushed out
                 let shown = egui::ScrollArea::vertical().id_salt("remove-question-words").max_height((room - buttons).max(40.0)).auto_shrink([false, true]).show(ui, |ui| {
@@ -212,8 +275,7 @@ impl Remove {
                     }
                 });
                 // the words did not fit what was made for them: one line less next time
-                if shown.content_size.y > shown.inner_rect.height() + 0.5 && rows > 1 && ask.shave < 8 {
-                    ask.shave += 1;
+                if shown.content_size.y > shown.inner_rect.height() + 0.5 && rows > 1 && ask.shave.more() {
                     ctx.request_repaint();
                 }
             } else {
@@ -225,20 +287,20 @@ impl Remove {
             if phone {
                 // a finger: two buttons as wide as the question, 48 tall, Keep first and filled (the safe answer), Remove an outline (no key goes
                 // to a button here, so nothing is focused)
-                if phone_widgets::button_filled(ui, &msg!("window-profile-keep-it")).clicked() {
+                if phone_widgets::button_filled(ui, &no_word).clicked() {
                     answer = Some(false);
                 }
                 ui.add_space(8.0);
-                if phone_widgets::button(ui, &msg!("window-profile-remove-it")).clicked() {
+                if phone_widgets::button(ui, &yes_word).clicked() {
                     answer = Some(true);
                 }
                 return;
             }
             ui.horizontal(|ui| {
-                if toggle(ui, &msg!("window-profile-remove-it"), false).clicked() {
+                if toggle(ui, &yes_word, false).clicked() {
                     answer = Some(true);
                 }
-                let keep = toggle(ui, &msg!("window-profile-keep-it"), false);
+                let keep = toggle(ui, &no_word, false);
                 if !ask.focused {
                     keep.request_focus();
                     ask.focused = true;
@@ -386,7 +448,7 @@ mod tests {
                 }
                 let gap = frame.words[at].0.top() - frame.words[at - 1].0.bottom();
                 // less room than that between the last line and Keep means the words overflow their scroll area, which is only right when the name is already down to its least (a window too short for more)
-                assert!(gap >= spare - 0.5 || frame.text.contains("Remove word wor…") || frame.text.contains("Take word wor…"), "track {track} height {height}: {gap} from the last line to Keep, {:?}", frame.words);
+                assert!(gap >= spare - 0.5 || frame.text.contains("Remove word…") || frame.text.contains("Take word…"), "track {track} height {height}: {gap} from the last line to Keep, {:?}", frame.words);
             }
         }
     }
@@ -642,5 +704,21 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn lines_taken_off_the_name_stop_at_the_most_and_start_again_when_the_room_changes() {
+        let mut shave = Shave::default();
+        assert_eq!(shave.for_room(300.0, 400.0), 0, "nothing is taken off at first");
+        for _ in 0..Shave::MOST {
+            assert!(shave.more());
+        }
+        assert!(!shave.more(), "there is a most");
+        assert_eq!(shave.for_room(300.0, 400.0), Shave::MOST, "the same room keeps what was taken off");
+        assert_eq!(shave.for_room(300.4, 399.6), Shave::MOST, "a fraction of a point is the same room");
+        // the phone turned, or the text size changed, while the question stayed open
+        assert_eq!(shave.for_room(400.0, 300.0), 0, "another room counts again from nothing");
+        assert!(shave.more());
+        assert_eq!(shave.for_room(400.0, 301.0), 0, "a room that is one point lower is another room");
     }
 }

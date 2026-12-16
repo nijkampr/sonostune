@@ -22,6 +22,7 @@ mod music;
 mod panel;
 mod phone;
 mod phone_chrome;
+mod phone_more;
 mod phone_playing;
 mod phone_rooms;
 mod phone_widgets;
@@ -743,7 +744,7 @@ impl App {
             next = Some(Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
         }
         if open_check {
-            next = Some(Phase::Check(check::Page::start(&ctx)));
+            next = Some(Phase::Check(check::Page::start(&ctx, None)));
         }
         // a room picked on the Rooms page: the room we leave is let go of first (its volume keys, its loops), then the new one starts
         if let Some(p) = chosen {

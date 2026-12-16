@@ -70,11 +70,13 @@ pub fn insert_before(from: usize, to: usize) -> Option<usize> {
 }
 
 /// How a track shows in a list: "Artist - Title", or the title alone.
+/// A title or an artist of only spaces counts as none: the row would look empty.
 pub fn label(t: &TrackInfo) -> String {
-    match (t.artist.is_empty(), t.title.is_empty()) {
+    let (artist, title) = (t.artist.trim(), t.title.trim());
+    match (artist.is_empty(), title.is_empty()) {
         (_, true) => msg!("track-no-title"),
-        (true, false) => t.title.clone(),
-        (false, false) => format!("{} - {}", t.artist, t.title),
+        (true, false) => title.to_string(),
+        (false, false) => format!("{artist} - {title}"),
     }
 }
 
@@ -94,6 +96,16 @@ mod tests {
 
     fn w(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn a_title_or_artist_of_only_spaces_counts_as_none() {
+        let track = |artist: &str, title: &str| TrackInfo { artist: artist.into(), title: title.into(), ..Default::default() };
+        assert_eq!(label(&track("Band", "  \t ")), msg!("track-no-title"), "spaces are no title");
+        assert_eq!(label(&track("", "   ")), msg!("track-no-title"));
+        assert_eq!(label(&track("   ", "Song")), "Song", "spaces are no artist");
+        assert_eq!(label(&track(" Band ", " Song ")), "Band - Song", "the spaces around are not shown");
+        assert_eq!(label(&track("", "Song")), "Song");
     }
 
     #[test]

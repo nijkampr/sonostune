@@ -216,6 +216,8 @@ struct Result_ {
 
 #[derive(Default)]
 pub struct Blind {
+    /// Only for a picture (SONOSTUNE_LOOK `blind`, `blindround`): the demo has no test, so the page shows one that is set up or going.
+    picture: bool,
     pick: Option<Setting>,
     levels: (i64, i64),
     seeded: Option<Setting>,
@@ -346,7 +348,7 @@ impl Blind {
 
     /// The box. `busy`: a measurement has the room, so a test can't start.
     pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
-        if !offered(crate::adapters::demo::active()) {
+        if !offered(crate::adapters::demo::active()) && !self.picture {
             return;
         }
         // a test that is going, or a result that was not closed, keeps the part open
@@ -356,8 +358,70 @@ impl Blind {
         if !folded(ui, "blind", &msg!("window-section-blind"), Some(prose(msg!("window-blind-what")))) {
             return;
         }
+        self.body(ui, sp, st, busy);
+    }
+
+    /// The phone's page under its heading: what the test is for, then the same body as `ui`, always open. The demo says it has none.
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `blind` opens the question before a test, `blindround` is a test in its second
+    /// round, with made-up data.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        let has = |word: &str| looks.iter().any(|l| l == word);
+        let stage = if has("blindask") {
+            let change = Change::parse(Setting::Loudness, None).expect("a change for a picture");
+            let (on, off) = (Value::On(true), Value::On(false));
+            // five rounds that all went to "on", worked out the way a real test does it, so the picture says what the app would say
+            let rounds: Vec<crate::domain::blind::Round> = (0..5).map(|i| {
+                let (a, b, liked) = if i % 2 == 0 { (on, off, Label::A) } else { (off, on, Label::B) };
+                crate::domain::blind::Round { a, b, answer: Answer::Prefer(liked) }
+            }).collect();
+            let tally = crate::domain::blind::Tally::of(&rounds, change.first);
+            let leading = tally.winner().map(|w| if w == crate::domain::blind::Which::First { change.first } else { change.second });
+            let could_be_luck = leading.is_some() && tally.could_be_luck();
+            let out = Outcome { change, was: off, rounds, tally, leading, could_be_luck, winner: leading.filter(|_| !could_be_luck), stopped: false, kept: false };
+            Some(Stage::Asking(Box::new(out)))
+        } else if has("blindsilent") {
+            Some(Stage::Silent)
+        } else if has("blindround") {
+            Some(Stage::Round { round: 2, rounds: 5, now: Some(Label::A), heard: [true, true] })
+        } else {
+            None
+        };
+        if stage.is_none() && !has("blind") {
+            // the look is over (the pictures of the tests go one after the other): the page is its own again
+            if std::mem::take(&mut self.picture) {
+                self.going = None;
+                self.confirm = false;
+            }
+            return;
+        }
+        self.picture = true;
+        match stage {
+            Some(stage) => {
+                if self.going.is_none() {
+                    // both ends the test would hold stay open, so the window does not take the test for a crashed one
+                    let (tx, replies) = channel();
+                    let (said, rx) = channel();
+                    std::mem::forget((replies, said));
+                    self.going = Some(Going { rx, tx, cancel: Arc::new(AtomicBool::new(false)), stage, log: String::new(), switching: false });
+                }
+            }
+            None => self.confirm = true,
+        }
+    }
+
+    pub fn phone_ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
+        if !offered(crate::adapters::demo::active()) && !self.picture {
+            ui.label(prose(msg!("window-phone-demo-no-measuring")));
+            return;
+        }
+        ui.label(super::theme::prose_sized(msg!("window-blind-what"), 12.0).color(super::theme::MUTED));
+        ui.add_space(6.0);
+        self.body(ui, sp, st, busy);
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
         if self.going.is_some() {
-            self.going_ui(ui);
+            self.going_ui(ui, false);
             return;
         }
         if let Some(r) = &self.result {
@@ -454,7 +518,16 @@ impl Blind {
     }
 
     /// While the test goes: the letters, the answer, and what to do when the music stops or the reveal is up.
-    fn going_ui(&mut self, ui: &mut egui::Ui) {
+    /// A test that runs, on the phone: the page is only the test. Its heading, then the round and the buttons, each as wide as it can be.
+    pub fn phone_running_ui(&mut self, ui: &mut egui::Ui) {
+        // no way back while it runs: Back is the phone's own and leaving stops the test (see app::leave), so no arrow is drawn
+        super::phone_chrome::set_back(ui.ctx(), None);
+        super::phone_chrome::screen_title(ui, &msg!("window-section-blind"));
+        ui.add_space(8.0);
+        self.going_ui(ui, true);
+    }
+
+    fn going_ui(&mut self, ui: &mut egui::Ui, phone: bool) {
         let Some(g) = &mut self.going else { return };
         let can = g.stage.buttons();
         let mut send = None;
@@ -462,11 +535,39 @@ impl Blind {
             Stage::Between => {
                 ui.add(egui::Label::new(mono(&g.log).color(ACCENT)).wrap());
             }
+            Stage::Round { round, rounds, now, .. } if phone => {
+                use super::phone_widgets as w;
+                let said = msg!("window-phone-blind-round", round = (*round as i64), rounds = (*rounds as i64));
+                ui.add(egui::Label::new(prose(said).color(PAPER)).wrap());
+                ui.add_space(8.0);
+                // A and B side by side, each half the width: a letter never breaks
+                ui.columns(2, |cols| {
+                    for (col, label) in cols.iter_mut().zip([Label::A, Label::B]) {
+                        let name = if label == Label::A { msg!("window-blind-a") } else { msg!("window-blind-b") };
+                        let playing = *now == Some(label);
+                        let pressed = col.add_enabled_ui(can.listen && !g.switching, |ui| if playing { w::button_filled(ui, &name) } else { w::button(ui, &name) }).inner.clicked();
+                        if pressed && !playing {
+                            send = Some(Reply::Hear(label));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                if ui.add_enabled_ui(can.answer && !g.switching, |ui| w::button(ui, &msg!("window-blind-like"))).inner.clicked() {
+                    send = now.map(|l| Reply::Answer(Answer::Prefer(l)));
+                }
+                ui.add_space(4.0);
+                if ui.add_enabled_ui(can.same && !g.switching, |ui| w::button(ui, &msg!("window-blind-same"))).inner.clicked() {
+                    send = Some(Reply::Answer(Answer::Same));
+                }
+            }
             Stage::Round { round, rounds, now, heard } => {
                 let said = if *heard == [true, true] { msg!("window-blind-round-pick", round = (*round as i64), rounds = (*rounds as i64)) } else { msg!("window-blind-round-listen", round = (*round as i64), rounds = (*rounds as i64)) };
                 ui.add(egui::Label::new(RichText::new(said).color(PAPER)).wrap());
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
+                // on a narrow screen each button has its own line: a button that wraps in the room left on a line cuts its word in two
+                let narrow = ui.available_width() < 420.0;
+                let layout = if narrow { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true) };
+                ui.with_layout(layout, |ui| {
                     for label in [Label::A, Label::B] {
                         let name = if label == Label::A { msg!("window-blind-a") } else { msg!("window-blind-b") };
                         if ui.add_enabled_ui(can.listen && !g.switching, |ui| toggle(ui, &name, *now == Some(label))).inner.clicked() && *now != Some(label) {
@@ -483,8 +584,37 @@ impl Blind {
             }
             Stage::Silent => {
                 ui.add(egui::Label::new(RichText::new(msg!("window-blind-silent")).color(PAPER)).wrap());
-                if ui.add_enabled_ui(can.resume, |ui| primary(ui, &msg!("window-blind-resume"), true)).inner.clicked() {
+                if phone {
+                    ui.add_space(8.0);
+                }
+                let resume = ui.add_enabled_ui(can.resume, |ui| if phone { super::phone_widgets::button_filled(ui, &msg!("window-blind-resume")) } else { primary(ui, &msg!("window-blind-resume"), true) }).inner;
+                if resume.clicked() {
                     send = Some(Reply::Resume);
+                }
+            }
+            Stage::Asking(out) if phone => {
+                use super::phone_widgets as w;
+                for l in blind::reveal(out) {
+                    ui.add(egui::Label::new(prose(l).color(PAPER)).wrap());
+                }
+                ui.add_space(8.0);
+                let s = out.change.setting;
+                match out.winner {
+                    // the safe answer, putting it back, is the filled one and comes first
+                    Some(win) => {
+                        if ui.add_enabled_ui(can.keep, |ui| w::button_filled(ui, &msg!("window-blind-putback", was = s.shown(out.was)))).inner.clicked() {
+                            send = Some(Reply::Keep(false));
+                        }
+                        ui.add_space(4.0);
+                        if ui.add_enabled_ui(can.keep, |ui| w::button(ui, &msg!("window-blind-keep", value = s.shown(win)))).inner.clicked() {
+                            send = Some(Reply::Keep(true));
+                        }
+                    }
+                    None => {
+                        if ui.add_enabled_ui(can.keep, |ui| w::button_filled(ui, &msg!("window-blind-ok"))).inner.clicked() {
+                            send = Some(Reply::Keep(false));
+                        }
+                    }
                 }
             }
             Stage::Asking(out) => {
@@ -523,7 +653,7 @@ impl Blind {
         let mut stop = false;
         if can.stop && !matches!(g.stage, Stage::Asking(_)) {
             ui.add_space(4.0);
-            stop = toggle(ui, &msg!("window-blind-stop"), false).clicked();
+            stop = if phone { super::phone_widgets::button(ui, &msg!("window-blind-stop")).clicked() } else { toggle(ui, &msg!("window-blind-stop"), false).clicked() };
         }
         if stop {
             self.stop(false);

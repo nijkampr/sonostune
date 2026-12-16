@@ -658,6 +658,8 @@ window-details = details
 window-fold-tip = Opens or closes this section.
 window-measure-stop = stop
 window-measure-stop-tip = Stops the noise and puts everything back.
+# { $room } is the room's name. { $seconds } is a number of seconds. Shown above the measure button, before anything plays.
+window-measure-before-start = Measuring plays loud pink noise in { $room } for about { $seconds } seconds.
 window-measure-start = measure the room
 window-measure-noise-title = this makes noise
 # { $quiet } and { $noise } are numbers of seconds. { $volume } is the volume the noise plays at.
@@ -4812,7 +4814,7 @@ soft-log-interrupted = An alarm started in { $room } while music was playing at 
 
 window-section-announce = say something
 window-announce-hint = Type what the speaker should say, or play a sound file. The music comes back afterwards.
-window-announce-text-hint = What should it say?
+window-announce-text-hint = Your message
 window-announce-say = say it
 # Shown on the greyed out say button when no words are typed yet.
 window-announce-say-tip = Type what the speaker should say first.
@@ -4966,7 +4968,7 @@ cli-with-last = --with takes every word after it as a room, so put it last, afte
 window-section-seats = seats
 window-seats-what = the same room at different seats
 # Said when fewer than two seats are measured. There is no command in it.
-window-seats-few = To compare seats, measure at least two. Press "measure the room", type a name for the seat in the box, sit where you listen and measure. Then move the computer to the next seat, give that seat another name and measure again.
+window-seats-few = To compare seats, measure at least two. Press "measure the room", type a name for the seat in the box, sit where you listen and measure. Then move to the next seat, give that seat another name and measure again.
 # { $name } is the name of a seat. { $vol } is the volume the noise played at, a number. { $when } is the date and time of the measurement.
 window-seats-line = { $name } was measured at volume { $vol }, { $when }.
 # Button: read the saved seats again.
@@ -5044,8 +5046,8 @@ window-blind-ok = ok
 # Button: hide the result of the last test.
 window-blind-close = close
 # { $name } is a setting. { $value } is what it is now and { $was } what it was.
-window-blind-kept = { $name } stays at { $value }. To go back to { $was }, press undo at the bottom of the window.
-window-blind-lost = The listening test stopped without an answer. Your setting may still be switched. Look at it in the window and set it back by hand, then try again.
+window-blind-kept = { $name } stays at { $value }. To go back to { $was }, press undo.
+window-blind-lost = The listening test stopped without an answer. Your setting may still be switched. Look at it in sonostune and set it back by hand, then try again.
 # Said on a button that is off because a blind listening test has the room.
 window-measure-blind-busy = A blind test is using this room. Finish or stop it first, then try again.
 
@@ -5261,3 +5263,164 @@ window-profile-changed = Sound changed to { $name }.
 window-lost-choose = Choose another room
 # Playing, on the TV page: opens what to check when the TV sends no sound or less than it could.
 window-tv-check = No sound? What to check
+
+## The phone's pages under More (#284)
+
+# The names over the three groups of rows in More on the phone. Short: they are labels.
+window-phone-group-speaker = speaker
+
+window-phone-group-app = this app
+
+window-phone-group-measure = measure
+
+# The word at the right of the Alarms row in More. { $count } is how many alarms are on.
+window-phone-more-alarms-on = { $count ->
+    [0] All off
+   *[other] { $count } on
+  }
+
+# The word at the right of the Alarms row in More when the speaker has no alarms at all.
+window-phone-more-alarms-none = None
+
+# The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
+window-phone-more-rules = { $count ->
+    [one] { $count } rule
+   *[other] { $count } rules
+  }
+
+# The name of the page that measures the room, and of its row in More. Short: it is a label.
+window-phone-measure = measure the room
+
+# The name of the page where the language is chosen, and of its row in More. Short: it is a label.
+window-phone-language = language
+
+window-phone-language-tip = Choose the language of sonostune.
+
+# The name of the page that says a message out loud in the room, and of its row in More. Short: it is a label.
+window-phone-say = say something
+
+window-phone-say-tip = Let the speaker say a message out loud, then bring the music back.
+
+# The way back at the top of the seats page and the blind test page: the name for a screen reader.
+window-phone-back-to-measure = Back to Measure the room
+
+# What a screen reader hears for the Remove beside an alarm. { $time } is the time of the alarm, like 07:30.
+window-phone-alarm-remove-about = Remove the alarm at { $time }
+
+# The title of the question before an alarm is removed.
+window-phone-alarm-remove-title = Remove this alarm?
+
+# The question before an alarm is removed. { $alarm } is its time and days, like 07:30, weekdays.
+window-phone-alarm-remove-question = Remove the alarm of { $alarm }? You can't get it back.
+
+# The name over the form for a new alarm on the phone, and the names of its fields. Short: they are labels.
+window-phone-alarm-new = new alarm
+
+window-phone-alarm-time = time
+
+window-phone-alarm-days = days
+
+window-phone-alarm-plays = what plays
+
+window-phone-alarm-with = also rings in
+
+# The favourites page on the phone when the speaker has none.
+window-phone-favourites-none = No favourites yet. Add some in the Sonos app, then come back.
+
+# What a screen reader hears for the Play beside a favourite. { $title } is the name of the favourite.
+window-phone-favourite-play-about = Play { $title }
+
+# The name over the list of automatic rules on the phone. Short: it is a label.
+window-phone-auto-rules = rules
+
+# The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
+window-phone-auto-none = No rules yet. Rules for the TV and for music are made in the window on a computer.
+
+# A rule of the automatic profiles that this speaker can never fire. { $rule } is the rule in words.
+window-phone-auto-rule-never = { $rule } (never fires)
+
+# What a screen reader hears for the Remove beside a clock rule. { $rule } is the rule in words.
+window-phone-auto-remove-about = Remove the rule { $rule }
+
+# The title of the question before a clock rule is removed.
+window-phone-auto-remove-title = Remove this rule?
+
+# The question before a clock rule is removed. { $rule } is the rule in words.
+window-phone-auto-remove-question = Remove the rule { $rule }? You can't get it back.
+
+# What a screen reader hears for the Apply now beside a clock rule that did not run. { $rule } is the rule in words.
+window-phone-clock-apply-about = Apply the rule { $rule } now
+
+# What a screen reader hears for the Got it beside a clock rule that did not run and is over. { $rule } is the rule in words.
+window-phone-clock-dismiss-about = Got it, the rule { $rule } is over
+
+# The name over the form for a new clock rule on the phone, and the names of its two time fields. Short: they are labels.
+window-phone-clock-new = new clock rule
+
+window-phone-clock-from = from
+
+window-phone-clock-to = to
+
+# The first choice on the language page of the phone: follow the phone's own language.
+window-phone-language-auto = same as the phone
+
+# The line on the language page of the phone.
+window-phone-language-hint = Pick the language. It takes effect the next time sonostune starts. To start it again, close the app (swipe it away in your recent apps) and open it again.
+
+# The check page on the phone when the check did not finish.
+window-phone-check-failed = The check did not finish. Go back, then open Check my system again.
+
+# The line over the report on the check page of the phone.
+window-phone-check-hint = This is what would be copied. Nothing leaves this phone until you choose "copy report".
+
+# The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
+window-phone-say-loud-here = This plays out loud in { $room }.
+
+# The same, when every room is picked.
+window-phone-say-loud-everywhere = This plays out loud in every room.
+
+# The line under it: what to type, and that the music comes back.
+window-phone-say-hint = Type what the speaker should say. Nothing plays until you press "say it". The music comes back afterwards.
+
+# The name over the choice between this room and every room. Short: it is a label.
+window-phone-say-where = where
+
+# The say something page on a device that has no voice to read a message with.
+window-phone-say-no-voice = This device has no voice to read a message yet. Nothing here plays or changes.
+
+# The seats page and the blind test page in the demo, which has no measurements and plays no test.
+window-phone-demo-no-measuring = The demo has no measurements and no blind test. With a real speaker, they are here.
+
+# The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
+window-phone-replace-question = { $notice } Play { $title } now?
+
+# Said after the phone's language page is set back to following the phone.
+window-phone-language-restart-auto = Saved. Close sonostune and open it again to use the language of this phone.
+
+# Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
+auto-rule-changed = That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.
+
+# The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
+check-file-server-phone = Playing a file from this phone was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.
+# { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
+check-tried-sources-phone = { $count ->
+    [one] We asked from { $count } network connection on this phone: { $sources }.
+   *[other] We asked from { $count } network connections on this phone: { $sources }.
+  }
+check-tried-sources-unknown-phone = We could not read the list of network connections on this phone, so we asked from the ones the system picked.
+check-tried-failed-phone = The search could not start on this phone. Check that sonostune is allowed to use the network, then run the check again.
+check-vpn-phone = A VPN may be on. A VPN keeps this phone apart from the speakers. Turn it off and run the check again.
+check-hint-network-phone = { "  * " }Is this phone on the same Wi-Fi network as the speaker? Mobile data can't reach it, and a guest network or a VPN keeps them apart.
+check-hint-address-phone = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In sonostune, choose "back" and type the address in the box under the problem.
+
+# The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
+window-phone-favourites-intro = Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs.
+
+# The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
+window-phone-more-lost = The dimmed rows work again when the speaker is back.
+
+# The line of a running blind test on the phone. { $round } is the round, { $rounds } how many there are.
+window-phone-blind-round = Round { $round } of { $rounds }. Press A or B to hear it, then say which you like.
+
+# The button on the favourites page of the phone that reads the list from the speaker again.
+window-phone-favourites-reload = Read the list again

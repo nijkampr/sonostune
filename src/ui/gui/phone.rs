@@ -59,8 +59,18 @@ pub enum Screen {
     Alarms,
     /// Under More: automatic profiles and the clock rules.
     Automatic,
-    /// Under More: measuring the room, the seats and the blind test.
+    /// Under More: measuring the room. The seats and the blind test are rows inside it.
     Measure,
+    /// Under More: the language of the app, by its own name.
+    Language,
+    /// Under More: the report on the network and the speakers, to copy when asking for help.
+    Check,
+    /// Under More: a spoken message in the room. It plays out loud, and only from its button.
+    Say,
+    /// Under Measure the room: the same room at different seats.
+    Seats,
+    /// Under Measure the room: which of two sounds is better, without knowing which is which.
+    Blind,
 }
 
 /// The four places of the bar at the bottom.
@@ -104,8 +114,14 @@ impl Screen {
             Screen::Playing | Screen::Queue => Tab::Playing,
             Screen::Sound => Tab::Sound,
             Screen::Sleep => Tab::Sleep,
-            Screen::More | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => Tab::More,
+            Screen::More | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Say | Screen::Seats | Screen::Blind => Tab::More,
         }
+    }
+
+    /// Does the window keep this page's way back and heading at the top while the page scrolls under them? Every page but Playing, which has
+    /// no heading, and Sound and the queue, which keep theirs in their own way.
+    pub fn fixed_heading(self) -> bool {
+        !matches!(self, Screen::Playing | Screen::Sound | Screen::Queue)
     }
 
     /// Where Back goes from here, or None where Back leaves the app: a page under More goes back to More, everything else to Playing.
@@ -114,7 +130,8 @@ impl Screen {
         match self {
             Screen::Playing => None,
             Screen::Sound | Screen::Sleep | Screen::More | Screen::Queue => Some(Screen::Playing),
-            Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure => Some(Screen::More),
+            Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Say => Some(Screen::More),
+            Screen::Seats | Screen::Blind => Some(Screen::Measure),
         }
     }
 
@@ -130,15 +147,16 @@ impl Screen {
     /// Does the page have a way back of its own at the top, next to its heading? The pages under More and the queue do. The places of the
     /// bar do not: the bar is the way out of them.
     pub fn has_back_arrow(self) -> bool {
-        matches!(self, Screen::Queue | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure)
+        !matches!(self, Screen::Playing | Screen::Sound | Screen::Sleep | Screen::More)
     }
 
-    /// The name of the way back that leads to this page, for a screen reader: only the two pages a way back leads to have one (see [Screen::back_to]).
+    /// The name of the way back that leads to this page, for a screen reader: only the pages a way back leads to have one (see [Screen::back_to]).
     pub fn back_name(self) -> Option<String> {
         use crate::i18n::msg;
         match self {
             Screen::Playing => Some(msg!("window-phone-back-to-playing")),
             Screen::More => Some(msg!("window-phone-back-to-more")),
+            Screen::Measure => Some(msg!("window-phone-back-to-measure")),
             _ => None,
         }
     }
@@ -156,7 +174,12 @@ impl Screen {
             Screen::Favourites => msg!("window-phone-favourites"),
             Screen::Alarms => msg!("window-phone-alarms"),
             Screen::Automatic => msg!("window-section-auto"),
-            Screen::Measure => msg!("window-section-measure"),
+            Screen::Measure => msg!("window-phone-measure"),
+            Screen::Language => msg!("window-phone-language"),
+            Screen::Check => msg!("window-check-title"),
+            Screen::Say => msg!("window-phone-say"),
+            Screen::Seats => msg!("window-section-seats"),
+            Screen::Blind => msg!("window-section-blind"),
         }
     }
 
@@ -170,7 +193,10 @@ impl Screen {
             Screen::Automatic => msg!("window-auto-switch-tip"),
             Screen::Measure => msg!("window-phone-measure-tip"),
             Screen::Queue => msg!("window-phone-queue-tip"),
-            Screen::Playing | Screen::Sound | Screen::Sleep | Screen::More => String::new(),
+            Screen::Language => msg!("window-phone-language-tip"),
+            Screen::Check => msg!("window-check-open-tip"),
+            Screen::Say => msg!("window-phone-say-tip"),
+            Screen::Seats | Screen::Blind | Screen::Playing | Screen::Sound | Screen::Sleep | Screen::More => String::new(),
         }
     }
 }
@@ -185,6 +211,8 @@ pub struct Offer {
     pub automatic: bool,
     /// This build can measure (the `measure` feature).
     pub measure: bool,
+    /// The demo keeps no choice of language, as the computer's window does not either.
+    pub language: bool,
 }
 
 /// The screen a picture is asked for by name (`SONOSTUNE_SCREEN`, with `SONOSTUNE_SHOT`). "playing" is the default.
@@ -199,24 +227,99 @@ pub fn screen_named(name: &str) -> Option<Screen> {
         "alarms" => Screen::Alarms,
         "automatic" => Screen::Automatic,
         "measure" => Screen::Measure,
+        "language" => Screen::Language,
+        "check" => Screen::Check,
+        "say" => Screen::Say,
+        "seats" => Screen::Seats,
+        "blind" => Screen::Blind,
         _ => return None,
     })
 }
 
-/// The pages the rows of More open, in the order of the rows.
-pub fn more_rows(offer: Offer) -> Vec<Screen> {
-    let mut v = vec![Screen::Rooms];
+/// The groups of the list in More, in the order they are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoreGroup {
+    /// What belongs to the room: its rooms, alarms, favourites, a spoken message and the automatic profiles.
+    Speaker,
+    /// What belongs to the app: its language, and the check of the system.
+    App,
+    /// Measuring the room, with the seats and the blind test inside.
+    Measure,
+}
+
+impl MoreGroup {
+    /// The name over the group, for a screen reader too.
+    pub fn name(self) -> String {
+        use crate::i18n::msg;
+        match self {
+            MoreGroup::Speaker => msg!("window-phone-group-speaker"),
+            MoreGroup::App => msg!("window-phone-group-app"),
+            MoreGroup::Measure => msg!("window-phone-group-measure"),
+        }
+    }
+}
+
+/// The groups of More and the pages their rows open, in the order of the rows. A group with no row is left out.
+pub fn more_groups(offer: Offer) -> Vec<(MoreGroup, Vec<Screen>)> {
+    let mut speaker = vec![Screen::Rooms, Screen::Alarms];
     if offer.favourites {
-        v.push(Screen::Favourites);
+        speaker.push(Screen::Favourites);
     }
-    v.push(Screen::Alarms);
+    speaker.push(Screen::Say);
     if offer.automatic {
-        v.push(Screen::Automatic);
+        speaker.push(Screen::Automatic);
     }
+    let mut app = Vec::new();
+    if offer.language {
+        app.push(Screen::Language);
+    }
+    app.push(Screen::Check);
+    let mut groups = vec![(MoreGroup::Speaker, speaker), (MoreGroup::App, app)];
     if offer.measure {
-        v.push(Screen::Measure);
+        groups.push((MoreGroup::Measure, vec![Screen::Measure]));
     }
-    v
+    groups
+}
+
+/// The pages the rows of More open, in the order of the rows.
+#[cfg(test)]
+pub fn more_rows(offer: Offer) -> Vec<Screen> {
+    more_groups(offer).into_iter().flat_map(|(_, rows)| rows).collect()
+}
+
+/// Does the speaker have to be there for this page? A row of the Speaker group that needs it is dimmed while the speaker is gone. Rooms is
+/// the way to another room, so it stays. Language and the check have nothing to do with the speaker.
+pub fn needs_speaker(screen: Screen) -> bool {
+    matches!(screen, Screen::Alarms | Screen::Favourites | Screen::Say | Screen::Automatic | Screen::Measure)
+}
+
+/// What the rows of More know about the room, for the word at the right of each row.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    /// The name of the room.
+    pub room: String,
+    /// How many alarms are on and how many there are, once they are read.
+    pub alarms: Option<(usize, usize)>,
+    /// How many automatic rules there are.
+    pub rules: usize,
+    /// The language, by its own name.
+    pub language: String,
+}
+
+/// The word at the right of a row of More: what is behind it, or nothing.
+pub fn more_value(screen: Screen, facts: &Facts) -> String {
+    use crate::i18n::msg;
+    match screen {
+        Screen::Rooms => facts.room.clone(),
+        Screen::Alarms => match facts.alarms {
+            None => String::new(),
+            Some((_, 0)) => msg!("window-phone-more-alarms-none"),
+            Some((on, _)) => msg!("window-phone-more-alarms-on", count = (on as i64)),
+        },
+        Screen::Automatic if facts.rules > 0 => msg!("window-phone-more-rules", count = (facts.rules as i64)),
+        Screen::Language => facts.language.clone(),
+        _ => String::new(),
+    }
 }
 
 /// Where the person is on the phone. It lives as long as the room's window and does not depend on the width.
@@ -274,14 +377,24 @@ impl Nav {
 /// One block of a phone screen, top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// The name of the page, as a heading.
-    Title,
     /// All of Playing: the room's name and the queue, the cover, what plays, the transport, the volume and the profiles (`phone_playing`).
     Player,
     /// The body of [Screen::Rooms] (`phone_rooms`): the rooms, what can be done with them, and the volume of each room of a group.
     RoomsPage,
     /// The rows of [Screen::More].
     MoreList,
+    /// The body of [Screen::Language].
+    LanguageList,
+    /// The body of [Screen::Check].
+    CheckReport,
+    /// The body of [Screen::Say].
+    SayForm,
+    /// The rows inside [Screen::Measure] that open the seats and the blind test.
+    MeasureRows,
+    /// The body of [Screen::Seats].
+    SeatsBody,
+    /// The body of [Screen::Blind].
+    BlindBody,
     /// The body of [Screen::Favourites].
     FavouritesList,
     /// The body of [Screen::Sleep].
@@ -324,12 +437,17 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         Screen::Queue => &[QueueList, Status],
         Screen::Sound => &[SoundProfiles, Eq, Modes, YourProfiles, Limits, Status],
         Screen::Sleep => &[SleepTimer, FadeByHand, Status],
-        Screen::More => &[Title, MoreList, Status],
+        Screen::More => &[MoreList, Status],
         Screen::Rooms => &[Status, RoomsPage],
         Screen::Favourites => &[FavouritesList, Status],
         Screen::Alarms => &[AlarmList, Status],
-        Screen::Automatic => &[Title, Automatic, Clock, Status],
-        Screen::Measure => &[Title, Measurement, Status],
+        Screen::Automatic => &[Automatic, Clock, Status],
+        Screen::Measure => &[Measurement, MeasureRows, Status],
+        Screen::Language => &[LanguageList, Status],
+        Screen::Check => &[CheckReport, Status],
+        Screen::Say => &[SayForm, Status],
+        Screen::Seats => &[SeatsBody, Status],
+        Screen::Blind => &[BlindBody, Status],
     }
 }
 
@@ -392,48 +510,6 @@ pub fn eq_shown(caps: &Capabilities, setting: Setting) -> bool {
         Setting::Bass | Setting::Treble => true,
         _ => false,
     }
-}
-
-/// The width of each of `n` boxes side by side in `available`, with `gap` between them, so a row of buttons never
-/// spills over a narrow screen.
-pub fn share_width(available: f32, n: usize, gap: f32) -> f32 {
-    if n == 0 {
-        return 0.0;
-    }
-    ((available - gap * (n as f32 - 1.0)) / n as f32).max(0.0)
-}
-
-/// A button exactly `width` wide and [TOUCH] tall, with its text in the middle. A text that does not fit wraps (two lines fit) instead of
-/// making the button wider: a button that grows with its text pushes the screen past the edge, and its neighbours with it.
-pub fn button_of_width(ui: &mut egui::Ui, label: &str, width: f32, on: bool) -> egui::Response {
-    sized_button(ui, label, width, on, false, false)
-}
-
-/// A button exactly `width` wide and [TOUCH] tall, with its text at the left, for a row of a list (a track, a favourite): the text is a
-/// title or a name, so one that does not fit ends in "...". Every text starts at the same place, whatever its length.
-pub fn list_button(ui: &mut egui::Ui, label: &str, width: f32, on: bool) -> egui::Response {
-    sized_button(ui, label, width, on, true, true)
-}
-
-/// A button the whole width of the screen and [TOUCH] tall, for the things a thumb reaches for. The text is at the left, and wraps
-/// when it does not fit.
-pub fn wide_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let width = ui.available_width();
-    sized_button(ui, label, width, false, true, false)
-}
-
-fn sized_button(ui: &mut egui::Ui, label: &str, width: f32, on: bool, left: bool, cut: bool) -> egui::Response {
-    let colour = if on { super::theme::ACCENT } else { super::theme::PAPER };
-    let text = super::theme::mono_sized(label, 13.0).color(colour);
-    // a grow after the text pushes it to the left of the button
-    let mut b = if left { egui::Button::new((text, egui::Atom::grow())) } else { egui::Button::new(text) };
-    // a name or a title is cut short; a word of ours wraps, so none of it is lost
-    b = b.fill(super::theme::INK).corner_radius(2);
-    b = if cut { b.truncate() } else { b.wrap() };
-    if on {
-        b = b.stroke(egui::Stroke::new(1.0, super::theme::ACCENT));
-    }
-    ui.add_sized(egui::vec2(width.max(0.0), TOUCH), b)
 }
 
 /// Room for a finger: every button, slider and box is at least [TOUCH] tall, with space between them.
@@ -559,6 +635,9 @@ pub(super) mod narrow {
         pub tree: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
         /// Every line of text as it was broken, one string each (a word that did not fit shows up cut in two).
         pub rows: Vec<String>,
+        /// The lines that were broken badly: a word cut in two where the line ended, a line that starts with a space, or a line with nothing
+        /// on it but a space (each as the line and, for a cut word, the start of the one after it).
+        pub broken: Vec<String>,
     }
 
     pub struct Window {
@@ -614,7 +693,7 @@ pub(super) mod narrow {
                 add(ui);
                 let layer = ui.layer_id();
                 let pressable = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive()).map(|w| w.rect).collect::<Vec<_>>());
-                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new(), tree: Vec::new(), rows: Vec::new() });
+                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new(), tree: Vec::new(), rows: Vec::new(), broken: Vec::new() });
             });
             out.textures_delta.clear();
             let tree: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.clone()).unwrap_or_default();
@@ -632,7 +711,32 @@ pub(super) mod narrow {
                 .collect();
             let reach = drawn.iter().map(|(r, _)| r.right()).fold(f32::MIN, f32::max);
             let cut: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { t.galley.elided.then(|| t.galley.text().to_string()) } else { None }).collect();
-            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, nodes, tree, rows, ..f }).expect("the frame was drawn")
+            let broken: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(Window::broken_lines(&t.galley)) } else { None }).flatten().collect();
+            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, nodes, tree, rows, broken, ..f }).expect("the frame was drawn")
+        }
+
+        /// The lines of one text that were broken badly (see [Frame::broken]).
+        fn broken_lines(galley: &egui::Galley) -> Vec<String> {
+            let mut bad = Vec::new();
+            let last = galley.rows.len().saturating_sub(1);
+            for (i, placed) in galley.rows.iter().enumerate() {
+                let text = placed.text();
+                let next = galley.rows.get(i + 1).map(|r| r.text().to_string()).unwrap_or_default();
+                // a line that goes on in the next one without a space between: the word was cut where the line ended
+                if i < last && !placed.ends_with_newline && !text.is_empty() && !text.ends_with(char::is_whitespace) && !next.starts_with(char::is_whitespace) {
+                    bad.push(format!("{text:?} goes on as {:?}", next.chars().take(12).collect::<String>()));
+                }
+                // (a line that starts a paragraph may be indented by the text itself, as the report's bullets are: only a line that goes on from the
+                // one above is looked at)
+                let goes_on = i > 0 && !galley.rows[i - 1].ends_with_newline;
+                if goes_on && text.starts_with(char::is_whitespace) && !text.trim().is_empty() {
+                    bad.push(format!("{:?} starts with a space", text.trim_end()));
+                }
+                if goes_on && text.trim().is_empty() && !text.is_empty() {
+                    bad.push("a line with only a space".to_string());
+                }
+            }
+            bad
         }
 
         /// Press and let go at a point, drawing a frame for each step as a finger does.
@@ -730,11 +834,16 @@ pub(super) mod narrow {
     /// Say if a text that is not a title or a name was cut short.
     /// A hint in a box as wide as the screen may be cut too, at the largest text size (`points` under 280: 400 dp at layout 1.5): there is no room for more.
     pub fn cut_label(f: &Frame, points: f32) -> Option<String> {
-        let hints = [crate::i18n::msg!("window-profiles-name-hint"), crate::i18n::msg!("window-share-name-hint"), crate::i18n::msg!("window-share-paste-hint"), "192.168.1.20".to_string()];
+        let hints = [crate::i18n::msg!("window-profiles-name-hint"), crate::i18n::msg!("window-share-name-hint"), crate::i18n::msg!("window-share-paste-hint"), crate::i18n::msg!("window-announce-text-hint"), "192.168.1.20".to_string()];
         f.cut
             .iter()
             .find(|t| !TITLES.iter().any(|title| t.to_lowercase().contains(&title.to_lowercase())) && !(points < 280.0 && hints.contains(t)))
             .map(|t| format!("the text \"{t}\" is cut short"))
+    }
+
+    /// Say if a word was cut in two where a line ended, or a line starts with a space or holds only one.
+    pub fn broken_line(f: &Frame) -> Option<String> {
+        f.broken.first().map(|b| format!("a line is broken badly: {b}"))
     }
 
     /// Say if two texts are printed over each other.
@@ -755,6 +864,24 @@ mod tests {
 
     fn caps(sub: bool, surrounds: bool, height: bool) -> Capabilities {
         Capabilities { sub, surrounds, height, tv: true, line_in: true, fixed_volume: false }
+    }
+
+    #[test]
+    fn a_word_cut_in_two_where_the_line_ends_is_found_and_a_sentence_that_wraps_at_its_spaces_is_not() {
+        let window = narrow::Window::new();
+        let cut = narrow::settled(&window, 120.0, &mut |ui| {
+            ui.add(egui::Label::new("Pneumonoultramicroscopicsilicovolcanoconiosis and more").wrap());
+        });
+        assert!(narrow::broken_line(&cut).is_some(), "{:?}", cut.rows);
+        let fine = narrow::settled(&window, 120.0, &mut |ui| {
+            ui.add(egui::Label::new("Nothing here is longer than a line, so it wraps at its spaces and nowhere else").wrap());
+        });
+        assert!(fine.rows.len() > 1 && narrow::broken_line(&fine).is_none(), "{:?} {:?}", fine.rows, fine.broken);
+        // a text that indents itself (the report's bullets) is not a bad line
+        let indented = narrow::settled(&window, 400.0, &mut |ui| {
+            ui.add(egui::Label::new("report\n  * a bullet\n  * another").wrap());
+        });
+        assert!(narrow::broken_line(&indented).is_none(), "{:?}", indented.broken);
     }
 
     #[test]
@@ -814,18 +941,22 @@ mod tests {
         let idle = Running::default();
         // its heading and Undo are pinned above the scroll, so Undo is always in view
         assert_eq!(parts(Screen::Sound, idle), [SoundProfiles, Eq, Modes, YourProfiles, Limits, Status]);
-        assert_eq!(parts(Screen::More, idle), [Title, MoreList, Status]);
-        // the heading and the way back are pinned above the scroll, as the queue's are
+        assert_eq!(parts(Screen::More, idle), [MoreList, Status]);
         assert_eq!(parts(Screen::Rooms, idle), [Status, RoomsPage]);
-        assert_eq!(parts(Screen::Automatic, idle), [Title, Automatic, Clock, Status]);
-        assert_eq!(parts(Screen::Measure, idle), [Title, Measurement, Status]);
-        // these draw their own heading, as their phone_ui always did
+        assert_eq!(parts(Screen::Automatic, idle), [Automatic, Clock, Status]);
+        assert_eq!(parts(Screen::Measure, idle), [Measurement, MeasureRows, Status]);
+        assert_eq!(parts(Screen::Language, idle), [LanguageList, Status]);
+        assert_eq!(parts(Screen::Check, idle), [CheckReport, Status]);
+        assert_eq!(parts(Screen::Say, idle), [SayForm, Status]);
+        assert_eq!(parts(Screen::Seats, idle), [SeatsBody, Status]);
+        assert_eq!(parts(Screen::Blind, idle), [BlindBody, Status]);
+        // the heading of these is kept at the top by the window (see `Screen::fixed_heading`), so no part draws one
         assert_eq!(parts(Screen::Sleep, idle), [SleepTimer, FadeByHand, Status]);
         assert_eq!(parts(Screen::Favourites, idle), [FavouritesList, Status]);
         assert_eq!(parts(Screen::Alarms, idle), [AlarmList, Status]);
         assert_eq!(parts(Screen::Queue, idle), [QueueList, Status]);
         // a list is drawn on its own page only
-        for part in [FavouritesList, SleepTimer, FadeByHand, AlarmList, QueueList] {
+        for part in [FavouritesList, SleepTimer, FadeByHand, AlarmList, QueueList, LanguageList, CheckReport, SayForm, MeasureRows, SeatsBody, BlindBody] {
             assert!(!parts(Screen::Playing, idle).contains(&part) && !parts(Screen::Sound, idle).contains(&part) && !parts(Screen::More, idle).contains(&part));
         }
         // a measurement that is running still takes the window over, from every screen
@@ -835,7 +966,7 @@ mod tests {
         }
     }
 
-    const ALL_SCREENS: [Screen; 10] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure];
+    const ALL_SCREENS: [Screen; 15] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure, Screen::Language, Screen::Check, Screen::Say, Screen::Seats, Screen::Blind];
 
     #[test]
     fn what_left_playing_is_on_sound_and_nothing_is_on_both() {
@@ -868,22 +999,27 @@ mod tests {
     #[test]
     fn back_goes_one_page_back_from_under_more_and_to_playing_from_the_places_of_the_bar() {
         // under More, one page back is More; More itself, Sound, Sleep and the queue go to Playing; Playing leaves
-        for screen in [Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure] {
+        for screen in [Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure, Screen::Language, Screen::Check, Screen::Say] {
             assert_eq!(screen.back_to(), Some(Screen::More), "{screen:?}");
+            assert_eq!(screen.tab(), Tab::More);
+        }
+        // the seats and the blind test are inside measuring the room: one page back is that page
+        for screen in [Screen::Seats, Screen::Blind] {
+            assert_eq!(screen.back_to(), Some(Screen::Measure), "{screen:?}");
             assert_eq!(screen.tab(), Tab::More);
         }
         for screen in [Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue] {
             assert_eq!(screen.back_to(), Some(Screen::Playing), "{screen:?}");
         }
         assert_eq!(Screen::Playing.back_to(), None, "Back on Playing leaves the app");
-        // every screen gets to Playing in at most two presses, and the walk ends
+        // every screen gets to Playing in at most three presses (the seats and the blind test are two pages under More), and the walk ends
         for screen in ALL_SCREENS {
             let mut nav = Nav::default();
             nav.open(screen);
             let mut presses = 0;
             while nav.back() {
                 presses += 1;
-                assert!(presses <= 2, "{screen:?}");
+                assert!(presses <= 3, "{screen:?}");
             }
             assert_eq!(nav.screen(), Screen::Playing);
         }
@@ -997,7 +1133,7 @@ mod tests {
         nav.start_at(Screen::Rooms);
         assert_eq!(nav.back_target(), Some(Screen::More));
         // the other pages are not changed by where they were opened from
-        for (screen, to) in [(Screen::Queue, Screen::Playing), (Screen::Alarms, Screen::More), (Screen::Measure, Screen::More)] {
+        for (screen, to) in [(Screen::Queue, Screen::Playing), (Screen::Alarms, Screen::More), (Screen::Measure, Screen::More), (Screen::Seats, Screen::Measure), (Screen::Blind, Screen::Measure)] {
             let mut nav = Nav::default();
             nav.open(screen);
             assert_eq!(nav.back_target(), Some(to), "{screen:?}");
@@ -1007,10 +1143,19 @@ mod tests {
     #[test]
     fn the_pages_under_more_and_the_queue_have_a_way_back_at_the_top_and_the_places_of_the_bar_do_not() {
         for screen in ALL_SCREENS {
-            let under = matches!(screen, Screen::Queue | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure);
+            let under = !matches!(screen, Screen::Playing | Screen::Sound | Screen::Sleep | Screen::More);
             assert_eq!(screen.has_back_arrow(), under, "{screen:?}");
             // a page with an arrow has somewhere to go back to
             assert!(!screen.has_back_arrow() || screen.back_to().is_some(), "{screen:?}");
+        }
+    }
+
+    #[test]
+    fn sleep_and_every_page_under_more_keep_their_heading_at_the_top() {
+        for screen in ALL_SCREENS {
+            // Playing has no heading, Sound and the queue keep theirs in their own way
+            let own = matches!(screen, Screen::Playing | Screen::Sound | Screen::Queue);
+            assert_eq!(screen.fixed_heading(), !own, "{screen:?}");
         }
     }
 
@@ -1044,12 +1189,59 @@ mod tests {
 
     #[test]
     fn a_page_is_left_out_of_more_when_the_speaker_has_nothing_for_it() {
-        let all = Offer { favourites: true, automatic: true, measure: true };
-        assert_eq!(more_rows(all), [Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure]);
+        let all = Offer { favourites: true, automatic: true, measure: true, language: true };
+        assert_eq!(more_rows(all), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check, Screen::Measure]);
         // the demo has no favourites; a build without measuring has no measure page
-        assert_eq!(more_rows(Offer { favourites: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Automatic, Screen::Measure]);
-        assert_eq!(more_rows(Offer { measure: false, ..all }), [Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic]);
-        assert_eq!(more_rows(Offer::default()), [Screen::Rooms, Screen::Alarms]);
+        assert_eq!(more_rows(Offer { favourites: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check, Screen::Measure]);
+        assert_eq!(more_rows(Offer { measure: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check]);
+        assert_eq!(more_rows(Offer::default()), [Screen::Rooms, Screen::Alarms, Screen::Say, Screen::Check]);
+        // the demo keeps no choice of language
+        assert_eq!(more_rows(Offer { language: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Check, Screen::Measure]);
+    }
+
+    #[test]
+    fn more_has_three_groups_and_no_expert_switch_backup_or_version_row() {
+        let all = Offer { favourites: true, automatic: true, measure: true, language: true };
+        let groups = more_groups(all);
+        assert_eq!(groups.iter().map(|(g, _)| *g).collect::<Vec<_>>(), [MoreGroup::Speaker, MoreGroup::App, MoreGroup::Measure]);
+        // measuring is one row: the seats and the blind test are inside it
+        assert_eq!(groups[2].1, [Screen::Measure]);
+        assert!(!more_rows(all).contains(&Screen::Seats) && !more_rows(all).contains(&Screen::Blind));
+        // a build without measuring has no empty group
+        assert_eq!(more_groups(Offer { measure: false, ..all }).len(), 2);
+        for g in [MoreGroup::Speaker, MoreGroup::App, MoreGroup::Measure] {
+            assert!(!g.name().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_rows_that_need_the_speaker_are_the_ones_dimmed_when_it_is_gone() {
+        // the way to another room, and what has nothing to do with the speaker, stay as they are
+        for screen in [Screen::Rooms, Screen::Language, Screen::Check] {
+            assert!(!needs_speaker(screen), "{screen:?}");
+        }
+        for screen in [Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Measure] {
+            assert!(needs_speaker(screen), "{screen:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_of_more_says_what_is_behind_it_and_a_row_with_nothing_to_say_says_nothing() {
+        let facts = Facts { room: "Living room".into(), alarms: Some((2, 3)), rules: 3, language: "English".into() };
+        assert_eq!(more_value(Screen::Rooms, &facts), "Living room");
+        assert_eq!(more_value(Screen::Alarms, &facts), "2 on");
+        assert_eq!(more_value(Screen::Automatic, &facts), "3 rules");
+        assert_eq!(more_value(Screen::Language, &facts), "English", "the language by its own name, not Auto");
+        for screen in [Screen::Favourites, Screen::Say, Screen::Check, Screen::Measure] {
+            assert_eq!(more_value(screen, &facts), "", "{screen:?}");
+        }
+        // alarms that are not read yet and no rules: nothing, never a made-up zero
+        let blank = Facts { alarms: None, rules: 0, ..facts.clone() };
+        assert_eq!(more_value(Screen::Alarms, &blank), "");
+        assert_eq!(more_value(Screen::Automatic, &blank), "");
+        assert_eq!(more_value(Screen::Alarms, &Facts { alarms: Some((0, 3)), ..facts.clone() }), "All off", "alarms that are all off say so, not a zero");
+        assert_eq!(more_value(Screen::Alarms, &Facts { alarms: Some((0, 0)), ..facts.clone() }), "None", "no alarms at all say none");
+        assert_eq!(more_value(Screen::Automatic, &Facts { rules: 1, ..facts }), "1 rule");
     }
 
     #[test]
@@ -1057,7 +1249,7 @@ mod tests {
         // nothing opens a page that Back and the bar can't leave
         let mut nav = Nav::default();
         nav.select(Tab::More);
-        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true }) {
+        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true, language: true }) {
             nav.select(Tab::More);
             nav.open(screen);
             assert_eq!(nav.screen(), screen);
@@ -1070,7 +1262,7 @@ mod tests {
 
     #[test]
     fn a_picture_can_be_asked_for_each_screen_by_name() {
-        for (name, screen) in [("sound", Screen::Sound), ("sleep", Screen::Sleep), ("more", Screen::More), ("queue", Screen::Queue), ("rooms", Screen::Rooms), ("favourites", Screen::Favourites), ("alarms", Screen::Alarms), ("automatic", Screen::Automatic), ("measure", Screen::Measure)] {
+        for (name, screen) in [("sound", Screen::Sound), ("sleep", Screen::Sleep), ("more", Screen::More), ("queue", Screen::Queue), ("rooms", Screen::Rooms), ("favourites", Screen::Favourites), ("alarms", Screen::Alarms), ("automatic", Screen::Automatic), ("measure", Screen::Measure), ("language", Screen::Language), ("check", Screen::Check), ("say", Screen::Say), ("seats", Screen::Seats), ("blind", Screen::Blind)] {
             assert_eq!(screen_named(name), Some(screen));
         }
         assert_eq!(screen_named("playing"), None, "Playing is the one it starts on");
@@ -1088,7 +1280,7 @@ mod tests {
             let (label, tip) = tab.labels();
             assert!(!label.is_empty() && !tip.is_empty(), "{tab:?}");
         }
-        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true }) {
+        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true, language: true }) {
             assert!(!screen.tip().is_empty(), "{screen:?} has no hover text");
         }
     }
@@ -1107,58 +1299,19 @@ mod tests {
     }
 
     #[test]
-    fn a_row_of_buttons_shares_the_width_and_never_spills() {
-        assert_eq!(share_width(300.0, 2, 8.0), 146.0);
-        assert_eq!(share_width(300.0, 1, 8.0), 300.0);
-        assert_eq!(share_width(300.0, 0, 8.0), 0.0);
-        assert_eq!(share_width(4.0, 3, 8.0), 0.0, "no room: nothing, not a negative width");
-        for avail in [136.0, 200.0, 360.0] {
-            assert!(2.0 * share_width(avail, 2, 8.0) + 8.0 <= avail.max(8.0));
-        }
-    }
-
-    #[test]
-    fn a_list_button_is_as_wide_as_asked_whatever_its_text_and_the_text_starts_at_the_left() {
-        let long = "A text that is much too long for a button on any phone screen, and then some more";
+    fn the_whole_width_buttons_are_as_tall_as_a_finger() {
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| {
-            list_button(ui, "short", 300.0, false);
-            list_button(ui, long, 300.0, true);
-            wide_button(ui, "Mid length");
-            button_of_width(ui, long, 140.0, false);
+            super::super::phone_widgets::button(ui, "one");
+            super::super::phone_widgets::button(ui, "two");
         });
-        assert_eq!(frame.pressable.len(), 4);
-        for (i, want) in [300.0, 300.0, frame.pressable[2].width(), 140.0].into_iter().enumerate() {
-            assert!((frame.pressable[i].width() - want).abs() < 0.5, "button {i} is {} wide, not {want}", frame.pressable[i].width());
-        }
-        assert_eq!(narrow::problem(&frame), None);
-        // a text that does not fit ends in "...": it never reaches past its button
-        for (i, (word, _)) in frame.words.iter().enumerate() {
-            assert!(word.right() <= frame.pressable[i].right() + 0.5, "{word:?} runs out of its button {:?}", frame.pressable[i]);
-        }
-        // the three list buttons start their text at the same place; the centred one does not have to
-        let starts: Vec<f32> = frame.words[..3].iter().map(|(r, _)| r.left() - frame.pressable[0].left()).collect();
-        assert!(starts.iter().all(|x| (x - starts[0]).abs() < 0.5), "{starts:?}");
-    }
-
-    #[test]
-    fn the_buttons_for_a_row_and_the_whole_width_are_as_tall_as_a_finger() {
-        let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| {
-            wide_button(ui, "one");
-            let half = share_width(ui.available_width(), 2, ui.spacing().item_spacing.x);
-            ui.horizontal(|ui| {
-                button_of_width(ui, "two", half, false);
-                button_of_width(ui, "three", half, true);
-            });
-        });
-        assert_eq!(frame.pressable.len(), 3);
+        assert_eq!(frame.pressable.len(), 2);
         assert_eq!(narrow::problem(&frame), None);
         assert!(frame.pressable.iter().all(|r| r.height() >= TOUCH));
         // a screen that is too wide is noticed
-        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: vec![] };
+        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: Vec::new(), broken: Vec::new() };
         assert!(narrow::problem(&wide).is_some());
-        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: vec![] };
+        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: Vec::new(), broken: Vec::new() };
         assert!(narrow::problem(&small).is_some());
     }
 

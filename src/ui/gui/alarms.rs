@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::theme::{prose_sized, mono, mono_sized, primary, folded, toggle, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, mono_sized, primary, folded, toggle, MUTED, PAPER};
 use crate::app::alarms::{self, Listing};
 use crate::app::fade::{Pace, Waiting};
 use crate::app::favourites;
@@ -73,10 +73,14 @@ pub struct Alarms {
     with: Vec<String>,
     /// The alarm whose remove button was pressed once.
     confirm: Option<String>,
+    /// A picture asked the question once (see for_a_picture).
+    picture_asked: bool,
     /// The add row's choice to start soft.
     soft: bool,
     /// What brings soft alarms up while the window is open.
     climb: Option<Climb>,
+    /// The question about removing an alarm on the phone.
+    removing: super::profile_remove::Remove,
 }
 
 /// Looks at the room every few seconds and brings a soft alarm up when it rings (see `app::soft`), on a thread of its own.
@@ -171,6 +175,27 @@ fn make(sp: &dyn Device, store: &dyn Store, me: &Player, time: TimeOfDay, days: 
 }
 
 impl Alarms {
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `alarms` gives the page two alarms of its own (the demo has none), and with
+    /// `ask` the question about removing the first.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        if !looks.iter().any(|l| l == "alarms") {
+            return;
+        }
+        let alarm = |id: &str, hour: u8, minute: u8, recurrence: &Recurrence| crate::domain::alarm::Alarm { id: id.into(), ..crate::domain::alarm::Alarm::new(TimeOfDay { hour, minute }, recurrence, "RINCON_DEMO", 20) };
+        let row = |alarm| alarms::Row { alarm, room: None, with: Vec::new() };
+        let mut second = alarm("2", 8, 15, &Recurrence::Daily);
+        second.enabled = false;
+        let first = alarm("1", 6, 45, &Recurrence::Daily);
+        // the name the page gives the alarm, in the language of the picture
+        let name = format!("{}, {}", first.time_words(), first.days().words());
+        self.listing = Some(Listing { rows: vec![row(first), row(second)], unreadable: 0, rooms: vec!["Kitchen".into(), "Bedroom".into()] });
+        self.problem = None;
+        if looks.iter().any(|l| l == "ask") && !self.removing.is_open() && !self.picture_asked {
+            self.picture_asked = true;
+            self.removing.ask_about("1", msg!("window-phone-alarm-remove-title"), &name, |n| msg!("window-phone-alarm-remove-question", alarm = n), egui::Id::NULL.with("picture"));
+        }
+    }
+
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Alarms {
         Alarms::start_with(ctx, sp, super::store())
     }
@@ -229,7 +254,7 @@ impl Alarms {
                 }
             }
         });
-        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), confirm: None, soft: false, climb: climbing }
+        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), confirm: None, picture_asked: false, soft: false, climb: climbing, removing: Default::default() }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
@@ -278,11 +303,10 @@ impl Alarms {
         }
     }
 
-    /// The phone's screen: each alarm has its time and days, a button to switch it on or off and one to take it out
-    /// (after a second press), and below them the row to add one, a box at a time. What is read and changed is the
-    /// same as in `ui`.
+    /// The phone's page under its heading: each alarm is a switch row (its time and days, On or Off) with what it plays under it and Remove, which
+    /// asks first; below them the new alarm, one choice at a time. What is read and changed is the same as in `ui`.
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) -> Option<Result<String, String>> {
-        super::phone_chrome::screen_title(ui, &msg!("window-phone-alarms"));
+        use super::phone_widgets as w;
         self.shown.drawn();
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-alarms-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
@@ -295,39 +319,33 @@ impl Alarms {
         };
         let mut job = None;
         if listing.rows.is_empty() {
-            ui.label(mono(msg!("window-alarms-none")));
+            ui.label(prose(msg!("window-alarms-none")));
+            ui.add_space(6.0);
         }
         for r in &listing.rows {
             let a = &r.alarm;
             let on = a.enabled;
-            let colour = if on { PAPER } else { MUTED };
-            ui.label(mono(a.time_words()).color(colour));
-            ui.label(mono_sized(a.days().words(), 11.5).color(colour));
-            ui.label(prose_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 12.0).color(MUTED));
-            if let Some(also) = also_in(r) {
-                ui.label(prose_sized(also, 12.0).color(MUTED));
+            let name = format!("{}, {}", a.time_words(), a.days().words());
+            let tip = if on { msg!("window-alarm-turn-off-tip") } else { msg!("window-alarm-turn-on-tip") };
+            if w::switch_in_block(ui, &name, on).on_hover_text(tip).clicked() {
+                job = Some(Job::Set(a.id.clone(), !on));
             }
-            ui.horizontal(|ui| {
-                let half = super::phone::share_width(ui.available_width(), 2, ui.spacing().item_spacing.x);
-                let label = if on { msg!("window-switch-on") } else { msg!("window-switch-off") };
-                let tip = if on { msg!("window-alarm-turn-off-tip") } else { msg!("window-alarm-turn-on-tip") };
-                if super::phone::button_of_width(ui, &label, half, on).on_hover_text(tip).clicked() {
-                    job = Some(Job::Set(a.id.clone(), !on));
-                }
-                if self.confirm.as_deref() != Some(a.id.as_str()) && super::phone::button_of_width(ui, &msg!("window-alarm-remove"), half, false).on_hover_text(msg!("window-alarm-remove-tip")).clicked() {
-                    self.confirm = Some(a.id.clone());
-                }
-            });
-            if self.confirm.as_deref() == Some(a.id.as_str()) {
-                if super::phone::wide_button(ui, &msg!("window-alarm-yes-remove")).clicked() {
-                    job = Some(Job::Remove(a.id.clone()));
-                    self.confirm = None;
-                }
-                if super::phone::wide_button(ui, &msg!("window-alarm-keep")).clicked() {
-                    self.confirm = None;
-                }
+            let plays = alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref());
+            let also = also_in(r).unwrap_or_default();
+            // what it plays, across the whole width under the time and days
+            ui.add(egui::Label::new(prose_sized(plays, 14.0).color(MUTED)).wrap());
+            if !also.is_empty() {
+                ui.add(egui::Label::new(prose_sized(also, 14.0).color(MUTED)).wrap());
             }
-            ui.add_space(8.0);
+            ui.add_space(4.0);
+            let about = msg!("window-phone-alarm-remove-about", time = a.time_words());
+            let remove = w::text_action_about(ui, &msg!("window-alarm-remove"), &about).on_hover_text(msg!("window-alarm-remove-tip"));
+            if remove.clicked() {
+                // there is no undo: the question comes first, as for a profile
+                let (time, days) = (a.time_words(), a.days().words());
+                self.removing.ask_about(&a.id, msg!("window-phone-alarm-remove-title"), &format!("{time}, {days}"), |n| msg!("window-phone-alarm-remove-question", alarm = n), remove.id);
+            }
+            w::block_end(ui);
         }
         if listing.unreadable > 0 {
             ui.label(prose_sized(unreadable_note(listing.unreadable), 12.0).color(MUTED));
@@ -335,60 +353,88 @@ impl Alarms {
 
         let mut said = None;
         let presets = Recurrence::presets();
-        ui.add_space(4.0);
+        w::group_label(ui, &msg!("window-phone-alarm-new"));
+        w::field_label(ui, &msg!("window-phone-alarm-time"));
         let wide = ui.available_width();
         ui.add(super::theme::line_edit(&mut self.time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
-        egui::ComboBox::from_id_salt("alarm_days").width(wide).selected_text(mono_sized(presets[self.days].words(), 13.0)).show_ui(ui, |ui| {
-            for (i, p) in presets.iter().enumerate() {
-                ui.selectable_value(&mut self.days, i, p.words());
-            }
-        });
+        ui.add_space(8.0);
+        let days: Vec<String> = presets.iter().map(|p| p.words()).collect();
+        if let Some(i) = w::choices(ui, &msg!("window-phone-alarm-days"), &days, self.days) {
+            self.days = i;
+        }
         if !self.favourites.is_empty() {
-            let shown = |i: usize| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&self.favourites[i - 1]) };
-            let picked = egui::ComboBox::from_id_salt("alarm_music").width(wide).selected_text(mono_sized(shown(self.music), 13.0)).show_ui(ui, |ui| {
-                for i in 0..=self.favourites.len() {
-                    ui.selectable_value(&mut self.music, i, shown(i));
-                }
-            });
-            picked.response.on_hover_text(shown(self.music));
+            ui.add_space(8.0);
+            let music: Vec<String> = (0..=self.favourites.len()).map(|i| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&self.favourites[i - 1]) }).collect();
+            if let Some(i) = w::choices(ui, &msg!("window-phone-alarm-plays"), &music, self.music) {
+                self.music = i;
+            }
         }
-        // other rooms that ring with it: the same choice as the computer's, a box at a time
+        // other rooms can ring with it: the same choice as the computer's, a switch at a time (not for "once", and not with a soft start)
         if !listing.rooms.is_empty() && presets[self.days] != Recurrence::Once {
-            // a soft start and other rooms don't go together yet: one is off while the other is on
-            let rooms_menu = ui.add_enabled_ui(!self.soft, |ui| {
-                let shown = if self.with.is_empty() { msg!("window-alarm-with-none") } else { msg!("window-alarm-with-picked", rooms = list_comma(&self.with.iter().map(|w| clean_text(w)).collect::<Vec<_>>())) };
-                let picked = egui::ComboBox::from_id_salt("alarm_with").width(wide).selected_text(mono_sized(shown, 13.0)).show_ui(ui, |ui| {
-                    for room in &listing.rooms {
-                        let mut on = self.with.contains(room);
-                        if ui.checkbox(&mut on, super::theme::checkbox_text(clean_text(room))).changed() {
-                            if on {
-                                self.with.push(room.clone());
-                            } else {
-                                self.with.retain(|w| w != room);
-                            }
-                        }
+            ui.add_space(8.0);
+            w::field_label(ui, &msg!("window-phone-alarm-with"));
+            let soft = self.soft;
+            for room in &listing.rooms {
+                let on = self.with.contains(room);
+                let row = ui.add_enabled_ui(!soft, |ui| w::switch(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+                if row.clicked() {
+                    if on {
+                        self.with.retain(|x| x != room);
+                    } else {
+                        self.with.push(room.clone());
                     }
-                });
-                picked.response.on_hover_text(msg!("window-alarm-with-tip"));
-            });
-            rooms_menu.response.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+                }
+            }
         }
-        if super::phone::wide_button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
+        let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
+        ui.add_space(8.0);
+        let soft = ui.add_enabled_ui(!rooms_asked, |ui| w::switch(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), self.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+        if soft.clicked() {
+            self.soft = !self.soft;
+        }
+        if self.soft {
+            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
+        }
+        ui.add_space(8.0);
+        if w::button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
             match self.add_job(&presets) {
                 Ok(j) => job = Some(j),
                 Err(e) => said = Some(Err(e)),
             }
         }
-        let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
-        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, super::theme::checkbox_text(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH))))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
-        if self.soft {
-            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
-        }
+        ui.add_space(6.0);
         ui.label(prose_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 12.0).color(MUTED));
+        // the question over the page: the alarm goes only when it is answered Remove
+        if let Some(id) = self.removing.dialog(ui.ctx()) {
+            job = Some(Job::Remove(id));
+        }
         if let Some(j) = job {
             let _ = self.job_tx.send(j);
         }
         said
+    }
+
+    /// How many alarms are on and how many there are, once they are read. Nothing when some alarms can't be read and none of the others is on.
+    pub fn counts(&self) -> Option<(usize, usize)> {
+        self.listing.as_ref().and_then(|l| {
+            let on = l.rows.iter().filter(|r| r.alarm.enabled).count();
+            // alarms the phone can't show may be on or off: "None" and "All off" would be wrong, so only a count of what is on says anything
+            (l.unreadable == 0 || on > 0).then_some((on, l.rows.len()))
+        })
+    }
+
+    /// More is on the screen: its count of alarms is read again at the pace of the Alarms page, and not while neither is shown.
+    pub fn count_is_drawn(&mut self) {
+        self.shown.drawn();
+    }
+
+    /// Is the question about removing an alarm up? Back closes it (the answer is Keep).
+    pub fn question_open(&self) -> bool {
+        self.removing.is_open()
+    }
+
+    pub fn close_question(&mut self) {
+        self.removing.close();
     }
 
     /// Draws the section. Returns a sentence for the status line when what was typed can't be used.
@@ -567,6 +613,12 @@ mod tests {
         said
     }
 
+    /// Where the text that starts with `word` is, case aside: the middle of it, for a tap.
+    fn at(frame: &narrow::Frame, word: &str) -> egui::Pos2 {
+        let word = word.to_lowercase();
+        frame.words.iter().find(|(_, t)| t.to_lowercase().starts_with(&word)).unwrap_or_else(|| panic!("no {word:?} in {:?}", frame.words)).0.center()
+    }
+
     #[test]
     fn the_alarm_screen_with_rooms_to_ring_in_stays_inside_the_window() {
         let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
@@ -579,16 +631,20 @@ mod tests {
     }
 
     #[test]
-    fn the_phone_screen_lists_each_alarm_with_two_big_buttons_and_the_add_row_below() {
+    fn the_phone_page_lists_each_alarm_as_a_switch_row_with_remove_and_the_new_alarm_below() {
         let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
-        // on or off and remove for each; then the time, the days, the add button
-        assert_eq!(frame.pressable.len(), 2 * 2 + 4, "then the time, the days, add and the soft box");
         assert_eq!(narrow::problem(&frame), None);
-        assert!(frame.pressable.iter().all(|r| r.right() <= narrow::WIDTH));
+        // each alarm says its time and is a switch that prints On, with its own Remove; the form comes under them, in order
+        let order: Vec<usize> = ["07:30", "08:30", "new alarm", "time", "days", "add alarm"].iter().map(|w| frame.words.iter().position(|(_, t)| t.to_lowercase().starts_with(w)).unwrap_or_else(|| panic!("no {w}: {:?}", frame.words))).collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        assert_eq!(frame.words.iter().filter(|(_, t)| t == "Remove").count(), 2);
+        assert_eq!(frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case("on")).count(), 2, "{:?}", frame.words);
+        assert!(frame.pressable.iter().all(|r| r.height() >= 47.5 && r.right() <= narrow::WIDTH));
+        // nothing here starts a sound or changes the speaker by being drawn
     }
 
     #[test]
@@ -611,24 +667,38 @@ mod tests {
     }
 
     #[test]
-    fn removing_an_alarm_takes_two_taps() {
+    fn removing_an_alarm_asks_first_and_keep_changes_nothing() {
         let (sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
-        // the first alarm's remove button asks; nothing is removed yet
-        window.tap(frame.pressable[1].center(), &mut |ui| {
+        // the first alarm's Remove only asks: nothing is removed yet
+        window.tap(at(&frame, "remove"), &mut |ui| {
             a.phone_ui(ui);
         });
+        assert!(a.question_open());
         assert_eq!(sp.stored_alarms().len(), 2);
-        let asked = window.frame(vec![], &mut |ui| {
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| {
             a.phone_ui(ui);
         });
-        assert_eq!(narrow::problem(&asked), None);
-        // the first alarm's own remove button gives way to the question's two buttons under it: yes, then keep
-        assert_eq!(asked.pressable.len(), frame.pressable.len() + 1);
-        window.tap(asked.pressable[1].center(), &mut |ui| {
+        assert!(asked.text.to_lowercase().contains("remove the alarm of 07:30"), "the question names the alarm: {}", asked.text);
+        // Keep closes it and changes nothing
+        window.tap(at(&asked, "keep"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(!a.question_open());
+        a.drain();
+        assert_eq!(sp.stored_alarms().len(), 2, "keeping removes nothing");
+        // ask again, and answer Remove: the button of the question is the last Remove drawn
+        window.tap(at(&frame, "remove"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| {
+            a.phone_ui(ui);
+        });
+        let yes = asked.words.iter().rfind(|(_, t)| t.eq_ignore_ascii_case("remove")).unwrap().0.center();
+        window.tap(yes, &mut |ui| {
             a.phone_ui(ui);
         });
         settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
@@ -637,46 +707,132 @@ mod tests {
     }
 
     #[test]
+    fn back_closes_the_question_about_an_alarm_and_the_alarm_stays() {
+        let (sp, mut a) = read(vec![alarm("1", 7)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        window.tap(at(&frame, "remove"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(a.question_open());
+        a.close_question();
+        assert!(!a.question_open());
+        a.drain();
+        assert_eq!(sp.stored_alarms().len(), 1);
+    }
+
+    #[test]
+    fn the_question_is_about_the_alarm_that_was_tapped_even_when_the_list_moves_under_it() {
+        let (sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8), alarm("3", 9)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        // the second Remove on the page is the second alarm's
+        let mut removes: Vec<egui::Pos2> = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case("remove")).map(|(r, _)| r.center()).collect();
+        removes.sort_by(|x, y| x.y.total_cmp(&y.y));
+        assert_eq!(removes.len(), 3);
+        window.tap(removes[1], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(a.question_open());
+        // another device removes the first alarm while the question is open, and the list is read again
+        sp.edit_alarms(|all| all.retain(|x| x.id != "1"));
+        let _ = a.job_tx.send(Job::Look);
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 2));
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| {
+            a.phone_ui(ui);
+        });
+        let yes = asked.words.iter().rfind(|(_, t)| t.eq_ignore_ascii_case("remove")).unwrap().0.center();
+        window.tap(yes, &mut |ui| {
+            a.phone_ui(ui);
+        });
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
+        let left: Vec<String> = sp.stored_alarms().into_iter().map(|x| x.id).collect();
+        assert_eq!(left, ["3"], "only the alarm that was asked about is gone");
+    }
+
+    #[test]
     fn the_phone_offers_the_other_rooms_and_they_go_with_the_new_alarm() {
         let (_sp, mut a) = read(Vec::new());
         a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()] });
         let window = narrow::Window::new();
-        // a one-time alarm rings in this room only: no picker
+        // a one-time alarm rings in this room only: no rooms
         let once = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
-        assert_eq!(once.pressable.len(), 4);
+        assert!(!once.text.to_lowercase().contains("kitchen"));
         a.days = 1;
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
-        assert_eq!(frame.pressable.len(), 5, "the time, the days, the rooms, add and the soft box");
+        assert!(frame.text.contains("Kitchen"), "the rooms are there: {}", frame.text);
         assert_eq!(narrow::problem(&frame), None);
+        // a tap on the room's switch row picks it, and another tap takes it off
+        window.tap(at(&frame, "kitchen"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert_eq!(a.with, ["Kitchen".to_string()]);
+        let picked = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        window.tap(at(&picked, "kitchen"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(a.with.is_empty());
         a.with = vec!["Kitchen".into()];
         a.time = "06:30".into();
         let presets = Recurrence::presets();
         assert!(matches!(a.add_job(&presets), Ok(Job::Add(_, _, _, None, with)) if with == ["Kitchen".to_string()]));
         assert!(a.with.is_empty(), "the choice is cleared once the alarm is taken");
-        // none on the speaker: no picker
+        // none on the speaker: no rooms
         a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: Vec::new() });
         let alone = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
-        assert_eq!(alone.pressable.len(), 4);
+        assert!(!alone.text.to_lowercase().contains("kitchen"));
     }
 
     #[test]
-    fn the_soft_box_on_the_phone_makes_the_new_alarm_soft() {
+    fn a_soft_start_and_other_rooms_switch_each_other_off_and_the_dimmed_one_answers_no_tap() {
+        let (_sp, mut a) = read(Vec::new());
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()] });
+        a.days = 1;
+        a.soft = true;
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        // the room's switch is off while a soft start is on: a tap on it does nothing
+        window.tap(at(&frame, "kitchen"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(a.with.is_empty());
+        a.soft = false;
+        a.with = vec!["Kitchen".into()];
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        window.tap(at(&frame, "start soft"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(!a.soft, "the soft switch is off while a room is picked");
+    }
+
+    #[test]
+    fn the_soft_switch_on_the_phone_makes_the_new_alarm_soft() {
         let (_sp, mut a) = read(Vec::new());
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
         assert!(!a.soft);
-        window.tap(frame.pressable.last().unwrap().center(), &mut |ui| {
+        window.tap(at(&frame, "start soft"), &mut |ui| {
             a.phone_ui(ui);
         });
-        assert!(a.soft, "the box is ticked");
+        assert!(a.soft, "the switch is on");
         a.time = "06:30".into();
         let presets = Recurrence::presets();
         assert!(matches!(a.add_job(&presets), Ok(Job::Add(_, _, _, Some(len), _)) if len == SOFT_LENGTH));
@@ -692,22 +848,69 @@ mod tests {
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
-        assert_eq!(frame.pressable.len(), 4, "no alarms: the time, the days, add, the soft box");
-        let add = frame.pressable[2];
+        assert!(frame.text.to_lowercase().contains("no alarms"), "{}", frame.text);
+        let add = at(&frame, "add alarm");
         // nothing typed: said, nothing added
         let mut said = None;
-        window.tap(add.center(), &mut |ui| said = said.take().or(a.phone_ui(ui)));
+        window.tap(add, &mut |ui| said = said.take().or(a.phone_ui(ui)));
         assert!(matches!(said, Some(Err(_))), "{said:?}");
         assert!(sp.stored_alarms().is_empty());
         // a time: added
         a.time = "07:45".into();
-        window.tap(add.center(), &mut |ui| {
+        window.tap(add, &mut |ui| {
             a.phone_ui(ui);
         });
         settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
         assert_eq!(sp.stored_alarms().len(), 1);
         assert!(a.time.is_empty(), "the box is cleared once the alarm is made");
     }
+
+    #[test]
+    fn how_many_alarms_are_on_and_there_are_is_none_until_they_are_read_and_counts_only_the_ones_that_are_on() {
+        let sp = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        sp.put_alarm(alarm("1", 7));
+        sp.put_alarm(crate::domain::alarm::Alarm { enabled: false, ..alarm("2", 8) });
+        let mut a = Alarms::start(&egui::Context::default(), sp);
+        settle(&mut a, |a| a.listing.is_some());
+        assert_eq!(a.counts(), Some((1, 2)));
+    }
+
+    #[test]
+    fn the_count_on_more_is_read_again_when_more_is_drawn_and_not_while_nothing_is_shown() {
+        let sp = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        sp.put_alarm(alarm("1", 7));
+        let mut a = Alarms::start(&egui::Context::default(), sp.clone());
+        settle(&mut a, |a| a.listing.is_some());
+        assert_eq!(a.counts(), Some((1, 1)));
+        // frames with neither More nor Alarms on the screen: an alarm added elsewhere is not read
+        for _ in 0..3 {
+            a.drain();
+        }
+        sp.put_alarm(alarm("2", 8));
+        let until = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < until {
+            a.drain();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(a.counts(), Some((1, 1)), "nothing is read in the background");
+        // More is drawn: the next frame asks for a fresh read
+        a.count_is_drawn();
+        settle(&mut a, |a| a.counts() == Some((2, 2)));
+    }
+
+    #[test]
+    fn alarms_that_cannot_be_read_stop_the_count_from_saying_none_or_all_off() {
+        let (_sp, mut a) = read(Vec::new());
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 2, rooms: Vec::new() });
+        assert_eq!(a.counts(), None, "two the phone can't show: not \"None\"");
+        let mut off = alarm("1", 7);
+        off.enabled = false;
+        a.listing = Some(Listing { rows: vec![crate::app::alarms::Row { alarm: off, room: None, with: Vec::new() }], unreadable: 1, rooms: Vec::new() });
+        assert_eq!(a.counts(), None, "one off and one unknown: not \"All off\"");
+        a.listing = Some(Listing { rows: vec![crate::app::alarms::Row { alarm: alarm("1", 7), room: None, with: Vec::new() }], unreadable: 1, rooms: Vec::new() });
+        assert_eq!(a.counts(), Some((1, 1)), "one that is on can be counted");
+    }
+
     use crate::app::ports::Speaker;
     use crate::i18n::tests::in_language;
 
