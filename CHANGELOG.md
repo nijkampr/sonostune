@@ -2,6 +2,10 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+- **Android test build: Enter and the keyboard's Done key now work in the boxes.** On the Sound page, Enter after a typed name saves the profile, and Enter in the speaker's address box connects, as on a computer. Before, only the "Save this sound" button worked. The emulator test checks Enter. Not tried on a real phone yet, and the Done key is checked by a unit test only.
+
 ## 0.5.0 (2026-12-16)
 
 sonostune now speaks Dutch and can run in the background as a service. The window has caught up with the command line (say something, the blind test, the sub helper, the seat map, soft alarms), and you can remove a saved profile, ask whether a newer version is out and listen while you run Trueplay. Measuring and announcing put your music back more carefully. Most of this has been tested against a made-up speaker only, and each bullet says so where it matters. There is still **no phone app to install**: the Android build is a test build.

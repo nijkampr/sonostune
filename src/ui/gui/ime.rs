@@ -1,6 +1,7 @@
 //! The phone's on-screen keyboard. The activity's text input (GameActivity) takes every key the keyboard sends and builds up
 //! a text buffer from them. winit 0.30 shows the keyboard but never reads that buffer, so nothing typed reached a box (#205).
-//! Here the buffer is read on each turn while a box wants typing, and what changed becomes the events a computer's keyboard
+//! The keyboard's Enter and Done keys never reach the buffer: the activity sends them as an editor action, which winit drops, and
+//! `MainActivity.onEditorAction` turns them into the Enter key (#298). Here the buffer is read on each turn while a box wants typing, and what changed becomes the events a computer's keyboard
 //! gives egui: text, a backspace for each character taken away, and Enter.
 //!
 //! The buffer is never allowed to be empty: the library behind it reads an empty one wrongly (a null pointer, which aborts the
