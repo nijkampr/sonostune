@@ -430,6 +430,7 @@ fn session_of(app: &mut super::App) -> &mut Session {
 /// so a test that draws a fixed number of frames starts here: on a slow computer those frames are over before the read is.
 fn demo_app_once_read(ctx: &egui::Context) -> super::App {
     let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).hold_live_note();
     // (drawing takes the read in; a window of its own, so the test's window starts fresh)
     let window = narrow::Window::new();
     let until = Instant::now() + Duration::from_secs(10);
@@ -450,6 +451,7 @@ fn phone_frame(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), zo
     window.context().set_zoom_factor(layout_zoom);
     super::shell::set_insets(insets.left, insets.top, insets.right, insets.bottom, insets.keyboard);
     window.context().enable_accesskit();
+    session_of(app).hold_live_note();
     let waiting = Instant::now() + Duration::from_secs(5);
     let mut frame;
     loop {
@@ -2543,7 +2545,8 @@ fn language_page() {
     }
     // Check my system is the report, not the language choice
     session_of(&mut app).open_screen(Screen::Check);
-    let frame = page_of(&window, &mut app);
+    // (the report is made on a thread of its own)
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.contains(&msg!("window-phone-check-hint")));
     if named(&frame, &dutch).is_some() || !frame.text.contains(&msg!("window-phone-check-hint")) {
         problems.push(format!("the Check page is not the report: {}", frame.text));
     }

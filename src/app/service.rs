@@ -2426,8 +2426,9 @@ mod tests {
     fn a_climb_that_was_stopped_is_waited_for_before_the_next_one_starts() {
         let (mut r, _sp) = one();
         ready(&mut r.service);
-        // a climb that takes a while to end
-        let slow = Worker::start(|_| thread::sleep(Duration::from_millis(400)), || {});
+        // a climb that ends only when the test says so
+        let (let_go, held) = channel::<()>();
+        let slow = Worker::start(move |_| { let _ = held.recv(); }, || {});
         r.service.rooms.values_mut().next().unwrap().soft = Some(slow);
         let ask = r.store.ask_service_for_room(&den().uuid).unwrap().unwrap();
         r.service.pass();
@@ -2435,9 +2436,11 @@ mod tests {
         drop(ask);
         r.service.pass();
         assert!(r.service.rooms.values().all(|room| room.soft.is_none()), "the old climb is still ending");
-        thread::sleep(Duration::from_millis(500));
-        r.service.pass();
-        assert!(r.service.rooms.values().all(|room| room.soft.is_some()));
+        let_go.send(()).unwrap();
+        eventually("the next climb started", || {
+            r.service.pass();
+            r.service.rooms.values().all(|room| room.soft.is_some())
+        });
         r.service.end();
     }
 
