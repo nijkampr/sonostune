@@ -34,7 +34,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 
 ## Releases
 
-A release is a tag `vX.Y.Z` on a commit that is on `main`. The version in `Cargo.toml` must be `X.Y.Z`, and `CHANGELOG.md` must have a `## X.Y.Z` section: the release stops before it builds anything if the tag and the version differ, if the section is missing or empty, or if the tag is not on `main`. Then `.github/workflows/release.yml` builds the Mac app (one app for both kinds of Mac, signed only ad hoc), the Windows zip and the Linux tarball (both carry the README and the `docs` folder, so its links and pictures work), and publishes them with `SHA256SUMS.txt`, a signed proof of where they were built, and the changelog section as the release notes. `AGENTS.md` has the steps.
+A release is a tag `vX.Y.Z` on a commit that is on `main`. The version in `Cargo.toml` must be `X.Y.Z`, and `CHANGELOG.md` must have a `## X.Y.Z` section: the release stops before it builds anything if the tag and the version differ, if the section is missing or empty, or if the tag is not on `main`. Then `.github/workflows/release.yml` builds the Mac app (one app for both kinds of Mac, signed only ad hoc), the Windows zip and the Linux tarball (both carry the README and the `docs` folder, so its links and pictures work), and publishes them with `SHA256SUMS.txt`, a signed proof of where they were built, and the changelog section as the release notes. `docs/releasing.md` has the steps.
 
 ## Testing
 
@@ -51,3 +51,12 @@ None of the tests touch a real speaker or your real settings folder.
 **Messages.** Every text a person reads is a message in `i18n/en/sonostune.ftl`. A new message goes in three files, with the same id and in the same order: `i18n/en/sonostune.ftl`, `i18n/nl/sonostune.ftl` (Dutch, written with "je", the same plain style) and `i18n_test/xx/sonostune.ftl` (the made-up test language, each message marked `xx:`). The messages follow the writing rules: no em or en dashes, plain words, and an error says what to do next. A test fails when a file lacks a message or fills in different values, and a test checks that no message in `en` or `nl` has a dash. Commands, options and file names stay English.
 
 The pictures in `docs/` are drawn with the bundled fonts turned into outlines, so they look the same everywhere.
+
+## The app icon
+
+The drawing is `assets/icon/icon.svg`, with `assets/icon/icon-small.svg` for sizes up to 32 pixels: the same five bars, wider, on a grid of whole pixels, so they stay sharp. The colours are the window's (`INK`, `PAPER`, `ACCENT` in `src/ui/gui/theme.rs`), and a test checks that. After you change a drawing, run `scripts/make-icons.sh` (it needs ImageMagick, `iconutil` and Chrome) and check in what it writes: the Windows icon, the Mac icon, the window's pictures, the Android drawables and the notification icon. A build needs none of those tools.
+
+- **Mac:** `packaging/macos/sonostune.icns`, with the margin macOS expects. The release workflow copies it into the app, and `CFBundleIconFile` in `Info.plist` names it. The window hands the Dock the same picture, because eframe would otherwise replace the app's icon with its own.
+- **Windows:** `assets/icon/sonostune.ico`. `build.rs` turns it into a resource file (`build_support/icon_res.rs`, no extra crate) and the MSVC linker puts it in the program. The window sets the title bar and task bar icon at run time.
+- **Linux:** `packaging/linux/sonostune.desktop` and the 256 pixel picture go in the tarball.
+- **Android:** an adaptive icon (`res/mipmap-anydpi/ic_launcher.xml`), with a one-colour layer for themed icons. The bars stay inside the 66 dp safe circle. The notification uses the bars too (`ic_notification`). `ic_tile` is still the tile and shortcut icon.

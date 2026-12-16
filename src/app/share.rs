@@ -84,7 +84,7 @@ impl Lookup {
     /// Read the room that was found; a room that can't be read counts as not checked.
     pub fn room(self, read: impl FnOnce(Player) -> Option<State>) -> Room {
         match self {
-            Lookup::Found(p) => read(p).map_or(Room::Unchecked, Room::Seen),
+            Lookup::Found(p) => read(p).map_or(Room::Unchecked, |st| Room::Seen(Box::new(st))),
             Lookup::NoRoomCalled(w) => Room::NoRoomCalled(w),
             Lookup::Unchecked => Room::Unchecked,
         }
@@ -93,7 +93,7 @@ impl Lookup {
 
 /// What an import knows about the room.
 pub enum Room {
-    Seen(State),
+    Seen(Box<State>),
     Unchecked,
     NoRoomCalled(String),
 }
@@ -161,7 +161,7 @@ pub fn import_with(store: &dyn Store, text: &str, name: Option<&str>, look: impl
 
 /// The same with a room that is already connected (the window).
 pub fn import(sp: Option<&dyn Speaker>, store: &dyn Store, text: &str, name: Option<&str>) -> R<String> {
-    import_with(store, text, name, || sp.and_then(|sp| sp.read().ok()).map_or(Room::Unchecked, Room::Seen))
+    import_with(store, text, name, || sp.and_then(|sp| sp.read().ok()).map_or(Room::Unchecked, |st| Room::Seen(Box::new(st))))
 }
 
 #[cfg(test)]

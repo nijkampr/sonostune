@@ -451,7 +451,7 @@ pub mod tests {
     fn dutch_is_used_when_asked_for_and_reads_as_dutch() {
         in_language("nl", || {
             assert_eq!(loader().current_language().to_string(), "nl");
-            assert_eq!(msg!("recover-stuck"), "De speaker is nog niet terug.");
+            assert_eq!(msg!("recover-stuck"), "De speaker staat nog niet weer zoals hij stond.");
             // values come out whole, with no invisible marks
             let said = msg!("recover-forget-none", room = "Den");
             assert_eq!(said, "Er is geen notitie voor Den. Er valt niets te vergeten.");
@@ -459,6 +459,18 @@ pub mod tests {
         });
         // other threads keep English
         assert_eq!(msg!("recover-stuck"), "The speaker is not back yet.");
+    }
+
+    #[test]
+    fn the_backup_message_counts_rooms_profiles_and_alarms_in_the_singular_too() {
+        let said = |rooms: i64, profiles: i64, alarms: i64| msg!("backup-saved", file = "b.txt", rooms = rooms, profiles = profiles, alarms = alarms, command = "sonostune restore");
+        assert_eq!(said(1, 1, 1), "Saved b.txt: 1 room, 1 profile and 1 alarm. Put it back with: sonostune restore");
+        assert_eq!(said(2, 0, 3), "Saved b.txt: 2 rooms, 0 profiles and 3 alarms. Put it back with: sonostune restore");
+        in_language("nl", || {
+            assert_eq!(said(1, 1, 1), "b.txt is bewaard: 1 kamer, 1 profiel en 1 wekker. Zet hem terug met: sonostune restore");
+            assert_eq!(said(2, 0, 3), "b.txt is bewaard: 2 kamers, 0 profielen en 3 wekkers. Zet hem terug met: sonostune restore");
+        });
+        in_language("xx", || assert!(said(1, 1, 1).contains("1 room, 1 profile and 1 alarm")));
     }
 
     #[test]

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sonostune
+Comment=Tune a Sonos speaker from your computer
+Exec=sonostune
+Icon=sonostune
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupWMClass=sonostune

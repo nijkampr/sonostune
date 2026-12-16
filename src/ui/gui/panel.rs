@@ -30,9 +30,14 @@ use super::history::History;
 use super::music::Music;
 use super::queue::QueuePanel;
 use super::phone::{self, Part, Shell};
+use super::phone_chrome;
+use super::phone_widgets;
+use super::shell;
 use super::strip::{Chip, Strip};
 use super::keys;
-use super::theme::{big, folded, folded_line, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
+
+mod phone_pages;
+use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
@@ -119,13 +124,19 @@ fn wanted_start(measure: bool, blind: bool, restoring: bool) -> Wanted {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Leave {
+    /// Back to the list of rooms.
     SwitchRoom,
+    /// Control this room, found on the Rooms page.
+    Room(Player),
 }
 
 // the backup buttons need a file picker, which a phone does not have yet
 #[cfg_attr(target_os = "android", allow(dead_code))]
 enum Cmd {
+    /// Undo the step a profile made (its identity), and nothing newer: the notice's Undo.
+    UndoStep(Option<String>),
     /// Back up every room into a new file in this folder.
     BackUp(PathBuf),
     /// Read this backup file and show what putting it back would change. Nothing is written.
@@ -136,6 +147,8 @@ enum Cmd {
     Set(Setting, Value, bool),
     Profile(String),
     Save(String),
+    /// Remove a saved profile, after the person said yes to the question.
+    Remove(String),
     /// A shared profile text, and the name to save it under if the person typed one.
     Import(String, String),
     Undo,
@@ -158,11 +171,13 @@ enum Cmd {
     PreviousTrack,
     /// Every room of the group at this volume.
     LevelAll(i64),
-    /// Join the room with this name.
+    /// Join the room with this name, or this id or address (the phone's Rooms page names a room by its id: two rooms can have one name).
     Group(String),
     Ungroup,
     /// Move what plays here to the room with this name. The flag says the person agreed to go on although what plays can't be put back.
     Move(String, bool),
+    /// Move the music of the room with this id (or name) to this room. The flag is the same as for `Move`.
+    MoveHere(String, bool),
     /// Play a line-in here: another room's (by name), or this room's own. The flag is the same as for `Move`.
     LineIn(Option<String>, bool),
     /// Pause every room that plays (not the TV), and remember which.
@@ -179,8 +194,16 @@ fn everywhere(sp: &dyn Device, which: pause_all::Which) -> Result<String, Box<dy
     if crate::adapters::demo::active() {
         return Err(Box::new(crate::app::ports::SaidNo(msg!("demo-no-everywhere"))));
     }
-    let found = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
-    let report = crate::ui::everywhere::run(found, which);
+    everywhere_in(rooms_on_network(&sp.player().address), which, crate::ui::everywhere::run)
+}
+
+/// Pause or resume the rooms that were found. Rooms that can't be found are said as such, and that nothing was done.
+fn everywhere_in<E>(found: Result<Vec<Player>, E>, which: pause_all::Which, run: impl FnOnce(Vec<Player>, pause_all::Which) -> pause_all::Report) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let found = found.map_err(|_| match which {
+        pause_all::Which::Pause => msg!("window-cant-see-rooms-pause"),
+        pause_all::Which::Resume => msg!("window-cant-see-rooms-resume"),
+    })?;
+    let report = run(found, which);
     if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
 }
 
@@ -209,6 +232,7 @@ fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk
 /// What a question about a session from another app (the Spotify app, AirPlay) will do once the person says go on.
 enum Then {
     Move(String),
+    MoveHere(String),
     LineIn(Option<String>),
     /// The announcement from the "say something" section, asked again.
     Announce,
@@ -229,6 +253,213 @@ fn ask_instead(tx: &Sender<SessionAsk>, e: Box<dyn std::error::Error + Send + Sy
         }
         None => Err(e),
     }
+}
+
+/// What the Rooms page asks the speakers to do with another room. The rooms are named by their unit id (two rooms may share a name).
+enum RoomsWork<'a> {
+    /// Play together with this room.
+    Group(&'a str),
+    /// Send this room's music to that room.
+    Move(&'a str, bool),
+    /// Bring the music of that room here.
+    MoveHere(&'a str, bool),
+    /// The line-in of this room (None) or of that room.
+    LineIn(Option<&'a str>, bool),
+}
+
+/// A command of the Rooms page that works on other rooms, as the worker runs it: the rooms are read when it is needed, and a command that stops at a
+/// session from another app asks the window about it (`ask`) and says nothing. Anything else is not for this function.
+fn rooms_command(sp: &dyn crate::app::ports::QueueSpeaker, rooms: &dyn Fn() -> crate::R<Vec<Player>>, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, open: crate::app::playback::Open, ours: crate::app::playback::Ours, cmd: Cmd) -> crate::R<String> {
+    match cmd {
+        Cmd::Group(to) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Group(&to))),
+        Cmd::Move(to, anyway) => rooms()
+            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Move(&to, anyway)))
+            .or_else(|e| ask_instead(ask, e, Then::Move(to.clone()))),
+        Cmd::MoveHere(from, anyway) => rooms()
+            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::MoveHere(&from, anyway)))
+            .or_else(|e| ask_instead(ask, e, Then::MoveHere(from.clone()))),
+        Cmd::LineIn(from, anyway) => match &from {
+            None => rooms_work_with(sp, &[], store, open, ours, RoomsWork::LineIn(None, anyway)),
+            Some(other) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::LineIn(Some(other), anyway))),
+        }
+        .or_else(|e| ask_instead(ask, e, Then::LineIn(from.clone()))),
+        _ => Err("not a command for other rooms".into()),
+    }
+}
+
+/// `rooms_command` on the real house.
+fn rooms_command_for_real(sp: &dyn crate::app::ports::QueueSpeaker, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, cmd: Cmd) -> crate::R<String> {
+    let rooms = || rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms").into());
+    rooms_command(sp, &rooms, store, ask, &|p| Box::new(UpnpSpeaker::new(p)), &|s| LocalServer.url_prefix(&s.player().address), cmd)
+}
+
+/// Lets the Rooms page's button go when the work ends, however it ends: a panic in the work is an answer too (a failed one).
+struct Answering<'a> {
+    tx: &'a Sender<(super::phone_rooms::Key, bool)>,
+    key: Option<super::phone_rooms::Key>,
+}
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            let _ = self.tx.send((key, false));
+        }
+    }
+}
+
+/// Run the work of a command, then answer for the button it came from (`key`; none for a command from somewhere else). A question about a session
+/// from another app is an answer too: the work said nothing and did not fail.
+fn answer_rooms(tx: &Sender<(super::phone_rooms::Key, bool)>, key: Option<super::phone_rooms::Key>, run: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
+    let mut answering = Answering { tx, key };
+    let res = run();
+    if let Some(key) = answering.key.take() {
+        let _ = tx.send((key, res.is_ok()));
+    }
+    res
+}
+
+/// How long the page waits for the answer to a button before it lets the buttons go anyway.
+const ROOMS_WAIT_LIMIT: Duration = Duration::from_secs(60);
+
+/// What the page is waiting for, unless it has waited too long.
+fn rooms_waiting(working: &Option<(super::phone_rooms::Working, Instant)>, now: Instant) -> Option<super::phone_rooms::Working> {
+    working.as_ref().filter(|(_, since)| now.saturating_duration_since(*since) < ROOMS_WAIT_LIMIT).map(|(w, _)| w.clone())
+}
+
+/// What the working line says while a button's action runs.
+fn rooms_working_said(key: &super::phone_rooms::Key) -> String {
+    use super::phone_rooms::Key;
+    match key {
+        Key::PauseAll => msg!("window-rooms-working-pause"),
+        Key::ResumeAll => msg!("window-rooms-working-resume"),
+        Key::Join(_) => msg!("window-rooms-working-join"),
+        Key::Leave => msg!("window-rooms-working-leave"),
+        Key::MoveHere(_) | Key::MoveTo(_) => msg!("window-rooms-working-move"),
+        Key::LineIn(_) => msg!("window-rooms-working-line-in"),
+    }
+}
+
+fn rooms_work_with(sp: &dyn crate::app::ports::QueueSpeaker, list: &[Player], store: &dyn crate::app::ports::Store, open: crate::app::playback::Open, ours: crate::app::playback::Ours, work: RoomsWork) -> crate::R<String> {
+    match work {
+        RoomsWork::Group(to) => grouping::group(sp, list, to),
+        RoomsWork::Move(to, anyway) => move_music(sp, list, ours, open, to, store, anyway),
+        RoomsWork::MoveHere(from, anyway) => move_here(&sp.player().uuid, list, from, open, ours, store, anyway),
+        RoomsWork::LineIn(from, anyway) => line_in::select_line_in_with(sp, list, open, from, anyway),
+    }
+}
+
+/// The music of the room `from` (named by its unit id, or a name) moves to the room `here`. A name that two rooms share is refused, not guessed.
+fn move_here(here: &str, list: &[Player], from: &str, open: crate::app::playback::Open, ours: crate::app::playback::Ours, store: &dyn crate::app::ports::Store, anyway: bool) -> crate::R<String> {
+    use crate::domain::player::{find_room, Found};
+    match find_room(list, from) {
+        Found::One(source) => move_music(&*open(source.clone()), list, ours, open, here, store, anyway),
+        Found::Several(same) => Err(crate::app::connect::several_called(from, &same)),
+        Found::Nobody => {
+            let (rooms, twins) = crate::app::connect::pick_list(list, &Player { address: String::new(), uuid: here.into(), room: String::new() });
+            Err(crate::app::connect::noted(msg!("rooms-no-room", wanted = from, rooms = rooms.as_str()), twins).into())
+        }
+    }
+}
+
+/// The Rooms page's button a command came from, to say which answer is its own. None for a command that came from somewhere else.
+fn rooms_key_of(cmd: &Cmd) -> Option<super::phone_rooms::Key> {
+    use super::phone_rooms::Key;
+    match cmd {
+        Cmd::PauseAll => Some(Key::PauseAll),
+        Cmd::ResumeAll => Some(Key::ResumeAll),
+        Cmd::Group(id) => Some(Key::Join(id.clone())),
+        Cmd::Ungroup => Some(Key::Leave),
+        Cmd::MoveHere(id, _) => Some(Key::MoveHere(id.clone())),
+        Cmd::Move(id, _) => Some(Key::MoveTo(id.clone())),
+        Cmd::LineIn(from, _) => Some(Key::LineIn(from.clone())),
+        _ => None,
+    }
+}
+
+/// The worker answered the Rooms page's button `key`: only the button that is waiting is let go (its menu closes), and a join that failed is not counted as together.
+/// True when it was the one that waits.
+fn rooms_answered(key: &super::phone_rooms::Key, worked: bool, working: &mut Option<(super::phone_rooms::Working, Instant)>, joined: &mut Vec<String>, menu: &mut Option<super::phone_rooms::Menu>) -> bool {
+    if let (false, super::phone_rooms::Key::Join(id)) = (worked, key) {
+        joined.retain(|j| j != id);
+    }
+    if working.as_ref().is_some_and(|(w, _)| &w.key == key) {
+        *working = None;
+        *menu = None;
+        return true;
+    }
+    false
+}
+
+/// What runs again, with the yes, once the person agrees to interrupt a session. `None` for an announcement: it goes on by itself.
+fn go_on_with(then: Then) -> Option<Cmd> {
+    match then {
+        Then::Move(to) => Some(Cmd::Move(to, true)),
+        Then::MoveHere(from) => Some(Cmd::MoveHere(from, true)),
+        Then::LineIn(from) => Some(Cmd::LineIn(from, true)),
+        Then::Announce => None,
+    }
+}
+
+/// What a press on the Rooms page sets going, in the order it is sent.
+struct RoomsDo {
+    cmds: Vec<Cmd>,
+    /// The rooms are looked at again a moment later, when the speakers have settled.
+    look_soon: bool,
+    /// The room just asked to join: the page counts it as together before the look says so.
+    joined: Option<String>,
+    /// "Look again" was pressed: look now.
+    look_now: bool,
+}
+
+fn rooms_do(reply: &super::phone_rooms::Reply) -> RoomsDo {
+    let mut cmds = Vec::new();
+    if reply.pause_all {
+        cmds.push(Cmd::PauseAll);
+    }
+    if reply.resume_all {
+        cmds.push(Cmd::ResumeAll);
+    }
+    if let Some(id) = &reply.join {
+        cmds.push(Cmd::Group(id.clone()));
+    }
+    if reply.leave {
+        cmds.push(Cmd::Ungroup);
+    }
+    if let Some(id) = &reply.move_here {
+        cmds.push(Cmd::MoveHere(id.clone(), false));
+    }
+    if let Some(id) = &reply.move_to {
+        cmds.push(Cmd::Move(id.clone(), false));
+    }
+    if let Some(from) = &reply.line_in {
+        cmds.push(Cmd::LineIn(from.clone(), false));
+    }
+    let look_soon = reply.pause_all || reply.resume_all || reply.join.is_some() || reply.leave || reply.move_here.is_some() || reply.move_to.is_some() || reply.line_in.is_some();
+    RoomsDo { cmds, look_soon, joined: reply.join.clone(), look_now: reply.look_again }
+}
+
+/// The last block of the Rooms page: the group's levels, or why there are none.
+fn rooms_volume(levels: Option<&Levels>, group_mirror: i64, room_mirror: &BTreeMap<String, i64>, grouped: bool, levels_seen: bool, own_level: i64) -> Option<super::phone_rooms::Volume> {
+    use super::phone_rooms as pr;
+    match levels {
+        Some(l) if !l.group_can_change() => Some(pr::Volume::FixedGroup),
+        Some(l) => Some(pr::Volume::Group {
+            group: group_mirror,
+            rooms: l.rooms.iter().map(|(p, _)| pr::RoomLevel { id: p.uuid.clone(), name: clean_text(&p.room), level: room_mirror.get(&p.uuid).copied().unwrap_or(0), fixed: l.is_fixed(p) }).collect(),
+        }),
+        None if grouped && levels_seen => Some(pr::Volume::ThisRoomOnly { level: own_level }),
+        None => None,
+    }
+}
+
+/// Pause everywhere is shown unless the demo has only one room.
+fn pause_everywhere_shown(demo: bool, rooms: usize) -> bool {
+    !demo || rooms > 1
+}
+
+/// The room a tap on the Rooms page named, by its unit id (two rooms may share a name).
+fn room_picked(id: &str, seen: &[Player], known: &[Player]) -> Option<Player> {
+    seen.iter().chain(known.iter()).find(|p| p.uuid == id).cloned()
 }
 
 /// Replacing the queue needs a yes first; this is what the dialog shows.
@@ -522,6 +753,15 @@ pub fn quit_anyway() -> bool {
     QUIT_ANYWAY.load(Ordering::SeqCst)
 }
 
+/// The line Playing shows under the room: what a profile tap did is left out, the notice on the screen says it (Sound and the computer's window
+/// show it in their status line).
+fn playing_status(status: &Option<Status>) -> Option<(String, bool)> {
+    status.as_ref().filter(|s| s.origin != crate::domain::strip::Origin::ProfileApplied).map(|s| match &s.result {
+        Ok(m) => (m.clone(), false),
+        Err(e) => (e.clone(), true),
+    })
+}
+
 /// Is a held profile still running? `handle_done` is None when the window has no run (a measurement took it).
 fn hold_alive(held: bool, handle_done: Option<bool>) -> bool {
     held && handle_done == Some(false)
@@ -560,7 +800,10 @@ pub struct Session {
     /// The most the phone's volume keys may reach (None: no limit).
     key_limit: Option<i64>,
     /// The language chosen in this window and kept in the settings (None: follow the computer's language).
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     language_saved: Option<String>,
+    /// The settings folder the language choice is kept in (a test gives it a folder of its own).
+    settings: FileStore,
     /// The highest volume this room may have while sonostune runs (None: no ceiling).
     ceiling: Option<i64>,
     /// What the reading thread last found in the ceilings file for this room: 0 for none, -1 when it can't be read. A
@@ -569,13 +812,45 @@ pub struct Session {
     /// When the person last changed the ceiling here: what the file says is not believed for a few seconds after.
     ceiling_edit: Instant,
     status_rx: Receiver<Result<String, String>>,
+    /// A profile was applied (its name).
+    profile_rx: Receiver<(String, String, u64, Option<String>)>,
+    /// What the rules loop (and the loop that holds a profile) says, on its way to the status line: a report is news that the sound
+    /// may have been switched, so the notice goes (see `ui`).
+    auto_rx: Receiver<Result<String, String>>,
+    /// Where the rules' reports go on to: the status line's own channel.
+    status_fwd: Sender<Result<String, String>>,
+    /// Tests: changes wait for as long as the test likes, however late its frames come.
+    #[cfg(test)]
+    keep_pending: bool,
+    /// What the phone's Playing says after a profile tap, for a few seconds.
+    notice: Option<super::phone_playing::Notice>,
+    /// The TV page's "what to check" is open.
+    tv_check_open: bool,
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): how Playing is made to look.
+    looks: Vec<String>,
+    /// Only for a picture: what is folded out on the Rooms page was set once.
+    picture_rooms_open: bool,
+    /// A picture of a room without a TV input (see `phone_rooms::picture`).
+    picture_no_tv: bool,
+    /// What the Rooms page is doing for the button just pressed, until the worker answers (or a minute has passed).
+    rooms_working: Option<(super::phone_rooms::Working, Instant)>,
+    /// The answers to what the Rooms page started: which button, and whether it worked.
+    rooms_done: Receiver<(super::phone_rooms::Key, bool)>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
     rooms: Vec<Player>,
     /// The other rooms that have a line-in, asked with the room lookup.
     line_in_rx: Receiver<Vec<Player>>,
     line_in_rooms: Vec<Player>,
-    cmd_tx: Sender<Cmd>,
+    /// The phone's Rooms page: the look at the house, and what is folded out.
+    rooms_page: super::phone_rooms::Watch,
+    cmd_tx: Sender<(u64, Cmd)>,
+    /// The number of the last change a person made, counted at the one place every command and every queued setting goes through. A notice
+    /// on Playing is for the change that had this number, and is only there, and its Undo only works, while no newer change has been made.
+    changes: u64,
+    /// Reads of the speaker are thrown away, so a state a test made stays (tests).
+    #[cfg(test)]
+    hold_reads: bool,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
     /// Whether a measurement or a restore runs, shared with the worker.
@@ -623,6 +898,16 @@ pub struct Session {
     synced: bool,
 
     saved: Vec<String>,
+    /// The question before a saved profile is removed.
+    removing: super::profile_remove::Remove,
+    /// The question about removing a clock rule on the phone.
+    rule_asking: super::profile_remove::Remove,
+    /// The report of Check my system, while its page is open on the phone.
+    check_page: Option<super::check::Page>,
+    /// A profile that a rule still uses was asked to be removed: its name and the refusal (which names the rule), shown under its row.
+    remove_refused: Option<(String, String)>,
+    /// Only for a picture: the question about removing a profile has been put up once.
+    picture_asked: bool,
     new_name: String,
     /// The room and the profile a tag is being written for (#145), so what the phone says about it can name them.
     tag_for: Option<(String, String)>,
@@ -670,6 +955,11 @@ pub struct Session {
     /// Does the background service run? Looked at every few seconds, not every frame: it is a look at a lock file.
     service_on: bool,
     service_room: Option<String>,
+    /// What the service could not put back, until the person has pressed the button.
+    service_left: Vec<crate::domain::left::Left>,
+    service_left_at: Option<Instant>,
+    /// What to tell the person when taking an entry away failed; gone when it works.
+    service_left_failed: crate::app::service::Failed,
     service_seen: Instant,
     /// The earliest the rules' loop is started again after it was turned away by something in this sonostune.
     rules_retry: Instant,
@@ -686,6 +976,14 @@ pub struct Session {
     auto_version: u64,
     auto_checked: Instant,
     scroll: Option<f32>,
+    /// The page goes to the top the next time it is drawn (once): an action on the Rooms page started or ended, and its line is up there.
+    rooms_to_top: bool,
+    /// How far the page was scrolled when it was last drawn (tests).
+    #[cfg(test)]
+    scrolled_to: f32,
+    /// The Rooms page's button that sent the last command, if the last command came from it. A question about another app's session that follows
+    /// is the page's only when this says so: the window's own Move and Line-in buttons send the same commands.
+    rooms_origin: Option<super::phone_rooms::Key>,
     /// Which screen of the room the phone layout shows. It is not looked at by the wide layout and does not
     /// depend on the width, so turning the phone keeps the person where they were.
     nav: phone::Nav,
@@ -700,6 +998,8 @@ pub struct Session {
 
 /// Below this width the minus and plus buttons go on a row of their own, under the slider, so nothing clips on a narrow screen.
 const BUTTONS_BESIDE: f32 = 300.0;
+/// The least a sound slider is worth next to its word and its number. With less room the word goes above its slider.
+const MIN_EQ_SLIDER: f32 = 110.0;
 /// How wide and tall the minus and plus buttons are beside the slider, on a screen that does not ask for more.
 const STEP_BUTTON: f32 = 32.0;
 /// The least a slider shrinks to. Below this a row would be useless, and the screen is too small for it anyway.
@@ -769,7 +1069,7 @@ impl Drop for Session {
         self.stop.store(true, Ordering::SeqCst);
         // no speaker any more: the phone's volume keys are the phone's again
         keys::set_ours(false, None);
-        back::set_on_sound(false, None);
+        back::set_can_go_back(false, None);
         // the window stays free: the loop puts the sound back on its own thread
         let leaving = self
             .autopilot
@@ -787,7 +1087,7 @@ impl Drop for Session {
 fn while_held(ui: &mut egui::Ui, held: bool, part: impl FnOnce(&mut egui::Ui)) {
     ui.add_enabled_ui(!held, part);
     if held {
-        ui.label(mono_sized(msg!("window-announcing-hold"), 10.0).color(MUTED));
+        ui.label(prose_sized(msg!("window-announcing-hold"), 12.0).color(MUTED));
     }
 }
 
@@ -836,9 +1136,12 @@ impl Session {
         let (state_tx, state_rx) = channel();
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
+        let (rooms_done_tx, rooms_done_rx) = channel();
+        // a profile that was applied, by name: the phone says so on Playing (never read from the status text)
+        let (profile_tx, profile_rx) = channel::<(String, String, u64, Option<String>)>();
         let (rooms_tx, rooms_rx) = channel();
         let (line_in_tx, line_in_rx) = channel();
-        let (cmd_tx, cmd_rx) = channel::<Cmd>();
+        let (cmd_tx, cmd_rx) = channel::<(u64, Cmd)>();
         // volume has its own thread: a slider, plus and minus and the phone's keys never wait behind a song or a queue
         let (volume_tx, volume_rx) = channel::<Done>();
         let volume = {
@@ -852,7 +1155,8 @@ impl Session {
             })
         };
         let settle = volume.gauge();
-        let auto_say = status_tx.clone();
+        let (auto_say, auto_rx) = channel::<Result<String, String>>();
+        let status_fwd = status_tx.clone();
         // nothing runs, and nothing is said, for someone who never switched it on
         // a loop from the room we just left may still be putting its sound back: wait for it first
         let after = LAST_LOOP.lock().ok().and_then(|mut l| l.take());
@@ -980,7 +1284,8 @@ impl Session {
                             Err(_) => break,
                         }
                     };
-                    let Some(cmd) = cmd else {
+                    // `made` is the number of the change the command was made with: a profile's answer carries it back
+                    let Some((made, cmd)) = cmd else {
                         if asked.elapsed() >= Duration::from_secs(1) {
                             asked = Instant::now();
                             if let Some(l) = list.as_mut() {
@@ -991,6 +1296,11 @@ impl Session {
                         }
                         continue;
                     };
+                    let applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
+                    let rooms_key = rooms_key_of(&cmd);
+                    // the identity of the undo step a profile made: the notice's Undo is for that step and no other
+                    let mut step_made: Option<String> = None;
+                    // (the commands of the Rooms page answer for their button, however the work ends)
                     let res = match cmd {
                         Cmd::PlayList(path) => {
                             serving = None;
@@ -1057,9 +1367,15 @@ impl Session {
                             settle.once_settled(VOLUME_WAIT, || volume::set(&*sp, &*store, v, volume::Way::LevelAll, true))
                         }
                         Cmd::Profile(n) => {
-                            settle.once_settled(VOLUME_WAIT, || control::apply_profile(&*sp, &*store, &n))
+                            settle.once_settled(VOLUME_WAIT, || {
+                                control::apply_profile_step(&*sp, &*store, &n).map(|(said, step)| {
+                                    step_made = step;
+                                    said
+                                })
+                            })
                         }
                         Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
+                        Cmd::Remove(n) => control::remove_profile(&*store, &n),
                         Cmd::Import(text, name) => share::import(Some(&*sp), &*store, &text, Some(&name)),
                         Cmd::BackUp(_) | Cmd::PlanRestore(_) if crate::adapters::demo::active() => Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into()),
                         Cmd::BackUp(folder) => rooms_on_network(&sp.player().address)
@@ -1075,27 +1391,18 @@ impl Session {
                         Cmd::Undo => {
                             settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &*store))
                         }
-                        Cmd::Group(to) => rooms_on_network(&sp.player().address)
-                            .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| grouping::group(&*sp, &list, &to)),
-                        Cmd::Ungroup => grouping::ungroup(&*sp),
-                        Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, if cfg!(target_os = "android") { ceiling::Via::Phone } else { ceiling::Via::Window }),
-                        Cmd::Move(to, anyway) => rooms_on_network(&sp.player().address)
-                            .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &*store, anyway))
-                            .or_else(|e| ask_instead(&session_tx, e, Then::Move(to.clone()))),
-                        Cmd::LineIn(from, anyway) => match from.clone() {
-                            None => line_in::select_line_in_with(&*sp, &[], &|p| Box::new(UpnpSpeaker::new(p)), None, anyway),
-                            Some(from) => rooms_on_network(&sp.player().address)
-                                .map_err(|_| msg!("window-cant-see-rooms").into())
-                                .and_then(|list| line_in::select_line_in_with(&*sp, &list, &|p| Box::new(UpnpSpeaker::new(p)), Some(&from), anyway)),
+                        // the notice's Undo: only if the saved step is still the one the profile made
+                        Cmd::UndoStep(step) => {
+                            settle.once_settled(VOLUME_WAIT, || control::undo_step(&*sp, &*store, step.as_deref()))
                         }
-                        .or_else(|e| ask_instead(&session_tx, e, Then::LineIn(from))),
-                        Cmd::PauseAll | Cmd::ResumeAll => {
+                        cmd @ (Cmd::Group(_) | Cmd::Move(..) | Cmd::MoveHere(..) | Cmd::LineIn(..)) => answer_rooms(&rooms_done_tx, rooms_key.clone(), || rooms_command_for_real(&*sp, &*store, &session_tx, cmd)),
+                        Cmd::Ungroup => answer_rooms(&rooms_done_tx, rooms_key.clone(), || grouping::ungroup(&*sp)),
+                        Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, if cfg!(target_os = "android") { ceiling::Via::Phone } else { ceiling::Via::Window }),
+                        Cmd::PauseAll | Cmd::ResumeAll => answer_rooms(&rooms_done_tx, rooms_key.clone(), || {
                             let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
                             said
-                        }
+                        }),
                         Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
                             direct(&sp).and_then(|(lead, who)| {
                                 web::start(&*lead, &ready)?;
@@ -1135,7 +1442,15 @@ impl Session {
                             })
                         }),
                     };
-                    let _ = status_tx.send(res.map_err(|e| e.to_string()));
+                    match (res, applied) {
+                        // a profile that applied: its name and what was said, for the status line (as always) and the notice on Playing
+                        (Ok(said), Some(name)) => {
+                            let _ = profile_tx.send((name, said, made, step_made));
+                        }
+                        (res, _) => {
+                            let _ = status_tx.send(res.map_err(|e| e.to_string()));
+                        }
+                    }
                     ctx.request_repaint();
                 }
             });
@@ -1159,15 +1474,32 @@ impl Session {
             volume_rx,
             key_limit: store().load_key_limit(),
             language_saved: if crate::adapters::demo::active() { None } else { FileStore::open().saved_language() },
+            settings: FileStore::open(),
             ceiling: ceiling::standing(&*store(), &uuid_now).ok().flatten(),
             ceiling_seen,
             ceiling_edit: Instant::now() - Duration::from_secs(60),
             status_rx,
+            profile_rx,
+            auto_rx,
+            status_fwd,
+            #[cfg(test)]
+            keep_pending: false,
+            notice: None,
+            tv_check_open: false,
+            looks: if shot { std::env::var("SONOSTUNE_LOOK").map(|v| v.split(',').map(|w| w.trim().to_string()).collect()).unwrap_or_default() } else { Vec::new() },
+            picture_rooms_open: false,
+            picture_no_tv: false,
+            rooms_working: None,
+            rooms_done: rooms_done_rx,
             rooms_rx,
             rooms: Vec::new(),
             line_in_rx,
             line_in_rooms: Vec::new(),
+            rooms_page: super::phone_rooms::Watch::new(),
             cmd_tx,
+            changes: 0,
+            #[cfg(test)]
+            hold_reads: false,
             paused_any,
             busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
@@ -1198,6 +1530,11 @@ impl Session {
             last_edit: Instant::now() - Duration::from_secs(10),
             synced: false,
             saved: saved_profiles(),
+            removing: Default::default(),
+            rule_asking: Default::default(),
+            check_page: None,
+            remove_refused: None,
+            picture_asked: false,
             new_name: String::new(),
             tag_for: None,
             shared_text: String::new(),
@@ -1228,6 +1565,9 @@ impl Session {
             ceiling_retry: Instant::now(),
             service_on: false,
             service_room: None,
+            service_left: Vec::new(),
+            service_left_at: None,
+            service_left_failed: None,
             service_seen: Instant::now() - Duration::from_secs(60),
             rules_retry: Instant::now(),
             auto_refused: false,
@@ -1235,12 +1575,16 @@ impl Session {
             hold_minutes: 120,
             clock_missed: Vec::new(),
             retiring,
+            rooms_to_top: false,
+            #[cfg(test)]
+            scrolled_to: 0.0,
+            rooms_origin: None,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             nav: {
                 // SONOSTUNE_SCREEN=sound (or favourites, sleep, alarms, queue) with SONOSTUNE_SHOT: a picture of that screen
                 let mut nav = phone::Nav::default();
                 if let Some(screen) = shot.then(|| std::env::var("SONOSTUNE_SCREEN").ok()).flatten().and_then(|v| phone::screen_named(&v)) {
-                    nav.open(screen);
+                    nav.start_at(screen);
                 }
                 nav
             },
@@ -1253,6 +1597,337 @@ impl Session {
         }
     }
 
+    /// Keep the language choice in this folder, not the person's settings folder (tests).
+    #[cfg(test)]
+    pub(super) fn keep_settings_in(&mut self, dir: &std::path::Path) {
+        self.settings = FileStore::at(dir);
+    }
+
+    /// The phone screen a test wants drawn.
+    #[cfg(test)]
+    pub fn open_screen(&mut self, screen: phone::Screen) {
+        self.nav.start_at(screen);
+    }
+
+    /// The window asks about a session another app plays before a move here from that room (tests).
+    #[cfg(test)]
+    pub(super) fn ask_before_a_move_here(&mut self, from: &str) {
+        self.session_asking = Some(SessionAsk { question: "Go on?".into(), then: Then::MoveHere(from.into()) });
+    }
+
+    /// How far the page was scrolled when it was last drawn (tests).
+    #[cfg(test)]
+    pub(super) fn scrolled_to(&self) -> f32 {
+        self.scrolled_to
+    }
+
+    /// The speaker has a TV input, or not, for a frame (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_tv(&mut self, tv: bool) {
+        self.pretend_state(|st| st.caps.tv = tv);
+    }
+
+    /// The Rooms page shows the list of rooms to play together with (tests).
+    #[cfg(test)]
+    pub(super) fn open_the_join_list(&mut self) {
+        self.rooms_page.open = super::phone_rooms::Open { actions: true, menu: Some(super::phone_rooms::Menu::Join) };
+    }
+
+    /// A button of the window itself sends a command (tests).
+    #[cfg(test)]
+    pub(super) fn send_a_move_here_from_the_window(&mut self, from: &str) {
+        self.send(Cmd::MoveHere(from.into(), false));
+    }
+
+    /// The wait for a button began this long ago (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_wait_began(&mut self, ago: Duration) {
+        if let Some((_, since)) = &mut self.rooms_working {
+            *since = Instant::now() - ago;
+        }
+    }
+
+    /// The person answered that question (tests).
+    #[cfg(test)]
+    pub(super) fn answer_the_session_question(&mut self, yes: bool) {
+        self.session_answered(yes);
+    }
+
+    /// The button the Rooms page waits for (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_waiting_key(&self) -> Option<super::phone_rooms::Key> {
+        self.rooms_working.as_ref().map(|(w, _)| w.key.clone())
+    }
+
+    /// The answers that came from the worker are taken in (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_answer(&mut self, key: super::phone_rooms::Key, worked: bool) {
+        self.rooms_took(key, worked);
+    }
+
+    /// The page will go to the top the next time it is drawn (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_goes_to_top(&self) -> bool {
+        self.rooms_to_top
+    }
+
+    /// Scroll the page to this place the next time it is drawn: 0 is the start, a very large number the end (tests).
+    #[cfg(test)]
+    pub(super) fn scroll_to(&mut self, y: Option<f32>) {
+        self.scroll = y;
+    }
+
+    /// The screen the phone shows (tests).
+    #[cfg(test)]
+    pub(super) fn screen(&self) -> phone::Screen {
+        self.nav.screen()
+    }
+
+    /// A question from another app's session is up (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_asking(&mut self) {
+        self.session_asking = Some(SessionAsk { question: "Go on?".into(), then: Then::Announce });
+    }
+
+    /// Change what the speaker last said, for a frame (tests): the next read of it puts it back.
+    #[cfg(test)]
+    pub(super) fn pretend_state(&mut self, change: impl FnOnce(&mut crate::domain::State)) {
+        if let Some(st) = &mut self.state {
+            change(st);
+        }
+    }
+
+    /// The other rooms of the house, and the rooms this one plays together with (tests): the demo has one room.
+    #[cfg(test)]
+    pub(super) fn pretend_rooms(&mut self, others: &[&str], together: &[&str]) {
+        self.rooms = others.iter().enumerate().map(|(i, r)| Player::new(&format!("192.0.2.{}", 20 + i), &format!("RINCON_TEST{i}"), r)).collect();
+        self.pretend_state(|st| st.grouped_with = together.iter().map(|r| r.to_string()).collect());
+    }
+
+    /// How many times "Look again" made the Rooms page look (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_looks_asked(&self) -> usize {
+        self.rooms_page.forced
+    }
+
+    /// An announcement holds the room, as one that runs does (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_announcing(&mut self, on: bool) {
+        self.announcer.pretend_running(on);
+    }
+
+    /// Read the rules file again now, as the window does when its version changes (the demo's store has no version) (tests).
+    #[cfg(test)]
+    pub(super) fn read_rules_again(&mut self) {
+        self.auto_file = self.auto_store.load_auto().unwrap_or_default();
+    }
+
+    /// Forget the report of Check my system, so the page makes it again (tests).
+    #[cfg(test)]
+    pub(super) fn forget_check_page(&mut self) {
+        self.check_page = None;
+    }
+
+    /// Words typed on the Say page (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_say_text(&mut self, text: &str) {
+        self.announcer.pretend_text(text);
+    }
+
+    /// What the Say page is doing (tests).
+    #[cfg(test)]
+    pub(super) fn say_state(&self) -> super::announce::State {
+        self.announcer.state()
+    }
+
+    /// A measurement runs, as far as the window can tell (tests).
+    #[cfg(all(test, feature = "measure"))]
+    pub(super) fn pretend_measuring(&mut self, on: bool) {
+        self.room.pretend_running(on);
+    }
+
+    /// The room's name as the page shows it (tests).
+    #[cfg(test)]
+    pub(super) fn room_name(&self) -> String {
+        clean_text(&self.sp.player().room)
+    }
+
+    /// The line under the room (tests): a slow machine gets the "updates every 2 seconds" note in the middle of a test.
+    #[cfg(test)]
+    pub(super) fn forget_status(&mut self) {
+        self.status = None;
+        self.live_note = None;
+    }
+
+    /// Playing is made to look like a state the demo does not have (tests; the same words as SONOSTUNE_LOOK).
+    #[cfg(test)]
+    pub(super) fn pretend_looks(&mut self, looks: &[&str]) {
+        self.looks = looks.iter().map(|l| l.to_string()).collect();
+    }
+
+    /// The profiles you saved, as the window last read them (tests): the window is told by a change of the folder only after a command.
+    #[cfg(test)]
+    pub(super) fn pretend_saved(&mut self, names: &[&str]) {
+        self.saved = names.iter().map(|n| n.to_string()).collect();
+    }
+
+    /// How many changes a person has made (tests): a tap that changes nothing leaves it where it was.
+    #[cfg(test)]
+    pub(super) fn changes_made(&self) -> u64 {
+        self.changes
+    }
+
+    /// The question about removing a profile is up (tests).
+    #[cfg(test)]
+    pub(super) fn removing_asked(&self) -> bool {
+        self.removing.is_open()
+    }
+
+    /// A profile was applied `seconds` ago (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_notice(&mut self, name: &str, seconds: u64) {
+        self.notice = Some(super::phone_playing::Notice::new(name.to_string(), Instant::now() - Duration::from_secs(seconds)).with_step(Some("pretend-step".into())));
+    }
+
+    /// The same for a profile that left no undo step (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_notice_without_step(&mut self, name: &str) {
+        self.notice = Some(super::phone_playing::Notice::new(name.to_string(), Instant::now()));
+    }
+
+    /// The line a window says after a few seconds without notices from the speaker, put there on purpose (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_live_note(&mut self) {
+        self.status = Some(Status::action(Ok(crate::app::live::no_live())));
+    }
+
+    /// Nothing is waiting to be sent (tests).
+    #[cfg(test)]
+    pub(super) fn clear_pending(&mut self) {
+        self.pending.clear();
+    }
+
+    /// What is waiting to be sent stays waiting, or is sent when it is due again (tests).
+    #[cfg(test)]
+    pub(super) fn keep_pending(&mut self, keep: bool) {
+        self.keep_pending = keep;
+    }
+
+    /// A person moves a slider of Sound (tests): the change is queued, and sent when it is due.
+    #[cfg(test)]
+    pub(super) fn edit_for_test(&mut self, s: Setting, v: Value) {
+        self.edit(s, v);
+    }
+
+    /// A person moves the volume slider (tests).
+    #[cfg(test)]
+    pub(super) fn slide_volume_for_test(&mut self, level: i64) {
+        self.change_volume(Aim::Own, level);
+    }
+
+    /// The limit for the phone's volume keys (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_key_limit(&mut self, limit: Option<i64>) {
+        self.key_limit = limit;
+    }
+
+    /// How loud the main slider says it is (tests).
+    #[cfg(test)]
+    pub(super) fn shown(&self) -> i64 {
+        self.shown_volume()
+    }
+
+    /// One step of the volume, as the minus and the plus take it (tests).
+    #[cfg(test)]
+    pub(super) fn step_for_test(&mut self, delta: i64) {
+        self.step_volume(delta);
+    }
+
+    /// Undo as a tap on it sends it (tests).
+    #[cfg(test)]
+    pub(super) fn undo_for_test(&mut self) {
+        self.send(Cmd::Undo);
+    }
+
+    /// A tap on a profile (tests).
+    #[cfg(test)]
+    pub(super) fn profile_for_test(&mut self, name: &str) {
+        self.send(Cmd::Profile(name.to_string()));
+    }
+
+    /// The line under the controls and whether it is a problem (tests).
+    #[cfg(test)]
+    pub(super) fn status_for_test(&self) -> Option<(String, bool)> {
+        self.status.as_ref().map(|s| match &s.result { Ok(m) => (m.clone(), false), Err(e) => (e.clone(), true) })
+    }
+
+    /// The speaker is read or not, and lost or not, as it is when the room has just opened or went away (tests). Gives back what was read.
+    #[cfg(test)]
+    pub(super) fn pretend_unread(&mut self, unread: bool, lost: bool) -> Option<State> {
+        self.hold_reads = unread || lost;
+        self.lost = lost.then(|| super::Trouble { why: "the speaker is not there".into(), upnp_off: false, not_found: false, details: None });
+        if unread { self.state.take() } else { None }
+    }
+
+    /// Give back what [pretend_unread] took (tests).
+    #[cfg(test)]
+    pub(super) fn give_back_state(&mut self, state: Option<State>) {
+        if state.is_some() {
+            self.state = state;
+        }
+        self.hold_reads = false;
+        self.lost = None;
+    }
+
+    /// Throw the speaker's reads away, or take them again (tests): a level the test made stays what the window shows.
+    #[cfg(test)]
+    pub(super) fn hold_reads_for_test(&mut self, on: bool) {
+        self.hold_reads = on;
+    }
+
+    /// The rules' loop says something, as it does when it switches the sound (tests).
+    #[cfg(test)]
+    pub(super) fn rules_say_for_test(&mut self, said: &str) {
+        let _ = self.auto_say.send(Ok(said.to_string()));
+    }
+
+    /// Take the notice away (tests).
+    #[cfg(test)]
+    pub(super) fn forget_notice(&mut self) {
+        self.notice = None;
+    }
+
+    /// Is the notice up (tests)?
+    #[cfg(test)]
+    pub(super) fn notice_up(&self) -> bool {
+        self.notice.is_some()
+    }
+
+    /// What the small player shows (tests).
+    #[cfg(test)]
+    pub(super) fn mini(&self) -> Option<phone_chrome::Mini> {
+        self.strip.mini()
+    }
+
+    /// What the sound screen's slider for this setting shows, and what is waiting to be sent for it (tests).
+    #[cfg(test)]
+    pub(super) fn sound_level(&self, s: Setting) -> (i64, Option<i64>) {
+        (self.mirror.level(s), self.pending.get(&s).and_then(|(v, _)| if let Value::Level(l) = v { Some(*l) } else { None }))
+    }
+
+    /// Change what the sound screen believes of the speaker, and keep the next read of it from putting it back for a while (tests).
+    #[cfg(test)]
+    pub(super) fn pretend(&mut self, change: impl FnOnce(&mut crate::domain::State)) {
+        change(&mut self.mirror);
+        self.last_edit = Instant::now();
+    }
+
+    /// What is waiting to be sent for a setting (tests).
+    #[cfg(test)]
+    pub(super) fn waiting(&self, s: Setting) -> Option<Value> {
+        self.pending.get(&s).map(|(v, _)| *v)
+    }
+
     pub fn has_read(&self) -> bool {
         self.state.is_some()
     }
@@ -1262,6 +1937,44 @@ impl Session {
         return self.room.running() || self.blind.running();
         #[cfg(not(feature = "measure"))]
         false
+    }
+
+    /// Is a question or a menu open that Back should close first? The questions the window asks (replace the queue, interrupt another app's
+    /// session, close anyway, the restore preview) and a menu that is open (join, move, line-in).
+    pub(super) fn question_open(&self, ctx: &egui::Context) -> bool {
+        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || self.rule_asking.is_open() || self.alarms.question_open() || self.favourites.question_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
+    }
+
+    /// What Back does with an open question: the answer is no, and the person stays on the page. A menu is closed.
+    fn close_question(&mut self, ctx: &egui::Context) {
+        if egui::Popup::is_any_open(ctx) {
+            egui::Popup::close_all(ctx);
+            return;
+        }
+        if self.asking.take().is_some() || self.session_asking.take().is_some() || self.restoring.take().is_some() {
+            return;
+        }
+        // the question about removing a profile: the answer is Keep
+        if self.removing.is_open() {
+            self.removing.close();
+            return;
+        }
+        // the questions of the pages under More: the answer is no
+        if self.rule_asking.is_open() {
+            self.rule_asking.close();
+            return;
+        }
+        if self.alarms.question_open() {
+            self.alarms.close_question();
+            return;
+        }
+        if self.favourites.question_open() {
+            self.favourites.close_question();
+            return;
+        }
+        // a row of the queue that is open on the phone
+        self.queue_panel.close_row();
+        self.quit_asked = false;
     }
 
     /// Is a restore preview open, or a restore running? The rules' switch is not touched then.
@@ -1344,10 +2057,12 @@ impl Session {
         // The phone's volume keys are ours while a speaker is shown and nothing else is changing its volume
         // (a measurement, or the window closing); they move the speaker, and not the phone.
         keys::set_ours(keys_ours(self.state.is_some(), self.closing, self.measuring(), self.announcer.holds_room()), Some(ctx));
-        // Back on the sound screen goes to the room
-        back::set_on_sound(self.nav.screen() == phone::Screen::Sound, Some(ctx));
-        if back::take() {
-            self.nav.back();
+        // Back goes one page back, or closes the question or menu that is open
+        let shell = phone::shell_for(ctx.content_rect().width());
+        let running = self.running();
+        let question = self.question_open(ctx);
+        if phone::take_back(&mut self.nav, shell, running, question, Some(ctx)) == phone::Back::CloseQuestion {
+            self.close_question(ctx);
         }
         let presses = keys::take();
         if presses != 0 {
@@ -1410,6 +2125,7 @@ impl Session {
     }
     fn edit(&mut self, s: Setting, v: Value) {
         let now = Instant::now();
+        self.stamp();
         self.last_edit = now;
         self.pending.insert(s, (v, now));
     }
@@ -1421,6 +2137,7 @@ impl Session {
             return;
         }
         let now = Instant::now();
+        self.stamp();
         self.last_edit = now;
         let undoable = starts_burst(self.last_sent, now);
         self.last_sent = Some(now);
@@ -1458,6 +2175,93 @@ impl Session {
         self.last_edit = Instant::now() - Duration::from_secs(10);
     }
 
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): the rooms and levels the Rooms page shows, which the demo (one room, alone) does not have.
+    /// Called after the reads are taken in, so a read does not put the demo's own state back over it.
+    fn rooms_for_a_picture(&mut self) {
+        if let Some(pic) = super::phone_rooms::picture(&self.looks, self.sp.player()) {
+            // (the reader puts the real state back on every read, so this is said again each frame)
+            self.rooms_page.glance = pic.glance;
+            self.rooms_page.pretend_searching = pic.searching;
+            self.rooms_page.failed = pic.stale;
+            self.picture_no_tv = pic.no_tv;
+            if !self.picture_rooms_open {
+                self.picture_rooms_open = true;
+                self.rooms_page.open = pic.open;
+            }
+            self.line_in_rooms = pic.line_in;
+            if let Some(st) = self.state.as_mut().filter(|_| !pic.together.is_empty()) {
+                st.grouped_with = pic.together;
+            }
+            if let Some((group, rooms)) = pic.levels {
+                self.levels = Some(Levels { group, rooms: rooms.iter().map(|(p, v, _)| (p.clone(), *v)).collect(), fixed: rooms.iter().filter(|(_, _, f)| *f).map(|(p, _, _)| p.uuid.clone()).collect() });
+                self.group_mirror = group;
+                self.room_mirror = rooms.iter().map(|(p, v, _)| (p.uuid.clone(), *v)).collect();
+            } else if pic.unreadable {
+                self.levels = None;
+            }
+            if pic.unreadable || self.levels.is_some() {
+                self.levels_seen = true;
+            }
+            if let Some(key) = pic.working {
+                let said = if key == super::phone_rooms::Key::PauseAll { msg!("window-rooms-working-pause") } else { msg!("window-rooms-working-move") };
+                self.rooms_working = Some((super::phone_rooms::Working { said, key }, Instant::now()));
+            } else {
+                self.rooms_working = None;
+            }
+            if let Some(said) = pic.status {
+                self.status = Some(Status::action(said));
+            }
+            if pic.resume {
+                self.paused_any.store(true, Ordering::SeqCst);
+            }
+            if pic.gone {
+                self.lost = Some(super::Trouble { why: String::new(), upnp_off: false, not_found: false, details: None });
+            }
+        }
+    }
+
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `own` gives the window profiles of its own, which the demo does not keep, and `ask`
+    /// puts up the question about removing the first of them.
+    fn for_a_picture(&mut self) {
+        // `lost`: the speaker can't be reached (the rows that need it are dimmed); set again each frame, as a read that works would clear it
+        if self.looks.iter().any(|l| l == "lost") && self.state.is_some() {
+            self.lost.get_or_insert(super::Trouble { why: "the speaker is not there".into(), upnp_off: false, not_found: false, details: None });
+        }
+        self.strip.for_a_picture(&self.looks);
+        self.queue_panel.for_a_picture(&self.looks);
+        self.alarms.for_a_picture(&self.looks);
+        self.favourites.for_a_picture(&self.looks);
+        // a running announcement holds the room's reads, so it starts only once the first read is in
+        if self.state.is_some() {
+            self.announcer.for_a_picture(&self.looks);
+        }
+        #[cfg(feature = "measure")]
+        {
+            self.seats.for_a_picture(&self.looks);
+            self.blind.for_a_picture(&self.looks);
+            self.room.for_a_picture(&self.looks);
+        }
+        if self.looks.iter().any(|l| l == "rules") {
+            let rule = |words: &[&str]| crate::domain::auto::Rule::parse(words).expect("a rule for a picture");
+            self.auto_file.rules = vec![rule(&["tv", "film"]), rule(&["any", "22:00-07:00", "late"]), rule(&["any", "06:00-09:30", "film"])];
+            if self.looks.iter().any(|l| l == "ruleask") && !self.rule_asking.is_open() {
+                let second = self.auto_file.rules[1].clone();
+                let says = second.says();
+                self.rule_asking.ask_about(&second.to_line(), msg!("window-phone-auto-remove-title"), "", move |_| msg!("window-phone-auto-remove-question", rule = says.as_str()), egui::Id::NULL.with("picture"));
+            }
+        }
+        if self.looks.iter().any(|l| l == "own") {
+            self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
+            if self.looks.iter().any(|l| l == "longname") {
+                self.saved[0] = "word ".repeat(60).trim().to_string();
+            }
+            if self.looks.iter().any(|l| l == "ask") && !self.picture_asked {
+                self.picture_asked = true;
+                self.removing.ask(&self.saved[0], egui::Id::NULL);
+            }
+        }
+    }
+
     /// A tap on plus or minus, or a press of a phone key: go `delta` up or down from wherever the speaker is. What
     /// the window shows moves at once; the speaker says where it really got to when it is done. With a limit for
     /// the keys, a step up stops there, and the speaker's own level decides, not what the window shows.
@@ -1477,6 +2281,7 @@ impl Session {
         let aim = if self.levels.is_some() { Aim::Group } else { Aim::Own };
         self.set_shown_volume(to);
         let now = Instant::now();
+        self.stamp();
         self.last_edit = now;
         let undoable = starts_burst(self.last_sent, now);
         self.last_sent = Some(now);
@@ -1542,13 +2347,18 @@ impl Session {
         if self.pending.is_empty() {
             return;
         }
+        // a test that looks at what is waiting must not find it sent on a slow machine because a frame came late
+        #[cfg(test)]
+        if self.keep_pending {
+            return;
+        }
         let (now, down) = (Instant::now(), ctx.input(|i| i.pointer.any_down()));
         let ready: Vec<Setting> = self.pending.iter().filter(|(_, (_, t))| due(*t, now, down)).map(|(s, _)| *s).collect();
         for s in ready {
             if let Some((v, _)) = self.pending.remove(&s) {
                 let undoable = starts_burst(self.last_sent, now);
                 self.last_sent = Some(now);
-                self.broken |= self.cmd_tx.send(Cmd::Set(s, v, undoable)).is_err();
+                let _ = self.dispatch(Cmd::Set(s, v, undoable));
             }
         }
         if !self.pending.is_empty() {
@@ -1557,9 +2367,54 @@ impl Session {
         }
     }
 
+    /// The worker answered for the Rooms page's button `key`. The working, done or failed line is at the top: the page goes there to show it.
+    pub(super) fn rooms_took(&mut self, key: super::phone_rooms::Key, worked: bool) {
+        if rooms_answered(&key, worked, &mut self.rooms_working, &mut self.rooms_page.joined, &mut self.rooms_page.open.menu) {
+            self.rooms_to_top = self.nav.screen() == phone::Screen::Rooms;
+        }
+    }
+
+    /// A wait that has lasted too long is let go for real: its answer, if it comes at all, is not the page's business any more.
+    fn let_go_of_a_long_wait(&mut self) {
+        if rooms_waiting(&self.rooms_working, Instant::now()).is_none() {
+            self.rooms_working = None;
+        }
+    }
+
+    /// The Rooms page's button `key` started something: the page shows the working line and dims the rest until the answer, and goes to the top to show it.
+    pub(super) fn wait_for_rooms(&mut self, key: super::phone_rooms::Key) {
+        let said = rooms_working_said(&key);
+        self.rooms_working = Some((super::phone_rooms::Working { said, key: key.clone() }, Instant::now()));
+        self.rooms_origin = Some(key);
+        // only the Rooms page has a line up there to show
+        self.rooms_to_top = self.nav.screen() == phone::Screen::Rooms;
+    }
+
     fn send(&mut self, cmd: Cmd) {
+        // a command from anywhere else than the Rooms page's button (which says so right after, in `wait_for_rooms`)
+        self.rooms_origin = None;
         self.last_sent = None; // these keep their own undo step; the next change starts fresh
-        self.broken |= self.cmd_tx.send(cmd).is_err();
+        let _ = self.dispatch(cmd);
+    }
+
+    /// The next change number: every change a person makes takes one, here and nowhere else.
+    fn stamp(&mut self) -> u64 {
+        self.changes += 1;
+        // a notice belongs to the change that made it: any newer change takes it away (and a profile answer that comes late brings none)
+        self.notice = None;
+        self.changes
+    }
+
+    /// The one place every command goes through to the worker, with the number of the change it is.
+    fn dispatch(&mut self, cmd: Cmd) -> Option<Cmd> {
+        let made = self.stamp();
+        match self.cmd_tx.send((made, cmd)) {
+            Ok(()) => None,
+            Err(std::sync::mpsc::SendError((_, cmd))) => {
+                self.broken = true;
+                Some(cmd)
+            }
+        }
     }
 
     /// Say something in the status line: what another app shared couldn't be used.
@@ -1570,9 +2425,17 @@ impl Session {
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Leave> {
         let ctx = ui.ctx().clone();
         let mut fresh = false;
+        #[cfg(test)]
+        if self.hold_reads {
+            while self.state_rx.try_recv().is_ok() {}
+        }
         loop {
             match self.state_rx.try_recv() {
-                Ok(Ok(st)) => {
+                Ok(Ok(mut st)) => {
+                    // a picture of a room in a group (SONOSTUNE_GROUP=Kitchen, only with SONOSTUNE_SHOT): the demo has one room
+                    if let Some(room) = std::env::var_os("SONOSTUNE_SHOT").and_then(|_| std::env::var("SONOSTUNE_GROUP").ok()) {
+                        st.grouped_with = vec![room];
+                    }
                     // joining or leaving a group: what the reader says about levels starts over, so the note doesn't flash
                     if self.state.as_ref().is_none_or(|old| old.grouped_with != st.grouped_with) {
                         self.levels_seen = false;
@@ -1593,6 +2456,7 @@ impl Session {
         while let Ok(list) = self.rooms_rx.try_recv() {
             self.rooms = list;
         }
+        self.for_a_picture();
         // a ceiling changed from the command line shows here too, unless the person is changing it right now
         let seen = self.ceiling_seen.load(Ordering::SeqCst);
         if seen >= 0 && self.ceiling_edit.elapsed() > Duration::from_secs(3) {
@@ -1611,9 +2475,39 @@ impl Session {
         if let Some(line) = crate::app::service::take_asking() {
             self.status = Some(Status::action(Ok(line)));
         }
+        // the answer to what the Rooms page started: only the button that is waiting is let go, and a join that failed is not counted as together
+        self.let_go_of_a_long_wait();
+        while let Ok((key, worked)) = self.rooms_done.try_recv() {
+            self.rooms_took(key, worked);
+        }
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
+        }
+        // the rules' loop reported: when it saved an undo step (a switch) that one is newer than the notice's, and the notice goes. A report
+        // that saved none (a volume ceiling, other news) leaves the notice, and its Undo still works. A notice with no step has no Undo, and keeps
+        // to its 8 seconds.
+        while let Ok(report) = self.auto_rx.try_recv() {
+            if self.notice.as_ref().and_then(|n| n.step.as_ref()).is_some_and(|step| store().undo_id(&self.sp.player().uuid).as_ref() != Some(step)) {
+                self.notice = None;
+            }
+            let _ = self.status_fwd.send(report);
+        }
+        while let Ok((name, said, made, step)) = self.profile_rx.try_recv() {
+            self.saved = saved_profiles();
+            if made == self.changes {
+                self.status = Some(Status::profile_applied(said));
+                self.notice = Some(super::phone_playing::Notice::new(name, Instant::now()).with_step(step));
+            } else if !self.status.as_ref().is_some_and(|s| s.result.is_err()) {
+                // the answer came after something newer was done: it says what it did, but is no news and never covers a problem
+                self.status = Some(Status::profile_applied(said));
+            }
+        }
+        if let Some(left) = self.notice.as_ref().map(|n| n.left(Instant::now())) {
+            match left {
+                Some(d) => ctx.request_repaint_after(d),
+                None => self.notice = None,
+            }
         }
         while let Ok(done) = self.volume_rx.try_recv() {
             self.volume_said(done);
@@ -1675,10 +2569,14 @@ impl Session {
             }
         }
 
+        self.rooms_for_a_picture();
         while let Ok(ask) = self.ask_rx.try_recv() {
             self.asking = Some(ask);
         }
         self.replace_dialog(&ctx);
+        if let Some(name) = self.removing.dialog(&ctx) {
+            self.send(Cmd::Remove(name));
+        }
         while let Ok(ask) = self.session_rx.try_recv() {
             self.session_asking = Some(ask);
         }
@@ -1704,9 +2602,8 @@ impl Session {
                 crate::app::incoming::Answer::Play(thing) => {
                     self.last_sent = None;
                     // the worker is gone: the share is not lost, and the window says it broke as for any other command
-                    if let Err(std::sync::mpsc::SendError(Cmd::PlayShared(thing))) = self.cmd_tx.send(Cmd::PlayShared(thing)) {
+                    if let Some(Cmd::PlayShared(thing)) = self.dispatch(Cmd::PlayShared(thing)) {
                         crate::app::incoming::give_back(thing);
-                        self.broken = true;
                     }
                 }
                 // a scanned profile is saved like an import, under the name it came with
@@ -1734,12 +2631,43 @@ impl Session {
         if shell != Shell::Phone {
             self.pinned(ui, self.state.is_some() && !busy && !self.closing);
         }
+        // Playing draws its own loading, and its own line for a speaker that went away
+        let on_player = shell == Shell::Phone && self.nav.screen() == phone::Screen::Playing && !self.measuring() && !self.closing;
+        if shell == Shell::Phone && self.nav.screen() == phone::Screen::Sound && !self.measuring() && self.state.is_some() {
+            egui::Panel::top("sound-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.sound_header(ui));
+        }
+        // the queue's way back and heading stay at the top too: its rows scroll under them, not up to the status bar
+        if shell == Shell::Phone && self.nav.screen() == phone::Screen::Queue && !self.measuring() && self.state.is_some() {
+            phone_chrome::set_back(&ctx, phone::Screen::Queue.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
+            egui::Panel::top("queue-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.queue_panel.phone_title(ui));
+        }
+        // the pages under More and Sleep keep their way back and heading at the top the same way
+        let page = self.nav.screen();
+        if shell == Shell::Phone && page.fixed_heading() && !self.measuring() && self.state.is_some() {
+            phone_chrome::set_back(&ctx, page.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
+            egui::Panel::top("page-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+                phone_chrome::screen_title(ui, &page.title());
+                ui.add_space(8.0);
+            });
+        }
         // each phone screen keeps its own place in the scroll
         let mut area = egui::ScrollArea::vertical().id_salt(self.nav.screen() as u8).auto_shrink([false, false]);
+        if shell == Shell::Phone {
+            // a small window with a tall heading (the largest text) must not push the page past the bar: the scroll takes what is left
+            area = area.min_scrolled_height(0.0);
+        }
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
         }
-        area.show(ui, |ui| {
+        // used up on whatever page is open: a page the person left is not scrolled when they come back
+        if std::mem::take(&mut self.rooms_to_top) && self.nav.screen() == phone::Screen::Rooms {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        let show = |ui: &mut egui::Ui| {
+        let out = area.show(ui, |ui| {
+            if shell == Shell::Phone {
+                phone_widgets::keep_flinging(ui);
+            }
             if self.header(ui, busy || self.closing, shell) {
                 leave = Some(Leave::SwitchRoom);
             }
@@ -1761,24 +2689,27 @@ impl Session {
             if self.closing {
                 ui.disable();
             }
-            if let Some(e) = &self.lost {
+            if let Some(e) = self.lost.as_ref().filter(|_| !on_player) {
                 ui.label(RichText::new(e.lost_text()).color(PAPER)).on_hover_text(&e.why);
                 ui.add_space(6.0);
             }
-            if self.state.is_none() {
+            if self.state.is_none() && !on_player {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(mono(msg!("window-reading-speaker")));
                 });
                 return;
             }
+            self.service_left_ui(ui);
             if shell == Shell::Phone {
-                self.phone_parts(ui, busy);
+                if let Some(to) = self.phone_parts(ui, busy) {
+                    leave = Some(to);
+                }
                 return;
             }
             // the buttons stay off while a measurement plays its noise
             let card = self.card();
-            ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card));
+            ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card, false));
             ui.add_enabled_ui(!busy, |ui| self.grouping(ui));
             self.hud(ui);
             ui.add_enabled_ui(!busy, |ui| {
@@ -1790,7 +2721,7 @@ impl Session {
                 // the demo has no favourites and no music servers to show
                 if crate::adapters::demo::active() {
                     ui.add_space(8.0);
-                    ui.label(mono(msg!("window-demo-no-music")));
+                    ui.label(prose(msg!("window-demo-no-music")));
                     ui.add_space(8.0);
                 } else {
                     self.favourites.ui(ui);
@@ -1808,10 +2739,24 @@ impl Session {
                 }
             });
             #[cfg(feature = "measure")]
-            self.measure_parts(ui);
+            self.measure_parts(ui, true);
             #[cfg(feature = "measure")]
             self.start_wanted(&ctx, restoring);
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
+        });
+        if shell == Shell::Phone {
+            #[cfg(test)]
+            {
+                self.scrolled_to = out.state.clamped_offset().y;
+            }
+            phone_widgets::scroll_fade(ui, out.inner_rect, out.state.clamped_offset().y, out.content_size.y);
+        }
+        };
+        // a screen reader is told that the page is cut off at its edges: what is scrolled out of sight (under the bar and the small player on the
+        // phone, under the system bars on a phone turned sideways) is not offered as there. The computer's window says so too: it costs nothing
+        ui.scope_builder(egui::UiBuilder::new().id_salt("clipped-page"), |ui| {
+            phone_chrome::cut_off_at_the_edges(ui);
+            show(ui)
         });
 
         self.sync_auto(&ctx, false);
@@ -1851,8 +2796,9 @@ impl Session {
 
     /// Returns true when "switch room" was pressed.
     fn header(&mut self, ui: &mut egui::Ui, busy: bool, shell: Shell) -> bool {
+        // the phone's page has no header of its own: Playing starts with the room's name, the other pages with their name
         if shell == Shell::Phone {
-            return self.phone_header(ui, busy);
+            return false;
         }
         let mut switch = false;
         let mut everywhere = None;
@@ -1890,66 +2836,61 @@ impl Session {
         pressed
     }
 
-    /// The phone's top: the room's name, and the list of rooms one tap away.
-    fn phone_header(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
-        let mut switch = false;
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let r = ui.add_enabled_ui(!busy, |ui| toggle(ui, &msg!("window-phone-rooms"), false)).inner;
-                switch = r.on_hover_text(msg!("window-switch-room-tip")).clicked();
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(big(clean_text(&self.sp.player().room), 20.0)).truncate());
-                });
-            });
-        });
-        // side by side when they fit, one above the other on a narrow screen
-        let mut everywhere = None;
-        if ui.available_width() >= 360.0 {
-            ui.horizontal(|ui| everywhere = self.everywhere_buttons(ui, busy));
-        } else {
-            ui.vertical(|ui| everywhere = self.everywhere_buttons(ui, busy));
-        }
-        if let Some(cmd) = everywhere {
-            self.send(cmd);
-        }
-        ui.add_space(6.0);
-        switch
+    /// What the window is doing to the speaker, as the phone screens need to know it.
+    fn running(&self) -> phone::Running {
+        phone::Running { measuring: self.measuring(), automatic: self.auto_file.on || self.autopilot.is_some(), clock: clock::may_be_late().is_some() }
     }
 
-    /// One screen of the room on a phone. What is on it comes from `phone::parts`.
-    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) {
-        let running = phone::Running { measuring: self.measuring(), automatic: self.auto_file.on || self.autopilot.is_some(), clock: clock::may_be_late().is_some() };
-        for part in phone::parts(self.nav.screen(), running) {
-            match part {
-                Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
-                Part::NowPlaying => {
-                    let card = self.card();
-                    ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card)).response
-                }
-                Part::Hud => {
-                    self.hud(ui);
-                    ui.response()
-                }
-                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.volume(ui))).response,
-                Part::SoundButton => {
-                    ui.add_space(14.0);
-                    if phone::wide_button(ui, &msg!("window-phone-sound")).on_hover_text(msg!("window-phone-sound-tip")).clicked() {
-                        self.nav.open_sound();
+    /// One screen of the room on a phone. What is on it comes from `phone::parts`. True when the person asked for another room.
+    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) -> Option<Leave> {
+        let mut leave = None;
+        // a page under More, and the queue, have a way back at the top, drawn with their heading
+        let page = self.nav.screen();
+        // the report is made again each time the page is opened
+        if page != phone::Screen::Check {
+            self.check_page = None;
+        }
+        phone_chrome::set_back(ui.ctx(), page.has_back_arrow().then(|| self.nav.back_target()).flatten().and_then(|to| to.back_name()));
+        for part in phone::parts(page, self.running()) {
+            // each block has its own ids: a block that comes or goes (own profiles, a slider that appears) must not shift the ids of what
+            // follows, or the keyboard closes under a text box
+            ui.push_id(*part as u8, |ui| match part {
+                Part::Player => {
+                    if self.phone_player(ui, busy) {
+                        leave = Some(Leave::SwitchRoom);
                     }
                     ui.response()
                 }
-                Part::Lists => {
-                    let offer = phone::Offer { favourites: !crate::adapters::demo::active(), sleep: self.strip.can_sleep() };
-                    for screen in phone::lists(offer) {
-                        let (label, tip) = phone::list_labels(screen);
-                        if phone::wide_button(ui, &label).on_hover_text(tip).clicked() {
-                            self.nav.open(screen);
-                        }
+                Part::RoomsPage => {
+                    if let Some(to) = ui.add_enabled_ui(!busy, |ui| self.phone_rooms(ui)).inner {
+                        leave = Some(to);
                     }
                     ui.response()
                 }
-                Part::FavouritesList => ui.add_enabled_ui(!busy, |ui| self.favourites.phone_ui(ui)).response,
+                Part::MoreList => {
+                    self.alarms.count_is_drawn();
+                    self.phone_more(ui);
+                    ui.response()
+                }
+                Part::LanguageList => {
+                    self.phone_language(ui);
+                    ui.response()
+                }
+                Part::CheckReport => {
+                    self.phone_check(ui);
+                    ui.response()
+                }
+                // the form may be dimmed, but a running announcement can always be stopped: only the button that starts one is held back
+                Part::SayForm => {
+                    let held_back = busy || self.lost.is_some();
+                    ui.scope(|ui| self.phone_say(ui, held_back)).response
+                }
+                Part::FavouritesList => {
+                    let room = clean_text(&self.sp.player().room);
+                    ui.add_enabled_ui(!busy, |ui| self.favourites.phone_ui(ui, &room)).response
+                }
                 Part::SleepTimer => ui.add_enabled_ui(!busy, |ui| self.strip.phone_sleep(ui)).response,
+                Part::FadeByHand => ui.add_enabled_ui(!busy, |ui| self.strip.phone_fade(ui)).response,
                 Part::AlarmList => ui
                     .add_enabled_ui(!busy, |ui| {
                         if let Some(m) = self.alarms.phone_ui(ui) {
@@ -1957,34 +2898,54 @@ impl Session {
                         }
                     })
                     .response,
-                Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_ui(ui)).response,
-                Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.profiles(ui))).response,
+                Part::QueueList => ui.add_enabled_ui(!busy, |ui| self.queue_panel.phone_list(ui)).response,
+                Part::SoundProfiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_sound_profiles(ui))).response,
+                Part::YourProfiles => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_profiles(ui))).response,
+                Part::Limits => ui.add_enabled_ui(!busy, |ui| self.phone_limits(ui)).response,
                 Part::Automatic => ui.add_enabled_ui(!busy, |ui| self.phone_automatic(ui)).response,
                 Part::Clock => ui.add_enabled_ui(!busy, |ui| self.phone_clock(ui)).response,
-                Part::Undo => {
-                    ui.add_space(10.0);
-                    let held = self.announcer.holds_room();
-                    let undo = ui.add_enabled_ui(!held, |ui| phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip"))).inner;
-                    if held {
-                        undo.clone().on_disabled_hover_text(msg!("window-announcing-hold"));
-                    }
-                    if undo.clicked() {
-                        self.send(Cmd::Undo);
-                    }
-                    ui.response()
-                }
-                Part::Back => {
-                    if phone::wide_button(ui, &msg!("window-phone-back")).clicked() {
-                        self.nav.back();
-                    }
-                    ui.response()
-                }
-                Part::Eq => ui.add_enabled_ui(!busy, |ui| self.eq(ui)).response,
-                Part::Modes => ui.add_enabled_ui(!busy, |ui| self.modes(ui)).response,
+                // the one place where the phone's own controls are chosen: the computer's window never comes through here (see `phone_widgets`)
+                Part::Eq => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_eq(ui))).response,
+                Part::Modes => ui.add_enabled_ui(!busy, |ui| self.held_while_announcing(ui, |p, ui| p.phone_modes(ui))).response,
                 Part::Measurement => {
                     #[cfg(feature = "measure")]
                     {
-                        self.measure_parts(ui);
+                        // a measurement that runs takes the window over, with its own heading; the page has the screen's title otherwise
+                        if self.blind.running() {
+                            // a blind test that runs is the whole page: no introduction to measuring, no button that measures
+                            self.blind.phone_running_ui(ui);
+                        } else if self.running().measuring {
+                            // and a measurement that runs shows no blind test
+                            if let Some(st) = &self.state {
+                                self.room.ui(ui, &self.sp, st, false, true);
+                            }
+                            if let Some(s) = self.room.take_try() {
+                                self.send(Cmd::TrySuggestion(s));
+                            }
+                        } else {
+                            self.phone_measure(ui);
+                        }
+                        let (ctx, restoring) = (ui.ctx().clone(), self.restoring());
+                        self.start_wanted(&ctx, restoring);
+                    }
+                    ui.response()
+                }
+                Part::MeasureRows => {
+                    #[cfg(feature = "measure")]
+                    self.phone_measure_rows(ui);
+                    ui.response()
+                }
+                Part::SeatsBody => {
+                    #[cfg(feature = "measure")]
+                    self.seats.phone_ui(ui);
+                    ui.response()
+                }
+                Part::BlindBody => {
+                    #[cfg(feature = "measure")]
+                    {
+                        if let Some(st) = &self.state {
+                            self.blind.phone_ui(ui, &self.sp, st, self.room.running() || self.room.setting_sub());
+                        }
                         let (ctx, restoring) = (ui.ctx().clone(), self.restoring());
                         self.start_wanted(&ctx, restoring);
                     }
@@ -1992,146 +2953,260 @@ impl Session {
                 }
                 Part::Status => {
                     ui.add_space(8.0);
-                    super::status_line(ui, &self.status);
+                    if self.nav.screen() == phone::Screen::Rooms {
+                        super::status_line_sized(ui, &self.status, 14.0, Some(PAPER));
+                    } else {
+                        super::status_line(ui, &self.status);
+                    }
                     ui.response()
                 }
-            };
+            });
         }
+        phone_chrome::set_back(ui.ctx(), None);
+        if phone_chrome::back_pressed(ui.ctx()) {
+            self.nav.back();
+        }
+        leave
     }
 
-    /// Only the switch of automatic profiles (the rules are made on a computer for now): it says whether they follow
-    /// the speaker, and turns them off or on.
-    fn phone_automatic(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-auto"), None);
-        let on = self.auto_file.on && !self.auto_refused;
-        ui.label(mono(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }));
-        let label = if on { msg!("window-phone-auto-off") } else { msg!("window-phone-auto-on") };
-        if phone::wide_button(ui, &label).on_hover_text(msg!("window-auto-switch-tip")).clicked() {
-            // pressing it is a new try, here
-            self.auto_refused = false;
-            let result = auto::set_switch(&*self.auto_store, !on);
-            self.status = Some(Status::action(result.map_err(|e| e.to_string())));
-            self.sync_auto(ui.ctx(), true);
+    /// What the Rooms page shows, from what the speakers said, and what was pressed on it. `Some` when the person picked another room.
+    fn phone_rooms(&mut self, ui: &mut egui::Ui) -> Option<Leave> {
+        use super::phone_rooms as pr;
+        let ctx = ui.ctx().clone();
+        self.rooms_page.poll(&ctx, &self.sp, false);
+        let me = self.sp.player().clone();
+        let lost = self.lost.is_some();
+        let here_group = self.state.as_ref().map(|s| s.grouped_with.clone()).unwrap_or_default();
+        let members = crate::app::room_list::members(&me, &here_group, &self.rooms_page.glance, &self.rooms, &self.rooms_page.joined, lost);
+        let lines = pr::lines_of(&members);
+        let own_line_in = self.state.as_ref().is_some_and(|s| s.caps.line_in);
+        // a room that can't be reached has nothing to do: its actions would all fail
+        let mut actions = if lost { pr::Actions::default() } else { pr::actions_from(&me.uuid, &lines, &crate::app::room_list::choices(&members, &me.uuid, &self.line_in_rooms, self.strip.can_move()), own_line_in) };
+        actions.tv = self.state.as_ref().is_some_and(|s| s.caps.tv) && !self.picture_no_tv;
+        let grouped = !here_group.is_empty();
+        let volume = rooms_volume(self.levels.as_ref(), self.group_mirror, &self.room_mirror, grouped, self.levels_seen, self.mirror.volume);
+        let held = self.announcer.holds_room();
+        let model = pr::Model {
+            here: me.uuid.clone(),
+            pause_all: pause_everywhere_shown(crate::adapters::demo::active(), lines.len()),
+            resume_all: self.paused_any.load(Ordering::SeqCst),
+            searching: self.rooms_page.searching(),
+            lines,
+            actions,
+            volume,
+            volume_held: held,
+            stale: self.rooms_page.failed,
+            working: rooms_waiting(&self.rooms_working, Instant::now()),
+        };
+        let reply = pr::show(ui, &model, &mut self.rooms_page.open);
+        let to_do = rooms_do(&reply);
+        if to_do.look_now {
+            self.rooms_page.poll(&ctx, &self.sp, true);
         }
+        if let Some(id) = to_do.joined {
+            self.rooms_page.joined_room(id);
+        }
+        for cmd in to_do.cmds {
+            self.send(cmd);
+        }
+        if let Some(key) = reply.key.clone() {
+            self.wait_for_rooms(key);
+        }
+        if to_do.look_soon {
+            self.rooms_page.look_soon();
+        }
+        if !held {
+            if let Some(v) = reply.group_volume {
+                self.set_shown_volume(v);
+                self.change_volume(Aim::Group, v);
+            }
+            if let Some((id, v)) = reply.room_volume {
+                let room = self.levels.as_ref().and_then(|l| l.rooms.iter().find(|(p, _)| p.uuid == id).map(|(p, _)| p.clone()));
+                if let Some(room) = room {
+                    self.room_mirror.insert(id, v);
+                    self.change_volume(Aim::Room(room), v);
+                }
+            }
+            if let Some(v) = reply.this_room_volume {
+                self.mirror.volume = v;
+                self.change_volume(Aim::Own, v);
+            }
+            if reply.level_all {
+                let level = self.group_mirror;
+                self.room_mirror.values_mut().for_each(|v| *v = level);
+                self.last_edit = Instant::now();
+                self.send(Cmd::LevelAll(level));
+            }
+        }
+        // another room: control it, and go to Playing there
+        reply.switch.and_then(|id| room_picked(&id, &self.rooms_page.glance.iter().map(|l| l.room.clone()).collect::<Vec<_>>(), &self.rooms)).map(Leave::Room)
     }
 
-    /// Clock rules on the phone (#88): they run with the app closed, while the phone is at home. Only where the phone
-    /// can schedule alarms. The rules, a form for a new one, and the ones that did not run while the phone was away.
-    fn phone_clock(&mut self, ui: &mut egui::Ui) {
-        let Some(late) = clock::may_be_late() else { return };
-        ui.add_space(12.0);
-        section(ui, &msg!("window-clock-title"), None);
-        ui.label(mono(msg!("window-clock-where")));
-        ui.label(mono(msg!("window-clock-only")));
-        ui.label(mono(if late { msg!("window-clock-late") } else { msg!("window-clock-exact") }));
-        let mut result: Option<crate::R<String>> = None;
-        let mut changed = false;
-        // what did not run while the phone was away: never applied by itself
-        if !self.clock_missed.is_empty() {
-            ui.add_space(6.0);
-            ui.label(mono(msg!("window-clock-missed")).color(PAPER));
-            for w in self.clock_missed.clone() {
-                ui.label(mono(w.text.clone()));
-                let mut done = false;
-                if w.due_now {
-                    if phone::wide_button(ui, &msg!("window-clock-apply-now")).clicked() {
-                        let (sp, say, ctx) = (self.sp.clone(), self.auto_say.clone(), ui.ctx().clone());
-                        let (minute, now) = (local_minute(), crate::app::recover::unix_now());
-                        thread::spawn(move || {
-                            let out = clock::apply_missed(&*sp, &*store(), minute, now, w.at, w.minute);
-                            let _ = say.send(match out {
-                                clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => Err(m),
-                                other => Ok(other.message()),
-                            });
-                            ctx.request_repaint();
-                        });
-                        done = true;
-                    }
-                    if phone::wide_button(ui, &msg!("window-clock-skip")).clicked() {
-                        result = Some(clock::skip(&*self.auto_store, w.at, w.minute));
-                        done = true;
-                    }
-                } else {
-                    ui.label(mono(msg!("window-clock-over")));
-                    if phone::wide_button(ui, &msg!("window-clock-dismiss")).clicked() {
-                        let _ = clock::skip(&*self.auto_store, w.at, w.minute);
-                        done = true;
-                    }
-                }
-                if done {
-                    self.clock_missed.retain(|m| (m.at, m.minute) != (w.at, w.minute));
-                }
+    /// What Playing shows, from what the speaker said, and what was pressed on it. True when the person asked for another room.
+    fn phone_player(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
+        use super::phone_playing as pp;
+        let track = self.strip.track();
+        let lost = self.lost.is_some();
+        let read = self.state.is_some();
+        let tv = track.as_ref().is_some_and(|t| t.is_tv);
+        let look = pp::look_of(lost, read, tv, track.is_some());
+        let st = self.state.clone();
+        let muted = st.as_ref().is_some_and(|s| s.mute);
+        let mut chips: Vec<String> = Vec::new();
+        if let Some(st) = &st {
+            chips.push(match st.trueplay {
+                Trueplay::On => msg!("window-trueplay-on"),
+                Trueplay::Off => msg!("window-trueplay-off"),
+                Trueplay::NotTuned => msg!("window-trueplay-not-tuned"),
+            });
+            if tv && st.night {
+                chips.insert(0, msg!("window-mode-night"));
             }
         }
-        // the clock rules we have, each with a way to take it away
-        ui.add_space(6.0);
-        let mine: Vec<(usize, String)> = self.auto_file.rules.iter().enumerate().filter(|(_, r)| crate::domain::clock::is_clock(r)).map(|(i, r)| (i + 1, r.says())).collect();
-        if mine.is_empty() {
-            ui.label(mono(msg!("window-clock-none")));
-        }
-        for (number, says) in &mine {
-            ui.label(mono(says.clone()));
-            if phone::wide_button(ui, &msg!("window-auto-remove")).clicked() {
-                let r = auto::remove(&*self.auto_store, &number.to_string());
-                changed = r.is_ok();
-                if changed {
-                    // a profile this rule holds goes back at once, not at the next alarm
-                    let (sp, say, ctx) = (self.sp.clone(), self.auto_say.clone(), ui.ctx().clone());
-                    let (minute, now) = (local_minute(), crate::app::recover::unix_now());
-                    thread::spawn(move || {
-                        match clock::put_back_if_over(&*sp, &*store(), minute, now) {
-                            clock::Outcome::PutBack(m) => drop(say.send(Ok(m))),
-                            clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => drop(say.send(Err(m))),
-                            _ => {}
-                        }
-                        ctx.request_repaint();
-                    });
-                }
-                result = Some(r);
+        let first = match (&track, &st) {
+            (Some(t), Some(st)) if t.is_tv => {
+                let (word, _, line) = hud_words(st);
+                if line.is_empty() { word } else { line }
             }
+            (Some(t), _) => t.source.clone(),
+            _ => String::new(),
+        };
+        let source_line = std::iter::once(first).chain(chips).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(super::phone_playing::CHIP_GAP);
+        let mates: Vec<String> = st.as_ref().map(|s| s.grouped_with.iter().map(|m| clean_text(m)).collect()).unwrap_or_default();
+        let held = self.announcer.holds_room();
+        let fixed = self.mirror.caps.fixed_volume;
+        let grouped = self.levels.is_some();
+        let volume = if fixed {
+            Err(msg!("window-volume-fixed"))
+        } else if self.levels.as_ref().is_some_and(|l| !l.group_can_change()) {
+            Err(msg!("window-volume-fixed-group"))
+        } else {
+            Ok(pp::Volume { name: if grouped { msg!("window-section-volume-group") } else { msg!("window-section-volume") }, value: self.shown_volume(), muted })
+        };
+        let mut profiles: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        profiles.extend(self.saved.iter().cloned());
+        let length = track.as_ref().and_then(|t| t.length);
+        let mut model = pp::Model {
+            look,
+            room: clean_text(&self.sp.player().room),
+            group_line: (!mates.is_empty()).then(|| msg!("window-plays-together", rooms = crate::i18n::list_and(&mates))),
+            lost: self.lost.as_ref().map(|e| e.lost_text()),
+            // what a profile tap did is said by the notice on this screen, and by the status line on Sound
+            status: playing_status(&self.status),
+            notice: self.notice.as_ref().map(|n| msg!("window-profile-changed", name = n.name.as_str())),
+            undo_enabled: !held,
+            undo_offered: self.notice.as_ref().is_some_and(|n| n.step.is_some()),
+            title: track.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
+            by: track.as_ref().map(|t| t.by.clone()).unwrap_or_default(),
+            source_line,
+            cover: track.as_ref().and_then(|t| t.cover),
+            progress: track.as_ref().filter(|t| !t.is_tv).and_then(|t| {
+                let (pos, len) = (t.position?, t.length.filter(|l| !l.is_zero())?);
+                Some(pp::Progress { fraction: crate::domain::strip::fraction(Some(pos), Some(len)).unwrap_or(0.0), position: crate::domain::now::clock(pos), length: crate::domain::now::clock(len), seek: t.buttons.seek })
+            }),
+            transport: track.as_ref().filter(|t| !t.is_tv && t.buttons.play_pause).map(|t| pp::Transport { previous: t.buttons.previous, next: t.buttons.next, playing: t.buttons.playing }),
+            volume,
+            profiles,
+            moving: pp::moving(track.as_ref().is_some_and(|t| t.buttons.playing), lost, track.as_ref().is_some_and(|t| t.stale)),
+            stale: track.as_ref().is_some_and(|t| t.stale),
+            enabled: !busy && !held && look != pp::Look::Gone && look != pp::Look::Loading,
+            tv_check: st.as_ref().filter(|_| tv).and_then(crate::app::atmos::why).map(|w| (w.summary, w.causes)),
+            tv_check_open: self.tv_check_open,
+        };
+        pp::look_for_picture(&mut model, &self.looks);
+        let reply = pp::gate(pp::show(ui, &model), held);
+        let mut switch_room = false;
+        if reply.rooms {
+            self.nav.open(phone::Screen::Rooms);
         }
-        // a new one: two times and a profile
-        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
-        names.extend(self.saved.iter().cloned());
-        if self.auto_profile.is_empty() {
-            self.auto_profile = names[0].clone();
+        if reply.queue {
+            self.nav.open(phone::Screen::Queue);
         }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(mono(msg!("window-auto-between")));
-            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("21:00").desired_width(54.0));
-            ui.label(mono(msg!("window-auto-and")));
-            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("23:00").desired_width(54.0));
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(mono(msg!("window-auto-use")));
-            for n in &names {
-                if toggle(ui, n, self.auto_profile == *n).clicked() {
-                    self.auto_profile = n.clone();
+        if reply.favourites {
+            self.nav.open(phone::Screen::Favourites);
+        }
+        if reply.previous {
+            self.strip.press_action(crate::app::playback::Action::Previous);
+        }
+        if reply.next {
+            self.strip.press_action(crate::app::playback::Action::Next);
+        }
+        if reply.toggle {
+            self.strip.toggle_play();
+        }
+        if let (Some(f), Some(len)) = (reply.seek, length) {
+            self.strip.press_action(crate::app::playback::Action::Seek(crate::domain::strip::seek_target(f, len)));
+        }
+        // the minus and the plus: one step from where the speaker is, stopping at the limit for the keys, as they did before
+        if let Some(d) = reply.step {
+            self.step_volume(d * STEP);
+        }
+        if let Some(v) = reply.volume {
+            if self.levels.is_some() {
+                let before = self.group_mirror;
+                self.group_mirror = v;
+                for r in self.room_mirror.values_mut() {
+                    *r = scaled(*r, before, v);
                 }
-            }
-        });
-        if phone::wide_button(ui, &msg!("window-clock-add")).on_hover_text(msg!("window-clock-add-tip")).clicked() {
-            // a rule with no times would always fit: that is not a clock rule
-            let r = if self.auto_from.trim().is_empty() || self.auto_to.trim().is_empty() {
-                Err(msg!("window-clock-need-times").into())
+                self.change_volume(Aim::Group, v);
             } else {
-                auto::add_from_form(&*self.auto_store, Trigger::Any, &self.auto_from, &self.auto_to, &self.auto_profile)
-            };
-            if r.is_ok() {
-                self.auto_from.clear();
-                self.auto_to.clear();
-                changed = true;
+                self.mirror.volume = v;
+                self.change_volume(Aim::Own, v);
             }
-            result = Some(r);
         }
-        if let Some(r) = result {
-            self.status = Some(Status::action(r.map_err(|e| e.to_string())));
-            self.sync_auto(ui.ctx(), true);
+        if let Some(name) = reply.profile.filter(|_| !held) {
+            self.send(Cmd::Profile(name));
         }
-        if changed {
-            // the next alarm moves, and the first clock rule asks for the "Alarms & reminders" access
-            clock::rules_changed();
+        if reply.undo {
+            // the notice's Undo is for the step its profile made: if another change saved a newer one meanwhile, it says so and does nothing
+            let step = self.notice.as_ref().and_then(|n| n.step.clone());
+            self.send(Cmd::UndoStep(step));
+        }
+        if reply.toggle_check {
+            self.tv_check_open = !self.tv_check_open;
+        }
+        if reply.choose_room {
+            switch_room = true;
+        }
+        switch_room
+    }
+
+    /// The bar at the bottom and the small player above it, outside the page: they reach the edges of the window, and the page ends where
+    /// they start. Called before the page is drawn, so the page is what is left. Nothing on the computer's window, and nothing while a
+    /// measurement takes the window over or the keyboard is up (see `shell::chrome`).
+    pub fn chrome(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let shell = phone::shell_for(ctx.content_rect().width());
+        let insets = shell::insets(&ctx);
+        let song = self.strip.mini();
+        let on = shell::chrome(shell, self.measuring(), insets.keyboard_up(), self.nav.screen() == phone::Screen::Playing, song.is_some());
+        if !on.bar {
+            return;
+        }
+        shell::set_chrome(&ctx, on);
+        let layout = shell::layout(ctx.content_rect(), insets, on);
+        let (from, to) = (layout.content.left(), layout.content.right());
+        let bar = layout.bar.expect("a bar was asked for");
+        let mut tapped = None;
+        egui::Panel::bottom("phone-bar").exact_size(bar.height()).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+            tapped = phone_chrome::bar(ui, ui.max_rect(), from, to, self.nav.screen().tab());
+        });
+        let mut reply = phone_chrome::MiniReply::Nothing;
+        if let (Some(mini), Some(rect)) = (song, layout.mini) {
+            // the speaker is not touched while it is being put back or measured, or while an announcement holds the room
+            let enabled = shell::mini_enabled(self.closing, self.measuring(), self.restoring(), self.announcer.holds_room());
+            egui::Panel::bottom("phone-mini").exact_size(rect.height()).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+                let ground = ui.max_rect();
+                reply = phone_chrome::mini_player(ui, ground, egui::Rect::from_min_max(egui::pos2(from, ground.top()), egui::pos2(to, ground.bottom())), &mini, enabled);
+            });
+        }
+        if let Some(tab) = tapped {
+            self.nav.select(tab);
+        }
+        match reply {
+            phone_chrome::MiniReply::Open => self.nav.select(phone::Tab::Playing),
+            phone_chrome::MiniReply::Toggle => self.strip.toggle_play(),
+            phone_chrome::MiniReply::Nothing => {}
         }
     }
 
@@ -2162,7 +3237,7 @@ impl Session {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if !mates.is_empty() {
-                ui.label(mono(msg!("window-plays-together", rooms = mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>().join(", "))).color(PAPER));
+                ui.label(mono(msg!("window-plays-together", rooms = crate::i18n::list_and(&mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>()))).color(PAPER));
                 if toggle(ui, &msg!("window-leave-group"), false).on_hover_text(msg!("window-leave-group-tip")).clicked() {
                     cmd = Some(Cmd::Ungroup);
                 }
@@ -2176,7 +3251,7 @@ impl Session {
                         }
                     }
                     ui.separator();
-                    ui.label(mono_sized(msg!("window-join-note"), 10.0).color(MUTED));
+                    ui.label(prose_sized(msg!("window-join-note"), 12.0).color(MUTED));
                 })
                 .response
                 .on_hover_text(msg!("window-join-tip"));
@@ -2190,7 +3265,7 @@ impl Session {
                         }
                     }
                     ui.separator();
-                    ui.label(mono_sized(msg!("window-move-note"), 10.0).color(MUTED));
+                    ui.label(prose_sized(msg!("window-move-note"), 12.0).color(MUTED));
                 })
                 .response
                 .on_hover_text(msg!("window-move-tip"));
@@ -2208,7 +3283,7 @@ impl Session {
                         }
                     }
                     ui.separator();
-                    ui.label(mono_sized(msg!("window-line-in-note"), 10.0).color(MUTED));
+                    ui.label(prose_sized(msg!("window-line-in-note"), 12.0).color(MUTED));
                 })
                 .response
                 .on_hover_text(msg!("window-line-in-tip"));
@@ -2278,6 +3353,7 @@ impl Session {
         while_held(ui, held, |ui| part(self, ui));
     }
 
+    /// The computer's volume block. The phone has its own: the one slider on Playing, and each room's on the Rooms page.
     fn volume(&mut self, ui: &mut egui::Ui) {
         // in a group the main slider is the group's, and each room has its own underneath
         if let Some(rooms) = self.levels.as_ref().map(|l| l.rooms.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
@@ -2311,7 +3387,7 @@ impl Session {
         // grouped, but a level couldn't be read: this slider is this room's own, and the person should know
         let grouped = self.state.as_ref().is_some_and(|st| !st.grouped_with.is_empty());
         if grouped && self.levels_seen {
-            ui.label(mono(msg!("window-volume-this-room-only")).color(MUTED));
+            ui.label(prose(msg!("window-volume-this-room-only")).color(MUTED));
         }
     }
 
@@ -2335,6 +3411,75 @@ impl Session {
             }
         }
     }
+
+    /// The last block of the phone's Sound: the highest volume for this room, and (on a phone) how far the volume keys may go.
+    fn phone_limits(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-volume"), None);
+        let tip = if cfg!(target_os = "android") { msg!("window-ceiling-tip-phone") } else { msg!("window-ceiling-tip") };
+        let on = self.ceiling.is_some();
+        if phone_widgets::switch(ui, &msg!("window-ceiling"), on).on_hover_text(tip).clicked() {
+            // a little above where it is now, so turning it on does not turn the room down by itself
+            self.ceiling = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
+            self.save_ceiling();
+        }
+        if let Some(level) = self.ceiling {
+            let mut v = level;
+            let r = phone_widgets::slider(ui, &msg!("window-ceiling"), &mut v, 1, 100, &|x| x.to_string());
+            if r.changed() {
+                self.ceiling = Some(v);
+            }
+            // kept when the thumb is let go, not on every step of the drag
+            if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                self.save_ceiling();
+            }
+        }
+        if cfg!(target_os = "android") {
+            let on = self.key_limit.is_some();
+            if phone_widgets::switch(ui, &msg!("window-keys-limit"), on).on_hover_text(msg!("window-keys-limit-tip")).clicked() {
+                self.key_limit = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
+                self.save_key_limit();
+            }
+            if let Some(level) = self.key_limit {
+                let mut v = level;
+                let r = phone_widgets::slider(ui, &msg!("window-keys-limit"), &mut v, 10, 100, &|x| x.to_string());
+                if r.changed() {
+                    self.key_limit = Some(v);
+                    self.save_key_limit();
+                }
+            }
+        }
+    }
+
+    /// The top of the phone's Sound, outside the scroll so Undo is always in view: the heading, and Undo at the right.
+    fn sound_header(&mut self, ui: &mut egui::Ui) {
+        let held = self.announcer.holds_room();
+        let label = msg!("window-undo");
+        let w = super::theme::width_of(ui, super::theme::prose_sized(&label, 16.0)).max(phone::TOUCH);
+        let full = ui.available_width();
+        let top = ui.cursor().min;
+        let name = phone::Screen::Sound.title();
+        // the heading and Undo side by side while the heading's longest word fits beside it; else Undo on its own line under it, still at the right
+        let beside = (full - w - 12.0).max(40.0);
+        let side_by_side = super::theme::width_of(ui, super::theme::big(&name, 24.0)) <= beside || name.split_whitespace().map(|word| super::theme::width_of(ui, super::theme::big(word, 24.0))).fold(0.0, f32::max) <= beside;
+        let title = ui.scope_builder(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(top, egui::vec2(if side_by_side { beside } else { full }, 1000.0))), |ui| {
+            phone_chrome::screen_title(ui, &name);
+        });
+        let undo_top = if side_by_side { top.y + 2.0 } else { title.response.rect.bottom() };
+        let undo_rect = egui::Rect::from_min_size(egui::pos2(top.x + full - w, undo_top), egui::vec2(w, phone::TOUCH));
+        let undo = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(undo_rect), |ui| ui.add_enabled_ui(!held, |ui| phone_widgets::text_action(ui, &label).on_hover_text(msg!("window-undo-tip"))).inner)
+            .inner;
+        if held {
+            undo.clone().on_disabled_hover_text(msg!("window-announcing-hold"));
+        }
+        if undo.clicked() {
+            self.send(Cmd::Undo);
+        }
+        // the title has moved the cursor to its own bottom already: only what Undo reaches further down is left to take
+        let more = undo_rect.bottom() - ui.cursor().top();
+        if more > 0.0 {
+            ui.allocate_space(egui::vec2(full, more));
+        }    }
 
     /// Only on a phone: how far the volume keys may take the volume. Off unless the person turns it on.
     fn key_limit_row(&mut self, ui: &mut egui::Ui) {
@@ -2399,13 +3544,19 @@ impl Session {
     /// The volume of a room that plays with others: the whole group on top, each room under it, and a button
     /// that puts every room at the level of the group slider.
     fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player]) {
+        let full = ui.available_width();
+        self.group_main(ui, full);
+        self.each_room(ui, rooms, full);
+    }
+
+    /// The group's own slider, its steps, and the limits.
+    fn group_main(&mut self, ui: &mut egui::Ui, full: f32) {
         section(ui, &msg!("window-section-volume-group"), None);
         // the group's slider moves only rooms that can change: with none, there is no slider, and one line says why
         if self.levels.as_ref().is_some_and(|l| !l.group_can_change()) {
             ui.add(egui::Label::new(RichText::new(msg!("window-volume-fixed-group")).color(MUTED)).wrap());
             return;
         }
-        let full = ui.available_width();
         let beside = (full >= BUTTONS_BESIDE).then(|| step_button_size(ui));
         ui.horizontal(|ui| {
             ui.spacing_mut().slider_width = main_slider_width(full, beside);
@@ -2429,6 +3580,10 @@ impl Session {
         }
         self.key_limit_row(ui);
         self.ceiling_row(ui);
+    }
+
+    /// The level of each room of the group, and the button that puts every room at the level of the group's slider.
+    fn each_room(&mut self, ui: &mut egui::Ui, rooms: &[Player], full: f32) {
         ui.add_space(6.0);
         ui.label(mono(msg!("window-volume-each-room")).color(MUTED));
         for room in rooms {
@@ -2465,54 +3620,83 @@ impl Session {
         }
     }
 
+    /// The sliders of the sound, and then the home theatre levels: only for a speaker that has them, with a value inside the range.
+    fn eq_rows(&mut self) -> Vec<(Setting, i64, i64, i64)> {
+        let caps = self.mirror.caps;
+        let m = &mut self.mirror;
+        let mut rows: Vec<(Setting, i64, i64, i64)> = Vec::new();
+        for s in [Setting::Sub, Setting::Bass, Setting::Treble, Setting::Surround, Setting::Height] {
+            if let (true, Kind::Level { min, max }) = (phone::eq_shown(&caps, s), s.kind()) {
+                rows.push((s, m.level(s), min, max));
+            }
+        }
+        for s in [Setting::MusicSurround, Setting::AudioDelay, Setting::Crossover] {
+            if let (true, Kind::Level { min, max }) = (m.supports(s), s.kind()) {
+                if let Some(val) = m.level_mut(s) {
+                    rows.push((s, *val, min, max));
+                }
+            }
+        }
+        rows
+    }
+
     fn eq(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
-        let caps = self.mirror.caps;
+        let mut rows = self.eq_rows();
+        let shown = |val: i64, min: i64| if min < 0 { signed(val) } else { val.to_string() };
         let full = ui.available_width();
-        let mut changed = None;
-        egui::Grid::new("eq").num_columns(3).spacing([12.0, 8.0]).show(ui, |ui| {
-            ui.spacing_mut().slider_width = (full - 140.0).max(120.0);
-            let m = &mut self.mirror;
-            let rows: [(Setting, &mut i64, bool); 5] = [
-                (Setting::Sub, &mut m.sub, phone::eq_shown(&caps, Setting::Sub)),
-                (Setting::Bass, &mut m.bass, phone::eq_shown(&caps, Setting::Bass)),
-                (Setting::Treble, &mut m.treble, phone::eq_shown(&caps, Setting::Treble)),
-                (Setting::Surround, &mut m.surround, phone::eq_shown(&caps, Setting::Surround)),
-                (Setting::Height, &mut m.height, phone::eq_shown(&caps, Setting::Height)),
-            ];
-            for (s, val, present) in rows {
-                if !present {
-                    continue;
-                }
-                let Kind::Level { min, max } = s.kind() else { continue };
-                ui.label(mono_sized(setting_label(s), 11.5).color(PAPER));
-                let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
-                ui.label(mono_sized(signed(*val), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
-                if r.changed() {
-                    changed = Some((s, *val));
-                }
-                ui.end_row();
-            }
-            // the home theatre levels: only for a speaker that has them, with a value inside the range
-            for s in [Setting::MusicSurround, Setting::AudioDelay, Setting::Crossover] {
-                if !m.supports(s) {
-                    continue;
-                }
-                let Kind::Level { min, max } = s.kind() else { continue };
-                let Some(val) = m.level_mut(s) else { continue };
-                let label = ui.label(mono_sized(setting_label(s), 11.5).color(PAPER));
+        let gap = 12.0;
+        // what the words and the numbers need, measured: a longer word (in Dutch, say) leaves less for the slider, and when too little
+        // is left the word goes on a line of its own above its slider
+        let label_w = rows.iter().map(|(s, ..)| width_of(ui, mono_sized(setting_label(*s), 11.5))).fold(0.0, f32::max);
+        let value_w = rows.iter().map(|(_, v, min, _)| width_of(ui, mono_sized(shown(*v, *min), 13.0))).chain([width_of(ui, mono_sized("+10", 13.0))]).fold(0.0, f32::max);
+        let beside = full - label_w - value_w - 2.0 * gap;
+        let side_by_side = beside >= MIN_EQ_SLIDER;        let mut changed = None;
+        let mut one = |ui: &mut egui::Ui, s: Setting, val: &mut i64, min: i64, max: i64, below: bool| {
+            let label = |ui: &mut egui::Ui| {
+                // beside its slider the word is never wrapped (its column is as wide as the widest word, which was measured); above it, it wraps
+                let text = egui::Label::new(mono_sized(setting_label(s), 11.5).color(PAPER));
+                let label = ui.add(if below { text.wrap() } else { text.extend() });
                 if let Some(tip) = setting_tip(s) {
                     label.on_hover_text(tip);
                 }
+            };
+            if below {
+                label(ui);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().slider_width = (full - value_w - ui.spacing().item_spacing.x).max(40.0);
+                    let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
+                    ui.label(mono_sized(shown(*val, min), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
+                    if r.changed() {
+                        changed = Some((s, *val));
+                    }
+                });
+            } else {
+                label(ui);
+                ui.spacing_mut().slider_width = beside;
                 let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
-                let shown = if min < 0 { signed(*val) } else { val.to_string() };
-                ui.label(mono_sized(shown, 13.0).color(if *val == 0 { MUTED } else { PAPER }));
+                ui.label(mono_sized(shown(*val, min), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
                 if r.changed() {
                     changed = Some((s, *val));
                 }
                 ui.end_row();
             }
-        });
+        };
+        if side_by_side {
+            // columns as wide as what is in them, and not at least a finger wide: the number's column is narrower than that
+            egui::Grid::new("eq").num_columns(3).min_col_width(0.0).spacing([gap, 8.0]).show(ui, |ui| {
+                for (s, val, min, max) in rows.iter_mut() {
+                    one(ui, *s, val, *min, *max, false);
+                }
+            });
+        } else {
+            for (s, val, min, max) in rows.iter_mut() {
+                one(ui, *s, val, *min, *max, true);
+            }
+        }
+        for (s, val, ..) in rows {
+            self.mirror.set_level(s, val);
+        }
         if let Some((s, v)) = changed {
             self.edit(s, Value::Level(v));
         }
@@ -2579,8 +3763,161 @@ impl Session {
         }
     }
 
+    /// The sound sliders as the phone draws them: one row each, with a minus and a plus. The values go to the speaker the way the
+    /// computer's sliders send them: every change is kept in `pending`, and the speaker is written to when it has settled.
+    fn phone_eq(&mut self, ui: &mut egui::Ui) {
+        // the first slider's name belongs to the slider: no band of empty space under the heading
+        section_with_gap(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))), 2.0);
+        let mut rows = self.eq_rows();
+        let mut changed = None;
+        for (s, val, min, max) in rows.iter_mut() {
+            let min = *min;
+            let r = phone_widgets::slider(ui, &setting_label(*s), val, min, *max, &|v| if min < 0 { signed(v) } else { v.to_string() });
+            if let Some(tip) = setting_tip(*s) {
+                r.clone().on_hover_text(tip);
+            }
+            if r.changed() {
+                changed = Some((*s, *val));
+            }
+        }
+        for (s, val, ..) in rows {
+            self.mirror.set_level(s, val);
+        }
+        if let Some((s, v)) = changed {
+            self.edit(s, Value::Level(v));
+        }
+    }
+
+    /// The modes as the phone draws them: a switch for each (it says On or Off), and a row of choices for the music at the back and for
+    /// the speech. The same ones as on the computer, for the same speakers.
+    fn phone_modes(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-modes"), None);
+        let tv = self.mirror.caps.tv;
+        if phone_widgets::switch(ui, &msg!("window-mode-loudness"), self.mirror.loudness).on_hover_text(msg!("window-mode-loudness-tip")).clicked() {
+            self.mirror.loudness = !self.mirror.loudness;
+            self.edit(Setting::Loudness, Value::On(self.mirror.loudness));
+        }
+        if tv && phone_widgets::switch(ui, &msg!("window-mode-night"), self.mirror.night).on_hover_text(msg!("window-mode-night-tip")).clicked() {
+            self.mirror.night = !self.mirror.night;
+            self.edit(Setting::Night, Value::On(self.mirror.night));
+        }
+        let tuned = self.mirror.trueplay != Trueplay::NotTuned;
+        let on = self.mirror.trueplay == Trueplay::On;
+        let r = ui.add_enabled_ui(tuned, |ui| phone_widgets::switch(ui, &msg!("window-mode-trueplay"), on)).inner;
+        let r = if tuned { r.on_hover_text(msg!("window-mode-trueplay-tip")) } else { r.on_disabled_hover_text(crate::domain::setting::not_tuned()) };
+        if r.clicked() {
+            self.mirror.trueplay = if on { Trueplay::Off } else { Trueplay::On };
+            self.edit(Setting::Trueplay, Value::On(!on));
+        }
+        if let Some(on) = self.mirror.surrounds_on.filter(|_| self.mirror.supports(Setting::SurroundsOn)) {
+            if phone_widgets::switch(ui, &msg!("window-mode-surrounds"), on).on_hover_text(msg!("window-mode-surrounds-tip")).clicked() {
+                self.mirror.surrounds_on = Some(!on);
+                self.edit(Setting::SurroundsOn, Value::On(!on));
+            }
+        }
+        if let Some(now) = self.mirror.music_mode.filter(|_| self.mirror.supports(Setting::MusicMode)) {
+            ui.add_space(6.0);
+            let labels: Vec<String> = MusicMode::ALL.iter().map(|o| music_mode_label(*o)).collect();
+            let at = MusicMode::ALL.iter().position(|o| *o == now).unwrap_or(0);
+            if let Some(i) = phone_widgets::choices(ui, &msg!("window-mode-music"), &labels, at) {
+                if MusicMode::ALL[i] != now {
+                    self.mirror.music_mode = Some(MusicMode::ALL[i]);
+                    self.edit(Setting::MusicMode, Value::MusicMode(MusicMode::ALL[i]));
+                }
+            }
+        }
+        if tv {
+            ui.add_space(6.0);
+            let labels: Vec<String> = Speech::ALL.iter().map(|o| speech_label(*o)).collect();
+            let at = Speech::ALL.iter().position(|o| *o == self.mirror.speech).unwrap_or(0);
+            if let Some(i) = phone_widgets::choices(ui, &msg!("window-mode-speech"), &labels, at) {
+                if self.mirror.speech != Speech::ALL[i] {
+                    self.mirror.speech = Speech::ALL[i];
+                    self.edit(Setting::Speech, Value::Speech(Speech::ALL[i]));
+                }
+            }
+        }
+    }
+
     fn profiles(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-profiles"), Some(mono(msg!("window-profiles-undo"))));
+        self.profiles_block(ui)
+    }
+
+    /// The top of the phone's Sound: the four fixed profiles and your own, as the buttons of Playing (two to a row when a name does not fit four).
+    fn phone_sound_profiles(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-profiles"), None);
+        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        names.extend(self.saved.iter().cloned());
+        let ctx = ui.ctx().clone();
+        let compact = super::phone_playing::compact(ctx.zoom_factor(), ctx.content_rect().width());
+        let per = super::phone_playing::per_row_for(ui, &names, compact, ui.available_width());
+        if let Some(i) = phone_widgets::profile_buttons(ui, &names, per) {
+            // the part is greyed out while an announcement holds the room (see `held_while_announcing`)
+            self.send(Cmd::Profile(names[i].clone()));
+        }
+    }
+
+    /// Under the sound on the phone's Sound: save this sound, remove a profile of your own (after a question), for a while, share and the tag.
+    fn phone_profiles(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-phone-your-profiles"), None);
+        // its own id and its own block: profiles that come and go around it must not close the keyboard
+        let mut save = false;
+        ui.push_id("sound-save", |ui| {
+            let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width()));
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            save = phone_widgets::text_action(ui, &msg!("window-phone-save-sound")).clicked() || entered;
+        });
+        if save && !self.new_name.trim().is_empty() {
+            let name = self.new_name.trim().to_string();
+            self.new_name.clear();
+            self.send(Cmd::Save(name));
+        }
+        self.phone_remove_rows(ui);
+        self.hold(ui);
+        self.share(ui);
+        self.tag(ui);
+    }
+
+    /// A row for each profile you saved, with Remove. Remove asks first (the same question as on the computer); a profile an automatic rule
+    /// still uses is not asked about, and the refusal, which names the rule, stands under its row where the finger was.
+    fn phone_remove_rows(&mut self, ui: &mut egui::Ui) {
+        if self.saved.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        let remove = msg!("window-profile-remove-it");
+        let mut asked = None;
+        for name in self.saved.clone() {
+            let about = msg!("window-profile-remove-tip", name = name.as_str());
+            let r = phone_widgets::name_with_action(ui, &name, &remove, &about);
+            if r.clicked() {
+                asked = Some((name.clone(), r.id));
+            }
+            if let Some((_, said)) = self.remove_refused.as_ref().filter(|(n, _)| *n == name) {
+                ui.add_space(4.0);
+                ui.label(prose_sized(said, 13.0).color(PAPER));
+                ui.add_space(4.0);
+            }
+        }
+        if let Some((name, id)) = asked {
+            match control::can_remove_profile(&*store(), &name) {
+                Ok(()) => {
+                    self.remove_refused = None;
+                    self.removing.ask(&name, id);
+                }
+                Err(e) => self.remove_refused = Some((name, e.to_string())),
+            }
+        }
+        // a profile that is gone takes its refusal with it
+        if let Some((n, _)) = &self.remove_refused {
+            if !self.saved.contains(n) {
+                self.remove_refused = None;
+            }
+        }
+    }
+
+    fn profiles_block(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-profiles"), Some(prose(msg!("window-profiles-undo"))));
         let mut apply = None;
         ui.horizontal_wrapped(|ui| {
             for name in profile::BUILT_IN {
@@ -2594,7 +3931,7 @@ impl Session {
                 ui.label(mono(msg!("window-profiles-yours")));
                 ui.add_space(4.0);
                 for name in &self.saved {
-                    if toggle(ui, name, false).clicked() {
+                    if self.removing.pair(ui, name) {
                         apply = Some(name.clone());
                     }
                 }
@@ -2606,11 +3943,10 @@ impl Session {
         }
         // wraps, so the button drops under the box when the screen is narrow
         ui.horizontal_wrapped(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.new_name)
-                    .hint_text(msg!("window-profiles-name-hint"))
-                    .desired_width(phone::field_width(ui.available_width(), 90.0)),
-            );
+            // wide enough for its hint, and the button goes under it when the screen has no room for both
+            let row = ui.available_width();
+            let wanted = phone::field_width(row, button_room(ui, &msg!("window-profiles-save")));
+            let field = super::theme::hinted_edit(ui, &mut self.new_name, &msg!("window-profiles-name-hint"), wanted, row);
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (toggle(ui, &msg!("window-profiles-save"), false).clicked() || entered) && !self.new_name.trim().is_empty() {
                 let name = self.new_name.trim().to_string();
@@ -2674,7 +4010,9 @@ impl Session {
 
     /// Share a profile as a text, and take one in. Importing only saves it: the person applies it with the buttons above.
     fn share(&mut self, ui: &mut egui::Ui) {
-        if !folded_line(ui, "share", &msg!("window-share-title")) {
+        // the phone has a short name: the rest is what the screen under it says
+        let title = if phone::shell_for(ui.ctx().content_rect().width()) == Shell::Phone { msg!("window-phone-share-title") } else { msg!("window-share-title") };
+        if !folded_line(ui, "share", &title) {
             return;
         }
         let mut shared = None;
@@ -2724,8 +4062,12 @@ impl Session {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.import_text).hint_text(msg!("window-share-paste-hint")).desired_width(phone::field_width(ui.available_width(), 90.0)));
-            ui.add(egui::TextEdit::singleline(&mut self.import_name).hint_text(msg!("window-share-name-hint")).desired_width(110.0));
+            // each box is wide enough for its hint, and goes on a line of its own when the row has no room for it
+            let row = ui.available_width();
+            let paste = msg!("window-share-paste-hint");
+            let name = msg!("window-share-name-hint");
+            super::theme::hinted_edit(ui, &mut self.import_text, &paste, phone::field_width(row, 90.0), row);
+            super::theme::hinted_edit(ui, &mut self.import_name, &name, 0.0, row);
             if toggle(ui, &msg!("window-share-import"), false).clicked() && !self.import_text.trim().is_empty() {
                 let (text, name) = (std::mem::take(&mut self.import_text), std::mem::take(&mut self.import_name));
                 self.send(Cmd::Import(text, name));
@@ -2856,9 +4198,9 @@ impl Session {
 
     /// The measure section: the measurement box, the seat map and the blind test, one under the other.
     #[cfg(feature = "measure")]
-    fn measure_parts(&mut self, ui: &mut egui::Ui) {
+    fn measure_parts(&mut self, ui: &mut egui::Ui, titled: bool) {
         if let Some(st) = &self.state {
-            self.room.ui(ui, &self.sp, st, self.blind.running());
+            self.room.ui(ui, &self.sp, st, self.blind.running(), titled);
             self.seats.ui(ui);
             self.blind.ui(ui, &self.sp, st, self.room.running() || self.room.setting_sub());
         }
@@ -2964,8 +4306,16 @@ impl Session {
 
     /// A profile for a while, then back.
     fn hold(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        ui.label(mono(msg!("window-hold-title")));
+        /// The space between the parts of one block on the phone's page.
+        const PHONE_PART_GAP: f32 = 12.0;
+        let phone_shell = phone::shell_for(ui.ctx().content_rect().width()) == phone::Shell::Phone;
+        if phone_shell {
+            // a block of the phone's page like the others: the same space above it and between its parts
+            section(ui, &msg!("window-hold-title"), None);
+        } else {
+            ui.add_space(6.0);
+            ui.label(mono(msg!("window-hold-title")));
+        }
         // whatever took the run away (a measurement, the end of it) ends the hold on the screen too
         if !hold_alive(self.held.is_some(), self.autopilot.as_ref().map(|h| h.is_done())) {
             self.held = None;
@@ -2978,7 +4328,7 @@ impl Session {
                 ui.label(text);
                 end = toggle(ui, &msg!("window-hold-end"), false).clicked();
             });
-            ui.label(mono(msg!("window-hold-needs-open")));
+            ui.label(prose(msg!("window-hold-needs-open")));
             ui.ctx().request_repaint_after(Duration::from_secs(1));
             if end {
                 self.end_hold(&ui.ctx().clone());
@@ -2988,11 +4338,16 @@ impl Session {
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-hold-length")));
             for m in crate::domain::hold::MENU_MINUTES {
-                if toggle(ui, &crate::domain::sleep::menu_label(m), self.hold_minutes == m).clicked() {
+                let label = crate::domain::sleep::menu_label(m);
+                let pick = if phone_shell { super::theme::choice(ui, &label, self.hold_minutes == m) } else { toggle(ui, &label, self.hold_minutes == m) };
+                if pick.clicked() {
                     self.hold_minutes = m;
                 }
             }
         });
+        if phone_shell {
+            ui.add_space(PHONE_PART_GAP);
+        }
         let mut pick = None;
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-hold-start")));
@@ -3002,10 +4357,49 @@ impl Session {
                 }
             }
         });
-        ui.label(mono(msg!("window-hold-needs-open")));
+        if phone_shell {
+            ui.add_space(PHONE_PART_GAP);
+        }
+        ui.label(prose(msg!("window-hold-needs-open")));
         if let Some(n) = pick {
             self.start_hold(&ui.ctx().clone(), n);
         }
+    }
+
+    /// What the background service could not put back, above the sections so a folded one can't hide it. It stays until the
+    /// person presses **Got it**: nobody sees what the service says on its own.
+    fn service_left_ui(&mut self, ui: &mut egui::Ui) {
+        if self.service_left_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+            self.service_left_at = Some(Instant::now());
+            self.service_left = self.auto_store.load_left();
+        }
+        crate::app::service::keep_failure(&mut self.service_left_failed, &self.service_left);
+        if self.service_left.is_empty() {
+            return;
+        }
+        ui.label(prose(msg!("service-left-title")));
+        let mut seen = None;
+        for (i, l) in self.service_left.iter().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(prose(crate::app::service::left_text(l)));
+                if ui.button(msg!("window-service-left-ok")).clicked() {
+                    seen = Some(i);
+                }
+            });
+        }
+        if let Some(i) = seen {
+            match crate::app::service::got_it(&*self.auto_store, &self.service_left[i]) {
+                None => {
+                    self.service_left.remove(i);
+                    self.service_left_failed = None;
+                }
+                Some(why) => self.service_left_failed = Some((self.service_left[i].clone(), why)),
+            }
+        }
+        if let Some((_, why)) = &self.service_left_failed {
+            ui.label(prose(why));
+        }
+        ui.add_space(8.0);
     }
 
     fn automatic(&mut self, ui: &mut egui::Ui) {
@@ -3019,7 +4413,7 @@ impl Session {
             return;
         }
         // one line: does the background service run, so the rules, ceilings and soft alarms outlive this window
-        ui.label(mono(crate::app::service::window_line(self.service_on, self.service_room.as_deref())));
+        ui.label(prose(crate::app::service::window_line(self.service_on, self.service_room.as_deref())));
         let caps = self.mirror.caps;
         let mut result: Option<crate::R<String>> = None;
         let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
@@ -3085,9 +4479,9 @@ impl Session {
         });
         ui.horizontal(|ui| {
             ui.label(mono(msg!("window-auto-between")));
-            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("22:00").desired_width(54.0));
+            time_box(ui, &mut self.auto_from, "22:00");
             ui.label(mono(msg!("window-auto-and")));
-            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("07:00").desired_width(54.0));
+            time_box(ui, &mut self.auto_to, "07:00");
             ui.label(mono(msg!("window-auto-both-or-empty")));
         });
         ui.horizontal_wrapped(|ui| {
@@ -3117,7 +4511,7 @@ impl Session {
                 }
             });
         } else if self.auto_what != AutoWhat::Nothing {
-            ui.add(egui::TextEdit::singleline(&mut self.auto_rooms).hint_text(msg!("window-auto-room-hint")).desired_width(240.0));
+            ui.add(super::theme::line_edit(&mut self.auto_rooms).hint_text(msg!("window-auto-room-hint")).desired_width(240.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-room-hint")))));
         }
         // the light and the lock: only what this speaker reports, and not for a rule that groups rooms
         let groups = matches!(self.auto_what, AutoWhat::Join | AutoWhat::Lead);
@@ -3144,22 +4538,22 @@ impl Session {
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-auto-ceiling")));
-                ui.add(egui::TextEdit::singleline(&mut self.auto_ceiling).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0)).on_hover_text(msg!("window-auto-ceiling-tip"));
+                ui.add(super::theme::line_edit(&mut self.auto_ceiling).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
             });
         }
         // music for a clock rule: a time and no source, and not in the demo, which has no favourites
         if self.auto_trigger == Trigger::Any && !self.auto_from.trim().is_empty() && self.auto_what != AutoWhat::Join && !crate::adapters::demo::active() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-auto-play")));
-                ui.add(egui::TextEdit::singleline(&mut self.auto_play).hint_text(msg!("window-auto-play-hint")).desired_width(180.0));
-                ui.add(egui::TextEdit::singleline(&mut self.auto_volume).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0));
+                ui.add(super::theme::line_edit(&mut self.auto_play).hint_text(msg!("window-auto-play-hint")).desired_width(180.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-hint")))));
+                ui.add(super::theme::line_edit(&mut self.auto_volume).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-volume-hint")))));
             });
         } else {
             self.auto_play.clear();
             self.auto_volume.clear();
         }
         if self.auto_trigger == Trigger::Tv {
-            ui.checkbox(&mut self.auto_regroup, msg!("window-auto-regroup")).on_hover_text(msg!("window-auto-regroup-tip"));
+            ui.checkbox(&mut self.auto_regroup, super::theme::checkbox_text(msg!("window-auto-regroup"))).on_hover_text(msg!("window-auto-regroup-tip"));
         }
         if toggle(ui, &msg!("window-auto-add"), false).on_hover_text(msg!("window-auto-add-tip")).clicked() {
             let what = match self.auto_what {
@@ -3228,15 +4622,24 @@ impl Session {
             });
         });
         if let Some(yes) = answer {
-            if let Some(ask) = self.session_asking.take().filter(|_| yes) {
-                self.send(match ask.then {
-                    Then::Move(to) => Cmd::Move(to, true),
-                    Then::LineIn(from) => Cmd::LineIn(from, true),
-                    Then::Announce => {
-                        self.announcer.go_on();
-                        return;
+            self.session_answered(yes);
+        }
+    }
+
+    /// The person answered the question about a session from another app. A yes goes on, with the yes.
+    fn session_answered(&mut self, yes: bool) {
+        if let Some(ask) = self.session_asking.take().filter(|_| yes) {
+            match go_on_with(ask.then) {
+                Some(cmd) => {
+                    // the question's answer let the button go: when the question came from the Rooms page, the move that follows waits for
+                    // its own answer. A question from the window's own buttons has no such page to show it on.
+                    let key = rooms_key_of(&cmd).filter(|k| self.rooms_origin.as_ref() == Some(k));
+                    self.send(cmd);
+                    if let Some(key) = key {
+                        self.wait_for_rooms(key);
                     }
-                });
+                }
+                None => self.announcer.go_on(),
             }
         }
     }
@@ -3304,7 +4707,7 @@ impl Session {
                 }
             }
             if let Some(choice) = picked {
-                let said = change_language(&FileStore::open(), choice.as_deref());
+                let said = change_language(&self.settings, choice.as_deref());
                 if said.is_ok() {
                     self.language_saved = choice;
                 }
@@ -3317,6 +4720,7 @@ impl Session {
         ui.add_space(14.0);
         hairline(ui);
         ui.add_space(10.0);
+        #[cfg_attr(target_os = "android", allow(unused_variables))]
         ui.horizontal(|ui| {
             // no file picker on a phone (picking files comes later)
             #[cfg(not(target_os = "android"))]
@@ -3334,14 +4738,14 @@ impl Session {
                         self.send(Cmd::PlayList(path));
                     }
                 }
-                ui.label(mono(msg!("window-drop-hint")));
+                ui.label(prose(msg!("window-drop-hint")));
             }
         });
         ui.horizontal(|ui| {
             let field = ui.add(
-                egui::TextEdit::singleline(&mut self.link)
+                super::theme::line_edit(&mut self.link)
                     .hint_text(msg!("window-link-hint"))
-                    .desired_width((ui.available_width() - 110.0).max(120.0)),
+                    .desired_width((ui.available_width() - button_room(ui, &msg!("window-play-link"))).max(120.0)),
             );
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if toggle(ui, &msg!("window-play-link"), false).on_hover_text(msg!("window-play-link-tip")).clicked() || entered {
@@ -3400,7 +4804,7 @@ impl Session {
         if self.sharing.load(Ordering::SeqCst) > 0 {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(mono(msg!("window-sharing-label")));
+                ui.label(prose(msg!("window-sharing-label")));
                 if toggle(ui, &msg!("window-stop-sharing"), false).on_hover_text(msg!("window-stop-sharing-tip")).clicked() {
                     self.send(Cmd::StopSharing);
                 }
@@ -3422,7 +4826,6 @@ impl Session {
 
 /// Keep the language the person picked (`None`: follow the computer) and say when it starts to apply: the language is
 /// chosen once when sonostune starts, so the window in front of them stays as it is until then.
-#[cfg(not(target_os = "android"))]
 fn change_language(store: &FileStore, choice: Option<&str>) -> Result<String, String> {
     store.save_language(choice).map_err(|e| e.to_string())?;
     Ok(match choice {
@@ -3634,7 +5037,7 @@ fn music_mode_label(m: MusicMode) -> String {
 /// One strength of the speech setting.
 fn speech_label(s: Speech) -> String {
     match s {
-        Speech::Off => msg!("window-speech-off"),
+        Speech::Off | Speech::OffAt(_) => msg!("window-speech-off"),
         Speech::Low => msg!("window-speech-low"),
         Speech::Medium => msg!("window-speech-med"),
         Speech::High => msg!("window-speech-high"),
@@ -3676,6 +5079,17 @@ fn signed(v: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn playing_leaves_out_the_line_a_profile_tap_made_and_every_other_line_stays() {
+        use crate::domain::strip::Status;
+        let said = Some(Status::profile_applied("Sound changed to Film.".into()));
+        assert_eq!(super::playing_status(&said), None, "the notice says it");
+        assert_eq!(super::playing_status(&Some(Status::action(Ok("Saved.".into())))), Some(("Saved.".into(), false)));
+        assert_eq!(super::playing_status(&Some(Status::action(Err("No.".into())))), Some(("No.".into(), true)));
+        assert_eq!(super::playing_status(&Some(Status::read_problem("Gone."))), Some(("Gone.".into(), true)));
+        assert_eq!(super::playing_status(&None), None);
+    }
+
     #[cfg(feature = "measure")]
     #[test]
     fn a_measurement_and_a_blind_test_pressed_together_never_lose_a_request_unsaid() {
@@ -3692,6 +5106,352 @@ mod tests {
 
     use super::*;
     use crate::i18n::tests::in_language;
+    use crate::app::ports::Speaker as _;
+
+    fn kitchen_at(uuid: &str, address: &str) -> Player {
+        Player { address: address.into(), uuid: uuid.into(), room: "Kitchen".into() }
+    }
+
+    fn pressed() -> super::super::phone_rooms::Reply {
+        super::super::phone_rooms::Reply::default()
+    }
+
+    /// Does this list of commands hold exactly one command, and does `check` accept it?
+    fn only(cmds: &[Cmd], check: impl Fn(&Cmd) -> bool) -> bool {
+        cmds.len() == 1 && check(&cmds[0])
+    }
+
+    #[test]
+    fn each_press_on_the_rooms_page_sends_its_own_command_with_the_room_that_was_named() {
+        let id = || "RINCON_K2".to_string();
+        let one = |reply: super::super::phone_rooms::Reply| rooms_do(&reply);
+        let d = one(super::super::phone_rooms::Reply { join: Some(id()), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Group(to) if to == "RINCON_K2")), "join asks for the room by its id, not an empty one");
+        assert_eq!(d.joined.as_deref(), Some("RINCON_K2"));
+        let d = one(super::super::phone_rooms::Reply { move_here: Some(id()), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::MoveHere(from, false) if from == "RINCON_K2")), "music toward this room is MoveHere, not Move");
+        let d = one(super::super::phone_rooms::Reply { move_to: Some(id()), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Move(to, false) if to == "RINCON_K2")), "music away from this room is Move");
+        let d = one(super::super::phone_rooms::Reply { leave: true, ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Ungroup)));
+        let d = one(super::super::phone_rooms::Reply { line_in: Some(Some(id())), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::LineIn(Some(from), false) if from == "RINCON_K2")));
+        let d = one(super::super::phone_rooms::Reply { line_in: Some(None), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::LineIn(None, false))), "this room's own line-in");
+        let d = one(super::super::phone_rooms::Reply { pause_all: true, ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::PauseAll)));
+        assert!(d.look_soon, "the rooms say Paused a moment after, not only at the next timed look");
+        let d = one(super::super::phone_rooms::Reply { resume_all: true, ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::ResumeAll)));
+        assert!(d.look_soon);
+        assert!(one(pressed()).cmds.is_empty() && !one(pressed()).look_soon && !one(pressed()).look_now, "no press, nothing sent");
+        let d = one(super::super::phone_rooms::Reply { look_again: true, ..pressed() });
+        assert!(d.look_now && d.cmds.is_empty() && !d.look_soon, "Look again looks now and sends nothing");
+    }
+
+    #[test]
+    fn everything_that_changes_what_the_rooms_do_makes_a_new_look_soon() {
+        use super::super::phone_rooms::Reply;
+        for reply in [
+            Reply { pause_all: true, ..pressed() },
+            Reply { resume_all: true, ..pressed() },
+            Reply { join: Some("A".into()), ..pressed() },
+            Reply { leave: true, ..pressed() },
+            Reply { move_here: Some("A".into()), ..pressed() },
+            Reply { move_to: Some("A".into()), ..pressed() },
+            Reply { line_in: Some(None), ..pressed() },
+        ] {
+            assert!(rooms_do(&reply).look_soon);
+        }
+    }
+
+    #[test]
+    fn pause_everywhere_is_there_for_a_real_house_and_for_a_demo_with_more_than_one_room() {
+        assert!(pause_everywhere_shown(false, 1), "a real house with one room");
+        assert!(pause_everywhere_shown(true, 2));
+        assert!(!pause_everywhere_shown(true, 1), "the demo alone has nothing to pause everywhere");
+    }
+
+    #[test]
+    fn the_volume_block_follows_what_the_levels_say() {
+        use super::super::phone_rooms::Volume;
+        let a = kitchen_at("A", "192.0.2.1");
+        let mirror: BTreeMap<String, i64> = [("A".to_string(), 20)].into();
+        let free = Levels { group: 30, rooms: vec![(a.clone(), 20)], fixed: vec![] };
+        let fixed = Levels { group: 30, rooms: vec![(a.clone(), 20)], fixed: vec!["A".into()] };
+        assert!(matches!(rooms_volume(Some(&fixed), 30, &mirror, true, true, 5), Some(Volume::FixedGroup)));
+        match rooms_volume(Some(&free), 33, &mirror, true, true, 5) {
+            Some(Volume::Group { group, rooms }) => {
+                assert_eq!(group, 33);
+                assert_eq!((rooms[0].id.as_str(), rooms[0].level), ("A", 20));
+            }
+            _ => panic!("the group's levels"),
+        }
+        assert!(matches!(rooms_volume(None, 0, &mirror, true, true, 7), Some(Volume::ThisRoomOnly { level: 7 })), "grouped, levels unreadable");
+        assert!(rooms_volume(None, 0, &mirror, false, true, 7).is_none(), "alone: the Playing slider is enough");
+        assert!(rooms_volume(None, 0, &mirror, true, false, 7).is_none(), "levels not asked yet");
+    }
+
+    #[test]
+    fn a_tap_on_a_room_switches_to_the_room_with_that_id_when_two_share_a_name() {
+        let (a, b) = (kitchen_at("RINCON_K1", "192.0.2.1"), kitchen_at("RINCON_K2", "192.0.2.2"));
+        let seen = vec![a.clone()];
+        let known = vec![a, b];
+        assert_eq!(room_picked("RINCON_K2", &seen, &known).unwrap().address, "192.0.2.2");
+        assert_eq!(room_picked("RINCON_K1", &seen, &known).unwrap().address, "192.0.2.1");
+        assert!(room_picked("RINCON_NONE", &seen, &known).is_none());
+    }
+
+    /// Two rooms called Kitchen, and this room. The one called by its id plays from a queue; `playing` is its source.
+    fn two_kitchens(session: Option<&str>) -> (Vec<Player>, Arc<crate::app::fakes::FakeSpeaker>, Player) {
+        use crate::app::fakes::FakeSpeaker;
+        let me = Player { address: "192.0.2.9".into(), uuid: "RINCON_ME".into(), room: "Fake Room".into() };
+        let (k1, k2) = (kitchen_at("RINCON_K1", "192.0.2.1"), kitchen_at("RINCON_K2", "192.0.2.2"));
+        let source = FakeSpeaker::with_player(k2.clone());
+        source.set_now(crate::domain::NowPlaying { source: crate::domain::Source::Queue, state: crate::domain::Play::Playing, ..Default::default() });
+        source.set_room_volume(&me, 10).unwrap();
+        source.set_room_volume(&k1, 10).unwrap();
+        if let Some(uri) = session {
+            source.plays_session(uri);
+        }
+        (vec![me.clone(), k1, k2], Arc::new(source), me)
+    }
+
+    #[test]
+    fn music_moves_here_from_the_room_with_that_id_and_not_from_its_namesake() {
+        let (list, source, me) = two_kitchens(None);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+            seen.lock().unwrap().push(p.uuid.clone());
+            if p.uuid == "RINCON_K2" {
+                Box::new(source.clone())
+            } else {
+                let other = crate::app::fakes::FakeSpeaker::with_player(p);
+                other.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+                Box::new(other)
+            }
+        };
+        let here = crate::app::fakes::FakeSpeaker::with_player(me.clone());
+        let said = rooms_work_with(&here, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::MoveHere("RINCON_K2", false));
+        assert!(said.is_ok(), "{:?}", said.err().map(|e| e.to_string()));
+        assert_eq!(source.coordinator_of("RINCON_ME").unwrap(), "RINCON_ME", "the music went toward this room, which leads now");
+        assert!(seen.lock().unwrap().iter().all(|u| u != "RINCON_K1"), "the other Kitchen was never touched: {:?}", seen.lock().unwrap());
+    }
+
+    #[test]
+    fn a_name_two_rooms_share_is_refused_for_a_move_here() {
+        let (list, _source, me) = two_kitchens(None);
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) };
+        let e = move_here(&me.uuid, &list, "Kitchen", &open, &|_| None, &crate::app::fakes::MemStore::default(), false).unwrap_err();
+        assert!(e.to_string().contains("Kitchen"), "{e}");
+    }
+
+    /// This room ("Fake Room", playing from its queue) and two rooms called Kitchen. Every room but this one is a quiet fake; `opened` says which were opened.
+    fn with_twins() -> (crate::app::fakes::FakeSpeaker, Vec<Player>) {
+        use crate::app::fakes::FakeSpeaker;
+        let me = Player { address: "192.0.2.9".into(), uuid: "RINCON_ME".into(), room: "Fake Room".into() };
+        let (k1, k2) = (kitchen_at("RINCON_K1", "192.0.2.1"), kitchen_at("RINCON_K2", "192.0.2.2"));
+        let sp = FakeSpeaker::with_player(me.clone());
+        sp.set_now(crate::domain::NowPlaying { source: crate::domain::Source::Queue, state: crate::domain::Play::Playing, ..Default::default() });
+        sp.set_room_volume(&k1, 10).unwrap();
+        sp.set_room_volume(&k2, 10).unwrap();
+        (sp, vec![me, k1, k2])
+    }
+
+    fn quiet_rooms(opened: &std::sync::Mutex<Vec<String>>) -> impl Fn(Player) -> Box<dyn crate::app::ports::Speaker> + '_ {
+        move |p| {
+            opened.lock().unwrap().push(p.uuid.clone());
+            let other = crate::app::fakes::FakeSpeaker::with_player(p);
+            other.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+            Box::new(other)
+        }
+    }
+
+    #[test]
+    fn playing_together_joins_the_room_with_that_id_and_not_its_namesake() {
+        let (sp, list) = with_twins();
+        let opened = std::sync::Mutex::new(Vec::new());
+        let open = quiet_rooms(&opened);
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Group("RINCON_K2")).unwrap();
+        assert_eq!(sp.changes(), ["join RINCON_K2"], "this room joined the second Kitchen");
+    }
+
+    #[test]
+    fn moving_the_music_to_a_room_goes_to_the_room_with_that_id_and_not_its_namesake() {
+        let (sp, list) = with_twins();
+        let opened = std::sync::Mutex::new(Vec::new());
+        let open = quiet_rooms(&opened);
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Move("RINCON_K2", false)).unwrap();
+        assert_eq!(sp.coordinator_of("RINCON_K2").unwrap(), "RINCON_K2", "the second Kitchen leads now");
+        assert!(opened.lock().unwrap().iter().all(|u| u != "RINCON_K1"), "the first Kitchen was never opened: {:?}", opened.lock().unwrap());
+        assert!(sp.changes().iter().all(|c| !c.contains("RINCON_K1")), "{:?}", sp.changes());
+    }
+
+    #[test]
+    fn the_line_in_of_the_room_with_that_id_plays_here() {
+        let (sp, list) = with_twins();
+        let opened = std::sync::Mutex::new(Vec::new());
+        let open = quiet_rooms(&opened);
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::LineIn(Some("RINCON_K2"), false)).unwrap();
+        assert_eq!(sp.media().unwrap().uri, "x-rincon-stream:RINCON_K2", "the line-in of the second Kitchen");
+        let own = with_twins();
+        rooms_work_with(&own.0, &own.1, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::LineIn(None, false)).unwrap();
+        assert_eq!(own.0.media().unwrap().uri, "x-rincon-stream:RINCON_ME", "its own line-in");
+    }
+
+    #[test]
+    fn a_join_that_failed_leaves_no_id_behind_and_one_that_worked_keeps_it() {
+        use super::super::phone_rooms::{Key, Menu};
+        let (mut working, mut menu) = (None, Some(Menu::Join));
+        let mut joined = vec!["RINCON_K1".to_string(), "RINCON_K2".to_string()];
+        rooms_answered(&Key::Join("RINCON_K2".into()), false, &mut working, &mut joined, &mut menu);
+        assert_eq!(joined, ["RINCON_K1"], "the failed one is gone, the other stays");
+        rooms_answered(&Key::Join("RINCON_K1".into()), true, &mut working, &mut joined, &mut menu);
+        assert_eq!(joined, ["RINCON_K1"], "a join that worked stays until the next good look");
+        assert_eq!(menu, Some(Menu::Join), "nothing was waiting: the menu stays");
+    }
+
+    #[test]
+    fn only_the_answer_to_the_waiting_button_lets_it_go() {
+        use super::super::phone_rooms::{Key, Menu, Working};
+        let waiting = || Some((Working { said: "Moving the music...".into(), key: Key::MoveTo("RINCON_K2".into()) }, Instant::now()));
+        let (mut working, mut menu, mut joined) = (waiting(), Some(Menu::MoveTo), Vec::new());
+        // a volume change, a pause and a move to another room answer too: none of them is this button's answer
+        for other in [Key::PauseAll, Key::ResumeAll, Key::Leave, Key::MoveTo("RINCON_K1".into()), Key::MoveHere("RINCON_K2".into())] {
+            rooms_answered(&other, true, &mut working, &mut joined, &mut menu);
+            assert!(working.is_some() && menu.is_some(), "{other:?} is not the answer to the move");
+        }
+        rooms_answered(&Key::MoveTo("RINCON_K2".into()), false, &mut working, &mut joined, &mut menu);
+        assert!(working.is_none() && menu.is_none(), "its own answer, good or bad, ends the wait");
+    }
+
+    #[test]
+    fn every_button_of_the_rooms_page_has_its_own_key_and_nothing_else_has() {
+        use super::super::phone_rooms::Key;
+        assert_eq!(rooms_key_of(&Cmd::Group("A".into())), Some(Key::Join("A".into())));
+        assert_eq!(rooms_key_of(&Cmd::MoveHere("A".into(), false)), Some(Key::MoveHere("A".into())));
+        assert_eq!(rooms_key_of(&Cmd::Move("A".into(), true)), Some(Key::MoveTo("A".into())));
+        assert_eq!(rooms_key_of(&Cmd::LineIn(None, false)), Some(Key::LineIn(None)));
+        assert_eq!(rooms_key_of(&Cmd::Ungroup), Some(Key::Leave));
+        assert_eq!(rooms_key_of(&Cmd::PauseAll), Some(Key::PauseAll));
+        assert_eq!(rooms_key_of(&Cmd::ResumeAll), Some(Key::ResumeAll));
+        assert_eq!(rooms_key_of(&Cmd::Ceiling(Some(5))), None);
+    }
+
+    #[test]
+    fn leaving_a_page_for_a_room_controls_that_room_and_a_switch_searches_again() {
+        let p = kitchen_at("RINCON_K2", "192.0.2.2");
+        assert!(matches!(crate::ui::gui::after_leave(Some(Leave::Room(p.clone()))), (false, Some(q)) if q.uuid == "RINCON_K2"));
+        assert!(matches!(crate::ui::gui::after_leave(Some(Leave::SwitchRoom)), (true, None)));
+        assert!(matches!(crate::ui::gui::after_leave(None), (false, None)));
+    }
+
+    #[test]
+    fn a_session_from_another_app_asks_first_and_the_yes_runs_the_same_move_here_again() {
+        let (list, source, me) = two_kitchens(Some("x-sonos-vli:RINCON_K2:2,spotify:6f3a9c"));
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+            if p.uuid == "RINCON_K2" { Box::new(source.clone()) } else { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) }
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ran = move_here(&me.uuid, &list, "RINCON_K2", &open, &|_| None, &crate::app::fakes::MemStore::default(), false)
+            .or_else(|e| ask_instead(&tx, e, Then::MoveHere("RINCON_K2".into())));
+        assert_eq!(ran.unwrap(), "", "the failure became a question, nothing said");
+        let ask = rx.try_recv().expect("the window is asked");
+        assert!(!ask.question.is_empty());
+        assert!(source.changes().is_empty(), "nothing changed before the yes: {:?}", source.changes());
+        assert!(matches!(go_on_with(ask.then), Some(Cmd::MoveHere(from, true)) if from == "RINCON_K2"), "the yes moves toward this room, with the yes");
+        assert!(go_on_with(Then::Announce).is_none());
+        assert!(matches!(go_on_with(Then::Move("X".into())), Some(Cmd::Move(to, true)) if to == "X"));
+        assert!(matches!(go_on_with(Then::LineIn(None)), Some(Cmd::LineIn(None, true))));
+    }
+
+    /// A house of three rooms where `Fake Room` (this one) plays a session from another app, and so does the second Kitchen.
+    fn a_house_with_a_session_from_another_app() -> (Vec<Player>, Arc<crate::app::fakes::FakeSpeaker>, Arc<crate::app::fakes::FakeSpeaker>) {
+        let (list, source, me) = two_kitchens(Some("x-sonos-vli:RINCON_K2:2,spotify:6f3a9c"));
+        let mine = crate::app::fakes::FakeSpeaker::with_player(me);
+        mine.set_now(crate::domain::NowPlaying { source: crate::domain::Source::Queue, state: crate::domain::Play::Playing, ..Default::default() });
+        mine.plays_session("x-sonos-vli:RINCON_ME:2,spotify:6f3a9c");
+        (list, source, Arc::new(mine))
+    }
+
+    #[test]
+    fn the_worker_asks_about_a_session_from_another_app_for_a_move_a_move_here_and_a_line_in_through_one_function() {
+        use super::super::phone_rooms::Key;
+        let (list, source, mine) = a_house_with_a_session_from_another_app();
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+            if p.uuid == "RINCON_K2" { Box::new(source.clone()) } else { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) }
+        };
+        let rooms = || -> crate::R<Vec<Player>> { Ok(list.clone()) };
+        let store = crate::app::fakes::MemStore::default();
+        let cases = [
+            (Cmd::MoveHere("RINCON_K2".into(), false), Key::MoveHere("RINCON_K2".into()), "MoveHere"),
+            (Cmd::Move("RINCON_K2".into(), false), Key::MoveTo("RINCON_K2".into()), "Move"),
+            (Cmd::LineIn(None, false), Key::LineIn(None), "LineIn"),
+        ];
+        for (cmd, key, name) in cases {
+            let (ask_tx, ask_rx) = std::sync::mpsc::channel();
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let sp: &dyn crate::app::ports::QueueSpeaker = &*mine;
+            let said = answer_rooms(&done_tx, rooms_key_of(&cmd), || rooms_command(sp, &rooms, &store, &ask_tx, &open, &|_| None, cmd));
+            assert_eq!(said.unwrap_or_else(|e| panic!("{name}: {e}")), "", "{name}: the failure became a question, nothing said");
+            let ask = ask_rx.try_recv().unwrap_or_else(|_| panic!("{name}: the window is asked"));
+            assert!(!ask.question.is_empty());
+            assert_eq!(done_rx.try_recv().unwrap(), (key, true), "{name}: the question answers for its button, and did not fail");
+            assert!(go_on_with(ask.then).is_some_and(|c| matches!(c, Cmd::MoveHere(_, true) | Cmd::Move(_, true) | Cmd::LineIn(_, true))), "{name}: the yes goes on with the yes");
+        }
+    }
+
+    #[test]
+    fn a_command_that_is_not_for_other_rooms_is_refused_by_the_rooms_function() {
+        let (ask_tx, _ask_rx) = std::sync::mpsc::channel();
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let rooms = || -> crate::R<Vec<Player>> { Ok(Vec::new()) };
+        let said = rooms_command(&sp, &rooms, &crate::app::fakes::MemStore::default(), &ask_tx, &|p| Box::new(crate::app::fakes::FakeSpeaker::with_player(p)), &|_| None, Cmd::PauseAll);
+        assert!(said.is_err());
+    }
+
+    #[test]
+    fn a_rooms_button_is_answered_when_the_work_works_when_it_fails_and_when_it_panics() {
+        use super::super::phone_rooms::Key;
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert_eq!(answer_rooms(&tx, Some(Key::Leave), || Ok("done".into())).unwrap(), "done");
+        assert_eq!(rx.try_recv().unwrap(), (Key::Leave, true));
+        assert!(answer_rooms(&tx, Some(Key::Join("A".into())), || Err("no".into())).is_err());
+        assert_eq!(rx.try_recv().unwrap(), (Key::Join("A".into()), false));
+        // a panic in the work: the button still goes free, as a failure, and the panic goes on
+        let gone = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer_rooms(&tx, Some(Key::PauseAll), || panic!("the work broke"))));
+        assert!(gone.is_err());
+        assert_eq!(rx.try_recv().unwrap(), (Key::PauseAll, false));
+        assert!(rx.try_recv().is_err(), "one answer each");
+        // a command from somewhere else has no button to answer
+        assert_eq!(answer_rooms(&tx, None, || Ok("x".into())).unwrap(), "x");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer_rooms(&tx, None, || panic!("again"))));
+        assert!(rx.try_recv().is_err(), "nothing was sent for it");
+    }
+
+    #[test]
+    fn the_buttons_are_let_go_after_sixty_seconds_without_an_answer() {
+        use super::super::phone_rooms::{Key, Working};
+        let working = |ago: u64| Some((Working { said: "x".into(), key: Key::Leave }, Instant::now() - Duration::from_secs(ago)));
+        assert!(rooms_waiting(&None, Instant::now()).is_none());
+        assert!(rooms_waiting(&working(0), Instant::now()).is_some());
+        assert!(rooms_waiting(&working(59), Instant::now()).is_some(), "still waiting");
+        assert!(rooms_waiting(&working(61), Instant::now()).is_none(), "let go");
+        assert_eq!(ROOMS_WAIT_LIMIT, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn pause_and_resume_everywhere_say_nothing_was_done_when_the_rooms_cannot_be_seen() {
+        let cant = || -> Result<Vec<Player>, ()> { Err(()) };
+        let run = |_: Vec<Player>, _: pause_all::Which| -> pause_all::Report { panic!("no room was found: nothing to run") };
+        let paused = everywhere_in(cant(), pause_all::Which::Pause, run).unwrap_err().to_string();
+        let resumed = everywhere_in(cant(), pause_all::Which::Resume, run).unwrap_err().to_string();
+        assert!(paused.contains("nothing was paused"), "{paused}");
+        assert!(resumed.contains("nothing was resumed"), "{resumed}");
+        assert!(paused.contains("try again") && resumed.contains("try again"), "it says what to do next");
+        let nl = crate::i18n::tests::in_language("nl", || everywhere_in(cant(), pause_all::Which::Pause, run).unwrap_err().to_string());
+        assert!(nl.contains("niets op pauze"), "{nl}");
+    }
 
     #[test]
     fn a_volume_change_is_refused_while_an_announcement_holds_the_room_and_goes_after() {
@@ -4138,6 +5898,7 @@ mod tests {
         // English is unchanged
         assert_eq!(setting_label(Setting::Bass), "bass");
         assert_eq!(speech_label(Speech::Medium), "med");
+        assert_eq!(speech_label(Speech::OffAt(4)), speech_label(Speech::Off), "the window never shows the level kept while off");
         assert_eq!(trigger_label(Trigger::LineIn), "line-in");
         assert_eq!(msg!("window-auto-rule", number = 1_i64, rule = "x"), "1. x");
     }

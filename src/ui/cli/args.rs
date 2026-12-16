@@ -265,6 +265,14 @@ pub(super) enum ProfileCmd {
     /// List the profiles
     #[command(alias = "ls")]
     Profiles,
+    /// Remove a profile you saved. It asks first. The four built-in profiles stay, and so does a profile an automatic rule uses
+    Remove {
+        #[arg(value_name = "SAVED_PROFILE")]
+        name: String,
+        /// Remove it without asking, for scripts
+        #[arg(long, short)]
+        yes: bool,
+    },
     /// Turn a profile into a short text to send to someone, or to use on another computer or phone
     Export {
         #[arg(value_name = "PROFILE")]
@@ -292,7 +300,7 @@ pub(super) enum ProfileCmd {
         /// For a level (bass, treble, sub, ...): the two values to compare, like 0 4. A switch takes none
         #[arg(num_args = 0..=2, allow_negative_numbers = true)]
         values: Vec<String>,
-        /// How many rounds (3 to 10)
+        /// How many rounds (5 to 10)
         #[arg(long, default_value_t = 5)]
         rounds: usize,
         /// Keep the winner without asking (when there is one)
@@ -572,7 +580,7 @@ pub(super) enum MoreCmd {
     /// List the Sonos playlists the speaker keeps. Play one with: sonostune play --playlist Friday
     Playlists,
 
-    /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning. Changes nothing
+    /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning, or listen while you run Trueplay. Changes nothing
     Tuning {
         #[command(subcommand)]
         action: TuningCmd,
@@ -678,6 +686,12 @@ pub(super) enum TuningCmd {
     Save,
     /// Show a saved file in a readable way
     Show { file: PathBuf },
+    /// Listen while you run Trueplay in the Sonos app, and keep every room tuning value the speakers announce (the main speaker and each sub or surround bonded to it). Only listens: nothing on the speakers is changed and nothing plays. Ctrl-C stops it
+    Watch {
+        /// Stop by itself after this long (for example 30m or 1h, at most 12h). Without it, it runs until Ctrl-C
+        #[arg(long = "for", value_name = "TIME")]
+        for_a_while: Option<String>,
+    },
 }
 
 // A minus sign stays a value in these, so our own message can explain it; "--room" is still the room.

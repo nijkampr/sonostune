@@ -65,6 +65,7 @@ sonostune late --for 2h       a profile for a while, then back (also profile eve
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
+sonostune remove evening      remove a profile you saved (asks first; --yes for scripts). The four built-in ones stay
 sonostune export evening      the profile as a short text to send to someone (--qr also draws a code for a phone)
 sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
@@ -148,6 +149,7 @@ sonostune seats               your measured seats side by side (see Measuring)
 ```text
 sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
 sonostune tuning show FILE    read a saved copy
+sonostune tuning watch        listen while you run Trueplay in the Sonos app and keep what the speakers announce (--for 30m to stop by itself; speakers that do not let us listen are asked for their status)
 ```
 
 ## Putting the speaker back
@@ -175,7 +177,7 @@ sonostune version --check     ask GitHub once if a newer version is out, and sho
 
 ## Tab completion
 
-`sonostune completions <shell>` prints a script for bash, zsh, fish or powershell. After you load it, Tab finishes commands and options. It also finishes room names (after `--room`, `--from`, `use`, `pin` and `unpin`) and profile names (after `profile` and `export`).
+`sonostune completions <shell>` prints a script for bash, zsh, fish or powershell. After you load it, Tab finishes commands and options. It also finishes room names (after `--room`, `--from`, `use`, `pin` and `unpin`) and profile names (after `profile` and `export`, and only the ones you saved after `remove`).
 
 The names come from sonostune's own settings folder, the rooms it saw last time and the profiles you saved. Pressing Tab never asks a speaker, so it is instant. A room that sonostune has not seen yet is not offered: run `sonostune rooms` once.
 
@@ -195,4 +197,4 @@ The window does not have these yet. They work in a terminal, and `--json` works 
 - **`alarm soft`:** the soft start of an alarm, which only works while sonostune is open or the background service runs.
 - **`sleep 45m --fade 5m`:** the fade before the sleep timer ends. The window's **Fade...** button has `fade`, not this.
 - **`spectrum`:** a scrolling spectrum of a file in the terminal. It is only in a build with the `spectrum` feature.
-- **`tuning`:** keeps a copy of the room tuning the speaker reports.
+- **`tuning`:** keeps a copy of the room tuning the speaker reports. `tuning watch` keeps running until Ctrl-C or `--for`.

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::coded::{Code, Coded};
 use crate::adapters::upnp::http::is_local_address;
-use crate::app::ports::{BackupFiles, GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
+use crate::app::ports::{BackupFiles, GroupStep, BrokenNote, LockOutcome, Store, TuningLog, TuningStore, WatchFile};
 use crate::domain::auto::AutoFile;
 use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::clock::ClockFile;
@@ -29,6 +29,8 @@ use crate::R;
 pub struct FileStore {
     /// `None` when there is no home folder and no SONOSTUNE_CONFIG: nothing is saved, nothing is found.
     dir: Option<PathBuf>,
+    /// The notes entered in the list of what could not be put back (see `domain::left::Recorded`).
+    recorded: crate::domain::left::Recorded,
 }
 
 /// Said when something needs the settings folder and there is none.
@@ -59,11 +61,21 @@ pub fn platform_dir(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<
 
 /// Profile text: one `key=value` per line, `#` starts a comment.
 pub fn to_text(sound: &Sound) -> String {
-    sound.iter().map(|(s, v)| format!("{}={}\n", s.key(), v.text())).collect()
+    sound.iter().map(|(s, v)| format!("{}={}\n", s.key(), v.kept_text())).collect()
 }
 
-/// Lines that don't make sense (an unknown key, a garbled value) are skipped.
+/// Lines that don't make sense (an unknown key, a garbled value) are skipped. A profile is read here: it holds
+/// what a person could type, so a speech level kept while off (`off:4`) is not part of it.
 pub fn from_text(txt: &str) -> Sound {
+    read_lines(txt, |s, v| s.parse(v))
+}
+
+/// The same for the program's own memory of a speaker (the undo step), which may keep that level.
+fn from_text_kept(txt: &str) -> Sound {
+    read_lines(txt, |s, v| s.parse_kept(v))
+}
+
+fn read_lines(txt: &str, parse: impl Fn(Setting, &str) -> Result<crate::domain::Value, String>) -> Sound {
     // Notepad can save a file with an invisible mark at the start; it would hide the first line
     txt.trim_start_matches('\u{feff}')
         .lines()
@@ -72,9 +84,18 @@ pub fn from_text(txt: &str) -> Sound {
         .filter_map(|l| {
             let (k, v) = l.split_once('=')?;
             let s = Setting::from_key(k)?;
-            Some((s, s.parse(v).ok()?))
+            Some((s, parse(s, v).ok()?))
         })
         .collect()
+}
+
+/// The comment line that starts an undo file with the identity of its step.
+const STEP_MARK: &str = "# step ";
+
+/// The identity in an undo file's text. None for a file with none (one an older version wrote) or one that is not plain.
+fn step_id_of(text: &str) -> Option<String> {
+    let id = text.trim_start_matches('\u{feff}').lines().next()?.strip_prefix(STEP_MARK)?.trim();
+    (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| id.to_string())
 }
 
 /// The most rooms kept in the list of the house: a real home has a handful.
@@ -113,13 +134,13 @@ impl FileStore {
         if let Some(d) = &dir {
             tighten_root(d, std::env::var_os("SONOSTUNE_CONFIG").is_none_or(|v| v.is_empty()));
         }
-        FileStore { dir }
+        FileStore { dir, recorded: Default::default() }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> FileStore {
         let dir = dir.into();
         tighten_root(&dir, false);
-        FileStore { dir: Some(dir) }
+        FileStore { dir: Some(dir), recorded: Default::default() }
     }
 
     /// The settings folder, `None` when there is no home folder.
@@ -320,7 +341,12 @@ const TMP_TRIES: usize = 5;
 
 /// Write `text` to a new copy named by `name` (called again for a next name when one is taken), then swap it in for `path`.
 /// A copy that is not ours (it was already there) is never touched; one that we made and could not finish is taken away.
-fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> std::io::Result<()> {
+fn write_swapped(path: &Path, text: &str, name: impl FnMut() -> PathBuf) -> std::io::Result<()> {
+    write_swapped_with(path, text, name, |from, to| fs::rename(from, to), RETRY_PAUSE)
+}
+
+/// [write_swapped] with the swap given, so a test can make it be denied. A denied swap is tried again like a denied removal.
+fn write_swapped_with(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf, mut swap: impl FnMut(&Path, &Path) -> std::io::Result<()>, pause: std::time::Duration) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         make_private_dir(parent)?;
     }
@@ -329,7 +355,7 @@ fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> 
         let tmp = name();
         match write_new_private(&tmp, text) {
             Ok(()) => {
-                return fs::rename(&tmp, path).inspect_err(|_| {
+                return retry_denied(pause, || swap(&tmp, path), || None).inspect_err(|_| {
                     let _ = fs::remove_file(&tmp);
                 });
             }
@@ -338,6 +364,44 @@ fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> 
         }
     }
     Err(taken.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
+}
+
+/// How many times a removal or a swap is tried, and the first wait between tries (it doubles). A read-only folder gives up in a fraction of a second.
+const RETRIES: u32 = 5;
+const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Run `op`; on "access denied" try again a few times with a short wait. On Windows a file that another program is deleting,
+/// replacing or has open for a moment answers that way. `settled` is asked after each denial: Some(result) when the denial turns
+/// out to have settled things (the file we wanted gone is gone), which ends the tries. A folder that really can't be changed is
+/// still an error, after the last try. Other errors are returned at once.
+fn retry_denied<T>(first_pause: std::time::Duration, mut op: impl FnMut() -> std::io::Result<T>, mut settled: impl FnMut() -> Option<T>) -> std::io::Result<T> {
+    let mut pause = first_pause;
+    for left in (0..RETRIES).rev() {
+        match op() {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                if let Some(done) = settled() {
+                    return Ok(done);
+                }
+                if left == 0 {
+                    return Err(e);
+                }
+                std::thread::sleep(pause);
+                pause *= 2;
+            }
+            other => return other,
+        }
+    }
+    unreachable!("the last try returns")
+}
+
+/// Take a file away. Ok(true): removed. Ok(false): it was not there, or it was gone by the time we looked again after a denial.
+fn remove_retrying(path: &Path, mut remove: impl FnMut(&Path) -> std::io::Result<()>, first_pause: std::time::Duration) -> std::io::Result<bool> {
+    let op = || match remove(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    retry_denied(first_pause, op, || (!path.exists()).then_some(false))
 }
 
 /// The name of a copy to write next to `path`: process id and a count, so two threads or two running copies never share one.
@@ -375,9 +439,20 @@ impl Unread {
 /// The bytes of a settings file, at most `max` of them ever held in memory: the size is checked on the opened file
 /// and the read is cut one byte past the cap, so a file that grows meanwhile is stopped too.
 fn read_capped_bytes(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Unread> {
+    read_capped_bytes_with(path, max, |p| fs::File::open(p), cfg!(windows).then_some(RETRY_PAUSE))
+}
+
+/// [read_capped_bytes] with the open given, so a test can make it be denied. On Windows a file that another program is saving
+/// answers "access denied" for a moment, so a denied open is tried again like a denied swap (`retry` is the first wait). Elsewhere
+/// a denial is a file that can't be read, and it is said at once: `None`.
+fn read_capped_bytes_with(path: &Path, max: u64, mut open: impl FnMut(&Path) -> std::io::Result<fs::File>, retry: Option<std::time::Duration>) -> Result<Option<Vec<u8>>, Unread> {
     use std::io::Read;
     let other = |e: std::io::Error| Unread::Other(e.to_string());
-    let f = match fs::File::open(path) {
+    let opened = match retry {
+        Some(pause) => retry_denied(pause, || open(path), || None),
+        None => open(path),
+    };
+    let f = match opened {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(other(e)),
@@ -453,6 +528,88 @@ const MAX_CLOCK_FILE: u64 = 64 * 1024;
 /// A saved tuning is a few kilobytes. Anything much bigger is not one.
 const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 
+/// A watch file that is open for appending. Every entry is flushed to the disk before `append` returns.
+struct OpenWatch {
+    /// How much of the file is whole entries: what a failed write is cut back to.
+    whole: u64,
+    /// A cut-back failed: what is after `whole` is a part of an entry, and the next entry starts on a new line.
+    dirty: bool,
+    file: fs::File,
+    path: PathBuf,
+}
+
+impl WatchFile for OpenWatch {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn append(&mut self, text: &str) -> R<()> {
+        self.append_with(text, std::io::Write::write_all)
+    }
+}
+
+impl OpenWatch {
+    /// The writer puts the bytes in the file. When it or the sync fails, whatever got in is cut away again, so the
+    /// retry does not leave half an entry in front of a whole one.
+    fn append_with(&mut self, text: &str, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>) -> R<()> {
+        let path = self.path.clone();
+        self.append_cutting(text, write, |len| fs::OpenOptions::new().write(true).open(&path)?.set_len(len))
+    }
+
+    /// The same with the way to cut given. It is a second handle opened for writing: a file opened to append only may
+    /// not be shortened on Windows. When the cut fails, the next entry starts on a new line so the file stays readable.
+    fn append_cutting(&mut self, text: &str, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>, cut: impl FnOnce(u64) -> std::io::Result<()>) -> R<()> {
+        let text = if self.dirty { format!("\n{text}") } else { text.to_string() };
+        match write(&mut self.file, text.as_bytes()).and_then(|_| self.file.sync_data()) {
+            Ok(()) => {
+                self.whole += text.len() as u64;
+                self.dirty = false;
+                Ok(())
+            }
+            Err(e) => {
+                // a cut that works takes the file back to `whole`, which still ends in the part of an earlier failure when `dirty`:
+                // the next entry then still starts on a new line
+                if cut(self.whole).is_err() {
+                    // what is in the file after the whole entries is unknown: count it, and start the next entry fresh
+                    self.dirty = true;
+                    if let Ok(m) = self.file.metadata() {
+                        self.whole = m.len();
+                    }
+                }
+                Err(msg!("tuning-watch-cant-keep", file = self.path.display().to_string(), why = e.to_string()).into())
+            }
+        }
+    }
+}
+
+impl TuningLog for FileStore {
+    fn begin_watch(&self, started_unix: u64, header: &str) -> R<Box<dyn WatchFile>> {
+        let dir = self.tuning_dir().ok_or_else(no_folder)?;
+        self.mark_root();
+        let stamp = tuning::stamp(started_unix);
+        let folder = dir.display().to_string();
+        let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
+        make_private_dir(&dir).map_err(|e| cant(&dir, e.to_string()))?;
+        // like a saved tuning: created new, so a file from an earlier watch is never touched
+        for n in 1..1000 {
+            let path = dir.join(if n == 1 { format!("watch-{stamp}.txt") } else { format!("watch-{stamp}-{n}.txt") });
+            match private(fs::OpenOptions::new().append(true).create_new(true)).open(&path) {
+                Ok(mut file) => {
+                    // a header that can't be written takes the empty file away again
+                    if let Err(e) = std::io::Write::write_all(&mut file, header.as_bytes()).and_then(|_| file.sync_all()) {
+                        let _ = fs::remove_file(&path);
+                        return Err(cant(&path, e.to_string()).into());
+                    }
+                    return Ok(Box::new(OpenWatch { whole: header.len() as u64, dirty: false, file, path }));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(cant(&path, e.to_string()).into()),
+            }
+        }
+        Err(msg!("store-too-many-tunings").into())
+    }
+}
+
 impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
         let dir = self.tuning_dir().ok_or_else(no_folder)?;
@@ -519,23 +676,35 @@ impl BackupFiles for BackupDisk {
 }
 
 impl Store for FileStore {
-    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
-        self.write(self.undo_path(room)?, &to_text(sound))
+    fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String> {
+        // the identity is the first line, a comment: a version that does not know it skips the line, and an old file has none
+        let id = crate::app::control::new_step_id();
+        self.write(self.undo_path(room)?, &format!("{STEP_MARK}{id}\n{}", to_text(sound)))?;
+        Ok(id)
     }
 
-    fn load_undo(&self, room: &str) -> R<Option<Sound>> {
-        // no settings folder: nothing was saved, and saving says why
+    fn undo_id(&self, room: &str) -> Option<String> {
+        let path = self.undo_path(room).ok()?;
+        step_id_of(&read_capped(&path, MAX_SMALL_FILE).ok()??)
+    }
+
+    fn load_undo_step(&self, room: &str) -> R<Option<(Sound, Option<String>)>> {
+        // one read, so the sound and its identity are from the same file
         let Ok(path) = self.undo_path(room) else { return Ok(None) };
         let text = match read_capped(&path, MAX_SMALL_FILE) {
             Ok(Some(t)) => t,
             Ok(None) => return Ok(None),
             Err(e) => return Err(unreadable_undo(&path, &e.why())),
         };
-        let sound = from_text(&text);
+        let sound = from_text_kept(&text);
         if sound.is_empty() {
             return Err(unreadable_undo(&path, "it holds no settings"));
         }
-        Ok(Some(sound))
+        Ok(Some((sound, step_id_of(&text))))
+    }
+
+    fn load_undo(&self, room: &str) -> R<Option<Sound>> {
+        Ok(self.load_undo_step(room)?.map(|(sound, _)| sound))
     }
 
     fn clear_undo(&self, room: &str) {
@@ -595,6 +764,12 @@ impl Store for FileStore {
             // not "no such profile": say the file is there and can't be read
             Err(e) => Err(msg!("store-profile-cant-read", name = name, file = path.display().to_string(), why = e.why()).into()),
         }
+    }
+
+    fn remove_profile(&self, name: &str) -> R<bool> {
+        // the same check as saving: a built-in name or a name that reaches out of the folder never gets to a file
+        let path = self.profile_path(name)?;
+        remove_retrying(&path, |p| fs::remove_file(p), RETRY_PAUSE).map_err(|e| msg!("store-profile-cant-remove", name = name, file = path.display().to_string(), why = e.to_string()).into())
     }
 
     fn saved_profiles(&self) -> Vec<String> {
@@ -816,6 +991,49 @@ impl Store for FileStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
         }
+    }
+
+    fn load_left(&self) -> Vec<crate::domain::left::Left> {
+        let text = self.file("service-left").ok().and_then(|p| read_capped(&p, MAX_SMALL_FILE).ok().flatten());
+        text.map(|t| crate::domain::left::from_text(&t)).unwrap_or_default()
+    }
+
+    // read, change and write again under a lock file: the service and the window are separate programs, and the rooms of the
+    // service start together
+    fn add_left(&self, left: &crate::domain::left::Left) -> Result<(), crate::app::ports::NotKept> {
+        use crate::app::ports::NotKept;
+        if self.recorded.has(left) {
+            return Ok(());
+        }
+        let kept = crate::app::ports::locked(self, "service-left", || {
+            let list = crate::domain::left::add(self.load_left(), left.clone(), left.at);
+            self.file("service-left").and_then(|p| self.write(p, &crate::domain::left::to_text(&list))).is_ok()
+        });
+        match kept {
+            Some(true) => {
+                self.recorded.note(left);
+                Ok(())
+            }
+            Some(false) => Err(NotKept::CantWrite),
+            None => Err(NotKept::Busy),
+        }
+    }
+
+    fn forget_left(&self, left: &crate::domain::left::Left) {
+        self.recorded.forget(left);
+    }
+
+    fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
+        crate::app::ports::locked(self, "service-left", || {
+            let Ok(path) = self.file("service-left") else { return false };
+            let list = crate::domain::left::without(self.load_left(), seen);
+            if list.is_empty() {
+                !path.exists() || fs::remove_file(&path).is_ok()
+            } else {
+                self.write(path, &crate::domain::left::to_text(&list)).is_ok()
+            }
+        })
+        .unwrap_or(false)
     }
 
     fn history_enabled(&self) -> bool {
@@ -1595,6 +1813,96 @@ mod tests {
         FileStore::at(d)
     }
 
+    #[test]
+    fn a_file_where_the_lock_folder_should_be_is_a_folder_problem_and_not_a_busy_list() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::ports::Speaker;
+        use crate::domain::alarm::{Recurrence, TimeOfDay};
+        let store = temp_store("locks-is-a-file");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("locks"), "not a folder").unwrap();
+        let sp = FakeSpeaker::new();
+        let started = std::time::Instant::now();
+        let e = crate::app::soft::add(&sp, &store, &sp.player().clone(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, std::time::Duration::from_secs(300)).unwrap_err().to_string();
+        assert!(e.contains("was not made") && e.contains("settings folder") && e.contains("try again"), "{e}");
+        assert!(!e.contains("another copy") && !e.contains("Wait a moment"), "waiting would never help: {e}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "no wait for a lock that can't be looked at: {:?}", started.elapsed());
+        assert_eq!(sp.alarm_calls(), ["create", "destroy 1"], "the alarm just made is taken away again");
+        assert!(sp.stored_alarms().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_programs_adding_and_clearing_at_once_lose_nothing() {
+        use crate::domain::left::{Left, Why};
+        let dir = temp_store("left-race").dir().unwrap().to_path_buf();
+        let entry = |t: u64, i: u64| Left::new(&format!("RINCON_{t}_{i}"), "Den", Why::TooOld, 1_000 + t * 10 + i, 90_000, "sub was 4");
+        let handles: Vec<_> = (0..4)
+            .map(|t| {
+                let dir = dir.clone();
+                // each thread has its own store on the same folder, like the service and the window
+                std::thread::spawn(move || {
+                    let store = FileStore::at(dir);
+                    for i in 0..4 {
+                        store.add_left(&entry(t, i)).unwrap();
+                        if i == 1 {
+                            // "Got it" for the first one, while the others add theirs
+                            store.clear_left(&[entry(t, 0)]);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        // 4 threads x (4 added, 1 cleared) = 12, the most the list keeps
+        let left = FileStore::at(dir).load_left();
+        assert_eq!(left.len(), 12, "{left:?}");
+        assert!(left.iter().all(|l| !l.uuid.ends_with("_0")), "a cleared entry stayed: {left:?}");
+    }
+
+    /// The interleaving is forced, not hoped for: this test holds the list's lock itself, the way another program does in the
+    /// middle of its read, change and write. A clear or an add that does not take the lock gets in anyway and changes the file.
+    fn hold_the_list(store: &FileStore) -> Box<dyn Send> {
+        match store.lock_raw("service-left").unwrap() {
+            LockOutcome::Got(g) => g,
+            _ => panic!("the lock is free"),
+        }
+    }
+
+    fn one_entry(n: u64) -> crate::domain::left::Left {
+        crate::domain::left::Left::new(&format!("RINCON_{n}"), "Den", crate::domain::left::Why::TooOld, 1_000 + n, 90_000, "sub was 4")
+    }
+
+    #[test]
+    fn clearing_the_list_waits_for_the_lock_and_changes_nothing_while_it_is_held() {
+        let store = temp_store("left-clear-lock");
+        store.add_left(&one_entry(1)).unwrap();
+        let held = hold_the_list(&store);
+        assert!(!store.clear_left(&[one_entry(1)]), "turned away: the list is in use");
+        assert_eq!(store.load_left().len(), 1, "nothing was removed while another program held the lock");
+        drop(held);
+        assert!(store.clear_left(&[one_entry(1)]));
+        assert!(store.load_left().is_empty());
+    }
+
+    #[test]
+    fn adding_to_the_list_while_the_lock_is_held_is_busy_and_writes_nothing() {
+        use crate::app::ports::NotKept;
+        let store = temp_store("left-add-lock");
+        let held = hold_the_list(&store);
+        assert_eq!(store.add_left(&one_entry(2)), Err(NotKept::Busy));
+        assert!(store.load_left().is_empty());
+        drop(held);
+        store.add_left(&one_entry(2)).unwrap();
+        // a folder that can't be written is another thing than a busy list
+        let blocked = temp_store("left-add-blocked");
+        fs::create_dir_all(blocked.dir().unwrap().join("service-left")).unwrap();
+        assert_eq!(blocked.add_left(&one_entry(3)), Err(NotKept::CantWrite));
+    }
+
     fn some_tuning(at: u64) -> Tuning {
         // MADE UP values
         Tuning { saved_unix: at, room: "Den".into(), event: vec![crate::domain::tuning::Field { name: "RoomCalibrationID".into(), value: "MADE-UP".into(), raw: "MADE-UP".into() }], ..Tuning::default() }
@@ -1849,7 +2157,7 @@ mod tests {
         let e = store.load_soft().unwrap_err().to_string();
         assert!(e.contains("soft_alarms.txt") && e.contains("Delete that file"), "{e}");
         // no settings folder: nothing can be kept, and that is said
-        let nowhere = FileStore { dir: None };
+        let nowhere = FileStore { dir: None, recorded: Default::default() };
         assert!(nowhere.load_soft().unwrap().is_empty());
         assert!(nowhere.save_soft(&list).is_err());
         let _ = fs::remove_dir_all(store.dir().unwrap());
@@ -2040,6 +2348,112 @@ mod tests {
     }
 
     #[test]
+    fn a_write_that_fails_halfway_is_cut_away_so_the_retry_does_not_double_it() {
+        let store = temp_store("watch-cut");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-cut.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
+        open.append("one\n").unwrap();
+        // the disk fills up after half of the next entry
+        let failed = open.append_with("two two\n", |f, bytes| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\none\n", "no half entry stays in the file");
+        open.append("two two\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\none\ntwo two\n", "the retry is whole and once");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn when_the_cut_back_fails_the_next_entry_starts_on_a_new_line() {
+        let store = temp_store("watch-nocut");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-nocut.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
+        let failed = open.append_cutting("two two\n", |f, bytes| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        }, |_| Err(std::io::Error::other("no cut")));
+        assert!(failed.is_err());
+        open.append("three\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\ntwo \nthree\n", "the part is a line of its own, the entry is whole");
+        open.append("four\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# header\ntwo \nthree\nfour\n", "and only once");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_failed_writes_the_second_with_a_cut_that_works_lose_no_good_entry() {
+        let store = temp_store("watch-two-fails");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watch-two-fails.txt");
+        let mut file = fs::OpenOptions::new().append(true).create_new(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"# header\n").unwrap();
+        let mut open = OpenWatch { whole: 9, dirty: false, file, path: path.clone() };
+        open.append("one\n").unwrap();
+        // the first failure leaves a part of an entry that can't be cut away
+        let half = |f: &mut fs::File, bytes: &[u8]| {
+            std::io::Write::write_all(f, &bytes[..4])?;
+            Err(std::io::Error::other("disk full"))
+        };
+        assert!(open.append_cutting("two two\n", half, |_| Err(std::io::Error::other("no cut"))).is_err());
+        // the second failure can be cut, but only back to where the first part ended: the part of the first is still in the file
+        assert!(open.append_with("three\n", half).is_err());
+        open.append("three\n").unwrap();
+        open.append("four\n").unwrap();
+        let kept = fs::read_to_string(&path).unwrap();
+        assert_eq!(kept.lines().collect::<Vec<_>>(), ["# header", "one", "two ", "three", "four"], "every whole entry is a line of its own: {kept:?}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_watch_file_is_new_private_and_on_the_disk_after_every_entry() {
+        let store = temp_store("watch");
+        let mut one = store.begin_watch(1_000_000_000, "# header\n").unwrap();
+        let mut two = store.begin_watch(1_000_000_000, "# header 2\n").unwrap();
+        assert!(one.path().ends_with("tuning/watch-20010909-014640.txt"), "{:?}", one.path());
+        assert!(two.path().ends_with("tuning/watch-20010909-014640-2.txt"), "a second watch in the same second never takes the first one over: {:?}", two.path());
+        one.append("entry one\n").unwrap();
+        // read through another handle while the first is still open: what was appended is already there
+        assert_eq!(fs::read_to_string(one.path()).unwrap(), "# header\nentry one\n");
+        one.append("entry two\n").unwrap();
+        two.append("other\n").unwrap();
+        assert_eq!(fs::read_to_string(one.path()).unwrap(), "# header\nentry one\nentry two\n");
+        assert_eq!(fs::read_to_string(two.path()).unwrap(), "# header 2\nother\n");
+        assert!(tmp_files(&store.tuning_dir().unwrap()).is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(one.path()).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(store.tuning_dir().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
+
+    #[test]
+    fn a_watch_that_cannot_start_names_the_file_and_leaves_no_empty_one() {
+        let store = temp_store("watch-bad");
+        let dir = store.tuning_dir().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        // the name it wants is taken by a folder, and so is every other: it gives up with a plain message
+        for n in 1..1000 {
+            let name = if n == 1 { "watch-20010909-014640.txt".to_string() } else { format!("watch-20010909-014640-{n}.txt") };
+            fs::write(dir.join(name), "mine").unwrap();
+        }
+        let err = store.begin_watch(1_000_000_000, "h\n").err().unwrap().to_string();
+        assert!(err.contains("too many"), "{err}");
+        assert_eq!(fs::read_to_string(dir.join("watch-20010909-014640.txt")).unwrap(), "mine", "nothing of anyone's was touched");
+    }
+
+    #[test]
     fn tunings_get_dated_files_and_none_is_replaced() {
         let store = temp_store("tuning");
         let t = some_tuning(1_000_000_000);
@@ -2122,6 +2536,20 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_speech_level_is_read_back_from_an_undo_step_but_not_from_a_profile() {
+        let store = temp_store("kept-level");
+        let sound = vec![(Setting::Sub, Value::Level(2)), (Setting::Speech, Value::Speech(Speech::OffAt(4)))];
+        store.save_undo("RINCON_K", &sound).unwrap();
+        let back = store.load_undo("RINCON_K").unwrap().unwrap();
+        assert_eq!(back.iter().map(|(s, v)| (s.key(), v.kept_text())).collect::<Vec<_>>(), [("sub", "2".to_string()), ("speech", "off:4".to_string())]);
+        assert!(to_text(&sound).contains("speech=off:4\n"), "the file keeps the level");
+        // a profile is not our own memory of a speaker: the line is skipped like any other the program does not read
+        store.save_profile("mine", &sound).unwrap();
+        let profile = store.load_profile("mine").unwrap().unwrap();
+        assert_eq!(profile, vec![(Setting::Sub, Value::Level(2))]);
+    }
+
+    #[test]
     fn the_home_theatre_settings_are_kept_in_a_profile_and_a_bad_one_is_skipped() {
         let sound = vec![
             (Setting::SurroundsOn, Value::On(false)),
@@ -2164,7 +2592,7 @@ mod tests {
         }
         assert_eq!(platform_dir("windows", |k: &str| (k == "USERPROFILE").then(|| OsString::from("C:/Users/x"))), Some(PathBuf::from("C:/Users/x/AppData/Roaming/sonostune")));
         assert_eq!(platform_dir("linux", |k: &str| (k == "HOME").then(|| OsString::from(""))), None, "an empty HOME is no HOME");
-        let s = FileStore { dir: None };
+        let s = FileStore { dir: None, recorded: Default::default() };
         let say = s.save_undo("RINCON_A", &vec![(Setting::Sub, Value::Level(1))]).unwrap_err().to_string();
         assert!(say.contains("SONOSTUNE_CONFIG"), "{say}");
         assert!(s.save_profile("mine", &vec![(Setting::Sub, Value::Level(1))]).is_err());
@@ -2311,6 +2739,31 @@ mod tests {
     }
 
     #[test]
+    fn an_undo_step_keeps_its_identity_in_the_file_and_an_old_file_without_one_still_works() {
+        let s = temp_store("undo-identity");
+        let sound = vec![(Setting::Sub, Value::Level(9))];
+        let first = s.save_undo_marked("RINCON_K", &sound).unwrap();
+        assert_eq!(s.undo_id("RINCON_K"), Some(first.clone()));
+        assert_eq!(s.load_undo_step("RINCON_K").unwrap(), Some((sound.clone(), Some(first.clone()))));
+        // a newer step, by whoever saves it, is another identity; the plain save marks too
+        s.save_undo("RINCON_K", &sound).unwrap();
+        let second = s.undo_id("RINCON_K").unwrap();
+        assert_ne!(first, second);
+        // what is in the file is plain: the identity is a comment line first, the settings as before
+        let text = fs::read_to_string(s.dir().unwrap().join("undo").join("RINCON_K.kv")).unwrap();
+        assert_eq!(text, format!("# step {second}\nsub=9\n"));
+        // an undo file an older version wrote has no line: it loads, and has no identity
+        fs::write(s.dir().unwrap().join("undo").join("RINCON_K.kv"), "sub=+5\n").unwrap();
+        assert_eq!(s.load_undo("RINCON_K").unwrap(), Some(vec![(Setting::Sub, Value::Level(5))]));
+        assert_eq!(s.undo_id("RINCON_K"), None);
+        // a line that is not one of ours is no identity (and the settings under it still load)
+        fs::write(s.dir().unwrap().join("undo").join("RINCON_K.kv"), "# step ../../x y\nsub=+5\n").unwrap();
+        assert_eq!((s.undo_id("RINCON_K"), s.load_undo("RINCON_K").unwrap().is_some()), (None, true));
+        s.clear_undo("RINCON_K");
+        assert_eq!((s.undo_id("RINCON_K"), s.load_undo_step("RINCON_K").unwrap()), (None, None));
+    }
+
+    #[test]
     fn a_group_undo_step_is_a_file_per_room_and_garbage_says_what_to_do() {
         let s = temp_store("undo-group");
         let before = GroupStep { lead: "RINCON_D".into(), volumes: vec![("RINCON_K".to_string(), 10), ("RINCON_D".to_string(), 20)] };
@@ -2338,6 +2791,218 @@ mod tests {
         fs::create_dir_all(s.dir().unwrap().join("profiles").join("broken.kv")).unwrap();
         let e = s.load_profile("broken").unwrap_err().to_string();
         assert!(e.contains("can't read the profile 'broken'"), "{e}");
+    }
+
+    #[test]
+    fn a_saved_profile_is_removed_by_name_and_only_that_file() {
+        let s = temp_store("profile-remove");
+        let sound = vec![(Setting::Sub, Value::Level(-2))];
+        s.save_profile("movie night", &sound).unwrap();
+        s.save_profile("quiet", &sound).unwrap();
+        let dir = s.dir().unwrap().to_path_buf();
+        // a file next to the profiles that is not one of them stays, whatever the name asked for
+        fs::write(dir.join("auto.txt"), "keep me\n").unwrap();
+        assert!(s.remove_profile("movie night").unwrap());
+        assert_eq!(s.saved_profiles(), ["quiet"]);
+        assert_eq!(s.load_profile("movie night").unwrap(), None);
+        // a second removal (another program was first) is "already gone", not an error
+        assert!(!s.remove_profile("movie night").unwrap());
+        assert!(!s.remove_profile("never saved").unwrap());
+        assert_eq!(fs::read_to_string(dir.join("auto.txt")).unwrap(), "keep me\n");
+        // a name that would reach out of the folder, or is a built-in one, is refused and touches nothing
+        fs::write(dir.join("evil.kv"), "sub=1\n").unwrap();
+        for bad in ["../evil", "..", "a/b", "film", "Music", "", " x", "x "] {
+            assert!(s.remove_profile(bad).is_err(), "{bad:?}");
+        }
+        assert!(dir.join("evil.kv").exists() && dir.join("auto.txt").exists());
+        assert_eq!(s.saved_profiles(), ["quiet"]);
+        // saving again after a removal works, and leaves no scraps
+        s.save_profile("movie night", &sound).unwrap();
+        assert_eq!(s.saved_profiles(), ["movie night", "quiet"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_removal_that_is_denied_for_a_moment_is_tried_again_and_a_file_that_went_is_gone() {
+        use std::io::{Error, ErrorKind};
+        use std::time::{Duration, Instant};
+        let none = Duration::ZERO;
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        let dir = std::env::temp_dir().join(format!("sonostune-retry-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let here = dir.join("here.kv");
+        fs::write(&here, "x").unwrap();
+        let gone = dir.join("gone.kv");
+
+        // denied twice, then it works
+        let mut calls = 0;
+        assert!(remove_retrying(&here, |_| { calls += 1; if calls < 3 { Err(denied()) } else { Ok(()) } }, none).unwrap());
+        assert_eq!(calls, 3);
+        // denied, and the file is gone when we look again (the other program finished deleting it): not an error
+        let mut calls = 0;
+        assert!(!remove_retrying(&gone, |_| { calls += 1; Err(denied()) }, none).unwrap());
+        assert_eq!(calls, 1, "no point in waiting for a file that is not there");
+        // denied every time and the file is there: an error, after every try and no more
+        let mut calls = 0;
+        let e = remove_retrying(&here, |_| { calls += 1; Err(denied()) }, none).unwrap_err();
+        assert_eq!((e.kind(), calls), (ErrorKind::PermissionDenied, RETRIES));
+        // another kind of error is not tried again
+        let mut calls = 0;
+        assert_eq!(remove_retrying(&here, |_| { calls += 1; Err(Error::from(ErrorKind::InvalidInput)) }, none).unwrap_err().kind(), ErrorKind::InvalidInput);
+        assert_eq!(calls, 1);
+        // not there at all
+        assert!(!remove_retrying(&here, |_| Err(Error::from(ErrorKind::NotFound)), none).unwrap());
+        // the waits are really made: 20 ms doubling over four waits is 300 ms, so a retry loop with no waiting is caught
+        let started = Instant::now();
+        let _ = remove_retrying(&here, |_| Err(denied()), Duration::from_millis(20));
+        assert!(started.elapsed() >= Duration::from_millis(280), "{:?}", started.elapsed());
+        // the waits are short: a folder that can't be changed is an error within seconds, not minutes (the waits add up to 150 ms; the rest is a busy computer)
+        let started = Instant::now();
+        let _ = remove_retrying(&here, |_| Err(denied()), RETRY_PAUSE);
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_that_is_denied_for_a_moment_is_tried_again_and_one_that_stays_denied_is_an_error() {
+        use std::io::{Error, ErrorKind};
+        let dir = std::env::temp_dir().join(format!("sonostune-readdenied-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auto.txt");
+        fs::write(&path, "tv late\n").unwrap();
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        let none = Some(std::time::Duration::ZERO);
+        // denied twice (another program is saving), then it opens
+        let mut calls = 0;
+        let got = read_capped_bytes_with(&path, 100, |p| { calls += 1; if calls < 3 { Err(denied()) } else { fs::File::open(p) } }, none).ok().flatten();
+        assert_eq!((calls, got), (3, Some(b"tv late\n".to_vec())));
+        // denied every time: an error after every try, not "no file"
+        let mut calls = 0;
+        assert!(matches!(read_capped_bytes_with(&path, 100, |_| { calls += 1; Err(denied()) }, none), Err(Unread::Other(_))));
+        assert_eq!(calls, RETRIES);
+        // a file that is not there is not tried again, and is not an error
+        let mut calls = 0;
+        assert!(read_capped_bytes_with(&dir.join("none.txt"), 100, |p| { calls += 1; fs::File::open(p) }, none).ok().flatten().is_none());
+        assert_eq!(calls, 1);
+        // without the retry (not Windows) a denial is an error at once, after one try
+        let mut calls = 0;
+        assert!(matches!(read_capped_bytes_with(&path, 100, |_| { calls += 1; Err(denied()) }, None), Err(Unread::Other(_))));
+        assert_eq!(calls, 1);
+        // the size cap still holds
+        assert!(matches!(read_capped_bytes_with(&path, 3, |p| fs::File::open(p), none), Err(Unread::TooBig(_))));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_swap_that_is_denied_for_a_moment_is_tried_again_and_one_that_stays_denied_leaves_nothing() {
+        use std::io::{Error, ErrorKind};
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("sonostune-swap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("p.kv");
+        let name = || dir.join(format!("p.kv.{}.tmp", std::process::id()));
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        // denied twice, then it works: the file is there and no copy is left
+        let mut calls = 0;
+        write_swapped_with(&target, "one\n", name, |a, b| { calls += 1; if calls < 3 { Err(denied()) } else { fs::rename(a, b) } }, Duration::ZERO).unwrap();
+        assert_eq!((calls, fs::read_to_string(&target).unwrap()), (3, "one\n".to_string()));
+        // denied every time: the error is the denial after every try, the old file is as it was and the copy is taken away
+        let mut calls = 0;
+        let e = write_swapped_with(&target, "two\n", name, |_, _| { calls += 1; Err(denied()) }, Duration::ZERO).unwrap_err();
+        assert_eq!((e.kind(), calls), (ErrorKind::PermissionDenied, RETRIES));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "one\n");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no copy left");
+        // the waits are made (20 ms doubling over four waits is 300 ms)
+        let started = Instant::now();
+        let _ = write_swapped_with(&target, "three\n", name, |_, _| Err(denied()), Duration::from_millis(20));
+        assert!(started.elapsed() >= Duration::from_millis(280), "{:?}", started.elapsed());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_saved_into_a_folder_that_cannot_be_changed_fails_at_once_with_the_usual_message() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = temp_store("profile-save-readonly");
+        s.save_profile("first", &vec![]).unwrap();
+        let folder = s.dir().unwrap().join("profiles");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        let can_still_write = fs::write(folder.join("probe"), "x").is_ok();
+        let started = std::time::Instant::now();
+        let result = s.save_profile("second", &vec![]);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        if !can_still_write {
+            let e = result.unwrap_err().to_string();
+            assert!(e.contains("can't save") && e.contains("second"), "{e}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        }
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_in_a_folder_that_cannot_be_changed_is_an_error_and_not_a_long_wait() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = temp_store("profile-remove-readonly");
+        s.save_profile("stuck", &vec![]).unwrap();
+        let folder = s.dir().unwrap().join("profiles");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        // a user that may write anyway (root) can't make the folder read-only
+        let can_still_write = fs::write(folder.join("probe"), "x").is_ok();
+        let started = std::time::Instant::now();
+        let result = s.remove_profile("stuck");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        if !can_still_write {
+            let e = result.unwrap_err().to_string();
+            assert!(e.contains("can't remove the profile 'stuck'"), "{e}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+            assert_eq!(s.saved_profiles(), ["stuck"]);
+        }
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_taken_away_is_an_error_that_says_what_to_do() {
+        let s = temp_store("profile-remove-fails");
+        // a folder where the file should be: it is there, and removing it as a file fails
+        fs::create_dir_all(s.dir().unwrap().join("profiles").join("stuck.kv")).unwrap();
+        let e = s.remove_profile("stuck").unwrap_err().to_string();
+        assert!(e.contains("can't remove the profile 'stuck'") && e.contains("try again"), "{e}");
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn two_programs_removing_and_saving_profiles_at_once_lose_nothing_else() {
+        let dir = temp_store("profile-remove-race").dir().unwrap().to_path_buf();
+        FileStore::at(dir.clone()).save_profile("keep", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        let handles: Vec<_> = (0..4)
+            .map(|t| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    let store = FileStore::at(dir);
+                    let mut removed = 0;
+                    for i in 0..30 {
+                        // everyone saves and removes the same name: one removal wins each file, the others see it gone
+                        store.save_profile("shared", &vec![(Setting::Sub, Value::Level((t + i) % 5))]).unwrap();
+                        if store.remove_profile("shared").unwrap() {
+                            removed += 1;
+                        }
+                    }
+                    removed
+                })
+            })
+            .collect();
+        let removed: i32 = handles.into_iter().map(|h| h.join().unwrap()).sum();
+        // saves on top of each other count once, so only "someone removed it" is certain, and no call failed
+        assert!(removed >= 1);
+        let store = FileStore::at(dir.clone());
+        assert_eq!(store.load_profile("keep").unwrap().unwrap().len(), 1, "the other profile is untouched");
+        store.remove_profile("shared").unwrap();
+        assert_eq!(store.saved_profiles(), ["keep"]);
+        let left: Vec<_> = fs::read_dir(dir.join("profiles")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(left.iter().all(|n| n.ends_with(".kv")), "no scraps of a copy: {left:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2472,7 +3137,7 @@ mod tests {
     fn measure_note(group_address: &str) -> Note {
         use crate::domain::note::{Job, Layout, Measure};
         let kitchen = Player { address: group_address.into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), null: false, media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), null: false, media: None, named: None, open_setting: false, only_setting: false, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
         Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Measure(Box::new(m)) }
     }
 
@@ -2666,7 +3331,7 @@ mod tests {
         let store = temp_store("notes-file");
         let said = store.note_file("RINCON_A").unwrap();
         assert!(said.ends_with("RINCON_A.json") && said.contains("notes"), "{said}");
-        assert_eq!(FileStore { dir: None }.note_file("RINCON_A"), None);
+        assert_eq!(FileStore { dir: None, recorded: Default::default() }.note_file("RINCON_A"), None);
     }
 
     #[test]
@@ -2680,7 +3345,7 @@ mod tests {
 
     #[test]
     fn without_a_settings_folder_there_is_no_note_and_saying_so_is_plain() {
-        let store = FileStore { dir: None };
+        let store = FileStore { dir: None, recorded: Default::default() };
         assert_eq!(store.load_note("RINCON_A").unwrap(), None);
         store.clear_note("RINCON_A").unwrap();
         assert_eq!(store.save_note(&a_note("RINCON_A")).unwrap_err().to_string(), no_folder());

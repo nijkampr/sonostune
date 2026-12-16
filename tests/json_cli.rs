@@ -46,7 +46,7 @@ fn failed(o: &Output, code: i32) -> serde_json::Value {
     assert_eq!(v.as_object().unwrap().len(), 2, "{v}");
     assert!(!v["error"]["message"].as_str().unwrap().is_empty());
     assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty());
-    let codes = ["no_speaker", "no_such_room", "several_rooms", "duplicate_room", "needs_yes", "partly_done", "nothing_to_undo", "undo_unreadable", "speaker_said_no", "usage", "not_for_json", "bug", "failed"];
+    let codes = ["no_speaker", "no_such_room", "several_rooms", "duplicate_room", "needs_yes", "partly_done", "nothing_to_undo", "undo_unreadable", "speaker_said_no", "usage", "not_for_json", "no_such_profile", "profile_in_use", "bug", "failed"];
     assert!(codes.contains(&v["error"]["code"].as_str().unwrap()), "{v}");
     v
 }
@@ -184,6 +184,45 @@ fn profiles_and_automatic_rules_work_without_a_speaker() {
 }
 
 #[test]
+fn removing_a_saved_profile_asks_a_speaker_nothing_and_needs_a_yes_without_a_keyboard() {
+    let home = Home::new("remove-profile");
+    let profiles = home.0.join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    for name in ["mine", "used", "other"] {
+        std::fs::write(profiles.join(format!("{name}.kv")), "sub=1\n").unwrap();
+    }
+    assert_eq!(one_line(&home.run(&["--json", "auto", "add", "tv", "22:00-07:00", "used"]))["ok"], true);
+
+    // no keyboard and no --yes: nothing is removed, and the code says to add --yes
+    let o = home.run(&["--json", "remove", "mine"]);
+    assert_eq!(failed(&o, 1)["error"]["code"], "needs_yes");
+    assert!(profiles.join("mine.kv").exists());
+    // the same in plain text: nobody to ask is an error, never "nothing changed"
+    let o = home.run(&["remove", "mine"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--yes") && profiles.join("mine.kv").exists());
+
+    // what can't go says why before it asks anything
+    assert_eq!(failed(&home.run(&["--json", "remove", "film", "--yes"]), 1)["error"]["code"], "failed");
+    assert_eq!(failed(&home.run(&["--json", "remove", "nothing", "--yes"]), 1)["error"]["code"], "no_such_profile");
+    let v = failed(&home.run(&["--json", "remove", "used", "--yes"]), 1);
+    assert_eq!(v["error"]["code"], "profile_in_use");
+    assert!(v["error"]["message"].as_str().unwrap().contains("rule 1"), "{v}");
+    assert!(profiles.join("used.kv").exists());
+    assert!(profiles.join("../profiles").read_dir().unwrap().count() == 3);
+
+    let v = one_line(&home.run(&["--json", "remove", "mine", "--yes"]));
+    assert_eq!(v["ok"], true);
+    assert!(!profiles.join("mine.kv").exists() && profiles.join("other.kv").exists());
+    // the rule goes first, then the profile it used can go: plain text, short flag
+    assert_eq!(one_line(&home.run(&["--json", "auto", "remove", "1"]))["ok"], true);
+    let o = home.run(&["remove", "used", "-y"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("Removed the profile 'used'") && !profiles.join("used.kv").exists());
+    assert!(!home.0.join("speaker").exists(), "no speaker was looked for");
+}
+
+#[test]
 fn the_history_works_without_a_speaker_and_never_replaces_a_file() {
     let home = Home::new("history");
     let v = one_line(&home.run(&["--json", "history"]));
@@ -276,6 +315,36 @@ fn with_the_network_off_a_command_that_needs_a_speaker_fails_at_once() {
         let text = stdout(&o);
         assert!(text.contains("\"error\"") || text.contains("\"ok\":false"), "{args:?}: {text}");
     }
+}
+
+/// `tuning watch` listens to speakers: with the network off it fails at once, and a length that can't be read is
+/// said before anything is looked for.
+#[test]
+fn tuning_watch_asks_the_network_guard_and_reads_its_length_first() {
+    let home = Home::new("watch-guard");
+    let t0 = std::time::Instant::now();
+    let o = home.run(&["--room", "192.0.2.1", "tuning", "watch"]);
+    assert!(t0.elapsed() < std::time::Duration::from_secs(5), "took {:?}", t0.elapsed());
+    assert_ne!(o.status.code(), Some(0));
+    let said = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(said.contains("SONOSTUNE_NO_NETWORK"), "{said}");
+    let o = home.run(&["tuning", "watch", "--for", "soon"]);
+    assert_ne!(o.status.code(), Some(0));
+    let said = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(said.contains("soon") && !said.contains("SONOSTUNE_NO_NETWORK"), "{said}");
+    // the files of a watch are never made when it could not start
+    assert!(!home.0.join("tuning").exists(), "no watch file");
+}
+
+/// Every error `tuning watch` ends with goes through the one place that takes an address out: a length that is an address (what a
+/// person typed in the wrong box) is said back without it.
+#[test]
+fn tuning_watch_shows_no_address_in_an_error_that_ends_it() {
+    let home = Home::new("watch-no-address");
+    let o = home.run(&["tuning", "watch", "--for", "192.168.9.9"]);
+    assert_ne!(o.status.code(), Some(0));
+    let said = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(said.contains("(address hidden)") && !said.contains("192.168.9.9"), "{said}");
 }
 
 /// With the switch on, the error says why, so a person who left it set knows what to do.

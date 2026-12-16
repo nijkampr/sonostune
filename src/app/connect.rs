@@ -5,6 +5,7 @@ use super::ports::{Network, NotASpeaker, Store};
 use super::rooms;
 use super::upnp_off::is_off;
 use std::time::{Duration, Instant};
+use crate::domain::now::clean_text;
 use crate::domain::player::{choose, looks_like_address, Choice};
 use crate::domain::Player;
 use crate::i18n::{list_comma, msg};
@@ -171,8 +172,15 @@ fn keep_house(store: &dyn Store, house: &[Player], make_default: bool) {
 
 /// What to say when the address someone gave doesn't answer.
 fn no_answer(address: &str, why: &(dyn std::error::Error + 'static)) -> String {
+    no_answer_on(address, why, cfg!(target_os = "macos"))
+}
+
+/// The same for a Mac or not: only a Mac has the Local Network setting, so only a Mac is pointed to it.
+fn no_answer_on(address: &str, why: &(dyn std::error::Error + 'static), mac: bool) -> String {
     if why.downcast_ref::<NotASpeaker>().is_some() {
         msg!("connect-not-a-speaker", address = address)
+    } else if mac {
+        format!("{} {}", msg!("connect-no-answer", address = address), msg!("connect-no-answer-mac"))
     } else {
         msg!("connect-no-answer", address = address)
     }
@@ -191,6 +199,31 @@ pub fn several_called(name: &str, rooms: &[&Player]) -> Box<dyn std::error::Erro
         s += &format!("\n  {}", msg!("connect-several-line", room = p.room.as_str(), address = p.address.as_str(), id = p.uuid.as_str()));
     }
     Coded::boxed(Code::DuplicateRoom, s)
+}
+
+/// The rooms to pick from, as a list for a message. This room is left out. A room whose name another room has, or this room has, shows its
+/// address behind the name. The second value is true when one does: the message then says an address can be used (`noted`).
+pub fn pick_list(rooms: &[Player], me: &Player) -> (String, bool) {
+    let mut others: Vec<&Player> = Vec::new();
+    for p in rooms.iter().filter(|p| p.uuid != me.uuid) {
+        if !others.iter().any(|q| q.uuid == p.uuid) {
+            others.push(p);
+        }
+    }
+    let twin = |p: &Player| crate::domain::rooms::same(&p.room, &me.room) || others.iter().any(|q| q.uuid != p.uuid && crate::domain::rooms::same(&q.room, &p.room));
+    let items: Vec<String> = others
+        .iter()
+        .map(|p| {
+            let name = clean_text(&p.room);
+            if twin(p) { msg!("rooms-listed-with-address", room = name.as_str(), address = p.address.as_str()) } else { name }
+        })
+        .collect();
+    (list_comma(&items), others.iter().any(|p| twin(p)))
+}
+
+/// A message with, when `twins` says so, the sentence that two rooms are called the same and an address picks one.
+pub fn noted(said: String, twins: bool) -> String {
+    if twins { format!("{said} {}", msg!("rooms-same-name-note")) } else { said }
 }
 
 /// Someone picked a room from the list: use it from now on.
@@ -540,8 +573,19 @@ mod tests {
         let e = connect(&net, &store, Some("Garage")).unwrap_err().to_string();
         assert!(e.contains("no room called 'Garage'") && e.contains("Den, Kitchen"), "{e}");
         let e = connect(&net, &store, Some("192.0.2.99")).unwrap_err().to_string();
-        assert!(e.contains("no Sonos speaker answered at 192.0.2.99") && e.contains("try again") && e.contains("firewall"), "{e}");
+        assert!(e.contains("no Sonos speaker answered at 192.0.2.99") && e.contains("try again") && e.contains("firewall") && e.contains("Local Network") == cfg!(target_os = "macos"), "{e}");
         assert!(!e.contains("connection refused"), "no raw socket error: {e}");
+    }
+
+    #[test]
+    fn the_local_network_setting_is_named_on_a_mac_only() {
+        let why: Box<dyn std::error::Error> = "timed out".into();
+        let (mac, other) = (no_answer_on("192.0.2.99", &*why, true), no_answer_on("192.0.2.99", &*why, false));
+        assert!(mac.contains("no Sonos speaker answered at 192.0.2.99") && mac.contains("System Settings > Privacy & Security > Local Network") && mac.contains("firewall"), "{mac}");
+        assert!(other.contains("no Sonos speaker answered at 192.0.2.99") && other.contains("firewall"), "{other}");
+        assert!(!other.contains("Local Network") && !other.contains("Mac"), "{other}");
+        let not: Box<dyn std::error::Error> = Box::new(NotASpeaker("x".into()));
+        assert!(!no_answer_on("192.0.2.99", &*not, true).contains("Local Network"), "an address that answered needs no network setting");
     }
 
     /// A network that finds nothing by search but still has the speaker at its address.

@@ -332,7 +332,8 @@ impl Auto {
         match (chosen, in_charge) {
             (Some(rule), Some(cur)) if cur == *rule => {
                 self.quiet_since = None;
-                let group_changed = self.grouped.as_ref().is_some_and(|g| plan_group(g, &st.grouped_with) != GroupPlan::Undo);
+                // a layout that could not be read says nothing: it is not a group the person changed
+                let group_changed = !st.layout_unread && self.grouped.as_ref().is_some_and(|g| plan_group(g, &st.grouped_with) != GroupPlan::Undo);
                 if let Some(a) = self.active.as_mut().filter(|a| !a.held) {
                     if group_changed || a.left.iter().any(|(s, v)| st.value(*s).is_some_and(|now| now != *v)) {
                         a.held = true;
@@ -426,6 +427,10 @@ impl Auto {
     /// Look at the group the room is in, for a TV rule that puts it back. Sonos may take the soundbar out of its
     /// group before we see it, so the group from the last look is what counts.
     fn watch_group(&mut self, sp: &dyn Speaker, st: &State, chosen: Option<&Rule>, now: Duration) {
+        // a layout that could not be read is not "on its own": what was seen and how long the room has been alone stay as they were
+        if st.layout_unread {
+            return;
+        }
         rulegroup::look(sp, st, &mut self.seen);
         if !st.grouped_with.is_empty() {
             self.alone_since = None;
@@ -895,7 +900,12 @@ impl Auto {
             self.undo_kept = true;
         }
         let before = self.before.as_mut()?;
-        let theirs: Vec<Setting> = before.wrote.iter().filter(|(s, v)| current.value(*s).is_some_and(|c| c != *v)).map(|(s, _)| *s).collect();
+        // speech that is off at another level than before is ours only when it is the level the rule wrote (the switch went
+        // off and the level did not follow); the person who switches off at exactly that level cannot be told apart
+        let theirs: Vec<Setting> = before.wrote.iter().filter(|(s, v)| current.value(*s).is_some_and(|c| match before.sound.iter().find(|(b, _)| b == s) {
+            Some(&(_, was)) if c.level_differs(was) => !c.level_left_behind(was, *v),
+            _ => c != *v,
+        })).map(|(s, _)| *s).collect();
         let mut left: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s) && !theirs.contains(s)).copied().collect();
         // the volume from before comes back, but never above the room's ceiling. When the ceilings can't be read the
         // volume is left where it is (it was held under the ceiling when the rule started), and we say so.
@@ -1593,6 +1603,19 @@ pub fn remove(store: &dyn Store, n: &str) -> R<String> {
     Ok(msg!("auto-rule-removed", number = (nth as i64), rule = gone.says()))
 }
 
+/// Remove the rule a person was asked about. The rule is named by its line (what the rules file holds, `Rule::to_line`), not by its place in the
+/// list, which another copy of sonostune, the service or the command line may have moved since: it is looked for in the file as it is now.
+/// When the rule is gone or changed, nothing is removed. Of two rules that are exactly the same, one goes.
+pub fn remove_rule(store: &dyn Store, line: &str) -> R<String> {
+    let mut file = store.load_auto()?;
+    let Some(at) = file.rules.iter().position(|r| r.to_line() == line) else {
+        return Err(msg!("auto-rule-changed").into());
+    };
+    let gone = file.rules.remove(at);
+    store.save_auto(&file)?;
+    Ok(msg!("auto-rule-removed", number = ((at + 1) as i64), rule = gone.says()))
+}
+
 /// The rules as lines for a person. With the speaker's hardware known, a rule it can't
 /// use says so.
 pub fn list(file: &AutoFile, caps: Option<&Capabilities>) -> Vec<String> {
@@ -1638,6 +1661,26 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_that_cannot_be_read_is_not_a_group_the_person_changed() {
+        let r = rules(&["any 06:00-18:00 +join Kitchen"]);
+        let held_after = |layout_failing: bool| {
+            let (sp, store) = rig();
+            tv_off(&sp);
+            let mut auto = Auto {
+                grouped: Some(GroupJob { was: None, joined: true, moved: Vec::new(), ours: vec!["Kitchen".into()] }),
+                active: Some(Active { rule: r[0].clone(), left: Vec::new(), held: false, since: at(0) }),
+                ..Auto::default()
+            };
+            // the room is on its own now: when that is read, someone took it out of the group the rule made
+            sp.fail_group_check(layout_failing);
+            auto.tick(&sp, &store, &r, MIN, at(10)).unwrap();
+            auto.active.as_ref().expect("the rule is still in charge").held
+        };
+        assert!(held_after(false), "read as alone: changed by someone, left alone from now on");
+        assert!(!held_after(true), "not read: nothing is known, so nothing is held back");
+    }
+
+    #[test]
     fn a_rule_that_fits_switches_the_profile_and_keeps_an_undo_step() {
         let (sp, store) = rig();
         let mut auto = Auto::default();
@@ -1647,6 +1690,68 @@ mod tests {
         assert!(auto.switched());
         control::undo(&sp, &store).unwrap();
         assert_eq!((sp.state().sub, sp.state().night), (4, false), "the normal undo puts the sound back");
+    }
+
+    #[test]
+    fn a_rule_that_ends_puts_back_the_speech_level_kept_while_speech_was_off() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+        let mut auto = Auto::default();
+        let r = rules(&["tv late"]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        assert_eq!(sp.state().speech, crate::domain::Speech::High);
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, MIN, at(10)).unwrap();
+        auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap();
+        assert!(!auto.switched());
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "off, and the level from before the rule");
+    }
+
+    #[test]
+    fn a_level_write_that_fails_after_the_switch_went_off_is_tried_again_and_not_taken_for_their_change() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+        let mut auto = Auto::default();
+        let r = rules(&["tv late"]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, MIN, at(10)).unwrap();
+        sp.fail_level_write(true);
+        auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap();
+        assert_eq!(sp.state().speech, crate::domain::Speech::Off);
+        assert_eq!(sp.state().speech.kept_level(), Some(3), "the switch is off, the level write failed");
+        assert!(auto.switched(), "still holding the sound from before");
+        sp.fail_level_write(false);
+        auto.tick(&sp, &store, &r, MIN, at(10) + GRACE + RETRY * 2).unwrap();
+        assert_eq!(sp.state().speech.kept_level(), Some(4), "the retry puts the level back");
+        assert!(!auto.switched());
+    }
+
+    /// The rule writes `line`'s speech over off at level 4, the person then leaves speech off at level 2, the rule ends.
+    fn level_after_the_person_changed_it(line: &str) -> (Option<u8>, bool) {
+        use crate::domain::Speech;
+        let (sp, store) = rig();
+        sp.edit(|s| s.speech = Speech::OffAt(4));
+        let mut auto = Auto::default();
+        let r = rules(&[line]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        sp.edit(|s| s.speech = Speech::OffAt(2));
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, MIN, at(10)).unwrap();
+        auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap();
+        (sp.state().speech.kept_level(), auto.switched())
+    }
+
+    #[test]
+    fn a_rule_that_wrote_speech_on_leaves_the_level_the_person_set_while_off() {
+        // the rule wrote high (level 3), they left speech off at level 2: theirs, so not put back
+        assert_eq!(level_after_the_person_changed_it("tv late"), (Some(2), false));
+    }
+
+    #[test]
+    fn a_rule_that_wrote_speech_off_leaves_the_level_the_person_set_while_off() {
+        // the rule wrote off and left the level at 4; they changed it to 2
+        assert_eq!(level_after_the_person_changed_it("tv film"), (Some(2), false));
     }
 
     #[test]
@@ -2559,6 +2664,80 @@ mod tests {
         assert_eq!(lines, ["1. when the TV is on, between 22:00 and 07:00, use Late", "2. always, use film"]);
         assert!(remove(&store, "1").unwrap().starts_with("Removed rule 1"));
         assert_eq!(list(&store.load_auto().unwrap(), None), ["1. always, use film"]);
+    }
+
+    #[test]
+    fn a_tv_rule_that_is_on_and_removed_by_its_line_puts_the_sound_back() {
+        let (sp, store) = rig();
+        with_rules(&store, &["tv late"]);
+        let line = store.load_auto().unwrap().rules[0].to_line();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &store.load_auto().unwrap().rules, MIN, at(0)).unwrap().unwrap();
+        assert!(sp.state().night, "the TV rule is on");
+        // the person removes the rule that is on now, as the phone's question does; the loop reads the file again
+        remove_rule(&store, &line).unwrap();
+        let rules = store.load_auto().unwrap().rules;
+        assert!(rules.is_empty());
+        let mut said = Vec::new();
+        for secs in [1, 2, 3] {
+            said.extend(auto.tick(&sp, &store, &rules, MIN, at(secs) + GRACE).unwrap());
+        }
+        assert_eq!((sp.state().sub, sp.state().night), (4, false), "the sound from before is back: {said:?}");
+        assert!(!auto.switched());
+    }
+
+    #[test]
+    fn the_rule_that_was_asked_about_is_the_one_removed_whatever_moved_in_the_list() {
+        let store = MemStore::default();
+        add(&store, &["tv", "late"]).unwrap();
+        add(&store, &["any", "film"]).unwrap();
+        let asked = store.load_auto().unwrap().rules[1].to_line();
+        // while the question is open another copy puts a rule in front: the place of the asked rule moves from 2 to 3
+        let mut file = store.load_auto().unwrap();
+        file.rules.insert(0, Rule::parse_line("music night").unwrap());
+        store.save_auto(&file).unwrap();
+        assert!(remove_rule(&store, &asked).unwrap().starts_with("Removed rule 3"));
+        assert_eq!(list(&store.load_auto().unwrap(), None), ["1. when music is playing, use night", "2. when the TV is on, use late"]);
+    }
+
+    #[test]
+    fn a_rule_that_is_gone_or_changed_removes_nothing_and_says_so() {
+        let store = MemStore::default();
+        add(&store, &["tv", "late"]).unwrap();
+        add(&store, &["any", "film"]).unwrap();
+        let asked = store.load_auto().unwrap().rules[0].to_line();
+        // changed: the same place now holds another rule
+        let mut file = store.load_auto().unwrap();
+        file.rules[0] = Rule::parse_line("music night").unwrap();
+        store.save_auto(&file).unwrap();
+        let before = store.load_auto().unwrap().rules;
+        let said = remove_rule(&store, &asked).unwrap_err().to_string();
+        assert!(said.contains("nothing was removed"), "{said}");
+        assert_eq!(store.load_auto().unwrap().rules, before);
+        // gone: asked twice, the second finds nothing
+        let second = store.load_auto().unwrap().rules[1].to_line();
+        remove_rule(&store, &second).unwrap();
+        let before = store.load_auto().unwrap().rules;
+        assert!(remove_rule(&store, &second).is_err());
+        assert_eq!(store.load_auto().unwrap().rules, before);
+        // an empty file
+        let empty = MemStore::default();
+        assert!(remove_rule(&empty, &asked).is_err());
+    }
+
+    #[test]
+    fn of_two_rules_that_are_exactly_the_same_one_goes() {
+        let store = MemStore::default();
+        add(&store, &["any", "film"]).unwrap();
+        // `add` refuses a copy, but a file edited by hand can hold two
+        let mut file = store.load_auto().unwrap();
+        file.rules.push(file.rules[0].clone());
+        store.save_auto(&file).unwrap();
+        let asked = store.load_auto().unwrap().rules[0].to_line();
+        remove_rule(&store, &asked).unwrap();
+        assert_eq!(store.load_auto().unwrap().rules.len(), 1);
+        remove_rule(&store, &asked).unwrap();
+        assert!(store.load_auto().unwrap().rules.is_empty());
     }
 
     #[test]

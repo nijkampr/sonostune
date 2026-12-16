@@ -113,9 +113,9 @@ mod tests {
         assert!(text.contains("Spotify is playing in Den") && text.contains("Den") && text.contains("nothing was changed") && text.contains("--anyway"), "{text}");
         assert!(!text.contains("6f3a9c") && !text.contains("RINCON"), "the address is never shown: {text}");
         assert!(check(&sp, true).is_ok());
-        assert_eq!(e.question(), "Spotify is playing in Den, and sonostune can't put it back. If it is interrupted, you start it again in the app. Go on?");
+        assert_eq!(e.question(), "Spotify is playing in Den, and sonostune can't put it back. If it is interrupted, you start it again in the app. If it does not start, choose the speaker again in that app. Go on?");
         let m = check_move(&sp, false).unwrap_err();
-        assert_eq!(m.question(), "Spotify is playing in Den. Moving it may stop it, and then you start it again in the app. Go on?");
+        assert_eq!(m.question(), "Spotify is playing in Den. Moving it may stop it, and then you start it again in the app. If it does not start, choose the speaker again in that app. Go on?");
         assert!(m.to_string().contains("may stop it") && m.to_string().contains("--anyway") && !m.to_string().contains("can't put it back"), "{m}");
         assert!(check_move(&sp, true).is_ok());
         let both = CantPutBackMany(vec![e.clone(), CantPutBack { room: "Kitchen".into(), session: Session::AirPlay, moving: false }]);

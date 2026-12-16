@@ -1,2 +1,5 @@
 /target
+__pycache__/
 CLAUDE.local.md
+PROGRESS.md
+settings.local.json

@@ -21,6 +21,14 @@ In the window, press **check for a new version** at the bottom. On the command l
 
 If the computer is offline, or GitHub does not answer, the message says so and what to try. With `SONOSTUNE_NO_NETWORK=1`, and in the demo, the question is refused at once.
 
+## Linux: an entry in your app menu
+
+The download has `sonostune.desktop` and `sonostune.png` next to the program. To get sonostune in your app menu with its icon, run this in the unpacked folder:
+
+`mkdir -p ~/.local/share/applications && sed "s|^Exec=.*|Exec=\"$PWD/sonostune\"|; s|^Icon=.*|Icon=$PWD/sonostune.png|" sonostune.desktop > ~/.local/share/applications/sonostune.desktop`
+
+The path is in quotes so a folder name with a space in it works. Run it again if you move the folder.
+
 ## Building it yourself
 
 If you'd rather build it, or your computer isn't covered above, you need a terminal and about ten minutes for the first build.

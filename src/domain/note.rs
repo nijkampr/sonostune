@@ -69,14 +69,38 @@ pub struct Measure {
     pub was: Value,
     /// A test without a change: nothing was switched, so `was` is only a placeholder and is never written back.
     pub null: bool,
-    /// The source before, when it was read (it is read after the room left its group).
+    /// The source before, as far as a note keeps it: the TV, a line-in or the queue, by address alone (the speaker's own
+    /// description of it is never kept, because it can hold account details). A note written by 0.4.0 may still hold the
+    /// whole of any source, and uses it.
     pub media: Option<Media>,
+    /// What the source before was, in a word, when a note can't keep it (a radio station, a music service): it is said
+    /// after a kill, and not started again.
+    pub named: Option<String>,
     /// Where to go back to when the source before can't be used.
     pub fallback: String,
     /// How the addresses of our own noise start (the killed run's, not this run's).
     pub ours: Option<String>,
     /// The group the room left, if it was in one.
     pub group: Option<Layout>,
+    /// The measured setting could not be read when it was put back: it is ours while it has one of its two values, whatever
+    /// the volume and the source say now (they may be back already). Saved before anything is put back.
+    pub open_setting: bool,
+    /// Everything else is back: only the measured setting is open (see `left_open`). Volume, source and group are not
+    /// looked at again, so what the person did to them since is never touched.
+    pub only_setting: bool,
+}
+
+impl Measure {
+    /// The same note with the setting marked open, to be saved before the put-back starts.
+    pub fn with_setting_open(&self) -> Measure {
+        Measure { open_setting: true, ..self.clone() }
+    }
+
+    /// What is left of the note once everything but the setting is back: the setting, what it was and the two values
+    /// the run switched between. `since` stays on the note around it, so the day limit still counts from the start.
+    pub fn left_open(&self) -> Measure {
+        Measure { media: None, named: None, ours: None, group: None, open_setting: true, only_setting: true, ..self.clone() }
+    }
 }
 
 /// What a fade changed: the volume the person had, and the range the fade moves the volume in.
@@ -237,9 +261,17 @@ enum WireJob {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         null: bool,
         media: Option<(String, String)>,
+        /// What played, when a note can't keep it. Left out when there is none, so a note reads as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        named: Option<String>,
         fallback: String,
         ours: Option<String>,
         group: Option<WireGroup>,
+        /// See `Measure::open_setting` and `only_setting`. Left out when false, so a note reads as before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        only: bool,
     },
     Fade {
         before: i64,
@@ -322,7 +354,7 @@ fn layout(g: WireGroup) -> Layout {
 }
 
 fn wire_sound(s: &Sound) -> Vec<(String, String)> {
-    s.iter().map(|(k, v)| (k.key().to_string(), v.text())).collect()
+    s.iter().map(|(k, v)| (k.key().to_string(), v.kept_text())).collect()
 }
 
 /// What a note says was measured: Trueplay (the first notes) or a setting with two values. Exactly one of the two, and
@@ -336,7 +368,12 @@ fn measured(trueplay: Option<bool>, setting: Option<WireChange>) -> Result<(Chan
                 Ok(v) if v.text() == raw => Ok(v),
                 _ => Err(msg!("note-bad-value", key = w.key.as_str(), value = raw)),
             };
-            let (was, first, second) = (strict(&w.was)?, strict(&w.first)?, strict(&w.second)?);
+            // what the speaker held before may keep a speech level; the two values measured are what a person could type
+            let was = match s.parse_kept(&w.was) {
+                Ok(v) if v.kept_text() == w.was => v,
+                _ => return Err(msg!("note-bad-value", key = w.key.as_str(), value = w.was.as_str())),
+            };
+            let (first, second) = (strict(&w.first)?, strict(&w.second)?);
             let change = Change { setting: s, first, second };
             match change.problem() {
                 Some(why) => Err(msg!("note-bad-measured", why = why)),
@@ -352,10 +389,15 @@ fn sound(w: Vec<(String, String)>) -> Result<Sound, String> {
     w.into_iter()
         .map(|(k, v)| {
             let s = Setting::from_key(&k).ok_or_else(|| msg!("note-bad-setting", key = k.as_str()))?;
-            let value = s.parse(&v).map_err(|_| msg!("note-bad-value", key = k.as_str(), value = v.as_str()))?;
+            let value = s.parse_kept(&v).map_err(|_| msg!("note-bad-value", key = k.as_str(), value = v.as_str()))?;
             Ok((s, value))
         })
         .collect()
+}
+
+/// A word for what an address plays, for a note that can't keep the address: "Radio", the name of a music service.
+pub fn kind_of(uri: &str) -> String {
+    super::Session::of(uri).map_or_else(|| super::now::Source::classify(uri, None).word(), |s| s.word())
 }
 
 /// Only the addresses `back_of` keeps.
@@ -373,10 +415,14 @@ impl Note {
                 trueplay: m.change.is_trueplay().then(|| m.was == Value::On(true)),
                 setting: (!m.change.is_trueplay()).then(|| Box::new(WireChange { key: m.change.setting.key().into(), was: m.was.text(), first: m.change.first.text(), second: m.change.second.text() })),
                 null: m.null,
-                media: m.media.as_ref().map(|x| (x.uri.clone(), x.meta.clone())),
+                // never the speaker's description of the music, and only the addresses an announcement note keeps
+                media: m.media.as_ref().filter(|x| keepable(&x.uri)).map(|x| (x.uri.clone(), String::new())),
+                named: m.named.clone().or_else(|| m.media.as_ref().filter(|x| !keepable(&x.uri) && !x.uri.trim().is_empty()).map(|x| kind_of(&x.uri))),
                 fallback: m.fallback.clone(),
                 ours: m.ours.clone(),
                 group: m.group.as_ref().map(wire_layout),
+                open: m.open_setting,
+                only: m.only_setting,
             },
             Job::Fade(f) => WireJob::Fade { before: f.before, low: f.low, high: f.high, started: f.started, restore: f.restore },
             Job::Announce(a) => WireJob::Announce {
@@ -418,7 +464,7 @@ impl Note {
                 // a hand-edited number is never clamped into something we would then write to the speaker
                 return Err(msg!("note-bad-volume", volume = volume, set_volume = set_volume));
             }
-            WireJob::Measure { volume, set_volume, trueplay, setting, null, media, fallback, ours, group } => {
+            WireJob::Measure { volume, set_volume, trueplay, setting, null, media, named, fallback, ours, group, open, only } => {
                 let (change, was) = measured(trueplay, setting.map(|w| *w))?;
                 Job::Measure(Box::new(Measure {
                 volume,
@@ -427,9 +473,12 @@ impl Note {
                 was,
                 null,
                 media: media.map(|(uri, meta)| Media { uri, meta }),
+                named,
                 fallback,
                 ours,
                 group: group.map(layout),
+                open_setting: open || only,
+                only_setting: only,
             }))
             }
             WireJob::Fade { before, low, high, started, restore } => {
@@ -490,7 +539,9 @@ impl Note {
                     parts.push(msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was)));
                 }
                 if let Some(x) = &m.media {
-                    parts.push(msg!("note-held-source", label = super::player::source_label(&x.uri)));
+                    parts.push(msg!("note-held-source", label = super::player::plain_label_after(&x.uri)));
+                } else if let Some(what) = &m.named {
+                    parts.push(msg!("note-held-source", label = super::now::clean_text(what)));
                 }
                 match &m.group {
                     Some(Layout::Follows(p)) => parts.push(msg!("note-held-follows", room = p.room.as_str())),
@@ -503,7 +554,7 @@ impl Note {
             Job::Announce(a) => {
                 let mut parts: Vec<String> = a.volumes.iter().map(|r| msg!("note-held-announce-volume", room = r.room.room.as_str(), volume = r.was)).collect();
                 match &a.back {
-                    Back::Source { uri, .. } => parts.push(msg!("note-held-source", label = super::player::source_label(uri))),
+                    Back::Source { uri, .. } => parts.push(msg!("note-held-source", label = super::player::label_after_word(uri))),
                     Back::Named(what) => parts.push(msg!("note-held-source", label = what.as_str())),
                     Back::Nothing => {}
                 }
@@ -543,6 +594,8 @@ pub struct SoundPlan {
     pub write: Sound,
     /// Not what we set and not what it was: someone changed it since. The value found.
     pub theirs: Vec<(Setting, Value)>,
+    /// The speaker has it and could not say what it is now. Not put back and not given up: the note stays.
+    pub unread: Vec<Setting>,
 }
 
 /// A setting that still has the value we left in it goes back to what it was. One that has
@@ -550,11 +603,21 @@ pub struct SoundPlan {
 pub fn plan_sound(before: &Sound, wrote: &Sound, now: &State) -> SoundPlan {
     let mut plan = SoundPlan::default();
     for &(s, was) in before {
-        let Some(cur) = now.value(s) else { continue };
-        if cur == was {
+        let Some(cur) = now.value(s) else {
+            // a read that failed is not a setting the speaker does not have: that one is let go, this one is tried again
+            if now.unread.contains(&s) {
+                plan.unread.push(s);
+            }
+            continue;
+        };
+        // Speech off in both is "the same", unless the speaker keeps another level than before. That level is ours to put
+        // back when it is the one we wrote (the switch went off and the level did not follow), and theirs otherwise.
+        let differs = cur.level_differs(was);
+        let left_behind = differs && wrote.iter().any(|&(w, v)| w == s && cur.level_left_behind(was, v));
+        if cur == was && !differs {
             continue;
         }
-        if wrote.iter().any(|&(w, v)| w == s && v == cur) {
+        if left_behind || (!differs && wrote.iter().any(|&(w, v)| w == s && v == cur)) {
             plan.write.push((s, was));
         } else {
             plan.theirs.push((s, cur));
@@ -659,8 +722,13 @@ pub struct MeasurePlan {
     pub source: bool,
     /// The room is still alone: put the group back.
     pub group: bool,
+    /// The room layout could not be read, so it is not known whether the room is alone: nothing is joined or left, and the
+    /// note stays so the next start looks again.
+    pub group_unread: bool,
     /// Things that changed since and are left alone, in words.
     pub theirs: Vec<String>,
+    /// The measured setting could not be read, so what it is now is not known: the note stays and it is tried again.
+    pub unread: Option<Setting>,
 }
 
 /// Is the group whole already? Rooms are told apart by name, as the speaker reports them.
@@ -671,11 +739,30 @@ pub fn layout_intact(layout: &Layout, mates: &[String]) -> bool {
     }
 }
 
+/// A note that holds only the measured setting: read, and put back only while it still has one of the two values the run
+/// switched between. Another value is the person's choice. A setting that can't be read is kept open.
+fn plan_setting_only(m: &Measure, now: &State) -> MeasurePlan {
+    let mut plan = MeasurePlan::default();
+    if now.unread.contains(&m.change.setting) {
+        plan.unread = Some(m.change.setting);
+    } else if let Some(cur) = now.value(m.change.setting).filter(|c| *c != m.was) {
+        if cur == m.change.first || cur == m.change.second {
+            plan.setting = Some(m.was);
+        } else {
+            plan.theirs.push(msg!("note-theirs-setting", name = m.change.setting.name(), now = m.change.shown(cur), was = m.change.shown(m.was)));
+        }
+    }
+    plan
+}
+
 /// Only what still looks like ours is put back. The volume is ours while it is the noise volume; the source
 /// while it is our noise; the measured setting (which the run switches between two values) while it has one of
 /// those two values and either of the other two still is ours.
 pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePlan {
     let mut plan = MeasurePlan::default();
+    if m.only_setting {
+        return plan_setting_only(m, now);
+    }
     let vol_ours = now.volume == m.set_volume;
     let src_ours = m.ours.as_deref().is_some_and(|o| !o.is_empty() && uri.starts_with(o));
     if vol_ours && m.set_volume != m.volume {
@@ -684,8 +771,11 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
         plan.theirs.push(msg!("note-theirs-volume", now = now.volume, used = m.set_volume, was = m.volume));
     }
     // a test without a change never switched the setting, so there is nothing of ours to put back
+    if !m.null && now.unread.contains(&m.change.setting) {
+        plan.unread = Some(m.change.setting);
+    }
     if let Some(cur) = now.value(m.change.setting).filter(|c| *c != m.was && !m.null) {
-        if (cur == m.change.first || cur == m.change.second) && (vol_ours || src_ours) {
+        if (cur == m.change.first || cur == m.change.second) && (m.open_setting || vol_ours || src_ours) {
             plan.setting = Some(m.was);
         } else {
             plan.theirs.push(msg!("note-theirs-setting", name = m.change.setting.name(), now = m.change.shown(cur), was = m.change.shown(m.was)));
@@ -693,7 +783,9 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
     }
     plan.source = src_ours;
     if let Some(l) = &m.group {
-        if now.grouped_with.is_empty() && !group_fresh(age) {
+        if now.layout_unread {
+            plan.group_unread = true;
+        } else if now.grouped_with.is_empty() && !group_fresh(age) {
             plan.theirs.push(msg!("note-theirs-group-old"));
         } else if now.grouped_with.is_empty() {
             plan.group = true;
@@ -782,7 +874,10 @@ mod tests {
             change: Change::trueplay(),
             was: Value::On(true),
             null: false,
-            media: Some(Media { uri: "x-sonos-htastream:RINCON_A:spdif".into(), meta: "<DIDL-Lite a=\"1\">\n\t&amp;</DIDL-Lite>".into() }),
+            media: Some(Media { uri: "x-sonos-htastream:RINCON_A:spdif".into(), meta: String::new() }),
+            named: None,
+            open_setting: false,
+            only_setting: false,
             fallback: "x-rincon-queue:RINCON_A#0".into(),
             ours: Some("http://192.0.2.5:4000/".into()),
             group: Some(Layout::Leads(vec![p("Kitchen", "RINCON_K")])),
@@ -854,7 +949,7 @@ mod tests {
     #[test]
     fn what_is_still_ours_is_put_back() {
         let plan = plan_measure(&measure(), &state(20, Trueplay::Off, &[]), NOISE, 0);
-        assert_eq!(plan, MeasurePlan { volume: Some(33), setting: Some(Value::On(true)), source: true, group: true, theirs: vec![] });
+        assert_eq!(plan, MeasurePlan { volume: Some(33), setting: Some(Value::On(true)), source: true, group: true, group_unread: false, theirs: vec![], unread: None });
     }
 
     #[test]
@@ -959,6 +1054,22 @@ mod tests {
         assert_eq!(n.age(1_600), Ok(600));
         assert_eq!(n.age(1_000 - CLOCK_SLACK), Ok(0), "a clock a little behind is fine");
         assert!(n.age(1_000 - CLOCK_SLACK - 1).is_err());
+    }
+
+    #[test]
+    fn in_dutch_the_source_a_note_held_has_its_article_and_a_radio_never_shows_its_address() {
+        let (queue, radio, tv) = ("x-rincon-queue:RINCON_A#0", "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", "x-sonos-htastream:RINCON_A:spdif");
+        let measured = |uri: &str| Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { media: Some(Media { uri: uri.into(), meta: String::new() }), group: None, ..measure() })) }.held();
+        let announced = |uri: &str| Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Announce(Box::new(Announce { volumes: vec![], ours: None, back: Back::Source { uri: uri.into(), track: None, position: None }, playing: true })) }.held();
+        crate::i18n::tests::in_language("nl", || {
+            for (uri, said) in [(queue, "de wachtrij speelde"), (radio, "de radio speelde"), (tv, "tv speelde")] {
+                assert!(measured(uri).ends_with(said), "{uri}: {}", measured(uri));
+                assert_eq!(announced(uri), said, "{uri}");
+            }
+        });
+        assert_eq!(announced(radio), "it was playing the radio");
+        assert_eq!(announced(queue), "it was playing the queue");
+        assert!(!announced(radio).contains("x-sonos") && !announced(radio).contains("sid="));
     }
 
     #[test]
@@ -1128,5 +1239,61 @@ mod tests {
             let t = text.replace(&music_digest("x-sonosapi-stream:s1?sid=9&sn=2"), bad);
             assert!(Note::from_text(&t).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_setting_that_could_not_be_read_is_not_a_setting_the_speaker_does_not_have() {
+        let before = vec![(Setting::Trueplay, Value::On(true)), (Setting::Light, Value::On(true))];
+        let wrote = vec![(Setting::Trueplay, Value::On(false)), (Setting::Light, Value::On(false))];
+        // never tuned and the speaker said so: nothing to put back, nothing open
+        let none = State { trueplay: Trueplay::NotTuned, light: None, ..State::default() };
+        assert_eq!(plan_sound(&before, &wrote, &none), SoundPlan::default());
+        // the read failed: still open
+        let failed = State { unread: vec![Setting::Trueplay, Setting::Light], ..none };
+        assert_eq!(plan_sound(&before, &wrote, &failed).unread, vec![Setting::Trueplay, Setting::Light]);
+        // the measured setting too, but not for a test without a change
+        let m = measure();
+        let failed = State { unread: vec![Setting::Trueplay], ..state(20, Trueplay::NotTuned, &[]) };
+        assert_eq!(plan_measure(&m, &failed, NOISE, 0).unread, Some(Setting::Trueplay));
+        assert_eq!(plan_measure(&Measure { null: true, ..m }, &failed, NOISE, 0).unread, None);
+    }
+
+    #[test]
+    fn a_measurement_note_keeps_no_more_of_the_source_than_an_announcement_note() {
+        let radio = Media { uri: "x-sonosapi-stream:s1?sid=254&sn=7".into(), meta: "<DIDL-Lite>SECRET</DIDL-Lite>".into() };
+        let n = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { media: Some(radio.clone()), ..measure() })) };
+        let text = n.to_text();
+        assert!(!text.contains("SECRET") && !text.contains("sid=") && !text.contains("DIDL"), "{text}");
+        let Job::Measure(back) = Note::from_text(&text).unwrap().job else { panic!() };
+        assert_eq!((back.media, back.named.is_some()), (None, true), "only what it was, as a word");
+        // the TV is kept by address, without its description
+        let tv = Measure { media: Some(Media { uri: "x-sonos-htastream:RINCON_A:spdif".into(), meta: "SECRET".into() }), ..measure() };
+        let text = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(tv)) }.to_text();
+        assert!(!text.contains("SECRET") && text.contains("x-sonos-htastream:"), "{text}");
+    }
+
+    #[test]
+    fn a_setting_marked_open_is_ours_whatever_the_volume_and_the_source_say() {
+        // the volume and the source are back (or the person changed them): only the open mark makes Trueplay ours
+        let back = state(33, Trueplay::On, &[]);
+        let m = Measure { was: Value::On(false), group: None, ..measure() };
+        assert_eq!(plan_measure(&m, &back, "x-sonos-htastream:RINCON_A:spdif", 0).setting, None, "not open: it reads as a choice");
+        let open = Measure { open_setting: true, ..m.clone() };
+        assert_eq!(plan_measure(&open, &back, "x-sonos-htastream:RINCON_A:spdif", 0).setting, Some(Value::On(false)));
+    }
+
+    #[test]
+    fn a_layout_that_could_not_be_read_is_not_a_room_on_its_own() {
+        let m = measure();
+        let alone = state(33, Trueplay::On, &[]);
+        assert!(plan_measure(&m, &alone, NOISE, 0).group, "alone and fresh: the group goes back");
+        let unknown = State { layout_unread: true, ..alone.clone() };
+        for age in [0, 3600 * 24 * 30] {
+            let plan = plan_measure(&m, &unknown, NOISE, age);
+            assert!(!plan.group && plan.group_unread, "age {age}: nothing is joined, and it is said why: {plan:?}");
+            assert!(plan.theirs.is_empty(), "age {age}: not called someone else's choice either: {:?}", plan.theirs);
+        }
+        let none = Measure { group: None, ..m };
+        assert!(!plan_measure(&none, &unknown, NOISE, 0).group_unread, "a run that took no group has nothing to say about it");
     }
 }

@@ -98,6 +98,11 @@ pub trait Speaker: Send + Sync {
     fn identify(&self, _address: &str) -> R<String> {
         Err(msg!("speaker-cant-identify").into())
     }
+    /// Does the device at this speaker's own address still answer as this room? A speaker that has no address of its own (the
+    /// demo) is always the room. The service asks before it writes, because two speakers can swap addresses.
+    fn identity(&self) -> Identity {
+        Identity::Same
+    }
     /// Make this room play together with the group led by `coordinator_uuid`.
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.
@@ -172,6 +177,61 @@ pub trait Speaker: Send + Sync {
         self.set_media(item)?;
         self.play()
     }
+}
+
+/// Why a lock could not be had.
+#[derive(Debug)]
+pub enum Unlocked {
+    /// Another sonostune held it for the whole wait. Nothing is wrong: the next try may work.
+    Held,
+    /// The lock could not be looked at (no settings folder, a folder that can't be written, a file where the lock folder
+    /// should be). Waiting does not help: the error says why.
+    Failed(Box<dyn std::error::Error + Send + Sync>),
+}
+
+/// Run `f` while holding the lock called `name` (a lock file, like a room's, so another sonostune on this computer waits too).
+/// Waits up to 3 seconds for a lock that is held; then `f` did not run, and the answer says whether the lock was held or could not
+/// be looked at. For a small change to a shared file that is read, changed and written again.
+pub fn try_locked<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> T) -> Result<T, Unlocked> {
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        match store.lock_raw(name) {
+            Ok(LockOutcome::Got(lock)) => {
+                let out = f();
+                drop(lock);
+                return Ok(out);
+            }
+            Ok(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+            Ok(_) => return Err(Unlocked::Held),
+            Err(e) => return Err(Unlocked::Failed(e)),
+        }
+    }
+}
+
+/// [try_locked] for a caller that only needs to know whether it ran: None when the lock was held or could not be looked at.
+pub fn locked<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> T) -> Option<T> {
+    try_locked(store, name, f).ok()
+}
+
+/// [try_locked] for a change that can fail itself: a lock that stays held is the error [ListBusy], and a lock that can't be looked
+/// at is its own error, with its own text.
+pub fn locked_change<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> R<T>) -> R<T> {
+    match try_locked(store, name, f) {
+        Ok(done) => done,
+        Err(Unlocked::Held) => ListBusy::failed(),
+        Err(Unlocked::Failed(e)) => Err(e),
+    }
+}
+
+/// Who answers at a speaker's address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Identity {
+    /// The room we mean.
+    Same,
+    /// Another speaker: the address changed hands.
+    Other,
+    /// Nothing answered, so it can't be told.
+    Silent,
 }
 
 /// Everything the window asks of a speaker: the buttons and settings, the queue and the alarms. The UPnP speaker is
@@ -295,6 +355,26 @@ impl std::fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
+/// A list that more than one sonostune changes was held by another one for too long. Nothing is wrong with the disk: the next try
+/// may work. Told apart by type, never by reading a message.
+#[derive(Debug)]
+pub struct ListBusy;
+
+impl std::fmt::Display for ListBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::i18n::msg!("store-reason-list-busy"))
+    }
+}
+
+impl std::error::Error for ListBusy {}
+
+impl ListBusy {
+    /// The failure of a use case that could not take the list's lock.
+    pub fn failed<T>() -> crate::R<T> {
+        Err(Box::new(ListBusy))
+    }
+}
+
 /// Something answered at the address, but it is not a Sonos speaker.
 #[derive(Debug)]
 pub struct NotASpeaker(pub String);
@@ -307,9 +387,31 @@ impl std::fmt::Display for NotASpeaker {
 
 impl std::error::Error for NotASpeaker {}
 
+/// Why a message for the person could not be kept. Told apart by type, never by reading a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotKept {
+    /// Another program holds the list's lock for too long. Nothing is wrong with the disk; the next try may work.
+    Busy,
+    /// The list can't be written: a full disk, or no rights on the settings folder.
+    CantWrite,
+}
+
 /// The key of the note slot of a job that works on a room a loop lent it. The loop's own note keeps the room's key.
 pub fn job_slot(room: &str) -> String {
     format!("{room}-job")
+}
+
+/// The key of the note slot where a note that is too old to put back waits until the message about it is kept for a person
+/// (the list could not be written when it was found). Nothing is ever put back from it.
+pub fn stale_slot(room: &str) -> String {
+    format!("{room}-stale")
+}
+
+/// The name of the short lock for a room's place aside (`stale_slot`). Taken with `locked`, by whoever reads, fills or clears
+/// that slot. The order of locks, always: the room's lock, then this one, then the list's (`service-left`). It is not the room's
+/// lock, because a running loop holds that for as long as it lives.
+pub fn aside_lock(room: &str) -> String {
+    format!("{room}-aside")
 }
 
 /// The answer when the loop for a room asks for its lock.
@@ -342,6 +444,8 @@ pub enum EventService {
 
 /// The most a notice may hold (bytes). A bigger one is refused.
 pub const MAX_NOTICE: usize = 1024 * 1024;
+/// The most a notice may hold for a reader that keeps bursts (a tuning watch): a speaker's whole state can be bigger.
+pub const MAX_WATCH_NOTICE: usize = 8 * 1024 * 1024;
 
 /// Why the text of a notice wasn't kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -372,6 +476,20 @@ pub trait Subscription: Send {
     fn bodies(&self) -> &Receiver<String>;
     /// A notice that was let in but not kept as text, and why.
     fn refused(&self) -> Option<Refused>;
+    /// The text of the next notice, waiting up to `wait` for it. Like `bodies().recv_timeout`, but a subscription that
+    /// counts what it holds (see `UpnpEvents::keeping_bursts`) is told the text was taken.
+    fn next_body(&self, wait: Duration) -> Result<String, std::sync::mpsc::RecvTimeoutError> {
+        self.bodies().recv_timeout(wait)
+    }
+    /// The text of the next notice if one is waiting.
+    fn try_body(&self) -> Option<String> {
+        self.bodies().try_recv().ok()
+    }
+    /// The reason for each notice that was turned away since this was last asked, oldest first. Each reason
+    /// belongs to one notice (`refused` only says the last one).
+    fn take_refused(&self) -> Vec<Refused> {
+        self.refused().into_iter().collect()
+    }
     /// How long the speaker keeps the subscription without a renewal.
     fn timeout(&self) -> Duration;
     /// Ask the speaker to keep it for another `timeout`.
@@ -393,7 +511,30 @@ pub trait RoomTuning: Send + Sync {
     fn about(&self) -> R<About>;
     /// The answer to GetRoomCalibrationStatus, every `RoomCalibration*` value in it, as sent.
     fn calibration_status(&self) -> R<Vec<Field>>;
+    /// The same for a tuning watch: also the Trueplay flags the speaker calls Sonar. Every element that starts with
+    /// `Sonar` or `RoomCalibration` is given; the watch decides which values it keeps.
+    fn watch_status(&self) -> R<Vec<Field>> {
+        self.calibration_status()
+    }
+    /// The names of the actions in the speaker's sound service description that hold "Calibration" or "Sonar" (names only).
+    /// A speaker that does not describe its service gives none.
+    fn calibration_actions(&self) -> R<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
+
+/// A speaker answered a request to listen to it with "service unavailable": it does not let us listen (the speakers
+/// bonded to a bar do this). Found by type, never by its text.
+#[derive(Debug)]
+pub struct WontListen;
+
+impl std::fmt::Display for WontListen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", msg!("tuning-watch-why-refuses"))
+    }
+}
+
+impl std::error::Error for WontListen {}
 
 /// Where a backup of the whole system is kept: a file anywhere the person chooses.
 pub trait BackupFiles: Send + Sync {
@@ -404,6 +545,18 @@ pub trait BackupFiles: Send + Sync {
 }
 
 /// Where saved room tunings are kept.
+/// Where a tuning watch keeps what it hears while it runs.
+pub trait TuningLog: Send + Sync {
+    /// Start a new file (never over an older one) and write `header` into it at once. The error names the file.
+    fn begin_watch(&self, started_unix: u64, header: &str) -> R<Box<dyn WatchFile>>;
+}
+
+/// One watch file, open. Each `append` is on the disk when it returns, so a crash loses nothing that came before.
+pub trait WatchFile: Send {
+    fn path(&self) -> &Path;
+    fn append(&mut self, text: &str) -> R<()>;
+}
+
 pub trait TuningStore: Send + Sync {
     /// Save one in a new file (never over an older one), and say where it went.
     fn save_tuning(&self, tuning: &Tuning) -> R<std::path::PathBuf>;
@@ -545,7 +698,23 @@ pub struct GroupStep {
 /// What sonostune keeps between runs.
 pub trait Store: Send + Sync {
     /// The undo step is kept per room, by its Sonos unit id, so undo in one room never applies another room's sound.
-    fn save_undo(&self, room: &str, sound: &Sound) -> R<()>;
+    ///
+    /// Every step saved gets an identity of its own (see `save_undo_marked`), so a caller that wants to undo one particular step
+    /// can tell it from a newer one, whoever saved that: this window, a rule, the service or another copy of sonostune.
+    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
+        self.save_undo_marked(room, sound).map(|_| ())
+    }
+    /// Save the step and say which one it is: a value that was never given to any other step (see `control::new_step_id`), kept
+    /// with the step. It is the identity that `undo_id` and `load_undo_step` give back until the step is replaced or cleared.
+    fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String>;
+    /// The identity of the step that is kept now. None when there is no step, or when it was saved by a version that gave
+    /// none (an old file keeps working: it is a step, with no identity, and nothing is ever "still the same step" as it).
+    fn undo_id(&self, room: &str) -> Option<String>;
+    /// The step and its identity, read in one go. None when there is no step.
+    fn load_undo_step(&self, room: &str) -> R<Option<(Sound, Option<String>)>> {
+        let step = self.load_undo(room)?;
+        Ok(step.map(|s| (s, self.undo_id(room))))
+    }
     /// None when there is no step. A step that is there but can't be read is an error that says what to do.
     fn load_undo(&self, room: &str) -> R<Option<Sound>>;
     /// Forget the step for a room: what it holds no longer matches what undo would go back to.
@@ -559,6 +728,11 @@ pub trait Store: Send + Sync {
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()>;
     fn load_profile(&self, name: &str) -> R<Option<Sound>>;
     fn saved_profiles(&self) -> Vec<String>;
+    /// Take a saved profile away. Ok(true): it was there and is gone. Ok(false): it was not there (someone else took it
+    /// first, or there never was one), which is not a failure. A name that can't be a saved profile (a built-in one, or
+    /// one that would reach outside the profiles folder) is an error, and nothing is touched. A failed removal is an error
+    /// that says what to do. Nothing else refers to a profile through the store: callers check the rules first.
+    fn remove_profile(&self, name: &str) -> R<bool>;
     fn remember(&self, player: &Player);
     fn remembered(&self) -> Option<Player>;
     /// Keep every room of the house (replacing the last list), so a start can ask them before any search.
@@ -740,6 +914,22 @@ pub trait Store: Send + Sync {
     /// Pause the background service until then, or end the pause (None). Fails when there is nowhere to keep it.
     fn set_service_pause(&self, _until: Option<u64>) -> R<()> {
         Err(msg!("store-no-folder").into())
+    }
+    /// What the service could not put back and nobody has seen yet. A short list (see `domain::left`).
+    fn load_left(&self) -> Vec<crate::domain::left::Left> {
+        Vec::new()
+    }
+    /// Keep one more. It replaces the entry of the same room, kind and note. An error when it could not be kept, and the
+    /// error says which of the two it was: the list is locked by another program for too long (`Busy`), or it can't be
+    /// written (`CantWrite`). The caller must not count on a person being told.
+    fn add_left(&self, _left: &crate::domain::left::Left) -> Result<(), NotKept> {
+        Ok(())
+    }
+    /// This note is gone for good: forget that it was entered, so a later note with the same date counts as a new one.
+    fn forget_left(&self, _left: &crate::domain::left::Left) {}
+    /// Take these away, once they were shown. An entry added since stays. False when it could not be done.
+    fn clear_left(&self, _seen: &[crate::domain::left::Left]) -> bool {
+        true
     }
     /// Is the history of what played switched on? Off until the person turns it on. Read each time it matters,
     /// never kept, so turning it off stops the writing at once, in every running copy.

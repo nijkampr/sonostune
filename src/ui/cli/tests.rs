@@ -12,6 +12,28 @@ fn get_prints_the_fixed_key_in_every_language() {
     assert!(xx.contains("vol is "), "the key is not translated: {xx}");
 }
 
+#[test]
+fn get_says_speech_off_without_the_level_the_speaker_keeps() {
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
+    let sp = FakeSpeaker::new();
+    sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+    let line = get_line(&sp.read().unwrap(), Setting::Speech);
+    assert_eq!(line, "speech is off", "scripts read this line");
+}
+
+#[test]
+fn status_says_speech_off_without_the_level_the_speaker_keeps() {
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
+    let sp = FakeSpeaker::new();
+    sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+    let st = sp.read().unwrap();
+    let lines = super::status_view::status_lines(&st);
+    assert!(lines.iter().all(|(_, v)| !v.contains("off:")), "{lines:?}");
+    assert!(lines.iter().any(|(_, v)| v == "off"), "{lines:?}");
+}
+
 #[cfg(feature = "measure")]
 #[test]
 fn the_sub_helper_has_its_own_command_with_a_range_and_a_step() {
@@ -66,7 +88,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
     let answered: &[&[&str]] = &[
         &["rooms"], &["check"], &["version"], &["version", "--check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
         &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-        &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
+        &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["remove", "mine", "--yes"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
         &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
         &["auto", "on"], &["auto", "off"], &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
         &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
@@ -83,7 +105,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
     ];
     let refused: &[(&[&str], &str)] = &[
         (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
-        (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
+        (&["tuning", "save"], "tuning"), (&["tuning", "watch"], "tuning"), (&["tuning", "watch", "--for", "30m"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
         (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
         (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
         #[cfg(feature = "measure")]
@@ -723,6 +745,10 @@ fn tuning_can_be_saved_and_shown_and_there_is_no_way_to_send_one_back() {
     assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "save"]).unwrap().command, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Save }))));
     assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "show", "a.txt"]).unwrap().command, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Show { .. } }))));
     assert!(Cli::try_parse_from(["sonostune", "tuning", "show"]).is_err(), "show needs a file");
+    assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "watch"]).unwrap().command, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Watch { for_a_while: None } }))));
+    let timed = Cli::try_parse_from(["sonostune", "tuning", "watch", "--for", "45"]).unwrap().command;
+    assert!(matches!(&timed, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Watch { for_a_while: Some(t) } })) if t == "45"));
+    assert!(Cli::try_parse_from(["sonostune", "tuning", "watch", "--set"]).is_err(), "it listens and nothing else");
     for word in ["restore", "load", "apply", "set", "write"] {
         assert!(Cli::try_parse_from(["sonostune", "tuning", word, "a.txt"]).is_err(), "{word}");
         // `restore` is the backup's (it never touches tuning: see app/backup.rs), so only the other words are checked at the top
@@ -730,6 +756,42 @@ fn tuning_can_be_saved_and_shown_and_there_is_no_way_to_send_one_back() {
             assert!(Cli::try_parse_from(["sonostune", word, "a.txt"]).is_err(), "{word}");
         }
     }
+}
+
+#[test]
+fn remove_takes_a_saved_profile_and_yes_and_asks_before_it_removes() {
+    use crate::app::fakes::MemStore;
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    assert!(matches!(parse(&["remove", "mine"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Remove { yes: false, .. }))));
+    assert!(matches!(parse(&["remove", "mine", "--yes"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Remove { yes: true, .. }))));
+    assert!(matches!(parse(&["remove", "my profile", "-y"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Remove { name, yes: true })) if name == "my profile"));
+    assert!(parse(&["remove"]).is_err(), "a name is needed");
+    let store = MemStore::default();
+    store.save_profile("mine", &vec![]).unwrap();
+    // json never asks, and a test is not at a keyboard either
+    assert_eq!(code_of(&*remove_profile_cmd(&store, "mine", false, true).unwrap_err()), Code::NeedsYes);
+    assert_eq!(store.saved_profiles(), ["mine"], "nothing was removed without a yes");
+    // what can't be removed is said before the question, so a script sees the real reason
+    assert_eq!(code_of(&*remove_profile_cmd(&store, "nothing", false, true).unwrap_err()), Code::NoSuchProfile);
+    assert!(remove_profile_cmd(&store, "film", false, true).unwrap_err().to_string().contains("one of the four"));
+    assert!(remove_profile_cmd(&store, "mine", true, true).unwrap().contains("Removed the profile 'mine'"));
+    store.save_profile("mine", &vec![]).unwrap();
+    // at a keyboard: --json still refuses and never reads an answer (a question would break the one line of JSON)
+    let mut yes: &[u8] = b"yes\n";
+    assert_eq!(code_of(&*remove_profile_from(&store, "mine", false, true, true, &mut yes).unwrap_err()), Code::NeedsYes);
+    assert_eq!(yes, b"yes\n", "the answer was never read");
+    assert_eq!(store.saved_profiles(), ["mine"]);
+    // plain text at a keyboard: yes removes, anything else keeps, and a pipe is not a keyboard
+    let mut no: &[u8] = b"no\n";
+    assert_eq!(remove_profile_from(&store, "mine", false, false, true, &mut no).unwrap(), "Nothing was changed.");
+    assert_eq!(store.saved_profiles(), ["mine"]);
+    let mut pipe: &[u8] = b"yes\n";
+    assert_eq!(code_of(&*remove_profile_from(&store, "mine", false, false, false, &mut pipe).unwrap_err()), Code::NeedsYes);
+    assert_eq!(store.saved_profiles(), ["mine"]);
+    let mut yes: &[u8] = b"y\n";
+    assert!(remove_profile_from(&store, "mine", false, false, true, &mut yes).unwrap().contains("Removed"));
+    assert!(store.saved_profiles().is_empty());
+    assert!(store.saved_profiles().is_empty());
 }
 
 #[test]

@@ -16,6 +16,7 @@ use crate::app::upnp_off::{is_off, UpnpOff};
 use crate::domain::check::Pairing;
 use crate::domain::dropoff::Link;
 use crate::domain::now::clean_text;
+use crate::domain::tuning::Role;
 use crate::domain::Player;
 use crate::i18n::msg;
 use crate::R;
@@ -359,6 +360,14 @@ pub fn rooms(address: &str) -> R<Vec<Player>> {
     Ok(rooms_in(&topology(address)?))
 }
 
+/// Every room's main unit and the unit that leads the room's group (one reading of the layout, within `total`).
+pub fn layout_within(address: &str, total: Duration) -> R<(Vec<Player>, Vec<Option<String>>)> {
+    let layout = topology_within(address, total)?;
+    let rooms = rooms_in(&layout);
+    let leads = rooms.iter().map(|p| coordinator_of(&layout, &p.uuid)).collect();
+    Ok((rooms, leads))
+}
+
 fn rooms_within(address: &str, total: Duration) -> R<Vec<Player>> {
     Ok(rooms_in(&topology_within(address, total)?))
 }
@@ -385,6 +394,49 @@ pub fn satellites(layout: &str, uuid: &str) -> Option<(bool, bool)> {
     let map = attr(me, "HTSatChanMapSet").or_else(|| attr(me, "ChannelMapSet")).unwrap_or_default();
     let chans: Vec<&str> = map.split(';').filter_map(|e| e.split_once(':')).flat_map(|(_, c)| c.split(',')).collect();
     Some((chans.contains(&"SW"), chans.contains(&"LR") || chans.contains(&"RR")))
+}
+
+/// Where the unit `uuid` is, by the room layout (a main unit, a hidden member or a satellite). None when the layout does
+/// not list it or gives an address that is not on this network.
+pub fn address_of_unit(layout: &str, uuid: &str) -> Option<String> {
+    elements(layout, "ZoneGroupMember").into_iter().chain(elements(layout, "Satellite")).find(|u| attr(u, "UUID").as_deref() == Some(uuid)).and_then(|u| attr(u, "Location")).and_then(|l| address_of(&l)).filter(|a| is_local_address(a))
+}
+
+/// A speaker bonded to a room (a sub, a surround, the other half of a pair): its role in the room and where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bonded {
+    pub role: Role,
+    pub address: String,
+    /// The unit's id, to find it again if its address changes. Never shown or saved.
+    pub uuid: String,
+}
+
+/// The speakers bonded to the room whose main unit has `uuid`, in the order the room's own map lists them. The map
+/// ("RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR;RINCON_D:RR") says which channels each unit has; the unit itself is found
+/// among the layout's hidden members and satellites. A unit with no address on this network is left out (the layout
+/// comes from a device on the network), and one whose channels we don't know is still listed, as another speaker.
+pub fn bonded_in(layout: &str, uuid: &str) -> Vec<Bonded> {
+    let members = elements(layout, "ZoneGroupMember");
+    let Some(me) = members.iter().copied().find(|m| attr(m, "UUID").as_deref() == Some(uuid)) else { return Vec::new() };
+    let map = attr(me, "HTSatChanMapSet").or_else(|| attr(me, "ChannelMapSet")).unwrap_or_default();
+    let units: Vec<&str> = members.iter().copied().chain(elements(layout, "Satellite")).collect();
+    let (mut out, mut used, mut others): (Vec<Bonded>, Vec<Role>, u8) = (Vec::new(), vec![Role::Main], 0);
+    for (unit, channels) in map.split(';').filter_map(|e| e.split_once(':')) {
+        if unit == uuid {
+            continue;
+        }
+        let Some(address) = units.iter().find(|u| attr(u, "UUID").as_deref() == Some(unit)).and_then(|u| attr(u, "Location")).and_then(|l| address_of(&l)).filter(|a| is_local_address(a)) else { continue };
+        if out.iter().any(|b| b.address == address) {
+            continue;
+        }
+        let role = Role::of_channels(channels).filter(|r| !used.contains(r)).unwrap_or_else(|| {
+            others += 1;
+            Role::Other(others)
+        });
+        used.push(role);
+        out.push(Bonded { role, address, uuid: unit.to_string() });
+    }
+    out
 }
 
 /// The names of the other rooms in the same group as the room whose main
@@ -429,7 +481,7 @@ pub fn pairing_in(layout: &str, uuid: &str) -> Pairing {
     let satellite = hidden_member || elements(layout, "Satellite").iter().any(|s| attr(s, "UUID").as_deref() == Some(uuid));
     let (sub, surrounds) = satellites(layout, uuid).unwrap_or((false, false));
     // "RINCON_A:LF,LF;RINCON_B:RF,RF": two units share the room's two channels
-    let stereo_pair = member.and_then(|m| attr(m, "ChannelMapSet")).is_some_and(|map| map.split(';').filter(|e| e.contains(':')).count() >= 2);
+    let stereo_pair = member.and_then(|m| attr(m, "ChannelMapSet")).is_some_and(|map| pair_units(&map).len() >= 2);
     // the second half of a pair is a hidden unit that holds a channel of a pair, in the map of whichever unit carries it
     // the second half of a pair is a hidden unit that holds the right channel in the map of a pair (a sub in the same map is not a half)
     let pair_half = satellite && members.iter().filter_map(|m| attr(m, "ChannelMapSet")).any(|map| pair_units(&map).len() >= 2 && pair_units(&map).contains(&uuid));
@@ -498,6 +550,62 @@ mod tests {
         assert_eq!(den.group, ["Kitchen"]);
     }
 
+    /// MADE UP: the room layout the way an Arc Ultra with a Sub 4 and two Era 300 rears reports itself.
+    const ARC_ROOM: &str = r#"<ZoneGroupState><ZoneGroups>
+<ZoneGroup Coordinator="RINCON_ARC01400" ID="RINCON_ARC01400:1">
+<ZoneGroupMember UUID="RINCON_ARC01400" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Living Room" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_SUB01400:SW;RINCON_ERAL01400:LR;RINCON_ERAR01400:RR">
+<Satellite UUID="RINCON_SUB01400" Location="http://192.168.1.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+<Satellite UUID="RINCON_ERAL01400" Location="http://192.168.1.51:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+<Satellite UUID="RINCON_ERAR01400" Location="http://192.168.1.52:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+</ZoneGroupMember></ZoneGroup>
+<ZoneGroup Coordinator="RINCON_K01400" ID="RINCON_K01400:2"><ZoneGroupMember UUID="RINCON_K01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>
+</ZoneGroups></ZoneGroupState>"#;
+
+    #[test]
+    fn the_speakers_bonded_to_a_room_are_listed_with_their_role_and_address() {
+        let b = bonded_in(ARC_ROOM, "RINCON_ARC01400");
+        assert_eq!(
+            b,
+            [
+                Bonded { role: Role::Sub, address: "192.168.1.50".into(), uuid: "RINCON_SUB01400".into() },
+                Bonded { role: Role::LeftRear, address: "192.168.1.51".into(), uuid: "RINCON_ERAL01400".into() },
+                Bonded { role: Role::RightRear, address: "192.168.1.52".into(), uuid: "RINCON_ERAR01400".into() },
+            ]
+        );
+        // a room with nothing bonded, a speaker the layout doesn't list, and a bonded unit asked for itself
+        assert!(bonded_in(ARC_ROOM, "RINCON_K01400").is_empty());
+        assert!(bonded_in(ARC_ROOM, "RINCON_NOPE").is_empty());
+        assert!(bonded_in(ARC_ROOM, "RINCON_SUB01400").is_empty());
+    }
+
+    #[test]
+    fn a_unit_is_found_by_its_id_wherever_the_layout_lists_it() {
+        assert_eq!(address_of_unit(ARC_ROOM, "RINCON_ARC01400").as_deref(), Some("192.168.1.49"));
+        assert_eq!(address_of_unit(ARC_ROOM, "RINCON_ERAR01400").as_deref(), Some("192.168.1.52"), "a satellite");
+        assert_eq!(address_of_unit(ARC_ROOM, "RINCON_K01400").as_deref(), Some("192.168.1.60"), "a member of another room");
+        assert_eq!(address_of_unit(ARC_ROOM, "RINCON_NOPE"), None);
+        let off = r#"<ZoneGroups><ZoneGroupMember UUID="A" Location="http://203.0.113.9:1400/x"/></ZoneGroups>"#;
+        assert_eq!(address_of_unit(off, "A"), None, "an address off this network is never used");
+    }
+
+    #[test]
+    fn a_bonded_unit_with_no_known_channel_or_an_address_off_the_network_is_dealt_with() {
+        let layout = r#"<ZoneGroups><ZoneGroup Coordinator="A" ID="A:1">
+<ZoneGroupMember UUID="A" Location="http://192.168.1.49:1400/x" ZoneName="Den" HTSatChanMapSet="A:LF,RF;B:XX;C:XY;D:SW;E:LR">
+<Satellite UUID="B" Location="http://192.168.1.51:1400/x"/><Satellite UUID="C" Location="http://192.168.1.52:1400/x"/>
+<Satellite UUID="D" Location="http://203.0.113.9:1400/x"/><Satellite UUID="E" Location="http://192.168.1.53:1400/x"/>
+</ZoneGroupMember></ZoneGroup></ZoneGroups>"#;
+        let b = bonded_in(layout, "A");
+        assert_eq!(b.iter().map(|b| b.role).collect::<Vec<_>>(), [Role::Other(1), Role::Other(2), Role::LeftRear], "unknown channels are still listened to, numbered; the unit off the network is not");
+        assert!(b.iter().all(|b| b.address.starts_with("192.168.1.")));
+        // a stereo pair with a sub: the other half is a hidden member
+        let pair = r#"<ZoneGroups><ZoneGroup Coordinator="L" ID="L:1">
+<ZoneGroupMember UUID="L" Location="http://192.168.1.60:1400/x" ZoneName="Den" ChannelMapSet="L:LF,LF;R:RF,RF;S:SW,SW"/>
+<ZoneGroupMember UUID="R" Location="http://192.168.1.61:1400/x" Invisible="1"/><ZoneGroupMember UUID="S" Location="http://192.168.1.62:1400/x" Invisible="1"/>
+</ZoneGroup></ZoneGroups>"#;
+        assert_eq!(bonded_in(pair, "L").iter().map(|b| (b.role, b.address.as_str())).collect::<Vec<_>>(), [(Role::Right, "192.168.1.61"), (Role::Sub, "192.168.1.62")]);
+    }
+
     #[test]
     fn a_sub_in_the_map_of_a_pair_is_not_a_half_of_the_pair() {
         let layout = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_L" ID="RINCON_L:1">
@@ -515,6 +623,24 @@ mod tests {
         // two units with one room name: the partner is named by id, not by the room
         assert_eq!(pair_units("A:LF,LF;B:RF,RF;S:SW,SW"), ["A", "B"]);
         assert!(pair_units("S:SW").is_empty() && pair_units("").is_empty());
+    }
+
+    #[test]
+    fn a_pair_needs_two_units_that_each_play_a_side_and_a_sub_never_counts() {
+        let layout = |map: &str| format!(r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="A" ID="A:1"><ZoneGroupMember UUID="A" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Den" ChannelMapSet="{map}"/><ZoneGroupMember UUID="S" Location="http://192.168.1.62:1400/xml/device_description.xml" ZoneName="Den" Invisible="1"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#);
+        // one speaker with a sub (MADE UP, in both spellings of the sub): not a pair
+        for map in ["A:LF,RF;S:SW", "A:LF,RF;S:SW,SW"] {
+            let one = pairing_in(&layout(map), "A");
+            assert!(!one.stereo_pair && one.pair_partner.is_none() && one.sub, "{map}: {one:?}");
+            assert!(!pairing_in(&layout(map), "S").pair_half, "{map}");
+        }
+        // a pair, and a pair with a sub
+        for map in ["A:LF,LF;B:RF,RF", "A:LF,LF;B:RF,RF;S:SW,SW"] {
+            let pair = pairing_in(&layout(map), "A");
+            assert!(pair.stereo_pair && pair.pair_partner.as_deref() == Some("B"), "{map}: {pair:?}");
+        }
+        // two entries that are not two sides
+        assert!(!pairing_in(&layout("A:LF,LF;S:SW,SW"), "A").stereo_pair);
     }
 
     #[test]
@@ -754,5 +880,60 @@ mod tests {
         assert_eq!(address_of("http://127.0.0.1:5555/xml/d.xml").as_deref(), Some("127.0.0.1:5555"));
         assert_eq!(address_of("ftp://x/"), None);
         assert_eq!(address_of("http:///x"), None);
+    }
+
+    /// An Arc Ultra with a Sub 4 and two Era 300 rears, the way a speaker lists them: the sub and the rears are
+    /// `Satellite` elements nested in the main unit, and the main unit's map says which one holds which channel.
+    const WITH_REARS: &str = r#"<ZoneGroupState><ZoneGroups>
+<ZoneGroup Coordinator="RINCON_ARC01400" ID="RINCON_ARC01400:7"><ZoneGroupMember UUID="RINCON_ARC01400" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Living Room" Icon="" Configuration="1" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_SUB01400:SW;RINCON_ERAL01400:LR;RINCON_ERAR01400:RR" IsZoneBridge="0" WifiEnabled="0" EthLink="1">
+<Satellite UUID="RINCON_SUB01400" Location="http://192.168.1.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" IsZoneBridge="0" WifiEnabled="1"/>
+<Satellite UUID="RINCON_ERAL01400" Location="http://192.168.1.51:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" IsZoneBridge="0" WifiEnabled="1"/>
+<Satellite UUID="RINCON_ERAR01400" Location="http://192.168.1.52:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" IsZoneBridge="0" WifiEnabled="1"/>
+</ZoneGroupMember></ZoneGroup>
+<ZoneGroup Coordinator="RINCON_K01400" ID="RINCON_K01400:3"><ZoneGroupMember UUID="RINCON_K01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>
+</ZoneGroups></ZoneGroupState>"#;
+
+    #[test]
+    fn a_sub_and_rears_nested_in_the_main_unit_are_one_room_and_never_rooms_of_their_own() {
+        let rooms = rooms_in(WITH_REARS);
+        assert_eq!(rooms.iter().map(|p| (p.room.as_str(), p.uuid.as_str())).collect::<Vec<_>>(), [("Living Room", "RINCON_ARC01400"), ("Kitchen", "RINCON_K01400")]);
+        assert!(rooms.iter().all(|p| !["192.168.1.50", "192.168.1.51", "192.168.1.52"].contains(&p.address.as_str())));
+        assert_eq!(satellites(WITH_REARS, "RINCON_ARC01400"), Some((true, true)));
+        // the rears and the sub are not main units: the layout does not list them as speakers of their own
+        for unit in ["RINCON_SUB01400", "RINCON_ERAL01400", "RINCON_ERAR01400"] {
+            assert_eq!(satellites(WITH_REARS, unit), None, "{unit}");
+            let p = pairing_in(WITH_REARS, unit);
+            assert!(p.satellite && !p.sub && !p.surrounds && !p.stereo_pair && p.group.is_empty(), "{unit}: {p:?}");
+        }
+        let main = pairing_in(WITH_REARS, "RINCON_ARC01400");
+        assert!(!main.satellite && main.sub && main.surrounds && !main.stereo_pair && !main.pair_half && main.group.is_empty(), "{main:?}");
+        // the rear is not a room to group with, either: its name is the room's
+        assert_eq!(group_mates(WITH_REARS, "RINCON_ARC01400"), Some(vec![]));
+        assert_eq!(coordinator_of(WITH_REARS, "RINCON_ARC01400").as_deref(), Some("RINCON_ARC01400"));
+        // the connection of a rear is read from its own element
+        assert_eq!(link_in(WITH_REARS, "192.168.1.51"), Link::Wifi);
+        assert_eq!(link_in(WITH_REARS, "192.168.1.49"), Link::Cable);
+    }
+
+    #[test]
+    fn rears_without_a_sub_and_a_sub_without_rears_are_told_apart() {
+        let only_rears = WITH_REARS.replace(";RINCON_SUB01400:SW", "");
+        assert_eq!(satellites(&only_rears, "RINCON_ARC01400"), Some((false, true)));
+        let only_sub = WITH_REARS.replace(";RINCON_ERAL01400:LR;RINCON_ERAR01400:RR", "");
+        assert_eq!(satellites(&only_sub, "RINCON_ARC01400"), Some((true, false)));
+        let one_rear = WITH_REARS.replace(";RINCON_ERAL01400:LR", "");
+        assert_eq!(satellites(&one_rear, "RINCON_ARC01400"), Some((true, true)), "any rear counts");
+    }
+
+    #[test]
+    fn two_era_300_as_a_stereo_pair_are_one_room_with_a_hidden_half() {
+        let pair = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_ERA_A01400" ID="RINCON_ERA_A01400:1"><ZoneGroupMember UUID="RINCON_ERA_A01400" Location="http://192.168.1.70:1400/xml/device_description.xml" ZoneName="Bedroom" ChannelMapSet="RINCON_ERA_A01400:LF,LF;RINCON_ERA_B01400:RF,RF"/><ZoneGroupMember UUID="RINCON_ERA_B01400" Location="http://192.168.1.71:1400/xml/device_description.xml" ZoneName="Bedroom" Invisible="1"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+        assert_eq!(rooms_in(pair).len(), 1);
+        let left = pairing_in(pair, "RINCON_ERA_A01400");
+        assert!(left.stereo_pair && !left.satellite && !left.pair_half && !left.sub && !left.surrounds, "{left:?}");
+        assert_eq!(left.pair_partner.as_deref(), Some("RINCON_ERA_B01400"));
+        let right = pairing_in(pair, "RINCON_ERA_B01400");
+        assert!(right.satellite && right.pair_half && !right.stereo_pair, "{right:?}");
+        assert_eq!(satellites(pair, "RINCON_ERA_A01400"), Some((false, false)), "a pair is not surrounds");
     }
 }

@@ -354,13 +354,22 @@ impl Speaker for DemoSpeaker {
             (Setting::Night, Value::On(b)) => st.night = b,
             (Setting::Light, Value::On(b)) => st.light = Some(b),
             (Setting::Lock, Value::On(b)) => st.lock = Some(b),
-            (Setting::Speech, Value::Speech(s)) => st.speech = s,
+            (Setting::Speech, Value::Speech(s)) => st.speech = st.speech.after_write(s),
             (Setting::Trueplay, Value::On(b)) => st.trueplay = if b { Trueplay::On } else { Trueplay::Off },
             (Setting::TvVolume, Value::TvVolume(_)) => {}
             // the demo has no surround speakers and no amp: like a real soundbar, it has nothing to write these to
             (s, _) => return Err(no(msg!("demo-not-on-this-speaker", name = s.name()))),
         }
         Ok(())
+    }
+    // the plus and the minus of the phone's Playing screen: the demo room moves by the step, as a speaker does
+    fn step_room_volume(&self, room: &Player, delta: i64) -> R<i64> {
+        if room.uuid != self.player.uuid {
+            return Err(msg!("speaker-cant-change-rooms").into());
+        }
+        let mut st = self.state();
+        st.volume = (st.volume + delta).clamp(0, 100);
+        Ok(st.volume)
     }
     fn input_format(&self) -> R<AudioFormat> {
         Ok(self.state().format)
@@ -489,6 +498,7 @@ impl Network for DemoNetwork {
 #[derive(Default)]
 struct Kept {
     undo: BTreeMap<String, Sound>,
+    undo_ids: BTreeMap<String, String>,
     group_undo: BTreeMap<String, GroupStep>,
     profiles: BTreeMap<String, Sound>,
     remembered: Option<Player>,
@@ -519,15 +529,23 @@ impl MemoryStore {
 }
 
 impl Store for MemoryStore {
-    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
-        self.kept().undo.insert(room.into(), sound.clone());
-        Ok(())
+    fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String> {
+        let id = crate::app::control::new_step_id();
+        let mut kept = self.kept();
+        kept.undo.insert(room.into(), sound.clone());
+        kept.undo_ids.insert(room.into(), id.clone());
+        Ok(id)
+    }
+    fn undo_id(&self, room: &str) -> Option<String> {
+        self.kept().undo_ids.get(room).cloned()
     }
     fn load_undo(&self, room: &str) -> R<Option<Sound>> {
         Ok(self.kept().undo.get(room).cloned())
     }
     fn clear_undo(&self, room: &str) {
-        self.kept().undo.remove(room);
+        let mut kept = self.kept();
+        kept.undo.remove(room);
+        kept.undo_ids.remove(room);
     }
     fn save_group_undo(&self, room: &str, step: &GroupStep) -> R<()> {
         self.kept().group_undo.insert(room.into(), step.clone());
@@ -548,6 +566,10 @@ impl Store for MemoryStore {
     }
     fn saved_profiles(&self) -> Vec<String> {
         self.kept().profiles.keys().cloned().collect()
+    }
+    fn remove_profile(&self, name: &str) -> R<bool> {
+        crate::domain::profile::check_name(name)?;
+        Ok(self.kept().profiles.remove(name).is_some())
     }
     fn remember(&self, player: &Player) {
         self.kept().remembered = Some(player.clone());
@@ -803,6 +825,12 @@ mod tests {
         assert!(!super::switch_on(Some(OsStr::new("0"))));
         assert!(super::switch_on(Some(OsStr::new("1"))));
         assert!(super::switch_on(Some(OsStr::new("yes"))));
+    }
+
+    #[test]
+    fn the_dutch_demo_room_is_called_demokamer() {
+        crate::i18n::tests::in_language("nl", || assert_eq!(player().room, "Demokamer"));
+        crate::i18n::tests::in_language("en", || assert_eq!(player().room, "Demo room"));
     }
 
     use super::*;

@@ -16,15 +16,13 @@ use std::thread;
 
 use eframe::egui;
 
-use super::theme::{mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
 use crate::i18n::msg;
 use crate::R;
 
-/// The width of the button that takes a track out, on the phone.
-const REMOVE_WIDTH: f32 = 96.0;
 
 enum Job {
     Reload,
@@ -61,8 +59,19 @@ pub struct QueuePanel {
     busy: bool,
     /// Emptying was pressed once: waiting for the second press.
     confirm_clear: bool,
-    /// The phone: the track whose remove button was pressed once, waiting for the second press.
+    /// The desktop: the track whose remove button was pressed once, waiting for the second press.
     confirm_remove: Option<usize>,
+    /// The phone: the place of the row that is open, with Play from here and Remove under it. A new reading of the list closes it (the
+    /// place may hold another song now), and so does any change.
+    open_row: Option<usize>,
+    /// The phone: the question "Remove this track?" while it is up, and the place of the track it is about. A new reading of the list
+    /// closes it, so a Remove can never take out another song than the one that was asked about.
+    removing: super::profile_remove::Remove,
+    removing_place: Option<usize>,
+    /// The row that was just opened: the page is scrolled to it and its buttons once (so a person can scroll away again).
+    scroll_open: Option<usize>,
+    /// Only for a picture: the row was opened once.
+    picture_opened: bool,
     /// The name typed for a playlist. It stays until saving works.
     name: String,
     /// A save is out: the name is cleared when it worked.
@@ -134,10 +143,16 @@ impl QueuePanel {
                 ctx.request_repaint();
             }
         });
-        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, confirm_remove: None, name: String::new(), saving: false, taken: None, ended: false }
+        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, confirm_remove: None, open_row: None, removing: Default::default(), removing_place: None, scroll_open: None, picture_opened: false, name: String::new(), saving: false, taken: None, ended: false }
     }
 
     /// Take what the worker found. Returns what each change said, for the status line.
+    /// Has the list been read (or said why it can't be)?
+    #[cfg(test)]
+    pub fn has_read(&self) -> bool {
+        self.shown.is_some() || self.problem.is_some()
+    }
+
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
         let mut notes = Vec::new();
         let (said, gone) = super::take_all(&self.said_rx);
@@ -148,6 +163,9 @@ impl QueuePanel {
         for s in said {
             match s {
                 Said::Read(Ok(shown)) => {
+                    // the place may hold another song now: Remove must never sit under a song that was not the one tapped
+                    self.open_row = None;
+                    self.close_question();
                     self.shown = Some(shown);
                     self.problem = None;
                     self.busy = false;
@@ -176,18 +194,33 @@ impl QueuePanel {
         self.busy = true;
         self.confirm_clear = false;
         self.confirm_remove = None;
+        self.open_row = None;
+        self.close_question();
         self.taken = None;
         self.saving = matches!(job, Job::Save(..));
         let _ = self.job_tx.send(job);
     }
 
-    /// The phone's screen: each track is a button that plays it, with a button beside it that takes it out. What
-    /// is read, and every change, is the same as in `ui`; moving, emptying and saving a playlist stay on the computer.
+    /// The phone's screen: each track is a row. A tap on a row opens it, with Play from here and Remove under it (a second tap on the row closes
+    /// it); nothing plays or goes by a tap on the row alone. What is read, and every change, is the same as in `ui`; moving, emptying and saving
+    /// a playlist stay on the computer.
+    /// The whole page in one go: what a test draws (the window draws the heading apart from the rows).
+    #[cfg(test)]
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
-        super::theme::section(ui, &msg!("window-section-queue"), self.shown.as_ref().map(|s| mono(&s.snap.room)));
+        self.phone_title(ui);
+        self.phone_list(ui);
+    }
+
+    /// The way back and the heading: the window keeps them at the top of the screen while the rows scroll under them.
+    pub fn phone_title(&self, ui: &mut egui::Ui) {
+        super::phone_chrome::screen_title(ui, &msg!("window-phone-queue"));
+    }
+
+    /// The rows, the question and the buttons under the heading.
+    pub fn phone_list(&mut self, ui: &mut egui::Ui) {
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-queue-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
-            if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {
+            ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
+            if super::phone_widgets::button(ui, &msg!("window-try-again")).clicked() {
                 self.send(Job::Reload);
             }
         }
@@ -199,47 +232,134 @@ impl QueuePanel {
         };
         let snap = shown.snap.clone();
         if let Some(lead) = &shown.lead {
-            ui.label(mono_sized(lead, 10.0).color(MUTED));
+            ui.label(prose_sized(lead, 12.0).color(MUTED));
         }
         let mut job = None;
         ui.add_enabled_ui(!self.busy, |ui| {
             if snap.tracks.is_empty() {
-                ui.label(mono(msg!("window-queue-empty")));
-                ui.label(mono_sized(msg!("window-queue-empty-hint"), 10.0).color(MUTED));
+                // a screen of its own: what it is and what to do, not a list with a line missing
+                ui.add_space(24.0);
+                ui.label(prose_sized(msg!("window-phone-queue-empty"), 22.0).color(PAPER));
+                ui.add_space(8.0);
+                ui.label(prose_sized(msg!("window-phone-queue-empty-hint"), 14.0).color(MUTED));
+                ui.add_space(16.0);
             }
             for (i, t) in snap.tracks.iter().enumerate() {
                 let n = i + 1;
                 let playing = snap.current == Some(n);
-                let text = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
-                ui.horizontal(|ui| {
-                    let gap = ui.spacing().item_spacing.x;
-                    let remove = REMOVE_WIDTH.min(ui.available_width() / 2.0);
-                    let width = (ui.available_width() - remove - gap).max(0.0);
-                    if super::phone::button_of_width(ui, &text, width, playing).on_hover_text(msg!("window-queue-play-tip")).clicked() {
-                        job = Some(Job::Play(snap.clone(), n));
+                let open = self.open_row == Some(n);
+                let label = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
+                let row = super::phone_widgets::queue_row(ui, &n.to_string(), &pq::label(t), &pq::length(t), &label, playing, open).on_hover_text(msg!("window-phone-queue-row-tip"));
+                if row.clicked() {
+                    self.open_row = if open { None } else { Some(n) };
+                    self.scroll_open = self.open_row;
+                }
+                if open {
+                    ui.add_space(4.0);
+                    let buttons_top = ui.cursor().top();
+                    // the song that plays is already playing: it only has Remove
+                    if !playing {
+                        if super::phone_widgets::button(ui, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
+                            job = Some(Job::Play(snap.clone(), n));
+                        }
+                        ui.add_space(4.0);
                     }
-                    // a finger lands on this one by accident: the first press asks
-                    if super::phone::button_of_width(ui, &msg!("window-queue-remove"), remove, self.confirm_remove == Some(n)).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
-                        self.confirm_remove = Some(n);
+                    let remove = super::phone_widgets::button(ui, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip"));
+                    // a screen reader hears which track it takes out (and the question's own Remove, which is the same word, has no such name)
+                    let track = pq::label(t);
+                    let about = msg!("window-profile-remove-tip", name = track.as_str());
+                    remove.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, about.as_str()));
+                    if remove.clicked() {
+                        // there is no undo: the question comes first, as for a profile
+                        // the question names the song by its title when it has one (the artist is what a screen reader hears besides)
+                        let named = if t.title.trim().is_empty() { track.clone() } else { t.title.trim().to_string() };
+                        self.removing.ask_about("track", msg!("window-queue-remove-title"), &named, |t| msg!("window-queue-remove-question", track = t), remove.id);
+                        self.removing.also_hear(&track);
+                        self.removing_place = Some(n);
                     }
-                });
-                ui.label(mono_sized(pq::length(t), 10.0).color(MUTED));
-                if self.confirm_remove == Some(n) {
-                    if super::phone::wide_button(ui, &msg!("window-phone-queue-yes-remove")).clicked() {
-                        job = Some(Job::Remove(snap.clone(), n));
-                    }
-                    if super::phone::wide_button(ui, &msg!("window-queue-keep-it")).clicked() {
-                        self.confirm_remove = None;
+                    ui.add_space(8.0);
+                    if self.scroll_open == Some(n) {
+                        // once, when the row opened: the row with its buttons in view, and when they do not all fit the buttons win
+                        self.scroll_open = None;
+                        let bottom = ui.cursor().top();
+                        let whole = egui::Rect::from_min_max(egui::pos2(row.rect.left(), row.rect.top()), egui::pos2(row.rect.right(), bottom));
+                        let target = if whole.height() <= ui.clip_rect().height() { whole } else { egui::Rect::from_min_max(egui::pos2(row.rect.left(), buttons_top), whole.max) };
+                        ui.scroll_to_rect(target, None);
                     }
                 }
             }
             ui.add_space(6.0);
-            if super::phone::wide_button(ui, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
+            if super::phone_widgets::button(ui, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
                 job = Some(Job::Reload);
             }
         });
+        // the question over the page: Remove is only sent when it is answered Remove
+        if self.removing.dialog(ui.ctx()).is_some() {
+            if let Some(n) = self.removing_place.take() {
+                job = Some(Job::Remove(snap.clone(), n));
+            }
+        }
         if let Some(j) = job {
             self.send(j);
+        }
+    }
+
+    fn close_question(&mut self) {
+        self.removing.close();
+        self.removing_place = None;
+    }
+
+    /// Is a row of the phone's queue open, or the question about removing a track up? Back closes the question first, then the row.
+    pub fn row_open(&self) -> bool {
+        self.open_row.is_some() || self.removing.is_open()
+    }
+
+    /// Back: close the question (the answer is Keep), or else the open row.
+    pub fn close_row(&mut self) {
+        if self.removing.is_open() {
+            self.close_question();
+        } else {
+            self.open_row = None;
+        }
+    }
+
+    /// The question about removing a track is up.
+    #[cfg(test)]
+    fn question_up(&self) -> bool {
+        self.removing.is_open()
+    }
+
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `row` opens the second row of the queue, `remove` also asks about removing it,
+    /// `playing-row` opens the row of the song that plays, `empty` empties the list.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        if looks.iter().any(|l| l == "empty") {
+            if let Some(shown) = &mut self.shown {
+                shown.snap.tracks.clear();
+                shown.snap.current = None;
+            }
+        }
+        let tracks = self.shown.as_ref().map_or(0, |s| s.snap.tracks.len());
+        if looks.iter().any(|l| l == "row" || l == "remove") && tracks > 1 && !self.picture_opened {
+            self.picture_opened = true;
+            self.open_row = Some(2);
+            self.scroll_open = self.open_row;
+            if looks.iter().any(|l| l == "remove") {
+                let mut track = self.shown.as_ref().map(|s| s.snap.tracks[1].title.clone()).unwrap_or_default();
+                if looks.iter().any(|l| l == "longname") {
+                    track = "song ".repeat(60).trim().to_string();
+                }
+                self.removing.ask_about("track", msg!("window-queue-remove-title"), &track, |t| msg!("window-queue-remove-question", track = t), egui::Id::NULL.with("picture"));
+                self.removing_place = Some(2);
+            }
+        }
+        if looks.iter().any(|l| l == "last-row") && tracks > 0 && !self.picture_opened {
+            self.picture_opened = true;
+            self.open_row = Some(tracks);
+            self.scroll_open = self.open_row;
+        }
+        if looks.iter().any(|l| l == "playing-row") && tracks > 0 && !self.picture_opened {
+            self.picture_opened = true;
+            self.open_row = Some(self.shown.as_ref().and_then(|s| s.snap.current).unwrap_or(1));
         }
     }
 
@@ -248,7 +368,7 @@ impl QueuePanel {
             return;
         }
         if let Some(p) = &self.problem {
-            ui.label(mono_sized(msg!("window-queue-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if toggle(ui, &msg!("window-try-again"), false).clicked() {
                 self.send(Job::Reload);
             }
@@ -261,13 +381,13 @@ impl QueuePanel {
         };
         let snap = shown.snap.clone();
         if let Some(lead) = &shown.lead {
-            ui.label(mono_sized(lead, 10.0).color(MUTED));
+            ui.label(prose_sized(lead, 12.0).color(MUTED));
         }
         let mut job = None;
         ui.add_enabled_ui(!self.busy, |ui| {
             if snap.tracks.is_empty() {
                 ui.label(mono(msg!("window-queue-empty")));
-                ui.label(mono_sized(msg!("window-queue-empty-hint"), 10.0).color(MUTED));
+                ui.label(prose_sized(msg!("window-queue-empty-hint"), 12.0).color(MUTED));
             }
             egui::ScrollArea::vertical().id_salt("queue_rows").max_height(240.0).show(ui, |ui| {
                 for (i, t) in snap.tracks.iter().enumerate() {
@@ -288,8 +408,14 @@ impl QueuePanel {
                         }
                         let text = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
                         let line = if playing { mono(text).color(ACCENT) } else { mono(text).color(PAPER) };
-                        ui.add(egui::Label::new(line).truncate());
-                        ui.label(mono_sized(pq::length(t), 10.0).color(MUTED));
+                        // the title is cut short to leave room for the length after it, which stays on the row
+                        let length = mono_sized(pq::length(t), 10.0).color(MUTED);
+                        let room = (ui.available_width() - super::theme::width_of(ui, length.clone()) - ui.spacing().item_spacing.x).max(40.0);
+                        ui.scope(|ui| {
+                            ui.set_max_width(room);
+                            ui.add(egui::Label::new(line).truncate());
+                        });
+                        ui.label(length);
                     });
                 }
             });
@@ -303,7 +429,7 @@ impl QueuePanel {
             });
             if self.confirm_clear {
                 let ask = Emptying { room: snap.room.clone(), tracks: snap.tracks.len() };
-                ui.label(mono(ask.notice()).color(ACCENT));
+                ui.label(prose(ask.notice()).color(ACCENT));
                 ui.horizontal(|ui| {
                     if primary(ui, &msg!("window-queue-empty-it"), false).clicked() {
                         job = Some(Job::Clear(snap.room.clone()));
@@ -315,14 +441,14 @@ impl QueuePanel {
             }
             if !snap.tracks.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width(140.0));
+                    ui.add(super::theme::line_edit(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width(140.0_f32.max(super::theme::hint_room(ui, &msg!("window-queue-name-hint")))));
                     let ready = !self.name.trim().is_empty();
                     if ui.add_enabled(ready, egui::Button::new(mono(msg!("window-queue-save")))).on_hover_text(msg!("window-queue-save-tip")).clicked() {
                         job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), false));
                     }
                 });
                 if let Some(ask) = &self.taken {
-                    ui.label(mono(ask).color(ACCENT));
+                    ui.label(prose(ask).color(ACCENT));
                     ui.horizontal(|ui| {
                         if primary(ui, &msg!("window-queue-save-another"), false).clicked() {
                             job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), true));
@@ -369,64 +495,240 @@ mod tests {
         }
     }
 
+    fn show(q: &mut QueuePanel, window: &narrow::Window) -> narrow::Frame {
+        window.frame(vec![], &mut |ui| q.phone_ui(ui))
+    }
+
     #[test]
-    fn the_phone_screen_has_a_play_and_a_remove_button_for_each_track_in_a_narrow_window() {
+    fn the_phone_screen_has_one_row_for_each_track_and_nothing_else_until_a_row_is_opened() {
         let (_sp, mut q) = read(6);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        assert_eq!(frame.pressable.len(), 6 * 2 + 1, "two for each track, and reload");
+        let frame = show(&mut q, &window);
+        assert_eq!(frame.pressable.len(), 6 + 1, "a row for each track, and reload");
         assert_eq!(narrow::problem(&frame), None);
-        // the track and its remove button share a row without spilling over
         assert!(frame.pressable.iter().all(|r| r.right() <= narrow::WIDTH));
     }
 
     #[test]
-    fn tapping_a_track_plays_it() {
+    fn a_tap_on_a_track_opens_play_from_here_and_remove_and_plays_nothing() {
         let (sp, mut q) = read(4);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        // the third track is the fifth button: its own, after two for each of the tracks before it
-        window.tap(frame.pressable[4].center(), &mut |ui| q.phone_ui(ui));
+        let frame = show(&mut q, &window);
+        let before = sp.queue_log().len();
+        window.tap(frame.pressable[2].center(), &mut |ui| q.phone_ui(ui));
+        settle(&mut q);
+        assert_eq!(sp.queue_log().len(), before, "a tap on the row changes nothing: {:?}", sp.queue_log());
+        assert!(q.row_open());
+        let opened = show(&mut q, &window);
+        assert_eq!(opened.pressable.len(), frame.pressable.len() + 2, "play from here and remove, at that row");
+        assert_eq!(narrow::problem(&opened), None);
+        // they are under the third track and above the fourth
+        assert!(opened.pressable[3].top() > opened.pressable[2].bottom() && opened.pressable[5].top() > opened.pressable[4].bottom());
+        // a second tap on the row closes it again, and nothing was sent
+        window.tap(opened.pressable[2].center(), &mut |ui| q.phone_ui(ui));
+        assert!(!q.row_open());
+        assert_eq!(sp.queue_log().len(), before);
+        // open it again and play from here
+        let frame = show(&mut q, &window);
+        window.tap(frame.pressable[2].center(), &mut |ui| q.phone_ui(ui));
+        let opened = show(&mut q, &window);
+        window.tap(opened.pressable[3].center(), &mut |ui| q.phone_ui(ui));
         settle(&mut q);
         assert!(sp.queue_log().iter().any(|l| l.contains('3')), "{:?}", sp.queue_log());
+        assert!(!q.row_open(), "a change closes the row");
+    }
+
+    /// Tap row `row` (0-based), then the button at `button` of the open row's, and return the frame after.
+    fn open_and_tap(q: &mut QueuePanel, window: &narrow::Window, row: usize, button: usize) -> narrow::Frame {
+        let frame = show(q, window);
+        window.tap(frame.pressable[row].center(), &mut |ui| q.phone_ui(ui));
+        let opened = show(q, window);
+        window.tap(opened.pressable[button].center(), &mut |ui| q.phone_ui(ui));
+        show(q, window)
+    }
+
+    fn answer(q: &mut QueuePanel, window: &narrow::Window, word: &str) {
+        let frame = show(q, window);
+        let at = frame.words.iter().rev().find(|(_, t)| t.eq_ignore_ascii_case(word)).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("no {word} in {}", frame.text));
+        window.tap(at, &mut |ui| q.phone_ui(ui));
+        show(q, window);
     }
 
     #[test]
-    fn the_remove_button_takes_out_that_track_only_after_a_second_press() {
+    fn the_question_names_the_song_by_its_title_and_a_screen_reader_hears_the_artist_too() {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.fill_queue_by(3, "The Band");
+        let mut q = QueuePanel::start(&egui::Context::default(), sp.clone());
+        settle(&mut q);
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = open_and_tap(&mut q, &window, 1, 3);
+        assert!(q.question_up());
+        let seen = msg!("window-queue-remove-question", track = "Old 1");
+        let heard = msg!("window-queue-remove-question", track = "The Band - Old 1");
+        assert!(frame.words.iter().any(|(_, t)| *t == seen), "the question shows the title only: {:?}", frame.words);
+        assert!(!frame.text.contains("The Band - Old 1?") && !frame.words.iter().any(|(_, t)| *t == heard));
+        // title and artist are what a screen reader is told (here the sentence is whole, so the same label says both)
+        assert!(frame.nodes.iter().any(|n| n.label().is_some_and(|l| l == heard) || n.value().is_some_and(|l| l == heard)), "{:?}", frame.nodes.iter().map(|n| (n.label().map(String::from), n.value().map(String::from))).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn remove_in_the_open_row_asks_first_and_keep_takes_out_nothing() {
         let (sp, mut q) = read(3);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        // the remove button of the second track asks first: nothing is removed
-        window.tap(frame.pressable[3].center(), &mut |ui| q.phone_ui(ui));
+        let before = sp.queue_log().len();
+        let frame = open_and_tap(&mut q, &window, 1, 3);
+        assert!(q.question_up(), "Remove only asks");
+        assert!(frame.text.contains(&msg!("window-queue-remove-title")), "{}", frame.text);
+        assert_eq!(sp.queue_log().len(), before);
+        // Keep is first of the two answers
+        let keep = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-profile-keep-it"))).map(|(r, _)| r.top()).unwrap();
+        let remove = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-profile-remove-it"))).map(|(r, _)| r.top()).fold(0.0, f32::max);
+        assert!(keep < remove);
+        answer(&mut q, &window, &msg!("window-profile-keep-it"));
         settle(&mut q);
-        assert_eq!(sp.queue().len(), 3);
-        let asked = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        assert_eq!(asked.pressable.len(), frame.pressable.len() + 2, "yes and keep");
-        assert_eq!(narrow::problem(&asked), None);
-        // keep: back as it was, still nothing removed
-        window.tap(asked.pressable[5].center(), &mut |ui| q.phone_ui(ui));
-        assert_eq!(q.confirm_remove, None);
-        assert_eq!(sp.queue().len(), 3);
-        let again = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        assert_eq!(again.pressable.len(), frame.pressable.len());
-        // ask again, then yes (the button right under the second track's row)
-        window.tap(again.pressable[3].center(), &mut |ui| q.phone_ui(ui));
-        let asked = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        window.tap(asked.pressable[4].center(), &mut |ui| q.phone_ui(ui));
+        assert!(!q.question_up());
+        assert_eq!(sp.queue().len(), 3, "Keep keeps the track");
+        assert_eq!(sp.queue_log().len(), before);
+    }
+
+    #[test]
+    fn remove_in_the_open_row_takes_out_that_track_once_it_is_answered_remove() {
+        let (sp, mut q) = read(3);
+        let window = narrow::Window::new();
+        open_and_tap(&mut q, &window, 1, 3);
+        answer(&mut q, &window, &msg!("window-profile-remove-it"));
         settle(&mut q);
         let left: Vec<_> = sp.queue().into_iter().map(|e| e.info.title).collect();
         assert_eq!(left, ["Old 0", "Old 2"]);
-        let after = window.frame(vec![], &mut |ui| q.phone_ui(ui));
-        assert_eq!(after.pressable.len(), 2 * 2 + 1);
+        assert_eq!(show(&mut q, &window).pressable.len(), 2 + 1);
     }
 
     #[test]
-    fn an_empty_queue_says_so_and_still_offers_reload() {
+    fn back_closes_the_question_first_and_the_row_after() {
+        let (_sp, mut q) = read(3);
+        let window = narrow::Window::new();
+        open_and_tap(&mut q, &window, 1, 3);
+        assert!(q.question_up() && q.row_open());
+        q.close_row();
+        assert!(!q.question_up() && q.row_open(), "the first Back closes the question and leaves the row");
+        q.close_row();
+        assert!(!q.row_open());
+    }
+
+    #[test]
+    fn a_new_reading_while_the_question_is_up_closes_it_and_removes_nothing() {
+        let (sp, mut q) = read(3);
+        let window = narrow::Window::new();
+        open_and_tap(&mut q, &window, 1, 3);
+        assert!(q.question_up());
+        // the queue changed in the Sonos app, and the list was read again
+        sp.fill_queue(5);
+        q.busy = true;
+        q.job_tx.send(Job::Reload).unwrap();
+        settle(&mut q);
+        assert!(!q.question_up() && !q.row_open());
+        let frame = show(&mut q, &window);
+        assert!(!frame.text.contains(&msg!("window-queue-remove-title")), "the question is gone: {}", frame.text);
+        assert_eq!(sp.queue().len(), 5, "no track was taken out");
+        assert_eq!(frame.pressable.len(), 5 + 1);
+    }
+
+    /// The queue in a page that scrolls: `height` tall, the way the phone's page does. Returns the frame and how far the page is scrolled.
+    fn page(q: &mut QueuePanel, window: &narrow::Window, height: f32, offset: &mut f32, events: Vec<egui::Event>) -> narrow::Frame {
+        window.frame_in(narrow::WIDTH, height, events, &mut |ui| {
+            let out = egui::ScrollArea::vertical().vertical_scroll_offset(*offset).auto_shrink([false, false]).show(ui, |ui| q.phone_ui(ui));
+            *offset = out.state.clamped_offset().y;
+        })
+    }
+
+    #[test]
+    fn a_row_that_opens_near_the_bottom_is_scrolled_into_view_once_with_its_buttons() {
+        let (_sp, mut q) = read(12);
+        let window = narrow::Window::new();
+        window.context().global_style_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+        let height = 420.0;
+        let mut offset = 0.0;
+        for _ in 0..3 {
+            page(&mut q, &window, height, &mut offset, vec![]);
+        }
+        // scroll so that a row near the foot of the page is the one in reach, and tap it
+        offset = 64.0 * 6.0;
+        let frame = page(&mut q, &window, height, &mut offset, vec![]);
+        let near_foot = frame.pressable.iter().rfind(|r| r.top() >= 0.0 && r.bottom() <= height - 8.0).copied().unwrap();
+        let at = near_foot.center();
+        let b = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)]] {
+            page(&mut q, &window, height, &mut offset, events);
+        }
+        assert!(q.row_open());
+        let before = offset;
+        let mut opened = page(&mut q, &window, height, &mut offset, vec![]);
+        for _ in 0..4 {
+            opened = page(&mut q, &window, height, &mut offset, vec![]);
+        }
+        assert!(offset > before, "the page was scrolled to the opened row: {before} then {offset}");
+        // the row and its two buttons are all in view
+        let in_view: Vec<_> = opened.pressable.iter().filter(|r| r.top() >= 0.0 && r.bottom() <= height).collect();
+        assert!(in_view.iter().any(|r| (r.center().y - near_foot.center().y).abs() < 1.0 + before - offset + 400.0) && in_view.len() >= 3, "{:?}", opened.pressable);
+        let play = opened.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-phone-queue-play-here"))).map(|(r, _)| *r).expect("play from here");
+        let remove = opened.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-queue-remove"))).map(|(r, _)| *r).expect("remove");
+        assert!(play.top() >= 0.0 && remove.bottom() <= height, "{play:?} {remove:?}");
+        // once: a person who scrolls away is not pulled back
+        let settled = offset;
+        offset = settled - 400.0;
+        for _ in 0..4 {
+            page(&mut q, &window, height, &mut offset, vec![]);
+        }
+        assert!((offset - (settled - 400.0)).abs() < 1.0, "the page was pulled back: {offset} after {}", settled - 400.0);
+    }
+
+    #[test]
+    fn the_song_that_plays_only_has_remove() {
+        let (sp, mut q) = read(3);
+        sp.play_from_queue_at(1);
+        q.busy = true;
+        q.job_tx.send(Job::Reload).unwrap();
+        settle(&mut q);
+        let window = narrow::Window::new();
+        let frame = show(&mut q, &window);
+        window.tap(frame.pressable[0].center(), &mut |ui| q.phone_ui(ui));
+        let opened = show(&mut q, &window);
+        assert_eq!(opened.pressable.len(), frame.pressable.len() + 1, "only Remove under the song that plays: {}", opened.text);
+        assert!(!opened.text.to_lowercase().contains(&msg!("window-phone-queue-play-here").to_lowercase()));
+        // another row has both
+        window.tap(opened.pressable[0].center(), &mut |ui| q.phone_ui(ui));
+        let frame = show(&mut q, &window);
+        window.tap(frame.pressable[1].center(), &mut |ui| q.phone_ui(ui));
+        assert_eq!(show(&mut q, &window).pressable.len(), frame.pressable.len() + 2);
+    }
+
+    #[test]
+    fn a_new_reading_of_the_list_closes_the_open_row_so_remove_never_sits_under_another_song() {
+        let (sp, mut q) = read(3);
+        let window = narrow::Window::new();
+        let frame = show(&mut q, &window);
+        window.tap(frame.pressable[1].center(), &mut |ui| q.phone_ui(ui));
+        assert!(q.row_open());
+        // the queue changed in the Sonos app: the next reading puts other songs at these places
+        sp.fill_queue(5);
+        q.busy = true;
+        q.job_tx.send(Job::Reload).unwrap();
+        settle(&mut q);
+        assert!(!q.row_open());
+        assert_eq!(show(&mut q, &window).pressable.len(), 5 + 1);
+    }
+
+    #[test]
+    fn an_empty_queue_has_a_screen_of_its_own_with_reload() {
         let (_sp, mut q) = read(0);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| q.phone_ui(ui));
+        let frame = show(&mut q, &window);
         assert_eq!(frame.pressable.len(), 1);
         assert_eq!(narrow::problem(&frame), None);
+        assert!(frame.text.contains(&msg!("window-phone-queue-empty")) && frame.text.contains(&msg!("window-phone-queue-empty-hint")), "{}", frame.text);
+        // the hint does not send a phone to "queue a folder", which it has not got
+        assert!(!msg!("window-phone-queue-empty-hint").contains("folder"));
     }
 
     #[test]

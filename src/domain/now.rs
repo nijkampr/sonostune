@@ -158,6 +158,9 @@ pub struct NowPlaying {
     pub album: String,
     /// A full web address, ready to fetch.
     pub art: Option<String>,
+    /// For Spotify: the picture on Spotify's own server, from the track details. Only ever tried after the speaker's
+    /// own copy (`art`) gave nothing, and only when it passed `spotify_art_on_web`. Not shown in `now` or `--json`.
+    pub art_web: Option<String>,
     /// The address of what's playing, as the speaker holds it.
     pub uri: String,
     pub source: Source,
@@ -374,6 +377,53 @@ pub fn art_from_speaker(source: &Source, art: Option<String>, track: &str, base:
         }
     }
     Some(format!("{base}/getaa?s=1&u={encoded}"))
+}
+
+/// Where a picture may be fetched from. The speaker's address is for the speaker's own port, the web address for the one
+/// host Spotify keeps its pictures on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtAddress {
+    Speaker(String),
+    Web(String),
+}
+
+/// The one host Spotify's pictures are on.
+pub const SPOTIFY_ART_HOST: &str = "i.scdn.co";
+
+/// The picture address from a Spotify track's details, when it is safe to fetch: https, exactly Spotify's picture host,
+/// port 443 or none, no user name, a path, and no fragment. Gives the address in a plain form (no port, no fragment).
+/// Anything else, and any source but Spotify, is None.
+pub fn spotify_art_on_web(source: &Source, raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if *source != Source::Spotify || raw.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\' || is_spoofing(c)) {
+        return None;
+    }
+    let rest = raw.get(..8).filter(|p| p.eq_ignore_ascii_case("https://")).map(|_| &raw[8..])?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host = match authority.split_once(':') {
+        Some((host, "443")) => host,
+        Some(_) => return None,
+        None => authority,
+    };
+    let tail = tail.split('#').next().unwrap_or_default();
+    (host.eq_ignore_ascii_case(SPOTIFY_ART_HOST) && tail.starts_with('/') && tail.len() > 1).then(|| format!("https://{SPOTIFY_ART_HOST}{tail}"))
+}
+
+impl NowPlaying {
+    /// The addresses to take the picture from, in the order to try them: the speaker's own copy, then (Spotify only) the
+    /// picture on Spotify's server. A web address in `art` is not the speaker's and is left out. Empty: no picture.
+    pub fn art_addresses(&self) -> Vec<ArtAddress> {
+        let mut out = Vec::new();
+        if let Some(a) = self.art.as_deref().filter(|a| !a.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))) {
+            out.push(ArtAddress::Speaker(a.to_string()));
+        }
+        // checked again here: the field can be set by anyone who builds a NowPlaying
+        if let Some(w) = self.art_web.as_deref().and_then(|w| spotify_art_on_web(&self.source, w)) {
+            out.push(ArtAddress::Web(w));
+        }
+        out
+    }
 }
 
 /// An art address as it may be shown or written down: scheme, host, port and path, and no query. The query of a speaker's
@@ -595,6 +645,64 @@ mod tests {
         let q = art_from_speaker(&Source::Spotify, None, "x-sonos-spotify:spotify%3atrack%3a1?sid=9&flags=8232", "http://192.168.1.20:1400/").unwrap();
         assert_eq!(q, "http://192.168.1.20:1400/getaa?s=1&u=x-sonos-spotify%3Aspotify%253atrack%253a1%3Fsid%3D9%26flags%3D8232");
         assert!(art_url(&q, base).is_some(), "what we build is a plain address");
+    }
+
+    #[test]
+    fn spotify_art_on_the_web_is_only_taken_from_spotifys_own_host_over_https() {
+        let ok = |raw: &str| spotify_art_on_web(&Source::Spotify, raw);
+        let want = Some("https://i.scdn.co/image/ab67616d".to_string());
+        assert_eq!(ok("https://i.scdn.co/image/ab67616d"), want);
+        assert_eq!(ok(" HTTPS://I.SCDN.CO:443/image/ab67616d#x "), want, "case, port 443 and a fragment do not matter");
+        assert_eq!(ok("https://i.scdn.co/image/a?b=c").as_deref(), Some("https://i.scdn.co/image/a?b=c"));
+        for bad in [
+            "http://i.scdn.co/image/a",
+            "https://i.scdn.co.evil.example/image/a",
+            "https://evil.example/i.scdn.co/image/a",
+            "https://evil-i.scdn.co/image/a",
+            "https://scdn.co/image/a",
+            "https://a.i.scdn.co/image/a",
+            "https://i.scdn.co@evil.example/image/a",
+            "https://evil.example@i.scdn.co/image/a",
+            "https://i.scdn.co:8443/image/a",
+            "https://i.scdn.co:/image/a",
+            "https://i.scdn.co./image/a",
+            "https://i.scdn.co\\@evil.example/a",
+            "https://i.scdn.co",
+            "https://i.scdn.co/",
+            "https://i.scdn.co?x=/a",
+            "//i.scdn.co/image/a",
+            "/image/a",
+            "https://i.scdn.co/image/a b",
+            "https://i.scdn.co/image/a\u{1b}",
+            "",
+        ] {
+            assert_eq!(ok(bad), None, "{bad:?}");
+        }
+        // decided by the kind of source, not by the address
+        for s in [Source::Radio, Source::Queue, Source::Stream, Source::File, Source::Nothing] {
+            assert_eq!(spotify_art_on_web(&s, "https://i.scdn.co/image/a"), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn the_speaker_is_asked_first_and_spotifys_server_second() {
+        let spotify = |art: Option<&str>, web: Option<&str>| NowPlaying { art: art.map(String::from), art_web: web.map(String::from), ..Default::default() }.with_source(Source::Spotify);
+        let own = "http://192.168.1.20:1400/getaa?s=1&u=x";
+        let web = "https://i.scdn.co/image/abc";
+        assert_eq!(spotify(Some(own), Some(web)).art_addresses(), vec![ArtAddress::Speaker(own.into()), ArtAddress::Web(web.into())]);
+        assert_eq!(spotify(Some(own), None).art_addresses(), vec![ArtAddress::Speaker(own.into())]);
+        assert_eq!(spotify(None, Some(web)).art_addresses(), vec![ArtAddress::Web(web.into())]);
+        assert_eq!(spotify(None, None).art_addresses(), vec![]);
+        // a web address that does not pass the check is never offered, even when it was set by hand
+        assert_eq!(spotify(Some(own), Some("https://evil.example/a")).art_addresses(), vec![ArtAddress::Speaker(own.into())]);
+        // the fallback is https only: the same address over http is never offered
+        assert_eq!(spotify(Some(own), Some("http://i.scdn.co/image/abc")).art_addresses(), vec![ArtAddress::Speaker(own.into())]);
+        assert_eq!(spotify(None, Some("http://i.scdn.co/image/abc")).art_addresses(), vec![]);
+        // art on the web in the speaker's field is not the speaker's
+        assert_eq!(spotify(Some(web), None).art_addresses(), vec![]);
+        // another source never gets the web address
+        let radio = NowPlaying { art: Some(own.into()), art_web: Some(web.into()), ..Default::default() }.with_source(Source::Radio);
+        assert_eq!(radio.art_addresses(), vec![ArtAddress::Speaker(own.into())]);
     }
 
     #[test]

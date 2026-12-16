@@ -469,7 +469,7 @@ fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Ra
         } else if taken {
             r.notes.push(msg!("announce-changed", room = room));
         } else {
-            let label = clean_text(&crate::domain::player::source_label(&before.media.uri));
+            let label = clean_text(&crate::domain::player::label_after_word(&before.media.uri));
             match put_source_back(sp, &before.media, before.track, before.position, before.playing) {
                 Err(e) => r.problems.push(msg!("announce-not-back-source", room = room, label = label.as_str(), why = e.to_string())),
                 Ok(()) => match sp.media().map(|m| m.uri) {
@@ -1404,6 +1404,34 @@ mod tests {
         assert_eq!(cant_put_back(&rooms(&app)).len(), 1);
         assert_eq!(cant_put_back(&rooms(&app))[0].session, Session::SpotifyApp);
         assert!(cant_put_back(&rooms(&music)).is_empty(), "a queue can be loaded again");
+    }
+
+    #[test]
+    fn a_radio_or_a_web_stream_that_cannot_be_put_back_is_named_by_its_word_and_never_its_address() {
+        for (uri, source, en_tail, nl_tail) in [
+            ("x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0", Source::Radio, "the radio", "de radio"),
+            ("http://192.0.2.5:5000/stream?token=secret", Source::Stream, "an internet stream", "een internetstream"),
+        ] {
+            let said = || {
+                let (sp, store, stop) = (Arc::new(FakeSpeaker::new()), MemStore::default(), AtomicBool::new(false));
+                sp.edit(|s| s.volume = 20);
+                sp.set_media(&Media { uri: uri.into(), meta: String::new() }).unwrap();
+                sp.set_now(NowPlaying { uri: uri.into(), state: Play::Playing, ..Default::default() }.with_source(source.clone()));
+                // the announcement is loaded another way, so the first source change is the put-back
+                sp.fail_set_media_from(1);
+                let song = song("radio-back.mp3");
+                let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(Some(50), &stop));
+                let _ = std::fs::remove_file(&song);
+                r.problems.join(" ")
+            };
+            let en = said();
+            assert!(en.contains(&format!("did not go back to {en_tail} (")), "{en}");
+            let nl = crate::i18n::tests::in_language("nl", said);
+            assert!(nl.contains(&format!("is niet teruggegaan naar {nl_tail} (")), "{nl}");
+            for text in [&en, &nl] {
+                assert!(!text.contains("x-sonosapi") && !text.contains("sid=") && !text.contains("token") && !text.contains("192.0.2.5"), "{text}");
+            }
+        }
     }
 
     #[test]

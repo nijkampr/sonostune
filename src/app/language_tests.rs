@@ -152,6 +152,26 @@ fn control_says_its_errors_in_the_language() {
         assert!(marked(&apply_profile(&sp, &store, "film").unwrap()));
     });
 }
+#[test]
+fn removing_a_profile_says_everything_in_the_language() {
+    use crate::app::control::*;
+    use crate::app::ports::Store;
+    in_language("xx", || {
+        let store = MemStore::default();
+        store.save_profile("mine", &vec![]).unwrap();
+        store.save_profile("used", &vec![]).unwrap();
+        crate::app::auto::add(&store, &["tv", "used"]).unwrap();
+        for name in ["film", "nothing", "used"] {
+            assert!(marked(&remove_profile(&store, name).unwrap_err().to_string()), "{name}");
+        }
+        crate::app::auto::add(&store, &["music", "used"]).unwrap();
+        assert!(marked(&remove_profile(&store, "used").unwrap_err().to_string()), "the plural form");
+        assert!(marked(&remove_profile(&store, "mine").unwrap()));
+        store.fail_profile_removes.store(true, std::sync::atomic::Ordering::SeqCst);
+        store.save_profile("again", &vec![]).unwrap();
+        assert!(marked(&remove_profile(&store, "again").unwrap_err().to_string()));
+    });
+}
 
 #[test]
 fn the_fast_volume_messages_come_from_the_language_file() {
@@ -510,7 +530,7 @@ fn measuring_and_comparing_speak_the_language() {
         assert!(marked(&Change::parse(Setting::Light, None).unwrap_err()));
         let bar = crate::domain::State { caps: crate::domain::Capabilities { sub: false, ..Default::default() }, ..Default::default() };
         assert!(marked(&Change::levels(Setting::Sub, 0, 4).unwrap().refuse(&bar).unwrap()));
-        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
+        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), null: false, media: None, named: None, open_setting: false, only_setting: false, fallback: String::new(), ours: None, group: None };
         let held = crate::domain::note::Note { room: "R".into(), name: "Den".into(), since: 1, job: crate::domain::note::Job::Measure(Box::new(note)) }.held();
         assert!(marked(&held), "{held}");
         assert!(wobble_lines().iter().all(|l| marked(l)));
@@ -537,12 +557,14 @@ fn the_blind_test_speaks_the_language() {
             Round { a: Value::On(false), b: Value::On(true), answer: Answer::Same },
         ];
         let tally = Tally::of(&rounds, loud.first);
-        let out = Outcome { change: loud, was: Value::On(true), rounds, tally, winner: None, stopped: false, kept: false };
+        let out = Outcome { change: loud, was: Value::On(true), rounds, tally, leading: None, could_be_luck: false, winner: None, stopped: false, kept: false };
         for line in reveal(&out) {
             assert!(marked(&line), "{line}");
         }
         assert!(marked(&closing(&out)));
-        assert!(marked(&closing(&Outcome { kept: true, winner: Some(Value::On(false)), ..out })));
+        assert!(marked(&closing(&Outcome { kept: true, winner: Some(Value::On(false)), ..out.clone() })));
+        let lucky = Outcome { leading: Some(Value::On(false)), could_be_luck: true, ..out };
+        assert!(reveal(&lucky).iter().all(|l| marked(l)) && reveal(&lucky).iter().any(|l| l.contains("luck")), "{:?}", reveal(&lucky));
     });
 }
 
@@ -1317,6 +1339,45 @@ mod dutch {
 }
 
 #[test]
+fn what_the_service_could_not_put_back_and_the_speaker_check_say_everything_in_the_language() {
+    use crate::app::guard::Guarded;
+    use crate::app::ports::{Speaker, Store};
+    use crate::domain::left::{Left, Why};
+    in_language("xx", || {
+        for why in [Why::TooOld, Why::Unusable, Why::Moved] {
+            let said = crate::app::service::left_text(&Left::new("RINCON_A", "Den", why, 1, 90_000, "sub was 4"));
+            assert!(marked(&said) && said.contains("Den"), "{said}");
+        }
+        let store = crate::app::fakes::MemStore::default();
+        let entry = Left::new("RINCON_A", "Den", Why::Moved, 1, 0, "");
+        store.add_left(&entry).unwrap();
+        store.fail_clear_left.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(crate::app::service::got_it(&store, &entry).is_some_and(|m| marked(&m)));
+        for id in [crate::i18n::msg!("recover-left-busy", room = "Den"), crate::i18n::msg!("recover-left-not-kept", room = "Den")] {
+            assert!(marked(&id) && id.contains("Den"), "{id}");
+        }
+        let report = crate::app::service::left_report(&[Left::new("RINCON_A", "Den", Why::Moved, 1, 0, "")]).unwrap();
+        assert!(report.lines().all(marked) && marked(&crate::app::service::left_once()), "{report}");
+        // a speaker that is another room now, and one that does not answer, each say so in the language
+        let sp = std::sync::Arc::new(FakeSpeaker::new());
+        let guarded = Guarded::new(sp.clone(), std::time::Duration::ZERO);
+        sp.knows(&sp.player().address, "RINCON_OTHER");
+        let e = guarded.play().unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        sp.knows(&sp.player().address, &sp.player().uuid);
+        sp.go_silent(true);
+        let e = guarded.play().unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        sp.go_silent(false);
+        sp.knows(&sp.player().address, "RINCON_OTHER");
+        let store = MemStore::default();
+        store.save_note(&crate::domain::note::Note { room: sp.player().uuid.clone(), name: "Fake Room".into(), since: crate::app::recover::unix_now(), job: crate::domain::note::Job::Auto { before: vec![], wrote: vec![], group: None, played: None } }).unwrap();
+        let crate::app::recover::Recovery::Pending(said) = crate::app::recover::recover_locked(&*sp, &store) else { panic!("pending") };
+        assert!(said.contains("xx: "), "{said}");
+    });
+}
+
+#[test]
 fn the_background_service_says_everything_in_the_language() {
     use crate::app::service::{self, Installed, LoginItem, Status};
     use crate::R;
@@ -1358,5 +1419,59 @@ fn the_background_service_says_everything_in_the_language() {
         assert!(marked(&service::resume(&store, 0).unwrap()) && marked(&service::resume(&store, 0).unwrap()));
         assert!(marked(&service::keeps_room("Den")));
         let _lock = service::take_lock(&store).unwrap().unwrap();
+    });
+}
+
+#[test]
+fn the_tuning_watch_says_everything_in_the_language() {
+    use crate::app::fakes::{FakeEvents, FakeTuning};
+    use crate::app::ports::Refused;
+    use crate::app::tuning_watch::{watch, Happened, How, Plan, Unit};
+    use crate::domain::tuning::Role;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+    in_language("xx", || {
+        let me = |r: Role| r.name();
+        for r in [Role::Main, Role::Sub, Role::LeftRear, Role::RightRear, Role::Left, Role::Right, Role::Other(2)] {
+            assert!(marked(&me(r)), "{}", me(r));
+        }
+        let speaker = me(Role::Sub);
+        let names = vec!["A".to_string(), "B".to_string()];
+        let all = [
+            Happened::Listening { speaker: speaker.clone(), again: false },
+            Happened::Listening { speaker: speaker.clone(), again: true },
+            Happened::CantListen { speaker: speaker.clone(), why: "no".into() },
+            Happened::Lost { speaker: speaker.clone(), why: "gone".into() },
+            Happened::Ready { limit: None },
+            Happened::Ready { limit: Some(Duration::from_secs(90)) },
+            Happened::Silent { speaker: speaker.clone() },
+            Happened::Value { speaker: speaker.clone(), name: "RoomCalibrationID".into(), length: 3, how: How::New },
+            Happened::Value { speaker: speaker.clone(), name: "RoomCalibrationID".into(), length: 1, how: How::Changed },
+            Happened::Value { speaker: speaker.clone(), name: "RoomCalibrationID".into(), length: 2, how: How::Again },
+            Happened::Status { speaker: speaker.clone(), names: names.clone() },
+            Happened::NewNames { speaker: speaker.clone(), names: names.clone() },
+            Happened::Unreadable { speaker: speaker.clone(), names },
+            Happened::StatusFailed { speaker: speaker.clone(), why: "no".into() },
+            Happened::Refused { speaker: speaker.clone(), what: Refused::TooBig(5_000_000) },
+            Happened::Refused { speaker: speaker.clone(), what: Refused::NotText },
+            Happened::Missed { speaker: speaker.clone(), count: 1 },
+            Happened::Missed { speaker, count: 3 },
+        ];
+        for h in &all {
+            let text = h.text();
+            assert!(marked(&text), "not in the language: {text}");
+        }
+        // what a run says when it ends in an error
+        let (bar, sub) = (FakeEvents::new(Duration::from_secs(600)), FakeEvents::new(Duration::from_secs(600)));
+        let (bar_says, sub_says) = (FakeTuning::new(), FakeTuning::new());
+        let units = [Unit { role: Role::Main, events: &bar, speaker: &bar_says }, Unit { role: Role::Sub, events: &sub, speaker: &sub_says }];
+        let plan = Plan { tick: Duration::from_millis(10), subscribe_wait: Duration::from_secs(1), first_notice: Duration::from_millis(100), status_every: Duration::from_secs(60), retry_every: Duration::from_millis(30), refused_every: Duration::from_millis(300), status_fast: Duration::from_millis(100), limit: Some(Duration::from_secs(3)), clock: crate::app::tuning_watch::system_unix };
+        let run = || watch(&units, &MemStore::default(), 1, "Den", plan, &AtomicBool::new(false), &mut |_, _| {}).err().unwrap().to_string();
+        let silent = run();
+        assert!(marked(&silent), "{silent}");
+        bar.refuse_subscribes(1000);
+        sub.refuse_subscribes(1000);
+        let nobody = run();
+        assert!(marked(&nobody) && nobody.matches("xx: ").count() >= 3, "{nobody}");
     });
 }

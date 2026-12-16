@@ -36,6 +36,20 @@ finish() {
 }
 trap finish EXIT
 
+# crashed <logcat file>: succeeds when our app crashed in that log, and says where. A Java exception is one way; a signal or
+# an abort in the Rust library is the other, and it ends the process with no exception (scripts/android-ui.py crashes).
+crashed() {
+  if python3 -I scripts/android-ui.py crashes "$1" "$PKG" > "$OUT/crash-lines.txt"; then
+    return 1
+  fi
+  cat "$OUT/crash-lines.txt"
+  return 0
+}
+crashed_now() {
+  adb logcat -d > "$OUT/logcat-now.txt" 2>&1
+  crashed "$OUT/logcat-now.txt"
+}
+
 fail() {
   echo "FAILED: $*"
   exit 1
@@ -46,21 +60,27 @@ wait_for() {
   limit=$1
   what=$2
   shift 2
-  for _ in $(seq 1 "$limit"); do
+  # by the clock, not by counting turns: a helper that takes long itself (the seek helpers swipe and read the tree) must not stretch the limit.
+  # HELPER_UNTIL is the second by which a helper has to give up, so a failure is reported about when it says it will be.
+  end=$((SECONDS + limit))
+  while [ "$SECONDS" -lt "$end" ]; do
+    HELPER_UNTIL=$end
     if "$@"; then
       echo "ok: $what"
+      HELPER_UNTIL=
       return 0
     fi
     sleep 1
   done
+  HELPER_UNTIL=
   fail "$what did not happen within $limit seconds"
 }
 
 fake_said() { grep -q -- "$1" "$FAKE_LOG" 2>/dev/null; }
 
-# 1. the fake speaker: a Spotify track, playing
+# 1. the fake speaker: a Spotify track, playing. SONOSTUNE_FAKE_SECONDS has to outlive the whole test (about 9 minutes and more with the steps of the pages under More)
 echo "starting the fake speaker"
-SONOSTUNE_FAKE_BIND=127.0.0.1:1400 SONOSTUNE_FAKE_ADVERTISE="$ADDRESS" SONOSTUNE_FAKE_SECONDS=900 SONOSTUNE_FAKE_RESET="$FAKE_RESET" \
+SONOSTUNE_FAKE_BIND=127.0.0.1:1400 SONOSTUNE_FAKE_ADVERTISE="$ADDRESS" SONOSTUNE_FAKE_SECONDS=1500 SONOSTUNE_FAKE_RESET="$FAKE_RESET" \
   cargo test --locked --test fake_device serve_for_the_emulator -- --ignored --nocapture > "$FAKE_LOG" 2>&1 &
 wait_for 120 "the fake speaker is listening" fake_said "listening on"
 wait_for 10 "the fake speaker is playing" fake_said "TransportState=PLAYING"
@@ -69,7 +89,22 @@ wait_for 10 "the fake speaker is playing" fake_said "TransportState=PLAYING"
 # `adb root` works on the google_apis emulator image. The service is not exported, so only root may start it from adb.
 adb root > /dev/null 2>&1
 adb wait-for-device
+# Android freezes the processes of cached apps, and API 36 froze the window's process after the swipe at the end of the first block, so
+# its destroy was never logged. The setting is the "Suspend execution for cached apps" switch of the developer options. It is set here,
+# before the app is installed and first opened, so every part of the test runs with it (it was set after the swipe block before, and
+# the swipe block is the one that needs it). It is read back: a setting that is not "disabled" now stops the run, because the swipe
+# check below would otherwise fail for a reason that has nothing to do with the app.
+adb shell settings put global cached_apps_freezer disabled
+freezer_setting=$(adb shell settings get global cached_apps_freezer | tr -d '\r')
+echo "cached_apps_freezer setting: $freezer_setting"
+[ "$freezer_setting" = disabled ] || fail "could not switch the freezer of cached apps off: the setting reads '$freezer_setting'"
+sleep 2
+echo "freezer in the system's own words: $(adb shell dumpsys activity settings 2>/dev/null | tr -d '\r' | grep -m 1 'use_freezer' || echo 'not listed')"
+echo "freezer log line: $(adb logcat -d | grep -m 1 'Freezer \(disabled\|enabled\)' | tr -d '\r' || true)"
 adb install -r "$APK" || fail "the APK did not install"
+# a crash line from before this run (an earlier install on the same emulator) is not this run's: the crash checks read from here. A crash
+# fails the script at once, so a line is never reported in one step and counted again in a later one.
+adb logcat -c
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 # A fresh emulator says it has booted while it is still setting up (the launcher, the user's unlock). An app
 # started in that time can be closed again, so wait for the launcher, then start the app, and start it again if
@@ -183,7 +218,7 @@ echo "PASSED: play, next and the volume key worked through the media session"
 # 4c. the share menu (#41): a link shared to the app waits for a room and a yes, so the fake speaker must be asked
 # nothing but reads. A share that is not a link or an audio file is dropped. Nothing shared is played here.
 # everything the fake was asked that is not a read: any request that is not Get... or a Browse counts as a change
-writes() { grep 'fake speaker: asked ' "$FAKE_LOG" | grep -v -E 'asked (Get|Browse)' | wc -l | tr -d ' '; }
+writes() { grep 'fake speaker: asked ' "$FAKE_LOG" | grep -v -E 'asked (Get|Browse|ListAlarms)' | wc -l | tr -d ' '; }
 before=$(writes)
 adb shell "am start -n $PKG/nl.itsrene.tune.ShareActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Radio http://10.0.2.2:1400/radio.mp3'" || fail "the share did not start"
 wait_for 30 "the app took the shared link" sh -c "adb logcat -d -s sonostune | grep -q 'something was shared: text'"
@@ -249,6 +284,7 @@ task_id() {
 }
 : > "$OUT/swipe.txt"
 swiped=no
+task_gone=no
 # The card of the most recent app sits in the middle; flick it up and off the screen. Different speeds and
 # start points, since the card needs a fast enough swipe, and the recents screen is not always ready.
 # E2E_SKIP_FLICKS=1 skips the flicks, to try the task removal below by itself (a debug switch, see android/README.md).
@@ -273,8 +309,25 @@ else
       fi
       echo "attempt $attempt (flick $from_y to $to_y in $ms ms): the window is still there" | tee -a "$OUT/swipe.txt"
       adb exec-out screencap -p > "$OUT/recents-after-$attempt.png" 2>/dev/null || true
+      # a flick that removed the task leaves nothing to flick at: stop, and look for the destroy below. Only when
+      # dumpsys answered and the task is not in it: an empty answer says nothing about the task.
+      tid=$(task_id)
+      if [ -s "$OUT/activities.txt" ] && [ -z "$tid" ]; then
+        echo "attempt $attempt: the app's task is gone, so no more flicks" | tee -a "$OUT/swipe.txt"
+        task_gone=yes
+        break 2
+      fi
     done
   done
+fi
+if [ "$task_gone" = yes ]; then
+  # the flick worked on the task but the destroy line has not come: give it longer, and if it still does not, say what was seen
+  wait_destroyed 30 || {
+    pid_now=$(adb shell pidof "$PKG" | tr -d '\r')
+    frozen=$(since_mark | grep -c "freezing ${pid_now:-$main_pid} " || true)
+    fail "the app's task is gone but its destroy was never logged (APP_CMD_DESTROY): the window's process is ${pid_now:-gone}, the log says it was frozen $frozen time(s), $(adb shell settings get global cached_apps_freezer | tr -d '\r') is the freezer setting"
+  }
+  swiped=yes
 fi
 if [ "$swiped" = no ]; then
   # Swiping the card makes the system remove the app's task (the same thing as "am stack remove" on its stack), which
@@ -311,7 +364,7 @@ loops=$(window_events "$LOOP_LINE")
 echo "lines saying '$LOOP_LINE': $loops (limit $LOOP_LIMIT)"
 cp_logcat logcat-after-leaving.txt
 [ "$loops" -le "$LOOP_LIMIT" ] || fail "the Rust side kept calling the closed window: $loops lines in 20 seconds"
-grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-leaving.txt" && fail "the app crashed when the window closed"
+crashed "$OUT/logcat-after-leaving.txt" && fail "the app crashed when the window closed"
 echo "ok: the Rust side stayed quiet after the window closed"
 # leaving the screen tells the Rust side first (#38): onStop logs what it stopped. Nothing is measured here, so nothing to stop.
 grep -q 'the window stopped: {"version":1,"stopped":0,"back":true}' "$OUT/logcat-leaving.txt" || fail "onStop did not tell the Rust side the window left the screen"
@@ -323,7 +376,7 @@ adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did n
 wait_for 60 "the window opened again" sh -c 'adb logcat -d | tail -n +'"$((MARK + 1))"' | grep -q APP_CMD_INIT_WINDOW'
 sleep 5
 cp_logcat logcat-after-return.txt
-grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashed when it opened again"
+crashed "$OUT/logcat-after-return.txt" && fail "the app crashed when it opened again"
 [ "$(window_events "$LOOP_LINE")" -le "$LOOP_LIMIT" ] || fail "the Rust side called a closed window after the app opened again"
 echo "PASSED: the app stayed quiet when its window closed and opened again"
 
@@ -350,6 +403,100 @@ tap_control() {
   spot=$($UI find "$OUT/ui.xml" "$PKG" "$@") || return 1
   set -- $spot
   adb shell input tap "$1" "$2"
+}
+# tap_scrolled <word>...: tap a control, scrolling first when the room's list pushed it out of sight (the tree lists it anyway).
+# `place` says tap (x y), down, up or unknown. Controls far below the page have empty bounds [0,0][0,0] in the tree, and so can a
+# control that scrolled off the top, so "unknown" is not taken for a side: first scroll down (up to 8 swipes), then up (up to 16,
+# which is back past where it started), then give up (the other way round for the back button). A swipe starts at 80% (down) or
+# 30% (up) of the height, which on 1080x2400 is y 1920 or 720: never in the volume row (y 1552 to 1678), where a drag could move a slider.
+tap_scrolled() {
+  unknown=0
+  first=down; second=up
+  [ "$1" = back ] && { first=up; second=down; }
+  for _ in $(seq 1 30); do
+    ui_dump "$OUT/ui.xml" || return 1
+    # exit 0: tap, 3: scroll first; 1 (not in the tree) and 2 (no tree) fail this try, and wait_for tries again
+    spot=$($UI place "$OUT/ui.xml" "$PKG" "$height" "$@") || [ "$?" -eq 3 ] || return 1
+    case "$spot" in
+      down) swipe_page down ;;
+      up) swipe_page up ;;
+      unknown)
+        unknown=$((unknown + 1))
+        # the way back sits at the top of its page, so a scrolled page hides it above: look up first for that one
+        if [ "$unknown" -le 8 ]; then swipe_page "$first"
+        elif [ "$unknown" -le 24 ]; then swipe_page "$second"
+        else echo "tap_scrolled: $* is in the tree with empty bounds after 8 swipes down and 16 up"; return 1; fi ;;
+      *) set -- $spot
+         adb shell input tap "$1" "$2"
+         return 0 ;;
+    esac
+    sleep 1
+  done
+  return 1
+}
+# seek_far [look] <word>...: tap a control (or, with look, only make sure it is in view) that may be far down a long page. The tree lists only
+# what is in view and the first control past the edge, so a control far below is NOT IN THE TREE (not even with empty bounds): `place` says
+# 1 (absent) and tap_scrolled would give up at once. Here absent means: swipe on and look again, down to the end of the page (the tree no
+# longer changes after a swipe), then up to the start the same way, then fail. Use it for controls on a page that is longer than a screen
+# (the name box of Sound, the rows under it, the buttons of an opened queue row); tap_scrolled stays the quick one for the others.
+seek_far() {
+  mode=tap
+  [ "$1" = look ] && { mode=look; shift; }
+  phase=down; prev=""; unknown=0
+  # its own deadline: 45 seconds, and never past the step's (see wait_for)
+  stop=$((SECONDS + 45))
+  [ -n "${HELPER_UNTIL:-}" ] && [ "$HELPER_UNTIL" -lt "$stop" ] && stop=$HELPER_UNTIL
+  while [ "$SECONDS" -lt "$stop" ]; do
+    ui_dump "$OUT/ui.xml" || { sleep 1; continue; }
+    spot=$($UI place "$OUT/ui.xml" "$PKG" "$height" "$@"); code=$?
+    case "$code" in
+      0) [ "$mode" = look ] && return 0
+         set -- $spot
+         adb shell input tap "$1" "$2"
+         return 0 ;;
+      3) case "$spot" in
+           down) swipe_page down ;;
+           up) swipe_page up ;;
+           *) unknown=$((unknown + 1))
+              if [ "$unknown" -le 8 ]; then swipe_page down; else swipe_page up; fi ;;
+         esac ;;
+      1) now=$(cksum < "$OUT/ui.xml")
+         if [ "$now" = "$prev" ]; then
+           # the swipe changed nothing: the end of the page (going up: its start)
+           [ "$phase" = up ] && return 1
+           phase=up
+         fi
+         prev=$now
+         swipe_page "$phase" ;;
+    esac
+    sleep 1
+  done
+  return 1
+}
+# swipe_page down|up: scroll the page towards its end (down) or its start (up). The fixed area at the bottom (the bar, and above it the small
+# player on every screen but Playing) is never where a swipe starts or ends: it is read from the tree each time (0 when there is none).
+swipe_page() {
+  low=$((height * 80 / 100))
+  fixed=$($UI fixed-top "$OUT/ui.xml" "$PKG" 2>/dev/null || echo 0)
+  if [ "${fixed:-0}" -gt 0 ] && [ "$low" -gt $((fixed - height / 20)) ]; then low=$((fixed - height / 20)); fi
+  if [ "$1" = down ]; then
+    adb shell input swipe "$mid_x" "$low" "$mid_x" $((height * 30 / 100)) 400
+  else
+    adb shell input swipe "$mid_x" $((height * 30 / 100)) "$mid_x" "$low" 400
+  fi
+}
+# tap_bar <playing|sound|sleep|more>: tap that place of the bar at the bottom. The bar is the one place a tap may land in the fixed area.
+tap_bar() {
+  ui_dump "$OUT/ui.xml" || return 1
+  spot=$($UI bar "$OUT/ui.xml" "$PKG" "$1") || return 1
+  set -- $spot
+  adb shell input tap "$1" "$2"
+}
+# on_screen <name>: the screen with this name is up. A screen is known by its heading (a name that can't be pressed, above the fixed
+# area), and Playing by the selected place of the bar: never by a word that is also in the bar ("Sound" is in both).
+on_screen() {
+  ui_dump "$OUT/ui.xml" || return 1
+  [ "$($UI screen "$OUT/ui.xml" "$PKG")" = "$1" ]
 }
 box_text() { ui_dump "$OUT/ui.xml" && $UI text "$OUT/ui.xml" "$PKG"; }
 ime_shown() { adb shell dumpsys input_method | tr -d '\r' | grep -q 'mInputShown=true\|isInputViewShown=true'; }
@@ -419,7 +566,7 @@ echo "the address box was typed into (see typed.png and typed-after-backspace.pn
 
 # Connect, the way a person does, with the connect button. The fake answers and the room screen comes up.
 wait_for 30 "the connect button is tapped" tap_control connect
-wait_for 90 "the room screen is up, so the address that was typed (digits, dots, a colon, one backspace) reached the fake (it has a sound button)" has_control sound
+wait_for 90 "the room screen is up, so the address that was typed (digits, dots, a colon, one backspace) reached the fake (Playing, with the bar at the bottom)" on_screen playing
 echo "PASSED: the keyboard opened and the address box got what was typed"
 adb exec-out screencap -p > "$OUT/room-screen.png" 2>/dev/null || true
 cp "$OUT/ui.xml" "$OUT/ui-room-screen.xml"
@@ -433,7 +580,8 @@ edges_check() {
   for _ in $(seq 1 30); do
     ui_dump "$OUT/ui-edges-$label.xml" || { sleep 2; continue; }
     adb shell dumpsys window > "$OUT/window-$label.txt" 2>&1
-    $UI edges "$OUT/ui-edges-$label.xml" "$OUT/window-$label.txt" "$PKG" "$orientation" "$density" > "$OUT/edges-$label.txt" 2>&1
+    # (not ready until the page is filled in: a pause or play control is there, and at least 8 named controls)
+    $UI edges "$OUT/ui-edges-$label.xml" "$OUT/window-$label.txt" "$PKG" "$orientation" "$density" 8 pause play > "$OUT/edges-$label.txt" 2>&1
     code=$?
     cat "$OUT/edges-$label.txt"
     if [ "$code" -eq 0 ]; then
@@ -457,22 +605,22 @@ adb shell settings put system user_rotation 0
 edges_check upright-again portrait
 echo "PASSED: nothing is drawn under the status bar or the navigation bar, upright and sideways"
 
-# Back: from the sound screen to the room screen, then out of the app. The log lines are the app's own (MainActivity.onBackPressed).
+# Back: from the sound screen to Playing, then out of the app. (`phone::Screen::back_to` has a test per screen: a page under More goes back to More, the rest to Playing.) The log lines are the app's own (MainActivity.onBackPressed).
 back_lines() { adb logcat -d -s sonostune | grep -c "$1"; }
 ours_on_top() { top_activity | grep -q "$PKG"; }
-wait_for 30 "the sound button is tapped" tap_control sound
-wait_for 30 "the sound screen is up (it has a back button)" has_control back
+wait_for 30 "the sound place of the bar is tapped" tap_bar sound
+wait_for 30 "the sound screen is up (its heading, not the word in the bar)" on_screen sound
 adb exec-out screencap -p > "$OUT/sound-screen.png" 2>/dev/null || true
 back_before=$(back_lines 'back: one screen back')
 adb shell input keyevent KEYCODE_BACK || fail "could not press Back"
-wait_for 30 "Back on the sound screen went to the room screen" has_control sound
+wait_for 30 "Back on the sound screen went to Playing" on_screen playing
 [ "$(back_lines 'back: one screen back')" -gt "$back_before" ] || fail "the room screen came up, but the app did not log that it took Back"
 ours_on_top || fail "Back on the sound screen left the app"
 echo "ok: Back stayed in the app"
 
 leave_before=$(back_lines 'back: nothing to go back to')
 adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the room screen"
-wait_for 30 "the app took Back on the room screen as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
+wait_for 30 "the app took Back on Playing as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
 gone() { ! ours_on_top; }
 wait_for 30 "the app is not on top any more" gone
 echo "PASSED: Back went from the sound screen to the room screen, and from there out of the app"
@@ -483,9 +631,9 @@ adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did n
 wait_for 60 "the window is open again after Back" ours_on_top
 sleep 5
 
-# 6c. The four phone screens (#229): sleep timer, alarms, queue and favourites, each opened from the room screen with one step
-# taken on it, and the step checked by what the fake speaker received (the fake prints a line for each change it takes).
-# egui's controls can't be driven through uiautomator by id, but each button has its words in the tree, as the sound button does.
+# 6c. The four phone screens (#229): sleep timer, alarms, queue and favourites, each opened with one step taken on it, and the step checked by what
+# the fake speaker received (the fake prints a line for each change it takes). Sleep is a place of the bar; alarms and favourites are rows of
+# More; the queue is opened from Playing. egui's controls can't be driven through uiautomator by id, but each has its words in the tree.
 # The fake is the tests' own fake speaker on this computer: nothing here reaches a real speaker or the internet. Favourites go
 # last: playing one changes what the fake plays. At the end the fake is put back as it started, for the steps after this one.
 echo "phone screens: sleep timer, alarms, queue and favourites"
@@ -494,37 +642,35 @@ fake_acts() { grep -c -- "fake speaker: asked $1\$" "$FAKE_LOG" 2>/dev/null; }
 removes() { grep -c -- 'fake speaker: asked RemoveTrack' "$FAKE_LOG" 2>/dev/null; }
 more_removes() { [ "$(removes)" -gt "$1" ]; }
 more_acts() { [ "$(fake_acts "$1")" -gt "$2" ]; }
-# tap_scrolled <word>...: tap a control, scrolling first when the room's list pushed it out of sight (the tree lists it anyway)
-tap_scrolled() {
-  for _ in 1 2 3 4 5 6; do
-    ui_dump "$OUT/ui.xml" || return 1
-    spot=$($UI find "$OUT/ui.xml" "$PKG" "$@") || return 1
-    read -r x y <<< "$spot"
-    if [ "$y" -gt $((height * 85 / 100)) ]; then
-      adb shell input swipe "$mid_x" $((height * 70 / 100)) "$mid_x" $((height * 35 / 100)) 400
-    elif [ "$y" -lt $((height * 8 / 100)) ]; then
-      adb shell input swipe "$mid_x" $((height * 35 / 100)) "$mid_x" $((height * 70 / 100)) 400
-    else
-      adb shell input tap "$x" "$y"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
+shot() { adb exec-out screencap -p > "$OUT/screen-$1.png" 2>/dev/null || true; }
+# open_page <row of More> <screen it opens> <something that screen shows>: More from the bar, then the row
+open_page() {
+  wait_for 60 "the More place of the bar is tapped" tap_bar more
+  wait_for 60 "the More screen is up" on_screen more
+  shot more
+  wait_for 60 "the $1 row of More is tapped" tap_scrolled "$1"
+  wait_for 60 "the $2 screen is up (its heading)" on_screen "$2"
+  wait_for 60 "the $2 screen shows $3" has_control "$3"
+  shot "$2"
 }
-# open_screen <button> <something that screen shows>
-open_screen() {
-  wait_for 60 "the room screen's $1 button is tapped" tap_scrolled "$1"
-  wait_for 60 "the $1 screen is up and shows $2" has_control "$2"
-  adb exec-out screencap -p > "$OUT/screen-$(echo "$1" | tr ' ' '-').png" 2>/dev/null || true
-}
+# back_to_room: the Playing place of the bar, from wherever the step left
 back_to_room() {
-  wait_for 60 "the back button is tapped" tap_scrolled back
-  wait_for 60 "the room screen is back" has_control sound
+  wait_for 60 "the Playing place of the bar is tapped" tap_bar playing
+  wait_for 60 "Playing is back" on_screen playing
+}
+# back_from <screen>: the phone's Back goes one page back: from a page under More to More, and from More to Playing
+back_once() {
+  before=$(back_lines 'back: one screen back')
+  adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the $1 screen"
+  wait_for 30 "Back on the $1 screen went to $2" on_screen "$2"
+  [ "$(back_lines 'back: one screen back')" -gt "$before" ] || fail "$2 came up, but the app did not log that it took Back"
 }
 
-# the sleep timer: 30 min is the second of the lengths
-open_screen "sleep timer" "30 min"
+# the sleep timer: a place of the bar. 30 min is the second of the lengths
+wait_for 60 "the Sleep place of the bar is tapped" tap_bar sleep
+wait_for 60 "the sleep screen is up (its heading, not the word in the bar)" on_screen sleep
+wait_for 60 "the sleep screen shows 30 min" has_control "30 min"
+shot sleep
 asks=$(fake_acts ConfigureSleepTimer)
 wait_for 60 "the 30 min button is tapped" tap_scrolled "30 min"
 wait_for 60 "the fake speaker was asked for a sleep timer" more_acts ConfigureSleepTimer "$asks"
@@ -532,38 +678,167 @@ wait_for 30 "the fake speaker holds a sleep timer of 30 minutes" fake_said "Slee
 wait_for 30 "the sleep screen shows the time left" has_control "30 min left"
 back_to_room
 
-# the alarms: the fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
-open_screen "alarms" "remove"
+# a profile of your own: saved on Sound (typed, and a tap on "Save this sound" saves it), then removed after the question. The fake speaker is read for the sound,
+# nothing on it changes. The hand-made profile is gone again at the end, so the steps after this one start as before.
+wait_for 60 "the Sound place of the bar is tapped" tap_bar sound
+wait_for 60 "the sound screen is up (its heading)" on_screen sound
+wait_for 60 "the sound screen shows the fixed profiles" has_control "film"
+# The page of Sound is longer than a screen. The tree lists what is in view and the first control past the edge, so the name box, far below, is
+# not in the tree until the page has been swiped to it: seek_far swipes on until it is there. The swipes start in the middle of the page, over
+# sliders: a drag there scrolls the page (a slider moves by a tap on its line or a drag that starts sideways), and the fake speaker is checked for it.
+sets() { grep -c -- 'fake speaker: asked Set' "$FAKE_LOG" 2>/dev/null; }
+sets_before=$(sets)
+# The end of the list of your own profiles is proved by what stands around it: the name box above and the heading "For a while" below are
+# both in view, and between them there is no "Remove Quiet". (In the tree "absent" alone would also be true of a row that has scrolled away.)
+quiet_list_in_view() {
+  for _ in $(seq 1 8); do
+    [ -n "${HELPER_UNTIL:-}" ] && [ "$SECONDS" -ge "$HELPER_UNTIL" ] && return 1
+    seek_far look "for a while" || return 1
+    ui_dump "$OUT/ui.xml" || return 1
+    if $UI find "$OUT/ui.xml" "$PKG" "@edittext" > /dev/null && $UI find "$OUT/ui.xml" "$PKG" "for a while" > /dev/null; then return 0; fi
+    # the box is above: back up a screenful so both are in view
+    swipe_page up
+    sleep 1
+  done
+  return 1
+}
+quiet_absent() { quiet_list_in_view && ! $UI present "$OUT/ui.xml" "$PKG" "Remove Quiet"; }
+quiet_there() { quiet_list_in_view && $UI present "$OUT/ui.xml" "$PKG" "Remove Quiet" && $UI find "$OUT/ui.xml" "$PKG" "Remove Quiet" > /dev/null; }
+wait_for 90 "there is no Quiet on Sound before it is saved (the list is in view, with no Remove Quiet)" quiet_absent
+wait_for 90 "the name box is tapped" seek_far "@edittext"
+sleep 2
+adb shell input text "Quiet"
+sleep 2
+# Back closes the keyboard, but only when the system says it is showing: with no keyboard up, Back leaves Sound. (The Enter key and the
+# keyboard's Done key are not relied on: Enter did not save here, see android/README.md.)
+if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+wait_for 90 "Save this sound is tapped" seek_far "Save this sound"
+wait_for 90 "the new profile has its remove row in view, between the name box and For a while" quiet_there
+shot sound-own
+wait_for 90 "the remove button of the new profile is tapped" seek_far "Remove Quiet"
+wait_for 60 "the screen asks first" has_control "keep"
+shot sound-remove-question
+wait_for 60 "the question's Remove is tapped" tap_scrolled remove
+wait_for 90 "the profile is gone: the list is in view and has no Remove Quiet" quiet_absent
+[ "$(sets)" -eq "$sets_before" ] || fail "the swipes or the steps on Sound wrote to the fake speaker ($(sets) Set calls, $sets_before before)"
+back_to_room
+
+# the alarms: a row of More. The fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
+open_page "alarms" alarms "Remove the alarm at *"
 asks=$(fake_acts UpdateAlarm)
-wait_for 60 "the alarm's on button is tapped" tap_scrolled on
+# the alarm is a switch row named by its time ("07:00, Every day"); the Remove button under it is named for the alarm and asks first
+wait_for 60 "the alarm's switch is tapped" tap_scrolled "07:00*"
 wait_for 60 "the fake speaker was asked to change the alarm" more_acts UpdateAlarm "$asks"
 wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=0$"
-back_to_room
+# Remove asks first, and Keep takes nothing out
+wait_for 60 "the alarm's remove button is tapped" tap_scrolled "Remove the alarm at *"
+wait_for 60 "the screen asks first" has_control "keep"
+shot alarms-remove-question
+wait_for 60 "the question's Keep is tapped" tap_scrolled keep
+wait_for 60 "the alarm's remove button is there again after Keep" has_control "Remove the alarm at *"
+# Back goes one page back from a page under More, and from More to Playing
+back_once alarms more
 
-# the queue: take the first track out, after the question
-open_screen "queue" "remove"
+# the pages of More that only look and set nothing: language, check my system, say something (never "say it": that plays out loud) and the
+# measure page with its rows Seats and Blind test (nothing starts on opening a page). Each is opened from More and left with Back, and the
+# fake is sent no change in all that time.
+only_looked=$(writes)
+for page in "language|language" "check my system|check" "say something|say"; do
+  row=${page%%|*}; screen=${page##*|}
+  wait_for 60 "the $row row of More is tapped" seek_far "$row"
+  wait_for 60 "the $screen screen is up (its heading)" on_screen "$screen"
+  shot "$screen"
+  # the say page has its button (it only plays when pressed: not here)
+  [ "$screen" = say ] && { wait_for 60 "the say page shows its button" seek_far look "say it"; }
+  back_once "$screen" more
+done
+wait_for 60 "the Measure the room row of More is tapped" seek_far "measure the room"
+wait_for 60 "the measure screen is up (its heading)" on_screen measure
+wait_for 60 "the measure page shows its Seats row" seek_far look "seats"
+shot measure
+wait_for 60 "the Seats row is tapped" seek_far "seats"
+wait_for 60 "the seats screen is up (its heading)" on_screen seats
+back_once seats measure
+wait_for 60 "the Blind test row is tapped" seek_far "blind test"
+wait_for 60 "the blind screen is up (its heading)" on_screen blind
+back_once blind measure
+back_once measure more
+[ "$(writes)" = "$only_looked" ] || fail "a page of More that only looks sent the fake a change ($only_looked before, $(writes) after)"
+back_once more playing
+
+# the queue: opened from Playing. A tap on a song opens its row (Play from here, Remove) and changes nothing; Remove asks, and the answer Remove takes it out
+wait_for 60 "the queue button on Playing is tapped" tap_scrolled "queue"
+wait_for 60 "the queue screen is up (its heading)" on_screen queue
+wait_for 60 "the queue screen shows a first row" has_control "1  *"
+has_control "remove" && fail "the queue shows remove before a row was tapped"
+shot queue
 asks=$(removes)
-wait_for 60 "the first remove button is tapped" tap_scrolled remove
-wait_for 60 "the screen asks first" has_control "yes, remove this track"
-[ "$(removes)" -eq "$asks" ] || fail "a track was taken out before the second press"
-wait_for 60 "the yes button is tapped" tap_scrolled "yes, remove this track"
+wait_for 60 "the first row is tapped" tap_scrolled "1  *"
+# the song that plays has only Remove; the others also have Play from here. The page scrolls once to the opened row and its buttons.
+# ("Remove *" also matches the title of the question, "Remove <song>?" in the tree: it may only be used while no question is up.)
+wait_for 60 "the row opens with remove in view" seek_far look "Remove *"
+shot queue-row
+[ "$(removes)" -eq "$asks" ] || fail "a track was taken out by the tap on its row"
+# there is no undo: Remove asks first, and Keep takes nothing out
+wait_for 60 "the remove button of the open row is tapped (no question is up yet)" seek_far "Remove *"
+wait_for 60 "the screen asks first" has_control "keep"
+shot queue-remove-question
+[ "$(removes)" -eq "$asks" ] || fail "a track was taken out before the question was answered"
+wait_for 60 "the question's Keep is tapped" tap_scrolled keep
+sleep 1
+[ "$(removes)" -eq "$asks" ] || fail "a track was taken out by Keep"
+# the question is gone (Keep was tapped), so "Remove *" can only be the row's own button again
+wait_for 60 "the remove button of the open row is tapped again" seek_far "Remove *"
+wait_for 60 "the question's Remove is tapped" tap_scrolled remove
 wait_for 60 "the fake speaker was asked to take a track out" more_removes "$asks"
 wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"
-back_to_room
+back_once queue playing
 
-# the favourites: a radio station plays at once (a playlist would ask about the queue first)
-open_screen "favourites" "Radio 2"
+# the favourites: a row of More. A radio station plays at once (a playlist would ask about the queue first)
+open_page "favourites" favourites "Play Radio 2"
 asks=$(fake_acts SetAVTransportURI)
-wait_for 60 "the radio station is tapped" tap_scrolled "Radio 2"
+wait_for 60 "the radio station is tapped" tap_scrolled "Play Radio 2"
 wait_for 60 "the fake speaker was told to load the station" more_acts SetAVTransportURI "$asks"
 wait_for 30 "the fake speaker holds the station" fake_said "TrackURI=x-sonosapi-stream:s6534"
-back_to_room
+# the small player is up on every screen but Playing: it shows the song, and a tap beside its pause button opens Playing
+tap_mini() {
+  ui_dump "$OUT/ui.xml" || return 1
+  spot=$($UI mini "$OUT/ui.xml" "$PKG") || return 1
+  set -- $spot
+  adb shell input tap "$1" "$2"
+}
+# the way back at the top of a page under More: an arrow named for where it goes, next to the heading
+wait_for 60 "the way back at the top of the favourites is tapped" tap_control "back to more"
+wait_for 60 "More is up after the way back at the top" on_screen more
+shot small-player
+wait_for 30 "a tap beside the pause button of the small player (above the bar) is made" tap_mini
+wait_for 30 "Playing is up after the tap on the small player" on_screen playing
 
-adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on one of the four phone screens"
+crashed_now && fail "the app crashed on one of the four phone screens"
 # put the fake back as it started: the steps after this one expect the Spotify track
 touch "$FAKE_RESET"
 wait_for 30 "the fake speaker was put back as it started" fake_said "put back as it started"
 echo "PASSED: sleep timer, alarms, queue and favourites each took one step, and the fake speaker received it"
+
+# 6d. The Rooms screen of the phone (#284): opened from the Rooms row of More, it names the room that is controlled (the fake alone in the
+# house, as the emulator's network passes no multicast), says the house has no other room, and a tap on "Look again" looks once more and
+# leaves the page as it was. The fake is sent no change while the page is up (any request that is not a read counts), and it is asked
+# something after the tap (any read: the screen also reads on its own, so this does not say which read it was). The controls sit below a
+# heading that stays in place; seek_far makes sure of each (the tree lists only what is in view and the first control past the edge), and
+# Back goes one step back, to More.
+echo "phone rooms screen"
+open_page "rooms" rooms "Pause everywhere"
+wait_for 60 "Look again is in view on the rooms screen (alone in the house)" seek_far look "Look again"
+writes_before=$(writes); asked_before=$(asked_lines)
+wait_for 60 "Look again is tapped" seek_far "Look again"
+wait_for 30 "the fake was asked something after Look again" sh -c "[ \$(grep -c 'fake speaker: asked ' '$FAKE_LOG') -gt $asked_before ]"
+wait_for 60 "the rooms screen is still up after looking again" on_screen rooms
+wait_for 60 "Pause everywhere is still in view" seek_far look "Pause everywhere"
+back_once rooms more
+[ "$(writes)" = "$writes_before" ] || fail "the rooms screen sent the fake a change ($writes_before before, $(writes) after)"
+crashed_now && fail "the app crashed on the rooms screen"
+echo "PASSED: the rooms screen opened from More, looked again, and went back"
+back_to_room
 
 # 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
 # folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the
@@ -577,9 +852,11 @@ paused_before=$(fake_count 'TransportState=PAUSED_PLAYBACK')
 adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused before the widget's turn" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused_before ]"
 playing=$(fake_count 'TransportState=PLAYING')
+plays=$(fake_count 'asked Play$')
 widget play
 wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
-fake_said "asked Play" || fail "the fake went to playing without being sent Play"
+# the fake logs the state and the ask from different threads, so the state line can come first (seen on API 36): wait for the ask itself
+wait_for 60 "the fake was sent Play" sh -c "[ \$(grep -c 'asked Play\$' '$FAKE_LOG') -gt $plays ]"
 # a Play button that was drawn before the room started playing sends nothing: the room plays now, so a second Play is stale
 plays=$(fake_count 'asked Play$')
 widget play
@@ -611,7 +888,7 @@ wait_for 30 "the tile logged how long its call took" sh -c "adb logcat -d -s son
 adb logcat -d -s sonostune > "$OUT/logcat-tile.txt"
 grep 'tile: ' "$OUT/logcat-tile.txt"
 grep -q 'tile: pause took' "$OUT/logcat-tile.txt" || fail "the tile did not log how long its call took"
-adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on the widget or the tile"
+crashed_now && fail "the app crashed on the widget or the tile"
 adb shell cmd statusbar collapse > /dev/null 2>&1
 adb shell cmd statusbar remove-tile "$TILE" > /dev/null 2>&1
 echo "PASSED: the widget's buttons and the tile worked the fake speaker"
@@ -633,7 +910,7 @@ loud() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2
 # Anything still on its way from the steps before (a slow widget button, a late read) must have landed before the count is
 # taken: wait until the fake has heard nothing but reads for 3 seconds (the app reads all the time, so only the
 # lines that are not reads count).
-not_reads() { grep -v -E 'asked (Get|Browse)' "$FAKE_LOG" | wc -l | tr -d ' '; }
+not_reads() { grep -v -E 'asked (Get|Browse|ListAlarms)' "$FAKE_LOG" | wc -l | tr -d ' '; }
 settled_for=0
 last=$(not_reads)
 for _ in $(seq 1 60); do
@@ -661,7 +938,7 @@ wait_for 30 "the tag entry refused an intent with no tag" sh -c "adb logcat -d -
 sleep 5
 [ "$(eq_writes)" -eq "$writes" ] || fail "a forged tag wrote to the fake speaker"
 [ "$(loud)" -eq "$noise_before" ] || fail "the fake speaker heard a noise or a volume change from a profile"
-adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on a shortcut or a tag"
+crashed_now && fail "the app crashed on a shortcut or a tag"
 echo "PASSED: a shortcut applied a profile with the app closed, a missing profile and a forged tag changed nothing"
 
 # 8. A clock rule with the app closed (#88). The settings folder gets a rule that holds the whole day and the fake
@@ -710,7 +987,7 @@ wait_for 60 "the sound was put back" more_sets "$after"
 wait_for 20 "the clock file holds nothing any more" not_holding
 wait_for 20 "the note is gone" no_note
 since_mark > "$OUT/logcat-clock.txt"
-grep -q 'FATAL EXCEPTION' "$OUT/logcat-clock.txt" && fail "the app crashed during the clock rule"
+crashed "$OUT/logcat-clock.txt" && fail "the app crashed during the clock rule"
 echo "PASSED: a clock rule switched the fake speaker with the app closed and put it back"
 
 # 9. Not a check, a question for Android 13 and newer (#39): is the media notification shown when the notification
@@ -735,7 +1012,6 @@ else
 fi
 adb shell dumpsys activity services "$PKG" > "$OUT/services-without-permission.txt" 2>&1
 adb shell dumpsys media_session > "$OUT/media-session-without-permission.txt" 2>&1
-exit 0
 
 # 9. The microphone question (#38). It is asked only when the person taps measure; a debug build can ask at launch, so this
 # test can answer it. The answer is the system's own dialog, which uiautomator taps. Nothing here makes a noise: no
@@ -795,5 +1071,5 @@ wait_for 30 "the third time was not asked" mic_said 'microphone: not asked (stat
 [ "$(mic_lines 'microphone: asking')" -eq "$asked" ] || fail "the microphone was asked for a third time"
 [ "$asked" -eq 2 ] || fail "the microphone was asked $asked times, not two"
 [ "$(fake_noise)" -eq "$noise_before" ] || fail "the fake speaker heard a noise or a volume change during the microphone check"
-adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed during the microphone check"
+crashed_now && fail "the app crashed during the microphone check"
 echo "PASSED: the microphone was asked twice, a third time was refused, and the fake speaker heard nothing"

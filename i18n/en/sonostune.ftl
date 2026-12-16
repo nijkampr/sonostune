@@ -84,12 +84,20 @@ recover-item-volume = volume { $level }
 recover-item-setting = { $name } { $value }
 # { $label } is the name of a source, for example "TV".
 recover-item-source = the source ({ $label })
+# Said in the list of what was put back: a run was cut short while the TV input was stopped for the quiet room, and it was started again.
+recover-item-tv-start = the TV input, playing again
 # The group a rule made, in the list of what was put back.
 recover-item-group = the group
+
+# { $name } is the name of a setting the speaker has but could not be read. Whole sentence for the person, said when a put-back can't tell if the setting is back.
+recover-unread = We couldn't read { $name } on the speaker, so we don't know if it is back. Check it in the Sonos app. The next start looks again, and clears this by itself once it can read the setting.
 
 # { $other } is the name of a room. { $hint } is a whole sentence that says how to join the group by hand.
 recover-group-other = { $room } was not put back in its group, because the device at { $other }'s old address is not { $other } any more. { $hint }
 recover-group-silent = { $room } was not put back in its group, because nothing answered at { $other }'s old address. { $hint }
+
+# { $hint } is a whole sentence that says how to join the group by hand.
+recover-group-unread = We couldn't check which rooms { $room } plays with, so we did not put it back in its group. The next start looks again. { $hint }
 
 # { $volume } is a number. { $name } is the name of the setting the measurement switched and { $value } what it was.
 recover-cannot-measure = This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume } and { $name } was { $value }. Set them in the Sonos app.
@@ -190,29 +198,119 @@ window-phone-alarms = alarms
 window-phone-alarms-tip = See, switch on or off, and add alarms.
 window-phone-queue = queue
 window-phone-queue-tip = See the songs lined up, play one or take one out.
+# The names of the four places in the bar at the bottom of the phone are short labels: playing, sound, sleep, more.
+window-phone-playing = playing
+window-phone-playing-tip = The player: what plays, the volume and the sound profiles.
+window-phone-more = more
+window-phone-more-tip = Rooms, alarms, favourites and the rest.
+# The hover texts of two rows in the list under "more".
+window-phone-rooms-tip = Group rooms, move the music, pause everywhere, set the volume of each room and switch room.
+window-phone-measure-tip = Measure how the room sounds, map your seats and run the blind test.
+# The way back at the top of a page under "more" and of the queue: the name for a screen reader and the hover text. One message for each page it goes back to.
+window-phone-back-to-playing = Back to Playing
+window-phone-back-to-more = Back to More
+# What a screen reader adds to the room's name at the top of the player, which opens the list of rooms.
+window-phone-room-open = Tap to switch room or group rooms.
+# The small player above the bar: a tap beside its pause button opens the player. The first is the name for a screen reader, short.
+window-mini-open = open the player
+window-mini-open-tip = Go to the player.
+# The heading over the fade buttons on the sleep screen.
+window-phone-fade = fade the volume now
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Nothing is playing, so there is nothing to stop. Start some music, then set the timer.
 # Said on the sleep timer screen while no timer is set.
 window-phone-sleep-none = No sleep timer is set. Pick how long the music should play.
+window-phone-sleep-off = Turn the timer off
+# The switch on the phone that fades the music out at the end of the sleep timer (the computer says how long in window-sleep-fade).
+window-phone-sleep-fade = Fade out at the end
+# Under that switch while it is greyed out because a fade runs or waits.
+window-phone-sleep-fade-locked = Stop the fade first to change this.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = switch automatic profiles off
 window-phone-auto-on = switch automatic profiles on
-# { $rooms } is the names of the other rooms, separated by commas, for example "Kitchen, Den".
+# { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = plays together with { $rooms }
 window-leave-group = leave group
 window-leave-group-tip = Play on this room's own again.
 window-join = join...
 window-join-tip = Play together with another room.
-window-join-note = plays what that room plays. a soundbar on the tv loses the tv sound until it leaves the group and you press tv.
+window-join-note = plays what that room plays. A soundbar on the TV loses the TV sound until it leaves the group and you press TV.
 window-move = move music...
 window-move-tip = Move what plays here to another room. It goes on there and stops here.
-window-move-note = the music, the place in it and the volume go along. a room that plays something or is in another group can't take it.
+window-move-note = the music, the place in it and the volume go along. A room that plays something or is in another group can't take it.
 window-line-in = line-in...
 window-line-in-tip = Play a line-in here (a cable plugged into a speaker).
 # { $room } is the name of a room with a line-in.
 window-line-in-other = the line-in of { $room }
 window-line-in-own = this room's line-in
-window-line-in-note = the whole group plays it when this room leads one. a line-in can't be paused.
+window-line-in-note = the whole group plays it when this room leads one. A line-in can't be paused.
+
+# --- the phone's Rooms page
+# The label over the rooms that play together with the room you control.
+window-rooms-together = Playing together
+# The label over the other rooms, shown only when some rooms play together.
+window-rooms-others = Other rooms
+# What a room is doing, at the right of its name on the Rooms page. Short: it is a label.
+window-rooms-playing = Playing
+window-rooms-paused = Paused
+window-rooms-quiet = Nothing playing
+# A room that does not answer. The other rooms stay usable.
+window-rooms-unreachable = Can't reach
+# What the row of the room you control says about it (whole messages, one for each state).
+window-rooms-this-playing = This room, playing
+window-rooms-this-paused = This room, paused
+window-rooms-this-quiet = This room, nothing playing
+window-rooms-this-unreachable = This room, can't be reached
+# What a room that plays together with other rooms elsewhere shows. { $rooms } is the names of those rooms as a list, for example "Kitchen and Den".
+window-rooms-with = With { $rooms }
+# What a screen reader says for a room that has the same name as another room. { $room } is the name, { $address } the speaker's address.
+window-rooms-at = { $room } at { $address }
+# What a screen reader says for a room's row. { $room } is its name, { $state } what it is doing (for example "Playing").
+window-rooms-row = { $room }, { $state }
+# The hint a screen reader adds to a row: the first for another room, the second for the room you control while it has actions, the third while it has none.
+window-rooms-row-hint = Tap to control this room.
+window-rooms-row-here-hint = This is the room you control. Tap to show or hide what you can do with it.
+window-rooms-row-here-plain = This is the room you control.
+# The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
+window-rooms-pause-all = Pause everywhere
+window-rooms-resume-all = Resume what I paused
+# Under Pause everywhere: what it does.
+window-rooms-pause-note = Pauses every playing room, except the TV and line-in. You can resume them.
+window-rooms-join = Play together with...
+window-rooms-leave = Leave the group
+# Under Leave the group: what it does to this room.
+window-rooms-leave-note = This room stops playing along with the other rooms. To hear something here again, start it here.
+window-rooms-move-here = Move the music here from...
+window-rooms-move-to = Move the music to...
+window-rooms-line-in = Line-in...
+# What a button of the Rooms page does, said whole: the result and the rooms it is about. { $room } is the room you pick, { $here } the room you control.
+window-rooms-do-join = Play together with { $room }
+window-rooms-do-move-here = Move the music from { $room } to { $here }
+window-rooms-do-move-to = Move the music to { $room }
+window-rooms-do-line-in-other = Play the line-in of { $room } in { $here }
+window-rooms-do-line-in-own = Play the line-in of { $here }
+# The sentence over the buttons of an action on the Rooms page: what it does, said before you tap.
+window-rooms-join-note = This room plays what the room you pick plays. If this room is the TV's soundbar, the TV goes silent while it plays with another room. To get it back, leave the group and choose TV in the Sonos app.
+# The same sentence for a room that has no TV input: only what playing together does.
+window-rooms-join-note-plain = This room plays what the room you pick plays.
+# One line over the other rooms of the Rooms page: a tap on one controls it.
+window-rooms-tap-hint = Tap a room to control it.
+window-rooms-move-here-note = The music, the place in it and the volume come here from the room you pick. This room can't take them while it plays something or is in another group.
+window-rooms-move-to-note = The music, the place in it and the volume go to the room you pick. A room that plays something or is in another group can't take them.
+window-rooms-line-in-note = The line-in plays in this room and in the rooms that play together with it. You can't pause a line-in. To stop it, play something else.
+# Said once, when two rooms have the same name (their addresses are shown to tell them apart).
+window-rooms-twin-note = Two rooms have the same name. Give one of them another name in the Sonos app and they are easy to tell apart.
+# Said at the top of the Rooms page while the action just tapped runs.
+window-rooms-working-pause = Pausing every room...
+window-rooms-working-resume = Starting what was paused...
+window-rooms-working-join = Putting the rooms together...
+window-rooms-working-leave = Leaving the group...
+window-rooms-working-move = Moving the music...
+window-rooms-working-line-in = Switching to the line-in...
+# Said under the only room there is, over the action "Look again".
+window-rooms-alone = No other room found.
+# Said over "Look again" when the last look could not read the rooms: the list shown is the one from before.
+window-rooms-stale = Couldn't read the rooms just now. The list may be out of date.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv input
@@ -248,6 +346,9 @@ window-level-all = same level for every room
 window-level-all-tip = Put every room of the group at the level of the slider above.
 window-volume-down = Volume down
 window-volume-up = Volume up
+# What a screen reader says for the minus and the plus beside a sound slider. { $name } is the name of the setting, for example "bass".
+window-slider-lower = { $name } lower
+window-slider-higher = { $name } higher
 window-keys-limit = limit the volume keys
 window-keys-limit-tip = The phone's volume keys will not take the volume above this level. Off means no limit.
 window-keys-at-limit = The volume keys stop at { $limit }. Turn the limit up or off under the volume slider to go louder.
@@ -296,6 +397,16 @@ window-profiles-undo = undo puts the sound back
 window-profiles-yours = yours
 window-profiles-name-hint = name for the current sound
 window-profiles-save = save
+window-profile-remove-title = Remove profile?
+# { $name } is the name of a profile you saved.
+window-profile-remove-question = Remove { $name }? You can't get it back.
+window-profile-remove-it = Remove
+window-profile-keep-it = Keep
+# { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
+window-profile-remove-tip = Remove { $name }
+window-phone-your-profiles = Your profiles
+window-phone-save-sound = Save this sound
+window-phone-profile-name-hint = Name
 
 # --- automatic profiles
 
@@ -351,6 +462,8 @@ window-putting-back-before-measuring = Putting the sound back before measuring..
 window-measuring-drop = measuring right now; drop the file again when the noise stops
 window-measuring-link = measuring right now; play the link when the noise stops
 window-cant-see-rooms = Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.
+window-cant-see-rooms-pause = Couldn't see the other rooms, so nothing was paused. Check that the speaker is on and on the same Wi-Fi, then try again.
+window-cant-see-rooms-resume = Couldn't see the other rooms, so nothing was resumed. Check that the speaker is on and on the same Wi-Fi, then try again.
 window-sharing = Sharing your songs while this window is open.
 # { $name } is the name of a file, a radio stream or a link.
 window-playing-name = playing { $name }
@@ -361,7 +474,7 @@ window-session-title = Interrupt it?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = go on
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
-window-measure-session = { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app.
+window-measure-session = { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. If it does not start, choose the speaker again in that app.
 window-measure-session-box = Go on anyway. I start it again in the app myself.
 
 window-replace-title = Replace the queue?
@@ -411,7 +524,7 @@ window-favourites-cant-read = can't read the favourites right now.
 window-try-again = try again
 window-favourites-reading = reading the favourites
 window-favourites-none = no favourites yet
-window-favourites-none-hint = add some in the sonos app, then press reload.
+window-favourites-none-hint = add some in the Sonos app, then press reload.
 window-play = play
 # { $title } is the name of a favourite, a folder, a song or a file.
 window-play-tip = Plays { $title } on this speaker.
@@ -463,7 +576,7 @@ window-section-queue = queue
 window-queue-cant-read = can't read the queue right now.
 window-queue-reading = reading the queue
 window-queue-empty = the queue is empty
-window-queue-empty-hint = put songs in it with "queue a folder", or in the sonos app.
+window-queue-empty-hint = put songs in it with "queue a folder", or in the Sonos app.
 window-queue-play-tip = Plays the queue from this track.
 window-queue-up = up
 window-queue-up-tip = Moves this track up one place.
@@ -471,8 +584,13 @@ window-queue-down = down
 window-queue-down-tip = Moves this track down one place.
 window-queue-remove = remove
 window-queue-remove-tip = Takes this track out of the queue.
-# The phone's second press for taking a track out of the queue. Short: it is a label.
-window-phone-queue-yes-remove = yes, remove this track
+window-phone-queue-play-here = Play from here
+window-phone-queue-row-tip = Shows what you can do with this track.
+# The question before a track is taken out of the queue. { $track } is the title and artist.
+window-queue-remove-title = Remove this track?
+window-queue-remove-question = Take { $track } out of the queue?
+window-phone-queue-empty = The queue is empty.
+window-phone-queue-empty-hint = Add songs in the Sonos app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Reads the queue from the speaker again.
@@ -489,7 +607,7 @@ window-queue-save-another = save another
 # --- alarms
 
 window-section-alarms = alarms
-window-alarms-cant-read = can't read the alarms right now. we keep trying.
+window-alarms-cant-read = can't read the alarms right now. We keep trying.
 window-alarms-reading = reading the alarms
 window-alarms-none = no alarms
 window-alarm-turn-off-tip = Turn this alarm off.
@@ -512,7 +630,7 @@ window-alarm-add = add alarm
 window-alarm-music-chime = Sonos chime
 window-alarm-add-tip = Adds an alarm in this room at a gentle volume. It plays the Sonos chime, or the favourite you picked.
 # { $volume } is a number.
-window-alarm-footnote = times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume { $volume }.
+window-alarm-footnote = times are the speaker's own clock. New alarms play the Sonos chime or the favourite you pick, at volume { $volume }.
 
 # --- measuring the room
 
@@ -540,6 +658,8 @@ window-details = details
 window-fold-tip = Opens or closes this section.
 window-measure-stop = stop
 window-measure-stop-tip = Stops the noise and puts everything back.
+# { $room } is the room's name. { $seconds } is a number of seconds. Shown above the measure button, before anything plays.
+window-measure-before-start = Measuring plays loud pink noise in { $room } for about { $seconds } seconds.
 window-measure-start = measure the room
 window-measure-noise-title = this makes noise
 # { $quiet } and { $noise } are numbers of seconds. { $volume } is the volume the noise plays at.
@@ -566,10 +686,16 @@ window-compare-title = compare newest with
 window-compare-none = none
 window-compare-room-only = the room itself (Trueplay off)
 window-room-intro = The Sonos app never shows what Trueplay changed. This measures it: pink noise from the speaker, Trueplay switched on and off underneath, this computer's microphone listening from your seat.
+window-room-intro-phone = The Sonos app never shows what Trueplay changed. This measures it: pink noise from the speaker, Trueplay switched on and off underneath, this phone's microphone listening from your seat.
 # { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Shown with the next message.
 window-chart-summary = { $bands ->
     [one] { $real } of { $bands } band changed for real. Measurement noise is ±{ $noise } dB.
    *[other] { $real } of { $bands } bands changed for real. Measurement noise is ±{ $noise } dB.
+  }
+# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when too few bands moved to rule out luck. Shown with the next message.
+window-chart-summary-chance = { $bands ->
+    [one] No clear change. { $real } of { $bands } band moved by more than the measurement noise (±{ $noise } dB), which is too few to rule out chance. Measure again: if the same band moves again, the change is real.
+   *[other] No clear change. { $real } of { $bands } bands moved by more than the measurement noise (±{ $noise } dB), which is too few to rule out chance. Measure again: if the same bands move again, the change is real.
   }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
@@ -844,17 +970,17 @@ session-word = { $app ->
    *[other] Music from another app
   }
 # The question before something interrupts a session another app started. { $what } is the session-word text and { $room } a room name.
-session-ask = { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. Go on?
+session-ask = { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. If it does not start, choose the speaker again in that app. Go on?
 # The same question for moving the music to another room, which may stop it.
-session-ask-move = { $what } is playing in { $room }. Moving it may stop it, and then you start it again in the app. Go on?
+session-ask-move = { $what } is playing in { $room }. Moving it may stop it, and then you start it again in the app. If it does not start, choose the speaker again in that app. Go on?
 # For a script or a person who can't be asked. { $what } is the session-word text, { $room } a room name and { $flag } a command flag: keep it as it is.
-session-refused = { $what } is playing in { $room }, and sonostune can't put it back, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app afterwards.
+session-refused = { $what } is playing in { $room }, and sonostune can't put it back, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app afterwards. If it does not start, choose the speaker again in that app.
 # The same for moving the music to another room.
-session-refused-move = { $what } is playing in { $room }. Moving it may stop it, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app if it stops.
+session-refused-move = { $what } is playing in { $room }. Moving it may stop it, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app if it stops. If it does not start, choose the speaker again in that app.
 # One room in a list of rooms that play a session. { $what } is the session-word text and { $room } a room name, for example "Spotify in Den".
 session-item = { $what } in { $room }
 # { $items } is a list of session-item texts joined with "and". { $flag } is a command flag: keep it as it is.
-session-refused-many = { $items } can't be put back by sonostune, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start them again in the app afterwards.
+session-refused-many = { $items } can't be put back by sonostune, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start them again in the app afterwards. If it does not start, choose the speaker again in that app.
 
 # The name of a source of sound (src/domain/now.rs). { $source } is a key the program picks: keep the keys.
 source-word = { $source ->
@@ -926,6 +1052,12 @@ setting-not-said = this speaker did not give a usable value for { $name }. Try a
 setting-not-tuned = This room has no Trueplay tuning yet. Tune it in the Sonos app first (Settings > System > the room > Trueplay). Trueplay tuning needs an iPhone or iPad.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
 source-queue-label = queue
+# A source's name as it reads after a word like "on", "to" or "was playing". { $kind } is a key the program picks (queue, radio or other): keep the keys. { $label } is the plain name. A language that needs an article puts it in the queue and radio parts ("the queue"); the other parts keep { $label }.
+source-label-after = { $kind ->
+    [queue] the queue
+    [radio] the radio
+   *[other] { $label }
+  }
 
 # A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
 setting-value = { $value ->
@@ -1047,6 +1179,7 @@ auto-unread-line = Couldn't read this line in the rules file, so it does nothing
 control-no-setting = there's no setting called '{ $key }'
 # { $room } is the name of a room.
 control-nothing-to-undo = There is nothing to undo yet for { $room }. Undo puts back the sound from before your last change, so change something first.
+control-undo-changed-again = The sound was changed again after this. To undo the latest change, use Undo on the Sound screen.
 control-undone = put back the sound from before the last change
 control-undo-partly = Undo only partly worked
 control-undo-then = Run sonostune undo again to try once more.
@@ -1059,6 +1192,21 @@ control-profile-partly = Profile '{ $name }' was only partly applied
 control-profile-then = Run it again, or run sonostune undo to put the sound back.
 control-no-profile = there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = saved the current sound as '{ $name }'
+# { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
+control-removed = Removed the profile '{ $name }'. Nothing on the speaker changed.
+# { $name } is the name of one of the four profiles that come with sonostune.
+control-remove-built-in = '{ $name }' is one of the four profiles that come with sonostune, so it can't be removed. Only a profile you saved yourself can be.
+# { $name } is the name typed. { $saved } is the saved profile with the same letters in another case, spelled as it is saved.
+control-remove-other-case = There is no saved profile called '{ $name }', but there is one called '{ $saved }'. Nothing was removed. Type the name exactly as it is saved, then try again.
+# { $name } is the name of a profile.
+control-remove-no-profile = There is no saved profile called '{ $name }', so nothing was removed. sonostune profiles lists the ones you saved.
+# { $number } is the place of an automatic rule in the list. { $rule } says what the rule does.
+control-remove-rule = rule { $number } ({ $rule })
+# { $name } is the name of a profile. { $count } is how many automatic rules use it. { $rules } lists them, like: rule 2 (...) and rule 5 (...).
+control-remove-in-use = { $count ->
+    [one] The profile '{ $name }' is used by { $rules }, so it was not removed. Change or remove that rule first, then try again.
+   *[other] The profile '{ $name }' is used by { $rules }, so it was not removed. Change or remove those rules first, then try again.
+  }
 control-no-tv-input = This speaker has no TV input, so there is nothing to switch back to. Pick a soundbar (an Arc, Beam or Ray, for example) with --room, or choose the source in the Sonos app.
 control-source-tv = source -> TV
 # { $room } is the room name. A speaker without a line-in (a cable socket) has nothing to switch to.
@@ -1185,7 +1333,7 @@ compare-wobble-3 = Wobble: how much a measurement differs from itself when nothi
 compare-wobble-4 = A band is marked when it differs by more than the wobble of both measurements together.
 compare-wobble-5 = A difference smaller than the wobble can still be real.
 compare-wobble-6 = With this many bands, one or two can be marked by chance.
-compare-wobble-7 = Trust a change that shows up in neighbouring bands, or again in a new measurement.
+compare-wobble-7 = Trust a change that shows up in three or more neighbouring bands, or again in a new measurement.
 compare-wobble-8 = For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.
 compare-which-on = with Trueplay on (what you hear now)
 compare-which-off = with Trueplay off (the room itself)
@@ -1219,6 +1367,8 @@ compare-judged = { $bands ->
 compare-no-change = No band changed enough to count.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = { $list }, and no other band changed enough to count.
+# Said after the changes of a comparison when too few bands changed to rule out luck: no three neighbours, none far beyond the noise, and no more than luck gives.
+compare-chance-note = Too few bands changed to rule out chance. Measure again: if the same bands change again, the change is real.
 # Frequencies. { $value } is a number.
 compare-hz = { $value } Hz
 compare-khz = { $value } kHz
@@ -1349,7 +1499,7 @@ move-tv = { $room } is playing the TV, and TV sound can't move to another room. 
 move-line-in = { $room } is playing from its line-in, and that sound can't move to another room. Nothing was changed.
 # { $command } is a command to type: keep it exactly as it is.
 move-target-grouped = { $other } plays together with other rooms, so the music can't go there without breaking that group. Nothing was changed. Take { $other } out of its group first (in the window: leave group), or run: { $command }
-move-target-busy = { $other } is playing something already, and moving the music there would stop it. Nothing was changed. Stop it first, then try again.
+move-target-busy = { $other } is playing something already, and moving the music there would stop it. Nothing was changed. If nobody is listening there, pause it there first, then try again.
 # { $why } is the reason from the speaker.
 move-failed-back = Couldn't move the music to { $other } ({ $why }). Both rooms are as they were.
 move-failed-stuck = Couldn't move the music to { $other } ({ $why }), and couldn't put the rooms back as they were. Check the Sonos app: look at { $other } first, to see whether it is still grouped with { $room } and how loud it is, then at { $room }.
@@ -1403,6 +1553,10 @@ rooms-pin-which = Say which room to pin, for example: sonostune pin "Kitchen"
 rooms-unpin-which = Say which room to unpin, for example: sonostune unpin "Kitchen"
 # { $wanted } is the room name that was typed. { $rooms } is a list of room names.
 rooms-no-room = there's no room called '{ $wanted }' here. Rooms: { $rooms }
+# One room in a list of rooms to pick from, when another room has the same name. { $room } is the room's name, { $address } its address.
+rooms-listed-with-address = { $room } ({ $address })
+# Said after a list of rooms when two of them have the same name.
+rooms-same-name-note = Two rooms have the same name. Use the address of the one you mean.
 # { $address } is the address of the speaker.
 rooms-cant-pin-address = { $address } has a name that can't be pinned. Rename the room in the Sonos app, then try again.
 rooms-cant-pin = This room has a name that can't be pinned. Rename the room in the Sonos app, then try again.
@@ -1413,7 +1567,9 @@ rooms-not-pinned = '{ $wanted }' isn't pinned. Pinned rooms: { $pins }
 rooms-unpinned = Unpinned { $room }. It is back among the rooms in A to Z order.
 # Finding the speaker (src/app/connect.rs). { $address } is what the person typed.
 connect-not-a-speaker = { $address } answered, but it isn't a Sonos speaker. Check the address in the Sonos app under Settings > System > About My System, then try again.
-connect-no-answer = no Sonos speaker answered at { $address }. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System), then try again. If it keeps failing, allow sonostune in your firewall.
+connect-no-answer = no Sonos speaker answered at { $address }. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System). Then try again. If it keeps failing, allow sonostune in your firewall.
+# Added after connect-no-answer on a Mac only, as its own sentences.
+connect-no-answer-mac = Also check that sonostune may look around your network: System Settings > Privacy & Security > Local Network, then switch on sonostune (or the terminal app you started it from).
 # { $count } is how many rooms have the name (two or more). { $name } is the name. { $address } is an address to type after --room.
 connect-several = There are { $count } rooms called '{ $name }'. Say which one with --room <address or id>, for example --room { $address }.
 # One room in that list. { $address } and { $id } are what to type after --room.
@@ -1539,6 +1695,9 @@ measure-setting-missing = Can't measure { $name }: { $why }. Pick another settin
 
 # { $name } is the name of a setting.
 measure-cant-read-setting = We couldn't read what { $name } is now, so we couldn't put it back afterwards, and nothing was changed. Try again in a moment, or check the speaker in the Sonos app.
+
+# { $room } is a room name.
+measure-cant-read-source = We can't read what { $room } is playing, so we don't start. Nothing was changed and no sound was made. Check that the speaker is on and on this network, then try again.
 # { $room } is a room name. { $names } is a list of room names.
 measure-grouped = { $room } is grouped with { $names }. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.
 measure-muted = The speaker is muted. Unmute it, then try again.
@@ -1552,14 +1711,27 @@ measure-cant-check-group = Couldn't check whether { $room } is grouped with othe
 measure-internal-group = sonostune hit an internal error while taking the room out of its group
 measure-internal = sonostune hit an internal error during the measurement
 measure-in-group = { $room } is in its group.
-# { $label } is what played before, for example "TV" or a file name.
-measure-not-back-source = The speaker is not back on { $label }. Switch it back in the Sonos app.
-measure-still-noise = The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
+measure-not-back-source = { $kind ->
+    [queue] The speaker is not back on { $label }. Switch it back in the Sonos app.
+    [session] The speaker is not back on { $label }. Start it again in its app. If it does not start, choose the speaker again in that app.
+   *[other] The speaker is not back on { $label }. Switch it back in the Sonos app.
+  }
+
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
+measure-still-noise = { $kind ->
+    [queue] The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
+    [session] The speaker is still on the test noise. Start { $label } again in its app. If it does not start, choose the speaker again in that app.
+   *[other] The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
+  }
 # { $name } is the name of a setting. { $got } is how it is now and { $want } how it was.
 measure-setting-differs = The { $name } setting is { $got }, and it was { $want }. Set it back to { $want }.
 measure-volume-differs = The volume is { $got }, and it was { $want }. Set it back to { $want }.
 # { $name } is the name of the setting the measurement switched.
 measure-cant-read-after = We couldn't read the speaker afterwards, so we can't tell if the volume and { $name } are back. Check them in the Sonos app.
+
+# { $name } is the name of the setting the measurement switched.
+measure-cant-read-setting-after = We couldn't read { $name } afterwards, so we can't tell if it is back. Check it in the Sonos app.
 # { $fixes } is what to do, one or more whole sentences.
 measure-saved-speaker = The measurement is saved, but the speaker is not back the way it was. { $fixes }
 measure-saved-group = The measurement is saved, but the group is not back. { $fixes }
@@ -1605,6 +1777,9 @@ store-tuning-cant-use = can't use { $file }: { $why } Pick a file made by { $com
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-read = can't read the profile '{ $name }' ({ $file }: { $why }). Check that you can read that file, then try again.
 
+# { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
+store-profile-cant-remove = can't remove the profile '{ $name }' ({ $file }: { $why }). Check that sonostune may change that file, then try again.
+
 # { $file } is a path. { $why } is the reason from the computer.
 store-cant-read-file = can't read { $file }: { $why }. Check that you can read that file, then try again.
 
@@ -1625,6 +1800,9 @@ store-reason-not-text = it is not text
 
 # A short reason, used inside other messages.
 store-reason-other-room = it is for another room
+
+# A short reason, used inside other messages. Another sonostune held the list for too long.
+store-reason-list-busy = another sonostune was using the list
 
 # A short reason, used inside other messages. { $room } is the name of a room.
 store-reason-bad-address = it names a room ({ $room }) at an address that isn't on this network
@@ -2218,6 +2396,147 @@ tuning-cut = { $head }... ({ $count ->
    *[other] { $count } characters
   })
 
+# { $role } is a key the program picks: main, sub, left-rear, right-rear, left or right. Keep the keys and translate only the text after them. Each is a label for one speaker, shown before a colon.
+tuning-role = { $role ->
+    [main] Main speaker
+    [sub] Sub
+    [left-rear] Left rear speaker
+    [right-rear] Right rear speaker
+    [left] Left speaker
+   *[right] Right speaker
+  }
+
+# { $number } is a whole number. A label for a speaker bonded to the room whose place we could not tell, shown before a colon.
+tuning-role-other = Other speaker { $number }
+
+# { $speaker } is a label for one speaker.
+tuning-watch-listening = { $speaker }: listening.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-listening-again = { $speaker }: listening again.
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-cant = { $speaker }: can't listen ({ $why }). The others carry on.
+
+# { $speaker } is a label for one speaker. { $why } is the reason.
+tuning-watch-lost = { $speaker }: lost the connection ({ $why }). Trying again.
+
+# The reason given when a speaker stops sending notices without saying so.
+tuning-watch-why-dropped = it stopped sending notices
+
+# The reason given when the computer was asleep and the speakers were asked again.
+tuning-watch-why-slept = the computer was asleep
+
+# Why a speaker is not listened to: it turned the request away. Said inside a longer message.
+tuning-watch-why-refuses = it does not let us listen
+
+tuning-watch-ready = Now run Trueplay in the Sonos app. Press Ctrl-C here when it is done.
+
+# { $time } is a length of time, for example 0:30:00.
+tuning-watch-ready-for = Now run Trueplay in the Sonos app. This stops by itself after { $time }, or press Ctrl-C when it is done.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-silent = { $speaker }: no notice yet. We keep listening.
+
+# { $speaker } is a label for one speaker. { $name } is the name of a tuning value, keep it as it is. { $length } is how long the value is, for example 120 characters.
+tuning-watch-value-new = { $speaker }: { $name } came in ({ $length }).
+
+tuning-watch-value = { $speaker }: { $name } changed ({ $length }).
+
+# { $speaker } is a label for one speaker. { $name } is the name of a tuning value, keep it as it is. { $length } is how long the value is.
+tuning-watch-value-again = { $speaker }: { $name } went back to a value it had before ({ $length }).
+
+# { $speaker } is a label for one speaker. { $names } is a list of names of tuning values, keep them as they are.
+tuning-watch-status = { $speaker }: its answer about the tuning status has new or changed values: { $names }.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names the speaker used for the first time, keep them as they are.
+tuning-watch-names = { $speaker }: its notices now hold parts it had not sent before: { $names }.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names of tuning values, keep them as they are.
+tuning-watch-unreadable = { $speaker }: these tuning parts had no value we could read: { $names }.
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-status-failed = { $speaker }: couldn't ask for its tuning status ({ $why }). We keep listening.
+
+# { $speaker } is a label for one speaker. { $size } and { $max } are sizes, for example 3 KB. { $report } is a whole sentence.
+tuning-watch-too-big = { $speaker }: a notice of { $size } was too big (we take up to { $max }). Nothing in it was kept. { $report }
+
+# { $speaker } is a label for one speaker. { $report } is a whole sentence.
+tuning-watch-not-text = { $speaker }: a notice without text we can read was turned away. Nothing in it was kept. { $report }
+
+# { $speaker } is a label for one speaker. { $count } is a whole number.
+tuning-watch-missed = { $count ->
+    [one] { $speaker }: one notice got lost. We ask the speaker to send everything again.
+   *[other] { $speaker }: { $count } notices got lost. We ask the speaker to send everything again.
+  }
+
+# { $speaker } is a label for one speaker.
+tuning-watch-wont-listen = { $speaker }: does not let us listen, so we ask it for its status instead. We try to listen again now and then.
+
+# { $speaker } is a label for one speaker. { $name } is the name of a part. { $length } is a length in characters.
+tuning-watch-other = { $speaker }: { $name } came in, a part we do not keep the value of ({ $length }). Only its name and the length of its value are kept.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names.
+tuning-watch-new-actions = { $speaker }: new calibration actions appeared in its service while we listened: { $names }.
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-problem = { $speaker }: { $why }.
+
+# { $problems } is a few short sentences, one for each speaker. { $allow } is a whole sentence.
+tuning-watch-nobody = Couldn't listen to any speaker. { $problems } { $allow }
+
+# { $seconds } is a whole number. { $allow } is a whole sentence.
+tuning-watch-no-notice = No speaker sent a notice within { $seconds ->
+    [one] { $seconds } second
+   *[other] { $seconds } seconds
+  }, so a Trueplay measurement would not be seen. { $allow }
+
+# { $file } is a path. { $why } is the reason from the computer.
+tuning-watch-cant-keep = Couldn't write to { $file }: { $why }.
+
+# { $why } is a whole sentence.
+tuning-watch-cant-write = { $why } We keep listening and keep what comes in, and try to write it again with each new value. Check that you can write there and that the disk isn't full.
+
+# { $file } is a path.
+tuning-watch-write-back = Writing to { $file } works again. Everything that waited is in it.
+
+# Shown in place of the address of a speaker, which this command never shows.
+tuning-watch-address-hidden = (address hidden)
+
+# { $time } is a length of time, for example 0:12:05.
+tuning-watch-stopped = Stopped after { $time }.
+
+# { $time } is a length of time, for example 0:30:00.
+tuning-watch-time-up = The time you set is up. Stopped after { $time }.
+
+# { $speaker } is a label for one speaker. { $notices } and { $changes } are whole numbers.
+tuning-watch-unit-got = { $speaker }: { $notices ->
+    [one] 1 notice
+   *[other] { $notices } notices
+  }, { $changes ->
+    [one] 1 tuning value came in
+   *[other] { $changes } tuning values came in
+  }.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-unit-silent = { $speaker }: no notice came from it.
+
+# { $speaker } is a label for one speaker. { $changes } is a whole number.
+tuning-watch-unit-asked = { $changes ->
+    [one] { $speaker }: does not let us listen, so we asked it for its status instead. 1 tuning value came in.
+   *[other] { $speaker }: does not let us listen, so we asked it for its status instead. { $changes } tuning values came in.
+  }
+
+# { $speaker } is a label for one speaker. { $names } is a list of names. { $link } is a web address.
+tuning-watch-unit-others = { $speaker }: parts we do not know came in: { $names }. Only their names and the length of their values are kept, not the values. Please tell us about them: { $link }
+
+tuning-watch-got-tuning = Tuning values came in. They are kept exactly as the speakers sent them.
+
+tuning-watch-got-nothing = No tuning values came in. Either Trueplay did not finish while we listened, or these speakers do not report a tuning this way. The names of what they did send are in the file, so we can see what was missing.
+
+# { $file } is a path.
+tuning-watch-file = Written to { $file }
+
 format-no-input-connected = No input connected
 
 format-stereo = Stereo
@@ -2237,9 +2556,22 @@ measure-mic-blocked = We heard only silence from the microphone, so it is probab
 
 # The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
 measure-short-quiet = The microphone stopped listening before the quiet part was done, so the result would be meaningless. Check that the microphone is still connected, then try again.
+# { $secs } is the length of a pass in seconds, { $rate } the microphone's sample rate in Hz, { $least } the shortest pass that works in seconds. { $flag } is an option: keep it as it is.
+measure-pass-too-short = Each pass is { $secs } seconds, which is too short for this microphone (it listens at { $rate } Hz), so there would be nothing to measure. Use passes of at least { $least } seconds with { $flag }, then try again.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
-measure-too-quiet = The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered, then try again.
+measure-too-quiet = The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered. The room may also be too noisy: switch off fans and other sounds, move the microphone closer to the speaker, then try again.
+
+# The speaker still plays after it was asked to stop, so the quiet room would have sound in it. { $kind } is a key the program picks (tv, queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what plays, for session and other.
+measure-wont-stop = { $kind ->
+    [tv] The TV is still sending sound after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Turn the TV sound off or switch the TV off, then try again.
+    [queue] The queue was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.
+    [line-in] The line-in was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Switch off what is plugged into the line-in, then try again.
+    [radio] The radio was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.
+    [session] { $source } was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in that app, then try again.
+    [other] What played ({ $source }) was still playing after the speaker was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.
+   *[unknown] The speaker was still playing after it was asked to stop, so the quiet room would have sound in it and the result would be meaningless. Pause it in the Sonos app, then try again.
+  }
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz. { $db } is a level in dBFS.
 measure-mic-works = the microphone works: { $name } at { $rate } Hz, room noise { $db } dBFS
@@ -2253,8 +2585,54 @@ measure-log-leaving-group = taking { $room } out of its group for the measuremen
 # { $why } is the reason from the computer.
 measure-log-note-stays = Couldn't remove the note about this measurement ({ $why }). It is looked at again at the next start, and finds nothing to put back.
 
+# { $why } is the reason from the computer.
+measure-log-open-mark = Couldn't update the note about this measurement ({ $why }). If putting things back stops halfway, the next start may take the changed setting for your own choice, so check it in the Sonos app afterwards.
+
 # { $name } is the name of the microphone. { $rate } is a number of hertz.
 measure-log-mic = mic: { $name } @ { $rate } Hz
+
+# Said before the speaker is asked to stop what plays for the quiet room, so it only says what sonostune does afterwards. { $kind } is a key the program picks (tv, queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what plays, for session and other.
+measure-log-stopping = { $kind ->
+    [tv] stopping the TV sound for the quiet room (the TV input is started again afterwards)
+    [queue] stopping the queue for the quiet room. sonostune does not start it again afterwards
+    [line-in] stopping the line-in for the quiet room. sonostune does not start it again afterwards
+    [radio] stopping the radio for the quiet room. sonostune does not start it again afterwards
+    [session] stopping { $source } for the quiet room. sonostune can't start it again afterwards
+    [other] stopping { $source } for the quiet room. sonostune does not start it again afterwards
+   *[unknown] stopping what plays for the quiet room. sonostune does not start it again afterwards
+  }
+
+# Said after everything is put back, only when the speaker was seen to stop. { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-start-again = { $kind ->
+    [queue] The queue is stopped. Start it again yourself, in the Sonos app.
+    [line-in] The line-in is stopped. Start it again yourself, in the Sonos app.
+    [radio] The radio is stopped. Start it again yourself, in the Sonos app.
+    [session] { $source } is stopped. Start it again in its app. If it does not start, choose the speaker again in that app.
+    [other] What played before ({ $source }) is stopped. Start it again yourself, in the Sonos app.
+   *[unknown] What played before is stopped. Start it again yourself, in the Sonos app.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, for example because it could not be read. { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unconfirmed = { $kind ->
+    [session] The speaker was asked to stop { $source }, but sonostune could not check that it did. If it is stopped, start it again in its app. If it does not start, choose the speaker again in that app.
+   *[other] The speaker was asked to stop what played, but sonostune could not check that it did. If it is stopped, start it again yourself, in the Sonos app.
+  }
+
+# Said after everything is put back, only when the speaker was seen to stop, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-stopped = { $kind ->
+    [queue] The queue is stopped.
+    [line-in] The line-in is stopped.
+    [radio] The radio is stopped.
+    [session] { $source } is stopped.
+    [other] What played before ({ $source }) is stopped.
+   *[unknown] What played before is stopped.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unchecked = { $kind ->
+    [session] The speaker was asked to stop { $source }, but sonostune could not check that it did.
+   *[other] The speaker was asked to stop what played, but sonostune could not check that it did.
+  }
 
 # { $secs } is a number of seconds.
 measure-log-silence = listening to the room for { $secs } s (silence)
@@ -2278,10 +2656,10 @@ measure-item-not-restored = { $what } NOT restored (is { $got }, was { $want })
 measure-item-unverified = { $what } unverified (couldn't read the speaker)
 
 # { $why } is the reason from the computer.
-measure-source-not-restored = NOT restored ({ $why }): switch it back in the Sonos app
+measure-source-not-restored = NOT restored ({ $why })
 
 # { $label } is the name of a source.
-measure-source-still = NOT restored (still on { $label }): switch it back in the Sonos app
+measure-source-still = NOT restored (still on { $label })
 
 # { $label } is the name of a source.
 measure-source-unverified = { $label } (unverified: couldn't read it back)
@@ -2485,6 +2863,17 @@ cli-tuning-asking = Asking { $room } for its room tuning. Nothing on the speaker
 
 # { $file } is a path.
 cli-tuning-saved = Saved to { $file }
+
+# { $room } is a room name.
+cli-tuning-watch-start = Listening to { $room } and the speakers bonded to it. Nothing on them is changed and they make no sound.
+
+# { $room } is a room name. { $why } is the reason from the computer.
+cli-tuning-watch-no-bonded = Couldn't read which speakers are bonded to { $room } ({ $why }). Listening to its main speaker only.
+
+# { $copy } is a path.
+cli-tuning-watch-unsaved-copy = Part of what came in could not be written to the watch file. We saved it in { $copy } instead. Keep that file.
+
+cli-tuning-watch-unsaved-shown = Part of what came in could not be saved in a file. It is shown below, so nothing is lost. Copy it to a safe place.
 
 # { $title } is the name of what plays. { $room } is a room name.
 cli-playing-on = playing { $title } on { $room }
@@ -2913,6 +3302,8 @@ cli-curve-quiet = too quiet to tell
 
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = { $changed } of { $total } bands changed by more than the measurement's own noise (±{ $db } dB, from playing the same setting twice)
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when too few bands moved to rule out luck.
+cli-curve-summary-chance = No clear change: { $changed } of { $total } bands moved by more than the measurement's own noise (±{ $db } dB), which is too few to rule out chance. Measure again: if the same bands move again, the change is real.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = overall level change { $db } dB
@@ -3022,7 +3413,7 @@ check-setup-room-new = { $room } is new.
 check-setup-pair-gone = The stereo pair in { $room } has come apart. Check both speakers, and put them together again in the Sonos app.
 check-setup-pair-new = { $room } is now a stereo pair.
 check-setup-surrounds-gone = The surround speakers of { $room } are gone. Check that they are plugged in and on.
-check-setup-surrounds-new = { $room } has surround speakers now.
+check-setup-surrounds-new = { $room } has surround speakers now. If you saved a Trueplay tuning for it before, run Trueplay again in the Sonos app, because the old one may not fit with them.
 check-setup-sub-gone = The sub of { $room } is gone. Check that it is plugged in and on.
 check-setup-sub-new = { $room } has a sub now.
 # { $rooms } is the names of the rooms whose UPnP setting is off, for example "Den and Attic".
@@ -3115,6 +3506,8 @@ playback-leader-unreadable = Couldn't read the room that leads the group, so not
 clock-nothing = Nothing to do for the clock rules right now.
 clock-past = That rule's time is over, so nothing was changed.
 clock-away = Couldn't reach the speaker, so a clock rule did not run. It is kept. Open sonostune at home to apply it now or skip it.
+# Said to the phone app when it asks for a minute of the day that does not exist. This should not happen in practice.
+clock-bad-minute = That is not a time of day. Open sonostune again and try again.
 clock-busy = Another sonostune is using this room, so a clock rule did not run. It is kept. Open sonostune to apply it now or skip it.
 # { $why } is the reason.
 clock-cant-keep = We couldn't keep a note of this: { $why } Free some space on the phone, then open sonostune.
@@ -3287,6 +3680,7 @@ share-imported-nothing = Saved '{ $name }'. This room has none of its settings, 
 qr-too-long = That profile is too long to fit in a code. Send its text instead.
 
 window-share-title = share a profile (copies its text and shows a code)
+window-phone-share-title = Share a profile
 window-share-tip = Copy this profile as a text you can send to someone
 # { $name } is the name of a profile.
 window-share-copied = Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.
@@ -3388,7 +3782,27 @@ recover-item-announce-volume = volume in { $room } { $level }
 recover-item-announce-source = what was playing
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
-recover-announce-start-by-hand = { $what } was playing before the announcement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue come back by themselves. Start it again in the Sonos app.
+recover-announce-start-by-hand = { $what } was playing before the announcement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
+
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is the plain name of where the speaker is now, for example "TV" or "queue". { $kind } is a key the program picks (tv, line-in, queue, radio or any other): keep the keys.
+recover-measure-start-by-hand = { $what } was playing before the measurement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue are selected again, and they may stay stopped. { $kind ->
+    [tv] The speaker is now set to { $now }.
+    [line-in] The speaker is now set to { $now }.
+    [queue] The speaker is now set to { $now }.
+    [radio] The speaker is now set to { $now }.
+   *[other] The speaker is now set to { $now }.
+  } Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
+
+# Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement. It follows the sentence that says the measurement ended early, so it does not say that again.
+recover-measure-stopped = If music was playing, it was stopped for the quiet part, and it stays stopped. Start it again yourself, in the Sonos app. If it is music from an app like Spotify, start it in that app. If it does not start, choose the speaker again in that app.
+
+# Said after a measurement was cut short during the noise, when the speaker is on its source again but it is not started. { $kind } is a key the program picks (queue, line-in, radio, or any other): keep the keys.
+recover-measure-source-stopped = { $kind ->
+    [queue] The queue is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.
+    [line-in] The line-in is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.
+    [radio] The radio is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.
+   *[other] What played before is selected again, but it is not started. If it was playing, start it again yourself, in the Sonos app.
+  }
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = the volume in { $room } was { $volume }
@@ -3482,7 +3896,7 @@ announce-cant-check-volume = Couldn't check the volume of { $room }. Look at it 
 announce-changed = Someone started something else in { $room } while the announcement played, so we left it alone.
 
 # { $room } is a room name, { $label } what it played and { $why } the reason from the speaker.
-announce-not-back-source = { $room } did not go back to { $label } ({ $why }). Start it again in the Sonos app.
+announce-not-back-source = { $room } did not go back to { $label } ({ $why }). Start it again in the Sonos app. If it is music from an app like Spotify and it does not start, choose the speaker again in that app.
 
 # { $room } is a room name.
 announce-still-ours = { $room } still holds the announcement. Press stop, then start your music in the Sonos app.
@@ -3591,11 +4005,23 @@ backup-alarms-unread = The alarms could not be read, so they are not in the back
 backup-pins-unread = The pinned rooms could not be read, so they are not in the backup.
 backup-rules-unread = The automatic rules could not be read, so they are not in the backup.
 # { $command } is a command to type. Keep it exactly as it is.
-backup-saved = Saved { $file }: { $rooms } rooms, { $profiles } profiles and { $alarms } alarms. Put it back with: { $command }
+backup-saved = Saved { $file }: { $rooms ->
+    [one] { $rooms } room
+   *[other] { $rooms } rooms
+  }, { $profiles ->
+    [one] { $profiles } profile
+   *[other] { $profiles } profiles
+  } and { $alarms ->
+    [one] { $alarms } alarm
+   *[other] { $alarms } alarms
+  }. Put it back with: { $command }
 backup-some-missing = The backup was saved, but not everything could be read (see above). Fix that, then make a new backup.
 
 # One setting of one room. { $from } and { $to } are the old and the new value.
 backup-line-set = { $room }: { $name } from { $from } to { $to }
+# A setting of one room that is off now and stays off, but the backup kept another level for it (speech enhancement keeps
+# one while it is off). { $name } is the setting.
+backup-line-speech-level = { $room }: { $name } stays off, and gets back the level the backup kept
 # { $summary } is one alarm in words: its time, days, volume and room.
 backup-line-alarm = Add the alarm: { $summary }
 # { $summary } is one alarm in words. { $plays } is what it played, for example a playlist name.
@@ -3680,6 +4106,9 @@ backup-join-skipped = { $room } was not joined to { $lead } because { $lead }'s 
 
 cli-restore-ask = Put these back? Type yes to go ahead:
 cli-restore-cancelled = Nothing was changed.
+# { $name } is the name of a profile. The person types yes to go ahead: keep the word yes as it is.
+cli-remove-ask = Remove the profile '{ $name }'? You can't get it back. Type yes to go ahead:
+cli-remove-cancelled = Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
 cli-restore-stopping = Stopping. What was written is being put back. If you press Ctrl-C again now, it waits until everything is put back, so the rooms are not left half changed.
@@ -4039,7 +4468,9 @@ window-suggest-tried = Tried it: { $change }. Measure again to see what changed,
 suggest-old = This measurement is from an older version of sonostune and does not say where the sub, bass and treble were, so a suggestion from it could be wrong.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = The sound is { $db } dB quieter than the rest around { $hz } Hz at the spot where you measured. A narrow dip like this is usually the room, and more bass barely fills it, so the dials are left alone. Try moving the speaker or your seat a little, then measure again.
-suggest-rolloff = The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+suggest-rolloff = The top of the sound is { $db } dB quieter than the rest, most of all around { $hz } Hz. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-bright = The top of the sound is { $db } dB louder than the rest, most of all around { $hz } Hz. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Nothing to suggest from this measurement.
 # { $room } is the name of the room.
@@ -4096,6 +4527,8 @@ subfit-winner-now = The sub is already at the flattest level, { $level }. Nothin
 
 # { $flag } is an option: keep it as it is.
 subfit-no-winner = No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or measure again with more rounds ({ $flag }).
+# { $low } and { $high } are sub levels, for example "+2". Said when the flattest level depends on how much the microphone is taken to roll off in the bass.
+subfit-mic-may-explain = No clear winner. Which level looks flattest depends on how much the microphone rolls off in the bass, and a computer or phone microphone can explain that. The flattest level lies somewhere between { $low } and { $high }. More rounds will not change that, so trust your ears.
 
 # { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
 subfit-too-few = The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the microphone closer to the sub, or measure a little louder ({ $flag }), then try again.
@@ -4158,6 +4591,11 @@ demo-no-hold = The demo can't wait for hours. Leave out --for to try the profile
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
+# { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
+blind-too-few-rounds = { $rounds ->
+    [one] { $rounds } round is too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+   *[other] { $rounds } rounds are too few: with so few, even every answer going the same way can happen by luck, so the test could not tell you anything. Pick a number from { $min } to { $max }, then try again.
+  }
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = { $name } can't be compared this way. These can: { $list }. Pick one of them, for example { $command }. The words to type are in { $help }. Then try again.
 # { $name } is a setting that is on or off.
@@ -4199,6 +4637,11 @@ blind-tally = Votes for { $first }: { $first_votes }. Votes for { $second }: { $
 blind-winner = You preferred { $name } at { $value }.
 blind-no-winner-stopped = You stopped early, so there is no winner.
 blind-no-winner-tie = It was a tie, so there is no winner.
+# { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when that many votes are too few to rule out luck.
+blind-no-preference = { $of ->
+    [one] No clear preference. { $votes } of { $of } vote went to { $value }, which is too few to rule out luck. Run the test again, or trust your ears.
+   *[other] No clear preference. { $votes } of { $of } votes went to { $value }, which is too few to rule out luck. Run the test again, or trust your ears.
+  }
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = { $name } stays at { $value }. To go back to { $was }, run { $command }.
 # { $name } is a setting and { $was } the value it is back to.
@@ -4343,6 +4786,8 @@ soft-no-number = The speaker did not say which number the alarm got, so sonostun
 soft-not-kept = The alarm was not made, because sonostune couldn't keep the soft alarm ({ $why }). Make sure sonostune may write to its settings folder, then try again.
 # { $why } is the reason from the computer. { $id } is the number of an alarm. { $command } is a command, shown as it is.
 soft-not-kept-alarm-stays = Sonostune couldn't keep the soft alarm ({ $why }), and the alarm it made (number { $id }) could not be taken away again. It rings at a lower volume than you asked for. To remove it, run: { $command }
+# The alarm was taken away again because another sonostune held the list of soft alarms for too long.
+soft-list-busy = The alarm was not made, because another copy of sonostune was changing the list of soft alarms just then. Wait a moment and try again.
 # { $asked } is the volume that was asked for. { $level } is the volume the alarm climbs to. { $room } is a room name.
 soft-capped = { $room } has a volume ceiling of { $level }, so the alarm climbs to { $level } and not to { $asked }.
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
@@ -4369,7 +4814,7 @@ soft-log-interrupted = An alarm started in { $room } while music was playing at 
 
 window-section-announce = say something
 window-announce-hint = Type what the speaker should say, or play a sound file. The music comes back afterwards.
-window-announce-text-hint = What should it say?
+window-announce-text-hint = Your message
 window-announce-say = say it
 # Shown on the greyed out say button when no words are typed yet.
 window-announce-say-tip = Type what the speaker should say first.
@@ -4465,6 +4910,8 @@ alarm-with-soft = --with and --soft can't be used together yet. Pick one for thi
 alarm-with-not-kept = The alarm was not made, because sonostune couldn't keep the grouping ({ $why }). Make sure sonostune may write to its settings folder, then try again.
 # { $why } is the reason from the computer. { $command } is a command, shown as it is.
 alarm-with-not-kept-alarm-stays = Sonostune couldn't keep the grouping ({ $why }), and the alarm it made could not be taken away again. It rings in its own room only. To see it, run: { $command }
+# The alarm was taken away again because another sonostune held the rules file for too long.
+alarm-with-list-busy = The alarm was not made, because another copy of sonostune was changing the rules just then. Wait a moment and try again.
 # { $command } is a command, shown as it is.
 alarm-with-runs = The rooms only join while sonostune runs the rules, so keep { $command } running on a computer that stays on. If it isn't running, the alarm only rings in the rooms that happen to be grouped with it then.
 # { $room } is the room of the alarm.
@@ -4521,7 +4968,7 @@ cli-with-last = --with takes every word after it as a room, so put it last, afte
 window-section-seats = seats
 window-seats-what = the same room at different seats
 # Said when fewer than two seats are measured. There is no command in it.
-window-seats-few = To compare seats, measure at least two. Press "measure the room", type a name for the seat in the box, sit where you listen and measure. Then move the computer to the next seat, give that seat another name and measure again.
+window-seats-few = To compare seats, measure at least two. Press "measure the room", type a name for the seat in the box, sit where you listen and measure. Then move to the next seat, give that seat another name and measure again.
 # { $name } is the name of a seat. { $vol } is the volume the noise played at, a number. { $when } is the date and time of the measurement.
 window-seats-line = { $name } was measured at volume { $vol }, { $when }.
 # Button: read the saved seats again.
@@ -4599,8 +5046,8 @@ window-blind-ok = ok
 # Button: hide the result of the last test.
 window-blind-close = close
 # { $name } is a setting. { $value } is what it is now and { $was } what it was.
-window-blind-kept = { $name } stays at { $value }. To go back to { $was }, press undo at the bottom of the window.
-window-blind-lost = The listening test stopped without an answer. Your setting may still be switched. Look at it in the window and set it back by hand, then try again.
+window-blind-kept = { $name } stays at { $value }. To go back to { $was }, press undo.
+window-blind-lost = The listening test stopped without an answer. Your setting may still be switched. Look at it in sonostune and set it back by hand, then try again.
 # Said on a button that is off because a blind listening test has the room.
 window-measure-blind-busy = A blind test is using this room. Finish or stop it first, then try again.
 
@@ -4774,3 +5221,206 @@ service-install-unsteady-build = Careful: sonostune is in a build folder. A new 
 
 # Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
 service-asking = Asking the background service to make room. One moment.
+
+# The service looks at who answers at a room's address before it changes anything (#244). { $room } is a room name.
+guard-other-speaker = Another speaker answers where { $room } used to be, so nothing is changed there.
+# { $room } is a room name.
+guard-not-confirmed = { $room } did not say which speaker it is, so nothing is changed there for now.
+# { $room } is a room name.
+guard-room-not-found = Sonostune could not check which speaker { $room } is, so nothing is changed there. Check that it is on and on the same Wi-Fi.
+# { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
+recover-other-speaker = Sonostune changed the sound in { $room } and stopped before it was put back. Another speaker answers where { $room } used to be, so nothing was put back. What it changed is kept, and it is put back as soon as { $room } answers there again. Open the sonostune window, or type { $command }, so that sonostune finds { $room } again.
+# { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
+service-moved = Another speaker answers where { $room } used to be, so the background service changes nothing there. It looks for { $room } by itself. If that does not work, open the sonostune window, or type { $command }.
+# What the background service could not put back, shown until a person has seen it. { $room } is a room name.
+# { $age } is a length of time made by the recover-age messages, for example "3 days". { $held } says what was changed, for example "sub was 4".
+service-left-old = { $room }: sonostune changed the sound { $age } ago, and could not put it back. It had changed: { $held }. That is too long ago to put anything back by itself, so { $room } stays as it is. Open the Sonos app and set { $room } the way you want it.
+# { $room } is a room name.
+service-left-unusable = { $room }: sonostune had saved what it changed, but that could not be read, so nothing was put back. If the sound in { $room } is not how you left it, open the Sonos app and check it.
+# { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
+service-left-moved = { $room }: another speaker answers where { $room } used to be, and sonostune could not find where { $room } is now. The background service changes nothing there until it does. Open the sonostune window, or type { $command }, so that it looks for your rooms again. If sonostune had changed the sound in { $room }, check it in the Sonos app.
+# The title above the list of what the background service needs a person to look at (what it could not put back, a room it could not find). In the window and in the status.
+service-left-title = The background service needs you to look at this:
+# In the status, below the list. It is shown once.
+service-left-once = This is shown once. It is gone the next time you look.
+# The button in the window that takes one of these away.
+window-service-left-ok = Got it
+# { $room } is a room name.
+recover-left-not-kept = Sonostune could not save a message for you about { $room }. The disk may be full, or sonostune may not be allowed to write in its settings folder. Free some space or check the rights of that folder. Sonostune keeps what it found and tries again by itself.
+# { $room } is a room name. The message could not be kept only because another sonostune was using the list at that moment.
+recover-left-busy = Sonostune could not save a message for you about { $room } just now, because another sonostune was using the list. Nothing is lost. Sonostune keeps what it found and tries again by itself in a moment. If this keeps happening, close the other sonostune windows and commands.
+# Shown in the window when pressing the Got it button did not work.
+service-left-not-cleared = Sonostune could not take that message away, so it stays. Try again in a moment. If it keeps failing, check that sonostune may write in its settings folder.
+# Playing, when nothing plays: the title.
+window-play-idle = Nothing is playing
+# Playing, when nothing plays: what to do.
+window-play-idle-hint = Start a favourite or play something from the Sonos app. It shows up here.
+# Playing, while the TV is the source: the title in place of a song.
+window-play-tv = TV sound
+# Said under the room name on Playing after a profile was applied. { $name } is the name of the profile. Undo stands beside it.
+window-profile-changed = Sound changed to { $name }.
+# Playing, when the speaker went away: the action next to the sentence that says so.
+window-lost-choose = Choose another room
+# Playing, on the TV page: opens what to check when the TV sends no sound or less than it could.
+window-tv-check = No sound? What to check
+
+## The phone's pages under More (#284)
+
+# The names over the three groups of rows in More on the phone. Short: they are labels.
+window-phone-group-speaker = speaker
+
+window-phone-group-app = this app
+
+window-phone-group-measure = measure
+
+# The word at the right of the Alarms row in More. { $count } is how many alarms are on.
+window-phone-more-alarms-on = { $count ->
+    [0] All off
+   *[other] { $count } on
+  }
+
+# The word at the right of the Alarms row in More when the speaker has no alarms at all.
+window-phone-more-alarms-none = None
+
+# The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
+window-phone-more-rules = { $count ->
+    [one] { $count } rule
+   *[other] { $count } rules
+  }
+
+# The name of the page that measures the room, and of its row in More. Short: it is a label.
+window-phone-measure = measure the room
+
+# The name of the page where the language is chosen, and of its row in More. Short: it is a label.
+window-phone-language = language
+
+window-phone-language-tip = Choose the language of sonostune.
+
+# The name of the page that says a message out loud in the room, and of its row in More. Short: it is a label.
+window-phone-say = say something
+
+window-phone-say-tip = Let the speaker say a message out loud, then bring the music back.
+
+# The way back at the top of the seats page and the blind test page: the name for a screen reader.
+window-phone-back-to-measure = Back to Measure the room
+
+# What a screen reader hears for the Remove beside an alarm. { $time } is the time of the alarm, like 07:30.
+window-phone-alarm-remove-about = Remove the alarm at { $time }
+
+# The title of the question before an alarm is removed.
+window-phone-alarm-remove-title = Remove this alarm?
+
+# The question before an alarm is removed. { $alarm } is its time and days, like 07:30, weekdays.
+window-phone-alarm-remove-question = Remove the alarm of { $alarm }? You can't get it back.
+
+# The name over the form for a new alarm on the phone, and the names of its fields. Short: they are labels.
+window-phone-alarm-new = new alarm
+
+window-phone-alarm-time = time
+
+window-phone-alarm-days = days
+
+window-phone-alarm-plays = what plays
+
+window-phone-alarm-with = also rings in
+
+# The favourites page on the phone when the speaker has none.
+window-phone-favourites-none = No favourites yet. Add some in the Sonos app, then come back.
+
+# What a screen reader hears for the Play beside a favourite. { $title } is the name of the favourite.
+window-phone-favourite-play-about = Play { $title }
+
+# The name over the list of automatic rules on the phone. Short: it is a label.
+window-phone-auto-rules = rules
+
+# The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
+window-phone-auto-none = No rules yet. Rules for the TV and for music are made in the window on a computer.
+
+# A rule of the automatic profiles that this speaker can never fire. { $rule } is the rule in words.
+window-phone-auto-rule-never = { $rule } (never fires)
+
+# What a screen reader hears for the Remove beside a clock rule. { $rule } is the rule in words.
+window-phone-auto-remove-about = Remove the rule { $rule }
+
+# The title of the question before a clock rule is removed.
+window-phone-auto-remove-title = Remove this rule?
+
+# The question before a clock rule is removed. { $rule } is the rule in words.
+window-phone-auto-remove-question = Remove the rule { $rule }? You can't get it back.
+
+# What a screen reader hears for the Apply now beside a clock rule that did not run. { $rule } is the rule in words.
+window-phone-clock-apply-about = Apply the rule { $rule } now
+
+# What a screen reader hears for the Got it beside a clock rule that did not run and is over. { $rule } is the rule in words.
+window-phone-clock-dismiss-about = Got it, the rule { $rule } is over
+
+# The name over the form for a new clock rule on the phone, and the names of its two time fields. Short: they are labels.
+window-phone-clock-new = new clock rule
+
+window-phone-clock-from = from
+
+window-phone-clock-to = to
+
+# The first choice on the language page of the phone: follow the phone's own language.
+window-phone-language-auto = same as the phone
+
+# The line on the language page of the phone.
+window-phone-language-hint = Pick the language. It takes effect the next time sonostune starts. To start it again, close the app (swipe it away in your recent apps) and open it again.
+
+# The check page on the phone when the check did not finish.
+window-phone-check-failed = The check did not finish. Go back, then open Check my system again.
+
+# The line over the report on the check page of the phone.
+window-phone-check-hint = This is what would be copied. Nothing leaves this phone until you choose "copy report".
+
+# The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
+window-phone-say-loud-here = This plays out loud in { $room }.
+
+# The same, when every room is picked.
+window-phone-say-loud-everywhere = This plays out loud in every room.
+
+# The line under it: what to type, and that the music comes back.
+window-phone-say-hint = Type what the speaker should say. Nothing plays until you press "say it". The music comes back afterwards.
+
+# The name over the choice between this room and every room. Short: it is a label.
+window-phone-say-where = where
+
+# The say something page on a device that has no voice to read a message with.
+window-phone-say-no-voice = This device has no voice to read a message yet. Nothing here plays or changes.
+
+# The seats page and the blind test page in the demo, which has no measurements and plays no test.
+window-phone-demo-no-measuring = The demo has no measurements and no blind test. With a real speaker, they are here.
+
+# The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
+window-phone-replace-question = { $notice } Play { $title } now?
+
+# Said after the phone's language page is set back to following the phone.
+window-phone-language-restart-auto = Saved. Close sonostune and open it again to use the language of this phone.
+
+# Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
+auto-rule-changed = That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.
+
+# The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
+check-file-server-phone = Playing a file from this phone was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.
+# { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
+check-tried-sources-phone = { $count ->
+    [one] We asked from { $count } network connection on this phone: { $sources }.
+   *[other] We asked from { $count } network connections on this phone: { $sources }.
+  }
+check-tried-sources-unknown-phone = We could not read the list of network connections on this phone, so we asked from the ones the system picked.
+check-tried-failed-phone = The search could not start on this phone. Check that sonostune is allowed to use the network, then run the check again.
+check-vpn-phone = A VPN may be on. A VPN keeps this phone apart from the speakers. Turn it off and run the check again.
+check-hint-network-phone = { "  * " }Is this phone on the same Wi-Fi network as the speaker? Mobile data can't reach it, and a guest network or a VPN keeps them apart.
+check-hint-address-phone = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In sonostune, choose "back" and type the address in the box under the problem.
+
+# The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
+window-phone-favourites-intro = Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs.
+
+# The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
+window-phone-more-lost = The dimmed rows work again when the speaker is back.
+
+# The line of a running blind test on the phone. { $round } is the round, { $rounds } how many there are.
+window-phone-blind-round = Round { $round } of { $rounds }. Press A or B to hear it, then say which you like.
+
+# The button on the favourites page of the phone that reads the list from the speaker again.
+window-phone-favourites-reload = Read the list again

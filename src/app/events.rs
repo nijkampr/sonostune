@@ -264,6 +264,38 @@ mod tests {
         (c, n)
     }
 
+    /// Wait (not for ever) until the test's condition holds.
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !f() {
+            assert!(Instant::now() < until, "gave up waiting until {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Like `session`, but nothing waits for a fixed time: the change starts once the watcher has made its first reading, and the
+    /// run goes on until `done` says what was said is enough (and a little longer, to see that nothing is said twice). A busy
+    /// computer that is slow to run the watcher makes this slower and never makes it fail.
+    fn session_until(sp: &Arc<FakeSpeaker>, events: &FakeEvents, act: impl FnOnce(&FakeSpeaker, &FakeEvents), done: impl Fn(&[Change]) -> bool) -> Vec<Change> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let changes = Arc::new(Mutex::new(Vec::new()));
+        let handle = {
+            let (sp, events, stop, changes) = (sp.clone(), events.clone(), stop.clone(), changes.clone());
+            std::thread::spawn(move || {
+                let mut w = Watcher::start_with(Arc::new(events), ticking(&stop), stop.clone());
+                run(&sp, None, &mut w, &stop, TIMING, &mut |c, _| { changes.lock().unwrap().push(c.clone()); true }, &mut |_| {}).unwrap();
+            })
+        };
+        wait_for("the watcher made its first reading", || sp.reads() >= 1);
+        act(sp, events);
+        wait_for("what the test expects was said", || done(&changes.lock().unwrap()));
+        std::thread::sleep(Duration::from_millis(100));
+        stop.store(true, Ordering::SeqCst);
+        handle.join().unwrap();
+        let said = changes.lock().unwrap().clone();
+        said
+    }
+
     #[test]
     fn a_volume_change_after_a_notice_is_one_change() {
         let sp = Arc::new(FakeSpeaker::new());
@@ -355,14 +387,16 @@ mod tests {
     fn a_reading_that_fails_after_a_notice_is_tried_again_without_another_notice() {
         let sp = Arc::new(FakeSpeaker::new());
         let events = FakeEvents::new(Duration::from_secs(600));
-        let (changes, _) = session(&sp, &events, |sp, ev| {
+        let changes = session_until(&sp, &events, |sp, ev| {
+            let before = sp.reads();
             sp.edit(|s| s.volume = 7);
             sp.fail_reads(true);
             ev.notify();
-            std::thread::sleep(Duration::from_millis(60));
+            // the watcher read after the notice and the reading failed
+            wait_for("a reading failed", || sp.reads() > before);
             // no second notice: the change is still said once the speaker answers again
             sp.fail_reads(false);
-        });
+        }, |said| said.contains(&Change::Volume(7)));
         // a short outage may or may not be long enough to count as not answering: the change is what matters
         let said: Vec<Change> = changes.into_iter().filter(|c| !matches!(c, Change::Reachable(_))).collect();
         assert_eq!(said, vec![Change::Volume(7)], "said once, after the speaker answered again");

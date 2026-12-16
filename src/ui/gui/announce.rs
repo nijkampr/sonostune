@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use super::panel::direct;
-use super::theme::{mono, mono_sized, section, toggle, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono_sized, section, toggle, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -24,6 +24,12 @@ use crate::adapters::voice::SystemVoice;
 use crate::app::announce::{self, Report, LONGEST_MESSAGE};
 use crate::app::ports::{Device, MediaHost, QueueSpeaker, Store, Voice};
 use crate::i18n::msg;
+
+/// Can this device turn a message into a sound? A phone has no voice for it yet: the page says so, and nothing is played or changed.
+fn can_speak() -> bool {
+    use crate::adapters::voice::{ways, Os};
+    !ways(Os::here(), std::path::Path::new("message.txt"), std::path::Path::new(".")).is_empty()
+}
 
 /// The lowest volume the slider starts at, so an announcement can't be silent by accident.
 const MIN_OWN_VOLUME: i64 = 5;
@@ -130,6 +136,10 @@ pub(super) struct Announcer {
     ctx: egui::Context,
     job: Job,
     text: String,
+    /// Only for a picture (SONOSTUNE_LOOK `saying`): the running announcement is made up.
+    picture_run: bool,
+    /// Can this device turn a message into a sound? A test puts its own answer here.
+    voice: fn() -> bool,
     everywhere: bool,
     volume: Option<i64>,
     run: Option<Run>,
@@ -147,7 +157,7 @@ impl Announcer {
     }
 
     pub(super) fn with_job(ctx: &egui::Context, job: Job) -> Announcer {
-        Announcer { ctx: ctx.clone(), job, text: String::new(), everywhere: false, volume: None, run: None, last: None, ask: None, said: Vec::new() }
+        Announcer { ctx: ctx.clone(), job, text: String::new(), picture_run: false, voice: can_speak, everywhere: false, volume: None, run: None, last: None, ask: None, said: Vec::new() }
     }
 
     pub(super) fn state(&self) -> State {
@@ -168,6 +178,33 @@ impl Announcer {
     /// slider, the fades and the profiles stay grey for that time (#223). The same moment the window waits for on close.
     pub(super) fn holds_room(&self) -> bool {
         self.running()
+    }
+
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `saying` shows the page while an announcement runs.
+    pub(super) fn for_a_picture(&mut self, looks: &[String]) {
+        let saying = looks.iter().any(|l| l == "saying");
+        if saying && self.run.is_none() {
+            self.pretend_running(true);
+            self.picture_run = true;
+        } else if !saying && std::mem::take(&mut self.picture_run) {
+            self.pretend_running(false);
+        }
+    }
+
+    /// The words typed in the box (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_text(&mut self, text: &str) {
+        self.text = text.to_string();
+    }
+
+    /// Make the announcement hold the room, as one that is running does, without starting one (tests of the window around it). The channel
+    /// is left open on purpose: a worker that has ended would end the hold at the next draw.
+    pub(super) fn pretend_running(&mut self, on: bool) {
+        self.run = on.then(|| {
+            let (tx, rx) = channel();
+            std::mem::forget(tx);
+            Run { stop: Arc::new(AtomicBool::new(false)), over: Arc::new(AtomicBool::new(false)), rx }
+        });
     }
 
     /// Start a request. Nothing starts while another announcement runs.
@@ -257,7 +294,7 @@ impl Announcer {
                 let stopping = self.state() == State::Stopping;
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(mono(if stopping { msg!("window-announce-stopping") } else { msg!("window-announce-working") }).color(PAPER));
+                    ui.label(prose(if stopping { msg!("window-announce-stopping") } else { msg!("window-announce-working") }).color(PAPER));
                     if ui.add_enabled(!stopping, egui::Button::new(mono_sized(msg!("window-announce-stop"), 11.5).color(PAPER))).clicked() {
                         self.stop();
                     }
@@ -266,8 +303,8 @@ impl Announcer {
             }
             State::Idle => {}
         }
-        ui.label(mono_sized(msg!("window-announce-hint"), 10.0).color(MUTED));
-        ui.add(egui::TextEdit::singleline(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(f32::INFINITY));
+        ui.label(prose_sized(msg!("window-announce-hint"), 12.0).color(MUTED));
+        ui.add(super::theme::line_edit(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(f32::INFINITY));
         ui.horizontal(|ui| {
             if toggle(ui, &msg!("window-announce-here"), !self.everywhere).clicked() {
                 self.everywhere = false;
@@ -302,7 +339,71 @@ impl Announcer {
             }
         });
         if let Some(hint) = wait.and_then(Wait::hint) {
-            ui.label(mono_sized(hint, 10.0).color(MUTED));
+            ui.label(prose_sized(hint, 12.0).color(MUTED));
+        }
+    }
+
+    /// The page on the phone, under the heading the window keeps at the top. It says first that this plays out loud and where, and nothing
+    /// starts until "say it" is pressed. A phone has no sound file to pick, and a device with no voice says so up front.
+    pub(super) fn phone_ui(&mut self, ui: &mut egui::Ui, wait: Option<Wait>, held_back: bool, room: &str, room_volume: i64, ceiling: Option<i64>) {
+        use super::phone_widgets as w;
+        match self.state() {
+            State::Running | State::Stopping => {
+                let stopping = self.state() == State::Stopping;
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.add(egui::Label::new(prose(if stopping { msg!("window-announce-stopping") } else { msg!("window-announce-working") }).color(PAPER)).wrap());
+                });
+                ui.add_space(8.0);
+                // the stop button is the first thing on the page while it plays, never under anything
+                if ui.add_enabled_ui(!stopping, |ui| w::button(ui, &msg!("window-announce-stop"))).inner.clicked() {
+                    self.stop();
+                }
+                return;
+            }
+            State::Idle => {}
+        }
+        let loud = if self.everywhere { msg!("window-phone-say-loud-everywhere") } else { msg!("window-phone-say-loud-here", room = room) };
+        ui.add(egui::Label::new(prose(loud).color(PAPER)).wrap());
+        ui.add_space(4.0);
+        ui.label(prose_sized(msg!("window-phone-say-hint"), 12.0).color(MUTED));
+        ui.add_space(12.0);
+        let wide = ui.available_width();
+        ui.add(super::theme::line_edit(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
+        ui.add_space(8.0);
+        let places = [msg!("window-announce-here"), msg!("window-announce-everywhere")];
+        if let Some(i) = w::choices(ui, &msg!("window-phone-say-where"), &places, usize::from(self.everywhere)) {
+            self.everywhere = i == 1;
+        }
+        ui.add_space(4.0);
+        let own = self.volume.is_some();
+        if w::switch(ui, &msg!("window-announce-own-volume"), own).on_hover_text(msg!("window-announce-volume-tip")).clicked() {
+            self.volume = if own { None } else { Some(own_volume_start(room_volume, ceiling)) };
+        }
+        match &mut self.volume {
+            Some(v) => {
+                w::slider(ui, &msg!("window-section-volume"), v, 0, 100, &|v| v.to_string());
+            }
+            None => {
+                ui.label(prose_sized(msg!("window-announce-room-volume"), 12.0).color(MUTED));
+            }
+        }
+        ui.add_space(12.0);
+        // held back (a measurement runs, the speaker is gone): the button that starts one is dimmed, Stop above is never
+        let can = wait.is_none() && !held_back;
+        let speaks = (self.voice)();
+        let words = self.text.trim().to_string();
+        let say = ui.add_enabled_ui(can && speaks && !words.is_empty(), |ui| w::button(ui, &msg!("window-announce-say"))).inner;
+        let say = if can && speaks && words.is_empty() { say.on_disabled_hover_text(msg!("window-announce-say-tip")) } else { say };
+        if say.clicked() {
+            self.begin(self.request(What::Words(words)));
+        }
+        if !speaks {
+            ui.add_space(6.0);
+            ui.label(prose_sized(msg!("window-phone-say-no-voice"), 12.0).color(MUTED));
+        } else if let Some(hint) = wait.and_then(Wait::hint) {
+            ui.add_space(6.0);
+            ui.label(prose_sized(hint, 12.0).color(MUTED));
         }
     }
 
@@ -430,6 +531,27 @@ mod tests {
             }
             Outcome::Done(Report { heard: vec!["Kitchen".into()], stopped: true, ..Report::default() })
         })
+    }
+
+    #[test]
+    fn without_a_voice_the_say_button_does_nothing_and_the_page_says_why() {
+        use crate::ui::gui::phone::narrow;
+        for (voice, starts) in [(true, 1), (false, 0)] {
+            let started = Arc::new(AtomicUsize::new(0));
+            let mut a = Announcer::with_job(&egui::Context::default(), plays_until_stopped(started.clone()));
+            a.voice = if voice { || true } else { || false };
+            a.pretend_text("Dinner is ready");
+            let window = narrow::Window::new();
+            let draw = |a: &mut Announcer, ui: &mut egui::Ui| a.phone_ui(ui, None, false, "Den", 20, None);
+            let frame = window.frame(vec![], &mut |ui| draw(&mut a, ui));
+            assert_eq!(frame.text.contains("no voice"), !voice, "{}", frame.text);
+            let say = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("say it")).expect("the say button").0.center();
+            window.tap(say, &mut |ui| draw(&mut a, ui));
+            assert!(until(|| started.load(Ordering::SeqCst) == starts || voice));
+            thread::sleep(Duration::from_millis(100));
+            assert_eq!(started.load(Ordering::SeqCst), starts, "voice {voice}");
+            a.pretend_running(false);
+        }
     }
 
     fn drained(a: &mut Announcer) -> Vec<Result<String, String>> {

@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore, BackupFiles};
+use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningLog, TuningStore, WatchFile, BackupFiles};
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::note::Note;
@@ -29,6 +29,8 @@ pub struct FakeSpeaker {
     now: Mutex<NowPlaying>,
     actions: Mutex<Vec<String>>,
     fail_buttons: AtomicBool,
+    /// Writing a speech level kept while off fails after the switch went off, as a lost packet would leave it.
+    fail_level_write: AtomicBool,
     upnp_off: AtomicBool,
     cut_buttons: AtomicBool,
     /// Play is accepted and the speaker stays stopped (it never fetched what it was given).
@@ -65,6 +67,11 @@ pub struct FakeSpeaker {
     volume_at_join: Mutex<Vec<(String, i64)>>,
     /// Stopping answers yes and does nothing.
     ignore_stop: AtomicBool,
+    ignore_set_media: AtomicBool,
+    /// A stop also silences the TV input, as a speaker that drops the HDMI sound would.
+    stop_silences_tv: AtomicBool,
+    /// The TV format can't be read while the speaker is stopped.
+    fail_format_when_stopped: AtomicBool,
     /// The next volume set on this room applies and then fails (or panics).
     break_volume: Mutex<Option<(String, bool)>>,
     /// When the broken volume set has happened, reading volumes fails too.
@@ -103,6 +110,8 @@ pub struct FakeSpeaker {
     queue_current: AtomicUsize,
     refuse_edits: AtomicBool,
     fail_media: AtomicBool,
+    /// Settings whose read fails inside `read` while the rest answers (the speaker has them; this one call failed).
+    unread: Mutex<Vec<Setting>>,
     /// From this call of `set_media` on (counted from 1) it is refused; 0 means never.
     fail_set_media_from: AtomicUsize,
     set_media_calls: AtomicUsize,
@@ -139,6 +148,8 @@ pub struct FakeSpeaker {
     refuse_queue: AtomicBool,
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
+    silent: AtomicBool,
+    reached: Mutex<Vec<String>>,
     /// The volume of the other rooms of the house, by unit id (this room's own is in `state`).
     room_volumes: Mutex<BTreeMap<String, i64>>,
     /// The volume of each room when the group last made a snapshot, by unit id.
@@ -260,6 +271,7 @@ impl FakeSpeaker {
             now: Mutex::new(NowPlaying { uri: tv.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Tv)),
             actions: Mutex::new(Vec::new()),
             fail_buttons: AtomicBool::new(false),
+            fail_level_write: AtomicBool::new(false),
             upnp_off: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
             stays_stopped: AtomicBool::new(false),
@@ -282,6 +294,9 @@ impl FakeSpeaker {
             volume_history: Mutex::new(Vec::new()),
             volume_at_join: Mutex::new(Vec::new()),
             ignore_stop: AtomicBool::new(false),
+            ignore_set_media: AtomicBool::new(false),
+            stop_silences_tv: AtomicBool::new(false),
+            fail_format_when_stopped: AtomicBool::new(false),
             break_volume: Mutex::new(None),
             reads_fail_after_break: AtomicBool::new(false),
             scripted: Mutex::new(std::collections::VecDeque::new()),
@@ -307,6 +322,7 @@ impl FakeSpeaker {
             queue_current: AtomicUsize::new(0),
             refuse_edits: AtomicBool::new(false),
             fail_media: AtomicBool::new(false),
+            unread: Mutex::new(Vec::new()),
             fail_set_media_from: AtomicUsize::new(0),
             set_media_calls: AtomicUsize::new(0),
             fail_plays: AtomicUsize::new(0),
@@ -332,6 +348,8 @@ impl FakeSpeaker {
             refuse_library: AtomicBool::new(false),
             refuse_queue: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
+            silent: AtomicBool::new(false),
+            reached: Mutex::new(Vec::new()),
             room_volumes: Mutex::new(BTreeMap::new()),
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
@@ -353,6 +371,14 @@ impl FakeSpeaker {
     pub fn nobody_answers(&self) {
         self.identities.lock().unwrap().clear();
     }
+    /// The addresses that changes to other rooms were sent to, as "method address", in order.
+    pub fn reached(&self) -> Vec<String> {
+        self.reached.lock().unwrap().clone()
+    }
+    /// Nothing answers at this speaker's own address (for the check of who is there).
+    pub fn go_silent(&self, on: bool) {
+        self.silent.store(on, Ordering::SeqCst)
+    }
     /// The device at `address` answers as unit `uuid`.
     pub fn knows(&self, address: &str, uuid: &str) {
         self.identities.lock().unwrap().insert(address.into(), uuid.into());
@@ -360,6 +386,10 @@ impl FakeSpeaker {
     /// Put `n` tracks of someone else's in the queue already.
     pub fn fill_queue(&self, n: usize) {
         *self.queue.lock().unwrap() = (0..n).map(|i| QueueEntry { uri: format!("x-file-cifs://nas/old/{i}.mp3"), info: TrackInfo { title: format!("Old {i}"), ..Default::default() } }).collect();
+    }
+    /// The same, with an artist on each track.
+    pub fn fill_queue_by(&self, n: usize, artist: &str) {
+        *self.queue.lock().unwrap() = (0..n).map(|i| QueueEntry { uri: format!("x-file-cifs://nas/old/{i}.mp3"), info: TrackInfo { title: format!("Old {i}"), artist: artist.to_string(), ..Default::default() } }).collect();
     }
     /// The queue as it is now.
     pub fn queue(&self) -> Vec<QueueEntry> {
@@ -374,6 +404,11 @@ impl FakeSpeaker {
         self.fail_add.store(on, Ordering::SeqCst)
     }
     /// Asking what is loaded fails, like a speaker that stopped answering.
+    /// From now on `read` answers without these settings and lists them as unread, like a speaker whose one call failed.
+    pub fn fail_reading(&self, settings: &[Setting]) {
+        *self.unread.lock().unwrap() = settings.to_vec();
+    }
+
     pub fn fail_media(&self, on: bool) {
         self.fail_media.store(on, Ordering::SeqCst)
     }
@@ -615,6 +650,18 @@ impl FakeSpeaker {
     pub fn fail_reads_after_break(&self) {
         self.reads_fail_after_break.store(true, Ordering::SeqCst)
     }
+    /// The TV format can't be read while the speaker is stopped (a stop is then the last thing known about it).
+    pub fn fail_format_when_stopped(&self, on: bool) {
+        self.fail_format_when_stopped.store(on, Ordering::SeqCst)
+    }
+    /// A stop also silences the TV input.
+    pub fn stop_silences_tv(&self, on: bool) {
+        self.stop_silences_tv.store(on, Ordering::SeqCst)
+    }
+    /// The speaker says yes to a new source and stays on the one it had (a source that sticks).
+    pub fn ignore_set_media(&self, on: bool) {
+        self.ignore_set_media.store(on, Ordering::SeqCst)
+    }
     /// Stopping says yes and does nothing.
     pub fn ignore_stop(&self, on: bool) {
         self.ignore_stop.store(on, Ordering::SeqCst)
@@ -815,6 +862,9 @@ impl FakeSpeaker {
     pub fn upnp_off(&self, on: bool) {
         self.upnp_off.store(on, Ordering::SeqCst)
     }
+    pub fn fail_level_write(&self, on: bool) {
+        self.fail_level_write.store(on, Ordering::SeqCst)
+    }
     pub fn fail_buttons(&self, on: bool) {
         self.fail_buttons.store(on, Ordering::SeqCst)
     }
@@ -882,7 +932,22 @@ impl Speaker for FakeSpeaker {
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetBass failed (HTTP 500)".into());
         }
-        Ok(self.state())
+        let mut st = self.state();
+        // a layout that can't be read says nothing about the group, like the real speaker
+        if self.fail_group_check.load(Ordering::SeqCst) {
+            st.grouped_with = Vec::new();
+            st.layout_unread = true;
+        }
+        for &s in self.unread.lock().unwrap().iter() {
+            match s {
+                Setting::Trueplay => st.trueplay = Trueplay::NotTuned,
+                Setting::Light => st.light = None,
+                Setting::Lock => st.lock = None,
+                _ => {}
+            }
+            st.unread.push(s);
+        }
+        Ok(st)
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
         let _running = (setting == Setting::Volume).then(|| self.running());
@@ -910,7 +975,11 @@ impl Speaker for FakeSpeaker {
             (Setting::Night, Value::On(b)) => st.night = b,
             (Setting::Light, Value::On(b)) => st.light = Some(b),
             (Setting::Lock, Value::On(b)) => st.lock = Some(b),
-            (Setting::Speech, Value::Speech(s)) => st.speech = s,
+            (Setting::Speech, Value::Speech(crate::domain::Speech::OffAt(_))) if self.fail_level_write.load(Ordering::SeqCst) => {
+                st.speech = st.speech.after_write(crate::domain::Speech::Off);
+                return Err("SetEQ DialogLevel failed (HTTP 500)".into());
+            }
+            (Setting::Speech, Value::Speech(s)) => st.speech = st.speech.after_write(s),
             (Setting::Trueplay, Value::On(_)) if st.trueplay == Trueplay::NotTuned => {
                 return Err("SetRoomCalibrationStatus failed (HTTP 500, UPnP 800)".into())
             }
@@ -930,6 +999,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn input_format(&self) -> R<AudioFormat> {
+        if self.fail_format_when_stopped.load(Ordering::SeqCst) && self.state().transport == "STOPPED" {
+            return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
+        }
         Ok(self.state().format)
     }
     fn media(&self) -> R<Media> {
@@ -943,6 +1015,9 @@ impl Speaker for FakeSpeaker {
         let from = self.fail_set_media_from.load(Ordering::SeqCst);
         if from != 0 && nth >= from {
             return Err(Box::new(super::ports::SaidNo("The speaker said no to that source right now.".into())));
+        }
+        if self.ignore_set_media.load(Ordering::SeqCst) {
+            return Ok(());
         }
         // a session another app started is a link the speaker can't load again (see `plays_session`)
         if crate::domain::Session::of(&media.uri).is_some() {
@@ -985,7 +1060,13 @@ impl Speaker for FakeSpeaker {
         if self.ignore_stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        self.edit(|s| s.transport = "STOPPED".into());
+        let silence = self.stop_silences_tv.load(Ordering::SeqCst);
+        self.edit(|s| {
+            s.transport = "STOPPED".into();
+            if silence {
+                s.format = AudioFormat(0);
+            }
+        });
         Ok(())
     }
     fn transport(&self) -> R<String> {
@@ -1077,6 +1158,16 @@ impl Speaker for FakeSpeaker {
         }
         Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
     }
+    fn identity(&self) -> super::ports::Identity {
+        use super::ports::Identity;
+        if self.silent.load(Ordering::SeqCst) {
+            return Identity::Silent;
+        }
+        match self.identities.lock().unwrap().get(&self.player.address) {
+            Some(uuid) if *uuid != self.player.uuid => Identity::Other,
+            _ => Identity::Same,
+        }
+    }
     fn identify(&self, address: &str) -> R<String> {
         self.identities.lock().unwrap().get(address).cloned().ok_or_else(|| format!("nothing answered at {address}").into())
     }
@@ -1116,6 +1207,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn hand_over(&self, lead: &Player, new_lead_uuid: &str) -> R<()> {
+        self.reached.lock().unwrap().push(format!("hand_over {}", lead.address));
         assert!(!self.panic_hand_over.load(Ordering::SeqCst), "the fake speaker was told to panic");
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_hand_over.load(Ordering::SeqCst) {
             return Err("DelegateGroupCoordinationTo failed (HTTP 500)".into());
@@ -1167,6 +1259,7 @@ impl Speaker for FakeSpeaker {
         Some(if room.uuid == self.player.uuid { self.state.lock().unwrap().caps.fixed_volume } else { self.fixed_rooms.lock().unwrap().contains(&room.uuid) })
     }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        self.reached.lock().unwrap().push(format!("set_room_volume {}", room.address));
         let _running = self.running();
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
@@ -1198,6 +1291,7 @@ impl Speaker for FakeSpeaker {
         Ok(all.iter().map(|u| self.volume_of(u)).sum::<i64>() / all.len().max(1) as i64)
     }
     fn snapshot_group_volume(&self, lead: &Player) -> R<()> {
+        self.reached.lock().unwrap().push(format!("snapshot_group_volume {}", lead.address));
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("snapshot {}", lead.uuid));
         let seen = self.members_of(&lead.uuid).into_iter().map(|u| (u.clone(), self.volume_of(&u))).collect();
@@ -1206,6 +1300,7 @@ impl Speaker for FakeSpeaker {
     }
     // like the speaker: every room moves by the same factor, from the volumes at the last snapshot
     fn step_room_volume(&self, room: &Player, delta: i64) -> R<i64> {
+        self.reached.lock().unwrap().push(format!("step_room_volume {}", room.address));
         let _running = self.running();
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
@@ -1220,6 +1315,7 @@ impl Speaker for FakeSpeaker {
     }
     // like the speaker: the whole group moves by `delta` from the snapshot, every room by the same factor
     fn step_group_volume(&self, lead: &Player, delta: i64) -> R<i64> {
+        self.reached.lock().unwrap().push(format!("step_group_volume {}", lead.address));
         let _running = self.running();
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("step {} {delta:+}", lead.uuid));
@@ -1234,6 +1330,7 @@ impl Speaker for FakeSpeaker {
         Ok(want)
     }
     fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
+        self.reached.lock().unwrap().push(format!("set_group_volume {}", lead.address));
         let _running = self.running();
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("set {} {volume}", lead.uuid));
@@ -1246,6 +1343,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        self.reached.lock().unwrap().push(format!("join_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
@@ -1267,6 +1365,7 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn leave_room(&self, room: &Player) -> R<()> {
+        self.reached.lock().unwrap().push(format!("leave_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_leave_room.load(Ordering::SeqCst) {
             return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
         }
@@ -1390,6 +1489,55 @@ impl QueueSpeaker for FakeSpeaker {
     }
 }
 
+/// The fake speaker's alarms with something that happens in the middle of a use case: another sonostune changes a list
+/// while this one waits for the speaker. The step runs once, right after the speaker has answered.
+pub struct Racing<'a> {
+    inner: &'a FakeSpeaker,
+    after_alarms: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+    after_create: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+}
+
+impl<'a> Racing<'a> {
+    /// The step runs after the alarms were asked for.
+    pub fn after_alarms(inner: &'a FakeSpeaker, step: impl FnOnce() + Send + 'a) -> Racing<'a> {
+        Racing { inner, after_alarms: Mutex::new(Some(Box::new(step))), after_create: Mutex::new(None) }
+    }
+
+    /// The step runs after an alarm was made.
+    pub fn after_create(inner: &'a FakeSpeaker, step: impl FnOnce() + Send + 'a) -> Racing<'a> {
+        Racing { inner, after_alarms: Mutex::new(None), after_create: Mutex::new(Some(Box::new(step))) }
+    }
+}
+
+impl AlarmClock for Racing<'_> {
+    fn alarms(&self) -> R<crate::domain::alarm::AlarmList> {
+        let list = self.inner.alarms();
+        if let Some(step) = self.after_alarms.lock().unwrap().take() {
+            step();
+        }
+        list
+    }
+    fn rooms(&self) -> R<Vec<Player>> {
+        self.inner.rooms()
+    }
+    fn create(&self, alarm: &crate::domain::alarm::Alarm) -> R<String> {
+        let id = self.inner.create(alarm);
+        if let Some(step) = self.after_create.lock().unwrap().take() {
+            step();
+        }
+        id
+    }
+    fn update(&self, alarm: &crate::domain::alarm::Alarm) -> R<()> {
+        self.inner.update(alarm)
+    }
+    fn destroy(&self, id: &str) -> R<()> {
+        self.inner.destroy(id)
+    }
+    fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
+        self.inner.time_now()
+    }
+}
+
 impl AlarmClock for FakeSpeaker {
     fn alarms(&self) -> R<crate::domain::alarm::AlarmList> {
         self.alarms_reachable()?;
@@ -1478,11 +1626,21 @@ impl RoomTuning for FakeTuning {
 #[derive(Default)]
 pub struct MemStore {
     tunings: Mutex<Vec<crate::domain::tuning::Tuning>>,
+    /// The text of each watch file, in the order they were begun.
+    watches: Mutex<Vec<Arc<Mutex<String>>>>,
+    /// How many appends a watch file takes before every next one fails (None: never fails).
+    watch_fails_after: Mutex<Option<usize>>,
+    /// While set, every append to a watch file fails (a disk that is full, until someone makes room).
+    watch_broken: Arc<std::sync::atomic::AtomicBool>,
     undo: Mutex<BTreeMap<String, Sound>>,
+    /// The identity of each undo step (a step saved without one, like an old file's, has no entry).
+    undo_ids: Mutex<BTreeMap<String, String>>,
     group_undo: Mutex<BTreeMap<String, super::ports::GroupStep>>,
     /// Reading an undo step fails while this is set.
     pub fail_undo_loads: AtomicBool,
     profiles: Mutex<BTreeMap<String, Sound>>,
+    /// Removing a saved profile fails while this is set.
+    pub fail_profile_removes: AtomicBool,
     remembered: Mutex<Option<Player>>,
     house: Mutex<Vec<Player>>,
     auto: Mutex<AutoFile>,
@@ -1494,6 +1652,17 @@ pub struct MemStore {
     pins: Mutex<Vec<String>>,
     history_on: AtomicBool,
     service_pause: Mutex<Option<u64>>,
+    left: Mutex<Vec<crate::domain::left::Left>>,
+    /// The list of what could not be put back can't be written.
+    pub fail_left: AtomicBool,
+    /// The list of what could not be put back is locked by another program: adding to it is turned away as busy.
+    pub busy_left: AtomicBool,
+    /// Taking entries away from the list fails while this is set.
+    pub fail_clear_left: AtomicBool,
+    /// Run once, right after the note under this key was read: another process getting in between a read and what follows.
+    #[allow(clippy::type_complexity)]
+    pub after_load: Mutex<Option<(String, Box<dyn FnOnce(&MemStore) + Send>)>>,
+    recorded: crate::domain::left::Recorded,
     service_stop: Mutex<Option<u64>>,
     service_asks: Arc<Mutex<Vec<String>>>,
     service_serving: Arc<Mutex<Vec<String>>>,
@@ -1641,12 +1810,74 @@ impl MemStore {
     pub fn tuning_count(&self) -> usize {
         self.tunings.lock().unwrap().len()
     }
+
+    /// The text of each watch file begun so far.
+    pub fn watch_files(&self) -> Vec<String> {
+        self.watches.lock().unwrap().iter().map(|w| w.lock().unwrap().clone()).collect()
+    }
+
+    /// Every append to a watch file fails while this is on.
+    pub fn watch_broken(&self, on: bool) {
+        self.watch_broken.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on a watch file takes `n` more appends and then every append fails (a full disk).
+    pub fn watch_fails_after(&self, n: usize) {
+        *self.watch_fails_after.lock().unwrap() = Some(n);
+    }
+}
+
+struct MemWatch {
+    text: Arc<Mutex<String>>,
+    path: std::path::PathBuf,
+    left: Option<usize>,
+    broken: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl WatchFile for MemWatch {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+    fn append(&mut self, text: &str) -> R<()> {
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the disk is full".into());
+        }
+        if let Some(left) = self.left.as_mut() {
+            if *left == 0 {
+                return Err("the disk is full".into());
+            }
+            *left -= 1;
+        }
+        self.text.lock().unwrap().push_str(text);
+        Ok(())
+    }
+}
+
+impl TuningLog for MemStore {
+    fn begin_watch(&self, _started_unix: u64, header: &str) -> R<Box<dyn WatchFile>> {
+        let mut all = self.watches.lock().unwrap();
+        let text = Arc::new(Mutex::new(header.to_string()));
+        all.push(text.clone());
+        Ok(Box::new(MemWatch { text, path: format!("memory/watch-{}.txt", all.len()).into(), left: *self.watch_fails_after.lock().unwrap(), broken: self.watch_broken.clone() }))
+    }
+}
+
+impl MemStore {
+    /// The step as an old version left it: there, and with no identity (tests).
+    pub fn forget_undo_id(&self, room: &str) {
+        self.undo_ids.lock().unwrap().remove(room);
+    }
 }
 
 impl Store for MemStore {
-    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
+    fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String> {
+        let id = super::control::new_step_id();
         self.undo.lock().unwrap().insert(room.into(), sound.clone());
-        Ok(())
+        self.undo_ids.lock().unwrap().insert(room.into(), id.clone());
+        Ok(id)
+    }
+    fn undo_id(&self, room: &str) -> Option<String> {
+        self.undo_ids.lock().unwrap().get(room).cloned()
     }
     fn load_undo(&self, room: &str) -> R<Option<Sound>> {
         if self.fail_undo_loads.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1656,6 +1887,7 @@ impl Store for MemStore {
     }
     fn clear_undo(&self, room: &str) {
         self.undo.lock().unwrap().remove(room);
+        self.undo_ids.lock().unwrap().remove(room);
     }
     fn save_group_undo(&self, room: &str, step: &super::ports::GroupStep) -> R<()> {
         self.group_undo.lock().unwrap().insert(room.into(), step.clone());
@@ -1679,6 +1911,13 @@ impl Store for MemStore {
     }
     fn saved_profiles(&self) -> Vec<String> {
         self.profiles.lock().unwrap().keys().cloned().collect()
+    }
+    fn remove_profile(&self, name: &str) -> R<bool> {
+        crate::domain::profile::check_name(name)?;
+        if self.fail_profile_removes.load(Ordering::SeqCst) {
+            return Err(crate::i18n::msg!("store-profile-cant-remove", name = name, file = "profiles", why = "it is locked").into());
+        }
+        Ok(self.profiles.lock().unwrap().remove(name).is_some())
     }
     fn remember(&self, player: &Player) {
         *self.remembered.lock().unwrap() = Some(player.clone());
@@ -1766,7 +2005,12 @@ impl Store for MemStore {
         if self.fail_note_reads.load(Ordering::SeqCst) {
             return Err("the note can't be read right now".into());
         }
-        let Some(text) = self.notes.lock().unwrap().get(room).cloned() else { return Ok(None) };
+        let found = self.notes.lock().unwrap().get(room).cloned();
+        let hook = { let mut h = self.after_load.lock().unwrap(); if h.as_ref().is_some_and(|(k, _)| k == room && found.is_some()) { h.take() } else { None } };
+        if let Some((_, run)) = hook {
+            run(self);
+        }
+        let Some(text) = found else { return Ok(None) };
         let broken = |why: String| -> Box<dyn std::error::Error + Send + Sync> { Box::new(crate::app::ports::BrokenNote(why)) };
         if text.len() as u64 > crate::domain::note::MAX_NOTE {
             return Err(broken("the note is too big".into()));
@@ -1879,6 +2123,36 @@ impl Store for MemStore {
     fn set_service_stop_request(&self, at: Option<u64>) -> R<()> {
         *self.service_stop.lock().unwrap() = at;
         Ok(())
+    }
+    fn load_left(&self) -> Vec<crate::domain::left::Left> {
+        self.left.lock().unwrap().clone()
+    }
+    fn add_left(&self, left: &crate::domain::left::Left) -> Result<(), crate::app::ports::NotKept> {
+        use crate::app::ports::NotKept;
+        if self.busy_left.load(Ordering::SeqCst) {
+            return Err(NotKept::Busy);
+        }
+        if self.fail_left.load(Ordering::SeqCst) {
+            return Err(NotKept::CantWrite);
+        }
+        if self.recorded.has(left) {
+            return Ok(());
+        }
+        let mut list = self.left.lock().unwrap();
+        *list = crate::domain::left::add(std::mem::take(&mut list), left.clone(), left.at);
+        self.recorded.note(left);
+        Ok(())
+    }
+    fn forget_left(&self, left: &crate::domain::left::Left) {
+        self.recorded.forget(left);
+    }
+    fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
+        if self.fail_clear_left.load(Ordering::SeqCst) {
+            return false;
+        }
+        let mut list = self.left.lock().unwrap();
+        *list = crate::domain::left::without(std::mem::take(&mut list), seen);
+        true
     }
     fn service_pause_until(&self) -> Option<u64> {
         *self.service_pause.lock().unwrap()
@@ -2269,6 +2543,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
     fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
+    fn identity(&self) -> super::ports::Identity { (**self).identity() }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
     fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }
@@ -2574,8 +2849,12 @@ impl Clock for FakeClock {
 struct EventLog {
     /// What each subscribe asked for.
     subscribes: Vec<Vec<EventService>>,
+    /// When each subscribe came.
+    subscribed_at: Vec<std::time::Instant>,
     /// The next this-many subscribes fail.
     refuse_subscribes: usize,
+    /// Every subscribe is answered "service unavailable": it does not let us listen.
+    wont_listen: bool,
     /// Every subscribe answers 403.
     upnp_off: bool,
     /// Renewals fail while this is set.
@@ -2589,6 +2868,10 @@ struct EventLog {
     first_notice: Option<String>,
     /// What every subscription says about a notice it didn't keep.
     refused: Option<Refused>,
+    /// The reason for each notice turned away, until a subscription is asked for them.
+    pending: Vec<Refused>,
+    /// How many notice texts a subscription holds before it drops the next (the window's listener holds four).
+    queue: usize,
 }
 
 /// A speaker that sends notices when a test says so. Clones share one log.
@@ -2601,7 +2884,29 @@ pub struct FakeEvents {
 impl FakeEvents {
     /// Subscriptions that last `timeout` without a renewal.
     pub fn new(timeout: Duration) -> Self {
-        FakeEvents { log: Arc::default(), timeout }
+        let log: Arc<Mutex<EventLog>> = Arc::default();
+        log.lock().unwrap().queue = 4;
+        FakeEvents { log, timeout }
+    }
+    /// Subscriptions that hold up to `slots` notice texts (a listener that keeps bursts).
+    pub fn with_queue(self, slots: usize) -> Self {
+        self.log.lock().unwrap().queue = slots;
+        self
+    }
+    /// All these notices to every subscription at once: a reader finds none of them until the whole burst is in, so
+    /// how many it can hold decides how many it gets.
+    pub fn notify_burst(&self, bodies: &[String]) {
+        let log = self.log.lock().unwrap();
+        for body in bodies {
+            for (tx, text) in &log.senders {
+                let _ = text.try_send(body.clone());
+                let _ = tx.send(());
+            }
+        }
+    }
+    /// The speaker does not let us listen (a bonded speaker): every subscribe fails with `WontListen` while this is set.
+    pub fn wont_listen(&self, on: bool) {
+        self.log.lock().unwrap().wont_listen = on;
     }
     pub fn refuse_subscribes(&self, n: usize) {
         self.log.lock().unwrap().refuse_subscribes = n;
@@ -2631,7 +2936,15 @@ impl FakeEvents {
     }
     /// Every subscription says it turned a notice away for this reason.
     pub fn refused(&self, why: Refused) {
-        self.log.lock().unwrap().refused = Some(why);
+        let mut log = self.log.lock().unwrap();
+        log.refused = Some(why);
+        log.pending.push(why);
+        // a notice that is not text still wakes the reader, as the real listener does; one that is too big does not
+        if why == Refused::NotText {
+            log.senders.iter().for_each(|(tx, _)| {
+                let _ = tx.send(());
+            });
+        }
     }
     /// Every subscription from now on starts with a notice with this text.
     pub fn first_notice(&self, body: &str) {
@@ -2643,6 +2956,10 @@ impl FakeEvents {
     }
     pub fn subscribes(&self) -> Vec<Vec<EventService>> {
         self.log.lock().unwrap().subscribes.clone()
+    }
+    /// When each subscribe came, oldest first.
+    pub fn subscribed_at(&self) -> Vec<std::time::Instant> {
+        self.log.lock().unwrap().subscribed_at.clone()
     }
     pub fn renews(&self) -> usize {
         self.log.lock().unwrap().renews
@@ -2659,15 +2976,19 @@ impl Events for FakeEvents {
         }
         let mut log = self.log.lock().unwrap();
         log.subscribes.push(services.to_vec());
+        log.subscribed_at.push(std::time::Instant::now());
         if log.upnp_off {
             return Err(Box::new(super::upnp_off::UpnpOff));
+        }
+        if log.wont_listen {
+            return Err(Box::new(super::ports::WontListen));
         }
         if log.refuse_subscribes > 0 {
             log.refuse_subscribes -= 1;
             return Err("the speaker said no".into());
         }
         let (tx, rx) = channel();
-        let (text, bodies) = sync_channel(4);
+        let (text, bodies) = sync_channel(log.queue);
         if let Some(first) = log.first_notice.clone() {
             let _ = text.try_send(first);
             let _ = tx.send(());
@@ -2694,6 +3015,30 @@ impl Subscription for FakeSubscription {
     }
     fn refused(&self) -> Option<Refused> {
         self.log.lock().unwrap().refused
+    }
+    fn next_body(&self, wait: Duration) -> Result<String, std::sync::mpsc::RecvTimeoutError> {
+        use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+        let end = std::time::Instant::now() + wait;
+        loop {
+            // reading takes the log's lock, so a burst that is being delivered is whole before any of it is read
+            let got = {
+                let _log = self.log.lock().unwrap();
+                self.bodies.try_recv()
+            };
+            match got {
+                Ok(text) => return Ok(text),
+                Err(TryRecvError::Disconnected) => return Err(RecvTimeoutError::Disconnected),
+                Err(TryRecvError::Empty) if std::time::Instant::now() >= end => return Err(RecvTimeoutError::Timeout),
+                Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    }
+    fn try_body(&self) -> Option<String> {
+        let _log = self.log.lock().unwrap();
+        self.bodies.try_recv().ok()
+    }
+    fn take_refused(&self) -> Vec<Refused> {
+        std::mem::take(&mut self.log.lock().unwrap().pending)
     }
     fn timeout(&self) -> Duration {
         self.timeout

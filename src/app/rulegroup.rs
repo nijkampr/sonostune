@@ -295,7 +295,8 @@ pub struct Seen {
 /// A look at the speaker: remember the group it is in, and how loud the room is. Asks the speaker about the
 /// layout only when the rooms changed since the last look.
 pub fn look(sp: &dyn Speaker, st: &State, seen: &mut Option<Seen>) {
-    if st.grouped_with.is_empty() {
+    // a layout that could not be read keeps the last look: it is not a room that left its group
+    if st.layout_unread || st.grouped_with.is_empty() {
         return;
     }
     match seen {
@@ -877,6 +878,43 @@ mod tests {
         auto.tick(&sp, &store, &r, NOON, at(100)).unwrap();
         let said = auto.tick(&sp, &store, &r, NOON, at(100) + GRACE).unwrap().unwrap();
         assert!(said.contains("is back with Kitchen"), "{said}");
+    }
+
+    #[test]
+    fn a_layout_that_cannot_be_read_is_not_the_bar_leaving_its_group() {
+        let go = |layout_failing: bool| {
+            let (sp, store) = trio();
+            let r = rules(&["tv +regroup"]);
+            let mut auto = Auto::default();
+            in_the_group(&sp);
+            tv_off(&sp);
+            auto.tick(&sp, &store, &r, NOON, at(0)).unwrap(); // the group is seen
+            sp.fail_group_check(layout_failing);
+            tv_on(&sp);
+            auto.tick(&sp, &store, &r, NOON, at(5)).unwrap(); // the TV rule begins, and the layout can't be read
+            sp.fail_group_check(false);
+            pulled_out(&sp); // much later the person ungroups the room
+            auto.tick(&sp, &store, &r, NOON, at(100)).unwrap();
+            tv_off(&sp);
+            sp.will_group_with(&["Kitchen", "Office"]);
+            auto.tick(&sp, &store, &r, NOON, at(200)).unwrap();
+            auto.tick(&sp, &store, &r, NOON, at(200) + GRACE).unwrap();
+            sp.changes()
+        };
+        assert!(go(false).is_empty(), "the person ungrouped it: it stays out");
+        assert!(go(true).is_empty(), "an unreadable layout at the start of the rule is not 'Sonos took the bar out': nothing is put back");
+    }
+
+    #[test]
+    fn a_look_at_a_layout_that_could_not_be_read_keeps_the_last_group() {
+        let (sp, _store) = trio();
+        in_the_group(&sp);
+        let mut seen = None;
+        look(&sp, &sp.read().unwrap(), &mut seen);
+        let kept = seen.clone().expect("the group is seen");
+        sp.fail_group_check(true);
+        look(&sp, &sp.read().unwrap(), &mut seen);
+        assert_eq!(seen.map(|s| s.mates), Some(kept.mates), "kept");
     }
 
     #[test]

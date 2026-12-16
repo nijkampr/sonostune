@@ -63,8 +63,64 @@ pub fn source_label(uri: &str) -> String {
     match Source::classify(uri, None) {
         s @ (Source::Tv | Source::LineIn) => s.word(),
         // only the queue itself; a track in it (x-file-cifs:, x-sonos-http:) shows its own name
-        Source::Queue if uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:") => crate::i18n::msg!("source-queue-label"),
+        Source::Queue if is_queue_itself(uri) => crate::i18n::msg!("source-queue-label"),
         _ => uri.rsplit('/').next().unwrap_or(uri).to_string(),
+    }
+}
+
+/// The queue itself, not a track in it (x-file-cifs:, x-sonos-http:).
+fn is_queue_itself(uri: &str) -> bool {
+    uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:")
+}
+
+fn label_after(kind: &str, label: String) -> String {
+    crate::i18n::msg!("source-label-after", kind = kind, label = label.as_str())
+}
+
+/// `plain_source_label` as it reads after "on", "to" or "was playing": some languages put an article before the queue and
+/// the radio. Bare places (the log line, the window, `--json`) keep `plain_source_label`.
+pub fn plain_label_after(uri: &str) -> String {
+    label_after(source_kind(uri).0, plain_source_label(uri))
+}
+
+/// The same for `source_label`, which names a track in the queue by its file, so only the queue itself gets the queue key.
+pub fn label_after_word(uri: &str) -> String {
+    // a track in the queue is named by its file
+    if source_kind(uri).0 == "queue" && !is_queue_itself(uri) {
+        return label_after("other", source_label(uri));
+    }
+    // a radio station or a web stream is never named by its address (it can carry account details): its plain word is
+    let kind = source_kind(uri).0;
+    let label = if matches!(kind, "radio" | "other") { plain_source_label(uri) } else { source_label(uri) };
+    label_after(kind, label)
+}
+
+/// What an address plays, for a message: a fixed key the message picks its sentence by (tv, line-in, queue, radio,
+/// session, other, unknown) and, for a session or another source, a name. The name never holds an address: an address
+/// can carry account data. Keys are never shown.
+pub fn source_kind(uri: &str) -> (&'static str, String) {
+    if let Some(s) = crate::domain::Session::of(uri) {
+        return ("session", s.word());
+    }
+    match Source::classify(uri, None) {
+        Source::Tv => ("tv", String::new()),
+        Source::LineIn => ("line-in", String::new()),
+        Source::Queue => ("queue", String::new()),
+        Source::Radio => ("radio", String::new()),
+        Source::Spotify => ("session", Source::Spotify.word()),
+        Source::Nothing => ("unknown", String::new()),
+        other => ("other", other.word()),
+    }
+}
+
+/// A name for a source that is safe to show in any text: the same words as `source_label` for the TV, the line-in, the
+/// queue and an app, and a plain word (never the address) for the rest, such as "radio". Empty for an empty address.
+pub fn plain_source_label(uri: &str) -> String {
+    match source_kind(uri) {
+        ("queue", _) => crate::i18n::msg!("source-queue-label"),
+        ("unknown", _) => String::new(),
+        ("session" | "other", name) => name,
+        _ => Source::classify(uri, None).word(),
     }
 }
 
@@ -169,6 +225,37 @@ mod tests {
         assert_eq!(source_label(""), "");
         assert!(is_tv("X-Sonos-HTAStream:RINCON_X:spdif"), "case does not matter, as in classify");
         assert!(!is_tv("http://host/x-sonos-htastream:"));
+    }
+
+    #[test]
+    fn a_source_is_named_by_a_key_and_a_plain_word_and_never_by_its_address() {
+        let radio = "x-sonosapi-stream:s24861?sid=254&flags=8224&sn=0";
+        let spotify = "x-sonos-vli:RINCON_X:2,spotify:secret";
+        for (uri, key) in [
+            ("x-sonos-htastream:RINCON_X:spdif", "tv"),
+            ("x-rincon-stream:RINCON_X", "line-in"),
+            ("x-rincon-queue:RINCON_X#0", "queue"),
+            ("x-sonos-http:song%3a123.mp4?sid=204&flags=8224&sn=1", "queue"),
+            ("x-file-cifs://nas/music/My%20Track.flac", "queue"),
+            (radio, "radio"),
+            (spotify, "session"),
+            ("x-sonos-vli:RINCON_X:2,airplay:secret", "session"),
+            ("http://192.0.2.5:5000/stream?token=secret", "other"),
+            ("x-rincon:RINCON_Y", "other"),
+            ("", "unknown"),
+        ] {
+            let (k, name) = source_kind(uri);
+            assert_eq!(k, key, "{uri}");
+            let plain = plain_source_label(uri);
+            for shown in [name.as_str(), plain.as_str()] {
+                assert!(!shown.contains("x-") && !shown.contains("://") && !shown.contains("secret") && !shown.contains("sid="), "{uri} shows {shown}");
+            }
+        }
+        assert_eq!(plain_source_label(radio), "radio");
+        assert_eq!(plain_source_label(spotify), "Spotify");
+        assert_eq!(plain_source_label("x-rincon-queue:RINCON_X#0"), "queue");
+        assert_eq!(plain_source_label("x-sonos-htastream:RINCON_X:spdif"), "TV");
+        assert_eq!(plain_source_label(""), "");
     }
 
     #[test]

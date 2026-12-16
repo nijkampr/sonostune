@@ -18,7 +18,7 @@ use eframe::egui::{self, RichText};
 
 use crate::i18n::msg;
 
-use super::theme::{big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, prose_sized, big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -30,6 +30,7 @@ use crate::app::recover::unix_now;
 use crate::app::{fade, sleep};
 use crate::domain::fade as fading;
 use crate::domain::history::Heard;
+use crate::domain::now::ArtAddress;
 use crate::domain::sleep as when;
 use crate::domain::strip;
 use crate::domain::{NowPlaying, Player, Source};
@@ -175,6 +176,20 @@ pub struct Card {
     pub tv: Option<TvCard>,
 }
 
+/// What the phone's Playing screen shows of the track.
+pub struct Track {
+    pub title: String,
+    pub by: String,
+    pub source: String,
+    pub is_tv: bool,
+    pub buttons: strip::Buttons,
+    pub position: Option<Duration>,
+    pub length: Option<Duration>,
+    pub cover: Option<egui::TextureId>,
+    /// The last read failed: what is shown is the last good one.
+    pub stale: bool,
+}
+
 /// One short status label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chip {
@@ -236,11 +251,11 @@ pub struct Strip {
 /// One picture: the one for the track that plays now. One worker fetches them,
 /// one at a time; asking for a new one while it is busy replaces the waiting one.
 struct ArtCache {
-    url: Option<String>,
+    url: Option<Vec<ArtAddress>>,
     retry: strip::ArtRetry,
     texture: Option<egui::TextureHandle>,
-    ask: Sender<String>,
-    rx: Receiver<(String, Option<art::Picture>)>,
+    ask: Sender<Vec<ArtAddress>>,
+    rx: Receiver<(Vec<ArtAddress>, Option<art::Picture>)>,
 }
 
 /// How our own file server's addresses start, as this speaker sees them.
@@ -394,7 +409,7 @@ impl Strip {
                 SleepAnswer::Failed => {}
             }
         }
-        self.art.follow(ctx, self.now.as_ref().and_then(|n| n.art.clone()));
+        self.art.follow(ctx, self.now.as_ref().map(|n| n.art_addresses()).filter(|a| !a.is_empty()));
         let mut said: Vec<_> = self.msg_rx.try_iter().collect();
         said.append(&mut self.notices);
         let mut ended = false;
@@ -438,7 +453,8 @@ impl Strip {
         self.now.as_ref().is_some_and(|n| strip::visible(n) && n.source == Source::Tv)
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, card: &Card) {
+    /// The card of what plays. `phone`: the phone has no sleep or fade buttons here, they are on its sleep screen.
+    pub fn ui(&mut self, ui: &mut egui::Ui, card: &Card, phone: bool) {
         let Some(n) = self.now.clone().filter(strip::visible) else {
             self.drag = None;
             return;
@@ -496,7 +512,8 @@ impl Strip {
                             // a row is as tall as a button by default: this one holds only small text, so no blank line under it
                             ui.scope(|ui| {
                                 ui.spacing_mut().interact_size.y = 0.0;
-                                ui.horizontal(|ui| {
+                                // wraps: a narrow card has no room for the source and the chips on one line
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(mono_sized(n.source.word(), 10.5));
                                     chips(ui, &card.status, false, 10.5);
                                 });
@@ -526,8 +543,10 @@ impl Strip {
                     if b.next && toggle(ui, &msg!("window-strip-next"), false).clicked() {
                         press = Some(Action::Next);
                     }
-                    sleeping = self.sleep_menu(ui, sleep_button);
-                    fade_pick = self.fade_menu(ui);
+                    if !phone {
+                        sleeping = self.sleep_menu(ui, sleep_button);
+                        fade_pick = self.fade_menu(ui);
+                    }
                 });
         });
         ui.add_space(4.0);
@@ -537,8 +556,17 @@ impl Strip {
         if let Some(after) = sleeping {
 self.sleep_chosen(ui.ctx(), after);
         }
-        match fade_pick {
-            Some(Some((way, minutes))) => self.start_fade(ui.ctx(), way, Duration::from_secs(minutes * 60)),
+        self.fade_picked(ui.ctx(), fade_pick);
+        if n.state == crate::domain::Play::Playing && n.duration.is_some() {
+            // the bar moves between reads
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    /// A fade length (Some) or stop (None) was picked, in the menu or on the phone's sleep screen.
+    fn fade_picked(&mut self, ctx: &egui::Context, pick: Option<Option<(fading::Way, u64)>>) {
+        match pick {
+            Some(Some((way, minutes))) => self.start_fade(ctx, way, Duration::from_secs(minutes * 60)),
             Some(None) => {
                 if let Some(f) = &self.fade {
                     f.stop.store(true, Ordering::SeqCst);
@@ -546,9 +574,56 @@ self.sleep_chosen(ui.ctx(), after);
             }
             None => {}
         }
-        if n.state == crate::domain::Play::Playing && n.duration.is_some() {
-            // the bar moves between reads
-            ui.ctx().request_repaint_after(Duration::from_millis(500));
+    }
+
+    /// What the small player on the phone shows, when something plays that can be shown.
+    pub fn mini(&self) -> Option<super::phone_chrome::Mini> {
+        let n = self.now.as_ref().filter(|n| strip::visible(n))?;
+        let b = strip::buttons(n);
+        Some(super::phone_chrome::Mini { title: strip::headline(n), by: strip::byline(n), cover: self.art.texture.as_ref().map(|t| t.id()), playing: b.playing, can_toggle: b.play_pause })
+    }
+
+    /// What the phone's Playing screen shows of the track, when something plays that can be shown.
+    pub fn track(&mut self) -> Option<Track> {
+        let n = self.now.clone().filter(strip::visible)?;
+        // what the card used to keep each frame: a refusal is forgotten when the source changes, a drag ends with its track
+        self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
+        let b = strip::buttons(&n);
+        Some(Track {
+            title: strip::headline(&n),
+            by: strip::byline(&n),
+            source: n.source.word(),
+            is_tv: n.source == Source::Tv,
+            buttons: b,
+            position: strip::position_now(&n, self.read_at.elapsed()),
+            length: n.duration,
+            cover: self.art.texture.as_ref().map(|t| t.id()),
+            stale: self.stale,
+        })
+    }
+
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `timer` shows a sleep timer that runs, `fading` a fade by hand that runs.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        if looks.iter().any(|l| l == "timer") {
+            self.sleep = Some(Duration::from_secs(29 * 60 + 40));
+        }
+        if looks.iter().any(|l| l == "fading") && self.fade.is_none() {
+            let (_note, rx) = channel();
+            self.fade = Some(RunningFade { stop: Arc::default(), rx, ends: Instant::now() + Duration::from_secs(4 * 60 + 12), sleep: false, quiet: Arc::default(), thread: None });
+        }
+    }
+
+    /// A press of the phone's transport or progress bar.
+    pub fn press_action(&mut self, a: Action) {
+        self.press(a);
+    }
+
+    /// The small player's button: pause what plays, play what waits. The same press as the card's button.
+    pub fn toggle_play(&mut self) {
+        let Some(n) = self.now.as_ref().filter(|n| strip::visible(n)) else { return };
+        let b = strip::buttons(n);
+        if b.play_pause {
+            self.press(if b.playing { Action::Pause } else { Action::Resume });
         }
     }
 
@@ -581,31 +656,28 @@ self.sleep_chosen(ui.ctx(), after);
             }
     }
 
-    /// Something plays and the speaker has not said no to a timer for it: the phone offers the sleep screen.
-    pub fn can_sleep(&self) -> bool {
-        self.now.as_ref().is_some_and(|n| strip::visible(n) && strip::still_refused(self.sleep_refused.clone(), &n.source).is_none())
-    }
-
     /// The phone's sleep screen: the time left, the same lengths as the computer's menu and off, each a full-width button.
     pub fn phone_sleep(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-sleep"), None);
+        /// The size of the time left of the sleep timer.
+        const TIME_LEFT_SIZE: f32 = 26.0;
         // the speaker has not been read yet: not the same as nothing playing
         if self.now.is_none() {
             ui.label(mono(msg!("window-reading-speaker")));
             return;
         }
         let Some(n) = self.now.clone().filter(strip::visible) else {
-            ui.label(mono(msg!("window-phone-sleep-nothing")));
+            ui.label(prose(msg!("window-phone-sleep-nothing")));
             return;
         };
         self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
         if self.sleep_refused.is_some() {
-            ui.label(mono(sleep::refused()));
+            ui.label(prose(sleep::refused()));
             return;
         }
         match self.sleep {
-            Some(left) => ui.label(mono(msg!("window-sleep-left", time = when::left(left))).color(ACCENT)),
-            None => ui.label(mono(msg!("window-phone-sleep-none"))),
+            // the time left is the main fact on the page while a timer runs: large and in the bright text colour (blue means that something plays)
+            Some(left) => ui.add(egui::Label::new(mono_sized(msg!("window-sleep-left", time = when::left(left)), TIME_LEFT_SIZE).color(PAPER)).wrap()),
+            None => ui.label(prose(msg!("window-phone-sleep-none"))),
         };
         ui.add_space(6.0);
         // the same rules as the computer's menu: no fade next to one by hand, and while one waits only Off changes it
@@ -614,23 +686,74 @@ self.sleep_chosen(ui.ctx(), after);
         let mut chosen = None;
         ui.add_enabled_ui(!waiting, |ui| {
             for m in when::MENU_MINUTES {
-                if super::phone::wide_button(ui, &when::menu_label(m)).clicked() {
+                if super::phone_widgets::button(ui, &when::menu_label(m)).clicked() {
                     chosen = Some(Some(Duration::from_secs(m * 60)));
                 }
             }
         });
-        let fade_on = &mut self.sleep_fade;
-        let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
+        // Off is for a timer that runs, with the lengths it replaces: the speaker only says how long is left, so no length is marked
+        if (self.sleep.is_some() || waiting) && super::phone_widgets::button(ui, &msg!("window-phone-sleep-off")).clicked() {
+            chosen = Some(None);
+        }
+        // a switch, like the other switches of the phone (it says On or Off)
+        let can_fade = !fading_by_hand && !waiting && !announcing;
+        let box_ = ui.add_enabled_ui(can_fade, |ui| super::phone_widgets::switch(ui, &msg!("window-phone-sleep-fade"), self.sleep_fade)).inner;
+        if box_.clicked() {
+            self.sleep_fade = !self.sleep_fade;
+        }
         box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
         if waiting {
             ui.label(mono_sized(msg!("window-sleep-fade-waiting"), 11.5));
         }
-        if super::phone::wide_button(ui, &msg!("window-sleep-off")).clicked() {
-            chosen = Some(None);
+        // greyed out for a fade that runs or waits (stopping it is what changes that); an announcement holds it for another reason, said on hover
+        if fading_by_hand || waiting {
+            ui.label(prose_sized(msg!("window-phone-sleep-fade-locked"), 12.0).color(MUTED));
         }
         if let Some(after) = chosen {
             self.sleep_chosen(ui.ctx(), after);
         }
+    }
+
+    /// The fade by hand, under the sleep timer: the volume goes down (or up) over a while, or the fade that runs is stopped. The same
+    /// choices and the same rules as the computer's fade menu, each as a full-width row.
+    pub fn phone_fade(&mut self, ui: &mut egui::Ui) {
+        let pick = self.fade_rows(ui);
+        self.fade_picked(ui.ctx(), pick);
+    }
+
+    fn fade_rows(&self, ui: &mut egui::Ui) -> Option<Option<(fading::Way, u64)>> {
+        section(ui, &msg!("window-phone-fade"), None);
+        let mut chosen = None;
+        if let Some(f) = &self.fade {
+            let left = f.ends.saturating_duration_since(Instant::now());
+            let note = if f.sleep { if sleep_fading_now(f.ends, Instant::now()) { msg!("window-sleep-fade-now") } else { msg!("window-sleep-fade-waiting") } } else { msg!("window-fade-left", time = when::left(left)) };
+            ui.label(mono(note).color(PAPER));
+            if super::phone_widgets::button(ui, &msg!("window-fade-stop")).on_hover_text(if f.sleep { msg!("window-sleep-fade-stop-hover") } else { msg!("window-fade-stop-hover") }).clicked() {
+                chosen = Some(None);
+            }
+            // the time left counts down
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            return chosen;
+        }
+        if self.announcing {
+            ui.label(prose(msg!("window-announcing-hold")));
+            return chosen;
+        }
+        for m in fading::MENU_MINUTES {
+            if super::phone_widgets::button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
+                chosen = Some(Some((fading::Way::Out, m)));
+            }
+        }
+        // a fade in on music that plays is always refused: greyed out, with the reason on hover
+        let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
+        ui.add_enabled_ui(!playing, |ui| {
+            for m in fading::MENU_MINUTES {
+                if super::phone_widgets::button(ui, &msg!("window-fade-in", time = when::menu_label(m))).on_disabled_hover_text(msg!("window-fade-in-hover")).clicked() {
+                    chosen = Some(Some((fading::Way::In, m)));
+                }
+            }
+        });
+        chosen
     }
 
     fn press(&mut self, a: Action) {
@@ -659,7 +782,7 @@ self.sleep_chosen(ui.ctx(), after);
                         ui.close();
                     }
                 }
-                let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, msg!("window-sleep-fade", time = when::left(SLEEP_FADE))));
+                let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, super::theme::checkbox_text(msg!("window-sleep-fade", time = when::left(SLEEP_FADE)))));
                 box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
                 if ui.button(msg!("window-sleep-off")).clicked() {
                     chosen = Some(None);
@@ -833,9 +956,9 @@ self.sleep_chosen(ui.ctx(), after);
 }
 
 impl ArtCache {
-    /// `speaker`: the speaker's IP number and port. Pictures come from there and nowhere else.
+    /// `speaker`: the speaker's IP number and port. Pictures come from there, and for Spotify from Spotify's own picture server.
     fn start(ctx: &egui::Context, speaker: Option<std::net::SocketAddr>) -> ArtCache {
-        let (ask, asked) = channel::<String>();
+        let (ask, asked) = channel::<Vec<ArtAddress>>();
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         // ends when the strip is dropped and the sender with it
@@ -844,7 +967,7 @@ impl ArtCache {
                 while let Ok(newer) = asked.try_recv() {
                     url = newer;
                 }
-                let picture = speaker.ok_or("the speaker has no IP number").and_then(|ip| art::fetch(&url, ip, art::TIMEOUT, art::MAX_BYTES).map_err(|_| "no picture")).ok().and_then(|b| art::decode(&b));
+                let picture = art::fetch_first(&url, speaker, &art::SpotifyServer, art::TIMEOUT, art::MAX_BYTES).ok().and_then(|b| art::decode(&b));
                 if tx.send((url, picture)).is_err() {
                     break;
                 }
@@ -855,7 +978,7 @@ impl ArtCache {
     }
 
     /// Keep the picture for `want`: ask for it when the address changes, take a finished one.
-    fn follow(&mut self, ctx: &egui::Context, want: Option<String>) {
+    fn follow(&mut self, ctx: &egui::Context, want: Option<Vec<ArtAddress>>) {
         if self.url != want {
             self.url = want.clone();
             self.retry.reset();
@@ -866,7 +989,7 @@ impl ArtCache {
         }
         while let Ok((url, picture)) = self.rx.try_recv() {
             // a late answer for a track that has moved on is dropped
-            if self.url.as_deref() == Some(url.as_str()) {
+            if self.url.as_ref() == Some(&url) {
                 if picture.is_none() {
                     // once more after a while: the speaker or the network may have been busy
                     self.retry.failed(Instant::now());
@@ -892,6 +1015,37 @@ mod tests {
     use crate::app::fakes::FakeSpeaker;
     use crate::app::ports::Speaker;
     use crate::ui::gui::phone::narrow;
+
+    /// Something plays and the speaker has not said no to a timer for it: the phone offers the sleep screen.
+    fn can_sleep(s: &Strip) -> bool {
+        s.now.as_ref().is_some_and(|n| strip::visible(n) && strip::still_refused(s.sleep_refused.clone(), &n.source).is_none())
+    }
+
+    #[test]
+    fn a_late_picture_for_an_earlier_track_is_dropped() {
+        let ctx = egui::Context::default();
+        let (ask, asked) = channel::<Vec<ArtAddress>>();
+        let (tx, rx) = channel();
+        let mut cache = ArtCache { url: None, retry: strip::ArtRetry::default(), texture: None, ask, rx };
+        let one = vec![ArtAddress::Speaker("http://192.0.2.1:1400/getaa?s=1&u=a".into()), ArtAddress::Web("https://i.scdn.co/image/a".into())];
+        let two = vec![ArtAddress::Speaker("http://192.0.2.1:1400/getaa?s=1&u=b".into()), ArtAddress::Web("https://i.scdn.co/image/b".into())];
+        let picture = || Some(art::Picture { size: [1, 1], rgba: vec![255; 4] });
+        cache.follow(&ctx, Some(one.clone()));
+        cache.follow(&ctx, Some(two.clone()));
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), vec![one.clone(), two.clone()]);
+        tx.send((one.clone(), picture())).unwrap();
+        cache.follow(&ctx, Some(two.clone()));
+        assert!(cache.texture.is_none(), "the answer for the first track is not shown for the second");
+        // the same speaker address with another web address is another picture, too
+        let mut other = two.clone();
+        other[1] = ArtAddress::Web("https://i.scdn.co/image/c".into());
+        tx.send((other, picture())).unwrap();
+        cache.follow(&ctx, Some(two.clone()));
+        assert!(cache.texture.is_none());
+        tx.send((two.clone(), picture())).unwrap();
+        cache.follow(&ctx, Some(two));
+        assert!(cache.texture.is_some());
+    }
 
     /// A strip that has read what the fake speaker plays (or that nothing does).
     fn strip_of(sp: &Arc<FakeSpeaker>) -> Strip {
@@ -921,10 +1075,10 @@ mod tests {
     fn the_sleep_screen_has_the_computers_lengths_and_off_as_big_buttons() {
         let sp = Arc::new(FakeSpeaker::new());
         let mut s = strip_of(&sp);
-        assert!(s.can_sleep());
+        assert!(can_sleep(&s));
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
-        assert_eq!(frame.pressable.len(), when::MENU_MINUTES.len() + 2, "each length, the fade box, and off");
+        assert_eq!(frame.pressable.len(), when::MENU_MINUTES.len() + 1, "each length and the fade box: no timer runs, so there is no off");
         assert_eq!(narrow::problem(&frame), None);
     }
 
@@ -959,12 +1113,38 @@ mod tests {
     }
 
     #[test]
+    fn the_sleep_switch_has_its_own_words_and_a_greyed_out_one_says_to_stop_the_fade_only_when_that_is_the_reason() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let mut s = strip_of(&sp);
+        let window = narrow::Window::new();
+        let (switch, locked, button) = (msg!("window-phone-sleep-fade"), msg!("window-phone-sleep-fade-locked"), msg!("window-fade-out", time = when::menu_label(when::MENU_MINUTES[0])));
+        let idle = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        let has = |f: &narrow::Frame, word: &str| f.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(word));
+        assert!(has(&idle, &switch), "{}", idle.text);
+        assert!(!has(&idle, &locked), "nothing is greyed out: no reason to give");
+        assert_ne!(switch, msg!("window-sleep-fade", time = when::left(SLEEP_FADE)), "not the computer's words");
+        assert_ne!(switch.to_lowercase(), button.to_lowercase(), "the switch and the fade button do not read alike");
+        // an announcement greys it out, and stopping a fade is not what helps
+        s.set_announcing(true);
+        let announcing = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert!(!has(&announcing, &locked), "{}", announcing.text);
+        s.set_announcing(false);
+        // a fade that waits for the end of the timer greys it out: stopping the fade is what changes that
+        window.tap(idle.pressable[when::MENU_MINUTES.len()].center(), &mut |ui| s.phone_sleep(ui));
+        window.tap(idle.pressable[1].center(), &mut |ui| s.phone_sleep(ui));
+        assert!(s.fade.as_ref().is_some_and(|f| f.sleep), "a fade waits for the end of the timer");
+        let waiting = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
+        assert!(has(&waiting, &locked), "{}", waiting.text);
+        assert_eq!(narrow::problem(&waiting), None);
+    }
+
+    #[test]
     fn the_fade_box_on_the_sleep_screen_starts_a_fade_with_the_timer() {
         let sp = Arc::new(FakeSpeaker::new());
         let mut s = strip_of(&sp);
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
-        // the fade box sits between the lengths and off
+        // the fade box sits under the lengths (and under off, while a timer runs)
         let fade_box = frame.pressable[when::MENU_MINUTES.len()];
         window.tap(fade_box.center(), &mut |ui| s.phone_sleep(ui));
         assert!(s.sleep_fade, "the box is ticked");
@@ -973,8 +1153,9 @@ mod tests {
         // while it waits the lengths and the box are greyed out; the screen still fits
         let waiting = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert_eq!(narrow::problem(&waiting), None);
-        // off ends the fade that waits, and the timer
-        window.tap(waiting.pressable.last().unwrap().center(), &mut |ui| s.phone_sleep(ui));
+        // off ends the fade that waits, and the timer: it is directly under the lengths, above the fade box
+        assert_eq!(waiting.pressable.len(), when::MENU_MINUTES.len() + 2, "the lengths, off, and the fade box");
+        window.tap(waiting.pressable[when::MENU_MINUTES.len()].center(), &mut |ui| s.phone_sleep(ui));
         wait_for(&mut s, |s| s.sleep.is_none());
         assert!(s.fade.as_ref().is_none_or(|f| f.stop.load(Ordering::SeqCst)), "the waiting fade was told to stop");
     }
@@ -991,8 +1172,9 @@ mod tests {
         assert_eq!(sp.sleep_timer().unwrap().map(|d| d.as_secs() / 60), Some(30));
         let shown = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert_eq!(narrow::problem(&shown), None);
-        // off is the last button
-        window.tap(shown.pressable.last().unwrap().center(), &mut |ui| s.phone_sleep(ui));
+        // off comes with the timer, directly under the lengths
+        assert_eq!(shown.pressable.len(), frame.pressable.len() + 1);
+        window.tap(shown.pressable[when::MENU_MINUTES.len()].center(), &mut |ui| s.phone_sleep(ui));
         wait_for(&mut s, |s| s.sleep.is_none());
         assert_eq!(sp.sleep_timer().unwrap(), None);
     }
@@ -1021,7 +1203,7 @@ mod tests {
         let mut s = strip_of(&sp);
         // the speaker went quiet since the screen was opened
         s.now = s.now.take().map(|n| NowPlaying { source: Source::Nothing, state: crate::domain::Play::Stopped, ..n });
-        assert!(!s.can_sleep());
+        assert!(!can_sleep(&s));
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert!(frame.pressable.is_empty(), "nothing to press");
@@ -1037,7 +1219,7 @@ mod tests {
         let frame = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         window.tap(frame.pressable[0].center(), &mut |ui| s.phone_sleep(ui));
         wait_for(&mut s, |s| s.sleep_refused.is_some());
-        assert!(!s.can_sleep());
+        assert!(!can_sleep(&s));
         let after = window.frame(vec![], &mut |ui| s.phone_sleep(ui));
         assert!(after.pressable.is_empty(), "the buttons are gone and a sentence says why");
     }

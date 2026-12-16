@@ -26,9 +26,11 @@ use std::time::{Duration, Instant};
 use super::auto::{Handle, Wake, Wall};
 use super::fade::Pace;
 use super::history::Recorder;
-use super::ports::{Device, LockOutcome, Store};
+use super::guard::{Guarded, CONFIRM_FOR};
+use super::ports::{AlarmClock, Device, Identity, LockOutcome, Speaker, Store};
 use super::recover::{self, unix_now, Recovery, Told};
 use super::{ceiling, soft};
+use crate::domain::left::{Left, Why};
 use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::i18n::msg;
@@ -61,6 +63,10 @@ pub const LOOK: Duration = Duration::from_millis(250);
 /// How often it reads the settings (the rooms, the rules, the ceilings, a pause) again. Between two readings a look only
 /// asks whether a job wants a room, which is a look at a few marker files.
 pub const CONFIG_EVERY: Duration = Duration::from_secs(2);
+
+/// How often the service asks a room's address who answers there, while nothing is being changed: a swap is seen within this
+/// much, even in a room that is quiet.
+pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 
 /// How long the history waits between two looks at a room that plays nothing (or does not answer). A song that starts in
 /// the meantime is kept up to this much later.
@@ -120,9 +126,9 @@ pub fn install(item: &dyn LoginItem, exe: &Path) -> R<String> {
     let said = install_item(item, exe, command)?;
     let command = "sonostune service install";
     Ok(match unsteady_place(exe) {
-        Some(Unsteady::Volume) => format!("{said} {}", msg!("service-install-unsteady-volume", command = command)),
-        Some(Unsteady::Downloads) => format!("{said} {}", msg!("service-install-unsteady-downloads", command = command)),
-        Some(Unsteady::Build) => format!("{said} {}", msg!("service-install-unsteady-build", command = command)),
+        Some(Unsteady::Volume) => format!("{} {}", crate::i18n::sentence(&said), msg!("service-install-unsteady-volume", command = command)),
+        Some(Unsteady::Downloads) => format!("{} {}", crate::i18n::sentence(&said), msg!("service-install-unsteady-downloads", command = command)),
+        Some(Unsteady::Build) => format!("{} {}", crate::i18n::sentence(&said), msg!("service-install-unsteady-build", command = command)),
         None => said,
     })
 }
@@ -257,6 +263,77 @@ pub fn status(item: &dyn LoginItem, store: &dyn Store, exe: &Path, now: u64) -> 
     Ok(Status { installed: item.check(exe)?, running: running(store), paused: paused_minutes(store, now), room: rules_room(store) })
 }
 
+/// What `service status` says: how it is, then what the service could not put back, and which entries those were.
+/// The caller prints it, and only when that worked and a person reads it does it call `seen` with the entries returned here.
+pub fn status_text(item: &dyn LoginItem, store: &dyn Store, exe: &Path, now: u64) -> R<(String, Vec<Left>)> {
+    let mut said = status(item, store, exe, now)?.text();
+    let left = store.load_left();
+    if let Some(report) = left_report(&left) {
+        said = format!("{said}\n\n{report}");
+    }
+    Ok((said, left))
+}
+
+/// The person has seen these: take them away. An entry the service added since stays.
+/// True when they are gone.
+pub fn seen(store: &dyn Store, left: &[Left]) -> bool {
+    store.clear_left(left)
+}
+
+/// The person pressed the button that takes one entry away, in the window. None when it is gone; otherwise what to tell them,
+/// and the entry stays (it is shown again).
+pub fn got_it(store: &dyn Store, left: &Left) -> Option<String> {
+    if seen(store, std::slice::from_ref(left)) { None } else { Some(msg!("service-left-not-cleared")) }
+}
+
+/// What the window remembers of a failed Got it: the entry it was about, and what to tell the person.
+pub type Failed = Option<(Left, String)>;
+
+/// Keep the failure text only while the entry it was about is still shown. When the entry is gone (the service cleared it, a
+/// reload, another window), the text goes too, so it never ends up under an entry nobody pressed. Ask after each reload.
+pub fn keep_failure(failed: &mut Failed, shown: &[Left]) {
+    if failed.as_ref().is_some_and(|(entry, _)| !shown.contains(entry)) {
+        *failed = None;
+    }
+}
+
+/// Said after the list, once it was really taken away.
+pub fn left_once() -> String {
+    msg!("service-left-once")
+}
+
+/// One thing the service could not put back, in whole sentences that name the room, what stayed changed and what to do.
+pub fn left_text(l: &Left) -> String {
+    let room = l.room.as_str();
+    match l.why {
+        Why::TooOld => msg!("service-left-old", room = room, age = recover::ago(l.age), held = l.held.as_str()),
+        Why::Unusable => msg!("service-left-unusable", room = room),
+        Why::Moved => msg!("service-left-moved", room = room, command = FIND),
+    }
+}
+
+/// The title and the entries, for the status. None when there is nothing.
+pub fn left_report(list: &[Left]) -> Option<String> {
+    if list.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = list.iter().map(left_text).collect();
+    Some(format!("{}\n{}", msg!("service-left-title"), lines.join("\n")))
+}
+
+/// Look in each of these rooms for a note that is left and put the sound back. A speaker that is not the room answers nothing:
+/// the note stays. What was said, one text per room that had something to say.
+pub fn put_back_rooms(store: &dyn Store, speaker_for: &dyn Fn(&Player) -> Box<dyn Speaker>, rooms: &[Player]) -> Vec<String> {
+    use recover::{recover, Looked};
+    let mut lines = Vec::new();
+    for p in rooms {
+        if let Looked::Said(said) | Looked::Stuck(said) | Looked::LockFailed(said) = recover(&*speaker_for(p), store) {
+            lines.push(said);
+        }
+    }
+    lines
+}
+
 /// The name of the room the rules follow.
 pub fn rules_room(store: &dyn Store) -> Option<String> {
     store.remembered().map(|p| clean_text(&p.room)).filter(|r| !r.is_empty())
@@ -320,12 +397,25 @@ pub fn keeps_room_for_window(room: &str) -> String {
     msg!("service-keeps-room-window", room = room)
 }
 
+/// How long a service that is starting waits for the lock. A look at whether the service runs (`running`) takes the lock for
+/// a moment, and a service that started in that moment must not take it for another service.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+
 /// Take the service's lock: one service at a time. The lock goes when the process ends, however it ends. None when
 /// another service runs already (the caller ends quietly: a login item must not start it again and again).
 pub fn take_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
-    match store.lock_raw(LOCK)? {
-        LockOutcome::Got(lock) => Ok(Some(lock)),
-        _ => Ok(None),
+    take_lock_within(store, LOCK_WAIT)
+}
+
+/// [take_lock], trying again for `wait`: a lock that is held for a moment only is the look of `running`, not a service.
+pub fn take_lock_within(store: &dyn Store, wait: Duration) -> R<Option<Box<dyn Send>>> {
+    let until = Instant::now() + wait;
+    loop {
+        match store.lock_raw(LOCK)? {
+            LockOutcome::Got(lock) => return Ok(Some(lock)),
+            _ if Instant::now() >= until => return Ok(None),
+            _ => thread::sleep(Duration::from_millis(20)),
+        }
     }
 }
 
@@ -562,8 +652,17 @@ impl Pace for OwnedWaiting {
 struct Room {
     player: Player,
     sp: Arc<dyn Device>,
+    /// The same speaker, changing nothing while the address belongs to another speaker. Every loop of the room uses this.
+    guard: Arc<Guarded>,
+    /// A look at who answers at the address is on its way (it never runs in `pass`: a speaker may take seconds to answer).
+    checking: Arc<AtomicBool>,
+    check_at: Option<Instant>,
+    /// The other speaker was said once, so it is not said at every look.
+    told_other: Arc<AtomicBool>,
     /// The rules and the ceilings of the room.
     rules: Option<Handle>,
+    /// `rules` runs the whole rule list (the picked room), not only the ceilings.
+    full: bool,
     /// The loop that was let go of is still putting the sound back: the next one waits for it.
     ending: Option<Receiver<()>>,
     /// When the rules' loop may be started again after it was turned away or ended.
@@ -622,6 +721,9 @@ pub struct Service {
     config_every: Duration,
     idle: Duration,
     slow: Duration,
+    /// How long an answer to "who is there" counts for a change, and how often it is asked while nothing changes.
+    confirm_for: Duration,
+    check_every: Duration,
     /// What the settings said at the last reading, and when.
     config: Option<Config>,
     config_at: Option<Instant>,
@@ -634,7 +736,7 @@ pub struct Service {
 
 impl Service {
     pub fn new(store: Arc<dyn Store>, wall: Arc<dyn Wall>, make: Arc<dyn Make>, say: Say) -> Service {
-        Service { store, wall, make, say, rooms: BTreeMap::new(), leaving: Vec::new(), every: EVERY, look: LOOK, retry: RETRY, config_every: CONFIG_EVERY, idle: IDLE, slow: soft::SLOW, config: None, config_at: None, started: unix_now(), told_empty: false, paused: false }
+        Service { store, wall, make, say, rooms: BTreeMap::new(), leaving: Vec::new(), every: EVERY, look: LOOK, retry: RETRY, config_every: CONFIG_EVERY, idle: IDLE, slow: soft::SLOW, confirm_for: CONFIRM_FOR, check_every: CHECK_EVERY, config: None, config_at: None, started: unix_now(), told_empty: false, paused: false }
     }
 
     /// The same, with its own pace (for a test).
@@ -644,6 +746,7 @@ impl Service {
         self.retry = retry;
         // a test looks at everything every time
         (self.config_every, self.idle, self.slow) = (Duration::ZERO, every, every);
+        (self.confirm_for, self.check_every) = (Duration::ZERO, every);
         self
     }
 
@@ -722,22 +825,36 @@ impl Service {
         }
         for p in &house {
             let make = self.make.clone();
-            let (say, every) = (self.say.clone(), self.every);
+            let (say, every, confirm_for) = (self.say.clone(), self.every, self.confirm_for);
             let room = self.rooms.entry(p.uuid.clone()).or_insert_with(|| {
                 let sp = make.speaker(p);
+                let guard = Arc::new(Guarded::new(sp.clone(), confirm_for));
                 let recovered = Arc::new(AtomicBool::new(false));
-                let (r_sp, r_store, r_say, r_name, r_done) = (sp.clone(), store.clone(), say.clone(), clean_text(&p.room), recovered.clone());
+                let (r_sp, r_store, r_say, r_name, r_done) = (guard.clone(), store.clone(), say.clone(), clean_text(&p.room), recovered.clone());
                 let recovery = Worker::start(move |stop| recover_room(&*r_sp, &*r_store, stop, every, &r_done, &|s| r_say(&msg!("service-room-said", room = r_name.as_str(), said = s)), None), || {});
-                Room { player: p.clone(), sp, rules: None, ending: None, retry_at: None, soft: None, soft_ending: None, serving: None, history: None, recovery: Some(recovery), recovered, noted_at: Instant::now() }
+                Room { player: p.clone(), sp, guard, checking: Arc::new(AtomicBool::new(false)), check_at: None, told_other: Arc::new(AtomicBool::new(false)), rules: None, full: false, ending: None, retry_at: None, soft: None, soft_ending: None, serving: None, history: None, recovery: Some(recovery), recovered, noted_at: Instant::now() }
             });
             let name = clean_text(&p.room);
             // a pause, or a job that asked this room to stand down, stops the loops that write to it
-            let hold = self.paused || store.service_asked(&p.uuid);
+            // who answers at the address is asked now and then, on a thread of its own
+            if room.check_at.is_none_or(|t| t.elapsed() >= self.check_every) && !room.checking.swap(true, Ordering::SeqCst) {
+                room.check_at = Some(Instant::now());
+                let (guard, checking, told, player) = (room.guard.clone(), room.checking.clone(), room.told_other.clone(), p.clone());
+                let (make, store, say, house) = (make.clone(), store.clone(), self.say.clone(), house.clone());
+                thread::spawn(move || {
+                    check_room(&guard, &player, &house, &*make, &*store, &*say, &told);
+                    checking.store(false, Ordering::SeqCst);
+                });
+            }
+            // nothing is changed until the address has answered as this room, and not while another speaker answers there
+            let blocked = matches!(room.guard.last(), None | Some(Identity::Other));
+            let hold = self.paused || store.service_asked(&p.uuid) || blocked;
             let mine = picked.as_deref() == Some(p.uuid.as_str());
             let want = !hold
                 && match &ceilings {
-                    Some(list) => list.contains(&p.uuid) || (mine && rules_wanted.unwrap_or(false)),
+                    Some(list) => list.contains(&p.uuid) || (mine && rules_wanted.unwrap_or(room.rules.is_some() && room.full)),
                     // the files can't be read now: what runs keeps running, and nothing new is started
+                    // (the same when only the rules file can't be read: the picked room's rules loop stays as it is)
                     None => room.rules.is_some(),
                 };
             if room.rules.as_ref().is_some_and(|h| h.refused() || h.is_done()) {
@@ -755,10 +872,17 @@ impl Service {
                 if kept(&p.uuid) || kept(&super::ports::job_slot(&p.uuid)) {
                     if let Ok(LockOutcome::Got(lock)) = store.lock_auto(&p.uuid) {
                         room.recovered.store(false, Ordering::SeqCst);
-                        let (r_sp, r_store, r_say, r_name, r_done) = (room.sp.clone(), store.clone(), self.say.clone(), name.clone(), room.recovered.clone());
+                        let (r_sp, r_store, r_say, r_name, r_done) = (room.guard.clone(), store.clone(), self.say.clone(), name.clone(), room.recovered.clone());
                         let every = self.every;
                         room.recovery = Some(Worker::start(move |stop| recover_room(&*r_sp, &*r_store, stop, every, &r_done, &|s| r_say(&msg!("service-room-said", room = r_name.as_str(), said = s)), Some(lock)), || {}));
                     }
+                }
+            }
+            // the rules follow the picked room: when the pick moves, the loop of the old kind lets go and the new kind starts
+            if want && room.rules.is_some() && room.full != mine {
+                if let Some(h) = room.rules.take() {
+                    room.ending = Some(h.release());
+                    room.serving = None;
                 }
             }
             if want {
@@ -766,7 +890,13 @@ impl Service {
                 if room.rules.is_none() && ready {
                     let (say, room_name) = (self.say.clone(), name.clone());
                     let said: Box<dyn FnMut(Told) + Send> = Box::new(move |t| say(&msg!("service-room-said", room = room_name.as_str(), said = t.text())));
-                    room.rules = Some(Handle::start_silent(room.sp.clone(), store.clone(), make.wake(p), self.wall.clone(), said, room.ending.take()));
+                    room.full = mine;
+                    // only the picked room runs the rule list; the others keep their ceilings and nothing else
+                    room.rules = Some(if mine {
+                        Handle::start_silent(room.guard.clone(), store.clone(), make.wake(p), self.wall.clone(), said, room.ending.take())
+                    } else {
+                        Handle::start_ceilings(room.guard.clone(), store.clone(), make.wake(p), said, room.ending.take())
+                    });
                     room.serving = store.mark_service_room(&p.uuid).ok().flatten();
                 }
             } else if let Some(h) = room.rules.take() {
@@ -781,18 +911,21 @@ impl Service {
                 }
             } else if room.soft.as_ref().is_none_or(|w| !w.alive() && !w.fell()) && room.soft_ending.as_ref().is_none_or(|rx| !matches!(rx.try_recv(), Err(TryRecvError::Empty))) {
                 room.soft_ending = None;
-                let (sp, st, say, room_name) = (room.sp.clone(), store.clone(), self.say.clone(), name.clone());
+                let (guard, st, say, room_name) = (room.guard.clone(), store.clone(), self.say.clone(), name.clone());
                 let (pace, every, slow) = (make.clone(), self.every, self.slow);
                 let (fall, fall_room) = (say.clone(), room_name.clone());
                 room.soft = Some(Worker::start(
                     move |stop| {
                         let pace = pace.pace(stop.clone());
-                        climb(&*sp, &*st, stop, &*pace, every, slow, &|s| say(&msg!("service-room-said", room = room_name.as_str(), said = s)));
+                        climb(&*guard, &*guard, &*st, stop, &*pace, (every, slow), &|s| say(&msg!("service-room-said", room = room_name.as_str(), said = s)));
                     },
                     move || fall(&msg!("service-worker-fell", room = fall_room.as_str(), remove = "sonostune service remove", install = "sonostune service install")),
                 ));
             }
-            if room.history.as_ref().is_none_or(|w| !w.alive() && !w.fell()) {
+            if blocked {
+                // it reads what plays: not from a speaker that may be another room
+                room.history = None;
+            } else if room.history.as_ref().is_none_or(|w| !w.alive() && !w.fell()) {
                 let (sp, st, say, room_name) = (room.sp.clone(), store.clone(), self.say.clone(), name.clone());
                 let (ours, every, idle) = (make.ours(p), self.every, self.idle);
                 let (fall, fall_room) = (say.clone(), room_name.clone());
@@ -803,6 +936,90 @@ impl Service {
             }
         }
     }
+}
+
+/// Ask who answers at a room's address. When it is another speaker, say so once, look for where the room is now (any other
+/// room's speaker reports the layout of the whole house) and keep the new address; when it can't be found, keep a note for a
+/// person. Runs on its own thread.
+fn check_room(guard: &Guarded, room: &Player, house: &[Player], make: &dyn Make, store: &dyn Store, say: &dyn Fn(&str), told: &AtomicBool) {
+    // what was kept about this room is no longer true once it answers as itself, or is found again
+    // (also when this service started after the entry was kept)
+    let found = || {
+        told.store(false, Ordering::SeqCst);
+        let stale: Vec<Left> = store.load_left().into_iter().filter(|l| l.uuid == room.uuid && l.why == Why::Moved).collect();
+        if !stale.is_empty() {
+            store.clear_left(&stale);
+        }
+    };
+    // a message that could not be entered when it was found is tried again here, whatever the speaker does
+    recover::deliver_aside(store, &room.uuid, &room.room);
+    if guard.check() != Identity::Other {
+        found();
+        return;
+    }
+    let name = clean_text(&room.room);
+    match relocate(room, house, make, store) {
+        Relocated::Found(_) => {
+            found();
+            return;
+        }
+        // not known yet: no message, the next look asks again
+        Relocated::Busy => return,
+        Relocated::NotFound => {}
+    }
+    // said and kept once, when it starts: not again at every look, and not again after the person has seen it. It counts as told
+    // only once the entry is kept; when the list can't be written now, the next look tries again.
+    if !told.load(Ordering::SeqCst) && store.add_left(&Left::new(&room.uuid, &name, Why::Moved, unix_now(), 0, "")).is_ok() {
+        told.store(true, Ordering::SeqCst);
+        say(&msg!("service-room-said", room = name.as_str(), said = msg!("service-moved", room = name.as_str(), command = FIND)));
+    }
+}
+
+/// The command that looks for the rooms again.
+pub const FIND: &str = "sonostune rooms";
+
+/// Where is this room now? Another room's speaker lists every room with its address, and the new address must answer as the
+/// room. The kept list of rooms gets the new address, and the service picks it up at its next reading.
+pub fn relocate(room: &Player, house: &[Player], make: &dyn Make, store: &dyn Store) -> Relocated {
+    for other in house.iter().filter(|o| o.uuid != room.uuid) {
+        let asked = make.speaker(other);
+        let Ok(layout) = asked.layout_rooms() else { continue };
+        let Some(found) = layout.into_iter().find(|p| p.uuid == room.uuid) else { continue };
+        if found.address == room.address || asked.identify(&found.address).ok().as_deref() != Some(room.uuid.as_str()) {
+            continue;
+        }
+        // read again just before writing, and change only this room's address: a pick the window makes at the same
+        // moment stays
+        // under a lock: two rooms that swapped addresses are found at the same moment, and each must keep the other's change
+        let keep = |found: &Player| {
+            let mut kept = store.remembered_house();
+            if let Some(p) = kept.iter_mut().find(|p| p.uuid == room.uuid) {
+                p.address = found.address.clone();
+            }
+            store.remember_house(&kept);
+            if let Some(mut picked) = store.remembered().filter(|p| p.uuid == room.uuid) {
+                picked.address = found.address.clone();
+                store.remember(&picked);
+            }
+        };
+        // the list is busy for too long: nothing is known yet, and the next look tries again (not "not found")
+        if super::ports::locked(store, "service-house", || keep(&found)).is_none() {
+            return Relocated::Busy;
+        }
+        return Relocated::Found(found);
+    }
+    Relocated::NotFound
+}
+
+/// What looking for a room's new address found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Relocated {
+    /// The room answers at this address, and it is kept.
+    Found(Player),
+    /// No other room knows where it is.
+    NotFound,
+    /// It was found, but the list of rooms could not be changed now (another program holds it): try again at the next look.
+    Busy,
 }
 
 /// How long the recovery of a room waits before it asks again: the first retry soon, then less and less often (a speaker
@@ -818,7 +1035,7 @@ fn recover_wait(tries: u32, every: Duration) -> Duration {
 /// Put back what a killed run left in this room, when the room is free. A speaker that does not answer is tried again
 /// until it does. Another sonostune that holds the room has its own note to look after. `first` is the room's lock when
 /// the caller took it already (the first try works under it: nothing can take the room in between).
-fn recover_room(sp: &dyn Device, store: &dyn Store, stop: &Gate, every: Duration, done: &AtomicBool, say: &dyn Fn(&str), first: Option<Box<dyn Send>>) {
+fn recover_room(sp: &dyn Speaker, store: &dyn Store, stop: &Gate, every: Duration, done: &AtomicBool, say: &dyn Fn(&str), first: Option<Box<dyn Send>>) {
     let mut told: Option<String> = None;
     let mut first = first;
     let mut tries = 0u32;
@@ -829,7 +1046,7 @@ fn recover_room(sp: &dyn Device, store: &dyn Store, stop: &Gate, every: Duration
         };
         match got {
             Ok(LockOutcome::Got(lock)) => {
-                let outcome = recover::recover_locked(sp, store);
+                let outcome = recover::recover_noting(sp, store);
                 drop(lock);
                 match outcome {
                     Recovery::Nothing | Recovery::Done(None) => break,
@@ -864,7 +1081,7 @@ fn recover_room(sp: &dyn Device, store: &dyn Store, stop: &Gate, every: Duration
 
 /// Bring a room's soft alarms up when they ring, until `stop`. A room with no soft alarm is not asked anything. The looks
 /// are `every` apart while an alarm is about to ring or rings, and `slow` apart otherwise (see `soft::look_after`).
-fn climb(sp: &dyn Device, store: &dyn Store, stop: &Gate, pace: &dyn Pace, every: Duration, slow: Duration, say: &dyn Fn(&str)) {
+fn climb(sp: &dyn Speaker, clock: &dyn AlarmClock, store: &dyn Store, stop: &Gate, pace: &dyn Pace, (every, slow): (Duration, Duration), say: &dyn Fn(&str)) {
     let mut watch = soft::Watch::default();
     let room = sp.player().uuid.clone();
     let mut unreadable = false;
@@ -880,7 +1097,7 @@ fn climb(sp: &dyn Device, store: &dyn Store, stop: &Gate, pace: &dyn Pace, every
             Ok(list) => {
                 unreadable = false;
                 if list.iter().any(|s| s.room == room) {
-                    soft::step(sp, sp, store, &mut watch, pace, &mut |l| say(l));
+                    soft::step(sp, clock, store, &mut watch, pace, &mut |l| say(l));
                     wait = watch.next_look(every, slow);
                 }
             }
@@ -1069,7 +1286,7 @@ mod tests {
     fn ready(service: &mut Service) {
         eventually("every room was looked at for a note", || {
             service.pass();
-            service.rooms.values().all(|r| r.recovered.load(Ordering::SeqCst))
+            service.rooms.values().all(|r| r.recovered.load(Ordering::SeqCst) && r.guard.last().is_some())
         });
         service.pass();
     }
@@ -1125,6 +1342,498 @@ mod tests {
         assert_eq!(den_sp.state().volume, 50, "a room with no ceiling is left alone");
         assert!(den_sp.writes().is_empty(), "and is not even written to");
         r.service.end();
+    }
+
+    /// The den (picked) and the kitchen (a ceiling, not picked), and an office the rules can talk about.
+    fn den_and_kitchen() -> (Rig, Arc<FakeSpeaker>, Arc<FakeSpeaker>, Player) {
+        use crate::domain::library::{Entry, Kind};
+        let den_sp = Arc::new(FakeSpeaker::with_player(den()));
+        let kitchen = Player::new("192.0.2.61", "RINCON_KITCHEN", "Kitchen");
+        let kitchen_sp = Arc::new(FakeSpeaker::with_player(kitchen.clone()));
+        let office = Player::new("192.0.2.62", "RINCON_OFFICE", "Office");
+        let radio = Entry { id: "FV:2/1".into(), title: "Morning radio".into(), uri: "x-sonosapi-stream:s12345?sid=254&flags=8224&sn=3".into(), meta: "<DIDL-Lite><item id=\"R:1\"/></DIDL-Lite>".into(), kind: Kind::Radio, ..Default::default() };
+        for sp in [&den_sp, &kitchen_sp] {
+            sp.edit(|s| s.volume = 50);
+            sp.set_now(NowPlaying::default());
+            sp.put_library(crate::app::favourites::FAVOURITES, vec![radio.clone()]);
+            for p in [den(), kitchen.clone(), office.clone()] {
+                sp.knows(&p.address, &p.uuid);
+            }
+            sp.set_layout_rooms(vec![den(), kitchen.clone(), office.clone()]);
+        }
+        let r = rig(&[(den(), den_sp.clone()), (kitchen.clone(), kitchen_sp.clone())]);
+        ceiling_of(&r.store, &kitchen, 20);
+        (r, den_sp, kitchen_sp, kitchen)
+    }
+
+    fn one_rule(store: &MemStore, line: &str) {
+        store.save_auto(&AutoFile { on: true, rules: vec![Rule::parse_line(line).unwrap()], unread: vec![] }).unwrap();
+    }
+
+    /// What a rule did to a room: the sound, the music, the group.
+    fn touched(sp: &FakeSpeaker) -> bool {
+        sp.state().night || sp.changes().iter().any(|c| c.starts_with("join")) || sp.actions().contains(&"play".to_string())
+    }
+
+    #[test]
+    fn a_rule_runs_only_in_the_picked_room_and_the_ceiling_of_another_room_still_holds() {
+        for line in ["any 12:00-13:00 late", "any 12:00-13:00 +play \"Morning radio\" +volume 15", "any 12:00-13:00 +join Office"] {
+            let (mut r, den_sp, kitchen_sp, _) = den_and_kitchen();
+            one_rule(&r.store, line);
+            ready(&mut r.service);
+            eventually(&format!("the rule ran in the picked room: {line}"), || touched(&den_sp));
+            eventually("the ceiling pulled the kitchen down", || kitchen_sp.state().volume <= 20);
+            thread::sleep(Duration::from_millis(150));
+            assert!(!touched(&kitchen_sp), "{line}: the kitchen has a ceiling and was not picked: {:?} {:?}", kitchen_sp.changes(), kitchen_sp.actions());
+            assert!(!kitchen_sp.state().night, "{line}");
+            r.service.end();
+        }
+    }
+
+    #[test]
+    fn a_service_that_starts_while_another_program_only_looks_at_the_lock_still_gets_it() {
+        let store = Arc::new(MemStore::default());
+        // the look of `running` holds the lock for a moment
+        store.foreign.lock().unwrap().push(LOCK.to_string());
+        let release = {
+            let store = store.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                store.foreign.lock().unwrap().clear();
+            })
+        };
+        assert!(take_lock(&*store).unwrap().is_some(), "a held lock that goes within a moment is not another service");
+        release.join().unwrap();
+    }
+
+    #[test]
+    fn a_service_that_runs_keeps_its_lock_and_the_one_that_starts_gives_up_after_a_short_wait() {
+        let store = MemStore::default();
+        let first = take_lock(&store).unwrap().unwrap();
+        let started = Instant::now();
+        assert!(take_lock_within(&store, Duration::from_millis(150)).unwrap().is_none());
+        assert!(started.elapsed() >= Duration::from_millis(150), "it waited: {:?}", started.elapsed());
+        assert!(running(&store));
+        drop(first);
+        assert!(take_lock_within(&store, Duration::ZERO).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_rules_file_that_can_not_be_read_for_a_moment_does_not_end_the_rules_loop_and_the_radio_goes_on() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 +play \"Morning radio\" +volume 15");
+        ready(&mut r.service);
+        eventually("the rule started the radio", || den_sp.actions().contains(&"play".to_string()));
+        // the file is unreadable for a few looks: nothing new starts, and what runs keeps running
+        r.store.fail_auto_loads.store(true, Ordering::SeqCst);
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        r.store.fail_auto_loads.store(false, Ordering::SeqCst);
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!den_sp.actions().contains(&"pause".to_string()), "the radio was paused by a failed read: {:?}", den_sp.actions());
+        assert!(r.service.rooms.values().any(|room| room.rules.is_some() && room.full), "the picked room's rules loop is still ours");
+        // the same loop still holds the radio (it was not started again) and its note, so the rule can still end it
+        assert_eq!(den_sp.actions().iter().filter(|a| *a == "play").count(), 1, "{:?}", den_sp.actions());
+        assert_eq!(r.store.note_count(), 1);
+        // and when the loop ends, the radio it started is paused
+        r.service.end();
+        assert!(den_sp.actions().contains(&"pause".to_string()), "{:?}", den_sp.actions());
+        assert_eq!(r.store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_rules_file_that_can_not_be_read_starts_nothing_new() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        r.store.fail_auto_loads.store(true, Ordering::SeqCst);
+        ready(&mut r.service);
+        for _ in 0..10 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!touched(&den_sp));
+        assert!(r.service.rooms.values().all(|room| room.rules.as_ref().is_none_or(|_| !room.full)), "no rules loop starts while the file can't be read");
+        r.service.end();
+    }
+
+    #[test]
+    fn picking_another_room_moves_the_rules_and_puts_the_first_rooms_sound_back() {
+        let (mut r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        ready(&mut r.service);
+        eventually("the rule ran in the den", || den_sp.state().night);
+        thread::sleep(Duration::from_millis(100));
+        assert!(!kitchen_sp.state().night, "not in the kitchen while the den is picked");
+        r.store.remember(&kitchen);
+        ready(&mut r.service);
+        eventually("the rule moved to the kitchen and the den is back", || kitchen_sp.state().night && !den_sp.state().night);
+        assert_eq!(den_sp.state().volume, 50);
+        eventually("the notes are gone but the kitchen's", || r.store.note_count() == 1);
+        r.service.end();
+        assert!(!kitchen_sp.state().night, "and the kitchen is put back at the end");
+    }
+
+    /// The device at the den's address answers as the kitchen now (the two swapped addresses).
+    fn swap_den(sp: &FakeSpeaker) {
+        sp.knows(&den().address, "RINCON_KITCHEN");
+    }
+
+    #[test]
+    fn a_room_whose_address_answers_as_another_speaker_at_the_start_is_not_changed_and_a_person_is_told() {
+        let (mut r, den_sp, kitchen_sp, _) = den_and_kitchen();
+        swap_den(&den_sp);
+        one_rule(&r.store, "any 12:00-13:00 late");
+        den_sp.edit(|s| s.volume = 50);
+        ready(&mut r.service);
+        // the control: the other room is looked after as usual
+        eventually("the kitchen came down", || kitchen_sp.state().volume <= 20);
+        eventually("the person is told", || {
+            r.service.pass();
+            !r.store.load_left().is_empty()
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert!(den_sp.writes().is_empty() && den_sp.actions().is_empty() && den_sp.changes().is_empty(), "nothing is written to the speaker that is not the den: {:?}", den_sp.writes());
+        assert_eq!(r.store.note_count(), 0);
+        let left = r.store.load_left();
+        assert_eq!((left.len(), left[0].why, left[0].room.as_str()), (1, Why::Moved, "Den"));
+        assert!(r.said.lock().unwrap().iter().any(|l| l.contains("Another speaker answers")), "{:?}", r.said.lock().unwrap());
+        r.service.end();
+        assert!(den_sp.writes().is_empty());
+    }
+
+    #[test]
+    fn a_swap_while_the_service_runs_stops_the_changes_and_the_put_back_waits_with_the_note_kept() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        ready(&mut r.service);
+        eventually("the rule ran in the den", || den_sp.state().night);
+        swap_den(&den_sp);
+        let before = den_sp.writes().len();
+        eventually("the swap was seen", || {
+            r.service.pass();
+            !r.store.load_left().is_empty()
+        });
+        r.service.end();
+        assert!(den_sp.state().night, "the put-back did not write to another speaker");
+        assert_eq!(den_sp.writes().len(), before, "not one more write");
+        assert_eq!(r.store.note_count(), 1, "the note stays, to put the sound back when the den is found");
+    }
+
+    #[test]
+    fn the_loops_let_go_of_a_room_while_another_speaker_answers_at_its_address_and_start_again_when_it_is_back() {
+        let (mut r, den_sp, _kitchen_sp, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        ready(&mut r.service);
+        eventually("the rule ran in the den", || den_sp.state().night);
+        let den_loop = |s: &Service| s.rooms.get(&den().uuid).is_some_and(|room| room.rules.is_some());
+        assert!(den_loop(&r.service));
+        swap_den(&den_sp);
+        // the loop is let go of (not only refused at each write): the room holds none while another speaker answers
+        eventually("the loop of the den was let go of", || {
+            r.service.pass();
+            !den_loop(&r.service)
+        });
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!den_loop(&r.service), "and none is started while the other speaker answers");
+        den_sp.knows(&den().address, "RINCON_DEN");
+        eventually("the loop is back when the den answers as itself", || {
+            r.service.pass();
+            den_loop(&r.service)
+        });
+        r.service.end();
+    }
+
+    #[test]
+    fn when_the_den_answers_as_itself_again_what_was_kept_goes_and_the_sound_is_put_back() {
+        let (mut r, den_sp, _k, _) = den_and_kitchen();
+        one_rule(&r.store, "any 12:00-13:00 late");
+        ready(&mut r.service);
+        eventually("the rule ran", || den_sp.state().night);
+        swap_den(&den_sp);
+        eventually("the swap was seen", || {
+            r.service.pass();
+            !r.store.load_left().is_empty()
+        });
+        // the rule is over and the speaker is back: the loop has gone and the note is put back by the recovery
+        r.store.save_auto(&AutoFile::default()).unwrap();
+        den_sp.knows(&den().address, "RINCON_DEN");
+        eventually("the den is put back and nothing is kept any more", || {
+            r.service.pass();
+            !den_sp.state().night && r.store.note_count() == 0 && r.store.load_left().is_empty()
+        });
+        r.service.end();
+    }
+
+    #[test]
+    fn a_rule_that_moves_another_room_changes_nothing_while_that_rooms_address_answers_as_another_speaker() {
+        for line in ["any 12:00-13:00 +join Office", "any 12:00-13:00 +lead Office"] {
+            let (mut r, den_sp, kitchen_sp, _) = den_and_kitchen();
+            // the office and the kitchen swapped addresses: .62 answers as the kitchen, and nobody says where the office is
+            den_sp.knows("192.0.2.62", "RINCON_KITCHEN");
+            one_rule(&r.store, line);
+            ready(&mut r.service);
+            eventually("the ceiling of the kitchen still works", || kitchen_sp.state().volume <= 20);
+            thread::sleep(Duration::from_millis(150));
+            if line.contains("+join") {
+                // the den joins the office by its unit id, sent to the den's own address: the office's address is not used
+                eventually("the den joined by id", || den_sp.changes() == ["join RINCON_OFFICE"]);
+                assert!(den_sp.reached().is_empty());
+            } else {
+                // the office is moved to the den: that goes to the office's address, which answers as the kitchen now
+                assert!(den_sp.reached().is_empty() && den_sp.changes().is_empty(), "{line}: {:?} {:?}", den_sp.reached(), den_sp.changes());
+            }
+            r.service.end();
+        }
+    }
+
+    #[test]
+    fn a_swap_during_a_ceiling_pull_back_leaves_the_volume_alone_and_the_person_is_told() {
+        let (mut r, _den_sp, kitchen_sp, _) = den_and_kitchen();
+        ready(&mut r.service);
+        eventually("the kitchen came down", || kitchen_sp.state().volume <= 20);
+        // someone turns it up, and at the same moment the kitchen's address goes to another speaker
+        kitchen_sp.knows("192.0.2.61", "RINCON_DEN");
+        kitchen_sp.edit(|s| s.volume = 60);
+        let before = kitchen_sp.writes().len();
+        eventually("the swap was seen", || {
+            r.service.pass();
+            !r.store.load_left().is_empty()
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!((kitchen_sp.state().volume, kitchen_sp.writes().len()), (60, before), "no write went to the other speaker");
+        r.service.end();
+    }
+
+    #[test]
+    fn a_soft_alarm_does_not_climb_in_a_room_whose_address_answers_as_another_speaker() {
+        let (mut r, sp) = one();
+        sp.edit(|s| s.volume = 10);
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        sp.set_clock(Some(SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
+        soft::add(&*sp, &*r.store, &den(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
+        sp.knows(&den().address, "RINCON_KITCHEN");
+        ready(&mut r.service);
+        sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+        thread::sleep(Duration::from_millis(200));
+        assert!(sp.volumes_written().is_empty() && sp.state().volume == 10, "{:?}", sp.volumes_written());
+        r.service.end();
+    }
+
+    #[test]
+    fn two_rooms_that_swapped_addresses_are_both_found_and_neither_change_is_lost() {
+        for _ in 0..30 {
+            let (r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
+            // the den is at .63 now and the kitchen at .64: every speaker says so, and answers as itself there
+            let (den_new, kitchen_new) = (Player::new("192.0.2.63", "RINCON_DEN", "Den"), Player::new("192.0.2.64", "RINCON_KITCHEN", "Kitchen"));
+            let layout = vec![den_new.clone(), kitchen_new.clone()];
+            for sp in [&den_sp, &kitchen_sp] {
+                sp.set_layout_rooms(layout.clone());
+                sp.knows("192.0.2.63", "RINCON_DEN");
+                sp.knows("192.0.2.64", "RINCON_KITCHEN");
+            }
+            let make = Arc::new(Fakes { speakers: BTreeMap::from([(den().uuid, den_sp.clone()), (kitchen.uuid.clone(), kitchen_sp.clone())]), waits: Arc::default(), stuck: Arc::default(), panics: Arc::default() });
+            let house = vec![den(), kitchen.clone()];
+            let (a, b) = (thread::spawn({ let (m, s, h) = (make.clone(), r.store.clone(), house.clone()); move || relocate(&den(), &h, &*m, &*s) }), thread::spawn({ let (m, s, h) = (make.clone(), r.store.clone(), house.clone()); let k = kitchen.clone(); move || relocate(&k, &h, &*m, &*s) }));
+            assert!(matches!(a.join().unwrap(), Relocated::Found(_)) && matches!(b.join().unwrap(), Relocated::Found(_)));
+            let kept: Vec<String> = r.store.remembered_house().into_iter().map(|p| p.address).collect();
+            assert_eq!(kept, ["192.0.2.63", "192.0.2.64"], "one of the two changes was lost");
+        }
+    }
+
+    #[test]
+    fn a_moved_entry_that_could_not_be_written_is_kept_at_the_next_check() {
+        let (mut r, den_sp, _k, _) = den_and_kitchen();
+        swap_den(&den_sp);
+        r.store.fail_left.store(true, Ordering::SeqCst);
+        ready(&mut r.service);
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(r.store.load_left().is_empty() && !r.said.lock().unwrap().iter().any(|l| l.contains("Another speaker")), "not told, so not counted as told");
+        r.store.fail_left.store(false, Ordering::SeqCst);
+        eventually("kept at the next check", || {
+            r.service.pass();
+            !r.store.load_left().is_empty()
+        });
+        eventually("and said", || r.said.lock().unwrap().iter().any(|l| l.contains("Another speaker")));
+        r.service.end();
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_written_does_not_stop_a_healthy_room_and_the_message_comes_when_it_can() {
+        use crate::app::auto::Auto;
+        let (mut r, _den_sp, kitchen_sp, kitchen) = den_and_kitchen();
+        // an old note of the kitchen
+        let mut run = Auto::default();
+        run.tick(&*kitchen_sp, &*r.store, &[Rule::parse_line("any 12:00-13:00 late").unwrap()], 12 * 60, Duration::ZERO).unwrap();
+        run.keep_note(&*kitchen_sp, &*r.store);
+        std::mem::forget(run);
+        let mut note = r.store.load_note(&kitchen.uuid).unwrap().unwrap();
+        note.since = unix_now() - crate::domain::note::STALE_AFTER - 3600;
+        r.store.save_note(&note).unwrap();
+        r.store.fail_left.store(true, Ordering::SeqCst);
+        kitchen_sp.edit(|s| s.volume = 50);
+        ready(&mut r.service);
+        // the ceiling of the kitchen works at once, and the loop's own note does not replace the old one
+        eventually("the ceiling pulled the kitchen down", || kitchen_sp.state().volume <= 20);
+        assert!(r.store.load_note(&crate::app::ports::stale_slot(&kitchen.uuid)).unwrap().is_some(), "the old note waits aside");
+        assert!(r.store.load_left().is_empty());
+        r.store.fail_left.store(false, Ordering::SeqCst);
+        eventually("the message was entered", || {
+            r.service.pass();
+            r.store.load_left().len() == 1 && r.store.load_note(&crate::app::ports::stale_slot(&kitchen.uuid)).unwrap().is_none()
+        });
+        assert_eq!(r.store.load_left()[0].why, Why::TooOld);
+        r.service.end();
+    }
+
+    #[test]
+    fn a_house_list_that_is_busy_is_not_a_room_that_was_not_found() {
+        let (r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
+        let moved = Player::new("192.0.2.63", "RINCON_DEN", "Den");
+        kitchen_sp.set_layout_rooms(vec![moved.clone(), kitchen.clone()]);
+        kitchen_sp.knows("192.0.2.63", "RINCON_DEN");
+        let make = Fakes { speakers: BTreeMap::from([(den().uuid, den_sp), (kitchen.uuid.clone(), kitchen_sp)]), waits: Arc::default(), stuck: Arc::default(), panics: Arc::default() };
+        let held = r.store.lock_raw("service-house").unwrap().got().unwrap();
+        assert_eq!(relocate(&den(), &[den(), kitchen.clone()], &make, &*r.store), Relocated::Busy);
+        assert_eq!(r.store.remembered_house()[0].address, "192.0.2.60", "nothing changed");
+        drop(held);
+        assert_eq!(relocate(&den(), &[den(), kitchen], &make, &*r.store), Relocated::Found(moved));
+    }
+
+    #[test]
+    fn a_moved_entry_goes_when_the_room_answers_again_also_after_the_service_started_over() {
+        let (mut r, den_sp, _k, _) = den_and_kitchen();
+        // an earlier service kept this, and this one has never seen the room as lost
+        r.store.add_left(&Left::new(&den().uuid, "Den", Why::Moved, unix_now(), 0, "")).unwrap();
+        r.store.add_left(&Left::new("RINCON_OTHER", "Other", Why::Moved, unix_now(), 0, "")).unwrap();
+        ready(&mut r.service);
+        eventually("the den's entry is gone", || {
+            r.service.pass();
+            r.store.load_left().iter().all(|l| l.uuid != den().uuid)
+        });
+        assert_eq!(r.store.load_left().len(), 1, "another room's entry stays");
+        assert!(den_sp.writes().is_empty());
+        r.service.end();
+    }
+
+    #[test]
+    fn a_room_found_at_its_new_address_is_kept_there_and_a_wrong_answer_is_not_believed() {
+        let (r, den_sp, kitchen_sp, kitchen) = den_and_kitchen();
+        let office = Player::new("192.0.2.62", "RINCON_OFFICE", "Office");
+        let moved = Player::new("192.0.2.63", "RINCON_DEN", "Den");
+        let make = Fakes { speakers: BTreeMap::from([(den().uuid, den_sp.clone()), (kitchen.uuid.clone(), kitchen_sp.clone())]), waits: Arc::default(), stuck: Arc::default(), panics: Arc::default() };
+        // the kitchen says the den is at .63, but nothing there answers as the den yet
+        kitchen_sp.set_layout_rooms(vec![moved.clone(), kitchen.clone(), office]);
+        assert_eq!(relocate(&den(), &[den(), kitchen.clone()], &make, &*r.store), Relocated::NotFound);
+        assert_eq!(r.store.remembered_house()[0].address, "192.0.2.60");
+        kitchen_sp.knows("192.0.2.63", "RINCON_DEN");
+        assert_eq!(relocate(&den(), &[den(), kitchen.clone()], &make, &*r.store), Relocated::Found(moved));
+        assert_eq!(r.store.remembered_house()[0].address, "192.0.2.63");
+        assert_eq!(r.store.remembered().unwrap().address, "192.0.2.63", "the picked room too");
+    }
+
+    #[test]
+    fn what_a_killed_service_left_is_not_put_back_into_a_swapped_speaker_by_remove_and_the_note_stays() {
+        use crate::app::auto::Auto;
+        let (r, den_sp, _k, _) = den_and_kitchen();
+        let mut run = Auto::default();
+        run.tick(&*den_sp, &*r.store, &[Rule::parse_line("any 12:00-13:00 late").unwrap()], 12 * 60, Duration::ZERO).unwrap();
+        run.keep_note(&*den_sp, &*r.store);
+        std::mem::forget(run);
+        assert!(den_sp.state().night);
+        swap_den(&den_sp);
+        let writes = den_sp.writes().len();
+        let speaker_for = |_: &Player| -> Box<dyn Speaker> { Box::new(den_sp.clone()) };
+        let said = put_back_rooms(&*r.store, &speaker_for, &[den()]);
+        assert_eq!(den_sp.writes().len(), writes, "nothing was written");
+        assert!(den_sp.state().night && r.store.note_count() == 1, "the note stays");
+        assert!(said.iter().any(|l| l.contains("Another speaker answers")), "{said:?}");
+        // the den answers as itself again: now it is put back
+        den_sp.knows(&den().address, "RINCON_DEN");
+        let said = put_back_rooms(&*r.store, &speaker_for, &[den()]);
+        assert!(!den_sp.state().night && r.store.note_count() == 0, "{said:?}");
+    }
+
+    #[test]
+    fn a_note_older_than_a_day_is_kept_for_a_person_who_is_shown_it_once_in_the_status() {
+        use crate::app::auto::Auto;
+        let (mut r, sp) = one();
+        sp.edit(|s| s.format = AudioFormat(59));
+        let mut run = Auto::default();
+        run.tick(&*sp, &*r.store, &[Rule::parse_line("tv late").unwrap()], 12 * 60, Duration::ZERO).unwrap();
+        run.keep_note(&*sp, &*r.store);
+        std::mem::forget(run);
+        let mut note = r.store.load_note(&den().uuid).unwrap().unwrap();
+        note.since = unix_now() - crate::domain::note::STALE_AFTER - 3600;
+        r.store.save_note(&note).unwrap();
+        ready(&mut r.service);
+        eventually("the person has it", || {
+            r.service.pass();
+            !r.store.load_left().is_empty()
+        });
+        r.service.end();
+        assert!(sp.state().night, "nothing is written from a note that old");
+        assert_eq!(r.store.note_count(), 0);
+        let (text, shown) = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
+        assert!(text.contains("needs you to look at this") && text.contains("Den") && text.contains("25 hours") && text.contains("Sonos app"), "{text}");
+        assert!(!text.contains("note") && !text.contains(" run "), "{text}");
+        assert_eq!(r.store.load_left().len(), 1, "looking does not take it away: the output may not have reached anyone");
+        assert!(!text.contains("shown once"), "that is said only once they are taken away: {text}");
+        assert!(seen(&*r.store, &shown));
+        assert!(r.store.load_left().is_empty());
+        let (text, _) = status_text(&Item(Mutex::new(None)), &*r.store, Path::new("/x/sonostune"), unix_now()).unwrap();
+        assert!(!text.contains("needs you to look at this"), "{text}");
+    }
+
+    #[test]
+    fn got_it_in_the_window_says_when_the_entry_could_not_be_taken_away_and_keeps_it() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let store = MemStore::default();
+        let entry = Left::new("RINCON_A", "Den", Why::Moved, unix_now(), 0, "");
+        store.add_left(&entry).unwrap();
+        store.fail_clear_left.store(true, SeqCst);
+        let said = got_it(&store, &entry).expect("it failed, so the person is told");
+        assert!(said.contains("could not take that message away") && said.contains("Try again"), "{said}");
+        assert_eq!(store.load_left().len(), 1, "the entry stays, so it is shown again");
+        store.fail_clear_left.store(false, SeqCst);
+        assert_eq!(got_it(&store, &entry), None);
+        assert!(store.load_left().is_empty());
+    }
+
+    #[test]
+    fn the_got_it_failure_goes_when_its_entry_goes_and_does_not_land_on_a_new_one() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let store = MemStore::default();
+        let old = Left::new("RINCON_A", "Den", Why::Moved, unix_now(), 0, "");
+        let new = Left::new("RINCON_B", "Kitchen", Why::Moved, unix_now(), 0, "");
+        store.add_left(&old).unwrap();
+        store.fail_clear_left.store(true, SeqCst);
+        let mut failed: Failed = got_it(&store, &old).map(|why| (old.clone(), why));
+        keep_failure(&mut failed, &store.load_left());
+        assert!(failed.is_some(), "still the same entry: the text stays");
+        // the list empties another way, and a new entry arrives
+        store.fail_clear_left.store(false, SeqCst);
+        assert!(seen(&store, std::slice::from_ref(&old)));
+        keep_failure(&mut failed, &store.load_left());
+        assert!(failed.is_none(), "the entry is gone, so is the text");
+        store.add_left(&new).unwrap();
+        keep_failure(&mut failed, &store.load_left());
+        assert!(failed.is_none(), "no old text under a new entry");
+        // a failure of one entry does not hang on another that is shown with it
+        store.add_left(&old).unwrap();
+        let mut failed: Failed = Some((old.clone(), "x".into()));
+        keep_failure(&mut failed, std::slice::from_ref(&new));
+        assert!(failed.is_none());
     }
 
     #[test]
@@ -1744,6 +2453,11 @@ mod tests {
         let said = install(&item, Path::new("/Volumes/x/sonostune")).unwrap();
         assert!(said.contains("installed and running") && said.contains("disk image or an outside drive") && said.contains("sonostune service install"), "{said}");
         assert!(!install(&Item(Mutex::new(None)), Path::new("/Applications/sonostune")).unwrap().contains("Careful"));
+        // the first sentence ends before the warning starts, in a build folder as everywhere else
+        for place in ["/Volumes/x/sonostune", "/Users/me/Downloads/sonostune", "/h/target/debug/sonostune"] {
+            let said = install(&Item(Mutex::new(None)), Path::new(place)).unwrap();
+            assert!(said.contains("sonostune service remove. Careful:"), "{place}: {said}");
+        }
         assert_eq!(unsteady_place(Path::new("/Users/me/Downloads/x")), Some(Unsteady::Downloads));
         assert_eq!(unsteady_place(Path::new("/h/target/debug/x")), Some(Unsteady::Build));
         let bad = Item(Mutex::new(None));

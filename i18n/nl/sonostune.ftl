@@ -10,13 +10,13 @@
 ## Putting the speaker back after a run was cut short
 
 # Said first in every message about a speaker that is not back. The window shows it as a problem.
-recover-stuck = De speaker is nog niet terug.
+recover-stuck = De speaker staat nog niet weer zoals hij stond.
 
 # { $why } is the reason from the computer, for example "disk full".
-recover-no-note = Kon geen notitie bewaren van hoe de speaker stond ({ $why }). Als sonostune halverwege wordt afgesloten, kan het dus niets zelf terugzetten. Aan het eind zet het alles wel terug.
+recover-no-note = Kon niet opslaan hoe de speaker stond ({ $why }). Als sonostune halverwege wordt afgesloten, kan het dus niets zelf terugzetten. Aan het eind zet het alles wel terug.
 
 # { $room } is a room name. { $age } is how long ago, for example "7 hours". { $before } is the volume the room had before the fade.
-recover-fade-old = Een fade op { $room } is { $age } geleden halverwege gestopt. Dat is te lang geleden om te weten wat nu van jou is, dus de muziek en het volume zijn zo gelaten. Het volume vóór de fade was { $before }. Zet het zelf terug in de Sonos-app als je dat wilt.
+recover-fade-old = Een fade op { $room } is { $age } geleden halverwege gestopt. Dat is te lang geleden om te weten of je het sindsdien zelf hebt veranderd, dus de muziek en het volume zijn zo gelaten. Het volume vóór de fade was { $before }. Zet het zelf terug in de Sonos-app als je dat wilt.
 
 # { $room } is a room name. Said when a clock rule has switched a profile on in the room, and a measurement, a fade, an announcement or a blind test would have to undo it.
 recover-clock-holds = Op { $room } staat nu een profiel van een tijdregel aan. Daarom is er niets gestart en niets veranderd. Wacht tot de tijd van de regel voorbij is en probeer het dan opnieuw.
@@ -76,7 +76,7 @@ recover-failed = Kon niet terugzetten: { $list }. Zet dat zelf terug in de Sonos
 # { $setting } is the name of a setting, for example "sub". { $value } is its value, for example "+4".
 recover-now = { $setting } is nu { $value }
 # Said in the list of what was put back or couldn't be: the fade started the music, so it is paused again.
-recover-item-pause = de muziek pauzeren
+recover-item-pause = de muziek op pauze
 # { $level } is a number.
 recover-item-volume = volume { $level }
 
@@ -84,12 +84,20 @@ recover-item-volume = volume { $level }
 recover-item-setting = { $name } { $value }
 # { $label } is the name of a source, for example "TV".
 recover-item-source = de bron ({ $label })
+# Said in the list of what was put back: a run was cut short while the TV input was stopped for the quiet room, and it was started again.
+recover-item-tv-start = de tv-ingang, weer aan het spelen
 # The group a rule made, in the list of what was put back.
 recover-item-group = de groep
+
+# { $name } is the name of a setting the speaker has but could not be read. Whole sentence for the person, said when a put-back can't tell if the setting is back.
+recover-unread = We konden { $name } van de speaker niet lezen, dus we weten niet of het terug is. Controleer het in de Sonos-app. Bij de volgende start kijken we opnieuw, en dit verdwijnt vanzelf zodra we de instelling kunnen lezen.
 
 # { $other } is the name of a room. { $hint } is a whole sentence that says how to join the group by hand.
 recover-group-other = { $room } is niet terug in zijn groep gezet, want het apparaat op het oude adres van { $other } is niet meer { $other }. { $hint }
 recover-group-silent = { $room } is niet terug in zijn groep gezet, want er antwoordde niets op het oude adres van { $other }. { $hint }
+
+# { $hint } is a whole sentence that says how to join the group by hand.
+recover-group-unread = We konden niet nagaan met welke kamers { $room } speelt, dus we hebben de kamer niet terug in zijn groep gezet. Bij de volgende start kijken we opnieuw. { $hint }
 
 # { $volume } is a number. { $name } is the name of the setting the measurement switched and { $value } what it was.
 recover-cannot-measure = Deze versie van sonostune kan niet meten, dus het kan { $room } niet zelf terugzetten. Vóór de meting was het volume { $volume } en stond { $name } op { $value }. Zet ze terug in de Sonos-app.
@@ -190,29 +198,118 @@ window-phone-alarms = wekkers
 window-phone-alarms-tip = Bekijk wekkers, zet ze aan of uit en voeg er een toe.
 window-phone-queue = wachtrij
 window-phone-queue-tip = Bekijk de nummers die klaarstaan, speel er een af of haal er een weg.
+# The names of the four places in the bar at the bottom of the phone are short labels: playing, sound, sleep, more.
+window-phone-playing = afspelen
+window-phone-playing-tip = De speler: wat er speelt, het volume en de geluidsprofielen.
+window-phone-more = meer
+window-phone-more-tip = Kamers, wekkers, favorieten en de rest.
+# The hover texts of two rows in the list under "more".
+window-phone-rooms-tip = Groepeer kamers, verplaats de muziek, zet overal op pauze, stel het volume per kamer in en wissel van kamer.
+window-phone-measure-tip = Meet hoe de kamer klinkt, zet je zitplekken op de kaart en doe de blinde test.
+# The way back at the top of a page under "more" and of the queue: the name for a screen reader and the hover text. One message for each page it goes back to.
+window-phone-back-to-playing = Terug naar Afspelen
+window-phone-back-to-more = Terug naar Meer
+# What a screen reader adds to the room's name at the top of the player, which opens the list of rooms.
+window-phone-room-open = Tik om van kamer te wisselen of kamers te groeperen.
+# The small player above the bar: a tap beside its pause button opens the player. The first is the name for a screen reader, short.
+window-mini-open = open de speler
+window-mini-open-tip = Ga naar de speler.
+# The heading over the fade buttons on the sleep screen.
+window-phone-fade = Volume nu langzaam veranderen
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Start eerst wat muziek en zet dan de timer.
 # Said on the sleep timer screen while no timer is set.
-window-phone-sleep-none = Er is geen slaaptimer ingesteld. Kies hoe lang de muziek moet spelen.
+window-phone-sleep-none = Er is geen slaaptimer ingesteld. Kies hoe lang de muziek nog moet spelen.
+window-phone-sleep-off = Timer uitzetten
+# The switch on the phone that fades the music out at the end of the sleep timer (the computer says how long in window-sleep-fade).
+window-phone-sleep-fade = Aan het eind langzaam zachter
+# Under that switch while it is greyed out because a fade runs or waits.
+window-phone-sleep-fade-locked = Het volume wordt nu of straks langzaam aangepast. Stop dat eerst om dit te wijzigen.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
-# { $rooms } is the names of the other rooms, separated by commas, for example "Kitchen, Den".
+# { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = speelt samen met { $rooms }
 window-leave-group = groep verlaten
 window-leave-group-tip = Weer apart spelen in deze kamer.
 window-join = erbij...
 window-join-tip = Samen spelen met een andere kamer.
-window-join-note = speelt af wat die kamer afspeelt. een soundbar bij de tv verliest het tv-geluid tot hij de groep verlaat en je op tv drukt.
+window-join-note = speelt af wat die kamer afspeelt. Een soundbar bij de tv verliest het tv-geluid tot hij de groep verlaat en je op TV drukt.
 window-move = muziek verplaatsen...
 window-move-tip = Verplaats wat hier speelt naar een andere kamer. Het gaat daar verder en stopt hier.
-window-move-note = de muziek, de plek daarin en het volume gaan mee. een kamer die iets afspeelt of in een andere groep zit, kan het niet overnemen.
+window-move-note = de muziek, de plek daarin en het volume gaan mee. Een kamer die iets afspeelt of in een andere groep zit, kan het niet overnemen.
 window-line-in = line-in...
 window-line-in-tip = Speel een line-in hier af (een kabel die in een speaker zit).
 # { $room } is the name of a room with a line-in.
 window-line-in-other = de line-in van { $room }
 window-line-in-own = de line-in van deze kamer
-window-line-in-note = de hele groep speelt het af als deze kamer een groep leidt. een line-in kan niet op pauze.
+window-line-in-note = de hele groep speelt het af als deze kamer een groep leidt. Een line-in kan niet op pauze.
+
+# --- the phone's Rooms page
+# The label over the rooms that play together with the room you control.
+window-rooms-together = Spelen samen
+# The label over the other rooms, shown only when some rooms play together.
+window-rooms-others = Andere kamers
+# What a room is doing, at the right of its name on the Rooms page. Short: it is a label.
+window-rooms-playing = Speelt
+window-rooms-paused = Gepauzeerd
+window-rooms-quiet = Speelt niets
+# A room that does not answer. The other rooms stay usable.
+window-rooms-unreachable = Niet bereikbaar
+# What the row of the room you control says about it (whole messages, one for each state).
+window-rooms-this-playing = Deze kamer, speelt
+window-rooms-this-paused = Deze kamer, gepauzeerd
+window-rooms-this-quiet = Deze kamer, speelt niets
+window-rooms-this-unreachable = Deze kamer, niet bereikbaar
+# What a room that plays together with other rooms elsewhere shows. { $rooms } is the names of those rooms as a list, for example "Kitchen and Den".
+window-rooms-with = Met { $rooms }
+# What a screen reader says for a room that has the same name as another room. { $room } is the name, { $address } the speaker's address.
+window-rooms-at = { $room } op { $address }
+# What a screen reader says for a room's row. { $room } is its name, { $state } what it is doing (for example "Playing").
+window-rooms-row = { $room }, { $state }
+# The hint a screen reader adds to a row: the first for another room, the second for the room you control while it has actions, the third while it has none.
+window-rooms-row-hint = Tik om deze kamer te bedienen.
+window-rooms-row-here-hint = Dit is de kamer die je bedient. Tik om te tonen of te verbergen wat je ermee kunt doen.
+window-rooms-row-here-plain = Dit is de kamer die je bedient.
+# The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
+window-rooms-pause-all = Overal pauzeren
+window-rooms-resume-all = Hervat wat ik op pauze zette
+# Under Pause everywhere: what it does.
+window-rooms-pause-note = Zet elke kamer die speelt op pauze, behalve tv en line-in. Je kunt ze daarna weer starten.
+window-rooms-join = Samen spelen met...
+window-rooms-leave = Verlaat de groep
+# Under Leave the group: what it does to this room.
+window-rooms-leave-note = Deze kamer speelt niet meer mee met de andere kamers. Wil je hier weer iets horen, start het dan hier.
+window-rooms-move-here = Verplaats de muziek hierheen vanaf...
+window-rooms-move-to = Verplaats de muziek naar...
+window-rooms-line-in = Line-in...
+# What a button of the Rooms page does, said whole: the result and the rooms it is about. { $room } is the room you pick, { $here } the room you control.
+window-rooms-do-join = Samen spelen met { $room }
+window-rooms-do-move-here = Verplaats de muziek van { $room } naar { $here }
+window-rooms-do-move-to = Verplaats de muziek naar { $room }
+window-rooms-do-line-in-other = Speel de line-in van { $room } af in { $here }
+window-rooms-do-line-in-own = Speel de line-in van { $here } af
+# The sentence over the buttons of an action on the Rooms page: what it does, said before you tap.
+window-rooms-join-note = Deze kamer speelt mee met de kamer die je kiest. Is deze kamer de soundbar van de tv, dan is de tv stil zolang de kamer met een andere kamer speelt. Verlaat de groep en kies in de Sonos-app de tv om het geluid terug te krijgen.
+window-rooms-join-note-plain = Deze kamer speelt mee met de kamer die je kiest.
+# One line over the other rooms of the Rooms page: a tap on one controls it.
+window-rooms-tap-hint = Tik op een kamer om die te bedienen.
+window-rooms-move-here-note = De muziek, de plek daarin en het volume komen hierheen vanuit de kamer die je kiest. Deze kamer kan ze niet overnemen zolang hij iets afspeelt of in een andere groep zit.
+window-rooms-move-to-note = De muziek, de plek daarin en het volume gaan naar de kamer die je kiest. Een kamer die iets afspeelt of in een andere groep zit, kan ze niet overnemen.
+window-rooms-line-in-note = De line-in speelt in deze kamer en in de kamers die samen met deze kamer spelen. Je kunt een line-in niet pauzeren. Speel iets anders af om hem te stoppen.
+# Said once, when two rooms have the same name (their addresses are shown to tell them apart).
+window-rooms-twin-note = Twee kamers hebben dezelfde naam. Geef een van de twee in de Sonos-app een andere naam, dan zijn ze makkelijk uit elkaar te houden.
+# Said at the top of the Rooms page while the action just tapped runs.
+window-rooms-working-pause = Alle kamers worden gepauzeerd...
+window-rooms-working-resume = De kamers die op pauze waren gezet, worden weer gestart...
+window-rooms-working-join = De kamers worden samengevoegd...
+window-rooms-working-leave = De groep wordt verlaten...
+window-rooms-working-move = De muziek wordt verplaatst...
+window-rooms-working-line-in = De line-in wordt gestart...
+# Said under the only room there is, over the action "Look again".
+window-rooms-alone = Geen andere kamer gevonden.
+# Said over "Look again" when the last look could not read the rooms: the list shown is the one from before.
+window-rooms-stale = Het lukte net niet om de kamers op te vragen. De lijst klopt misschien niet meer. Kies 'Opnieuw zoeken'.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv-ingang
@@ -248,6 +345,9 @@ window-level-all = elke kamer even hard
 window-level-all-tip = Zet elke kamer van de groep op het niveau van de schuifbalk hierboven.
 window-volume-down = Volume zachter
 window-volume-up = Volume harder
+# What a screen reader says for the minus and the plus beside a sound slider. { $name } is the name of the setting, for example "bass".
+window-slider-lower = { $name } lager
+window-slider-higher = { $name } hoger
 window-keys-limit = volumetoetsen begrenzen
 window-keys-limit-tip = De volumetoetsen van de telefoon zetten het volume niet hoger dan dit niveau. Uit betekent geen grens.
 window-keys-at-limit = De volumetoetsen stoppen bij { $limit }. Zet de grens hoger of uit onder de volumeschuif om harder te gaan.
@@ -259,7 +359,7 @@ window-setting-sub = sub
 window-setting-bass = bas
 window-setting-treble = hoge tonen
 window-setting-surround = surround
-window-setting-height = hoogte
+window-setting-height = hoogtegeluid
 window-setting-music-surround = surroundniveau voor muziek
 window-setting-delay = tv-vertraging
 window-setting-crossover = scheidingsfrequentie Hz
@@ -269,7 +369,7 @@ window-setting-delay-tip = Houdt het geluid iets terug zodat het gelijkloopt met
 window-section-modes = standen
 window-mode-loudness = loudness
 window-mode-loudness-tip = Voller geluid in bas en hoge tonen bij laag volume.
-window-mode-night = nacht
+window-mode-night = nachtgeluid
 window-mode-night-tip = Zachte geluiden harder en harde geluiden zachter, voor late avonden.
 window-mode-trueplay = trueplay
 window-mode-trueplay-tip = De kamerafstemming van Sonos. Zet het uit en aan om te horen wat het doet.
@@ -278,14 +378,14 @@ window-mode-speech-tip = Maakt stemmen beter te volgen.
 window-mode-surrounds = surrounds
 window-mode-surrounds-tip = Zet de surroundspeakers aan of uit.
 window-mode-music = muziek achter
-window-mode-music-tip = Ambient houdt de surroundspeakers zacht en op de achtergrond als er muziek speelt. Full speelt de muziek er even hard uit als uit de voorkant.
+window-mode-music-tip = Ambient houdt de surroundspeakers zacht en op de achtergrond als er muziek speelt. Full speelt de muziek achter even hard als voor.
 # The two ways the surround speakers play music.
 window-music-ambient = ambient
 window-music-full = full
 # The strengths of the speech setting, from none to the strongest.
 window-speech-off = uit
 window-speech-low = laag
-window-speech-med = midden
+window-speech-med = gemiddeld
 window-speech-high = hoog
 window-speech-max = max
 
@@ -296,6 +396,16 @@ window-profiles-undo = ongedaan maken zet het geluid terug
 window-profiles-yours = van jou
 window-profiles-name-hint = naam voor het huidige geluid
 window-profiles-save = bewaren
+window-profile-remove-title = Profiel verwijderen?
+# { $name } is the name of a profile you saved.
+window-profile-remove-question = { $name } verwijderen? Dit kun je niet terugdraaien.
+window-profile-remove-it = Verwijderen
+window-profile-keep-it = Houden
+# { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
+window-profile-remove-tip = Verwijder { $name }
+window-phone-your-profiles = Je profielen
+window-phone-save-sound = Dit geluid bewaren
+window-phone-profile-name-hint = Naam
 
 # --- automatic profiles
 
@@ -335,7 +445,7 @@ window-auto-regroup-tip = Sonos haalt een soundbar uit zijn groep als de tv aang
 window-auto-keep = geen profiel
 # The status light and the button lock a rule can set. The choices are leave it, or set it.
 window-auto-light = statuslampje
-window-auto-lock = knoppenslot
+window-auto-lock = aanraakslot
 window-auto-leave = laten staan
 window-auto-light-on = aan
 window-auto-light-off = uit
@@ -350,7 +460,9 @@ window-putting-back = Het geluid wordt teruggezet...
 window-putting-back-before-measuring = Het geluid wordt teruggezet voor het meten...
 window-measuring-drop = er wordt nu gemeten; zet het bestand opnieuw neer als het geluid stopt
 window-measuring-link = er wordt nu gemeten; speel de link af als het geluid stopt
-window-cant-see-rooms = Kon de andere kamers niet zien. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
+window-cant-see-rooms = Kon de andere kamers niet vinden. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
+window-cant-see-rooms-pause = Kon de andere kamers niet vinden, dus er is niets op pauze gezet. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
+window-cant-see-rooms-resume = Kon de andere kamers niet vinden, dus er is niets weer gestart. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
 window-sharing = Je nummers worden gedeeld zolang dit venster open is.
 # { $name } is the name of a file, a radio stream or a link.
 window-playing-name = { $name } wordt afgespeeld
@@ -361,7 +473,7 @@ window-session-title = Onderbreken?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = doorgaan
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
-window-measure-session = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app.
+window-measure-session = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 window-measure-session-box = Toch doorgaan. Ik start het zelf opnieuw in de app.
 
 window-replace-title = De wachtrij vervangen?
@@ -381,7 +493,7 @@ window-drop-hint = of zet een bestand, map of afspeellijst hierheen
 window-link-hint = plak een radiostream of audiolink (http:// of https://)
 window-play-link = link afspelen
 window-play-link-tip = Speel een webradiostream of een audiolink af op deze speaker. De speaker speelt het af vanaf internet.
-window-queue-folder = map in wachtrij
+window-queue-folder = map in de wachtrij zetten
 window-queue-folder-tip = Zet alle nummers in een map in de eigen wachtrij van de speaker, zodat de Sonos-app ze toont. Vervangt de wachtrij.
 window-queue-add-folder = map aan wachtrij toevoegen
 window-queue-add-folder-tip = Zet alle nummers in een map achteraan in de wachtrij van de speaker. Wat nu speelt, gaat door.
@@ -411,7 +523,7 @@ window-favourites-cant-read = kan de favorieten nu niet lezen.
 window-try-again = probeer opnieuw
 window-favourites-reading = de favorieten worden gelezen
 window-favourites-none = nog geen favorieten
-window-favourites-none-hint = voeg er een paar toe in de sonos-app en druk dan op opnieuw laden.
+window-favourites-none-hint = voeg er een paar toe in de Sonos-app en druk dan op opnieuw laden.
 window-play = afspelen
 # { $title } is the name of a favourite, a folder, a song or a file.
 window-play-tip = Speelt { $title } af op deze speaker.
@@ -463,7 +575,7 @@ window-section-queue = wachtrij
 window-queue-cant-read = kan de wachtrij nu niet lezen.
 window-queue-reading = de wachtrij wordt gelezen
 window-queue-empty = de wachtrij is leeg
-window-queue-empty-hint = zet er nummers in met "map in wachtrij", of in de sonos-app.
+window-queue-empty-hint = zet er nummers in met "map in wachtrij", of in de Sonos-app.
 window-queue-play-tip = Speelt de wachtrij af vanaf dit nummer.
 window-queue-up = omhoog
 window-queue-up-tip = Zet dit nummer een plek hoger.
@@ -471,8 +583,13 @@ window-queue-down = omlaag
 window-queue-down-tip = Zet dit nummer een plek lager.
 window-queue-remove = verwijderen
 window-queue-remove-tip = Haalt dit nummer uit de wachtrij.
-# The phone's second press for taking a track out of the queue. Short: it is a label.
-window-phone-queue-yes-remove = ja, haal dit nummer weg
+window-phone-queue-play-here = Vanaf hier afspelen
+window-phone-queue-row-tip = Laat zien wat je met dit nummer kunt doen.
+# The question before a track is taken out of the queue. { $track } is the title and artist.
+window-queue-remove-title = Dit nummer verwijderen?
+window-queue-remove-question = { $track } uit de wachtrij halen?
+window-phone-queue-empty = De wachtrij is leeg.
+window-phone-queue-empty-hint = Voeg nummers toe in de Sonos-app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.
@@ -489,7 +606,7 @@ window-queue-save-another = nog een bewaren
 # --- alarms
 
 window-section-alarms = wekkers
-window-alarms-cant-read = kan de wekkers nu niet lezen. we blijven het proberen.
+window-alarms-cant-read = kan de wekkers nu niet lezen. We blijven het proberen.
 window-alarms-reading = de wekkers worden gelezen
 window-alarms-none = geen wekkers
 window-alarm-turn-off-tip = Zet deze wekker uit.
@@ -512,7 +629,7 @@ window-alarm-add = wekker toevoegen
 window-alarm-music-chime = Sonos-beltoon
 window-alarm-add-tip = Voegt een wekker toe in deze kamer, op een rustig volume. Hij speelt de Sonos-beltoon of de favoriet die je koos.
 # { $volume } is a number.
-window-alarm-footnote = de tijden volgen de eigen klok van de speaker. nieuwe wekkers spelen de sonos-beltoon of de favoriet die je kiest, op volume { $volume }.
+window-alarm-footnote = de tijden volgen de eigen klok van de speaker. Nieuwe wekkers spelen de Sonos-beltoon of de favoriet die je kiest, op volume { $volume }.
 
 # --- measuring the room
 
@@ -540,10 +657,12 @@ window-details = details
 window-fold-tip = Opent of sluit dit onderdeel.
 window-measure-stop = stop
 window-measure-stop-tip = Stopt de ruis en zet alles terug.
+# { $room } is the room's name. { $seconds } is a number of seconds. Shown above the measure button, before anything plays.
+window-measure-before-start = Bij het meten klinkt ongeveer { $seconds } seconden lang harde roze ruis in { $room }.
 window-measure-start = de kamer meten
 window-measure-noise-title = dit maakt lawaai
 # { $quiet } and { $noise } are numbers of seconds. { $volume } is the volume the noise plays at.
-window-measure-explain = Eerst { $quiet } seconden luisteren naar de stille kamer, daarna ongeveer { $noise } seconden roze ruis (een gelijkmatig gesis) op volume { $volume }. Zet de computer waar je zit. De instelling die je koos wordt eronder omgeschakeld. Daarna gaan het volume, die instelling en wat er speelde weer terug.
+window-measure-explain = Eerst { $quiet } seconden luisteren naar de stille kamer, daarna ongeveer { $noise } seconden roze ruis (een gelijkmatig gesis) op volume { $volume }. Zet de computer waar je zit. Terwijl de ruis speelt, wordt de instelling die je koos omgeschakeld. Daarna gaan het volume, die instelling en wat er speelde weer terug.
 
 window-measure-pick = meet wat dit verandert
 
@@ -561,15 +680,21 @@ window-measure-null = test zonder verandering
 window-measure-null-tip = Speelt dezelfde ruis, maar verandert niets. Het laat zien vanaf welke frequentie een meting hier te vertrouwen is. Er wordt niets bewaard.
 # { $name } is what the microphone is called.
 window-measure-mic = Microfoon: { $name }. Een headset insteken of eruit halen verandert dit.
-window-measure-explain-phone = Eerst { $quiet } seconden luisteren naar de stille kamer, daarna ongeveer { $noise } seconden roze ruis (een gelijkmatig gesis) op volume { $volume }. Houd de telefoon waar je zit en laat sonostune in beeld: als je het verlaat, stopt de ruis en wordt je speaker teruggezet. De instelling die je koos wordt eronder omgeschakeld. Daarna gaan het volume, die instelling en wat er speelde weer terug.
+window-measure-explain-phone = Eerst { $quiet } seconden luisteren naar de stille kamer, daarna ongeveer { $noise } seconden roze ruis (een gelijkmatig gesis) op volume { $volume }. Houd de telefoon waar je zit en laat sonostune in beeld: als je het verlaat, stopt de ruis en wordt je speaker teruggezet. Terwijl de ruis speelt, wordt de instelling die je koos omgeschakeld. Daarna gaan het volume, die instelling en wat er speelde weer terug.
 window-compare-title = vergelijk de nieuwste met
 window-compare-none = geen
 window-compare-room-only = de kamer zelf (Trueplay uit)
-window-room-intro = In de Sonos-app zie je nooit wat Trueplay verandert. Dit meet het: roze ruis uit de speaker, Trueplay eronder aan en uit gezet, en de microfoon van deze computer die vanaf jouw plek luistert.
+window-room-intro = In de Sonos-app zie je nooit wat Trueplay verandert. Dit meet het: roze ruis uit de speaker, Trueplay terwijl de ruis speelt aan en uit gezet, en de microfoon van deze computer die vanaf jouw plek luistert.
+window-room-intro-phone = In de Sonos-app zie je nooit wat Trueplay verandert. Dit meet het: roze ruis uit de speaker, Trueplay terwijl de ruis speelt aan en uit gezet, en de microfoon van deze telefoon die vanaf jouw plek luistert.
 # { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Shown with the next message.
 window-chart-summary = { $bands ->
     [one] { $real } van { $bands } band is echt veranderd. De meetruis is ±{ $noise } dB.
    *[other] { $real } van { $bands } banden zijn echt veranderd. De meetruis is ±{ $noise } dB.
+  }
+# { $real } and { $bands } are numbers of bands. { $noise } is a number of decibels. Said instead of the previous message when the bands that moved are spread out and no more than luck gives. Shown with the next message.
+window-chart-summary-chance = { $bands ->
+    [one] Geen duidelijke verandering. { $real } van { $bands } band bewoog met meer dan de meetruis (±{ $noise } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde band weer beweegt, is de verandering echt.
+   *[other] Geen duidelijke verandering. { $real } van { $bands } banden bewogen met meer dan de meetruis (±{ $noise } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer bewegen, is de verandering echt.
   }
 # { $pairs } is a whole number of pairs of measurements. { $secs } is a number of seconds. { $volume } is the volume. Shown after the previous message.
 window-chart-summary-run = { $pairs ->
@@ -720,7 +845,7 @@ rule-because = { $trigger ->
     [atmos] de tv Dolby Atmos stuurt
     [surround] de tv surroundgeluid stuurt
     [stereo] de tv stereo stuurt
-   *[any] een regel voor elk moment dat zegt
+   *[any] een regel voor alle momenten dat zo bepaalt
   }
 rule-because-window = { $trigger ->
     [tv] de tv aanstaat, tussen { $from } en { $to }
@@ -818,7 +943,7 @@ tracklist-web = { $count ->
 tracklist-left-out = Weggelaten: { $list }.
 # Built-in profile descriptions (src/domain/profile.rs). { $profile } is a key: film, music, late or party.
 profile-about = { $profile ->
-    [film] meer sub en hoogte voor films
+    [film] meer sub en hoogtegeluid voor films
     [music] bijna vlak, een beetje sub
     [late] nachtgeluid en duidelijkere spraak, voor late avonden
    *[party] meer sub en bas
@@ -844,17 +969,17 @@ session-word = { $app ->
    *[other] Muziek van een andere app
   }
 # The question before something interrupts a session another app started. { $what } is the session-word text and { $room } a room name.
-session-ask = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Doorgaan?
+session-ask = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker. Doorgaan?
 # The same question for moving the music to another room, which may stop it.
-session-ask-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, en dan start je het zelf opnieuw in de app. Doorgaan?
+session-ask-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, en dan start je het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker. Doorgaan?
 # For a script or a person who can't be asked. { $what } is the session-word text, { $room } a room name and { $flag } a command flag: keep it as it is.
-session-refused = { $what } speelt in { $room } en sonostune kan het niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het daarna zelf opnieuw in de app.
+session-refused = { $what } speelt in { $room } en sonostune kan het niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het daarna zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 # The same for moving the music to another room.
-session-refused-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het zelf opnieuw in de app als het stopt.
+session-refused-move = { $what } speelt in { $room }. Verplaatsen kan het laten stoppen, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start het zelf opnieuw in de app als het stopt. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 # One room in a list of rooms that play a session. { $what } is the session-word text and { $room } a room name, for example "Spotify in Den".
 session-item = { $what } in { $room }
 # { $items } is a list of session-item texts joined with "and". { $flag } is a command flag: keep it as it is.
-session-refused-many = { $items } kan sonostune niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start ze daarna zelf opnieuw in de app.
+session-refused-many = { $items } kan sonostune niet terugzetten, dus er is niets veranderd. Wil je toch doorgaan? Voer dan hetzelfde commando opnieuw uit met { $flag }. Start ze daarna zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 
 # The name of a source of sound (src/domain/now.rs). { $source } is a key the program picks: keep the keys.
 source-word = { $source ->
@@ -893,7 +1018,7 @@ setting-name = { $setting ->
     [loudness] loudness
     [sub] sub
     [surround] surround
-    [height] hoogte
+    [height] hoogtegeluid
     [night] nachtgeluid
     [speech] spraakverbetering
     [light] statuslampje
@@ -926,12 +1051,18 @@ setting-not-said = deze speaker gaf geen bruikbare waarde voor { $name }. Probee
 setting-not-tuned = Deze kamer heeft nog geen Trueplay-afstemming. Stem hem eerst af in de Sonos-app (Instellingen > Systeem > de kamer > Trueplay). Voor Trueplay heb je een iPhone of iPad nodig.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
 source-queue-label = wachtrij
+# A source's name as it reads after a word like "on", "to" or "was playing". { $kind } is a key the program picks (queue, radio or other): keep the keys. { $label } is the plain name. A language that needs an article puts it in the queue and radio parts ("the queue"); the other parts keep { $label }.
+source-label-after = { $kind ->
+    [queue] de wachtrij
+    [radio] de radio
+   *[other] { $label }
+  }
 
 # A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
 setting-value = { $value ->
     [on] aan
     [low] laag
-    [med] midden
+    [med] gemiddeld
     [high] hoog
     [max] max
     [ambient] ambient
@@ -952,10 +1083,10 @@ auto-cant-switch = Kan niet wisselen naar '{ $profile }': { $why } Verwijder die
 auto-switch-failed = Kon niet wisselen naar '{ $profile }': de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 auto-set-failed = Kon het statuslampje of de knoppen niet veranderen: de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
-auto-switched = Uit zichzelf gewisseld naar '{ $profile }': { $because }. Ongedaan maken zet het geluid terug.
+auto-switched = Uit zichzelf gewisseld naar '{ $profile }' omdat { $because }. Ongedaan maken zet het geluid terug.
 # { $list } is what was done, made by the rule-did messages, for example "Turned the status light off and locked the buttons". { $because } is why the rule is in charge, made by the rule-because messages.
-auto-set-switches = { $list } uit zichzelf: { $because }. Ongedaan maken zet het terug.
-auto-nothing-to-set = Deze speaker heeft geen statuslampje of knoppenslot dat de regel kan instellen, dus er is niets veranderd.
+auto-set-switches = { $list } uit zichzelf omdat { $because }. Ongedaan maken zet het terug.
+auto-nothing-to-set = Deze speaker heeft geen statuslampje of aanraakslot dat de regel kan instellen, dus er is niets veranderd.
 # { $list } is the names of the settings that could not be set.
 auto-couldnt-set = Kon { $list } niet instellen.
 # { $why } is the reason from the computer.
@@ -988,7 +1119,7 @@ auto-group-taken = { $room } zit in een groep die de regel van { $other } heeft 
 auto-group-busy = Een andere regel was op hetzelfde moment kamers aan het verplaatsen. Deze regel probeert het zo opnieuw.
 auto-group-failed = { $room } kon niet worden gegroepeerd: de speaker nam het niet aan. Controleer of de kamers aanstaan en op hetzelfde wifi-netwerk zitten.
 # { $because } is why the rule is in charge, made by the rule-because messages.
-auto-grouped = Uit zichzelf gegroepeerd: { $room } speelt nu samen met { $rooms } ({ $because }). Het wordt teruggezet als de regel voorbij is.
+auto-grouped = Uit zichzelf gegroepeerd: { $room } speelt nu samen met { $rooms } omdat { $because }. Het wordt teruggezet als de regel voorbij is.
 auto-group-already = { $room } speelt al samen zoals de regel zegt. Er is niets veranderd.
 auto-group-partly = Kon { $rooms } niet in de groep zetten. Ze blijven zoals ze waren.
 auto-group-undone = De regel is voorbij: de groep is teruggezet zoals hij daarvoor was.
@@ -1025,7 +1156,7 @@ auto-rule-exists = Die regel bestaat al: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = Regel { $number } toegevoegd: { $rule }. Regels worden in deze volgorde geprobeerd en de eerste die past, wint.
 auto-times-both = Vul beide tijden in, zoals 22:00 en 07:00, of laat ze allebei leeg om de regel op elk moment te gebruiken.
-auto-pick-profile = Kies eerst een profiel voor de regel, of kies 'geen profiel' om alleen het statuslampje of het knoppenslot in te stellen.
+auto-pick-profile = Kies eerst een profiel voor de regel, of kies 'geen profiel' om alleen het statuslampje of het aanraakslot in te stellen.
 auto-pick-room = Typ eerst de naam van de kamer. Meer kamers scheid je met komma's, zoals Keuken, Kantoor.
 # { $checkbox } is the label of the box in the window.
 auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Stel het statuslampje of de knoppen in, vink '{ $checkbox }' aan voor een tv-regel, of kies een profiel.
@@ -1047,6 +1178,7 @@ auto-unread-line = Kon deze regel in het regelbestand niet lezen, dus hij doet n
 control-no-setting = er is geen instelling die '{ $key }' heet
 # { $room } is the name of a room.
 control-nothing-to-undo = Er valt voor { $room } nog niets ongedaan te maken. Ongedaan maken zet het geluid van vóór je laatste wijziging terug, dus verander eerst iets.
+control-undo-changed-again = Het geluid is hierna nog een keer veranderd. Wil je de laatste wijziging ongedaan maken, gebruik dan Ongedaan maken op het scherm Geluid.
 control-undone = het geluid van vóór de laatste wijziging is teruggezet
 control-undo-partly = Ongedaan maken lukte maar gedeeltelijk
 control-undo-then = Voer sonostune undo opnieuw uit om het nog een keer te proberen.
@@ -1059,6 +1191,21 @@ control-profile-partly = Profiel '{ $name }' is maar gedeeltelijk toegepast
 control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het geluid terug te zetten.
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
+# { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
+control-removed = Het profiel '{ $name }' is verwijderd. Er is niets aan de speaker veranderd.
+# { $name } is the name of one of the four profiles that come with sonostune.
+control-remove-built-in = '{ $name }' is een van de vier profielen die bij sonostune horen, dus het kan niet worden verwijderd. Alleen een profiel dat je zelf hebt bewaard, kan weg.
+# { $name } is the name typed. { $saved } is the saved profile with the same letters in another case, spelled as it is saved.
+control-remove-other-case = Er is geen bewaard profiel met de naam '{ $name }', maar wel een met de naam '{ $saved }'. Er is niets verwijderd. Typ de naam precies zoals hij is bewaard en probeer het opnieuw.
+# { $name } is the name of a profile.
+control-remove-no-profile = Er is geen bewaard profiel met de naam '{ $name }', dus er is niets verwijderd. sonostune profiles laat zien welke je hebt bewaard.
+# { $number } is the place of an automatic rule in the list. { $rule } says what the rule does.
+control-remove-rule = regel { $number } ({ $rule })
+# { $name } is the name of a profile. { $count } is how many automatic rules use it. { $rules } lists them, like: rule 2 (...) and rule 5 (...).
+control-remove-in-use = { $count ->
+    [one] Het profiel '{ $name }' wordt gebruikt door { $rules }, dus het is niet verwijderd. Pas die regel eerst aan of haal hem weg en probeer het dan opnieuw.
+   *[other] Het profiel '{ $name }' wordt gebruikt door { $rules }, dus het is niet verwijderd. Pas die regels eerst aan of haal ze weg en probeer het dan opnieuw.
+  }
 control-no-tv-input = Deze speaker heeft geen tv-ingang, dus er is niets om naar terug te wisselen. Kies met --room een soundbar (bijvoorbeeld een Arc, Beam of Ray), of kies de bron in de Sonos-app.
 control-source-tv = bron -> tv
 # { $room } is the room name. A speaker without a line-in (a cable socket) has nothing to switch to.
@@ -1158,7 +1305,7 @@ note-future = hij is gedateerd in de toekomst, dus hij wordt niet gebruikt
 # What a note says the speaker had. The pieces are joined by the list-comma message. { $volume } is a number.
 note-held-volume = het volume was { $volume }
 # { $label } is a source, for example "TV" or a file name.
-note-held-source = er speelde { $label }
+note-held-source = { $label } speelde
 # { $room } is the name of a room.
 note-held-follows = hij speelde samen met { $room }
 # { $rooms } is a list of room names, for example "Den and Kitchen".
@@ -1185,7 +1332,7 @@ compare-wobble-3 = Schommeling: hoeveel een meting van zichzelf verschilt als er
 compare-wobble-4 = Een band wordt gemarkeerd als hij meer verschilt dan de schommeling van beide metingen samen.
 compare-wobble-5 = Een verschil dat kleiner is dan de schommeling kan toch echt zijn.
 compare-wobble-6 = Bij zoveel banden kunnen er een of twee bij toeval gemarkeerd zijn.
-compare-wobble-7 = Vertrouw een verandering die in naburige banden terugkomt, of opnieuw in een nieuwe meting.
+compare-wobble-7 = Vertrouw een verandering die in drie of meer naburige banden terugkomt, of opnieuw in een nieuwe meting.
 compare-wobble-8 = Meet voor een eerlijke vergelijking beide keren vanaf dezelfde plek, met de microfoon op dezelfde plek en hoogte.
 compare-which-on = met Trueplay aan (wat je nu hoort)
 compare-which-off = met Trueplay uit (de kamer zelf)
@@ -1219,6 +1366,8 @@ compare-judged = { $bands ->
 compare-no-change = Geen enkele band veranderde genoeg om mee te tellen.
 # { $list } is the bands that changed, for example "Bass around 60 Hz is 4 dB louder and Middle around 1 kHz is 2 dB quieter".
 compare-changes = { $list }, en geen enkele andere band veranderde genoeg om mee te tellen.
+# Said after the changes of a comparison when the bands that changed are spread out, none far beyond the noise, and no more than luck gives.
+compare-chance-note = Te weinig banden veranderden om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer veranderen, is de verandering echt.
 # Frequencies. { $value } is a number.
 compare-hz = { $value } Hz
 compare-khz = { $value } kHz
@@ -1229,8 +1378,8 @@ compare-change-around = { $region ->
        *[quieter] Bas rond { $hz } is { $size } dB zachter
       }
      [middle] { $dir ->
-        [louder] Midden rond { $hz } is { $size } dB harder
-       *[quieter] Midden rond { $hz } is { $size } dB zachter
+        [louder] Middentonen rond { $hz } zijn { $size } dB harder
+       *[quieter] Middentonen rond { $hz } zijn { $size } dB zachter
       }
    *[treble] { $dir ->
         [louder] Hoge tonen rond { $hz } zijn { $size } dB harder
@@ -1243,8 +1392,8 @@ compare-change-between = { $region ->
        *[quieter] Bas van { $from } tot { $to } is { $size } dB zachter
       }
      [middle] { $dir ->
-        [louder] Midden van { $from } tot { $to } is { $size } dB harder
-       *[quieter] Midden van { $from } tot { $to } is { $size } dB zachter
+        [louder] Middentonen van { $from } tot { $to } zijn { $size } dB harder
+       *[quieter] Middentonen van { $from } tot { $to } zijn { $size } dB zachter
       }
    *[treble] { $dir ->
         [louder] Hoge tonen van { $from } tot { $to } zijn { $size } dB harder
@@ -1349,7 +1498,7 @@ move-tv = { $room } speelt de tv af en tv-geluid kan niet naar een andere kamer.
 move-line-in = { $room } speelt via zijn line-in en dat geluid kan niet naar een andere kamer. Er is niets veranderd.
 # { $command } is a command to type: keep it exactly as it is.
 move-target-grouped = { $other } speelt samen met andere kamers, dus de muziek kan er niet heen zonder die groep te verbreken. Er is niets veranderd. Haal { $other } eerst uit zijn groep (in het venster: groep verlaten), of voer uit: { $command }
-move-target-busy = In { $other } speelt al iets en de muziek erheen verplaatsen zou dat stoppen. Er is niets veranderd. Stop het eerst en probeer het dan opnieuw.
+move-target-busy = In { $other } speelt al iets en de muziek erheen verplaatsen zou dat stoppen. Er is niets veranderd. Luistert daar niemand, zet het daar dan eerst op pauze en probeer het opnieuw.
 # { $why } is the reason from the speaker.
 move-failed-back = Kon de muziek niet naar { $other } verplaatsen ({ $why }). Beide kamers staan zoals ze stonden.
 move-failed-stuck = Kon de muziek niet naar { $other } verplaatsen ({ $why }) en kon de kamers ook niet terugzetten zoals ze stonden. Kijk in de Sonos-app: kijk eerst bij { $other } of hij nog gegroepeerd is met { $room } en hoe hard hij staat, en dan bij { $room }.
@@ -1403,6 +1552,10 @@ rooms-pin-which = Zeg welke kamer je wilt vastzetten, bijvoorbeeld: sonostune pi
 rooms-unpin-which = Zeg welke kamer je wilt losmaken, bijvoorbeeld: sonostune unpin "Kitchen"
 # { $wanted } is the room name that was typed. { $rooms } is a list of room names.
 rooms-no-room = er is hier geen kamer die '{ $wanted }' heet. Kamers: { $rooms }
+# One room in a list of rooms to pick from, when another room has the same name. { $room } is the room's name, { $address } its address.
+rooms-listed-with-address = { $room } ({ $address })
+# Said after a list of rooms when two of them have the same name.
+rooms-same-name-note = Twee kamers hebben dezelfde naam. Gebruik het adres van de kamer die je bedoelt.
 # { $address } is the address of the speaker.
 rooms-cant-pin-address = { $address } heeft een naam die niet kan worden vastgezet. Geef de kamer een andere naam in de Sonos-app en probeer het opnieuw.
 rooms-cant-pin = Deze kamer heeft een naam die niet kan worden vastgezet. Geef de kamer een andere naam in de Sonos-app en probeer het opnieuw.
@@ -1413,7 +1566,9 @@ rooms-not-pinned = '{ $wanted }' is niet vastgezet. Vastgezette kamers: { $pins 
 rooms-unpinned = { $room } is losgemaakt. Hij staat weer tussen de andere kamers, op alfabet.
 # Finding the speaker (src/app/connect.rs). { $address } is what the person typed.
 connect-not-a-speaker = { $address } antwoordde, maar is geen Sonos-speaker. Controleer het adres in de Sonos-app onder Instellingen > Systeem > Over mijn systeem en probeer het opnieuw.
-connect-no-answer = er antwoordde geen Sonos-speaker op { $address }. Controleer of de speaker aanstaat en op hetzelfde netwerk zit als deze computer, en of het adres klopt (de Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem), en probeer het opnieuw. Blijft het misgaan, sta sonostune dan toe in je firewall.
+connect-no-answer = er antwoordde geen Sonos-speaker op { $address }. Controleer of de speaker aanstaat en op hetzelfde netwerk zit als deze computer, en of het adres klopt (de Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem). Probeer het daarna opnieuw. Blijft het misgaan, sta sonostune dan toe in je firewall.
+# Added after connect-no-answer on a Mac only, as its own sentences.
+connect-no-answer-mac = Controleer ook of sonostune het netwerk mag bekijken: Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk, en zet sonostune aan (of de terminal-app waarmee je het hebt gestart).
 # { $count } is how many rooms have the name (two or more). { $name } is the name. { $address } is an address to type after --room.
 connect-several = Er zijn { $count } kamers die '{ $name }' heten. Zeg welke je bedoelt met --room <adres of id>, bijvoorbeeld --room { $address }.
 # One room in that list. { $address } and { $id } are what to type after --room.
@@ -1539,6 +1694,9 @@ measure-setting-missing = Kan { $name } niet meten: { $why }. Kies een andere in
 
 # { $name } is the name of a setting.
 measure-cant-read-setting = We konden niet lezen wat { $name } nu is, dus we konden het daarna niet terugzetten, en er is niets veranderd. Probeer het zo meteen opnieuw, of controleer de speaker in de Sonos-app.
+
+# { $room } is a room name.
+measure-cant-read-source = We kunnen niet lezen wat { $room } afspeelt, dus we beginnen niet. Er is niets veranderd en er is geen geluid gemaakt. Controleer of de speaker aan staat en op dit netwerk zit, en probeer het opnieuw.
 # { $room } is a room name. { $names } is a list of room names.
 measure-grouped = { $room } is gegroepeerd met { $names }. Voeg --ungroup toe om de kamer voor de meting uit de groep te halen en erna terug te zetten, of voer eerst sonostune ungroup uit. Probeer het daarna opnieuw.
 measure-muted = De speaker is gedempt. Zet het geluid weer aan en probeer het opnieuw.
@@ -1552,14 +1710,27 @@ measure-cant-check-group = Kon niet nagaan of { $room } met andere kamers is geg
 measure-internal-group = sonostune kreeg een interne fout bij het uit de groep halen van de kamer
 measure-internal = sonostune kreeg een interne fout tijdens de meting
 measure-in-group = { $room } zit in zijn groep.
-# { $label } is what played before, for example "TV" or a file name.
-measure-not-back-source = De speaker staat niet terug op { $label }. Zet hem terug in de Sonos-app.
-measure-still-noise = De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op { $label }.
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
+measure-not-back-source = { $kind ->
+    [queue] De wachtrij is niet teruggezet. Kies hem weer in de Sonos-app.
+    [session] De speaker staat niet terug op { $label }. Start het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+   *[other] De speaker staat niet terug op { $label }. Zet hem terug in de Sonos-app.
+  }
+
+# { $label } is what played before, for example "TV" or a file name. { $kind } is a key the program picks (session, queue or other): keep the keys.
+measure-still-noise = { $kind ->
+    [queue] De speaker staat nog op de testruis. Kies de wachtrij weer in de Sonos-app.
+    [session] De speaker staat nog op de testruis. Start { $label } zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+   *[other] De speaker staat nog op de testruis. Zet hem in de Sonos-app terug op { $label }.
+  }
 # { $name } is the name of a setting. { $got } is how it is now and { $want } how it was.
 measure-setting-differs = De instelling { $name } staat op { $got } en stond op { $want }. Zet hem terug op { $want }.
 measure-volume-differs = Het volume is { $got } en was { $want }. Zet het terug op { $want }.
 # { $name } is the name of the setting the measurement switched.
 measure-cant-read-after = We konden de speaker daarna niet uitlezen, dus we weten niet of het volume en { $name } terug zijn. Controleer ze in de Sonos-app.
+
+# { $name } is the name of the setting the measurement switched.
+measure-cant-read-setting-after = We konden { $name } daarna niet lezen, dus we weten niet of het terug is. Controleer het in de Sonos-app.
 # { $fixes } is what to do, one or more whole sentences.
 measure-saved-speaker = De meting is bewaard, maar de speaker staat niet terug zoals hij stond. { $fixes }
 measure-saved-group = De meting is bewaard, maar de groep is niet teruggezet. { $fixes }
@@ -1605,6 +1776,9 @@ store-tuning-cant-use = kan { $file } niet gebruiken: { $why } Kies een bestand 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-read = kan het profiel '{ $name }' niet lezen ({ $file }: { $why }). Controleer of je dat bestand kunt lezen en probeer het opnieuw.
 
+# { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
+store-profile-cant-remove = kan het profiel '{ $name }' niet verwijderen ({ $file }: { $why }). Controleer of sonostune dat bestand mag aanpassen en probeer het opnieuw.
+
 # { $file } is a path. { $why } is the reason from the computer.
 store-cant-read-file = kan { $file } niet lezen: { $why }. Controleer of je dat bestand kunt lezen en probeer het opnieuw.
 
@@ -1625,6 +1799,9 @@ store-reason-not-text = het is geen tekst
 
 # A short reason, used inside other messages.
 store-reason-other-room = het is voor een andere kamer
+
+# A short reason, used inside other messages. Another sonostune held the list for too long.
+store-reason-list-busy = een andere sonostune gebruikte de lijst
 
 # A short reason, used inside other messages. { $room } is the name of a room.
 store-reason-bad-address = er staat een kamer in ({ $room }) op een adres dat niet op dit netwerk zit
@@ -1770,7 +1947,7 @@ speaker-queue-refused = { $what ->
 # { $what } is a key the program picks: read, switch, play or save. Keep the keys and translate only the text after them.
 speaker-queue-no = { $what ->
     [read] De speaker weigerde te zeggen wat er in zijn wachtrij staat. Kijk in de Sonos-app en probeer het opnieuw.
-    [switch] De speaker weigerde over te schakelen op zijn wachtrij. Kijk in de Sonos-app en probeer het opnieuw.
+    [switch] De speaker weigerde de wachtrij als bron te kiezen. Kijk in de Sonos-app en probeer het opnieuw.
     [play] De speaker weigerde dat nummer af te spelen. Kijk in de Sonos-app en probeer het opnieuw.
    *[save] De speaker weigerde zijn wachtrij als afspeellijst te bewaren. Kijk in de Sonos-app en probeer het opnieuw.
   }
@@ -2029,7 +2206,7 @@ playlist-lost = het contact met de speaker verbroken na { $count ->
 playlist-track-failed = Kon nummer { $number } ({ $name }) niet starten. De speaker zei: { $why }. Kijk in de Sonos-app en speel de lijst opnieuw af.
 
 # What the command line says once the queue is on its way.
-load-keep-open = Laat sonostune draaien zolang de wachtrij speelt. Druk op q en Enter of op Ctrl-C om met aanbieden te stoppen.
+load-keep-open = Laat sonostune draaien zolang de wachtrij speelt. Druk op q en Enter of op Ctrl-C om te stoppen met het delen van je nummers.
 
 # { $room } is a room name. { $count } is a whole number of tracks.
 load-replaces = Dit vervangt de wachtrij in { $room } ({ $count ->
@@ -2218,6 +2395,147 @@ tuning-cut = { $head }... ({ $count ->
    *[other] { $count } tekens
   })
 
+# { $role } is a key the program picks: main, sub, left-rear, right-rear, left or right. Keep the keys and translate only the text after them. Each is a label for one speaker, shown before a colon.
+tuning-role = { $role ->
+    [main] Hoofdspeaker
+    [sub] Sub
+    [left-rear] Linker achterspeaker
+    [right-rear] Rechter achterspeaker
+    [left] Linker speaker
+   *[right] Rechter speaker
+  }
+
+# { $number } is a whole number. A label for a speaker bonded to the room whose place we could not tell, shown before a colon.
+tuning-role-other = Andere speaker { $number }
+
+# { $speaker } is a label for one speaker.
+tuning-watch-listening = { $speaker }: luistert mee.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-listening-again = { $speaker }: luistert weer mee.
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-cant = { $speaker }: luisteren lukt niet ({ $why }). De andere speakers gaan door.
+
+# { $speaker } is a label for one speaker. { $why } is the reason.
+tuning-watch-lost = { $speaker }: de verbinding is weg ({ $why }). We proberen het opnieuw.
+
+# The reason given when a speaker stops sending notices without saying so.
+tuning-watch-why-dropped = hij stuurt geen meldingen meer
+
+# The reason given when the computer was asleep and the speakers were asked again.
+tuning-watch-why-slept = de computer sliep
+
+# Why a speaker is not listened to: it turned the request away. Said inside a longer message.
+tuning-watch-why-refuses = hij laat ons niet meeluisteren
+
+tuning-watch-ready = Start nu Trueplay in de Sonos-app. Druk hier op Ctrl-C als het klaar is.
+
+# { $time } is a length of time, for example 0:30:00.
+tuning-watch-ready-for = Start nu Trueplay in de Sonos-app. Dit stopt vanzelf na { $time }, of druk op Ctrl-C als het klaar is.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-silent = { $speaker }: nog geen melding. We blijven luisteren.
+
+# { $speaker } is a label for one speaker. { $name } is the name of a tuning value, keep it as it is. { $length } is how long the value is, for example 120 characters.
+tuning-watch-value-new = { $speaker }: { $name } kwam binnen ({ $length }).
+
+tuning-watch-value = { $speaker }: { $name } is veranderd ({ $length }).
+
+# { $speaker } is a label for one speaker. { $name } is the name of a tuning value, keep it as it is. { $length } is how long the value is.
+tuning-watch-value-again = { $speaker }: { $name } is terug op een eerdere waarde ({ $length }).
+
+# { $speaker } is a label for one speaker. { $names } is a list of names of tuning values, keep them as they are.
+tuning-watch-status = { $speaker }: het antwoord over de stand van de afstemming heeft nieuwe of veranderde waarden: { $names }.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names the speaker used for the first time, keep them as they are.
+tuning-watch-names = { $speaker }: in zijn meldingen zitten nu onderdelen die hij eerder niet stuurde: { $names }.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names of tuning values, keep them as they are.
+tuning-watch-unreadable = { $speaker }: deze onderdelen van de afstemming hadden geen waarde die we konden lezen: { $names }.
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-status-failed = { $speaker }: de afstemmingsstatus opvragen lukte niet ({ $why }). We blijven luisteren.
+
+# { $speaker } is a label for one speaker. { $size } and { $max } are sizes, for example 3 KB. { $report } is a whole sentence.
+tuning-watch-too-big = { $speaker }: een melding van { $size } was te groot (we nemen er maximaal { $max } aan). Er is niets van bewaard. { $report }
+
+# { $speaker } is a label for one speaker. { $report } is a whole sentence.
+tuning-watch-not-text = { $speaker }: een melding zonder leesbare tekst is geweigerd. Er is niets van bewaard. { $report }
+
+# { $speaker } is a label for one speaker. { $count } is a whole number.
+tuning-watch-missed = { $count ->
+    [one] { $speaker }: er ging een melding verloren. We vragen de speaker om alles opnieuw te sturen.
+   *[other] { $speaker }: er gingen { $count } meldingen verloren. We vragen de speaker om alles opnieuw te sturen.
+  }
+
+# { $speaker } is a label for one speaker.
+tuning-watch-wont-listen = { $speaker }: laat ons niet meeluisteren, dus vragen we in plaats daarvan naar zijn status. Af en toe proberen we het opnieuw.
+
+# { $speaker } is a label for one speaker. { $name } is the name of a part. { $length } is a length in characters.
+tuning-watch-other = { $speaker }: { $name } kwam binnen, een onderdeel waarvan we de waarde niet bewaren ({ $length }). Alleen de naam en de lengte van de waarde worden bewaard.
+
+# { $speaker } is a label for one speaker. { $names } is a list of names.
+tuning-watch-new-actions = { $speaker }: er zijn nieuwe afstemmingsacties in zijn service verschenen terwijl we luisterden: { $names }.
+
+# { $speaker } is a label for one speaker. { $why } is the reason from the computer.
+tuning-watch-problem = { $speaker }: { $why }.
+
+# { $problems } is a few short sentences, one for each speaker. { $allow } is a whole sentence.
+tuning-watch-nobody = We konden naar geen enkele speaker luisteren. { $problems } { $allow }
+
+# { $seconds } is a whole number. { $allow } is a whole sentence.
+tuning-watch-no-notice = Geen enkele speaker stuurde binnen { $seconds ->
+    [one] { $seconds } seconde
+   *[other] { $seconds } seconden
+  } een melding, dus een Trueplay-meting zouden we niet zien. { $allow }
+
+# { $file } is a path. { $why } is the reason from the computer.
+tuning-watch-cant-keep = Schrijven naar { $file } lukte niet: { $why }.
+
+# { $why } is a whole sentence.
+tuning-watch-cant-write = { $why } We blijven luisteren, bewaren wat binnenkomt en proberen het opnieuw te schrijven bij elke nieuwe waarde. Controleer of je daar mag schrijven en of de schijf niet vol is.
+
+# { $file } is a path.
+tuning-watch-write-back = Schrijven naar { $file } lukt weer. Alles wat moest wachten staat erin.
+
+# Shown in place of the address of a speaker, which this command never shows.
+tuning-watch-address-hidden = (adres verborgen)
+
+# { $time } is a length of time, for example 0:12:05.
+tuning-watch-stopped = Gestopt na { $time }.
+
+# { $time } is a length of time, for example 0:30:00.
+tuning-watch-time-up = De tijd die je koos is om. Gestopt na { $time }.
+
+# { $speaker } is a label for one speaker. { $notices } and { $changes } are whole numbers.
+tuning-watch-unit-got = { $speaker }: { $notices ->
+    [one] 1 melding
+   *[other] { $notices } meldingen
+  }, { $changes ->
+    [one] 1 waarde van de afstemming kwam binnen
+   *[other] { $changes } waarden van de afstemming kwamen binnen
+  }.
+
+# { $speaker } is a label for one speaker.
+tuning-watch-unit-silent = { $speaker }: er kwam geen melding van.
+
+# { $speaker } is a label for one speaker. { $changes } is a whole number.
+tuning-watch-unit-asked = { $changes ->
+    [one] { $speaker }: laat ons niet meeluisteren, dus we hebben in plaats daarvan naar zijn status gevraagd. Er kwam 1 afstemmingswaarde binnen.
+   *[other] { $speaker }: laat ons niet meeluisteren, dus we hebben in plaats daarvan naar zijn status gevraagd. Er kwamen { $changes } afstemmingswaarden binnen.
+  }
+
+# { $speaker } is a label for one speaker. { $names } is a list of names. { $link } is a web address.
+tuning-watch-unit-others = { $speaker }: er kwamen onderdelen binnen die we niet kennen: { $names }. Alleen hun namen en de lengte van hun waarden worden bewaard, niet de waarden. Laat het ons weten: { $link }
+
+tuning-watch-got-tuning = Er kwamen waarden van de afstemming binnen. Ze zijn bewaard precies zoals de speakers ze stuurden.
+
+tuning-watch-got-nothing = Er kwamen geen waarden van de afstemming binnen. Of Trueplay was niet klaar terwijl we luisterden, of deze speakers geven een afstemming niet zo door. De namen van wat ze wel stuurden staan in het bestand, zodat we kunnen zien wat er ontbrak.
+
+# { $file } is a path.
+tuning-watch-file = Bewaard in { $file }
+
 format-no-input-connected = Geen ingang aangesloten
 
 format-stereo = Stereo
@@ -2237,9 +2555,22 @@ measure-mic-blocked = We hoorden alleen stilte van de microfoon, dus die wordt w
 
 # The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
 measure-short-quiet = De microfoon stopte met luisteren voordat het stille deel klaar was, dus de uitkomst zou niets betekenen. Controleer of de microfoon nog is aangesloten en probeer het opnieuw.
+# { $secs } is the length of a pass in seconds, { $rate } the microphone's sample rate in Hz, { $least } the shortest pass that works in seconds. { $flag } is an option: keep it as it is.
+measure-pass-too-short = Elke meting duurt { $secs } seconden, en dat is te kort voor deze microfoon (hij luistert op { $rate } Hz), dus er zou niets te meten zijn. Gebruik metingen van minstens { $least } seconden met { $flag } en probeer het opnieuw.
 
 # A pass the microphone barely heard: the noise stopped, or the mic did.
-measure-too-quiet = De microfoon hoorde de testruis in een van de rondes nauwelijks, dus de uitkomst zou niets betekenen. Controleer of de speaker speelt en de microfoon niet is afgedekt en probeer het opnieuw.
+measure-too-quiet = De microfoon hoorde de testruis in een van de rondes nauwelijks, dus de uitkomst zou niets betekenen. Controleer of de speaker speelt en de microfoon niet is afgedekt. Misschien is het ook te rumoerig in de kamer: zet ventilatoren en andere geluiden uit, zet de microfoon dichter bij de speaker en probeer het opnieuw.
+
+# The speaker still plays after it was asked to stop, so the quiet room would have sound in it. { $kind } is a key the program picks (tv, queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what plays, for session and other.
+measure-wont-stop = { $kind ->
+    [tv] De tv stuurt nog geluid nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het tv-geluid uit of zet de tv uit en probeer het opnieuw.
+    [queue] De wachtrij speelde nog nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet hem op pauze in de Sonos-app en probeer het opnieuw.
+    [line-in] De line-in speelde nog nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet uit wat op de line-in is aangesloten en probeer het opnieuw.
+    [radio] De radio speelde nog nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet hem op pauze in de Sonos-app en probeer het opnieuw.
+    [session] { $source } speelde nog nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het op pauze in die app en probeer het opnieuw.
+    [other] Wat eerder speelde ({ $source }) bleef spelen nadat de speaker de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het op pauze in de Sonos-app en probeer het opnieuw.
+   *[unknown] De speaker speelde nog nadat hij de opdracht kreeg om te stoppen, dus het stille deel zou geluid bevatten en de uitkomst zou niets betekenen. Zet het op pauze in de Sonos-app en probeer het opnieuw.
+  }
 
 # { $name } is the name of the microphone. { $rate } is a number of hertz. { $db } is a level in dBFS.
 measure-mic-works = de microfoon werkt: { $name } op { $rate } Hz, kamerruis { $db } dBFS
@@ -2253,8 +2584,54 @@ measure-log-leaving-group = { $room } voor de meting uit zijn groep halen
 # { $why } is the reason from the computer.
 measure-log-note-stays = Kon de notitie over deze meting niet verwijderen ({ $why }). Hij wordt bij de volgende start opnieuw bekeken en vindt dan niets om terug te zetten.
 
+# { $why } is the reason from the computer.
+measure-log-open-mark = Kon de notitie over deze meting niet bijwerken ({ $why }). Als het terugzetten halverwege stopt, kan de volgende start de veranderde instelling voor jouw eigen keuze aanzien. Controleer hem daarna dus in de Sonos-app.
+
 # { $name } is the name of the microphone. { $rate } is a number of hertz.
 measure-log-mic = microfoon: { $name } @ { $rate } Hz
+
+# Said before the speaker is asked to stop what plays for the quiet room, so it only says what sonostune does afterwards. { $kind } is a key the program picks (tv, queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what plays, for session and other.
+measure-log-stopping = { $kind ->
+    [tv] het tv-geluid stoppen voor het stille deel (de tv-ingang wordt daarna weer gestart)
+    [queue] de wachtrij stoppen voor het stille deel. sonostune start die daarna niet opnieuw
+    [line-in] de line-in stoppen voor het stille deel. sonostune start die daarna niet opnieuw
+    [radio] de radio stoppen voor het stille deel. sonostune start die daarna niet opnieuw
+    [session] { $source } stoppen voor het stille deel. sonostune kan het daarna niet opnieuw starten
+    [other] { $source } stoppen voor het stille deel. sonostune start het daarna niet opnieuw
+   *[unknown] wat speelt stoppen voor het stille deel. sonostune start het daarna niet opnieuw
+  }
+
+# Said after everything is put back, only when the speaker was seen to stop. { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-start-again = { $kind ->
+    [queue] De wachtrij is gestopt. Start hem zelf opnieuw, in de Sonos-app.
+    [line-in] De line-in is gestopt. Start hem zelf opnieuw, in de Sonos-app.
+    [radio] De radio is gestopt. Start hem zelf opnieuw, in de Sonos-app.
+    [session] { $source } is gestopt. Start het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+    [other] Wat eerder speelde ({ $source }) is gestopt. Start het zelf opnieuw, in de Sonos-app.
+   *[unknown] Wat eerder speelde is gestopt. Start het zelf opnieuw, in de Sonos-app.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, for example because it could not be read. { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unconfirmed = { $kind ->
+    [session] sonostune probeerde { $source } te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+   *[other] sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is. Is het gestopt, start het dan zelf opnieuw, in de Sonos-app.
+  }
+
+# Said after everything is put back, only when the speaker was seen to stop, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (queue, line-in, radio, session, other or unknown): keep the keys. { $source } is the name of the app or of what played, for session and other.
+measure-log-stopped = { $kind ->
+    [queue] De wachtrij is gestopt.
+    [line-in] De line-in is gestopt.
+    [radio] De radio is gestopt.
+    [session] { $source } is gestopt.
+    [other] Wat eerder speelde ({ $source }) is gestopt.
+   *[unknown] Wat eerder speelde is gestopt.
+  }
+
+# Said after everything is put back when the speaker was asked to stop but was not seen to, and the source is not back (the error that follows says what to do). { $kind } is a key the program picks (session or other): keep the keys. { $source } is the name of the app, for session.
+measure-log-stop-unchecked = { $kind ->
+    [session] sonostune probeerde { $source } te stoppen, maar kon niet controleren of dat gelukt is.
+   *[other] sonostune probeerde de muziek te stoppen, maar kon niet controleren of dat gelukt is.
+  }
 
 # { $secs } is a number of seconds.
 measure-log-silence = { $secs } s luisteren naar de kamer (stilte)
@@ -2278,10 +2655,10 @@ measure-item-not-restored = { $what } NIET teruggezet (is { $got }, was { $want 
 measure-item-unverified = { $what } niet gecontroleerd (kon de speaker niet lezen)
 
 # { $why } is the reason from the computer.
-measure-source-not-restored = NIET teruggezet ({ $why }): zet het terug in de Sonos-app
+measure-source-not-restored = NIET teruggezet ({ $why })
 
 # { $label } is the name of a source.
-measure-source-still = NIET teruggezet (staat nog op { $label }): zet het terug in de Sonos-app
+measure-source-still = NIET teruggezet (de bron is nog { $label })
 
 # { $label } is the name of a source.
 measure-source-unverified = { $label } (niet gecontroleerd: kon het niet teruglezen)
@@ -2478,13 +2855,24 @@ cli-profiles-hint = pas er een toe met: { $apply }    bewaar je eigen: { $save }
 # { $leader } is a room name.
 cli-plays-with = speelt samen met { $leader }
 
-cli-cant-see-rooms = Kon de andere kamers niet zien. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
+cli-cant-see-rooms = Kon de andere kamers niet vinden. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
 
 # { $room } is a room name.
 cli-tuning-asking = { $room } wordt om zijn kamerafstemming gevraagd. Er wordt niets op de speaker veranderd.
 
 # { $file } is a path.
 cli-tuning-saved = Bewaard in { $file }
+
+# { $room } is a room name.
+cli-tuning-watch-start = We luisteren naar { $room } en de speakers die eraan gekoppeld zijn. Er verandert niets aan de speakers en ze maken geen geluid.
+
+# { $room } is a room name. { $why } is the reason from the computer.
+cli-tuning-watch-no-bonded = We konden niet lezen welke speakers aan { $room } gekoppeld zijn ({ $why }). We luisteren alleen naar de hoofdspeaker.
+
+# { $copy } is a path.
+cli-tuning-watch-unsaved-copy = Een deel van wat binnenkwam kon niet in het bestand worden bewaard. We hebben het in plaats daarvan bewaard in { $copy }. Bewaar dat bestand.
+
+cli-tuning-watch-unsaved-shown = Een deel van wat binnenkwam kon niet in een bestand worden bewaard. Het staat hieronder, zodat er niets verloren gaat. Kopieer het naar een veilige plek.
 
 # { $title } is the name of what plays. { $room } is a room name.
 cli-playing-on = { $title } speelt op { $room }
@@ -2721,7 +3109,7 @@ cli-needs-yes = Hier is een ja voor nodig en er is niemand om het te vragen. Voe
 cli-say-what = wat moet ik zeggen? Voeg een paar woorden toe, bijvoorbeeld: { $command }
 
 # { $command } is a command to type. Keep it exactly as it is.
-cli-say-failed = De stem op deze computer kon die tekst niet in spraak omzetten. Probeer kortere woorden, of neem de boodschap op als audiobestand en speel die af met: { $command }
+cli-say-failed = De stem op deze computer kon die tekst niet in spraak omzetten. Probeer kortere woorden, of neem het bericht op als audiobestand en speel dat af met: { $command }
 
 cli-no-temp-folder = kon geen tijdelijke map maken
 
@@ -2910,6 +3298,8 @@ cli-curve-quiet = te zacht om te zeggen
 
 # { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
 cli-curve-summary = { $changed } van { $total } banden veranderden met meer dan de eigen ruis van de meting (±{ $db } dB, uit twee keer dezelfde instelling spelen)
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels. Said instead of the line above when the bands that moved are spread out and no more than luck gives.
+cli-curve-summary-chance = Geen duidelijke verandering: { $changed } van { $total } banden bewogen met meer dan de eigen ruis van de meting (±{ $db } dB), en dat is te weinig om toeval uit te sluiten. Meet nog een keer: als dezelfde banden weer bewegen, is de verandering echt.
 
 # { $db } is a number of decibels with a sign.
 cli-curve-overall = verandering van het totale niveau { $db } dB
@@ -3019,7 +3409,7 @@ check-setup-room-new = { $room } is nieuw.
 check-setup-pair-gone = Het stereopaar in { $room } is uit elkaar gegaan. Controleer beide speakers en zet ze in de Sonos-app weer bij elkaar.
 check-setup-pair-new = { $room } is nu een stereopaar.
 check-setup-surrounds-gone = De surroundspeakers van { $room } zijn weg. Controleer of ze in het stopcontact zitten en aanstaan.
-check-setup-surrounds-new = { $room } heeft nu surroundspeakers.
+check-setup-surrounds-new = { $room } heeft nu surroundspeakers. Heb je hiervoor eerder een Trueplay-afstelling bewaard, doe Trueplay dan opnieuw in de Sonos-app, want de oude past misschien niet meer met de surroundspeakers.
 check-setup-sub-gone = De sub van { $room } is weg. Controleer of hij in het stopcontact zit en aanstaat.
 check-setup-sub-new = { $room } heeft nu een sub.
 # { $rooms } is the names of the rooms whose UPnP setting is off, for example "Den and Attic".
@@ -3112,6 +3502,8 @@ playback-leader-unreadable = Kon de kamer die de groep leidt niet lezen, dus er 
 clock-nothing = Er is nu niets te doen voor de tijdregels.
 clock-past = De tijd van die regel is voorbij, dus er is niets veranderd.
 clock-away = Kon de speaker niet bereiken, dus een tijdregel is niet uitgevoerd. Hij blijft bewaard. Open sonostune thuis om hem nu toe te passen of over te slaan.
+# Said to the phone app when it asks for a minute of the day that does not exist. This should not happen in practice.
+clock-bad-minute = Dat is geen tijdstip van de dag. Open sonostune opnieuw en probeer het nog eens.
 clock-busy = Een andere sonostune gebruikt deze kamer, dus een tijdregel is niet uitgevoerd. Hij blijft bewaard. Open sonostune om hem nu toe te passen of over te slaan.
 # { $why } is the reason.
 clock-cant-keep = We konden hier geen notitie van bewaren: { $why } Maak ruimte vrij op de telefoon en open dan sonostune.
@@ -3130,7 +3522,7 @@ window-clock-exact = De telefoon voert ze op de minuut uit.
 window-clock-late = "Wekkers en herinneringen" staat uit voor sonostune, dus een regel kan tot een uur te laat worden uitgevoerd. Zet het aan in de instellingen van de telefoon om ze op de minuut uit te voeren.
 window-clock-none = Nog geen tijdregels. Voeg hieronder een toe.
 window-clock-add = tijdregel toevoegen
-window-clock-add-tip = Wisselt tussen de twee tijden elke dag naar het profiel en zet het geluid aan het eind terug.
+window-clock-add-tip = Zet elke dag tussen de twee tijden het profiel aan. Aan het eind komt het geluid van daarvoor terug.
 window-clock-need-times = Vul beide tijden in, zoals 21:00 en 23:00.
 window-clock-missed = Gemist terwijl de telefoon weg was
 window-clock-apply-now = nu toepassen
@@ -3139,7 +3531,7 @@ window-clock-over = De tijd is voorbij.
 window-clock-dismiss = begrepen
 
 # The one room of the demo, a made-up speaker.
-demo-room-name = Democamer
+demo-room-name = Demokamer
 # Said at the top of every command in the demo (sonostune --demo).
 demo-banner = DEMO: een verzonnen speaker. Er wordt niets naar een echte speaker gestuurd en niets bewaard.
 # Said when something in the demo tries to reach the network.
@@ -3180,7 +3572,7 @@ window-try-demo = probeer het zonder speaker
 window-try-demo-tip = Opent het venster op een verzonnen speaker. Er wordt niets gezocht of verstuurd en niets bewaard. Sluit het venster om de demo te verlaten.
 
 # Said in the demo when there is nothing in the queue to play, or the TV is the source.
-demo-nothing-queued = Er staat niets in de wachtrij om dat mee te doen. Druk op afspelen bij een nummer in de wachtrij, of schakel eerst over op de wachtrij.
+demo-nothing-queued = Er staat niets in de wachtrij om dat mee te doen. Druk op afspelen bij een nummer in de wachtrij, of kies eerst de wachtrij als bron.
 
 # Said in the demo when the queue changed since the window last looked.
 demo-queue-changed = De wachtrij is ondertussen veranderd. Bekijk de lijst opnieuw en probeer het nog eens.
@@ -3285,6 +3677,7 @@ share-imported-nothing = '{ $name }' is bewaard. Deze kamer heeft geen van de in
 qr-too-long = Dat profiel is te lang voor een code. Stuur de tekst ervan.
 
 window-share-title = profiel delen (kopieert de tekst ervan)
+window-phone-share-title = Een profiel delen
 window-share-tip = Kopieer dit profiel als tekst die je naar iemand kunt sturen
 # { $name } is the name of a profile.
 window-share-copied = '{ $name }' is gekopieerd. Plak het in een bericht, of in sonostune op een andere computer of telefoon.
@@ -3350,7 +3743,7 @@ store-paused-cant-read = kan { $file } niet lezen ({ $why }). Hervatten weet nie
 
 window-pause-everywhere = overal pauzeren
 window-pause-everywhere-tip = Zet elke kamer die speelt op pauze. Kamers die de tv afspelen, blijven met rust.
-window-resume-everywhere = hervat wat ik pauzeerde
+window-resume-everywhere = hervat wat ik op pauze zette
 window-resume-everywhere-tip = Start de kamers weer die "overal pauzeren" op pauze zette. Een kamer die je sindsdien startte of veranderde, blijft met rust.
 
 everywhere-some-failed-resume = Niet elke kamer is weer gestart. Controleer de kamers die hierboven staan en voer het opnieuw uit.
@@ -3391,7 +3784,27 @@ recover-item-announce-volume = volume in { $room } { $level }
 recover-item-announce-source = wat er speelde
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
-recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij komen vanzelf terug. Start het opnieuw in de Sonos-app.
+recover-announce-start-by-hand = { $what } speelde voor de aankondiging. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
+
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again. { $now } is the plain name of where the speaker is now, for example "TV" or "queue". { $kind } is a key the program picks (tv, line-in, queue, radio or any other): keep the keys.
+recover-measure-start-by-hand = { $what } speelde voor de meting. sonostune bewaart niet wat er speelde, omdat dat accountgegevens kan bevatten, dus het kan het niet opnieuw starten. Alleen de tv, de line-in en de wachtrij worden weer gekozen, en ze kunnen gestopt blijven. { $kind ->
+    [tv] Nu is de tv gekozen.
+    [line-in] Nu is de line-in gekozen.
+    [queue] Nu is de wachtrij gekozen.
+    [radio] Nu is de radio gekozen.
+   *[other] Nu is { $now } gekozen.
+  } Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
+
+# Said after a measurement was cut short, when nothing of ours is left to put back and the speaker is not playing: the music may have been stopped for the quiet part of the measurement. It follows the sentence that says the measurement ended early, so it does not say that again.
+recover-measure-stopped = Als er muziek speelde, is die gestopt voor het stille deel van de meting. Start de muziek zelf weer, in de Sonos-app of in de app waar die vandaan kwam, zoals Spotify. Speelt het dan nog niet, kies in die app opnieuw de speaker.
+
+# Said after a measurement was cut short during the noise, when the speaker is on its source again but it is not started. { $kind } is a key the program picks (queue, line-in, radio, or any other): keep the keys.
+recover-measure-source-stopped = { $kind ->
+    [queue] De wachtrij is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+    [line-in] De line-in is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+    [radio] De radio is weer gekozen, maar niet gestart. Als hij speelde, start hem dan zelf opnieuw, in de Sonos-app.
+   *[other] Wat eerder speelde is weer gekozen, maar niet gestart. Als het speelde, start het dan zelf opnieuw, in de Sonos-app.
+  }
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = het volume in { $room } was { $volume }
@@ -3485,7 +3898,7 @@ announce-cant-check-volume = Kon het volume van { $room } niet controleren. Beki
 announce-changed = Iemand startte iets anders in { $room } terwijl de aankondiging speelde, dus we hebben het met rust gelaten.
 
 # { $room } is a room name, { $label } what it played and { $why } the reason from the speaker.
-announce-not-back-source = { $room } is niet teruggegaan naar { $label } ({ $why }). Start het opnieuw in de Sonos-app.
+announce-not-back-source = { $room } is niet teruggegaan naar { $label } ({ $why }). Start het opnieuw in de Sonos-app. Is het muziek uit een app zoals Spotify en start het niet, kies dan in die app opnieuw de speaker.
 
 # { $room } is a room name.
 announce-still-ours = { $room } houdt de aankondiging nog vast. Druk op stop en start dan je muziek in de Sonos-app.
@@ -3501,22 +3914,22 @@ cli-announce-quitting = Meteen stoppen. Staat de speaker niet zoals hij was, voe
 cli-announce-stopped = Eerder gestopt. Alles is teruggezet.
 
 # { $command } is a command to install a voice and { $play } a command to play a recording. Keep both exactly as they are.
-voice-missing-linux = Er is geen spraakprogramma gevonden. Installeer er een, bijvoorbeeld: { $command }. Of neem de boodschap op als audiobestand en speel die af met: { $play }
+voice-missing-linux = Er is geen spraakprogramma gevonden. Installeer er een, bijvoorbeeld: { $command }. Of neem het bericht op als audiobestand en speel dat af met: { $play }
 
 # { $command } is a command to type. Keep it exactly as it is.
-voice-missing-windows = Windows startte zijn stem niet. Controleer of PowerShell werkt en of er een stem is geïnstalleerd onder Instellingen, Tijd en taal, Spraak. Of neem de boodschap op als audiobestand en speel die af met: { $command }
+voice-missing-windows = Windows startte zijn stem niet. Controleer of PowerShell werkt en of er een stem is geïnstalleerd onder Instellingen, Tijd en taal, Spraak. Of neem het bericht op als audiobestand en speel dat af met: { $command }
 
 # { $command } is a command to type. Keep it exactly as it is.
-voice-missing-mac = Het say-commando van de Mac startte niet. Neem de boodschap op als audiobestand en speel die af met: { $command }
+voice-missing-mac = Het say-commando van de Mac startte niet. Neem het bericht op als audiobestand en speel dat af met: { $command }
 
 # { $command } is a command to type. Keep it exactly as it is.
-voice-missing-other = Deze computer heeft geen stem die we kunnen gebruiken. Neem de boodschap op als audiobestand en speel die af met: { $command }
+voice-missing-other = Deze computer heeft geen stem die we kunnen gebruiken. Neem het bericht op als audiobestand en speel dat af met: { $command }
 
 # { $why } is the reason from the computer.
-voice-no-folder = Kon geen plek maken voor de gesproken boodschap ({ $why }). Controleer of deze computer vrije ruimte heeft en probeer het opnieuw.
+voice-no-folder = Kon geen plek maken voor het gesproken bericht ({ $why }). Controleer of deze computer vrije ruimte heeft en probeer het opnieuw.
 
 # { $max } is a number of characters.
-announce-message-too-long = Die boodschap is te lang om uit te spreken. Houd hem onder { $max } tekens, of neem hem op als audiobestand en gebruik: sonostune announce message.mp3
+announce-message-too-long = Dat bericht is te lang om uit te spreken. Houd het onder { $max } tekens, of neem het op als audiobestand en gebruik: sonostune announce message.mp3
 
 announce-some-failed = Niet alles ging zoals gepland. Lees de regels hierboven en probeer het opnieuw.
 
@@ -3529,7 +3942,7 @@ net-guard = Het netwerk is uitgezet omdat { $var } is ingesteld, dus er is niets
 ceiling-bad = '{ $raw }' is geen volumegrens. Typ een getal van 1 tot 100, of off om de grens weg te halen.
 # { $room } is a room name. { $level } is the ceiling. { $command } is a command to type: keep it exactly as it is.
 # { $service } is a command to type: keep it exactly as it is.
-ceiling-set = Het volume in { $room } komt niet boven { $level }. Dit werkt alleen zolang sonostune draait: laat het venster open, voer { $command } uit en laat dat draaien, of installeer de achtergronddienst met { $service }.
+ceiling-set = Het volume in { $room } blijft niet boven { $level } staan. Dit werkt alleen zolang sonostune draait: laat het venster open, voer { $command } uit en laat dat draaien, of installeer de achtergronddienst met { $service }.
 # { $volume } is the volume now. { $level } is the ceiling.
 ceiling-set-above = Het staat nu op { $volume } en gaat naar { $level } zodra sonostune meekijkt.
 # { $room } is a room name.
@@ -3595,11 +4008,23 @@ backup-alarms-unread = De wekkers konden niet worden gelezen, dus ze zitten niet
 backup-pins-unread = De vastgezette kamers konden niet worden gelezen, dus ze zitten niet in de back-up.
 backup-rules-unread = De automatische regels konden niet worden gelezen, dus ze zitten niet in de back-up.
 # { $command } is a command to type. Keep it exactly as it is.
-backup-saved = { $file } is bewaard: { $rooms } kamers, { $profiles } profielen en { $alarms } wekkers. Zet hem terug met: { $command }
+backup-saved = { $file } is bewaard: { $rooms ->
+    [one] { $rooms } kamer
+   *[other] { $rooms } kamers
+  }, { $profiles ->
+    [one] { $profiles } profiel
+   *[other] { $profiles } profielen
+  } en { $alarms ->
+    [one] { $alarms } wekker
+   *[other] { $alarms } wekkers
+  }. Zet hem terug met: { $command }
 backup-some-missing = De back-up is bewaard, maar niet alles kon worden gelezen (zie hierboven). Los dat op en maak een nieuwe back-up.
 
 # One setting of one room. { $from } and { $to } are the old and the new value.
 backup-line-set = { $room }: { $name } van { $from } naar { $to }
+# A setting of one room that is off now and stays off, but the backup kept another level for it (speech enhancement keeps
+# one while it is off). { $name } is the setting.
+backup-line-speech-level = { $room }: { $name } blijft uit en krijgt het niveau terug dat de back-up bewaarde
 # { $summary } is one alarm in words: its time, days, volume and room.
 backup-line-alarm = De wekker toevoegen: { $summary }
 # { $summary } is one alarm in words. { $plays } is what it played, for example a playlist name.
@@ -3653,7 +4078,7 @@ backup-failed-next = Los het probleem op en voer { $command } opnieuw uit. Wat a
 backup-and-more = en nog { $count }
 backup-room-measuring = { $room } wordt gemeten, dus wat hij nu aangeeft kan tijdelijk zijn. Maak de back-up opnieuw als de meting klaar is.
 # { $room } is a room name. Said when a backup is made while a fade of the volume runs in that room.
-backup-room-fading = Het volume van { $room } wordt uitgefade, dus wat hij nu aangeeft is tijdelijk. Maak de back-up opnieuw als de fade klaar is.
+backup-room-fading = Het volume van { $room } verandert langzaam, dus wat hij nu aangeeft is tijdelijk. Maak de back-up opnieuw als de fade klaar is.
 
 # { $room } is a room name.
 backup-room-announcing = { $room } speelt een aankondiging af, dus zijn volume en bron kunnen tijdelijk zijn. Maak de back-up opnieuw als de aankondiging klaar is.
@@ -3684,6 +4109,9 @@ backup-join-skipped = { $room } is niet aangesloten bij { $lead }, omdat de groe
 
 cli-restore-ask = Deze terugzetten? Typ yes om door te gaan:
 cli-restore-cancelled = Er is niets veranderd.
+# { $name } is the name of a profile. The person types yes to go ahead: keep the word yes as it is.
+cli-remove-ask = Het profiel '{ $name }' verwijderen? Dit kun je niet terugdraaien. Typ yes om door te gaan:
+cli-remove-cancelled = Er is niets veranderd.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Kon Ctrl-C niet instellen, dus terugzetten kon niet beloven dingen terug te zetten als je stopte en is niet gestart ({ $why }). Probeer het opnieuw, of gebruik het venster.
 cli-restore-stopping = Stoppen. Wat geschreven was, wordt teruggezet. Druk je nu nog eens op Ctrl-C, dan wacht het tot alles terug is, zodat de kamers niet half veranderd blijven.
@@ -3849,29 +4277,29 @@ fade-too-long = De langste fade is 3 uur. Gebruik iets als 10m, 1h, 1h30m of 90 
 fade-busy = Een andere sonostune is al bezig met { $room } en heeft geen ruimte gemaakt voor de fade. Wacht tot die klaar is en probeer het opnieuw.
 # { $room } is a room name. Said when something in this very sonostune has the room and does not make room (a measurement, or a profile held for a while).
 fade-busy-here = { $room } is bezig met een meting of een profiel dat een tijdje wordt vastgehouden in deze sonostune. Wacht tot dat klaar is en probeer het opnieuw.
-fade-already-quiet = Het volume van { $room } is 0, dus er valt niets uit te faden. Zet het volume omhoog en probeer het opnieuw.
+fade-already-quiet = Het volume van { $room } is 0, dus het kan niet zachter worden. Zet het volume omhoog en probeer het opnieuw.
 # { $room } is a room name. Said when a fade out is asked for and no music plays.
-fade-nothing-playing = Op { $room } speelt niets, dus er valt niets uit te faden. Start de muziek en probeer het opnieuw.
+fade-nothing-playing = Op { $room } speelt niets, dus het volume kan niet langzaam zachter worden. Start de muziek en probeer het opnieuw.
 # { $room } is a room name. Said when a fade in may only run on music that plays, and no music plays.
 fade-not-playing = Op { $room } speelt niets, dus de fade is niet gestart. Het volume is niet veranderd.
-fade-bad-target = Het volume om naartoe te faden moet tussen 1 en 100 liggen. Als het volume van { $room } 0 is, zeg dan hoe hard het moet worden, bijvoorbeeld met --to 25.
+fade-bad-target = Het doelvolume moet tussen 1 en 100 liggen. Als het volume van { $room } 0 is, zeg dan hoe hard het moet worden, bijvoorbeeld met --to 25.
 # { $room } is a room name. { $was } and { $to } are volumes (numbers).
-fade-in-playing = Op { $room } speelt al muziek op volume { $was }, dat niet zachter is dan { $to }. Een fade in is om zacht te beginnen. Zet de muziek eerst op pauze, of geef met --to een hoger volume.
+fade-in-playing = Op { $room } speelt al muziek op volume { $was }, dat niet zachter is dan { $to }. Langzaam harder is bedoeld om zacht te beginnen. Zet de muziek eerst op pauze, of geef met --to een hoger volume.
 # { $room } is a room name. { $to } and { $was } are volumes (numbers). { $length } is a time, made by the sleep-left messages.
-fade-start-in = Het volume van { $room } wordt in { $length } opgefade naar { $to }. Laat sonostune open tot het klaar is. Het volume was { $was }. Als de fade wordt gestopt, gaat het daarnaar terug.
+fade-start-in = Het volume van { $room } wordt in { $length } langzaam harder, naar { $to }. Laat sonostune open tot het klaar is. Het volume was { $was }. Als de fade wordt gestopt, gaat het daarnaar terug.
 # { $room } is a room name. { $from } and { $to } are volumes (numbers). { $length } is a time, made by the sleep-left messages.
-fade-start-in-playing = Het volume van { $room } wordt in { $length } opgefade van { $from } naar { $to }. Laat sonostune open tot het klaar is. Als de fade wordt gestopt, blijft het volume staan waar het was gekomen.
+fade-start-in-playing = Het volume van { $room } wordt in { $length } langzaam harder, van { $from } naar { $to }. Laat sonostune open tot het klaar is. Als de fade wordt gestopt, blijft het volume staan waar het was gekomen.
 # { $room } is a room name. { $length } is a time, made by the sleep-left messages. { $was } is a volume (a number).
-fade-start-out = Het volume van { $room } wordt in { $length } uitgefade en daarna wordt er op pauze gezet. Laat sonostune open tot het klaar is. Het volume was { $was }. Aan het eind van de fade gaat het daarnaar terug.
+fade-start-out = Het volume van { $room } wordt in { $length } langzaam zachter en daarna wordt er op pauze gezet. Laat sonostune open tot het klaar is. Het volume was { $was }. Aan het eind van de fade gaat het daarnaar terug.
 # Said when the speaker stopped answering. The reason from the speaker is not shown. The end of the fade says what to do.
 fade-log-failed = De fade liep tegen een probleem aan en stopt.
 fade-log-note-stays = Kon de notitie over de fade niet verwijderen ({ $why }). De volgende start van sonostune kijkt ernaar en zet het recht.
 # { $room } is a room name. { $to } is a volume (a number).
 fade-done-in = Het volume van { $room } is nu { $to }. De fade is klaar.
 # { $room } is a room name. { $was } is a volume (a number).
-fade-done-out = { $room } is uitgefade en gepauzeerd. Het volume staat weer op { $was }, klaar voor de volgende keer.
+fade-done-out = { $room } is langzaam zachter gezet en gepauzeerd. Het volume staat weer op { $was }, klaar voor de volgende keer.
 # { $room } is a room name.
-fade-done-out-playing = { $room } is uitgefade, maar de muziek speelt misschien nog, dus het volume blijft op 0. Zet de muziek op pauze in de Sonos-app en zet het volume daarna weer omhoog.
+fade-done-out-playing = { $room } is langzaam zachter gezet, maar de muziek speelt misschien nog, dus het volume blijft op 0. Zet de muziek op pauze in de Sonos-app en zet het volume daarna weer omhoog.
 # { $room } is a room name. { $was } is a volume (a number).
 fade-stopped = De fade op { $room } is gestopt. Het volume staat weer op { $was }.
 # { $room } is a room name. { $now } is a volume (a number), or the key unknown when it could not be read. Keep the key unknown.
@@ -3929,15 +4357,15 @@ cli-fade-quitting = gestopt zonder het volume terug te zetten. Het wordt terugge
 cli-fade-no-ctrlc = Kon Ctrl-C niet instellen, dus de fade kon niet beloven het volume terug te zetten en is niet gestart ({ $why }). Probeer het opnieuw, of gebruik het venster.
 
 # The window's menu. { $time } is a time, made by the sleep-left messages.
-window-fade-out = uitfaden over { $time }
+window-fade-out = langzaam zachter in { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
-window-fade-in = infaden naar het volume dat de kamer nu heeft, over { $time }
+window-fade-in = langzaam harder tot het volume van nu, in { $time }
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
-window-fade-in-hover = Een fade in begint zacht en fade op naar het volume dat de kamer nu heeft. Zet de muziek eerst op pauze en probeer het daarna opnieuw.
+window-fade-in-hover = Dit begint zacht en wordt langzaam harder, tot het volume dat de kamer nu heeft. Zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
-window-fade-in-playing = Op { $room } speelt al muziek. Een fade in begint zacht, dus zet de muziek eerst op pauze en probeer het daarna opnieuw.
+window-fade-in-playing = Op { $room } speelt al muziek. Dit begint zacht en wordt langzaam harder, dus zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. Said in the window when there is no volume to fade up to.
-window-fade-bad-target = Het volume van { $room } is 0, dus er is niets om naartoe te faden. Zet het volume omhoog en probeer het opnieuw.
+window-fade-bad-target = Het volume van { $room } is 0, dus er is niets om naartoe te stijgen. Zet het volume omhoog en probeer het opnieuw.
 # The button that stops a fade that runs. It puts the volume back.
 window-fade-stop = fade stoppen
 # { $time } is a time, made by the sleep-left messages. Shown while a fade runs, beside the stop button.
@@ -3947,7 +4375,7 @@ window-fade-stop-hover = Als je het venster sluit, stopt de fade en wordt het vo
 # Said when the window or a command can't run a fade in the demo.
 window-fade-demo = Fades zitten niet in de demo. Start sonostune zonder --demo om er een te proberen.
 # The button under the track that opens the menu of fades. The three dots mean a menu follows: keep them.
-window-fade-menu = fade...
+window-fade-menu = volume langzaam...
 
 # { $room } is a room name and { $level } a volume from 0 to 100.
 announce-volume-failed = Kon het volume van { $room } niet op { $level } zetten en het is nu harder dan dat, dus er is niets afgespeeld. Controleer de kamer in de Sonos-app en probeer het opnieuw.
@@ -3961,13 +4389,13 @@ announce-internal-room = Er ging iets mis bij het terugzetten van { $room }. Con
 # { $room } is a room name.
 announce-leader-missing = Kon de kamer die de groep van { $room } leidt niet vinden, dus de aankondiging is daar niet gehoord. Probeer het zo meteen opnieuw.
 
-voice-stopped = Gestopt voordat de boodschap klaar was. Er is niets afgespeeld.
+voice-stopped = Gestopt voordat het bericht klaar was. Er is niets afgespeeld.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
-ceiling-set-window = Het volume in { $room } komt niet boven { $level } zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
+ceiling-set-window = Het volume in { $room } blijft niet boven { $level } staan zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
 
 # { $room } is a room name. { $level } is the ceiling. Said on the phone, which has no background service.
-ceiling-set-phone = Het volume in { $room } komt niet boven { $level } zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
+ceiling-set-phone = Het volume in { $room } blijft niet boven { $level } staan zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Regel { $number } van { $file } is geen grens. Het hoort een volume van 1 tot 100 te zijn, het id van de kamer en zijn naam. Herstel die regel, of verwijder het bestand en stel de grenzen opnieuw in.
 # { $why } is the reason the ceilings could not be read, with what to do.
@@ -4049,7 +4477,9 @@ window-suggest-tried = Geprobeerd: { $change }. Meet opnieuw om te zien wat er v
 suggest-old = Deze meting komt van een oudere versie van sonostune en zegt niet waar de sub, bas en hoge tonen stonden, dus een suggestie eruit kan onjuist zijn.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
 suggest-dip = Het geluid is { $db } dB zachter dan de rest rond { $hz } Hz op de plek waar je mat. Zo'n smalle dip is meestal de kamer en meer bas vult hem nauwelijks, dus de knoppen blijven met rust. Probeer de speaker of je plek een beetje te verschuiven en meet dan opnieuw.
-suggest-rolloff = De bovenkant van het geluid is { $db } dB zachter dan de rest vanaf ongeveer { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
+suggest-rolloff = De bovenkant van het geluid is { $db } dB zachter dan de rest, vooral rond { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-bright = De bovenkant van het geluid is { $db } dB luider dan de rest, vooral rond { $hz } Hz. Dat kan de microfoon zijn en niet je kamer, dus de knop voor hoge tonen blijft met rust. Controleer met een andere microfoon voordat je iets verandert.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Niets te suggereren uit deze meting.
 # { $room } is the name of the room.
@@ -4106,6 +4536,8 @@ subfit-winner-now = De sub staat al op het vlakste niveau, { $level }. Er valt n
 
 # { $flag } is an option: keep it as it is.
 subfit-no-winner = Geen duidelijke winnaar. De sub-niveaus verschillen minder dan deze meting kan onderscheiden. Vertrouw op je oren, of meet opnieuw met meer rondes ({ $flag }).
+# { $low } and { $high } are sub levels, for example "+2". Said when the flattest level depends on how much the microphone is taken to roll off in the bass.
+subfit-mic-may-explain = Geen duidelijke winnaar. Welk niveau het vlakst lijkt, hangt af van hoeveel de microfoon in de bas wegvalt, en een microfoon van een computer of telefoon kan dat verklaren. Het vlakste niveau ligt ergens tussen { $low } en { $high }. Meer rondes veranderen dat niet, dus vertrouw op je oren.
 
 # { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
 subfit-too-few = De microfoon hoorde niet genoeg van { $from } tot { $to } Hz om te kunnen oordelen. Zet de microfoon dichter bij de sub, of meet iets harder ({ $flag }), en probeer het opnieuw.
@@ -4168,6 +4600,11 @@ demo-no-hold = De demo kan geen uren wachten. Laat --for weg om het profiel nu t
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = Het aantal rondes loopt van { $min } tot { $max }. Kies een getal in dat bereik en probeer het opnieuw.
+# { $rounds } is the number of rounds asked for. { $min } and { $max } are the fewest and the most rounds.
+blind-too-few-rounds = { $rounds ->
+    [one] { $rounds } ronde is te weinig: bij zo weinig kan het puur toeval zijn dat alle antwoorden dezelfde kant op gaan, dus de test zou je niets kunnen vertellen. Kies een getal van { $min } tot { $max } en probeer het opnieuw.
+   *[other] { $rounds } rondes zijn te weinig: bij zo weinig kan het puur toeval zijn dat alle antwoorden dezelfde kant op gaan, dus de test zou je niets kunnen vertellen. Kies een getal van { $min } tot { $max } en probeer het opnieuw.
+  }
 # { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
 blind-not-able = { $name } kan niet op deze manier worden vergeleken. Deze wel: { $list }. Kies er een, bijvoorbeeld { $command }. De woorden om te typen staan in { $help }. Probeer het daarna opnieuw.
 # { $name } is a setting that is on or off.
@@ -4209,6 +4646,11 @@ blind-tally = Stemmen voor { $first }: { $first_votes }. Stemmen voor { $second 
 blind-winner = Je gaf de voorkeur aan { $name } op { $value }.
 blind-no-winner-stopped = Je stopte eerder, dus er is geen winnaar.
 blind-no-winner-tie = Het was gelijk, dus er is geen winnaar.
+# { $votes } is the number of votes for the value that got more, { $of } the number of votes for either value, { $value } that value. Said when a lead like that can easily come from luck.
+blind-no-preference = { $of ->
+    [one] Geen duidelijke voorkeur. { $votes } van { $of } stem ging naar { $value }, en dat is te weinig om toeval uit te sluiten. Doe de test opnieuw, of vertrouw op je oren.
+   *[other] Geen duidelijke voorkeur. { $votes } van { $of } stemmen gingen naar { $value }, en dat is te weinig om toeval uit te sluiten. Doe de test opnieuw, of vertrouw op je oren.
+  }
 # { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
 blind-is-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was }, voer je { $command } uit.
 # { $name } is a setting and { $was } the value it is back to.
@@ -4326,7 +4768,7 @@ window-tag-occupied = Op die tag staat al iets anders, dus er is niets geschreve
 # { $length } and { $time } are times, made by the sleep-left messages.
 sleep-fade-too-long = De fade ({ $length }) moet korter zijn dan de slaaptimer ({ $time }). Gebruik een kortere fade, of een langere timer.
 # { $room } is a room name. { $length } and { $start } are times, made by the sleep-left messages.
-sleep-fade-plan = Het volume van { $room } wordt uitgefade over de laatste { $length }, te beginnen over { $start }. Laat sonostune tot dan open. Als het dicht is, stopt de slaaptimer de muziek nog steeds, maar zonder fade.
+sleep-fade-plan = Het volume van { $room } wordt langzaam zachter over de laatste { $length }, te beginnen over { $start }. Laat sonostune tot dan open. Als het dicht is, stopt de slaaptimer de muziek nog steeds, maar zonder fade.
 # { $room } is a room name. { $command } is a command, shown as it is.
 sleep-fade-stopped-waiting = Gestopt met wachten. Het volume van { $room } is niet veranderd en er komt geen fade. De slaaptimer stopt de muziek nog steeds als hij afloopt. Om de timer te annuleren, voer je uit: { $command }
 # { $room } is a room name.
@@ -4344,32 +4786,34 @@ cli-sleep-fade-needs-time = Een fade hoort bij een slaaptijd. Geef eerst de tijd
 # { $command } is a command, shown as it is.
 soft-nowhere-to-keep = Sonostune heeft geen instellingenmap om zachte wekkers in te bewaren, dus het kan er geen maken. Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw. Voer { $command } uit om te zien waar die is.
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
-store-soft-cant-read = kan { $file } niet lezen ({ $why }). Zachte wekkers worden niet opgebracht totdat dat is opgelost. Verwijder dat bestand en maak de zachte wekkers opnieuw.
+store-soft-cant-read = kan { $file } niet lezen ({ $why }). Zachte wekkers laten het volume niet stijgen totdat dat is opgelost. Verwijder dat bestand en maak de zachte wekkers opnieuw.
 # { $least } is a volume (a number). { $room } is a room name.
 soft-volume-low = Een zachte wekker heeft een volume van { $least } of meer nodig, zodat hij ergens naartoe kan stijgen. Een volumegrens op { $room } telt ook mee. Kies met --volume een hoger volume, of haal de grens omhoog.
 # { $start } is a volume (a number).
-soft-no-number = De speaker zei niet welk nummer de wekker kreeg, dus sonostune kan hem niet laten opkomen. Hij gaat af op volume { $start }, zachter dan je vroeg. Stel zijn volume in in de Sonos-app.
+soft-no-number = De speaker zei niet welk wekkernummer deze wekker kreeg, dus sonostune kan hem niet laten opkomen. Hij gaat af op volume { $start }, zachter dan je vroeg. Stel zijn volume in in de Sonos-app.
 # { $why } is the reason from the computer.
 soft-not-kept = De wekker is niet gemaakt, omdat sonostune de zachte wekker niet kon bewaren ({ $why }). Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw.
 # { $why } is the reason from the computer. { $id } is the number of an alarm. { $command } is a command, shown as it is.
 soft-not-kept-alarm-stays = Sonostune kon de zachte wekker niet bewaren ({ $why }), en de wekker die het maakte (nummer { $id }) kon niet weer worden weggehaald. Hij gaat af op een lager volume dan je vroeg. Voer { $command } uit om hem te verwijderen.
+# The alarm was taken away again because another sonostune held the list of soft alarms for too long.
+soft-list-busy = De wekker is niet gemaakt, omdat een andere kopie van sonostune op dat moment de lijst met zachte wekkers aanpaste. Wacht even en probeer het opnieuw.
 # { $asked } is the volume that was asked for. { $level } is the volume the alarm climbs to. { $room } is a room name.
 soft-capped = { $room } heeft een volumegrens van { $level }, dus de wekker stijgt naar { $level } en niet naar { $asked }.
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
 # { $service } is a command to type: keep it exactly as it is.
 soft-added = Hij begint op volume { $start } en stijgt in { $length } naar { $to } zolang sonostune draait: houd het venster open, installeer de achtergronddienst ({ $service }) of laat { $command } draaien. Zonder een van die drie gaat de wekker nog steeds af, maar alleen op volume { $start }.
 # { $why } is the reason from the computer.
-soft-log-cant-read = Kon de zachte wekkers niet lezen, dus er is er geen opgebracht ({ $why }).
+soft-log-cant-read = Kon de zachte wekkers niet lezen, dus bij geen enkele zachte wekker is het volume gestegen ({ $why }).
 # { $room } is a room name. { $why } is the reason, a whole sentence.
-soft-log-not-run = In { $room } begon een zachte wekker, maar die is niet opgebracht. { $why }
+soft-log-not-run = In { $room } begon een zachte wekker, maar het volume is niet gestegen. { $why }
 # { $room } is a room name.
 cli-soft-header = { $room } wordt in de gaten gehouden voor zachte wekkers. Laat sonostune open. Als er een wekker begint, stijgt het volume naar het volume dat je koos. Druk op Ctrl-C om te stoppen.
 # { $room } is a room name. { $command } is a command, shown as it is.
 cli-soft-none = In { $room } is geen zachte wekker ingesteld. Maak er een met: { $command }
 # { $why } is the reason from the computer.
-soft-log-cant-ask = Kon de speaker niet naar zijn wekkers of zijn klok vragen, dus er is geen zachte wekker opgebracht ({ $why }).
+soft-log-cant-ask = Kon de speaker niet naar zijn wekkers of zijn klok vragen, dus bij geen enkele zachte wekker is het volume gestegen ({ $why }).
 # Said when the speaker did not tell what time it is.
-soft-log-no-clock = De speaker zei niet hoe laat het is, dus sonostune kan niet zien of een wekker afgaat en er is geen zachte wekker opgebracht.
+soft-log-no-clock = De speaker zei niet hoe laat het is, dus sonostune kan niet zien of een wekker afgaat en bij geen enkele zachte wekker is het volume gestegen.
 # { $room } is a room name.
 sleep-fade-computer-slept = Deze computer ging slapen terwijl sonostune wachtte, dus de fade begon niet op tijd en er komt geen fade. Het volume van { $room } is niet veranderd. De slaaptimer op de speaker wordt hierdoor niet beïnvloed.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
@@ -4379,7 +4823,7 @@ window-section-announce = zeg iets
 
 window-announce-hint = Typ wat de speaker moet zeggen, of speel een geluidsbestand af. Daarna komt de muziek terug.
 
-window-announce-text-hint = Wat moet hij zeggen?
+window-announce-text-hint = Je bericht
 
 window-announce-say = zeg het
 
@@ -4422,7 +4866,7 @@ window-announce-wait-held = Een profiel wordt een tijdje vastgehouden en verande
 window-announce-wait-fade = Een fade verandert het volume. Probeer het opnieuw als de fade klaar is.
 
 # Said next to the volume, the fade and the profile buttons while an announcement plays and the room is put back afterwards.
-window-announcing-hold = Het volume en de profielen zitten op slot zolang de mededeling speelt. Ze komen terug als die klaar is.
+window-announcing-hold = Het volume en de profielen zitten op slot zolang de aankondiging speelt. Ze komen terug als die klaar is.
 
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.
@@ -4444,10 +4888,10 @@ rule-action-play = start { $name }
 rule-action-play-volume = start { $name } op volume { $level }
 
 # { $name } is the name of a favourite, { $room } a room, { $because } is why the rule is in charge.
-auto-play-started = { $name } gestart in { $room } ({ $because }). Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
+auto-play-started = { $name } gestart in { $room } omdat { $because }. Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
 
 # { $volume } is the volume the music started at, never above the room's ceiling.
-auto-play-started-volume = { $name } gestart in { $room } op volume { $volume } ({ $because }). Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
+auto-play-started-volume = { $name } gestart in { $room } op volume { $volume } omdat { $because }. Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
 
 # { $room } is a room name and { $name } the name of a favourite.
 auto-play-busy = { $room } speelt al, dus { $name } is niet gestart.
@@ -4515,6 +4959,8 @@ alarm-with-soft = --with en --soft kunnen nog niet samen worden gebruikt. Kies e
 alarm-with-not-kept = De wekker is niet gemaakt, omdat sonostune de groepering niet kon bewaren ({ $why }). Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw.
 # { $why } is the reason from the computer. { $command } is a command, shown as it is.
 alarm-with-not-kept-alarm-stays = Sonostune kon de groepering niet bewaren ({ $why }) en de wekker die het maakte kon niet meer worden weggehaald. Hij gaat alleen in zijn eigen kamer af. Om hem te zien, voer je uit: { $command }
+# The alarm was taken away again because another sonostune held the rules file for too long.
+alarm-with-list-busy = De wekker is niet gemaakt, omdat een andere kopie van sonostune op dat moment de regels aanpaste. Wacht even en probeer het opnieuw.
 # { $command } is a command, shown as it is.
 alarm-with-runs = De kamers doen alleen mee zolang sonostune de regels uitvoert, dus laat { $command } draaien op een computer die aan blijft. Als het niet draait, gaat de wekker alleen af in de kamers die op dat moment toevallig met hem zijn gegroepeerd.
 # { $room } is the room of the alarm.
@@ -4563,7 +5009,7 @@ alarm-with-rule-not-switched = { $on ->
 # { $word } is +alarm, keep it exactly as it is.
 rule-alarm-value = { $word } heeft het nummer van een wekker nodig, zoals: { $word } 12. Alleen het commando alarm add --with schrijft het, dus je hebt het zelden nodig.
 # Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms. { $command } is a command, shown as it is.
-alarm-with-no-id = De speaker zei niet welk nummer de wekker kreeg, dus sonostune heeft de regel die de andere kamers groepeert niet toegevoegd. De wekker gaat af in deze kamer. Verwijder hem met { $command } en probeer het opnieuw, of groepeer de kamers zelf met een regel (zie sonostune auto add).
+alarm-with-no-id = De speaker zei niet welk wekkernummer deze wekker kreeg, dus sonostune heeft de regel die de andere kamers groepeert niet toegevoegd. De wekker gaat af in deze kamer. Verwijder hem met { $command } en probeer het opnieuw, of groepeer de kamers zelf met een regel (zie sonostune auto add).
 # Said under a command line that has --with before the time. --with and the example are commands: keep them exactly as they are.
 cli-with-last = --with neemt elk woord erna als kamer, dus zet het als laatste, na de tijd en de andere opties, zoals: sonostune alarm add 07:00 --days weekdays --with Kitchen, Bathroom
 
@@ -4571,7 +5017,7 @@ cli-with-last = --with neemt elk woord erna als kamer, dus zet het als laatste, 
 window-section-seats = plekken
 window-seats-what = dezelfde kamer op verschillende plekken
 # Said when fewer than two seats are measured. There is no command in it.
-window-seats-few = Om plekken te vergelijken meet je er minstens twee. Druk op "de kamer meten", typ in het vak een naam voor de plek, ga zitten waar je luistert en meet. Neem de computer daarna mee naar de volgende plek, geef die een andere naam en meet opnieuw.
+window-seats-few = Om plekken te vergelijken meet je er minstens twee. Druk op "de kamer meten", typ in het vak een naam voor de plek, ga zitten waar je luistert en meet. Ga daarna naar de volgende plek, geef die een andere naam en meet opnieuw.
 # { $name } is the name of a seat. { $vol } is the volume the noise played at, a number. { $when } is the date and time of the measurement.
 window-seats-line = { $name } is gemeten op volume { $vol }, { $when }.
 # Button: read the saved seats again.
@@ -4649,8 +5095,8 @@ window-blind-ok = ok
 # Button: hide the result of the last test.
 window-blind-close = sluiten
 # { $name } is a setting. { $value } is what it is now and { $was } what it was.
-window-blind-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was } druk je onderin het venster op ongedaan maken.
-window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling staat misschien nog omgeschakeld. Kijk er in het venster naar, zet hem zelf terug en probeer het opnieuw.
+window-blind-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was } druk je op ongedaan maken.
+window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling staat misschien nog omgeschakeld. Kijk er in sonostune naar, zet hem zelf terug en probeer het opnieuw.
 # Said on a button that is off because a blind listening test has the room.
 window-measure-blind-busy = Een blinde test gebruikt deze kamer. Maak hem af of stop hem en probeer het dan opnieuw.
 
@@ -4667,11 +5113,11 @@ window-alarm-soft-note = Een zachte wekker begint stil en stijgt naar zijn volum
 # Said on the phone, which has no background service.
 window-alarm-soft-note-phone = Een zachte wekker begint stil en stijgt naar zijn volume, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar alleen op het beginvolume, zachter dan je vroeg.
 # The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
-window-sleep-fade = uitfaden over de laatste { $time }
+window-sleep-fade = langzaam zachter over de laatste { $time }
 # Shown when the pointer rests on the sleep fade choice.
 window-sleep-fade-tip = De fade werkt alleen zolang sonostune open is. Als je het sluit, stopt de slaaptimer de muziek nog steeds, maar zonder fade.
 # Shown beside the stop button while a sleep timer with a fade waits for its fade.
-window-sleep-fade-waiting = fade aan het eind
+window-sleep-fade-waiting = langzaam zachter aan het eind
 # Shown when the pointer rests on the stop button of a sleep timer with a fade.
 window-sleep-fade-stop-hover = Als je dit stopt of het venster sluit, stopt de fade. De slaaptimer op de speaker blijft staan en stopt de muziek nog steeds.
 # The label of the box for a rule's volume ceiling, in the rule form.
@@ -4687,7 +5133,7 @@ window-sleep-fade-skipped = Er loopt een fade, dus de slaaptimer is ingesteld zo
 # Shown when the pointer rests on the sleep fade choice while it is greyed out.
 window-sleep-fade-busy = Er loopt al een fade of er wacht er een. Stop die eerst en probeer het dan opnieuw.
 # Shown beside the stop button while the volume of a sleep timer with a fade is going down, in the last part of the timer.
-window-sleep-fade-now = nu aan het uitfaden
+window-sleep-fade-now = wordt nu langzaam zachter
 # Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
 window-soft-climb-stopped = Een zachte wekker is gestopt met stijgen door een probleem in sonostune. Sluit het venster en open het opnieuw om hem weer te starten. Tot dan gaat een zachte wekker af op zijn stille beginvolume.
 
@@ -4873,3 +5319,187 @@ service-install-unsteady-build = Let op: sonostune staat in een bouwmap. Een nie
 
 # Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
 service-asking = De achtergronddienst wordt gevraagd ruimte te maken. Een moment.
+
+# De dienst kijkt wie er op het adres van een kamer antwoordt voordat hij iets verandert (#244).
+guard-other-speaker = Waar { $room } eerst was antwoordt nu een andere speaker, dus daar wordt niets veranderd.
+guard-not-confirmed = { $room } zei niet welke speaker het is, dus er wordt voorlopig niets veranderd.
+guard-room-not-found = Sonostune kon niet nagaan welke speaker { $room } is, dus er wordt niets veranderd. Kijk of de speaker aan staat en op hetzelfde wifi zit.
+recover-other-speaker = Sonostune had het geluid in { $room } veranderd en stopte voordat het teruggezet was. Waar { $room } eerst was antwoordt nu een andere speaker, dus er is niets teruggezet. Wat veranderd is wordt bewaard en teruggezet zodra { $room } daar weer antwoordt. Open het sonostune-venster, of typ { $command }, zodat sonostune { $room } opnieuw vindt.
+service-moved = Waar { $room } eerst was antwoordt nu een andere speaker, dus de achtergronddienst verandert daar niets. De dienst zoekt { $room } zelf op. Lukt dat niet, open dan het sonostune-venster, of typ { $command }.
+# Wat de achtergronddienst niet kon terugzetten, getoond tot iemand het gezien heeft.
+service-left-old = { $room }: sonostune veranderde het geluid { $age } geleden en kon het niet terugzetten. Veranderd was: { $held }. Dat is te lang geleden om zelf iets terug te zetten, dus { $room } blijft zoals het is. Open de Sonos-app en stel { $room } in zoals je het wilt hebben.
+service-left-unusable = { $room }: sonostune had bewaard wat het veranderde, maar dat was niet te lezen, dus er is niets teruggezet. Klinkt { $room } niet zoals je het achterliet, open dan de Sonos-app en kijk het na.
+service-left-moved = { $room }: waar { $room } eerst was antwoordt nu een andere speaker, en sonostune kon niet vinden waar { $room } nu is. De achtergronddienst verandert daar niets tot het wel gevonden is. Open het sonostune-venster, of typ { $command }, zodat het je kamers opnieuw zoekt. Had sonostune het geluid in { $room } veranderd, kijk dan in de Sonos-app.
+service-left-title = De achtergronddienst heeft je nodig bij dit:
+service-left-once = Dit zie je maar één keer. De volgende keer dat je kijkt is het weg.
+window-service-left-ok = Begrepen
+recover-left-not-kept = Sonostune kon geen bericht voor je bewaren over { $room }. Misschien is de schijf vol, of mag sonostune niet schrijven in zijn instellingenmap. Maak ruimte vrij of kijk de rechten van die map na. Sonostune houdt vast wat het vond en probeert het zelf opnieuw.
+recover-left-busy = Sonostune kon nu even geen bericht voor je bewaren over { $room }, omdat een andere sonostune de lijst gebruikte. Er gaat niets verloren. Sonostune houdt vast wat het vond en probeert het zo zelf opnieuw. Blijft dit gebeuren, sluit dan de andere sonostune-vensters en -opdrachten.
+service-left-not-cleared = Sonostune kon dat bericht niet weghalen, dus het blijft staan. Probeer het zo nog een keer. Lukt het steeds niet, kijk dan of sonostune mag schrijven in zijn instellingenmap.
+window-play-idle = Er speelt niets
+window-play-idle-hint = Start een favoriet of speel iets af in de Sonos-app. Het verschijnt dan hier.
+window-play-tv = Geluid van de tv
+window-profile-changed = Geluid staat nu op { $name }.
+window-lost-choose = Kies een andere kamer
+window-tv-check = Geen geluid? Dit kun je nakijken
+
+## The phone's pages under More (#284)
+
+# The names over the three groups of rows in More on the phone. Short: they are labels.
+window-phone-group-speaker = speaker
+
+window-phone-group-app = deze app
+
+window-phone-group-measure = meten
+
+# The word at the right of the Alarms row in More. { $count } is how many alarms are on.
+window-phone-more-alarms-on = { $count ->
+    [0] Allemaal uit
+   *[other] { $count } aan
+  }
+
+# The word at the right of the Alarms row in More when the speaker has no alarms at all.
+window-phone-more-alarms-none = Geen
+
+# The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
+window-phone-more-rules = { $count ->
+    [one] { $count } regel
+   *[other] { $count } regels
+  }
+
+# The name of the page that measures the room, and of its row in More. Short: it is a label.
+window-phone-measure = de kamer meten
+
+# The name of the page where the language is chosen, and of its row in More. Short: it is a label.
+window-phone-language = taal
+
+window-phone-language-tip = Kies de taal van sonostune.
+
+# The name of the page that says a message out loud in the room, and of its row in More. Short: it is a label.
+window-phone-say = zeg iets
+
+window-phone-say-tip = Laat de speaker een bericht hardop zeggen en zet daarna de muziek terug.
+
+# The way back at the top of the seats page and the blind test page: the name for a screen reader.
+window-phone-back-to-measure = Terug naar de kamer meten
+
+# What a screen reader hears for the Remove beside an alarm. { $time } is the time of the alarm, like 07:30.
+window-phone-alarm-remove-about = Verwijder de wekker van { $time }
+
+# The title of the question before an alarm is removed.
+window-phone-alarm-remove-title = Deze wekker verwijderen?
+
+# The question before an alarm is removed. { $alarm } is its time and days, like 07:30, weekdays.
+window-phone-alarm-remove-question = De wekker van { $alarm } verwijderen? Dit kun je niet terugdraaien.
+
+# The name over the form for a new alarm on the phone, and the names of its fields. Short: they are labels.
+window-phone-alarm-new = nieuwe wekker
+
+window-phone-alarm-time = tijd
+
+window-phone-alarm-days = dagen
+
+window-phone-alarm-plays = wat er speelt
+
+window-phone-alarm-with = gaat ook af in
+
+# The favourites page on the phone when the speaker has none.
+window-phone-favourites-none = Nog geen favorieten. Voeg ze toe in de Sonos-app en kom dan terug.
+
+# What a screen reader hears for the Play beside a favourite. { $title } is the name of the favourite.
+window-phone-favourite-play-about = Speel { $title } af
+
+# The name over the list of automatic rules on the phone. Short: it is a label.
+window-phone-auto-rules = regels
+
+# The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
+window-phone-auto-none = Nog geen regels. Regels voor de tv en voor muziek maak je in het venster op een computer.
+
+# A rule of the automatic profiles that this speaker can never fire. { $rule } is the rule in words.
+window-phone-auto-rule-never = { $rule } (wordt nooit uitgevoerd)
+
+# What a screen reader hears for the Remove beside a clock rule. { $rule } is the rule in words.
+window-phone-auto-remove-about = Verwijder de regel { $rule }
+
+# The title of the question before a clock rule is removed.
+window-phone-auto-remove-title = Deze regel verwijderen?
+
+# The question before a clock rule is removed. { $rule } is the rule in words.
+window-phone-auto-remove-question = De regel { $rule } verwijderen? Dit kun je niet terugdraaien.
+
+# What a screen reader hears for the Apply now beside a clock rule that did not run. { $rule } is the rule in words.
+window-phone-clock-apply-about = Pas de regel { $rule } nu toe
+
+# What a screen reader hears for the Got it beside a clock rule that did not run and is over. { $rule } is the rule in words.
+window-phone-clock-dismiss-about = Begrepen, de regel { $rule } is voorbij
+
+# The name over the form for a new clock rule on the phone, and the names of its two time fields. Short: they are labels.
+window-phone-clock-new = nieuwe tijdregel
+
+window-phone-clock-from = van
+
+window-phone-clock-to = tot
+
+# The first choice on the language page of the phone: follow the phone's own language.
+window-phone-language-auto = zoals de telefoon
+
+# The line on the language page of the phone.
+window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start. Om het opnieuw te starten sluit je de app (veeg hem weg bij je recente apps) en open je hem weer.
+
+# The check page on the phone when the check did not finish.
+window-phone-check-failed = De controle is niet afgerond. Ga terug en open Controleer mijn systeem opnieuw.
+
+# The line over the report on the check page of the phone.
+window-phone-check-hint = Dit is wat er gekopieerd zou worden. Er verlaat niets deze telefoon totdat je "verslag kopiëren" kiest.
+
+# The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
+window-phone-say-loud-here = Dit speelt hardop in { $room }.
+
+# The same, when every room is picked.
+window-phone-say-loud-everywhere = Dit speelt hardop in alle kamers.
+
+# The line under it: what to type, and that the music comes back.
+window-phone-say-hint = Typ wat de speaker moet zeggen. Er speelt niets totdat je op "zeg het" drukt. Daarna komt de muziek terug.
+
+# The name over the choice between this room and every room. Short: it is a label.
+window-phone-say-where = waar
+
+# The say something page on a device that has no voice to read a message with.
+window-phone-say-no-voice = Dit apparaat heeft nog geen stem om een bericht voor te lezen. Hier speelt of verandert niets.
+
+# The seats page and the blind test page in the demo, which has no measurements and plays no test.
+window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test. Met een echte speaker staan ze hier.
+
+# The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
+window-phone-replace-question = { $notice } { $title } nu afspelen?
+
+# Said after the phone's language page is set back to following the phone.
+window-phone-language-restart-auto = Opgeslagen. Sluit sonostune en open het opnieuw om de taal van deze telefoon te gebruiken.
+
+# Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
+auto-rule-changed = Die regel staat niet meer in de lijst, of hij is veranderd, dus er is niets verwijderd. Kijk in de lijst en probeer het opnieuw.
+
+# The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
+check-file-server-phone = Een bestand van deze telefoon afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen, speel dan een bestand af met sonostune als je klaar bent voor het lawaai.
+# { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
+check-tried-sources-phone = { $count ->
+    [one] We vroegen vanaf { $count } netwerkverbinding van deze telefoon: { $sources }.
+   *[other] We vroegen vanaf { $count } netwerkverbindingen van deze telefoon: { $sources }.
+  }
+check-tried-sources-unknown-phone = We konden de lijst met netwerkverbindingen van deze telefoon niet lezen, dus we vroegen vanaf degene die het systeem koos.
+check-tried-failed-phone = Het zoeken kon niet beginnen op deze telefoon. Controleer of sonostune het netwerk mag gebruiken en voer de controle opnieuw uit.
+check-vpn-phone = Er staat misschien een VPN aan. Een VPN houdt deze telefoon gescheiden van de speakers. Zet hem uit en voer de controle opnieuw uit.
+check-hint-network-phone = { "  * " }Zit deze telefoon op hetzelfde wifinetwerk als de speaker? Mobiele data kan er niet bij, en een gastnetwerk of een VPN houdt ze uit elkaar.
+check-hint-address-phone = { "  * " }Of geef het adres van de speaker, bijvoorbeeld 192.168.1.20. De Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem. Kies in sonostune "terug" en typ het adres in het vak onder het probleem.
+
+# The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
+window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }. Een afspeellijst of een album vervangt de wachtrij, en vraagt eerst als er nummers in de wachtrij staan.
+
+# The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
+window-phone-more-lost = De grijze onderdelen werken weer zodra de speaker terug is.
+
+# The line of a running blind test on the phone. { $round } is the round, { $rounds } how many there are.
+window-phone-blind-round = Ronde { $round } van { $rounds }. Druk op A of B om het te horen en kies daarna wat je mooier vindt.
+
+# The button on the favourites page of the phone that reads the list from the speaker again.
+window-phone-favourites-reload = Lees de lijst opnieuw

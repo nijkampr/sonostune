@@ -270,7 +270,7 @@ pub fn usage_error_with(clap_message: &str, advice: String) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, docs/scripts.md and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "sub-helper", "spectrum", "auto", "alarm soft", "window", "service", "--for", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "sub-helper", "spectrum", "auto", "alarm soft", "window", "service", "completions", "--for", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -1105,7 +1105,12 @@ struct Blind {
     was: serde_json::Value,
     rounds: Vec<BlindRound>,
     tally: BlindTally,
+    /// Null when the votes could be luck, even with a lead: see `leading` and `could_be_luck`.
     winner: Option<serde_json::Value>,
+    /// The value with more votes, whether or not that could be luck. Null for a tie or a test that was stopped.
+    leading: Option<serde_json::Value>,
+    /// True when a lead like this happens by chance alone (3 of 5 does, 5 of 5 hardly), so no preference is named.
+    could_be_luck: bool,
     stopped: bool,
     kept: bool,
 }
@@ -1137,6 +1142,8 @@ pub fn blind(out: &crate::app::blind::Outcome) -> String {
         rounds,
         tally: BlindTally { first: out.tally.first, second: out.tally.second, same: out.tally.same },
         winner: out.winner.map(plain),
+        leading: out.leading.map(plain),
+        could_be_luck: out.could_be_luck,
         stopped: out.stopped,
         kept: out.kept,
     })
@@ -1174,6 +1181,8 @@ struct Compare {
     bands_too_quiet: usize,
     bands_without_wobble: usize,
     bands_in_one_file: usize,
+    /// True when a few bands changed, but too few to rule out chance.
+    changes_within_chance: bool,
     bands: Vec<BandItem>,
     skipped_files: Vec<String>,
 }
@@ -1208,6 +1217,7 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
         bands_too_quiet: r.too_quiet,
         bands_without_wobble: r.no_wobble,
         bands_in_one_file: r.only_in_one,
+        changes_within_chance: r.changes_within_chance(),
         bands: r
             .bands
             .iter()
@@ -1315,7 +1325,7 @@ pub fn seats(found: &crate::app::seats::Seats) -> String {
 #[cfg(feature = "measure")]
 #[derive(Serialize)]
 struct Suggest {
-    /// A fixed word: try, flat, noisy, no_setting, at_limit, changed, old_file, room_dip, room_peak, rolloff or low_rolloff.
+    /// A fixed word: try, flat, noisy, no_setting, at_limit, changed, old_file, room_dip, room_peak, rolloff, bright or low_rolloff.
     result: &'static str,
     message: String,
     measured_at: u64,
@@ -1790,6 +1800,16 @@ mod tests {
     }
 
     #[test]
+    fn speech_that_is_off_says_off_without_the_level_the_speaker_keeps() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.speech = crate::domain::Speech::OffAt(4));
+        let st = sp.read().unwrap();
+        assert!(setting(Setting::Speech, &st).contains(r#""value":"off""#), "{}", setting(Setting::Speech, &st));
+        let said = status(sp.player(), &st);
+        assert!(said.contains(r#""speech_enhancement":"off""#) && !said.contains("off:"), "{said}");
+    }
+
+    #[test]
     fn one_setting_is_a_value_or_a_reason() {
         let sp = FakeSpeaker::new();
         let st = sp.read().unwrap();
@@ -2131,6 +2151,7 @@ mod tests {
             assert_eq!((v["before_volume"].as_i64(), v["after_volume"].as_i64()), (Some(12), Some(14)));
             assert_eq!(v["summary"], "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
             assert_eq!(v["bands_judged"], 6);
+            assert_eq!(v["changes_within_chance"], false, "4 dB with a wobble of 0.71 is far beyond the noise");
             assert_eq!(v["bands"].as_array().unwrap().len(), 6);
             assert!(said.contains(r#""bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true},{"hz":100.0,"#), "{said}");
             assert_eq!(v["bands"][1]["changed"], false);

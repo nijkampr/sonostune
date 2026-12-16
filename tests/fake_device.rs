@@ -35,7 +35,7 @@ use sonostune::domain::playqueue::parse_block;
 use sonostune::app::sleep;
 use sonostune::domain::tracklist::TrackInfo;
 use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription, Tags};
-use sonostune::domain::setting::MusicMode;
+use sonostune::domain::setting::{MusicMode, Setting, Value};
 use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
 type Store = Arc<Mutex<HashMap<String, String>>>;
@@ -95,6 +95,15 @@ type EventLog = Arc<Mutex<Subs>>;
 /// real coordinator does.
 static HOUSE: LazyLock<Mutex<HashMap<String, Store>>> = LazyLock::new(Default::default);
 
+/// Taken while a fake takes a port. A test that needs a port nobody listens on holds it from the moment it frees one until it has
+/// used it, so no other test of this run takes that port in between (the system hands a freed port out again).
+static BINDING: Mutex<()> = Mutex::new(());
+
+fn bind_local() -> TcpListener {
+    let _binding = BINDING.lock().unwrap_or_else(|e| e.into_inner());
+    TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
 struct Fake {
     addr: String,
     store: Store,
@@ -108,7 +117,7 @@ impl Fake {
     /// Listen on `bind`. `advertise` is the address the fake tells callers to use for itself, when that
     /// differs from the one it listens on (the Android emulator reaches the computer at 10.0.2.2).
     fn start_at(bind: &str, advertise: Option<&str>) -> Fake {
-        let listener = TcpListener::bind(bind).unwrap();
+        let listener = if bind == "127.0.0.1:0" { bind_local() } else { TcpListener::bind(bind).unwrap() };
         let addr = advertise.map_or_else(|| listener.local_addr().unwrap().to_string(), str::to_string);
         let mut map = defaults();
         map.insert("Layout".into(), layout(&addr, true));
@@ -226,16 +235,23 @@ impl Fake {
 }
 
 /// The room layout the fake reports: itself as the main unit, with a sub and
-/// two surrounds as hidden satellites (or none).
+/// two surrounds as hidden satellites nested in it, the way a speaker lists them (or none).
 fn layout(addr: &str, satellites: bool) -> String {
     let map = if satellites { r#" HTSatChanMapSet="RINCON_FAKE01400:LF,RF;RINCON_SUB:SW;RINCON_L:LR;RINCON_R:RR""# } else { "" };
     let sats = if satellites {
-        r#"<Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/>"#
+        r#"<Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_L" Location="http://192.0.2.51:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_R" Location="http://192.0.2.52:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/>"#
     } else {
         ""
     };
     format!(
         r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room" WifiEnabled="0" EthLink="1"{map}>{sats}</ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+    )
+}
+
+/// Two Era 300s as a stereo pair: the fake is the left one, the right one is a hidden member with its own address.
+fn pair_layout(addr: &str) -> String {
+    format!(
+        r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room" ChannelMapSet="RINCON_FAKE01400:LF,LF;RINCON_ERA_R:RF,RF" EthLink="1"/><ZoneGroupMember UUID="RINCON_ERA_R" Location="http://192.0.2.53:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#
     )
 }
 
@@ -445,6 +461,11 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
         };
         let broken = store.lock().unwrap().contains_key("DescFail");
         (if broken { 500 } else { 200 }, format!("<root><device><roomName>Fake Room</roomName><modelName>{model}</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
+    } else if line.starts_with("GET /xml/RenderingControl1.xml") {
+        // the service description: the names of its actions (a test can change them), arguments and all
+        let names = store.lock().unwrap().get("Actions").cloned().unwrap_or_else(|| "GetVolume,GetRoomCalibrationStatus,SetRoomCalibrationStatus".into());
+        let list: String = names.split(',').map(|n| format!("<action><name>{n}</name><argumentList><argument><name>InstanceID</name></argument></argumentList></action>")).collect();
+        (200, format!("<scpd><actionList>{list}</actionList></scpd>"))
     } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
         // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
         (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
@@ -750,6 +771,11 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             if !s.contains_key(&t) {
                 return Err(402);
             }
+            // the order of the speech switch's writes, so a test can see it was never switched on
+            if t == "SpeechEnhanceEnabled" || t == "DialogLevel" {
+                let v = arg("DesiredValue")?;
+                s.entry("history:speech".into()).or_default().push_str(&format!("{t}={v};"));
+            }
             put(s, &t, arg("DesiredValue")?)
         }
         "SetRoomCalibrationStatus" => {
@@ -835,6 +861,42 @@ fn the_fake_is_found_through_either_encoding() {
         assert_eq!(p.uuid, "RINCON_FAKE01400");
         assert_eq!(p.address, f.addr);
     }
+}
+
+#[test]
+fn a_change_to_another_room_goes_only_to_an_address_that_answers_as_that_room() {
+    // the first fake is the speaker we talk to, the second is "the office" at the address a note remembers
+    let (me, office) = (Fake::start(), Fake::start());
+    office.set("UDN", "RINCON_OFFICE");
+    let sp = me.speaker();
+    let at_the_office = Player { address: office.addr.clone(), uuid: "RINCON_OFFICE".into(), room: "Office".into() };
+    sp.set_room_volume(&at_the_office, 33).unwrap();
+    assert_eq!(office.get("Volume"), "33", "the address answers as the office");
+    // the office and another speaker swapped addresses: that address answers as the office no more
+    office.set("UDN", "RINCON_KITCHEN");
+    office.set("Volume", "12");
+    // a speaker that asks afresh (this one keeps an answer for a few seconds)
+    let fresh = me.speaker();
+    let refused = fresh.set_room_volume(&at_the_office, 80).unwrap_err().to_string();
+    assert!(refused.contains("could not check which speaker Office is"), "{refused}");
+    assert_eq!(office.get("Volume"), "12", "nothing was sent to the other speaker");
+    let results = [
+        ("leave_room", fresh.leave_room(&at_the_office)),
+        ("join_room", fresh.join_room(&at_the_office, "RINCON_FAKE01400")),
+        ("hand_over", fresh.hand_over(&at_the_office, "RINCON_FAKE01400")),
+        ("snapshot_group_volume", fresh.snapshot_group_volume(&at_the_office)),
+        ("set_group_volume", fresh.set_group_volume(&at_the_office, 10)),
+        ("step_room_volume", fresh.step_room_volume(&at_the_office, 5).map(|_| ())),
+        ("step_group_volume", fresh.step_group_volume(&at_the_office, 5).map(|_| ())),
+    ];
+    for (name, r) in results {
+        assert!(r.is_err(), "{name}");
+    }
+    // and the other speaker really did not change: no call of any of them reached it
+    for key in ["body:SetAVTransportURI", "body:BecomeCoordinatorOfStandaloneGroup", "body:DelegateGroupCoordinationTo", "snapshot"] {
+        assert_eq!(office.get(key), "", "{key} reached the other speaker");
+    }
+    assert_eq!(office.get("Volume"), "12");
 }
 
 #[test]
@@ -1018,6 +1080,21 @@ fn trueplay_reads_off_and_not_tuned() {
 }
 
 #[test]
+fn a_failed_read_of_trueplay_the_light_or_the_lock_is_told_apart_from_a_speaker_that_does_not_have_it() {
+    let f = Fake::start();
+    f.set("RoomCalibrationAvailable", "0");
+    let st = f.speaker().read().unwrap();
+    assert_eq!((st.trueplay, st.unread.clone()), (Trueplay::NotTuned, vec![]), "it answered: never tuned");
+    for (call, setting) in [("GetRoomCalibrationStatus", Setting::Trueplay), ("GetLEDState", Setting::Light), ("GetButtonLockState", Setting::Lock)] {
+        let f = Fake::start();
+        f.set(&format!("fail:{call}"), "1");
+        let st = f.speaker().read().unwrap();
+        assert_eq!(st.unread, vec![setting], "{call}");
+        assert_eq!(st.value(setting), None, "{call}");
+    }
+}
+
+#[test]
 fn changes_land_and_out_of_range_numbers_are_pulled_in() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("set"));
@@ -1073,6 +1150,36 @@ fn undo_puts_the_whole_previous_sound_back() {
 }
 
 #[test]
+fn undo_puts_the_speech_level_back_when_speech_is_off_and_never_switches_speech_on() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("undo-speech-level"));
+    f.set("DialogLevel", "4");
+    assert_eq!(sp.read().unwrap().speech.kept_level(), Some(4));
+    control::apply_profile(&sp, &*st, "late").unwrap();
+    assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("1", "3"));
+    f.set("history:speech", "");
+    control::undo(&sp, &*st).unwrap();
+    assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("0", "4"), "off, at the level from before");
+    assert_eq!(f.get("history:speech"), "SpeechEnhanceEnabled=0;DialogLevel=4;", "off first, then the level, never on");
+    // and a profile that says off leaves the level where it is
+    control::apply_profile(&sp, &*st, "film").unwrap();
+    assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("0", "4"));
+}
+
+#[test]
+fn a_speaker_without_a_dialog_level_keeps_working_as_before() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("undo-no-dialog"));
+    f.store.lock().unwrap().remove("DialogLevel");
+    let speech = sp.read().unwrap().speech;
+    assert_eq!((speech, speech.kept_level()), (Speech::Off, None));
+    control::change_text(&sp, &*st, "speech", "high", true).unwrap_err();
+    control::apply_profile(&sp, &*st, "film").unwrap();
+    assert_eq!(f.get("SpeechEnhanceEnabled"), "0", "switching off writes only the switch");
+    assert!(sp.read().unwrap().speech.kept_level().is_none());
+}
+
+#[test]
 fn profiles_built_in_and_saved() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("profiles"));
@@ -1107,12 +1214,16 @@ fn switching_to_the_tv_and_reading_the_source_back() {
 
 #[test]
 fn a_dead_address_fails_fast_instead_of_hanging() {
+    // no other test takes the freed port while this one uses it: a fake that listens there would answer (or never answer)
+    let _no_other_binds = BINDING.lock().unwrap_or_else(|e| e.into_inner());
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap().to_string();
     drop(l);
     let t = std::time::Instant::now();
-    assert!(UpnpNetwork.resolve(&addr).is_err());
-    assert!(t.elapsed() < Duration::from_secs(5));
+    let e = UpnpNetwork.resolve(&addr).unwrap_err();
+    // the connection was refused (or gave up at the connect limit): not a slow answer that ran into the total limit
+    assert!(e.downcast_ref::<sonostune::app::ports::Unreachable>().is_some(), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 }
 
 #[test]
@@ -1465,6 +1576,24 @@ fn a_room_grouped_with_another_says_so() {
 }
 
 #[test]
+fn a_layout_that_could_not_be_read_is_not_a_room_on_its_own() {
+    let f = Fake::start();
+    let alone = f.speaker();
+    let st = alone.read().unwrap();
+    assert!(st.grouped_with.is_empty() && !st.layout_unread, "alone is an answer");
+    f.set("Layout", &grouped_layout(&f.addr));
+    let st = f.speaker().read().unwrap();
+    assert!(st.grouped_with == ["Kitchen"] && !st.layout_unread);
+    // the layout fails now: empty, and marked as not read
+    f.set("fail:GetZoneGroupState", "1");
+    let st = f.speaker().read().unwrap();
+    assert!(st.grouped_with.is_empty() && st.layout_unread, "not read is not alone");
+    f.set("fail:GetZoneGroupState", "");
+    f.set("Layout", "<ZoneGroupState><ZoneGroups></ZoneGroups></ZoneGroupState>");
+    assert!(f.speaker().read().unwrap().layout_unread, "a layout that does not list the speaker says nothing either");
+}
+
+#[test]
 fn a_layout_that_does_not_list_the_speaker_is_not_an_answer() {
     let f = Fake::start();
     let sp = f.speaker();
@@ -1473,6 +1602,37 @@ fn a_layout_that_does_not_list_the_speaker_is_not_an_answer() {
     f.set("Layout", &layout(&f.addr, true));
     f.set("fail:GetZoneGroupState", "1");
     assert!(sp.grouped_with().is_err());
+}
+
+#[test]
+fn a_layout_that_failed_to_read_is_asked_again_at_once_and_not_trusted_for_30_seconds() {
+    let f = Fake::start();
+    f.set("Layout", &layout(&f.addr, false));
+    let sp = f.speaker();
+    f.set("fail:GetZoneGroupState", "1");
+    // no layout: a setting that answers still counts, so a put-back never skips one
+    let blind = sp.read().unwrap();
+    assert!(blind.caps.sub && blind.caps.surrounds, "the fallback stays");
+    f.unset("fail:GetZoneGroupState");
+    let seen = sp.read().unwrap();
+    assert!(!seen.caps.sub && !seen.caps.surrounds, "the failed read was not kept as an answer");
+}
+
+#[test]
+fn the_sub_and_surround_levels_go_back_when_the_layout_cannot_be_read_at_put_back() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    let before = sp.read().unwrap();
+    let (sub, surround) = (before.sub, before.surround);
+    f.set("SubGain", "-3");
+    f.set("SurroundLevel", "5");
+    f.set("fail:GetZoneGroupState", "1");
+    let now = sp.read().unwrap();
+    for (setting, value) in [(Setting::Sub, sub), (Setting::Surround, surround)] {
+        assert!(now.supports(setting), "{setting:?} is still offered when the layout is unreadable");
+        sp.write(setting, Value::Level(value)).unwrap();
+    }
+    assert_eq!((f.get("SubGain"), f.get("SurroundLevel")), (sub.to_string(), surround.to_string()));
 }
 
 /// Fake Room alone, and Kitchen leading a group with Den.
@@ -2459,6 +2619,251 @@ fn a_refusal_says_what_to_do_and_a_dead_speaker_is_not_a_refusal() {
     assert!(e.contains("can't reach"), "{e}");
 }
 
+mod tuning_watch {
+    use super::*;
+    use sonostune::app::tuning_watch::{self, Ended, Happened, Plan, Unit};
+    use sonostune::domain::tuning::Role;
+    use std::sync::atomic::AtomicBool;
+
+    const TOKEN: &str = "MADE-UP-TOKEN-5d2e71";
+    const WATCH_SAFETY_LIMIT: Duration = Duration::from_secs(60);
+
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+
+    /// MADE UP: a RenderingControl notice like the speaker's, with invented tuning values and an invented account token
+    /// in parts that are none of our business.
+    fn notice(fields: &[(&str, &str)]) -> String {
+        let mut doc = format!("<Event xmlns=\"urn:schemas-upnp-org:metadata-1-0/RCS/\"><InstanceID val=\"0\"><Volume channel=\"Master\" val=\"33\"/><AccountToken val=\"{TOKEN}\"/><Owner>{TOKEN}</Owner>");
+        for (k, v) in fields {
+            doc += &format!("<{k} val=\"{}\"/>", esc(v));
+        }
+        doc += "</InstanceID></Event>";
+        format!("<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>{}</LastChange></e:property></e:propertyset>", esc(&doc))
+    }
+
+    fn temp(tag: &str) -> FileStore {
+        let d = std::env::temp_dir().join(format!("sonostune-it-watch-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        FileStore::at(d)
+    }
+
+    fn state_of(f: &Fake) -> HashMap<String, String> {
+        f.store.lock().unwrap().clone()
+    }
+
+    fn plan(limit: Duration) -> Plan {
+        Plan { tick: Duration::from_millis(20), subscribe_wait: Duration::from_secs(5), first_notice: Duration::from_secs(3), status_every: Duration::from_millis(150), retry_every: Duration::from_millis(100), refused_every: Duration::from_millis(500), status_fast: Duration::from_millis(100), limit: Some(limit), clock: tuning_watch::system_unix }
+    }
+
+    /// Watches until `done` says what the test needs has happened, then stops it through the stop flag. `done` is looked
+    /// at every few milliseconds by a helper thread, not only when something is told, because a condition can come true
+    /// without any later event (a fake that has now seen its second request tells nobody). The limit is only a safety
+    /// net (a slow machine takes longer, not fails): if it is reached, the test fails and says what was told.
+    fn watch_until(units: &[Unit], store: &FileStore, done: impl Fn(&[Happened]) -> bool + Sync) -> (tuning_watch::Watched, Vec<Happened>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        /// Ends the helper thread on every way out of the watch, a failure and a panic too.
+        struct Finished<'a>(&'a AtomicBool);
+        impl Drop for Finished<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, SeqCst);
+            }
+        }
+        let stop = AtomicBool::new(false);
+        let (finished, told) = (AtomicBool::new(false), Mutex::new(Vec::<Happened>::new()));
+        let watched = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !finished.load(SeqCst) {
+                    if done(&told.lock().unwrap()) {
+                        stop.store(true, SeqCst);
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let _end = Finished(&finished);
+            tuning_watch::watch(units, store, 1_000_000_000, "Living Room", plan(WATCH_SAFETY_LIMIT), &stop, &mut |_, h| told.lock().unwrap().push(h)).unwrap()
+        });
+        let told = told.into_inner().unwrap();
+        assert_eq!(watched.ended, Ended::Stopped, "what the test waits for did not happen in time: {told:?}");
+        (watched, told)
+    }
+
+    fn statuses_from(told: &[Happened], who: &str) -> usize {
+        told.iter().filter(|h| matches!(h, Happened::Status { speaker, .. } if speaker == who)).count()
+    }
+
+    /// Nothing but listening: the room's speakers are subscribed to, asked for the tuning status, and said goodbye
+    /// to. The list of what the fakes were asked is checked against what is allowed, not against what is forbidden.
+    #[test]
+    fn a_watch_of_a_bar_and_a_sub_only_subscribes_says_goodbye_and_reads() {
+        let (bar, sub) = (Fake::start(), Fake::start());
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID"), ("RoomCalibrationCoefficients", "0.1,0.2")]));
+        sub.first_rendering_notice(&notice(&[("RoomCalibrationID", "SUB-ID")]));
+        let store = temp("readonly");
+        let (bar_speaker, sub_speaker) = (bar.speaker(), sub.speaker());
+        let (bar_events, sub_events) = (UpnpEvents::new(&bar.addr), UpnpEvents::new(&sub.addr));
+        let units = [Unit { role: Role::Main, events: &bar_events, speaker: &bar_speaker }, Unit { role: Role::Sub, events: &sub_events, speaker: &sub_speaker }];
+        for f in [&bar, &sub] {
+            f.events.lock().unwrap().actions.clear();
+        }
+        let before = (state_of(&bar), state_of(&sub));
+        // until both speakers were asked for their status and the person was told they can start
+        let (watched, told) = watch_until(&units, &store, |told| told.iter().any(|h| matches!(h, Happened::Ready { .. })) && statuses_from(told, "Main speaker") >= 1 && statuses_from(told, "Sub") >= 1);
+
+        assert!(told.iter().any(|h| matches!(h, Happened::Ready { .. })), "{told:?}");
+        for f in [&bar, &sub] {
+            let actions = f.events.lock().unwrap().actions.clone();
+            assert!(!actions.is_empty() && actions.iter().all(|a| a == "GetRoomCalibrationStatus"), "only the status question: {actions:?}");
+            let seen: Vec<(String, String)> = f.events.lock().unwrap().seen.iter().map(|(m, p, _)| (m.clone(), p.clone())).collect();
+            assert!(!seen.is_empty() && seen.iter().all(|(m, p)| matches!(m.as_str(), "SUBSCRIBE" | "UNSUBSCRIBE") && p == "/MediaRenderer/RenderingControl/Event"), "only sound notices: {seen:?}");
+            assert_eq!(seen.iter().filter(|(m, _)| m == "UNSUBSCRIBE").count(), 1, "and one goodbye each: {seen:?}");
+            assert_eq!(f.live_subs(), 0, "nobody is left subscribed");
+        }
+        assert_eq!((state_of(&bar), state_of(&sub)), before, "no setting moved on either speaker");
+
+        let text = std::fs::read_to_string(&watched.path).unwrap();
+        assert!(text.contains("speaker=main\nkind=event\nname=RoomCalibrationID\nvalue=BAR-ID\n") && text.contains("speaker=sub\nkind=event\nname=RoomCalibrationID\nvalue=SUB-ID\n"), "{text}");
+        assert!(text.contains("speaker=main\nkind=event\nname=RoomCalibrationCoefficients\nvalue=0.1,0.2\n"), "{text}");
+        assert!(text.contains("kind=status\nname=RoomCalibrationEnabled\nvalue=1\n"), "the status answer is in it: {text}");
+        let shown: String = told.iter().map(Happened::text).collect();
+        for place in [&text, &shown, &format!("{watched:?}", watched = watched.units)] {
+            assert!(!place.contains(TOKEN), "{place}");
+        }
+        assert!(text.contains("AccountToken") && !text.contains(&bar.addr) && !text.contains(&sub.addr), "names yes, addresses no: {text}");
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    /// The limit ends the watch by itself. Nothing else is claimed here, so a slow machine cannot fail it.
+    #[test]
+    fn a_watch_with_a_time_limit_ends_when_the_time_is_up() {
+        let bar = Fake::start();
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID")]));
+        let store = temp("timeup");
+        let (speaker, events) = (bar.speaker(), UpnpEvents::new(&bar.addr));
+        let units = [Unit { role: Role::Main, events: &events, speaker: &speaker }];
+        let stop = AtomicBool::new(false);
+        let watched = tuning_watch::watch(&units, &store, 1_000_000_000, "Living Room", plan(Duration::from_millis(400)), &stop, &mut |_, _| {}).unwrap();
+        assert_eq!(watched.ended, Ended::TimeUp);
+        assert!(watched.elapsed >= Duration::from_millis(400), "{:?}", watched.elapsed);
+        assert_eq!(bar.live_subs(), 0, "nobody is left subscribed");
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    /// A unit that moved: after three failures in a row the layout is read from a speaker that still answers, and the unit
+    /// is found at its new address.
+    #[test]
+    fn a_unit_that_changed_address_is_found_again_by_the_room_layout() {
+        use sonostune::adapters::upnp::Roaming;
+        let (main, moved) = (Fake::start(), Fake::start());
+        moved.first_rendering_notice(&notice(&[("RoomCalibrationID", "SUB-ID")]));
+        main.set("Layout", &format!(
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://{}/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#,
+            main.addr, moved.addr
+        ));
+        // where it used to be: nobody listens there
+        let roaming = Roaming::new(Player::new("127.0.0.1:1", "RINCON_SUB", "Fake Room"), vec![main.addr.clone()]);
+        let cancel = AtomicBool::new(false);
+        for n in 1..=3 {
+            assert!(roaming.subscribe(&[EventService::Rendering], &cancel).is_err(), "try {n}");
+        }
+        assert_eq!(roaming.address(), moved.addr, "found by its unit id");
+        let sub = roaming.subscribe(&[EventService::Rendering], &cancel).expect("subscribed at the new address");
+        drop(sub);
+        let seen = main.events.lock().unwrap().actions.clone();
+        assert!(seen.iter().all(|a| a == "GetZoneGroupState"), "only the layout was asked: {seen:?}");
+    }
+
+    /// What a dry run of an Arc Ultra with a Sub and two Era 300s showed: the bar lets us listen, the three bonded speakers
+    /// answer a request to listen with 503, but every one of them answers the status question.
+    #[test]
+    fn bonded_speakers_that_turn_listening_away_are_asked_for_their_status_and_each_change_is_kept() {
+        let bar = Fake::start();
+        let bonded = [Fake::start(), Fake::start(), Fake::start()];
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID"), ("SonarEnabled", "0"), ("SonarCalibrationAvailable", "1"), ("SonarNewThing", "SECRET-VALUE-1")]));
+        for f in &bonded {
+            f.refuse_events("RenderingControl");
+            f.set("RoomCalibrationEnabled", "0");
+            f.set("RoomCalibrationAvailable", "0");
+        }
+        let store = temp("bonded503");
+        let speakers: Vec<UpnpSpeaker> = std::iter::once(&bar).chain(bonded.iter()).map(Fake::speaker).collect();
+        let events: Vec<UpnpEvents> = std::iter::once(&bar).chain(bonded.iter()).map(|f| UpnpEvents::new(&f.addr)).collect();
+        let roles = [Role::Main, Role::Sub, Role::LeftRear, Role::RightRear];
+        let units: Vec<Unit> = (0..4).map(|i| Unit { role: roles[i], events: &events[i], speaker: &speakers[i] }).collect();
+        for f in bonded.iter().chain([&bar]) {
+            f.events.lock().unwrap().actions.clear();
+        }
+        let before: Vec<HashMap<String, String>> = bonded.iter().map(state_of).collect();
+        let labels = ["Sub", "Left rear speaker", "Right rear speaker"];
+        // Trueplay "runs" once every bonded speaker's starting status was reported: they change their status. The watch
+        // ends when each reported the change as well and each was tried again for listening (seen >= 2).
+        let flipped = AtomicBool::new(false);
+        let (watched, told) = watch_until(&units, &store, |told| {
+            if !flipped.load(std::sync::atomic::Ordering::SeqCst) && labels.iter().all(|l| statuses_from(told, l) >= 1) {
+                flipped.store(true, std::sync::atomic::Ordering::SeqCst);
+                for f in &bonded {
+                    f.store.lock().unwrap().insert("RoomCalibrationEnabled".into(), "1".into());
+                }
+                return false;
+            }
+            flipped.load(std::sync::atomic::Ordering::SeqCst) && labels.iter().all(|l| statuses_from(told, l) >= 2) && bonded.iter().all(|f| f.events.lock().unwrap().seen.len() >= 2)
+        });
+
+        let text = std::fs::read_to_string(&watched.path).unwrap();
+        for who in ["sub", "left-rear", "right-rear"] {
+            assert!(text.contains(&format!("speaker={who}\nkind=status\nname=RoomCalibrationEnabled\nvalue=0\n")), "{who} at the start: {text}");
+            assert!(text.contains(&format!("speaker={who}\nkind=status\nname=RoomCalibrationEnabled\nvalue=1\n")), "{who} after the change: {text}");
+        }
+        assert!(text.contains("speaker=main\nkind=event\nname=SonarEnabled\nvalue=0\n") && text.contains("name=SonarCalibrationAvailable\nvalue=1\n"), "{text}");
+        assert!(text.contains("kind=other\nfrom=event\nname=SonarNewThing\nlength=14\n") && !text.contains("SECRET-VALUE"), "{text}");
+        assert!(text.contains("speaker=main\nkind=actions\nat=start\nnames=GetRoomCalibrationStatus, SetRoomCalibrationStatus\n") && text.contains("at=end\n"), "the service actions, names only: {text}");
+        let said: Vec<String> = told.iter().map(Happened::text).collect();
+        for label in ["Sub", "Left rear speaker", "Right rear speaker"] {
+            assert_eq!(said.iter().filter(|t| t.starts_with(&format!("{label}: does not let us listen, so we ask it for its status instead."))).count(), 1, "{label} said once: {said:?}");
+        }
+        assert!(!said.iter().any(|t| t.contains("503") || t.contains("HTTP") || t.contains("can't listen")), "{said:?}");
+        assert_eq!(watched.units.iter().map(|u| u.refused).collect::<Vec<_>>(), [false, true, true, true]);
+        assert!(watched.units[1..].iter().all(|u| !u.heard && u.values > 0), "{:?}", watched.units);
+        assert!(watched.units[0].others == ["SonarNewThing"], "{:?}", watched.units[0]);
+        // the bonded speakers were tried again (slowly), and only ever read
+        for f in &bonded {
+            let seen = f.events.lock().unwrap().seen.len();
+            assert!(seen >= 2, "tried again: {seen}");
+            let actions = f.events.lock().unwrap().actions.clone();
+            assert!(!actions.is_empty() && actions.iter().all(|a| a == "GetRoomCalibrationStatus"), "{actions:?}");
+        }
+        let after: Vec<HashMap<String, String>> = bonded.iter().map(state_of).collect();
+        for (b, a) in before.iter().zip(&after) {
+            let mut b = b.clone();
+            b.insert("RoomCalibrationEnabled".into(), "1".into());
+            assert_eq!(&b, a, "nothing on them was changed by us");
+        }
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn a_speaker_that_does_not_answer_is_named_and_the_other_is_still_watched() {
+        let (bar, gone) = (Fake::start(), Fake::start());
+        bar.first_rendering_notice(&notice(&[("RoomCalibrationID", "BAR-ID")]));
+        gone.refuse_events("RenderingControl");
+        let store = temp("refuses");
+        let (bar_speaker, gone_speaker) = (bar.speaker(), gone.speaker());
+        let (bar_events, gone_events) = (UpnpEvents::new(&bar.addr), UpnpEvents::new(&gone.addr));
+        let units = [Unit { role: Role::Main, events: &bar_events, speaker: &bar_speaker }, Unit { role: Role::LeftRear, events: &gone_events, speaker: &gone_speaker }];
+        // until the bar was heard and the other speaker was named
+        let (watched, told) = watch_until(&units, &store, |told| {
+            told.iter().any(|h| matches!(h, Happened::Value { speaker, .. } if speaker == "Main speaker")) && told.iter().any(|h| matches!(h, Happened::WontListen { speaker } if speaker == "Left rear speaker"))
+        });
+        let said: Vec<String> = told.iter().map(Happened::text).collect();
+        assert_eq!(said.iter().filter(|t| t.starts_with("Left rear speaker: does not let us listen")).count(), 1, "named once: {said:?}");
+        assert!(watched.tuning_came_in() && watched.units[0].heard && !watched.units[1].heard);
+        assert_eq!(bar.live_subs() + gone.live_subs(), 0);
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
+    }
+}
+
 mod tuning_save {
     use super::*;
     use sonostune::app::ports::TuningStore;
@@ -3142,7 +3547,7 @@ mod nas {
 
     impl Nas {
         pub fn start() -> Nas {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let listener = super::bind_local();
             let addr = listener.local_addr().unwrap().to_string();
             let asked: Arc<Mutex<Vec<String>>> = Arc::default();
             let (a2, k2) = (addr.clone(), asked.clone());
@@ -4296,6 +4701,45 @@ mod system_check {
     }
 
     #[test]
+    fn rears_nested_in_the_main_unit_are_one_room_with_a_sub_and_surrounds() {
+        let f = Fake::start();
+        let sp = f.speaker();
+        // the rooms to offer as a target (join, move, regroup, say, play): the main unit only, never the sub or a rear
+        let rooms = sp.layout_rooms().unwrap();
+        assert_eq!(rooms.iter().map(|p| p.room.as_str()).collect::<Vec<_>>(), ["Fake Room"], "{rooms:?}");
+        let st = sp.read().unwrap();
+        assert!(st.caps.sub && st.caps.surrounds);
+        for rear in ["RINCON_SUB", "RINCON_L", "RINCON_R"] {
+            let p = UpnpSurvey.pairing(&f.addr, rear).unwrap();
+            assert!(p.satellite && !p.sub && !p.surrounds && !p.stereo_pair, "{rear}: {p:?}");
+        }
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(200));
+        assert_eq!(report.speakers.len(), 1, "the sub and the rears are not speakers of their own");
+        let text = report.text();
+        assert!(text.contains("Has a sub.") && text.contains("Has surround speakers."), "{text}");
+        assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    #[test]
+    fn two_era_300_as_a_stereo_pair_are_one_room() {
+        let f = Fake::start();
+        f.set("Layout", &pair_layout(&f.addr));
+        let sp = f.speaker();
+        let rooms = sp.layout_rooms().unwrap();
+        assert_eq!(rooms.iter().map(|p| p.room.as_str()).collect::<Vec<_>>(), ["Fake Room"], "{rooms:?}");
+        let left = UpnpSurvey.pairing(&f.addr, "RINCON_FAKE01400").unwrap();
+        assert!(left.stereo_pair && !left.satellite && !left.sub && !left.surrounds, "{left:?}");
+        assert_eq!(left.pair_partner.as_deref(), Some("RINCON_ERA_R"));
+        let right = UpnpSurvey.pairing(&f.addr, "RINCON_ERA_R").unwrap();
+        assert!(right.satellite && right.pair_half && !right.stereo_pair, "{right:?}");
+        let st = sp.read().unwrap();
+        assert!(!st.caps.sub && !st.caps.surrounds, "a pair is not a sub or surrounds");
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(200));
+        assert_eq!(report.speakers.len(), 1);
+        assert!(report.text().contains("stereo pair"), "{}", report.text());
+    }
+
+    #[test]
     fn the_connection_is_read_from_the_room_layout_and_nothing_changes() {
         use sonostune::domain::dropoff::Link;
         let f = Fake::start();
@@ -4588,7 +5032,7 @@ fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winne
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let run = |extra: &[&str]| {
-        let mut args = vec!["--room", fake.addr.as_str(), "--json", "blind", "loudness", "--rounds", "3"];
+        let mut args = vec!["--room", fake.addr.as_str(), "--json", "blind", "loudness", "--rounds", "5"];
         args.extend_from_slice(extra);
         let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en")
             .args(&args)
@@ -4599,8 +5043,8 @@ fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winne
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // Enter after A, Enter after B, then the answer, three times
-        child.stdin.take().unwrap().write_all(b"\n\na\n\n\na\n\n\na\n").unwrap();
+        // Enter after A, Enter after B, then the answer, five times
+        child.stdin.take().unwrap().write_all(b"\n\na\n\n\na\n\n\na\n\n\na\n\n\na\n").unwrap();
         child.wait_with_output().unwrap()
     };
     assert_eq!(fake.get("Loudness"), "1");
@@ -4612,21 +5056,23 @@ fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winne
     assert_eq!(stdout.lines().count(), 1, "only the result on stdout: {stdout:?}");
     let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!((v["setting"].as_str(), v["kept"].as_bool(), v["stopped"].as_bool()), (Some("loudness"), Some(false), Some(false)));
-    assert_eq!(v["rounds"].as_array().unwrap().len(), 3);
-    assert_eq!(v["tally"]["first"], 2);
-    assert_eq!(v["tally"]["second"], 1);
-    assert_eq!(v["winner"], false);
+    assert_eq!(v["rounds"].as_array().unwrap().len(), 5);
+    assert_eq!(v["tally"]["first"], 3);
+    assert_eq!(v["tally"]["second"], 2);
+    // 3 of 5 can easily be luck: no preference is named, the lead is still given
+    assert_eq!((v["winner"].clone(), v["leading"].clone(), v["could_be_luck"].clone()), (serde_json::Value::Null, serde_json::json!(false), serde_json::json!(true)));
     assert_eq!(v["was"], true);
     let questions = String::from_utf8_lossy(&out.stderr).to_string();
-    assert!(questions.contains("Round 1 of 3") && questions.contains("Which sounded better?"), "{questions}");
+    assert!(questions.contains("Round 1 of 5") && questions.contains("Which sounded better?"), "{questions}");
     assert_eq!(fake.get("Loudness"), "1", "back to on");
 
-    // --keep: the winner (off) stays
+    // --keep: a lead that could be luck is not kept either (keeping a real winner is tested against the fake speaker in app/blind.rs)
     let out = run(&["--keep"]);
     let v: serde_json::Value = serde_json::from_str(&String::from_utf8(out.stdout.clone()).unwrap()).unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!((v["kept"].as_bool(), v["winner"].as_bool()), (Some(true), Some(false)));
-    assert_eq!(fake.get("Loudness"), "0", "the winner was kept");
+    assert_eq!((v["kept"].as_bool(), v["could_be_luck"].as_bool()), (Some(false), Some(true)));
+    assert!(v["winner"].is_null());
+    assert_eq!(fake.get("Loudness"), "1", "nothing was kept");
     let _ = std::fs::remove_dir_all(&home);
 }
 
