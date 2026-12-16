@@ -1083,9 +1083,9 @@ auto-cant-switch = Kan niet wisselen naar '{ $profile }': { $why } Verwijder die
 auto-switch-failed = Kon niet wisselen naar '{ $profile }': de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 auto-set-failed = Kon het statuslampje of de knoppen niet veranderen: de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
-auto-switched = Uit zichzelf gewisseld naar '{ $profile }': { $because }. Ongedaan maken zet het geluid terug.
+auto-switched = Uit zichzelf gewisseld naar '{ $profile }' omdat { $because }. Ongedaan maken zet het geluid terug.
 # { $list } is what was done, made by the rule-did messages, for example "Turned the status light off and locked the buttons". { $because } is why the rule is in charge, made by the rule-because messages.
-auto-set-switches = { $list } uit zichzelf: { $because }. Ongedaan maken zet het terug.
+auto-set-switches = { $list } uit zichzelf omdat { $because }. Ongedaan maken zet het terug.
 auto-nothing-to-set = Deze speaker heeft geen statuslampje of aanraakslot dat de regel kan instellen, dus er is niets veranderd.
 # { $list } is the names of the settings that could not be set.
 auto-couldnt-set = Kon { $list } niet instellen.
@@ -1119,7 +1119,7 @@ auto-group-taken = { $room } zit in een groep die de regel van { $other } heeft 
 auto-group-busy = Een andere regel was op hetzelfde moment kamers aan het verplaatsen. Deze regel probeert het zo opnieuw.
 auto-group-failed = { $room } kon niet worden gegroepeerd: de speaker nam het niet aan. Controleer of de kamers aanstaan en op hetzelfde wifi-netwerk zitten.
 # { $because } is why the rule is in charge, made by the rule-because messages.
-auto-grouped = Uit zichzelf gegroepeerd: { $room } speelt nu samen met { $rooms } ({ $because }). Het wordt teruggezet als de regel voorbij is.
+auto-grouped = Uit zichzelf gegroepeerd: { $room } speelt nu samen met { $rooms } omdat { $because }. Het wordt teruggezet als de regel voorbij is.
 auto-group-already = { $room } speelt al samen zoals de regel zegt. Er is niets veranderd.
 auto-group-partly = Kon { $rooms } niet in de groep zetten. Ze blijven zoals ze waren.
 auto-group-undone = De regel is voorbij: de groep is teruggezet zoals hij daarvoor was.
@@ -4365,7 +4365,7 @@ window-fade-in-hover = Dit begint zacht en wordt langzaam harder, tot het volume
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
 window-fade-in-playing = Op { $room } speelt al muziek. Dit begint zacht en wordt langzaam harder, dus zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. Said in the window when there is no volume to fade up to.
-window-fade-bad-target = Het volume van { $room } is 0, dus er is geen niveau om naartoe te stijgen. Zet het volume omhoog en probeer het opnieuw.
+window-fade-bad-target = Het volume van { $room } is 0, dus er is niets om naartoe te stijgen. Zet het volume omhoog en probeer het opnieuw.
 # The button that stops a fade that runs. It puts the volume back.
 window-fade-stop = fade stoppen
 # { $time } is a time, made by the sleep-left messages. Shown while a fade runs, beside the stop button.
@@ -4803,7 +4803,7 @@ soft-capped = { $room } heeft een volumegrens van { $level }, dus de wekker stij
 # { $service } is a command to type: keep it exactly as it is.
 soft-added = Hij begint op volume { $start } en stijgt in { $length } naar { $to } zolang sonostune draait: houd het venster open, installeer de achtergronddienst ({ $service }) of laat { $command } draaien. Zonder een van die drie gaat de wekker nog steeds af, maar alleen op volume { $start }.
 # { $why } is the reason from the computer.
-soft-log-cant-read = Kon de zachte wekkers niet lezen, dus bij geen enkele wekker is het volume gestegen ({ $why }).
+soft-log-cant-read = Kon de zachte wekkers niet lezen, dus bij geen enkele zachte wekker is het volume gestegen ({ $why }).
 # { $room } is a room name. { $why } is the reason, a whole sentence.
 soft-log-not-run = In { $room } begon een zachte wekker, maar het volume is niet gestegen. { $why }
 # { $room } is a room name.
@@ -4888,10 +4888,10 @@ rule-action-play = start { $name }
 rule-action-play-volume = start { $name } op volume { $level }
 
 # { $name } is the name of a favourite, { $room } a room, { $because } is why the rule is in charge.
-auto-play-started = { $name } gestart in { $room } ({ $because }). Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
+auto-play-started = { $name } gestart in { $room } omdat { $because }. Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
 
 # { $volume } is the volume the music started at, never above the room's ceiling.
-auto-play-started-volume = { $name } gestart in { $room } op volume { $volume } ({ $because }). Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
+auto-play-started-volume = { $name } gestart in { $room } op volume { $volume } omdat { $because }. Het wordt gepauzeerd als de regel afloopt, als het dan nog speelt.
 
 # { $room } is a room name and { $name } the name of a favourite.
 auto-play-busy = { $room } speelt al, dus { $name } is niet gestart.
