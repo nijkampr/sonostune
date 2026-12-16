@@ -439,6 +439,42 @@ mod tests {
     }
 
     #[test]
+    fn two_playlists_tapped_before_the_answer_play_the_first_and_clear_and_fill_once() {
+        let playlist = |n: usize| Entry { kind: Kind::Playlist, uri: format!("x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a{n}?sid=9"), title: format!("List {n}"), ..radio(n) };
+        let (sp, mut f) = read(vec![playlist(1), playlist(2)]);
+        sp.fill_queue(3);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        // both are tapped before anyone answers
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui, "Den"));
+        window.tap(frame.pressable[1].center(), &mut |ui| f.phone_ui(ui, "Den"));
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.ask.is_none() && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // let the second question reach the panel too
+        for _ in 0..20 {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(f.ask.as_ref().map(|(e, _)| e.title.as_str()), Some("List 1"), "the question is about the first");
+        assert!(sp.queue_log().is_empty(), "nothing changed yet: {:?}", sp.queue_log());
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let yes = asked.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("replace and play")).expect("replace and play").0.center();
+        window.tap(yes, &mut |ui| f.phone_ui(ui, "Den"));
+        let until = Instant::now() + Duration::from_secs(5);
+        while !sp.queue_log().iter().any(|l| l.starts_with("play")) && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let log = sp.queue_log();
+        assert_eq!(log.iter().map(|l| l.split_whitespace().next().unwrap_or("")).collect::<Vec<_>>(), ["clear", "add", "play"], "{log:?}");
+        assert!(log.iter().all(|l| !l.contains("playlist%3a2")), "the second playlist was never played: {log:?}");
+        assert!(f.ask.is_none() && !f.question_open(), "no second question is left");
+    }
+
+    #[test]
     fn a_list_that_cannot_be_read_offers_to_try_again() {
         let sp = Arc::new(FakeSpeaker::new());
         sp.refuse_library(true);
