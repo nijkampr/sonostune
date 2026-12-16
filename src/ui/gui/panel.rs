@@ -4053,14 +4053,15 @@ impl Session {
             let made = share::export_code(&*store(), &name);
             self.status = Some(Status::action(match made {
                 Ok(shared) => {
-                    ui.ctx().copy_text(shared.text.clone());
+                    let copied = super::field::copy(ui.ctx(), &shared.text);
                     self.shared_text = shared.text;
                     self.shared_code = Some((name.clone(), shared.code));
-                    Ok(msg!("window-share-copied", name = name.as_str()))
+                    // "copied" only when the clipboard took it: the text stays on the screen either way
+                    if copied { Ok(msg!("window-share-copied", name = name.as_str())) } else { Err(msg!("window-share-not-copied", name = name.as_str())) }
                 }
                 Err(e) => match share::export(&*store(), &name) {
                     Ok(text) => {
-                        ui.ctx().copy_text(text.clone());
+                        super::field::copy(ui.ctx(), &text);
                         self.shared_text = text;
                         self.shared_code = None;
                         Err(e.to_string())
@@ -4558,7 +4559,7 @@ impl Session {
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-auto-ceiling")));
-                ui.add(super::theme::line_edit(&mut self.auto_ceiling).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
+                ui.add(super::theme::line_edit(&mut self.auto_ceiling).kind(super::field::Kind::Number).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
             });
         }
         // music for a clock rule: a time and no source, and not in the demo, which has no favourites
@@ -4566,7 +4567,7 @@ impl Session {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-auto-play")));
                 ui.add(super::theme::line_edit(&mut self.auto_play).hint_text(msg!("window-auto-play-hint")).desired_width(180.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-hint")))));
-                ui.add(super::theme::line_edit(&mut self.auto_volume).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-volume-hint")))));
+                ui.add(super::theme::line_edit(&mut self.auto_volume).kind(super::field::Kind::Number).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-volume-hint")))));
             });
         } else {
             self.auto_play.clear();
@@ -4764,6 +4765,7 @@ impl Session {
         ui.horizontal(|ui| {
             let field = ui.add(
                 super::theme::line_edit(&mut self.link)
+                    .kind(super::field::Kind::Address)
                     .hint_text(msg!("window-link-hint"))
                     .desired_width((ui.available_width() - button_room(ui, &msg!("window-play-link"))).max(120.0)),
             );

@@ -14,6 +14,7 @@ mod check;
 mod favourites;
 mod history;
 mod icon;
+mod field;
 #[cfg(any(target_os = "android", test))]
 mod ime;
 mod incoming;
@@ -231,13 +232,9 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     let cant_open = |e: winit::error::EventLoopError| msg!("window-cant-open", why = e.to_string());
     let seen = STARTED_AT.load(Ordering::SeqCst);
     let mut builder = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event();
-    // The keyboard in its plain mode (no suggestions, no corrections) sends each key as a key press, which is easier to follow than
-    // text it composes. Enter and Done are not in that buffer: MainActivity turns them into the Enter key (see `ime`).
-    app.set_ime_editor_info(
-        android_activity::input::InputType::TYPE_NULL,
-        android_activity::input::TextInputAction::None,
-        android_activity::input::ImeOptions::IME_NULL,
-    );
+    // The keyboard for a message; each box asks for its own when it takes the focus (see `ime`). Enter and Done are not in the buffer:
+    // MainActivity turns them into the Enter key.
+    ime::Keyboard::ask_for(&app, field::Kind::Text);
     let android_app = app.clone();
     builder.with_android_app(app);
     let mut event_loop = builder.build().map_err(cant_open)?;
@@ -275,14 +272,20 @@ struct Shared(std::rc::Rc<std::cell::RefCell<App>>, ime::Keyboard);
 #[cfg(target_os = "android")]
 impl eframe::App for Shared {
     /// What the phone's keyboard typed, which winit does not pass on (see `ime`).
-    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        self.1.feed(ctx, raw_input)
+    fn raw_input_hook(&mut self, ctx: &egui::Context, _raw_input: &mut egui::RawInput) {
+        self.1.feed(ctx)
     }
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         eframe::App::logic(&mut *self.0.borrow_mut(), ctx, frame)
     }
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        eframe::App::ui(&mut *self.0.borrow_mut(), ui, frame)
+        eframe::App::ui(&mut *self.0.borrow_mut(), ui, frame);
+        // egui-winit has no clipboard on Android: what the window asked to copy goes to the phone's (never logged)
+        if let Some(phone) = crate::app::phone_text::phone() {
+            for text in ui.ctx().output(|o| o.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect::<Vec<_>>()) {
+                let _ = phone.copy(&text);
+            }
+        }
     }
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         eframe::App::on_exit(&mut *self.0.borrow_mut(), gl)
@@ -934,7 +937,7 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
     // the button goes under the box when the screen has no room for both
     ui.horizontal_wrapped(|ui| {
         let field = ui.add(
-            theme::line_edit(address).hint_text("192.168.1.20").desired_width(phone::field_width(ui.available_width(), theme::button_room(ui, &msg!("window-connect")))),
+            theme::line_edit(address).kind(field::Kind::Address).hint_text("192.168.1.20").desired_width(phone::field_width(ui.available_width(), theme::button_room(ui, &msg!("window-connect")))),
         );
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if (primary(ui, &msg!("window-connect"), true).clicked() || entered) && !address.trim().is_empty() {

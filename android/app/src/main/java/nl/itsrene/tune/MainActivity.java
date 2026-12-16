@@ -205,6 +205,24 @@ public class MainActivity extends GameActivity {
     private final EditorActions editorActions = new EditorActions();
 
     /**
+     * The keyboard reads the box that has the focus again (#311). A box asks for its own kind of keyboard (see {@code ime.rs}), and the
+     * keyboard only looks at that when its input restarts. Called from the window's thread, so the restart is made on the main one.
+     */
+    static void restartKeyboard() {
+        MainActivity window = current;
+        if (window == null) {
+            return;
+        }
+        window.runOnUiThread(() -> {
+            android.view.View focused = window.getCurrentFocus();
+            android.view.inputmethod.InputMethodManager imm = window.getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (focused != null && imm != null) {
+                imm.restartInput(focused);
+            }
+        });
+    }
+
+    /**
      * The keyboard's Enter and Done keys (#298). The window's text input does not send them on as keys but as an "editor action",
      * which the window library drops, so no box ever saw Enter on a phone. Here the action becomes the Enter key again, sent the
      * way a key from a computer's keyboard arrives, and the library's own copy of the action is not passed on.
