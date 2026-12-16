@@ -517,15 +517,15 @@ long_press_box() {
   x=$(( ($1 + $3) / 2 )); y=$(( ($2 + $4) / 2 ))
   adb shell input swipe "$x" "$y" "$x" "$y" 1500
 }
-# ime_input_type: the type of the box the keyboard is working for, as the system reports it (the number after "inputType=0x"), or nothing
-# when this Android version words its report differently
-ime_input_type() { adb shell dumpsys input_method | tr -d '\r' | grep -o 'inputType=0x[0-9a-fA-F]*' | head -n 1 | sed 's/inputType=0x//'; }
+# ime_input_type: the type of the box the keyboard was last started for, as the keyboard logs it (the number after "inputType=0x"), or
+# nothing when this keyboard words its log differently. The dumpsys report also lists older boxes, so it is not read.
+ime_input_type() { adb logcat -d 2>/dev/null | tr -d '\r' | grep 'onStartInputView(EditorInfo{inputType=0x' | tail -n 1 | grep -o 'inputType=0x[0-9a-fA-F]*' | sed 's/inputType=0x//'; }
 # menu_has <word>: a long press on the box, then the menu shows that word
 menu_has() { long_press_box && sleep 1 && has_control "$1"; }
 # input_type_has <mask-in-hex> <value-in-hex>: the keyboard's box type has exactly these bits under the mask. Says so (and passes) when the system does not report one.
 input_type_has() {
   got=$(ime_input_type)
-  if [ -z "$got" ]; then echo "NOTE: this Android does not report the keyboard's box type in dumpsys; the type is covered by the unit tests only"; return 0; fi
+  if [ -z "$got" ]; then echo "NOTE: the keyboard did not log its box type; the type is covered by the unit tests only"; return 0; fi
   [ $(( 0x$got & 0x$1 )) -eq $(( 0x$2 )) ]
 }
 # upright, and the phone does not turn by itself while the test runs
