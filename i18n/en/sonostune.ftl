@@ -275,9 +275,11 @@ window-rooms-row-here-plain = This is the room you control.
 window-rooms-pause-all = Pause everywhere
 window-rooms-resume-all = Resume what I paused
 # Under Pause everywhere: what it does.
-window-rooms-pause-note = Pauses every room that is playing. Rooms that play the TV or a line-in are left alone. Afterwards you can resume the rooms it paused.
+window-rooms-pause-note = Pauses every playing room, except the TV and line-in. You can resume them.
 window-rooms-join = Play together with...
 window-rooms-leave = Leave the group
+# Under Leave the group: what it does to this room.
+window-rooms-leave-note = This room stops playing along with the other rooms. To hear something here again, start it here.
 window-rooms-move-here = Move the music here from...
 window-rooms-move-to = Move the music to...
 window-rooms-line-in = Line-in...
@@ -456,6 +458,8 @@ window-putting-back-before-measuring = Putting the sound back before measuring..
 window-measuring-drop = measuring right now; drop the file again when the noise stops
 window-measuring-link = measuring right now; play the link when the noise stops
 window-cant-see-rooms = Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.
+window-cant-see-rooms-pause = Couldn't see the other rooms, so nothing was paused. Check that the speaker is on and on the same Wi-Fi, then try again.
+window-cant-see-rooms-resume = Couldn't see the other rooms, so nothing was resumed. Check that the speaker is on and on the same Wi-Fi, then try again.
 window-sharing = Sharing your songs while this window is open.
 # { $name } is the name of a file, a radio stream or a link.
 window-playing-name = playing { $name }

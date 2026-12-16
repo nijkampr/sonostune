@@ -396,6 +396,15 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
             ui.add(egui::Label::new(prose_sized(w.said.clone(), 14.0)).wrap());
         });
     }
+    // the list may be old: said first, because it is why the rest of the page may not be right
+    if m.stale && !m.searching {
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(prose_sized(msg!("window-rooms-stale"), 16.0).color(PAPER)).wrap());
+        if phone_widgets::text_action(ui, &super::theme::capitalised(&msg!("window-look-again"))).clicked() {
+            reply.look_again = true;
+        }
+        ui.add_space(8.0);
+    }
     if m.pause_all && text_button(ui, &m.working, Key::PauseAll, &msg!("window-rooms-pause-all"), &msg!("window-pause-everywhere-tip")) {
         reply.pause_all = true;
         reply.key = Some(Key::PauseAll);
@@ -465,11 +474,9 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
         ui.add(egui::Label::new(prose_sized(msg!("window-rooms-twin-note"), 14.0).color(MUTED)).wrap());
     }
     let alone = m.lines.len() <= 1;
-    if (alone || m.stale) && !m.searching {
+    if alone && !m.stale && !m.searching {
         ui.add_space(14.0);
-        // one line: the list may be old, or there is no other room
-        let said = if m.stale { msg!("window-rooms-stale") } else { msg!("window-rooms-alone") };
-        ui.add(egui::Label::new(prose_sized(said, 16.0).color(PAPER)).wrap());
+        ui.add(egui::Label::new(prose_sized(msg!("window-rooms-alone"), 16.0).color(PAPER)).wrap());
         if phone_widgets::text_action(ui, &super::theme::capitalised(&msg!("window-look-again"))).clicked() {
             reply.look_again = true;
         }
@@ -581,7 +588,8 @@ fn actions_block(ui: &mut egui::Ui, a: &Actions, working: &Option<Working>, open
             reply.leave = true;
             reply.key = Some(Key::Leave);
         }
-        ui.add_space(12.0);
+        note(ui, msg!("window-rooms-leave-note"));
+        ui.add_space(4.0);
     }
     if !a.move_here.is_empty() {
         if fold(ui, open, Menu::MoveHere, msg!("window-rooms-move-here"), None) {
@@ -799,21 +807,23 @@ fn look_at_the_house(sp: &Arc<dyn Device>, look: &Look) -> Option<Vec<RoomLine>>
 /// Ends a look however its thread ends: the flag is cleared, and a look that sent nothing (a panic) says it failed.
 struct EndOfLook {
     looking: Arc<AtomicBool>,
-    tx: Sender<Option<Vec<RoomLine>>>,
+    /// The number of joins there were when the look started.
+    started: u64,
+    tx: Sender<(u64, Option<Vec<RoomLine>>)>,
     sent: bool,
 }
 
 impl EndOfLook {
     fn send(&mut self, found: Option<Vec<RoomLine>>) {
         self.sent = true;
-        let _ = self.tx.send(found);
+        let _ = self.tx.send((self.started, found));
     }
 }
 
 impl Drop for EndOfLook {
     fn drop(&mut self) {
         if !self.sent {
-            let _ = self.tx.send(None);
+            let _ = self.tx.send((self.started, None));
         }
         self.looking.store(false, Ordering::SeqCst);
     }
@@ -822,8 +832,10 @@ impl Drop for EndOfLook {
 /// The rooms of the house, looked at on a thread of its own: every few seconds while the page is open (the page draws `poll`; closed, nothing asks
 /// again), and at once when asked. One look at a time, and none while an earlier one still has a room out.
 pub struct Watch {
-    tx: Sender<Option<Vec<RoomLine>>>,
-    rx: Receiver<Option<Vec<RoomLine>>>,
+    tx: Sender<(u64, Option<Vec<RoomLine>>)>,
+    rx: Receiver<(u64, Option<Vec<RoomLine>>)>,
+    /// How many joins this window made. A look that started before the latest one may not clear `joined`: it could not have seen it.
+    joins: u64,
     looking: Arc<AtomicBool>,
     asked: Option<Instant>,
     look: Look,
@@ -851,7 +863,7 @@ impl Watch {
 
     pub fn with(looker: Looker, look: Look) -> Watch {
         let (tx, rx) = channel();
-        Watch { tx, rx, looking: Arc::new(AtomicBool::new(false)), asked: None, look, looker, glance: Vec::new(), again: false, failed: false, joined: Vec::new(), pretend_searching: false, open: Open::default(), #[cfg(test)] forced: 0 }
+        Watch { tx, rx, joins: 0, looking: Arc::new(AtomicBool::new(false)), asked: None, look, looker, glance: Vec::new(), again: false, failed: false, joined: Vec::new(), pretend_searching: false, open: Open::default(), #[cfg(test)] forced: 0 }
     }
 
     /// Take what a look found, and start the next when it is due (`force`: now). The demo has one made-up room and nothing to look at.
@@ -864,13 +876,15 @@ impl Watch {
         if force {
             self.forced += 1;
         }
-        while let Ok(found) = self.rx.try_recv() {
+        while let Ok((started, found)) = self.rx.try_recv() {
             self.again = false;
             match found {
                 Some(list) => {
                     self.glance = list;
                     self.failed = false;
-                    self.joined.clear();
+                    if started == self.joins {
+                        self.joined.clear();
+                    }
                 }
                 // the list stays as it was, and the page says so
                 None => self.failed = true,
@@ -887,7 +901,7 @@ impl Watch {
         if (due || force) && !self.look.busy() && !self.looking.swap(true, Ordering::SeqCst) {
             self.asked = Some(Instant::now());
             let (sp, look, looker, ctx) = (sp.clone(), self.look.clone(), self.looker.clone(), ctx.clone());
-            let mut end = EndOfLook { looking: self.looking.clone(), tx: self.tx.clone(), sent: false };
+            let mut end = EndOfLook { looking: self.looking.clone(), started: self.joins, tx: self.tx.clone(), sent: false };
             std::thread::spawn(move || {
                 let found = looker(&sp, &look);
                 end.send(found);
@@ -896,6 +910,12 @@ impl Watch {
             });
         }
         ctx.request_repaint_after(LOOK_EVERY);
+    }
+
+    /// This window joined that room to the room that is controlled: the page counts it as together until a look that started after this says so.
+    pub fn joined_room(&mut self, id: String) {
+        self.joins += 1;
+        self.joined.push(id);
     }
 
     /// Look again in a moment: the speakers need a little time to show a change of the group.
@@ -1508,6 +1528,99 @@ mod tests {
     }
 
     #[test]
+    fn the_old_list_line_is_the_first_thing_on_the_page_and_the_no_other_room_line_stays_below() {
+        let mut m = model(lines(&here(), &[], &house(), &[], false), Actions::default());
+        m.stale = true;
+        let window = narrow::Window::new();
+        let at = |m: &Model, text: &str| {
+            let frame = narrow::settled(&window, 316.0, &mut |ui| {
+                show(ui, m, &mut Open::default());
+            });
+            frame.text.find(text).unwrap_or_else(|| panic!("{text:?} is not on the page: {}", frame.text))
+        };
+        let stale = msg!("window-rooms-stale");
+        assert!(at(&m, &stale) < at(&m, "Pause everywhere"), "the line about the old list is above Pause everywhere");
+        assert!(at(&m, &stale) < at(&m, "Kitchen"));
+        let mut alone = model(lines(&here(), &[], &[], &[], false), Actions::default());
+        alone.stale = false;
+        let said = msg!("window-rooms-alone");
+        assert!(at(&alone, "Pause everywhere") < at(&alone, &said), "the line about no other room is below the list");
+    }
+
+    #[test]
+    fn leaving_the_group_says_what_it_does_to_this_room_and_promises_nothing_about_the_others() {
+        let m = full(false);
+        assert!(m.actions.leave, "the house has a group to leave");
+        let window = narrow::Window::new();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open { actions: true, menu: None });
+        });
+        let note = msg!("window-rooms-leave-note");
+        assert_eq!(note, "This room stops playing along with the other rooms. To hear something here again, start it here.");
+        let at = |text: &str| frame.text.find(text).unwrap_or_else(|| panic!("{text:?} is not on the page: {}", frame.text));
+        assert!(at("Leave the group") < at("This room stops playing along"), "the note is under its button");
+        assert!(at("This room stops playing along") < at("Move the music here"), "and above the next action");
+        let nl = in_language("nl", || msg!("window-rooms-leave-note"));
+        assert!(nl.starts_with("Deze kamer speelt niet meer mee"), "{nl}");
+    }
+
+    #[test]
+    fn the_times_a_look_may_take_are_the_ones_the_docs_name() {
+        assert_eq!(LAYOUT_LIMIT, Duration::from_secs(3));
+        assert_eq!(room_list::ROOM_LIMIT, Duration::from_secs(4));
+        assert_eq!(Look::new().limit, room_list::ROOM_LIMIT);
+        assert_eq!(Look::new().cap, room_list::ROOMS_CAP);
+        assert_eq!(LAYOUT_LIMIT + room_list::ROOM_LIMIT, Duration::from_secs(7));
+        let docs = include_str!("../../../docs/phone.md");
+        assert!(docs.contains("3 s") && docs.contains("4 s") && docs.contains("7 s"), "docs/phone.md names the 3 s, the 4 s and the 7 s");
+    }
+
+    /// A watch whose look is held until the test lets it go, and says what `answer` says. The look's start is known when it is going.
+    fn held_look(answer: Vec<RoomLine>) -> (Watch, Arc<std::sync::Mutex<()>>, Arc<std::sync::atomic::AtomicUsize>) {
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (g, s) = (gate.clone(), started.clone());
+        let looker: Looker = Arc::new(move |_, _| {
+            s.fetch_add(1, Ordering::SeqCst);
+            let _wait = g.lock().unwrap();
+            Some(answer.clone())
+        });
+        (Watch::with(looker, Look::new()), gate, started)
+    }
+
+    #[test]
+    fn a_look_that_started_before_a_join_does_not_clear_it_when_it_comes_back() {
+        let (mut watch, gate, started) = held_look(house());
+        let (ctx, sp) = (egui::Context::default(), device());
+        let held = gate.lock().unwrap();
+        watch.poll_with(&ctx, &sp, true, false);
+        assert!(wait_for(|| started.load(Ordering::SeqCst) == 1), "the look is out");
+        watch.joined_room("RINCON_K".into());
+        drop(held);
+        assert!(wait_for(|| !watch.looking.load(Ordering::SeqCst)), "the look came back");
+        watch.poll_with(&ctx, &sp, false, false);
+        assert_eq!(watch.joined, ["RINCON_K"], "it could not have seen the join: the page keeps counting the room as together");
+        assert!(!watch.glance.is_empty(), "what it found is shown all the same");
+    }
+
+    #[test]
+    fn a_look_that_started_after_a_join_clears_it() {
+        let (mut watch, gate, started) = held_look(house());
+        let (ctx, sp) = (egui::Context::default(), device());
+        watch.joined_room("RINCON_K".into());
+        let held = gate.lock().unwrap();
+        watch.poll_with(&ctx, &sp, true, false);
+        assert!(wait_for(|| started.load(Ordering::SeqCst) == 1));
+        drop(held);
+        assert!(wait_for(|| !watch.looking.load(Ordering::SeqCst)));
+        watch.poll_with(&ctx, &sp, false, false);
+        assert!(watch.joined.is_empty(), "this look saw the join, so the list says the rest");
+        // a second join, after that look, and a look from before it: kept
+        watch.joined_room("RINCON_L".into());
+        assert_eq!(watch.joined, ["RINCON_L"]);
+    }
+
+    #[test]
     fn an_open_menu_closes_when_its_list_has_run_dry() {
         // the Join menu is open and the last room it could join has gone
         let alone = lines(&here(), &[], &glance_of(&[("Demo room", "RINCON_HERE", RoomState::Playing, &[])]), &[], false);
@@ -1651,14 +1764,14 @@ mod tests {
             show(ui, &m, &mut Open::default());
         });
         let note = msg!("window-rooms-pause-note");
-        assert!(note.contains("every room that is playing") && note.contains("TV") && note.contains("resume"), "{note}");
+        assert!(note.contains("every playing room") && note.contains("TV") && note.contains("resume"), "{note}");
         let at = |text: &str| frame.text.find(text).unwrap_or_else(|| panic!("{text:?} is not on the page: {}", frame.text));
-        assert!(at("Pause everywhere") < at("Pauses every room") && at("Pauses every room") < at("Resume what I paused"), "the line sits under the button it belongs to");
+        assert!(at("Pause everywhere") < at("Pauses every playing room") && at("Pauses every playing room") < at("Resume what I paused"), "the line sits under the button it belongs to");
         m.pause_all = false;
         let frame = narrow::settled(&window, 316.0, &mut |ui| {
             show(ui, &m, &mut Open::default());
         });
-        assert!(!frame.text.contains("Pauses every room"), "no button, no line");
+        assert!(!frame.text.contains("Pauses every playing room"), "no button, no line");
     }
 
     #[test]

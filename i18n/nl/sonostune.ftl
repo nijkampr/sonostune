@@ -275,9 +275,11 @@ window-rooms-row-here-plain = Dit is de kamer die je bedient.
 window-rooms-pause-all = Overal pauzeren
 window-rooms-resume-all = Hervat wat ik heb gepauzeerd
 # Under Pause everywhere: what it does.
-window-rooms-pause-note = Zet elke kamer die speelt op pauze. Kamers die de tv of een line-in afspelen, blijven met rust. Daarna kun je de kamers die op pauze zijn gezet weer starten.
+window-rooms-pause-note = Zet elke kamer die speelt op pauze, behalve tv en line-in. Je kunt ze daarna weer starten.
 window-rooms-join = Samen spelen met...
 window-rooms-leave = Verlaat de groep
+# Under Leave the group: what it does to this room.
+window-rooms-leave-note = Deze kamer speelt niet meer mee met de andere kamers. Wil je hier weer iets horen, start het dan hier.
 window-rooms-move-here = Verplaats de muziek hierheen vanaf...
 window-rooms-move-to = Verplaats de muziek naar...
 window-rooms-line-in = Line-in...
@@ -456,6 +458,8 @@ window-putting-back-before-measuring = Het geluid wordt teruggezet voor het mete
 window-measuring-drop = er wordt nu gemeten; zet het bestand opnieuw neer als het geluid stopt
 window-measuring-link = er wordt nu gemeten; speel de link af als het geluid stopt
 window-cant-see-rooms = Kon de andere kamers niet vinden. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
+window-cant-see-rooms-pause = Kon de andere kamers niet vinden, dus er is niets op pauze gezet. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
+window-cant-see-rooms-resume = Kon de andere kamers niet vinden, dus er is niets weer gestart. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
 window-sharing = Je nummers worden gedeeld zolang dit venster open is.
 # { $name } is the name of a file, a radio stream or a link.
 window-playing-name = { $name } wordt afgespeeld

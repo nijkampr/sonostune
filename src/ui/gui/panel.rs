@@ -192,8 +192,16 @@ fn everywhere(sp: &dyn Device, which: pause_all::Which) -> Result<String, Box<dy
     if crate::adapters::demo::active() {
         return Err(Box::new(crate::app::ports::SaidNo(msg!("demo-no-everywhere"))));
     }
-    let found = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
-    let report = crate::ui::everywhere::run(found, which);
+    everywhere_in(rooms_on_network(&sp.player().address), which, crate::ui::everywhere::run)
+}
+
+/// Pause or resume the rooms that were found. Rooms that can't be found are said as such, and that nothing was done.
+fn everywhere_in<E>(found: Result<Vec<Player>, E>, which: pause_all::Which, run: impl FnOnce(Vec<Player>, pause_all::Which) -> pause_all::Report) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let found = found.map_err(|_| match which {
+        pause_all::Which::Pause => msg!("window-cant-see-rooms-pause"),
+        pause_all::Which::Resume => msg!("window-cant-see-rooms-resume"),
+    })?;
+    let report = run(found, which);
     if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
 }
 
@@ -257,9 +265,76 @@ enum RoomsWork<'a> {
     LineIn(Option<&'a str>, bool),
 }
 
-/// Do it, for the room `sp` controls and the rooms of the house (`list`). Other rooms are opened as real speakers.
-fn rooms_work(sp: &dyn crate::app::ports::QueueSpeaker, list: &[Player], store: &dyn crate::app::ports::Store, work: RoomsWork) -> crate::R<String> {
-    rooms_work_with(sp, list, store, &|p| Box::new(UpnpSpeaker::new(p)), &|s| LocalServer.url_prefix(&s.player().address), work)
+/// A command of the Rooms page that works on other rooms, as the worker runs it: the rooms are read when it is needed, and a command that stops at a
+/// session from another app asks the window about it (`ask`) and says nothing. Anything else is not for this function.
+fn rooms_command(sp: &dyn crate::app::ports::QueueSpeaker, rooms: &dyn Fn() -> crate::R<Vec<Player>>, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, open: crate::app::playback::Open, ours: crate::app::playback::Ours, cmd: Cmd) -> crate::R<String> {
+    match cmd {
+        Cmd::Group(to) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Group(&to))),
+        Cmd::Move(to, anyway) => rooms()
+            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Move(&to, anyway)))
+            .or_else(|e| ask_instead(ask, e, Then::Move(to.clone()))),
+        Cmd::MoveHere(from, anyway) => rooms()
+            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::MoveHere(&from, anyway)))
+            .or_else(|e| ask_instead(ask, e, Then::MoveHere(from.clone()))),
+        Cmd::LineIn(from, anyway) => match &from {
+            None => rooms_work_with(sp, &[], store, open, ours, RoomsWork::LineIn(None, anyway)),
+            Some(other) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::LineIn(Some(other), anyway))),
+        }
+        .or_else(|e| ask_instead(ask, e, Then::LineIn(from.clone()))),
+        _ => Err("not a command for other rooms".into()),
+    }
+}
+
+/// `rooms_command` on the real house.
+fn rooms_command_for_real(sp: &dyn crate::app::ports::QueueSpeaker, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, cmd: Cmd) -> crate::R<String> {
+    let rooms = || rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms").into());
+    rooms_command(sp, &rooms, store, ask, &|p| Box::new(UpnpSpeaker::new(p)), &|s| LocalServer.url_prefix(&s.player().address), cmd)
+}
+
+/// Lets the Rooms page's button go when the work ends, however it ends: a panic in the work is an answer too (a failed one).
+struct Answering<'a> {
+    tx: &'a Sender<(super::phone_rooms::Key, bool)>,
+    key: Option<super::phone_rooms::Key>,
+}
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            let _ = self.tx.send((key, false));
+        }
+    }
+}
+
+/// Run the work of a command, then answer for the button it came from (`key`; none for a command from somewhere else). A question about a session
+/// from another app is an answer too: the work said nothing and did not fail.
+fn answer_rooms(tx: &Sender<(super::phone_rooms::Key, bool)>, key: Option<super::phone_rooms::Key>, run: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
+    let mut answering = Answering { tx, key };
+    let res = run();
+    if let Some(key) = answering.key.take() {
+        let _ = tx.send((key, res.is_ok()));
+    }
+    res
+}
+
+/// How long the page waits for the answer to a button before it lets the buttons go anyway.
+const ROOMS_WAIT_LIMIT: Duration = Duration::from_secs(60);
+
+/// What the page is waiting for, unless it has waited too long.
+fn rooms_waiting(working: &Option<(super::phone_rooms::Working, Instant)>, now: Instant) -> Option<super::phone_rooms::Working> {
+    working.as_ref().filter(|(_, since)| now.saturating_duration_since(*since) < ROOMS_WAIT_LIMIT).map(|(w, _)| w.clone())
+}
+
+/// What the working line says while a button's action runs.
+fn rooms_working_said(key: &super::phone_rooms::Key) -> String {
+    use super::phone_rooms::Key;
+    match key {
+        Key::PauseAll => msg!("window-rooms-working-pause"),
+        Key::ResumeAll => msg!("window-rooms-working-resume"),
+        Key::Join(_) => msg!("window-rooms-working-join"),
+        Key::Leave => msg!("window-rooms-working-leave"),
+        Key::MoveHere(_) | Key::MoveTo(_) => msg!("window-rooms-working-move"),
+        Key::LineIn(_) => msg!("window-rooms-working-line-in"),
+    }
 }
 
 fn rooms_work_with(sp: &dyn crate::app::ports::QueueSpeaker, list: &[Player], store: &dyn crate::app::ports::Store, open: crate::app::playback::Open, ours: crate::app::playback::Ours, work: RoomsWork) -> crate::R<String> {
@@ -300,14 +375,17 @@ fn rooms_key_of(cmd: &Cmd) -> Option<super::phone_rooms::Key> {
 }
 
 /// The worker answered the Rooms page's button `key`: only the button that is waiting is let go (its menu closes), and a join that failed is not counted as together.
-fn rooms_answered(key: &super::phone_rooms::Key, worked: bool, working: &mut Option<(super::phone_rooms::Working, Instant)>, joined: &mut Vec<String>, menu: &mut Option<super::phone_rooms::Menu>) {
+/// True when it was the one that waits.
+fn rooms_answered(key: &super::phone_rooms::Key, worked: bool, working: &mut Option<(super::phone_rooms::Working, Instant)>, joined: &mut Vec<String>, menu: &mut Option<super::phone_rooms::Menu>) -> bool {
     if let (false, super::phone_rooms::Key::Join(id)) = (worked, key) {
         joined.retain(|j| j != id);
     }
     if working.as_ref().is_some_and(|(w, _)| &w.key == key) {
         *working = None;
         *menu = None;
+        return true;
     }
+    false
 }
 
 /// What runs again, with the yes, once the person agrees to interrupt a session. `None` for an announcement: it goes on by itself.
@@ -888,6 +966,8 @@ pub struct Session {
     auto_version: u64,
     auto_checked: Instant,
     scroll: Option<f32>,
+    /// The page goes to the top the next time it is drawn (once): an action on the Rooms page started or ended, and its line is up there.
+    rooms_to_top: bool,
     /// Which screen of the room the phone layout shows. It is not looked at by the wide layout and does not
     /// depend on the width, so turning the phone keeps the person where they were.
     nav: phone::Nav,
@@ -1204,6 +1284,7 @@ impl Session {
                     let rooms_key = rooms_key_of(&cmd);
                     // the identity of the undo step a profile made: the notice's Undo is for that step and no other
                     let mut step_made: Option<String> = None;
+                    // (the commands of the Rooms page answer for their button, however the work ends)
                     let res = match cmd {
                         Cmd::PlayList(path) => {
                             serving = None;
@@ -1298,31 +1379,14 @@ impl Session {
                         Cmd::UndoStep(step) => {
                             settle.once_settled(VOLUME_WAIT, || control::undo_step(&*sp, &*store, step.as_deref()))
                         }
-                        Cmd::Group(to) => rooms_on_network(&sp.player().address)
-                            .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| rooms_work(&*sp, &list, &*store, RoomsWork::Group(&to))),
-                        Cmd::Ungroup => grouping::ungroup(&*sp),
+                        cmd @ (Cmd::Group(_) | Cmd::Move(..) | Cmd::MoveHere(..) | Cmd::LineIn(..)) => answer_rooms(&rooms_done_tx, rooms_key.clone(), || rooms_command_for_real(&*sp, &*store, &session_tx, cmd)),
+                        Cmd::Ungroup => answer_rooms(&rooms_done_tx, rooms_key.clone(), || grouping::ungroup(&*sp)),
                         Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, if cfg!(target_os = "android") { ceiling::Via::Phone } else { ceiling::Via::Window }),
-                        Cmd::Move(to, anyway) => rooms_on_network(&sp.player().address)
-                            .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| rooms_work(&*sp, &list, &*store, RoomsWork::Move(&to, anyway)))
-                            .or_else(|e| ask_instead(&session_tx, e, Then::Move(to.clone()))),
-                        Cmd::MoveHere(from, anyway) => rooms_on_network(&sp.player().address)
-                            .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| rooms_work(&*sp, &list, &*store, RoomsWork::MoveHere(&from, anyway)))
-                            .or_else(|e| ask_instead(&session_tx, e, Then::MoveHere(from.clone()))),
-                        Cmd::LineIn(from, anyway) => match &from {
-                            None => rooms_work(&*sp, &[], &*store, RoomsWork::LineIn(None, anyway)),
-                            Some(other) => rooms_on_network(&sp.player().address)
-                                .map_err(|_| msg!("window-cant-see-rooms").into())
-                                .and_then(|list| rooms_work(&*sp, &list, &*store, RoomsWork::LineIn(Some(other), anyway))),
-                        }
-                        .or_else(|e| ask_instead(&session_tx, e, Then::LineIn(from.clone()))),
-                        Cmd::PauseAll | Cmd::ResumeAll => {
+                        Cmd::PauseAll | Cmd::ResumeAll => answer_rooms(&rooms_done_tx, rooms_key.clone(), || {
                             let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
                             said
-                        }
+                        }),
                         Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
                             direct(&sp).and_then(|(lead, who)| {
                                 web::start(&*lead, &ready)?;
@@ -1362,10 +1426,6 @@ impl Session {
                             })
                         }),
                     };
-                    // the Rooms page waits for the answer to its own button; a question about a session from another app is an answer too
-                    if let Some(key) = rooms_key {
-                        let _ = rooms_done_tx.send((key, res.is_ok()));
-                    }
                     match (res, applied) {
                         // a profile that applied: its name and what was said, for the status line (as always) and the notice on Playing
                         (Ok(said), Some(name)) => {
@@ -1495,6 +1555,7 @@ impl Session {
             hold_minutes: 120,
             clock_missed: Vec::new(),
             retiring,
+            rooms_to_top: false,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             nav: {
                 // SONOSTUNE_SCREEN=sound (or favourites, sleep, alarms, queue) with SONOSTUNE_SHOT: a picture of that screen
@@ -1517,6 +1578,36 @@ impl Session {
     #[cfg(test)]
     pub fn open_screen(&mut self, screen: phone::Screen) {
         self.nav.start_at(screen);
+    }
+
+    /// The window asks about a session another app plays before a move here from that room (tests).
+    #[cfg(test)]
+    pub(super) fn ask_before_a_move_here(&mut self, from: &str) {
+        self.session_asking = Some(SessionAsk { question: "Go on?".into(), then: Then::MoveHere(from.into()) });
+    }
+
+    /// The person answered that question (tests).
+    #[cfg(test)]
+    pub(super) fn answer_the_session_question(&mut self, yes: bool) {
+        self.session_answered(yes);
+    }
+
+    /// The button the Rooms page waits for (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_waiting_key(&self) -> Option<super::phone_rooms::Key> {
+        self.rooms_working.as_ref().map(|(w, _)| w.key.clone())
+    }
+
+    /// The answers that came from the worker are taken in (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_answer(&mut self, key: super::phone_rooms::Key, worked: bool) {
+        self.rooms_took(key, worked);
+    }
+
+    /// The page will go to the top the next time it is drawn (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_goes_to_top(&self) -> bool {
+        self.rooms_to_top
     }
 
     /// Scroll the page to this place the next time it is drawn: 0 is the start, a very large number the end (tests).
@@ -2152,6 +2243,20 @@ impl Session {
         }
     }
 
+    /// The worker answered for the Rooms page's button `key`. The working, done or failed line is at the top: the page goes there to show it.
+    pub(super) fn rooms_took(&mut self, key: super::phone_rooms::Key, worked: bool) {
+        if rooms_answered(&key, worked, &mut self.rooms_working, &mut self.rooms_page.joined, &mut self.rooms_page.open.menu) {
+            self.rooms_to_top = true;
+        }
+    }
+
+    /// The Rooms page's button `key` started something: the page shows the working line and dims the rest until the answer, and goes to the top to show it.
+    pub(super) fn wait_for_rooms(&mut self, key: super::phone_rooms::Key) {
+        let said = rooms_working_said(&key);
+        self.rooms_working = Some((super::phone_rooms::Working { said, key }, Instant::now()));
+        self.rooms_to_top = true;
+    }
+
     fn send(&mut self, cmd: Cmd) {
         self.last_sent = None; // these keep their own undo step; the next change starts fresh
         let _ = self.dispatch(cmd);
@@ -2237,7 +2342,7 @@ impl Session {
         }
         // the answer to what the Rooms page started: only the button that is waiting is let go, and a join that failed is not counted as together
         while let Ok((key, worked)) = self.rooms_done.try_recv() {
-            rooms_answered(&key, worked, &mut self.rooms_working, &mut self.rooms_page.joined, &mut self.rooms_page.open.menu);
+            self.rooms_took(key, worked);
         }
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
@@ -2415,6 +2520,9 @@ impl Session {
         }
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
+        }
+        if std::mem::take(&mut self.rooms_to_top) {
+            area = area.vertical_scroll_offset(0.0);
         }
         let show = |ui: &mut egui::Ui| {
         let out = area.show(ui, |ui| {
@@ -2695,7 +2803,7 @@ impl Session {
             volume,
             volume_held: held,
             stale: self.rooms_page.failed,
-            working: self.rooms_working.as_ref().filter(|(_, since)| since.elapsed() < Duration::from_secs(60)).map(|(w, _)| w.clone()),
+            working: rooms_waiting(&self.rooms_working, Instant::now()),
         };
         let reply = pr::show(ui, &model, &mut self.rooms_page.open);
         let to_do = rooms_do(&reply);
@@ -2703,18 +2811,10 @@ impl Session {
             self.rooms_page.poll(&ctx, &self.sp, true);
         }
         if let Some(key) = reply.key.clone() {
-            let said = match &key {
-                pr::Key::PauseAll => msg!("window-rooms-working-pause"),
-                pr::Key::ResumeAll => msg!("window-rooms-working-resume"),
-                pr::Key::Join(_) => msg!("window-rooms-working-join"),
-                pr::Key::Leave => msg!("window-rooms-working-leave"),
-                pr::Key::MoveHere(_) | pr::Key::MoveTo(_) => msg!("window-rooms-working-move"),
-                pr::Key::LineIn(_) => msg!("window-rooms-working-line-in"),
-            };
-            self.rooms_working = Some((pr::Working { said, key }, Instant::now()));
+            self.wait_for_rooms(key);
         }
         if let Some(id) = to_do.joined {
-            self.rooms_page.joined.push(id);
+            self.rooms_page.joined_room(id);
         }
         for cmd in to_do.cmds {
             self.send(cmd);
@@ -4465,11 +4565,22 @@ impl Session {
             });
         });
         if let Some(yes) = answer {
-            if let Some(ask) = self.session_asking.take().filter(|_| yes) {
-                match go_on_with(ask.then) {
-                    Some(cmd) => self.send(cmd),
-                    None => self.announcer.go_on(),
+            self.session_answered(yes);
+        }
+    }
+
+    /// The person answered the question about a session from another app. A yes goes on, with the yes.
+    fn session_answered(&mut self, yes: bool) {
+        if let Some(ask) = self.session_asking.take().filter(|_| yes) {
+            match go_on_with(ask.then) {
+                Some(cmd) => {
+                    // the question's answer let the button go: the move that follows waits for its own answer
+                    if let Some(key) = rooms_key_of(&cmd) {
+                        self.wait_for_rooms(key);
+                    }
+                    self.send(cmd)
                 }
+                None => self.announcer.go_on(),
             }
         }
     }
@@ -5194,6 +5305,94 @@ mod tests {
         assert!(go_on_with(Then::Announce).is_none());
         assert!(matches!(go_on_with(Then::Move("X".into())), Some(Cmd::Move(to, true)) if to == "X"));
         assert!(matches!(go_on_with(Then::LineIn(None)), Some(Cmd::LineIn(None, true))));
+    }
+
+    /// A house of three rooms where `Fake Room` (this one) plays a session from another app, and so does the second Kitchen.
+    fn a_house_with_a_session_from_another_app() -> (Vec<Player>, Arc<crate::app::fakes::FakeSpeaker>, Arc<crate::app::fakes::FakeSpeaker>) {
+        let (list, source, me) = two_kitchens(Some("x-sonos-vli:RINCON_K2:2,spotify:6f3a9c"));
+        let mine = crate::app::fakes::FakeSpeaker::with_player(me);
+        mine.set_now(crate::domain::NowPlaying { source: crate::domain::Source::Queue, state: crate::domain::Play::Playing, ..Default::default() });
+        mine.plays_session("x-sonos-vli:RINCON_ME:2,spotify:6f3a9c");
+        (list, source, Arc::new(mine))
+    }
+
+    #[test]
+    fn the_worker_asks_about_a_session_from_another_app_for_a_move_a_move_here_and_a_line_in_through_one_function() {
+        use super::super::phone_rooms::Key;
+        let (list, source, mine) = a_house_with_a_session_from_another_app();
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+            if p.uuid == "RINCON_K2" { Box::new(source.clone()) } else { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) }
+        };
+        let rooms = || -> crate::R<Vec<Player>> { Ok(list.clone()) };
+        let store = crate::app::fakes::MemStore::default();
+        let cases = [
+            (Cmd::MoveHere("RINCON_K2".into(), false), Key::MoveHere("RINCON_K2".into()), "MoveHere"),
+            (Cmd::Move("RINCON_K2".into(), false), Key::MoveTo("RINCON_K2".into()), "Move"),
+            (Cmd::LineIn(None, false), Key::LineIn(None), "LineIn"),
+        ];
+        for (cmd, key, name) in cases {
+            let (ask_tx, ask_rx) = std::sync::mpsc::channel();
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let sp: &dyn crate::app::ports::QueueSpeaker = &*mine;
+            let said = answer_rooms(&done_tx, rooms_key_of(&cmd), || rooms_command(sp, &rooms, &store, &ask_tx, &open, &|_| None, cmd));
+            assert_eq!(said.unwrap_or_else(|e| panic!("{name}: {e}")), "", "{name}: the failure became a question, nothing said");
+            let ask = ask_rx.try_recv().unwrap_or_else(|_| panic!("{name}: the window is asked"));
+            assert!(!ask.question.is_empty());
+            assert_eq!(done_rx.try_recv().unwrap(), (key, true), "{name}: the question answers for its button, and did not fail");
+            assert!(go_on_with(ask.then).is_some_and(|c| matches!(c, Cmd::MoveHere(_, true) | Cmd::Move(_, true) | Cmd::LineIn(_, true))), "{name}: the yes goes on with the yes");
+        }
+    }
+
+    #[test]
+    fn a_command_that_is_not_for_other_rooms_is_refused_by_the_rooms_function() {
+        let (ask_tx, _ask_rx) = std::sync::mpsc::channel();
+        let sp = crate::app::fakes::FakeSpeaker::new();
+        let rooms = || -> crate::R<Vec<Player>> { Ok(Vec::new()) };
+        let said = rooms_command(&sp, &rooms, &crate::app::fakes::MemStore::default(), &ask_tx, &|p| Box::new(crate::app::fakes::FakeSpeaker::with_player(p)), &|_| None, Cmd::PauseAll);
+        assert!(said.is_err());
+    }
+
+    #[test]
+    fn a_rooms_button_is_answered_when_the_work_works_when_it_fails_and_when_it_panics() {
+        use super::super::phone_rooms::Key;
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert_eq!(answer_rooms(&tx, Some(Key::Leave), || Ok("done".into())).unwrap(), "done");
+        assert_eq!(rx.try_recv().unwrap(), (Key::Leave, true));
+        assert!(answer_rooms(&tx, Some(Key::Join("A".into())), || Err("no".into())).is_err());
+        assert_eq!(rx.try_recv().unwrap(), (Key::Join("A".into()), false));
+        // a panic in the work: the button still goes free, as a failure, and the panic goes on
+        let gone = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer_rooms(&tx, Some(Key::PauseAll), || panic!("the work broke"))));
+        assert!(gone.is_err());
+        assert_eq!(rx.try_recv().unwrap(), (Key::PauseAll, false));
+        assert!(rx.try_recv().is_err(), "one answer each");
+        // a command from somewhere else has no button to answer
+        assert_eq!(answer_rooms(&tx, None, || Ok("x".into())).unwrap(), "x");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer_rooms(&tx, None, || panic!("again"))));
+        assert!(rx.try_recv().is_err(), "nothing was sent for it");
+    }
+
+    #[test]
+    fn the_buttons_are_let_go_after_sixty_seconds_without_an_answer() {
+        use super::super::phone_rooms::{Key, Working};
+        let working = |ago: u64| Some((Working { said: "x".into(), key: Key::Leave }, Instant::now() - Duration::from_secs(ago)));
+        assert!(rooms_waiting(&None, Instant::now()).is_none());
+        assert!(rooms_waiting(&working(0), Instant::now()).is_some());
+        assert!(rooms_waiting(&working(59), Instant::now()).is_some(), "still waiting");
+        assert!(rooms_waiting(&working(61), Instant::now()).is_none(), "let go");
+        assert_eq!(ROOMS_WAIT_LIMIT, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn pause_and_resume_everywhere_say_nothing_was_done_when_the_rooms_cannot_be_seen() {
+        let cant = || -> Result<Vec<Player>, ()> { Err(()) };
+        let run = |_: Vec<Player>, _: pause_all::Which| -> pause_all::Report { panic!("no room was found: nothing to run") };
+        let paused = everywhere_in(cant(), pause_all::Which::Pause, run).unwrap_err().to_string();
+        let resumed = everywhere_in(cant(), pause_all::Which::Resume, run).unwrap_err().to_string();
+        assert!(paused.contains("nothing was paused"), "{paused}");
+        assert!(resumed.contains("nothing was resumed"), "{resumed}");
+        assert!(paused.contains("try again") && resumed.contains("try again"), "it says what to do next");
+        let nl = crate::i18n::tests::in_language("nl", || everywhere_in(cant(), pause_all::Which::Pause, run).unwrap_err().to_string());
+        assert!(nl.contains("niets op pauze"), "{nl}");
     }
 
     #[test]

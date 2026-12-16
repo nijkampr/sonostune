@@ -44,9 +44,14 @@ pub struct Look {
     pub cap: usize,
 }
 
+/// How long a room may take to answer in a look.
+pub const ROOM_LIMIT: Duration = Duration::from_secs(4);
+/// How many rooms a look asks at once; more are shown as not reachable.
+pub const ROOMS_CAP: usize = 16;
+
 impl Look {
     pub fn new() -> Look {
-        Look { limit: Duration::from_secs(4), running: Arc::new(AtomicUsize::new(0)), cap: 16 }
+        Look { limit: ROOM_LIMIT, running: Arc::new(AtomicUsize::new(0)), cap: ROOMS_CAP }
     }
 
     /// A room is still being asked from an earlier look: no new look starts yet.

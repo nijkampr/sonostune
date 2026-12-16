@@ -2278,3 +2278,82 @@ fn taps_on_the_rooms_page() {
     // the demo has one made-up speaker, so the name stays: a new session is what shows the room was switched (it starts on Playing)
     assert_eq!(session_of(&mut app).screen(), Screen::Playing, "a tap on its row started a session for that room, which opens on Playing");
 }
+
+/// After a tap on an action of the Rooms page, and again when its answer comes, the page goes to the top, where the working, done or failed line is.
+#[test]
+fn an_action_on_the_rooms_page_takes_the_page_to_the_top_and_its_answer_does_too() {
+    in_a_copy_of_the_program("an_action_on_the_rooms_page_takes_the_page_to_the_top_and_its_answer_does_too", rooms_page_goes_to_the_top);
+}
+
+fn rooms_page_goes_to_the_top() {
+    use super::phone_rooms::Key;
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Rooms);
+    let window = narrow::Window::new();
+    window.context().enable_accesskit();
+    let (w, h) = (360.0, 780.0);
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    let draw = |app: &mut super::App, events: Vec<egui::Event>| {
+        session_of(app).pretend_rooms(&["Kitchen"], &[]);
+        window.frame_in(w, h, events, &mut |ui| app.draw(ui))
+    };
+    let mut frame = draw(&mut app, vec![]);
+    for _ in 0..3 {
+        frame = draw(&mut app, vec![]);
+    }
+    assert!(!session_of(&mut app).rooms_goes_to_top(), "nothing was tapped");
+    let b = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.starts_with("Pause everywhere"))).and_then(|n| n.bounds()).expect("Pause everywhere is on the page");
+    let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    draw(&mut app, vec![egui::Event::PointerMoved(at)]);
+    draw(&mut app, vec![button(true)]);
+    draw(&mut app, vec![button(false)]);
+    assert_eq!(session_of(&mut app).rooms_waiting_key(), Some(Key::PauseAll), "the tap started the action");
+    assert!(session_of(&mut app).rooms_goes_to_top(), "a tap on an action takes the page to the top, where its line is");
+    draw(&mut app, vec![]);
+    draw(&mut app, vec![]);
+    assert!(!session_of(&mut app).rooms_goes_to_top(), "once, not for every frame: the person can scroll again");
+    // (the demo's worker has already answered the tap: wait for the button again, with nothing running, so the answers below are the ones that count)
+    for _ in 0..200 {
+        if session_of(&mut app).rooms_waiting_key().is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        draw(&mut app, vec![]);
+    }
+    assert_eq!(session_of(&mut app).rooms_waiting_key(), None, "the worker's answer to the tap came in");
+    session_of(&mut app).wait_for_rooms(Key::PauseAll);
+    draw(&mut app, vec![]);
+    assert!(!session_of(&mut app).rooms_goes_to_top());
+    // another button's answer is not this one's
+    session_of(&mut app).rooms_answer(Key::Leave, true);
+    assert!(!session_of(&mut app).rooms_goes_to_top());
+    session_of(&mut app).rooms_answer(Key::PauseAll, true);
+    assert!(session_of(&mut app).rooms_goes_to_top(), "the answer takes the page to the top again, where the done or failed line is");
+    assert_eq!(session_of(&mut app).rooms_waiting_key(), None);
+}
+
+/// After a yes to "another app is playing", the move that follows waits for its own answer: its working line shows and the buttons dim again.
+#[test]
+fn the_move_after_a_yes_to_another_apps_session_shows_its_working_line_again() {
+    in_a_copy_of_the_program("the_move_after_a_yes_to_another_apps_session_shows_its_working_line_again", the_second_leg_waits);
+}
+
+fn the_second_leg_waits() {
+    use super::phone_rooms::Key;
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let session = session_of(&mut app);
+    session.rooms_took(Key::MoveHere("RINCON_K2".into()), true);
+    assert_eq!(session.rooms_waiting_key(), None, "the question's answer let the button go");
+    session.ask_before_a_move_here("RINCON_K2");
+    session.answer_the_session_question(false);
+    assert_eq!(session.rooms_waiting_key(), None, "a no goes on with nothing");
+    session.ask_before_a_move_here("RINCON_K2");
+    session.answer_the_session_question(true);
+    assert_eq!(session.rooms_waiting_key(), Some(Key::MoveHere("RINCON_K2".into())), "the yes starts the move, which waits for its own answer");
+    assert!(session.rooms_goes_to_top());
+}
