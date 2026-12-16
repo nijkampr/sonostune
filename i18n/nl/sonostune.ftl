@@ -309,7 +309,7 @@ window-rooms-working-line-in = De line-in wordt gestart...
 # Said under the only room there is, over the action "Look again".
 window-rooms-alone = Geen andere kamer gevonden.
 # Said over "Look again" when the last look could not read the rooms: the list shown is the one from before.
-window-rooms-stale = Het lukte net niet om de kamers op te vragen. De lijst klopt misschien niet meer. Kies 'opnieuw zoeken'.
+window-rooms-stale = Het lukte net niet om de kamers op te vragen. De lijst klopt misschien niet meer. Kies 'Opnieuw zoeken'.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv-ingang
@@ -510,7 +510,7 @@ window-strip-previous = vorige
 window-strip-pause = pauze
 window-strip-play = afspelen
 window-strip-next = volgende
-window-sleep = slaaptimer
+window-sleep = slaap
 window-sleep-off = Uit
 # { $time } is the time left, for example "20 min".
 window-sleep-left = nog { $time }
