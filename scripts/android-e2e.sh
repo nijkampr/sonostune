@@ -709,6 +709,12 @@ wait_for 90 "the name box is tapped" seek_far "@edittext"
 sleep 2
 adb shell input text "Quiet"
 sleep 2
+# DIAG-298 (temporary)
+mark_logcat
+adb shell input keyevent KEYCODE_ENTER
+sleep 4
+since_mark | grep -i 'gti\.\|sonostune\|GameActivity\|android_activity\|EditorAction\|onKey\|KeyEvent' | cut -c1-300 > "$OUT/enter-diag.txt" || true
+echo "--- DIAG-298 what the Enter key did ---"; cat "$OUT/enter-diag.txt"; echo "--- end DIAG-298 ---"
 # Back closes the keyboard, but only when the system says it is showing: with no keyboard up, Back leaves Sound. (The Enter key and the
 # keyboard's Done key are not relied on: Enter did not save here, see android/README.md.)
 if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi

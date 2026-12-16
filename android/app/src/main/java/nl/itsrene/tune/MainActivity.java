@@ -207,7 +207,16 @@ public class MainActivity extends GameActivity {
      * A key the window does not take (no speaker yet, a measurement running) is left to the phone as always.
      */
     @Override
+    public void onEditorAction(int action) {
+        Log.i("sonostune", "DIAG-298 onEditorAction " + action);
+        super.onEditorAction(action);
+    }
+
+    @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+            Log.i("sonostune", "DIAG-298 dispatchKeyEvent enter action " + event.getAction());
+        }
         // Back as a key, when the manifest's opt-out is honoured. The window's text input takes it before the activity's onBackPressed
         // would (the emulator test saw Back vanish on Android 16, #205), so it is answered here, on key up as the system does.
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
