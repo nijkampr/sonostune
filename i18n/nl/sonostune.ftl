@@ -449,8 +449,8 @@ window-auto-lock = aanraakslot
 window-auto-leave = laten staan
 window-auto-light-on = aan
 window-auto-light-off = uit
-window-auto-lock-on = vergrendeld
-window-auto-lock-off = ontgrendeld
+window-auto-lock-on = aan
+window-auto-lock-off = uit
 window-auto-add = regel toevoegen
 window-auto-add-tip = Regels worden van boven naar beneden geprobeerd. De eerste die past, wint.
 
@@ -845,7 +845,7 @@ rule-because = { $trigger ->
     [atmos] de tv Dolby Atmos stuurt
     [surround] de tv surroundgeluid stuurt
     [stereo] de tv stereo stuurt
-   *[any] een regel voor alle momenten dat zo bepaalt
+   *[any] een regel zonder tijd dat zo bepaalt
   }
 rule-because-window = { $trigger ->
     [tv] de tv aanstaat, tussen { $from } en { $to }
@@ -866,13 +866,13 @@ rule-action-regroup = zet de kamer terug in zijn groep als het voorbij is
 # What a rule does with the status light and the button lock, after "when the TV is on, ...".
 rule-action-light-on = zet het statuslampje aan
 rule-action-light-off = zet het statuslampje uit
-rule-action-lock-on = vergrendel de knoppen
-rule-action-lock-off = ontgrendel de knoppen
+rule-action-lock-on = zet het aanraakslot aan
+rule-action-lock-off = zet het aanraakslot uit
 # What a rule did, after the rule came into charge. Lower case: they are joined into one sentence, and the first letter is made a capital.
 rule-did-light-on = het statuslampje aangezet
 rule-did-light-off = het statuslampje uitgezet
-rule-did-lock-on = de knoppen vergrendeld
-rule-did-lock-off = de knoppen ontgrendeld
+rule-did-lock-on = het aanraakslot aangezet
+rule-did-lock-off = het aanraakslot uitgezet
 
 # Picking a favourite, playlist, server or item by number or name (src/domain/library.rs). { $noun } is a key the program picks: favourite, playlist, server or item. Keep the keys and translate only the text after them.
 # { $command } is a command to type, for example sonostune playlists.
@@ -1081,11 +1081,11 @@ auto-off-now = De automatische profielen staan uit.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = Kan niet wisselen naar '{ $profile }': { $why } Verwijder die regel of bewaar een profiel met die naam.
 auto-switch-failed = Kon niet wisselen naar '{ $profile }': de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
-auto-set-failed = Kon het statuslampje of de knoppen niet veranderen: de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
+auto-set-failed = Kon het statuslampje of het aanraakslot niet veranderen: de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
 auto-switched = Uit zichzelf gewisseld naar '{ $profile }' omdat { $because }. Ongedaan maken zet het geluid terug.
 # { $list } is what was done, made by the rule-did messages, for example "Turned the status light off and locked the buttons". { $because } is why the rule is in charge, made by the rule-because messages.
-auto-set-switches = { $list } uit zichzelf omdat { $because }. Ongedaan maken zet het terug.
+auto-set-switches = { $list } omdat { $because }. sonostune deed dit zelf. Ongedaan maken zet het terug.
 auto-nothing-to-set = Deze speaker heeft geen statuslampje of aanraakslot dat de regel kan instellen, dus er is niets veranderd.
 # { $list } is the names of the settings that could not be set.
 auto-couldnt-set = Kon { $list } niet instellen.
@@ -1159,7 +1159,7 @@ auto-times-both = Vul beide tijden in, zoals 22:00 en 07:00, of laat ze allebei 
 auto-pick-profile = Kies eerst een profiel voor de regel, of kies 'geen profiel' om alleen het statuslampje of het aanraakslot in te stellen.
 auto-pick-room = Typ eerst de naam van de kamer. Meer kamers scheid je met komma's, zoals Keuken, Kantoor.
 # { $checkbox } is the label of the box in the window.
-auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Stel het statuslampje of de knoppen in, vink '{ $checkbox }' aan voor een tv-regel, of kies een profiel.
+auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Stel het statuslampje of het aanraakslot in, vink '{ $checkbox }' aan voor een tv-regel, of kies een profiel.
 # { $service } is a command to type: keep it exactly as it is.
 auto-switch-on = De automatische profielen staan aan. De regels wisselen het geluid zolang sonostune open is. Installeer de achtergronddienst met { $service } om ze zonder venster te laten doorgaan.
 auto-switch-off = De automatische profielen staan uit. Als een regel het geluid had gewisseld, is het teruggezet.
@@ -4365,7 +4365,7 @@ window-fade-in-hover = Dit begint zacht en wordt langzaam harder, tot het volume
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
 window-fade-in-playing = Op { $room } speelt al muziek. Dit begint zacht en wordt langzaam harder, dus zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. Said in the window when there is no volume to fade up to.
-window-fade-bad-target = Het volume van { $room } is 0, dus er is niets om naartoe te stijgen. Zet het volume omhoog en probeer het opnieuw.
+window-fade-bad-target = Het volume van { $room } is 0, dus langzaam harder zetten kan niet. Zet het volume omhoog en probeer het opnieuw.
 # The button that stops a fade that runs. It puts the volume back.
 window-fade-stop = fade stoppen
 # { $time } is a time, made by the sleep-left messages. Shown while a fade runs, beside the stop button.
@@ -4375,7 +4375,7 @@ window-fade-stop-hover = Als je het venster sluit, stopt de fade en wordt het vo
 # Said when the window or a command can't run a fade in the demo.
 window-fade-demo = Fades zitten niet in de demo. Start sonostune zonder --demo om er een te proberen.
 # The button under the track that opens the menu of fades. The three dots mean a menu follows: keep them.
-window-fade-menu = volume langzaam...
+window-fade-menu = volume langzaam veranderen...
 
 # { $room } is a room name and { $level } a volume from 0 to 100.
 announce-volume-failed = Kon het volume van { $room } niet op { $level } zetten en het is nu harder dan dat, dus er is niets afgespeeld. Controleer de kamer in de Sonos-app en probeer het opnieuw.
