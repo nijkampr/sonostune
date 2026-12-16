@@ -13,6 +13,8 @@ use crate::i18n::msg;
 const LABEL: f32 = 12.0;
 /// The least the words are made to shrink to, when even that does not fit (a long word of another language).
 const LABEL_LEAST: f32 = 9.0;
+/// The room kept free in a place beside its word, in points (half of it at each side).
+const SPARE: f32 = 12.0;
 /// The line over the place that is open.
 const MARK: f32 = 2.0;
 /// The words of the places that are not open: 5.7 to 1 on the bar, over the 4.5 to 1 small text needs (a test checks).
@@ -41,6 +43,9 @@ pub fn bar(ui: &mut egui::Ui, area: Rect, from: f32, to: f32, open: Tab) -> Opti
     painter.hline(area.x_range(), area.top() + 0.5, Stroke::new(1.0, LINE));
     let each = (to - from).max(0.0) / Tab::ALL.len() as f32;
     let factor = text_factor(ui.ctx());
+    // one size for all four words, the largest at which the longest still fits its place with room to spare on both sides: words of different
+    // sizes leave uneven space, and a long word beside a short one nearly touched its neighbour
+    let size = word_size(ui, &Tab::ALL.map(|t| t.labels().0.to_uppercase()), each, factor);
     let mut tapped = None;
     for (i, tab) in Tab::ALL.iter().enumerate() {
         let item = Rect::from_min_size(egui::pos2(from + i as f32 * each, area.top()), egui::vec2(each, BAR));
@@ -48,15 +53,7 @@ pub fn bar(ui: &mut egui::Ui, area: Rect, from: f32, to: f32, open: Tab) -> Opti
         let (label, tip) = tab.labels();
         let on = *tab == open;
         let colour = if on { PAPER } else { LABEL_OFF };
-        // the largest the word can be and still fit its place
-        let mut size = size_for(LABEL, factor);
-        let galley = loop {
-            let g = ui.painter().layout_no_wrap(label.to_uppercase(), egui::FontId::monospace(size), colour);
-            if g.size().x <= each - 4.0 || size <= size_for(LABEL_LEAST, factor) {
-                break g;
-            }
-            size -= 0.5;
-        };
+        let galley = ui.painter().layout_no_wrap(label.to_uppercase(), egui::FontId::monospace(size), colour);
         if on {
             ui.painter().rect_filled(Rect::from_min_size(item.min, egui::vec2(item.width(), MARK)), 0, PAPER);
         }
@@ -70,6 +67,16 @@ pub fn bar(ui: &mut egui::Ui, area: Rect, from: f32, to: f32, open: Tab) -> Opti
         }
     }
     tapped
+}
+
+/// The largest size (up to `LABEL`) at which every word fits `each` less the room kept at both of its sides, and not under `LABEL_LEAST`.
+fn word_size(ui: &egui::Ui, words: &[String], each: f32, factor: f32) -> f32 {
+    let least = size_for(LABEL_LEAST, factor);
+    let mut size = size_for(LABEL, factor);
+    while size > least && words.iter().any(|w| ui.painter().layout_no_wrap(w.clone(), egui::FontId::monospace(size), PAPER).size().x > each - SPARE) {
+        size -= 0.5;
+    }
+    size.max(least)
 }
 
 fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
@@ -337,6 +344,33 @@ mod tests {
         };
         for (i, tab) in Tab::ALL.iter().enumerate() {
             assert_eq!(line_over(*tab), vec![i as f32 * 90.0], "{tab:?}");
+        }
+    }
+
+    /// The least space, in dp, between two neighbouring words of the bar.
+    const MIN_GAP: f32 = 24.0;
+
+    #[test]
+    fn the_words_of_the_bar_keep_visible_space_between_them_at_the_largest_text() {
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                for (width, zoom) in [(360.0, 1.0), (360.0, 2.0), (400.0, 2.0)] {
+                    let layout = super::super::phone::layout_zoom_for(zoom);
+                    let points = width / layout;
+                    let window = narrow::Window::sized(zoom);
+                    set_text_factor(window.context(), super::super::phone::text_factor_for(zoom));
+                    let area = Rect::from_min_size(egui::pos2(0.0, 100.0), egui::vec2(points, BAR));
+                    let frame = narrow::settled(&window, points, &mut |ui| {
+                        bar(ui, area, 0.0, points, Tab::Playing);
+                    });
+                    let mut words: Vec<egui::Rect> = Tab::ALL.iter().map(|t| frame.words.iter().find(|(_, w)| *w == t.labels().0.to_uppercase()).expect("the word is drawn").0).collect();
+                    words.sort_by(|a, b| a.left().total_cmp(&b.left()));
+                    for pair in words.windows(2) {
+                        let gap = (pair[1].left() - pair[0].right()) * layout;
+                        assert!(gap >= MIN_GAP, "{language} {width} {zoom}: {gap} dp between two words, {words:?}");
+                    }
+                }
+            });
         }
     }
 
