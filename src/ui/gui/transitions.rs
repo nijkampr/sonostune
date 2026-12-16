@@ -128,8 +128,7 @@ pub fn step(ctx: &Context, screen: Screen) -> Look {
             rising: stage.screen == Screen::Playing && screen != Screen::Playing,
         };
         ctx.data_mut(|d| d.insert_temp(stage_id(), stage));
-        motion::jump(ctx, progress_id(), 0.0);
-        p = motion::glide(ctx, progress_id(), 1.0, motion::QUICK);
+        p = motion::start(ctx, progress_id(), 0.0, 1.0, motion::QUICK);
     }
     stage.at(p)
 }

@@ -1032,7 +1032,7 @@ impl ArtCache {
                 });
                 if self.texture.is_some() {
                     // the new one fades in over the old one (the very first picture just appears: there is no old one)
-                    super::motion::jump(ctx, Self::fade_id(), 0.0);
+                    super::motion::start(ctx, Self::fade_id(), 0.0, 1.0, super::motion::QUICK);
                 } else {
                     self.was = None;
                 }
