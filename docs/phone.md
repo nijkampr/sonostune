@@ -2,7 +2,7 @@
 
 There is no phone app to install from a store or from a release yet. There is a test build: the same program as on a computer, with a layout made for a phone screen. It is for trying things out. The technical notes are in [android/README.md](../android/README.md).
 
-**Tested on an emulator, not on a real phone.** The test build runs in an Android emulator on GitHub (Android 14 and Android 16, API 34 and 36) after every push to main, against a made-up speaker. Nobody has used it on a real phone yet, so things that only a phone shows (the camera hole, NFC, the microphone, the lock screen player, battery use) are checked in code, not on a phone. Expect rough edges and tell us about them in an [issue](https://github.com/nijkampr/sonostune/issues).
+**The new screens are tested on an emulator, not yet on a real phone.** The test build runs in an Android emulator on GitHub (Android 14 and Android 16, API 34 and 36) after every push to main, against a made-up speaker. An earlier build was tried on a real phone in December 2026, and what went wrong there is why the screens were made again. The new ones still need that check, above all for what only a phone shows: the camera hole, NFC, the microphone, the lock screen player and battery use. Expect rough edges and tell us about them in an [issue](https://github.com/nijkampr/sonostune/issues).
 
 ## Getting the test build
 

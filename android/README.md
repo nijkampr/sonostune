@@ -41,7 +41,7 @@ Choices made for this spike:
 ## What works, and what is unknown
 
 - Works: the library builds and the APK is produced by the android-spike workflow.
-- Tested on an emulator only (API 34 and 36, by the android-e2e workflow). Not tried yet, so unknown: everything in the list below, on a real phone.
+- The screens of the redesign (#265) are tested on an emulator only (API 34 and 36, by the android-e2e workflow). An earlier build was tried on a real phone on 13 December 2026 (#257, #260). Not tried yet on a real phone, so unknown: everything in the list below.
 - Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More, a small player over the bar, and 48 point touch targets (the pictures are in [docs/phone.md](../docs/phone.md)). Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it, up to 1.5 for the layout; the text takes the rest. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. With `SONOSTUNE_SHOT` the window can be 360 wide (otherwise 400 at the least), and `SONOSTUNE_TEXT_SIZE=2` draws it at the largest text size (0.8 to 2, the value Java passes; only with `SONOSTUNE_SHOT`). The queue and Rooms open from Playing. Alarms, favourites, automatic profiles, saying something, language, the system check and measuring are pages under More.
 - Not built on purpose: picking files.
   Expect a short search (see "Finding speakers" below), then either the speakers or a screen headed "no speaker yet" with a message

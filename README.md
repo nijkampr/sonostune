@@ -38,7 +38,7 @@ Download the file for your computer from the [latest release](https://github.com
 sudo apt install libasound2 libgtk-3-0 libxkbcommon0
 ```
 
-**Phone.** There is no phone app in the release yet. An Android test build exists for people who want to try it, and it has only been run on an emulator. See [The phone](docs/phone.md).
+**Phone.** There is no phone app in the release yet. An Android test build exists for people who want to try it. Its new screens have been tested on an emulator and not yet on a real phone. See [The phone](docs/phone.md).
 
 **Firewall.** Playing a file from your computer and live updates need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. [Troubleshooting](docs/troubleshooting.md#the-firewall) has the steps for each system.
 
@@ -125,7 +125,7 @@ All of it is in [Troubleshooting](docs/troubleshooting.md).
 - [Safety, backups and your files](docs/safety.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Scripts and home automation](docs/scripts.md) (`--json` and the stream of changes)
-- [The phone (Android test build)](docs/phone.md). There is no phone app to install yet. The test build has run on an Android emulator, not on a real phone.
+- [The phone (Android test build)](docs/phone.md). There is no phone app to install yet. The new screens of the test build have been tested on an Android emulator, not yet on a real phone.
 - [Roadmap and known limitations](docs/roadmap.md)
 - Research notes: [how Trueplay stores a tuning](docs/trueplay-reverse-engineering.md)
 - [For developers](docs/developers.md), and `AGENTS.md` for working on the code
