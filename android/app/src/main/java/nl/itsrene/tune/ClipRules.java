@@ -11,6 +11,22 @@ final class ClipRules {
 
     private ClipRules() {}
 
+    /**
+     * Whether a clip is text, by what its description says it holds. A picture or a file is not: asked for text, Android would give back its
+     * content:// address, and a person who pastes a picture does not want that address in a name box.
+     */
+    static boolean isText(String[] mimeTypes) {
+        if (mimeTypes == null) {
+            return false;
+        }
+        for (String type : mimeTypes) {
+            if ("text/plain".equals(type) || "text/html".equals(type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The text of a clip, cut to {@code max} units; null when there is none (nothing on the clipboard, or an empty text). */
     static String tidy(CharSequence clip, int max) {
         if (clip == null || clip.length() == 0 || max <= 0) {

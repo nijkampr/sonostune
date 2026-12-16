@@ -236,12 +236,13 @@ impl PhoneVoice for AndroidPhone {
 }
 
 impl sonostune::app::phone_text::PhoneText for AndroidPhone {
-    fn copy(&self, text: &str) {
-        // the text goes to Java and nowhere else: it is never logged
+    fn copy(&self, text: &str) -> bool {
+        // the text goes to Java and nowhere else: it is never logged. A call that failed is not a copy.
         self.call("copy text", |env, bridge| {
             let text = JObject::from(JString::from_str(env, text)?);
-            env.call_static_method(bridge, jni_str!("copyText"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&text)]).map(|_| ())
-        });
+            env.call_static_method(bridge, jni_str!("copyText"), jni_sig!("(Ljava/lang/String;)Z"), &[JValue::Object(&text)])?.z()
+        })
+        .unwrap_or(false)
     }
 
     fn paste(&self) -> Option<String> {

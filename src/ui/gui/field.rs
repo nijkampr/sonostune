@@ -184,34 +184,68 @@ pub fn items(text: &str, sel: (usize, usize)) -> Vec<Item> {
     out
 }
 
-/// What an item did: the text that went to the clipboard, and the selection afterwards.
+/// Why an item did not do what it was asked: said in the menu, in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Note {
+    /// The phone's clipboard did not take the copy. A Cut left the text where it was.
+    NotCopied,
+    /// A Paste found no text on the clipboard.
+    NoText,
+}
+
+impl Note {
+    fn text(self) -> String {
+        match self {
+            Note::NotCopied => msg!("window-text-not-copied"),
+            Note::NoText => msg!("window-text-no-paste"),
+        }
+    }
+}
+
+/// What an item did: why it did not work (if so), and the selection afterwards.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Done {
-    pub copied: Option<String>,
+    pub note: Option<Note>,
     pub sel: (usize, usize),
 }
 
-/// Do one item of the menu on `text`. `clipboard` is asked only for Paste.
-pub fn run(item: Item, text: &mut String, sel: (usize, usize), limit: Option<usize>, clipboard: impl FnOnce() -> Option<String>) -> Done {
+/// Do one item of the menu on `text`. `paste` is asked only for Paste, `copy` only for Copy and Cut, and says whether the phone took the text:
+/// a Cut takes the text out of the box only when it did.
+pub fn run(item: Item, text: &mut String, sel: (usize, usize), limit: Option<usize>, paste: impl FnOnce() -> Option<String>, copy: impl FnOnce(&str) -> bool) -> Done {
     let n = text.chars().count();
     let (a, b) = (sel.0.min(sel.1).min(n), sel.0.max(sel.1).min(n));
     let chosen: String = text.chars().skip(a).take(b - a).collect();
     match item {
-        Item::Copy => Done { copied: (!chosen.is_empty()).then_some(chosen), sel: (a, b) },
+        Item::Copy => Done { note: (!chosen.is_empty() && !copy(&chosen)).then_some(Note::NotCopied), sel: (a, b) },
         Item::Cut => {
+            if !chosen.is_empty() && !copy(&chosen) {
+                return Done { note: Some(Note::NotCopied), sel: (a, b) };
+            }
             let sel = apply(text, &Edit { from: a, to: b, with: String::new(), sel: (a, a) }, limit);
-            Done { copied: (!chosen.is_empty()).then_some(chosen), sel }
+            Done { note: None, sel }
         }
         Item::Paste => {
-            let pasted: String = phone_text::one_line(&clipboard().unwrap_or_default()).chars().take(phone_text::LONGEST_PASTE).collect();
+            let pasted: String = phone_text::one_line(&paste().unwrap_or_default()).chars().take(phone_text::LONGEST_PASTE).collect();
             if pasted.is_empty() {
-                return Done { copied: None, sel: (a, b) };
+                return Done { note: Some(Note::NoText), sel: (a, b) };
             }
             let end = a + pasted.chars().count();
             let sel = apply(text, &Edit { from: a, to: b, with: pasted, sel: (end, end) }, limit);
-            Done { copied: None, sel }
+            Done { note: None, sel }
         }
-        Item::SelectAll => Done { copied: None, sel: (0, n) },
+        Item::SelectAll => Done { note: None, sel: (0, n) },
+    }
+}
+
+/// Put `text` on the clipboard and say whether it got there. On a phone that is Android's clipboard (the window library has none there);
+/// on a computer it is the window's own, which cannot fail from here.
+pub(super) fn copy(ctx: &egui::Context, text: &str) -> bool {
+    match phone() {
+        Some(phone) => phone.copy(text),
+        None => {
+            ctx.copy_text(text.to_string());
+            true
+        }
     }
 }
 
@@ -232,6 +266,10 @@ fn phone() -> Option<std::sync::Arc<dyn PhoneText>> {
 /// The selection the menu of a box works on while it is open.
 #[derive(Clone, Copy)]
 struct MenuSelection((usize, usize));
+
+/// What the last item of the open menu could not do, kept with the menu so it is said under the items.
+#[derive(Clone, Copy)]
+struct MenuNote(Note);
 
 fn set_selection(ctx: &egui::Context, id: egui::Id, sel: (usize, usize)) {
     let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
@@ -293,24 +331,31 @@ impl egui::Widget for Line<'_> {
             let shown = egui::Popup::context_menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 let sel = ctx.data_mut(|d| d.get_temp::<MenuSelection>(id)).map_or_else(|| selection(&ctx, id, n), |m| m.0);
                 ctx.data_mut(|d| d.insert_temp(id, MenuSelection(sel)));
+                if let Some(note) = ctx.data_mut(|d| d.get_temp::<MenuNote>(id)) {
+                    ui.label(egui::RichText::new(note.0.text()).size(12.0));
+                }
                 for item in items(text, sel) {
                     let button = egui::Button::new(item.label()).min_size(egui::vec2(160.0, super::phone::TOUCH));
                     if ui.add(button).clicked() {
-                        let done = run(item, text, sel, limit, || phone.paste());
-                        if let Some(copied) = done.copied {
-                            ctx.copy_text(copied);
-                        }
+                        let done = run(item, text, sel, limit, || phone.paste(), |t| phone.copy(t));
+                        ctx.data_mut(|d| match done.note {
+                            Some(note) => { d.insert_temp(id, MenuNote(note)); }
+                            None => d.remove::<MenuNote>(id),
+                        });
                         set_selection(&ctx, id, done.sel);
                         ctx.data_mut(|d| d.insert_temp(id, MenuSelection(done.sel)));
                         response.request_focus();
-                        if item != Item::SelectAll {
+                        if item != Item::SelectAll && done.note.is_none() {
                             ui.close();
                         }
                     }
                 }
             });
             if shown.is_none() {
-                ctx.data_mut(|d| d.remove::<MenuSelection>(id));
+                ctx.data_mut(|d| {
+                    d.remove::<MenuSelection>(id);
+                    d.remove::<MenuNote>(id);
+                });
             }
         }
         response
@@ -340,13 +385,15 @@ mod tests {
         kind: Kind,
         /// What the window asked to copy, in order.
         copied: Vec<String>,
+        /// The text the box held when the button under it was clicked.
+        pressed_with: Option<String>,
     }
 
     const AT: egui::Pos2 = egui::pos2(40.0, 20.0);
 
     impl Page {
         fn new(text: &str) -> Page {
-            let mut page = Page { window: narrow::Window::new(), text: text.to_string(), entered: false, limit: None, kind: Kind::Text, copied: Vec::new() };
+            let mut page = Page { window: narrow::Window::new(), text: text.to_string(), entered: false, limit: None, kind: Kind::Text, copied: Vec::new(), pressed_with: None };
             page.frame(vec![egui::Event::PointerMoved(AT)]);
             page.frame(vec![tap(AT, true, egui::PointerButton::Primary)]);
             page.frame(vec![tap(AT, false, egui::PointerButton::Primary)]);
@@ -355,7 +402,7 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) -> narrow::Frame {
-            let Page { window, text, entered, limit, kind, copied } = self;
+            let Page { window, text, entered, limit, kind, copied, pressed_with } = self;
             window.frame(events, &mut |ui| {
                 let mut line = Line::new(text).id_salt("name").kind(*kind);
                 if let Some(limit) = limit {
@@ -363,6 +410,10 @@ mod tests {
                 }
                 let field = ui.add(line);
                 copied.extend(ui.ctx().output(|o| o.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect::<Vec<_>>()));
+                // a button under the box, like "say it" or "save this sound": it reads the box's text in the turn it is clicked
+                if ui.button("Press").clicked() {
+                    *pressed_with = Some(text.clone());
+                }
                 if *entered || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                     *entered = true;
                 }
@@ -379,6 +430,19 @@ mod tests {
         fn selection(&self) -> (usize, usize) {
             selection(self.window.context(), self.id(), self.text.chars().count())
         }
+    }
+
+    #[test]
+    fn a_tap_on_a_button_in_the_same_turn_as_the_last_letter_finds_the_letter_in_the_box() {
+        let mut page = Page::new("Quie");
+        let id = page.id();
+        let frame = page.frame(vec![]);
+        let at = frame.words.iter().find(|(_, t)| t == "Press").expect("the button is drawn").0.center();
+        page.frame(vec![egui::Event::PointerMoved(at)]);
+        // the keyboard's last letter arrives in the turn of the tap (the buffer is read before the turn: see `Keyboard::feed`)
+        ime::send_edit(page.window.context(), id, Edit { from: 4, to: 4, with: "t".into(), sel: (5, 5) });
+        page.frame(vec![tap(at, true, egui::PointerButton::Primary), tap(at, false, egui::PointerButton::Primary)]);
+        assert_eq!(page.pressed_with.as_deref(), Some("Quiet"), "the button saw the text without the last letter");
     }
 
     #[test]
@@ -473,49 +537,82 @@ mod tests {
         assert_eq!(items("hello", (0, 5)), vec![Item::Cut, Item::Copy, Item::Paste]);
     }
 
+    /// The copy of a test: keeps what it was given, and says `took`.
+    fn keep(into: &std::cell::RefCell<Vec<String>>, took: bool) -> impl FnOnce(&str) -> bool + '_ {
+        move |t| {
+            into.borrow_mut().push(t.to_string());
+            took
+        }
+    }
+
     #[test]
     fn copy_cut_paste_and_select_all_on_a_text() {
         let nothing = || -> Option<String> { panic!("the clipboard is only read for a paste") };
+        let never = |_: &str| -> bool { panic!("nothing is copied for this") };
+        let got = std::cell::RefCell::new(Vec::new());
         let mut text = "hello world".to_string();
-        assert_eq!(run(Item::Copy, &mut text, (0, 5), None, nothing), Done { copied: Some("hello".into()), sel: (0, 5) });
+        assert_eq!(run(Item::Copy, &mut text, (0, 5), None, nothing, keep(&got, true)), Done { note: None, sel: (0, 5) });
         assert_eq!(text, "hello world");
-        assert_eq!(run(Item::Cut, &mut text, (5, 11), None, nothing), Done { copied: Some(" world".into()), sel: (5, 5) });
+        assert_eq!(run(Item::Cut, &mut text, (5, 11), None, nothing, keep(&got, true)), Done { note: None, sel: (5, 5) });
         assert_eq!(text, "hello");
-        assert_eq!(run(Item::SelectAll, &mut text, (1, 1), None, nothing).sel, (0, 5));
-        let done = run(Item::Paste, &mut text, (0, 5), None, || Some("a\nb".to_string()));
+        assert_eq!(*got.borrow(), vec!["hello".to_string(), " world".to_string()]);
+        assert_eq!(run(Item::SelectAll, &mut text, (1, 1), None, nothing, never).sel, (0, 5));
+        let done = run(Item::Paste, &mut text, (0, 5), None, || Some("a\nb".to_string()), never);
         assert_eq!((text.as_str(), done.sel), ("a b", (3, 3)));
-        assert_eq!(done.copied, None);
+        assert_eq!(done.note, None);
+    }
+
+    #[test]
+    fn a_cut_the_phone_would_not_copy_leaves_the_text_in_the_box_and_says_so() {
+        let got = std::cell::RefCell::new(Vec::new());
+        let mut text = "hello world".to_string();
+        let done = run(Item::Cut, &mut text, (0, 5), None, || None, keep(&got, false));
+        assert_eq!(text, "hello world", "the words are not lost when they are not on the clipboard");
+        assert_eq!(done, Done { note: Some(Note::NotCopied), sel: (0, 5) });
+        let done = run(Item::Copy, &mut text, (0, 5), None, || None, keep(&got, false));
+        assert_eq!((done.note, text.as_str()), (Some(Note::NotCopied), "hello world"));
     }
 
     #[test]
     fn a_paste_with_lines_is_one_line_inside_the_limit_and_an_empty_clipboard_pastes_nothing() {
+        let never = |_: &str| -> bool { panic!("nothing is copied for a paste") };
         let mut text = "ab".to_string();
-        run(Item::Paste, &mut text, (1, 1), Some(6), || Some("1\r\n2\n3\n4".to_string()));
+        run(Item::Paste, &mut text, (1, 1), Some(6), || Some("1\r\n2\n3\n4".to_string()), never);
         assert_eq!(text, "a1 2 b".to_string().chars().take(6).collect::<String>());
         let mut text = "ab".to_string();
-        assert_eq!(run(Item::Paste, &mut text, (1, 1), None, || None).sel, (1, 1));
-        assert_eq!(run(Item::Paste, &mut text, (1, 1), None, || Some(String::new())).sel, (1, 1));
+        let none = run(Item::Paste, &mut text, (1, 1), None, || None, never);
+        assert_eq!((none.sel, none.note), ((1, 1), Some(Note::NoText)));
+        assert_eq!(run(Item::Paste, &mut text, (1, 1), None, || Some(String::new()), never).sel, (1, 1));
         assert_eq!(text, "ab");
         let mut text = String::new();
-        run(Item::Paste, &mut text, (0, 0), None, || Some("x".repeat(phone_text::LONGEST_PASTE + 50)));
+        run(Item::Paste, &mut text, (0, 0), None, || Some("x".repeat(phone_text::LONGEST_PASTE + 50)), never);
         assert_eq!(text.chars().count(), phone_text::LONGEST_PASTE);
     }
 
     #[test]
     fn copy_of_nothing_copies_nothing() {
+        let never = |_: &str| -> bool { panic!("nothing is selected, so nothing is copied") };
         let mut text = "hello".to_string();
-        assert_eq!(run(Item::Copy, &mut text, (2, 2), None, || None).copied, None);
-        assert_eq!(run(Item::Cut, &mut text, (2, 2), None, || None).copied, None);
+        assert_eq!(run(Item::Copy, &mut text, (2, 2), None, || None, never).note, None);
+        assert_eq!(run(Item::Cut, &mut text, (2, 2), None, || None, never).note, None);
         assert_eq!(text, "hello");
     }
 
-    /// A clipboard in memory.
-    #[derive(Default)]
-    struct Clip(std::sync::Mutex<Option<String>>, std::sync::atomic::AtomicUsize);
+    /// A clipboard in memory. `takes` is false for a clipboard that refuses.
+    struct Clip(std::sync::Mutex<Option<String>>, std::sync::atomic::AtomicUsize, bool);
+
+    impl Default for Clip {
+        fn default() -> Self {
+            Clip(Default::default(), Default::default(), true)
+        }
+    }
 
     impl PhoneText for Clip {
-        fn copy(&self, text: &str) {
-            *self.0.lock().unwrap() = Some(text.to_string());
+        fn copy(&self, text: &str) -> bool {
+            if self.2 {
+                *self.0.lock().unwrap() = Some(text.to_string());
+            }
+            self.2
         }
         fn paste(&self) -> Option<String> {
             self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -562,17 +659,54 @@ mod tests {
         let frame = page.frame(vec![tap(AT, false, egui::PointerButton::Secondary)]);
         assert!(!frame.words.iter().any(|(_, t)| t == "Copy"), "nothing is selected yet");
         press(&mut page, "Select all");
-        // the copy goes out as egui's own copy command, which the window hands to the phone (see `Shared::ui`)
         press(&mut page, "Copy");
-        assert_eq!(page.copied, vec!["hello world".to_string()]);
+        assert_eq!(clip.0.lock().unwrap().clone(), Some("hello world".to_string()));
         assert_eq!(page.text, "hello world", "Copy leaves the text alone");
         page.frame(vec![tap(AT, true, egui::PointerButton::Secondary)]);
         page.frame(vec![tap(AT, false, egui::PointerButton::Secondary)]);
         press(&mut page, "Select all");
         press(&mut page, "Cut");
         TEST_PHONE.with(|p| *p.borrow_mut() = None);
-        assert_eq!(page.copied.len(), 2);
         assert_eq!(page.text, "");
+    }
+
+    #[test]
+    fn a_menu_whose_clipboard_refuses_says_so_and_a_cut_keeps_the_words() {
+        let clip = std::sync::Arc::new(Clip(Default::default(), Default::default(), false));
+        TEST_PHONE.with(|p| *p.borrow_mut() = Some(clip.clone()));
+        let mut page = Page::new("hello world");
+        page.frame(vec![tap(AT, true, egui::PointerButton::Secondary)]);
+        page.frame(vec![tap(AT, false, egui::PointerButton::Secondary)]);
+        press(&mut page, "Select all");
+        press(&mut page, "Cut");
+        let frame = page.frame(vec![]);
+        TEST_PHONE.with(|p| *p.borrow_mut() = None);
+        assert_eq!(page.text, "hello world");
+        assert!(frame.words.iter().any(|(_, t)| *t == msg!("window-text-not-copied")), "{:?}", frame.words);
+    }
+
+    #[test]
+    fn a_paste_with_no_text_on_the_clipboard_says_so() {
+        let clip = std::sync::Arc::new(Clip::default());
+        TEST_PHONE.with(|p| *p.borrow_mut() = Some(clip.clone()));
+        let mut page = Page::new("");
+        page.frame(vec![tap(AT, true, egui::PointerButton::Secondary)]);
+        page.frame(vec![tap(AT, false, egui::PointerButton::Secondary)]);
+        press(&mut page, "Paste");
+        let frame = page.frame(vec![]);
+        TEST_PHONE.with(|p| *p.borrow_mut() = None);
+        assert_eq!(page.text, "");
+        assert!(frame.words.iter().any(|(_, t)| *t == msg!("window-text-no-paste")), "{:?}", frame.words);
+    }
+
+    #[test]
+    fn the_copy_helper_says_whether_it_worked() {
+        let ctx = egui::Context::default();
+        assert!(copy(&ctx, "on a computer it goes to the window's clipboard"));
+        let clip = std::sync::Arc::new(Clip(Default::default(), Default::default(), false));
+        TEST_PHONE.with(|p| *p.borrow_mut() = Some(clip.clone()));
+        assert!(!copy(&ctx, "x"));
+        TEST_PHONE.with(|p| *p.borrow_mut() = None);
     }
 
     #[test]

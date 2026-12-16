@@ -517,15 +517,17 @@ long_press_box() {
   x=$(( ($1 + $3) / 2 )); y=$(( ($2 + $4) / 2 ))
   adb shell input swipe "$x" "$y" "$x" "$y" 1500
 }
-# ime_input_type: the type of the box the keyboard was last started for, as the keyboard logs it (the number after "inputType=0x"), or
-# nothing when this keyboard words its log differently. The dumpsys report also lists older boxes, so it is not read.
-ime_input_type() { adb logcat -d 2>/dev/null | tr -d '\r' | grep 'onStartInputView(EditorInfo{inputType=0x' | tail -n 1 | grep -o 'inputType=0x[0-9a-fA-F]*' | sed 's/inputType=0x//'; }
+# mark_now: remember the phone's clock before a tap, so that a line the keyboard logs for an earlier box is not mistaken for the box that was tapped
+mark_now() { MARK=$(adb shell date '+%m-%d %H:%M:%S.000' | tr -d '\r'); }
+# ime_input_type: the type of the box the keyboard was last started for after the mark, as the keyboard logs it (the number after "inputType=0x"),
+# or nothing when it logged none since the mark (or words its log differently). The dumpsys report also lists older boxes, so it is not read.
+ime_input_type() { adb logcat -d -T "${MARK:-01-01 00:00:00.000}" 2>/dev/null | tr -d '\r' | grep 'onStartInputView(EditorInfo{inputType=0x' | tail -n 1 | grep -o 'inputType=0x[0-9a-fA-F]*' | sed 's/inputType=0x//'; }
 # menu_has <word>: a long press on the box, then the menu shows that word
 menu_has() { long_press_box && sleep 1 && has_control "$1"; }
 # input_type_has <mask-in-hex> <value-in-hex>: the keyboard's box type has exactly these bits under the mask. Says so (and passes) when the system does not report one.
 input_type_has() {
   got=$(ime_input_type)
-  if [ -z "$got" ]; then echo "NOTE: the keyboard did not log its box type; the type is covered by the unit tests only"; return 0; fi
+  if [ -z "$got" ]; then echo "NOTE: the keyboard logged no box type after the tap; the type is covered by the unit tests only"; return 0; fi
   [ $(( 0x$got & 0x$1 )) -eq $(( 0x$2 )) ]
 }
 # upright, and the phone does not turn by itself while the test runs
@@ -542,6 +544,7 @@ adb exec-out screencap -p > "$OUT/address-screen.png" 2>/dev/null || true
 cp "$OUT/ui.xml" "$OUT/ui-address-screen.xml"
 
 # Keyboard: tap the box, the keyboard comes up, digits, a dot and a colon arrive, backspace takes one away
+mark_now
 wait_for 30 "the address box is tapped" tap_box
 wait_for 30 "the keyboard came up after tapping the address box" ime_shown
 adb exec-out screencap -p > "$OUT/keyboard.png" 2>/dev/null || true
@@ -767,6 +770,7 @@ box_is() { [ "$(box_text)" = "$1" ]; }
 own_profile_by_menu() {
   name=$1
   wait_for 90 "there is no $name on Sound before it is saved (the list is in view, with no Remove $name)" quiet_absent "$name"
+  mark_now
   wait_for 90 "the name box is tapped" seek_far "@edittext"
   sleep 2
   # the name box asks for a message keyboard: text class, a capital at the start of a sentence, corrections on (#311)

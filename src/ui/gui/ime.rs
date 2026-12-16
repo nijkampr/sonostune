@@ -92,9 +92,26 @@ pub struct Mirror {
     buffer: View,
     /// The buffer is not what it should be (the keyboard reached into the guard, or a line break was turned into a space): put it right on the next turn.
     resync: bool,
+    /// Until when a buffer without the guard is a reset (see `distrust`).
+    distrust_until: Option<std::time::Instant>,
 }
 
+/// How long after our own restart of the keyboard, a turn of the screen or the window coming back, an empty or guardless buffer is read as
+/// "the keyboard's buffer was reset" and not as "the person selected everything and deleted it".
+pub const DISTRUST: std::time::Duration = std::time::Duration::from_millis(2500);
+
 impl Mirror {
+    /// Something that can reset the keyboard's buffer behind our back just happened (we restarted the keyboard, the screen turned, the
+    /// window came back to the front). For a short while a buffer that has lost its guard is a reset: the box is put in it again and
+    /// is not emptied. A person cannot select all and delete within that time, and outside it they can.
+    pub fn distrust(&mut self, for_: std::time::Duration) {
+        self.distrust_until = Some(std::time::Instant::now() + for_);
+    }
+
+    fn distrusting(&self) -> bool {
+        self.distrust_until.is_some_and(|t| std::time::Instant::now() < t)
+    }
+
     /// The box the buffer was last set for.
     pub fn id(&self) -> Option<u64> {
         self.id
@@ -114,6 +131,11 @@ impl Mirror {
             self.boxed = now.clone();
             self.buffer = now.clone();
             return Move::Push(now.clone());
+        }
+        if self.distrusting() && !raw.text.starts_with(GUARD) {
+            // the buffer lost its guard (it is empty, or only part of it is left) just after something that resets it: that is a reset, the box is right
+            self.buffer = self.boxed.clone();
+            return Move::Push(self.boxed.clone());
         }
         let was = format!("{GUARD}{}", self.buffer.text);
         let same_text = raw.text == was;
@@ -223,12 +245,15 @@ pub struct Keyboard {
     kind: Option<Kind>,
     /// When the keyboard last changed something, or a box took the focus.
     changed: std::time::Instant,
+    /// Whether the window had the focus on the last turn, and how wide it was: a window that comes back, or turns, may find the buffer reset.
+    focused: bool,
+    width: f32,
 }
 
 #[cfg(target_os = "android")]
 impl Keyboard {
     pub fn new(app: android_activity::AndroidApp) -> Self {
-        let keyboard = Keyboard { app, mirror: Mirror::default(), kind: None, changed: std::time::Instant::now() };
+        let keyboard = Keyboard { app, mirror: Mirror::default(), kind: None, changed: std::time::Instant::now(), focused: true, width: 0.0 };
         keyboard.set(&View::default());
         keyboard
     }
@@ -262,6 +287,11 @@ impl Keyboard {
             self.kind = None;
             return;
         };
+        let (focused, width) = ctx.input(|i| (i.focused, i.content_rect().width()));
+        if (focused && !self.focused) || (self.width != 0.0 && (width - self.width).abs() > 1.0) {
+            self.mirror.distrust(DISTRUST);
+        }
+        (self.focused, self.width) = (focused, width);
         let state = self.app.text_input_state();
         let raw = raw_of(state.text, state.selection.start, state.selection.end);
         let before = self.mirror_id();
@@ -278,6 +308,8 @@ impl Keyboard {
                 if moved {
                     if let Some(phone) = crate::app::phone_text::phone() {
                         phone.restart_keyboard();
+                        // the restart may hand the keyboard a new, empty buffer; ours is put in it again, not read as an emptied box
+                        self.mirror.distrust(DISTRUST);
                     }
                 }
                 self.changed = std::time::Instant::now();
@@ -555,6 +587,38 @@ mod tests {
         assert_eq!(poll_after(BUSY_FOR - Duration::from_millis(1)), Duration::from_millis(100));
         assert_eq!(poll_after(BUSY_FOR), Duration::from_millis(500));
         assert_eq!(poll_after(Duration::from_secs(3600)), Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_buffer_reset_after_a_restart_is_filled_again_and_does_not_empty_the_box() {
+        let reset = Raw { text: String::new(), from: 0, to: 0 };
+        let mut p = Pair::focused("hello", 5);
+        // our own restart, a turn of the screen or the window coming back: the keyboard may hand us an empty buffer
+        p.mirror.distrust(std::time::Duration::from_secs(60));
+        assert_eq!(p.turn(&reset), Move::Push(view("hello", 5)), "the box is put back in the buffer");
+        assert_eq!(p.boxed.text, "hello", "and is not emptied");
+        // a buffer that kept only some of the guard is a reset too
+        p.mirror.distrust(std::time::Duration::from_secs(60));
+        let part = Raw { text: " ".repeat(4), from: 4, to: 4 };
+        assert_eq!(p.turn(&part), Move::Push(view("hello", 5)));
+        // the keyboard still works inside that time: a typed letter is an edit
+        let typed = keyboard_replaces(&p.boxed, 5, 5, "!");
+        assert!(matches!(p.turn(&typed), Move::Edit(_)));
+        assert_eq!(p.boxed.text, "hello!");
+    }
+
+    #[test]
+    fn a_person_who_selects_everything_and_deletes_it_still_empties_the_box() {
+        let mut p = Pair::focused("hello", 5);
+        // no restart just now: the keyboard's empty buffer is the person's doing
+        let gone = Raw { text: String::new(), from: 0, to: 0 };
+        assert!(matches!(p.turn(&gone), Move::Edit(_)));
+        assert_eq!(p.boxed.text, "");
+        // and a distrust that has run out does not stop it either
+        let mut p = Pair::focused("hello", 5);
+        p.mirror.distrust(std::time::Duration::ZERO);
+        assert!(matches!(p.turn(&gone), Move::Edit(_)));
+        assert_eq!(p.boxed.text, "");
     }
 
     #[test]

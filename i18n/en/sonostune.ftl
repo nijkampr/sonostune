@@ -5441,3 +5441,13 @@ window-text-cut = Cut
 window-text-copy = Copy
 window-text-paste = Paste
 window-text-select-all = Select all
+
+# --- when the phone's clipboard would not take a copy, or has no text to paste
+# Shown in the menu of a text box after Copy or Cut did not reach the phone's clipboard. The text stays in the box.
+window-text-not-copied = Could not copy. Nothing was cut. Try again.
+# Shown in the menu of a text box after Paste when the clipboard holds no text (it is empty, or holds a picture or a file).
+window-text-no-paste = There is no text on the clipboard to paste.
+# Shown under the copy button of the system check when the phone's clipboard would not take the report.
+window-check-not-copied = The report could not be copied. Tap "copy report" to try again.
+# { $name } is the name of a profile. Shown when the phone's clipboard would not take the shared profile.
+window-share-not-copied = Could not copy '{ $name }'. Tap its share button to try again.

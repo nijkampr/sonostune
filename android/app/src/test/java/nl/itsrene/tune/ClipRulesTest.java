@@ -1,7 +1,9 @@
 package nl.itsrene.tune;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -42,5 +44,16 @@ public class ClipRulesTest {
     @Test
     public void accentsAndTextAreKept() {
         assertEquals("café über", ClipRules.tidy("café über", 50));
+    }
+
+    @Test
+    public void onlyAClipThatSaysTextIsPasted() {
+        assertTrue(ClipRules.isText(new String[] {"text/plain"}));
+        assertTrue(ClipRules.isText(new String[] {"text/html", "text/plain"}));
+        // a picture, a file and a list of addresses are not text: their "text" would be a content:// address
+        assertFalse(ClipRules.isText(new String[] {"image/png"}));
+        assertFalse(ClipRules.isText(new String[] {"text/uri-list"}));
+        assertFalse(ClipRules.isText(new String[] {}));
+        assertFalse(ClipRules.isText(null));
     }
 }

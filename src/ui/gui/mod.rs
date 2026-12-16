@@ -282,7 +282,7 @@ impl eframe::App for Shared {
         // egui-winit has no clipboard on Android: what the window asked to copy goes to the phone's (never logged)
         if let Some(phone) = crate::app::phone_text::phone() {
             for text in ui.ctx().output(|o| o.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect::<Vec<_>>()) {
-                phone.copy(&text);
+                let _ = phone.copy(&text);
             }
         }
     }

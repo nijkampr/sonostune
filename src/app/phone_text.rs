@@ -8,9 +8,9 @@ use std::sync::{Arc, OnceLock};
 
 /// What the phone does for the text boxes.
 pub trait PhoneText: Send + Sync {
-    /// Put `text` on the phone's clipboard.
-    fn copy(&self, text: &str);
-    /// The text on the phone's clipboard, or None when there is none. Android tells the person each time an app reads the clipboard,
+    /// Put `text` on the phone's clipboard. True only when the phone took it: a caller says "copied" and cuts text out of a box on that.
+    fn copy(&self, text: &str) -> bool;
+    /// The text on the phone's clipboard, or None when there is none (nothing on it, or something that is not text, like a picture). Android tells the person each time an app reads the clipboard,
     /// so this is asked only when the person asked to paste.
     fn paste(&self) -> Option<String>;
     /// Make the keyboard read the box again: its type changed, or another box took the focus.

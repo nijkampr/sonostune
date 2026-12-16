@@ -4051,14 +4051,15 @@ impl Session {
             let made = share::export_code(&*store(), &name);
             self.status = Some(Status::action(match made {
                 Ok(shared) => {
-                    ui.ctx().copy_text(shared.text.clone());
+                    let copied = super::field::copy(ui.ctx(), &shared.text);
                     self.shared_text = shared.text;
                     self.shared_code = Some((name.clone(), shared.code));
-                    Ok(msg!("window-share-copied", name = name.as_str()))
+                    // "copied" only when the clipboard took it: the text stays on the screen either way
+                    if copied { Ok(msg!("window-share-copied", name = name.as_str())) } else { Err(msg!("window-share-not-copied", name = name.as_str())) }
                 }
                 Err(e) => match share::export(&*store(), &name) {
                     Ok(text) => {
-                        ui.ctx().copy_text(text.clone());
+                        super::field::copy(ui.ctx(), &text);
                         self.shared_text = text;
                         self.shared_code = None;
                         Err(e.to_string())
