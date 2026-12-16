@@ -23,6 +23,13 @@ fn android_main(app: AndroidApp) {
     // Settings live in the app's own folder. Set this before anything reads it.
     if let Some(dir) = app.internal_data_path() {
         std::env::set_var("SONOSTUNE_CONFIG", dir.join("sonostune"));
+        // Temporary files (the spoken message's sound file) go in the app's own folder: the system's default, /data/local/tmp,
+        // is not ours to write to. A run that was killed left its folder behind: take it away before any new one is made.
+        let tmp = dir.join("tmp");
+        if std::fs::create_dir_all(&tmp).is_ok() {
+            std::env::set_var("TMPDIR", &tmp);
+            sonostune::ui::gui::clear_temporary_leftovers(&tmp);
+        }
     }
     if let Err(e) = sonostune::ui::gui::run_android(app) {
         log::error!("{e}");

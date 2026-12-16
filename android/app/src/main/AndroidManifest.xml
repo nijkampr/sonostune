@@ -28,6 +28,18 @@
     <!-- ClockWatcher: set the alarm again after the phone starts (the system forgets alarms when it is off). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Say something (#307): Speech holds a partial wake lock and a Wi-Fi lock while a message plays and the music is put back, so the speaker can
+         still fetch the file and everything comes back with the screen off. Held for a message only, and let go after three minutes at the most. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Say something (#307): since Android 11 an app sees only the apps it names. The phone's text to speech engines answer this action, so
+         Speech.engine can find them and TextToSpeech can start one. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <!-- Writing a profile to an NFC tag (#145), and reading one. Phones without NFC can still install the app: the window then shows nothing about tags. -->
     <uses-permission android:name="android.permission.NFC" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
