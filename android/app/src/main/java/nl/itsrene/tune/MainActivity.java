@@ -16,6 +16,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.window.OnBackInvokedDispatcher;
@@ -327,7 +328,25 @@ public class MainActivity extends GameActivity {
 
     /** The phone's own switch for animations: the animator duration scale is 0 when they are off. */
     private boolean animationsAllowed() {
-        return Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f;
+        return MotionRules.animationsAllowed(Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f));
+    }
+
+    private static long lastTickMs = -1;
+
+    /**
+     * A short tick from the phone's own touch feedback, for the window's controls (#312). It goes through the view, so the phone's setting for touch
+     * feedback decides and the app needs no VIBRATE permission. Called from the window's thread; the tick is given on the main thread.
+     */
+    static void tick() {
+        MainActivity window = current;
+        long now = SystemClock.elapsedRealtime();
+        synchronized (MainActivity.class) {
+            if (window == null || !MotionRules.tickDue(lastTickMs, now)) {
+                return;
+            }
+            lastTickMs = now;
+        }
+        window.runOnUiThread(() -> window.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK));
     }
 
     /** The text size was changed in the phone's settings. The activity is kept (the manifest lists fontScale), so the window follows it from here. */

@@ -22,6 +22,7 @@ mod keys;
 mod music;
 mod panel;
 mod phone;
+mod motion;
 mod phone_chrome;
 mod phone_more;
 mod phone_playing;
@@ -639,6 +640,8 @@ impl App {
         shell::set_chrome(&ctx, shell::Chrome { bar: false, mini: false });
         if phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone {
             phone::touch_spacing(ui.spacing_mut());
+            // the phone's controls move only when the phone allows it
+            motion::follow(&ctx);
         }
         // a tapped kept room has been checked: start with it, or drop it and carry on with the search
         if !matches!(self.phase, Phase::Searching(_)) {

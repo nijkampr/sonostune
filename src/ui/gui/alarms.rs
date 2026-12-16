@@ -327,7 +327,8 @@ impl Alarms {
             let on = a.enabled;
             let name = format!("{}, {}", a.time_words(), a.days().words());
             let tip = if on { msg!("window-alarm-turn-off-tip") } else { msg!("window-alarm-turn-on-tip") };
-            if w::switch_in_block(ui, &name, on).on_hover_text(tip).clicked() {
+            // two alarms can read the same (the same time and days): each switch has its own id, so one never takes over the other's movement
+            if ui.push_id(&a.id, |ui| w::switch_in_block(ui, &name, on)).inner.on_hover_text(tip).clicked() {
                 job = Some(Job::Set(a.id.clone(), !on));
             }
             let plays = alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref());
