@@ -2428,7 +2428,7 @@ fn tv_rule_and_lost_line() {
     let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &about).is_some());
     let frame = finger(&window, &mut app, TALL, &frame, &about).unwrap();
     let _ = finger(&window, &mut app, TALL, &frame, &msg!("window-profile-remove-it"));
-    if store.load_auto().unwrap().rules.iter().any(|r| *r == tv) || store.load_auto().unwrap().rules.len() != 1 {
+    if store.load_auto().unwrap().rules.contains(&tv) || store.load_auto().unwrap().rules.len() != 1 {
         problems.push("the TV rule was not removed alone".into());
     }
     // More says when the speaker is gone, and says nothing when it is there
