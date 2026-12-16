@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, epaint::StrokeKind, Color32, FocusDirection, Key, Pos2, Rect, Response, RichText, Role, Sense, Stroke, Vec2, WidgetInfo};
 
+use super::motion;
 use super::phone::TOUCH;
 use super::theme::{mono_sized, prose_sized, width_of, DIM, EDGE, INK, INK_2, LINE, MUTED, PAPER};
 use crate::i18n::msg;
@@ -22,6 +23,8 @@ const THUMB: Vec2 = egui::vec2(12.0, 28.0);
 const GAP: f32 = 10.0;
 /// A finger that moves less than this has not said yet whether it wants to slide the thumb or scroll the page.
 const SLOP: f32 = 6.0;
+/// How much the thumb grows while it is held, in points: wider and taller, still inside its row.
+const THUMB_GROWS: Vec2 = egui::vec2(2.0, 6.0);
 /// The mark at zero on a slider that has its zero in the middle.
 const ZERO_MARK: Vec2 = egui::vec2(2.0, 16.0);
 /// How far above the thumb the value stands while the thumb is held: a finger never covers it.
@@ -189,6 +192,8 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
         }
     }
     let mut grab = ui.data(|d| d.get_temp::<Grab>(thumb.id));
+    // where the finger holds the thumb in this frame, when it does
+    let mut following = None;
     if thumb.drag_started() {
         if let Some(at) = thumb.interact_pointer_pos() {
             grab = Some(Grab::Undecided { start: at, offset: at.x - x });
@@ -210,7 +215,11 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
                 other => other,
             };
             match state {
-                Grab::Slide { offset } => *value = value_at(at.x - offset, min, max, lay.left, lay.right),
+                Grab::Slide { offset } => {
+                    *value = value_at(at.x - offset, min, max, lay.left, lay.right);
+                    // the thumb is painted exactly under the finger, between the values too
+                    following = Some((at.x - offset).clamp(lay.left, lay.right));
+                }
                 // the page follows the finger point for point, with no easing that would make it lag behind
                 Grab::Scroll => ui.scroll_with_delta_animation(egui::vec2(0.0, scrolled.unwrap_or_else(|| thumb.drag_delta().y)), egui::style::ScrollAnimation::none()),
                 Grab::Undecided { .. } => {}
@@ -257,8 +266,30 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     }
 
     let held = matches!(ui.data(|d| d.get_temp::<Grab>(thumb.id)), Some(Grab::Slide { .. }));
-    let x = x_of(*value, min, max, lay.left, lay.right);
+    let target_x = x_of(*value, min, max, lay.left, lay.right);
     let shown = show(*value);
+    // what is painted: under the finger while it holds the thumb, and otherwise on its way to where the value is (the value itself, and
+    // the places that sense a press, are already the new ones)
+    let ctx = ui.ctx().clone();
+    let x = if held {
+        let at = following.unwrap_or(target_x);
+        motion::jump(&ctx, id.with("glide"), at);
+        at
+    } else {
+        motion::glide(&ctx, id.with("glide"), target_x, motion::QUICK)
+    };
+    let grow = motion::glide(&ctx, id.with("grow"), if held { 1.0 } else { 0.0 }, motion::BRIEF);
+    // a tick when the finger passes the mark at zero: once for each crossing, not for every shiver of the finger
+    if held && zero_in_the_middle(min, max) {
+        let key = thumb.id.with("zero");
+        let mut crossing = ui.data(|d| d.get_temp::<motion::Crossing>(key)).unwrap_or_default();
+        if crossing.moved(x - x_of(0, min, max, lay.left, lay.right)) {
+            motion::tick(&ctx);
+        }
+        ui.data_mut(|d| d.insert_temp(key, crossing));
+    } else {
+        ui.data_mut(|d| d.remove::<motion::Crossing>(thumb.id.with("zero")));
+    }
 
     // the header: the name at the left, the value at the right, in one style
     let painter = ui.painter();
@@ -277,9 +308,9 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
         painter.rect_filled(Rect::from_center_size(egui::pos2(origin, cy), ZERO_MARK), 0, MUTED);
     }
     // the thumb: white with a dark edge, whatever the finger does. Held, a ring stands around it.
-    let thumb_rect = Rect::from_center_size(egui::pos2(x, cy), THUMB);
-    if held {
-        painter.circle_stroke(thumb_rect.center(), 26.0, Stroke::new(2.0, EDGE));
+    let thumb_rect = Rect::from_center_size(egui::pos2(x, cy), THUMB + THUMB_GROWS * grow);
+    if grow > 0.0 {
+        painter.circle_stroke(thumb_rect.center(), motion::mix(16.0, 26.0, grow), Stroke::new(2.0, EDGE.gamma_multiply(grow)));
     }
     painter.rect(thumb_rect, 2, PAPER, Stroke::new(2.0, INK), StrokeKind::Outside);
     focus_ring(ui, &thumb, thumb_rect.expand(2.0));
@@ -334,7 +365,9 @@ fn step_button(ui: &egui::Ui, r: &Response, plus: bool, at_limit: bool) {
     let down = r.is_pointer_button_down_on();
     // at the end of the range the button stays where it is and only dims: the sign is MUTED instead of PAPER and the outline is the faint one
     let stroke = if at_limit { DIM } else if r.hovered() { MUTED } else { EDGE };
-    painter.rect(r.rect, 2, if down && !at_limit { LINE } else { INK }, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    // the ground gives a little when pressed, and comes back softly
+    let press = motion::glide(ui.ctx(), r.id.with("press"), if down && !at_limit { 1.0 } else { 0.0 }, motion::BRIEF);
+    painter.rect(r.rect, 2, INK.lerp_to_gamma(LINE, press), Stroke::new(1.0, stroke), StrokeKind::Inside);
     let sign = if at_limit { MUTED } else { PAPER };
     let c = r.rect.center();
     painter.rect_filled(Rect::from_center_size(c, egui::vec2(16.0, 2.0)), 0, sign);
@@ -372,10 +405,12 @@ fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Respon
     let track = Rect::from_center_size(egui::pos2(rect.right() - SWITCH.x / 2.0, line_y), SWITCH);
     let word = galley(ui, word(on), None);
     painter.galley(egui::pos2(track.left() - SIDE - word.size().x, line_y - word.size().y / 2.0), word, MUTED);
-    painter.rect(track, 2, if on { PAPER } else { INK }, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+    // the knob slides and the colour fades along (the word and the state a screen reader hears are the real ones at once)
+    let along = motion::glide(ui.ctx(), r.id.with("knob"), if on { 1.0 } else { 0.0 }, motion::QUICK);
+    painter.rect(track, 2, INK.lerp_to_gamma(PAPER, along), Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let knob = Vec2::splat(SWITCH.y - 8.0);
-    let knob_x = if on { track.right() - 4.0 - knob.x / 2.0 } else { track.left() + 4.0 + knob.x / 2.0 };
-    painter.rect_filled(Rect::from_center_size(egui::pos2(knob_x, track.center().y), knob), 1, if on { INK } else { MUTED });
+    let knob_x = motion::mix(track.left() + 4.0 + knob.x / 2.0, track.right() - 4.0 - knob.x / 2.0, along);
+    painter.rect_filled(Rect::from_center_size(egui::pos2(knob_x, track.center().y), knob), 1, MUTED.lerp_to_gamma(INK, along));
     if line {
         painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
     }
@@ -408,18 +443,32 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
     let rows = options.len().div_ceil(per_row);
     let per_row = options.len().div_ceil(rows.max(1)).max(1);
     let id = ui.make_persistent_id(("phone-choices", name));
+    // the mark is where the glide has it: between two choices on its way, and exactly on one at rest
+    let mark = motion::glide(ui.ctx(), id.with("mark"), selected as f32, motion::QUICK);
     let mut tapped = None;
     for (n, chunk) in options.chunks(per_row).enumerate() {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
         let each = width / chunk.len() as f32;
+        let seg_at = |k: usize| Rect::from_min_size(egui::pos2(rect.left() + k as f32 * each, rect.top()), egui::vec2(each, TOUCH));
+        let first = n * per_row;
+        // the choices first, then the mark over them (a choice's width is one step of the mark), then the words
+        for k in 0..chunk.len() {
+            ui.painter().rect(seg_at(k), 0, INK, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+        }
+        let (lo, hi) = (mark.max(first as f32), (mark + 1.0).min((first + chunk.len()) as f32));
+        if hi > lo {
+            let from = rect.left() + (lo - first as f32) * each;
+            ui.painter().rect(Rect::from_min_max(egui::pos2(from, rect.top()), egui::pos2(from + (hi - lo) * each, rect.bottom())), 0, PAPER, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+        }
         for (k, option) in chunk.iter().enumerate() {
-            let i = n * per_row + k;
-            let seg = Rect::from_min_size(egui::pos2(rect.left() + k as f32 * each, rect.top()), egui::vec2(each, TOUCH));
+            let i = first + k;
+            let seg = seg_at(k);
             let r = ui.interact(seg, id.with(i), Sense::click());
             let on = i == selected;
+            // the words go dark where the mark is under them and light where it is not
+            let under = (1.0 - (mark - i as f32).abs()).clamp(0.0, 1.0);
             let painter = ui.painter();
-            painter.rect(seg, 0, if on { PAPER } else { INK }, Stroke::new(1.0, EDGE), StrokeKind::Inside);
-            let g = galley(ui, word(option, if on { INK } else { PAPER }), Some((each - 2.0 * 4.0).max(8.0)));
+            let g = galley(ui, word(option, PAPER.lerp_to_gamma(INK, under)), Some((each - 2.0 * 4.0).max(8.0)));
             painter.galley(seg.center() - g.size() / 2.0, g, PAPER);
             focus_ring(ui, &r, seg);
             let enabled = ui.is_enabled();
@@ -452,7 +501,8 @@ pub fn profile_buttons(ui: &mut egui::Ui, names: &[String], per_row: usize) -> O
             let g = egui::WidgetText::from(prose_sized(name, 16.0).color(PAPER)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (each - 12.0).max(8.0), egui::TextStyle::Body);
             let cut = g.elided;
             let painter = ui.painter();
-            painter.rect(seg, 2, if r.is_pointer_button_down_on() { LINE } else { INK }, Stroke::new(1.0, if r.hovered() { MUTED } else { EDGE }), StrokeKind::Inside);
+            let press = motion::glide(ui.ctx(), r.id.with("press"), if r.is_pointer_button_down_on() { 1.0 } else { 0.0 }, motion::BRIEF);
+            painter.rect(seg, 2, INK.lerp_to_gamma(LINE, press), Stroke::new(1.0, if r.hovered() { MUTED } else { EDGE }), StrokeKind::Inside);
             painter.galley(seg.center() - g.size() / 2.0, g, PAPER);
             focus_ring(ui, &r, seg);
             let enabled = ui.is_enabled();
@@ -792,6 +842,10 @@ mod tests {
         /// The slider's row, as the last frame drew it.
         row: Rect,
         out: Option<egui::FullOutput>,
+        /// The time the next frame is drawn at, when a test drives the clock (see [Bench::go]).
+        time: Option<f64>,
+        /// Everything that senses a press in the last frame.
+        pressable: Vec<Rect>,
     }
 
     impl Bench {
@@ -801,12 +855,13 @@ mod tests {
             ctx.run_ui(RawInput::default(), |_| {}).textures_delta.clear();
             ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
             ctx.enable_accesskit();
-            Bench { ctx, width, value, changed: false, offset: 0.0, row: Rect::NOTHING, out: None }
+            Bench { ctx, width, value, changed: false, offset: 0.0, row: Rect::NOTHING, out: None, time: None, pressable: Vec::new() }
         }
 
         fn frame(&mut self, events: Vec<Event>) {
-            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(self.width, 600.0))), events, ..Default::default() };
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(self.width, 600.0))), events, time: self.time, ..Default::default() };
             let (mut value, mut changed, mut row, mut offset) = (self.value, false, self.row, self.offset);
+            let mut pressable = Vec::new();
             let mut out = self.ctx.run_ui(input, |ui| {
                 crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
                 let area = egui::ScrollArea::vertical().id_salt("page").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource::DRAG).show(ui, |ui| {
@@ -819,9 +874,11 @@ mod tests {
                     ui.add_space(2000.0);
                 });
                 offset = area.state.clamped_offset().y;
+                let layer = ui.layer_id();
+                pressable = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive()).map(|w| w.rect).collect::<Vec<_>>());
             });
             out.textures_delta.clear();
-            (self.value, self.row, self.offset) = (value, row, offset);
+            (self.value, self.row, self.offset, self.pressable) = (value, row, offset, pressable);
             // sticky: a change is announced in one frame and the next one is quiet again
             self.changed |= changed;
             self.out = Some(out);
@@ -1255,9 +1312,9 @@ mod tests {
         let count = |b: &Bench| b.text().iter().filter(|t| t.as_str() == "+3").count();
         assert_eq!(count(&b), 1, "above the row: once");
         let ring = |b: &Bench| b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).any(|s| matches!(s, Shape::Circle(c) if c.stroke.color == EDGE));
-        let thumb = |b: &Bench| b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).any(|s| matches!(s, Shape::Rect(r) if r.fill == PAPER && (r.rect.size() - THUMB).abs().max_elem() < 0.01 && r.stroke.color == INK));
+        let thumb = |b: &Bench, size: Vec2| b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).any(|s| matches!(s, Shape::Rect(r) if r.fill == PAPER && (r.rect.size() - size).abs().max_elem() < 0.01 && r.stroke.color == INK));
         assert!(!ring(&b));
-        assert!(thumb(&b), "white, 12 by 28, with a dark edge");
+        assert!(thumb(&b, THUMB), "white, 12 by 28, with a dark edge");
         let at = b.thumb();
         b.press(at);
         b.moved(egui::pos2(at.x + 1.0, at.y));
@@ -1269,7 +1326,7 @@ mod tests {
         assert!(held > 3);
         assert_eq!(b.text().iter().filter(|t| **t == text).count(), 2, "the row's value, and the one above the finger, written the same");
         assert!(ring(&b), "a ring in EDGE");
-        assert!(thumb(&b), "the thumb is white while it is held");
+        assert!(thumb(&b, THUMB + THUMB_GROWS), "the thumb is white while it is held, and a little bigger");
         assert!(!b.shapes().iter().any(|s| uses(s, ACCENT)), "no blue: blue only means that something is playing");
         let bubble = b.shapes().iter().flat_map(|s| match s { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).find_map(|s| match s { Shape::Text(t) if t.galley.text() == text && t.pos.y < b.row.top() - 20.0 => Some(t.pos), _ => None });
         assert!(bubble.is_some(), "the number above the finger stands above the row, not under the finger");
@@ -1490,7 +1547,7 @@ mod tests {
                 assert!(texts_of(&out2).iter().any(|t| t == word), "{width}: {word} is drawn");
             }
             assert!(out2.shapes.iter().all(|c| c.shape.visual_bounding_rect().right() <= width + 1.5), "{width}: nothing past the edge");
-            let boxes = out2.shapes.iter().flat_map(|c| match &c.shape { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).filter_map(|s| match s { Shape::Rect(r) if r.rect.height() == TOUCH => Some(r.rect), _ => None }).collect::<Vec<_>>();
+            let boxes = out2.shapes.iter().flat_map(|c| match &c.shape { Shape::Vec(v) => v.clone(), other => vec![other.clone()] }).filter_map(|s| match s { Shape::Rect(r) if r.rect.height() == TOUCH && r.fill == INK => Some(r.rect), _ => None }).collect::<Vec<_>>();
             assert_eq!(boxes.len(), 5, "{width}: five choices");
             assert!(boxes.iter().all(|r| r.width() >= 48.0), "{width}: each wide enough for a finger: {boxes:?}");
             assert!(out2.shapes.iter().all(|c| texts(&c.shape).iter().all(|t| !t.is_empty())));
@@ -1637,5 +1694,596 @@ mod tests {
         let (out, _) = in_window(400.0, vec![], &ctx, |ui| group_label(ui, "Speaker"));
         let nodes: Vec<accesskit::Node> = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
         assert!(nodes.iter().all(|n| n.role() != Role::Heading), "a screen is known by its one heading");
+    }
+
+    // movement (#312): what moves, how, and what stays still
+
+    mod moving {
+        use super::*;
+        use crate::ui::gui::motion;
+
+        fn rects(shape: &Shape, out: &mut Vec<egui::epaint::RectShape>) {
+            match shape {
+                Shape::Rect(r) => out.push(r.clone()),
+                Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
+                _ => {}
+            }
+        }
+
+        fn all_rects(out: &egui::FullOutput) -> Vec<egui::epaint::RectShape> {
+            let mut v = Vec::new();
+            out.shapes.iter().for_each(|c| rects(&c.shape, &mut v));
+            v
+        }
+
+        /// The rectangle of the thumb: white with a dark edge of 2.
+        fn thumb_of(out: &egui::FullOutput) -> Rect {
+            all_rects(out).into_iter().find(|r| r.fill == PAPER && r.stroke.color == INK && r.stroke.width == 2.0).expect("the thumb").rect
+        }
+
+        fn asked(out: &egui::FullOutput) -> bool {
+            out.viewport_output.values().any(|v| v.repaint_delay < std::time::Duration::from_secs(1))
+        }
+
+        impl Bench {
+            /// A window that moves things, already settled, with the clock at 1 second.
+            fn moving(width: f32, value: i64) -> Bench {
+                let mut b = Bench::new(width, value);
+                motion::set_on(&b.ctx, true);
+                for n in 0..4 {
+                    b.go(-4.0 + n as f64, vec![]);
+                }
+                b.go(1.0, vec![]);
+                b
+            }
+
+            /// The same, with the phone's animations off.
+            fn still(width: f32, value: i64) -> Bench {
+                let b = Bench::moving(width, value);
+                motion::set_on(&b.ctx, false);
+                b
+            }
+
+            /// One frame at `time` seconds.
+            fn go(&mut self, time: f64, events: Vec<Event>) {
+                self.time = Some(time);
+                self.frame(events);
+            }
+
+            fn thumb_rect(&self) -> Rect {
+                thumb_of(self.out.as_ref().unwrap())
+            }
+
+            fn asked(&self) -> bool {
+                asked(self.out.as_ref().unwrap())
+            }
+
+            /// Press and let go on `at` at `time` and `time + 0.03`: the value has changed after this.
+            fn tap_at(&mut self, time: f64, at: Pos2) {
+                self.go(time - 0.02, vec![Event::PointerMoved(at)]);
+                self.go(time - 0.01, vec![pointer(at, true)]);
+                self.go(time, vec![pointer(at, false)]);
+            }
+        }
+
+        fn x_at(b: &Bench, value: i64) -> f32 {
+            let lay = b.lay();
+            x_of(value, -10, 10, lay.left, lay.right)
+        }
+
+        #[test]
+        fn a_tap_on_the_plus_sets_the_value_at_once_and_the_thumb_glides_there() {
+            let mut b = Bench::moving(400.0, 0);
+            let (from, to) = (x_at(&b, 0), x_at(&b, 1));
+            let plus = b.lay().plus.center();
+            b.tap_at(2.0, plus);
+            assert_eq!(b.value, 1, "the value is the new one in the frame of the tap");
+            assert!((b.thumb_rect().center().x - from).abs() < 0.01, "the thumb starts where it was");
+            assert!(b.asked(), "and the window asks for the next frame while it moves");
+            b.go(2.0 + motion::QUICK as f64 / 2.0, vec![]);
+            let half = b.thumb_rect().center().x;
+            assert!(half > from + 0.1 && half < to, "halfway: {from} < {half} < {to}");
+            assert!(b.asked());
+            b.go(2.0 + motion::QUICK as f64 + 0.01, vec![]);
+            assert!((b.thumb_rect().center().x - to).abs() < 0.01, "arrived");
+            // (egui's own page fades its scroll bar for a moment after a touch)
+            b.go(3.0, vec![]);
+            b.go(4.0, vec![]);
+            assert!(!b.asked(), "and then the window asks for nothing");
+            assert_eq!(b.value, 1);
+        }
+
+        #[test]
+        fn with_animations_off_the_thumb_is_there_in_the_frame_of_the_tap() {
+            let mut b = Bench::still(400.0, 0);
+            let to = x_at(&b, 1);
+            let plus = b.lay().plus.center();
+            b.tap_at(2.0, plus);
+            assert_eq!(b.value, 1);
+            assert!((b.thumb_rect().center().x - to).abs() < 0.01);
+            b.go(3.0, vec![]);
+            b.go(4.0, vec![]);
+            assert!(!b.asked(), "nothing moves, nothing is asked for");
+        }
+
+        #[test]
+        fn a_tap_in_the_middle_of_a_movement_works_at_once_and_turns_the_thumb_without_a_jump() {
+            let mut b = Bench::moving(400.0, 0);
+            let plus = b.lay().plus.center();
+            b.tap_at(2.0, plus);
+            b.go(2.06, vec![]);
+            let before = b.thumb_rect().center().x;
+            assert!(before > x_at(&b, 0) && before < x_at(&b, 1));
+            b.go(2.07, vec![Event::PointerMoved(plus)]);
+            b.go(2.08, vec![pointer(plus, true)]);
+            let moving = b.thumb_rect().center().x;
+            b.go(2.09, vec![pointer(plus, false)]);
+            assert_eq!(b.value, 2, "the second tap counts, though the first one still moves");
+            let after = b.thumb_rect().center().x;
+            assert!(after >= moving - 0.01 && after < x_at(&b, 2), "no jump back: {moving} then {after}");
+            b.go(3.0, vec![]);
+            assert!((b.thumb_rect().center().x - x_at(&b, 2)).abs() < 0.01);
+        }
+
+        #[test]
+        fn a_thumb_under_a_finger_is_exactly_under_it_in_every_frame() {
+            for on in [true, false] {
+                let mut b = if on { Bench::moving(400.0, 0) } else { Bench::still(400.0, 0) };
+                let lay = b.lay();
+                let grab = b.thumb() + egui::vec2(4.0, 3.0);
+                b.go(2.0, vec![Event::PointerMoved(grab)]);
+                b.go(2.001, vec![pointer(grab, true)]);
+                // the finger goes on in tiny steps, at odd moments, some of them between two values
+                let mut x = grab.x;
+                let mut time = 2.002;
+                for step in [9.0_f32, 1.3, 2.9, 0.4, 5.7, 6.1, 3.3, -2.2, -7.4, 8.8, 0.6, 12.5] {
+                    x += step;
+                    time += 0.004;
+                    let at = egui::pos2(x, grab.y);
+                    b.go(time, vec![Event::PointerMoved(at)]);
+                    let wanted = (x - 4.0).clamp(lay.left, lay.right);
+                    assert!((b.thumb_rect().center().x - wanted).abs() < 0.01, "motion {on}: the finger is at {x}, the thumb at {}", b.thumb_rect().center().x);
+                }
+                // and past the end it stops at the end
+                b.go(time + 0.004, vec![Event::PointerMoved(egui::pos2(900.0, grab.y))]);
+                assert!((b.thumb_rect().center().x - lay.right).abs() < 0.01);
+            }
+        }
+
+        #[test]
+        fn a_value_that_comes_from_the_speaker_glides_but_not_while_the_thumb_is_held() {
+            let mut b = Bench::moving(400.0, 0);
+            b.value = 6;
+            b.go(2.0, vec![]);
+            assert!((b.thumb_rect().center().x - x_at(&b, 0)).abs() < 0.01, "it starts from where it was");
+            b.go(2.0 + motion::QUICK as f64 / 2.0, vec![]);
+            let half = b.thumb_rect().center().x;
+            assert!(half > x_at(&b, 0) && half < x_at(&b, 6), "{half}");
+            b.go(3.0, vec![]);
+            assert!((b.thumb_rect().center().x - x_at(&b, 6)).abs() < 0.01);
+            // held: the finger decides, whatever the speaker says
+            let grab = b.thumb();
+            b.go(4.0, vec![Event::PointerMoved(grab)]);
+            b.go(4.01, vec![pointer(grab, true)]);
+            b.go(4.02, vec![Event::PointerMoved(grab + egui::vec2(-20.0, 0.0))]);
+            let held_at = b.thumb_rect().center().x;
+            b.value = 10;
+            b.go(4.03, vec![]);
+            assert!((b.thumb_rect().center().x - held_at).abs() < 0.01, "the thumb stays under the finger");
+        }
+
+        #[test]
+        fn the_thumb_grows_a_little_while_held_and_shrinks_when_let_go() {
+            let mut b = Bench::moving(400.0, 0);
+            let rest = b.thumb_rect().size();
+            assert_eq!(rest, THUMB);
+            let grab = b.thumb();
+            b.go(2.0, vec![Event::PointerMoved(grab)]);
+            b.go(2.01, vec![pointer(grab, true)]);
+            b.go(2.02, vec![Event::PointerMoved(grab + egui::vec2(10.0, 0.0))]);
+            let start = b.thumb_rect().size();
+            assert!(start.y < THUMB.y + 3.0, "it starts small and grows: {start:?}");
+            b.go(2.02 + motion::BRIEF as f64 / 2.0, vec![Event::PointerMoved(grab + egui::vec2(10.0, 0.0))]);
+            let half = b.thumb_rect().size();
+            assert!(half.y > start.y && half.y < THUMB.y + 6.0, "{half:?}");
+            b.go(2.5, vec![]);
+            let held = b.thumb_rect().size();
+            assert!(held.x > THUMB.x && held.y > THUMB.y && held.y <= THUMB.y * 1.3, "bigger, but a little: {held:?}");
+            assert!(b.thumb_rect().height() < TOUCH, "still inside the row");
+            b.go(3.0, vec![pointer(grab + egui::vec2(10.0, 0.0), false)]);
+            assert!(b.thumb_rect().size().y > THUMB.y, "soft end: not small at once");
+            b.go(3.5, vec![]);
+            assert_eq!(b.thumb_rect().size(), THUMB);
+            b.go(4.0, vec![]);
+            assert!(!b.asked());
+        }
+
+        #[test]
+        fn with_animations_off_the_thumb_does_not_grow_over_time_but_is_final_at_once() {
+            let mut b = Bench::still(400.0, 0);
+            let grab = b.thumb();
+            b.go(2.0, vec![Event::PointerMoved(grab)]);
+            b.go(2.01, vec![pointer(grab, true)]);
+            b.go(2.02, vec![Event::PointerMoved(grab + egui::vec2(10.0, 0.0))]);
+            let first = b.thumb_rect().size();
+            b.go(2.03, vec![Event::PointerMoved(grab + egui::vec2(10.0, 0.0))]);
+            assert_eq!(b.thumb_rect().size(), first);
+            b.go(2.5, vec![pointer(grab + egui::vec2(10.0, 0.0), false)]);
+            assert_eq!(b.thumb_rect().size(), THUMB);
+        }
+
+        #[test]
+        fn what_goes_to_the_speaker_is_the_same_with_and_without_movement() {
+            // the same fingers at the same moments: the values the slider reports, frame by frame, never differ
+            let run = |on: bool| {
+                let mut b = if on { Bench::moving(400.0, 0) } else { Bench::still(400.0, 0) };
+                let mut seen = Vec::new();
+                let lay = b.lay();
+                let plus = lay.plus.center();
+                let minus = lay.minus.center();
+                let mut events: Vec<(f64, Vec<Event>)> = Vec::new();
+                for (t, at) in [(2.0, plus), (2.05, plus), (2.3, minus)] {
+                    events.push((t - 0.02, vec![Event::PointerMoved(at)]));
+                    events.push((t - 0.01, vec![pointer(at, true)]));
+                    events.push((t, vec![pointer(at, false)]));
+                }
+                let grab = egui::pos2(x_of(1, -10, 10, lay.left, lay.right), b.row.center().y);
+                events.push((3.0, vec![Event::PointerMoved(grab)]));
+                events.push((3.01, vec![pointer(grab, true)]));
+                for n in 0..30 {
+                    events.push((3.02 + n as f64 * 0.016, vec![Event::PointerMoved(grab + egui::vec2(3.0 * n as f32, 0.0))]));
+                }
+                events.push((3.6, vec![pointer(grab + egui::vec2(87.0, 0.0), false)]));
+                events.push((3.62, vec![]));
+                events.push((3.9, vec![]));
+                for (t, e) in events {
+                    b.changed = false;
+                    b.go(t, e);
+                    seen.push((b.value, b.changed));
+                }
+                seen
+            };
+            let (with, without) = (run(true), run(false));
+            assert_eq!(with, without);
+            assert!(with.iter().any(|(v, _)| *v == 2) && with.last().unwrap().0 > 2, "the script really moved the value: {with:?}");
+        }
+
+        #[test]
+        fn the_hit_areas_stay_where_they_are_during_a_movement() {
+            let mut b = Bench::moving(400.0, 0);
+            let plus = b.lay().plus.center();
+            b.tap_at(2.0, plus);
+            b.go(2.01, vec![]);
+            let at_start = b.pressable.clone();
+            b.go(2.07, vec![]);
+            assert_eq!(b.pressable, at_start, "halfway");
+            b.go(2.14, vec![]);
+            assert_eq!(b.pressable, at_start, "nearly there");
+            b.go(2.5, vec![]);
+            assert_eq!(b.pressable, at_start, "arrived");
+            assert!(!at_start.is_empty());
+        }
+
+        #[test]
+        fn a_screen_reader_hears_the_real_value_at_once() {
+            let mut b = Bench::moving(400.0, 0);
+            let plus = b.lay().plus.center();
+            let heard = |b: &Bench| {
+                let n = named(&b.nodes(), "bass");
+                (n.numeric_value(), n.value().map(str::to_string))
+            };
+            b.tap_at(2.0, plus);
+            assert_eq!(heard(&b), (Some(1.0), Some("+1".to_string())), "in the frame of the tap");
+            b.go(2.07, vec![]);
+            assert_eq!(heard(&b), (Some(1.0), Some("+1".to_string())), "halfway");
+            // and the text of the value is the real one too
+            assert!(b.text().iter().any(|t| t == "+1"), "{:?}", b.text());
+        }
+
+        #[test]
+        fn a_slider_that_stands_still_asks_for_no_new_frame() {
+            let mut b = Bench::moving(400.0, 3);
+            for n in 0..6 {
+                b.go(2.0 + n as f64, vec![]);
+                assert!(!b.asked(), "frame {n}");
+            }
+        }
+
+        #[test]
+        fn the_text_of_a_slider_does_not_move_while_the_thumb_does() {
+            let mut b = Bench::moving(400.0, 0);
+            let words = |b: &Bench| -> Vec<(Rect, String)> {
+                let out = b.out.as_ref().unwrap();
+                out.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect()
+            };
+            let plus = b.lay().plus.center();
+            b.tap_at(2.0, plus);
+            b.go(2.01, vec![]);
+            let a = words(&b);
+            b.go(2.07, vec![]);
+            let m = words(&b);
+            b.go(2.5, vec![]);
+            let z = words(&b);
+            assert_eq!(a, m);
+            assert_eq!(m, z);
+        }
+
+        fn drag_over(b: &mut Bench, from: f32, to: f32, step: f32, start: f64) -> f64 {
+            let y = b.row.center().y;
+            b.go(start, vec![Event::PointerMoved(egui::pos2(from, y))]);
+            b.go(start + 0.001, vec![pointer(egui::pos2(from, y), true)]);
+            let mut time = start + 0.002;
+            let mut x = from;
+            while (x - to).abs() > 0.01 {
+                x = if to > from { (x + step).min(to) } else { (x - step).max(to) };
+                time += 0.008;
+                b.go(time, vec![Event::PointerMoved(egui::pos2(x, y))]);
+            }
+            time
+        }
+
+        #[test]
+        fn a_thumb_dragged_over_zero_ticks_once_and_back_ticks_once_more() {
+            for on in [true, false] {
+                let mut b = if on { Bench::moving(400.0, -6) } else { Bench::still(400.0, -6) };
+                let lay = b.lay();
+                let (left, zero, right) = (x_of(-6, -10, 10, lay.left, lay.right), x_of(0, -10, 10, lay.left, lay.right), x_of(6, -10, 10, lay.left, lay.right));
+                let t = drag_over(&mut b, left, right, 1.5, 2.0);
+                assert_eq!(motion::ticks(&b.ctx), 1, "motion {on}: over zero, once");
+                // a finger that trembles at the mark afterwards makes no buzz
+                let y = b.row.center().y;
+                for (n, dx) in [-3.0_f32, 2.0, -2.0, 3.0, 1.0].into_iter().enumerate() {
+                    b.go(t + 0.01 * (n + 1) as f64, vec![Event::PointerMoved(egui::pos2(zero + dx, y))]);
+                }
+                assert_eq!(motion::ticks(&b.ctx), 2, "motion {on}: coming back to the mark from the right is the second crossing, and the trembling adds none beyond it: {}", motion::ticks(&b.ctx));
+                b.go(t + 0.2, vec![pointer(egui::pos2(zero, y), false)]);
+            }
+        }
+
+        #[test]
+        fn a_finger_that_trembles_around_zero_makes_one_tick() {
+            let mut b = Bench::moving(400.0, -8);
+            let lay = b.lay();
+            let (left, zero) = (x_of(-8, -10, 10, lay.left, lay.right), x_of(0, -10, 10, lay.left, lay.right));
+            let t = drag_over(&mut b, left, zero - 4.0, 2.0, 2.0);
+            let y = b.row.center().y;
+            for (n, dx) in [3.0_f32, -2.0, 4.0, -3.0, 2.0, -4.0, 3.0, -1.0].into_iter().enumerate() {
+                b.go(t + 0.01 * (n + 1) as f64, vec![Event::PointerMoved(egui::pos2(zero + dx, y))]);
+            }
+            assert_eq!(motion::ticks(&b.ctx), 1);
+        }
+
+        #[test]
+        fn taps_the_keyboard_and_a_slider_without_zero_in_the_middle_never_tick() {
+            let mut b = Bench::moving(400.0, -1);
+            let plus = b.lay().plus.center();
+            b.tap_at(2.0, plus);
+            assert_eq!(b.value, 0);
+            b.tap_at(2.5, plus);
+            assert_eq!(b.value, 1);
+            assert_eq!(motion::ticks(&b.ctx), 0, "a tap on the plus over zero is no drag");
+            // a slider from 0 up has no middle
+            let ctx = fresh();
+            motion::set_on(&ctx, true);
+            let mut value = 0_i64;
+            let frame = |time: f64, events: Vec<Event>, value: &mut i64| {
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 600.0))), events, time: Some(time), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
+                    slider(ui, "delay", value, 0, 20, SHOW);
+                });
+                out.textures_delta.clear();
+                out
+            };
+            for n in 0..4 {
+                frame(n as f64, vec![], &mut value);
+            }
+            let out = frame(5.0, vec![], &mut value);
+            let thumb = thumb_of(&out);
+            frame(6.0, vec![Event::PointerMoved(thumb.center())], &mut value);
+            frame(6.01, vec![pointer(thumb.center(), true)], &mut value);
+            for n in 1..30 {
+                frame(6.02 + n as f64 * 0.01, vec![Event::PointerMoved(thumb.center() + egui::vec2(8.0 * n as f32, 0.0))], &mut value);
+            }
+            assert!(value > 10, "it was dragged far: {value}");
+            assert_eq!(motion::ticks(&ctx), 0);
+        }
+
+        // the switch
+
+        fn switch_frame(ctx: &egui::Context, time: f64, events: Vec<Event>, on: &mut bool) -> egui::FullOutput {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 600.0))), events, time: Some(time), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
+                if switch(ui, "loudness", *on).clicked() {
+                    *on = !*on;
+                }
+            });
+            out.textures_delta.clear();
+            out
+        }
+
+        fn settled_switch(on: bool, moving: bool) -> (egui::Context, bool) {
+            let ctx = fresh();
+            let mut on = on;
+            for n in 0..4 {
+                switch_frame(&ctx, -4.0 + n as f64, vec![], &mut on);
+            }
+            motion::set_on(&ctx, moving);
+            switch_frame(&ctx, 1.0, vec![], &mut on);
+            (ctx, on)
+        }
+
+        /// The knob: the small square inside the switch, and the fill of the switch.
+        fn knob_and_track(out: &egui::FullOutput) -> (egui::epaint::RectShape, egui::epaint::RectShape) {
+            let rs = all_rects(out);
+            let track = rs.iter().find(|r| r.rect.size() == SWITCH).expect("the switch").clone();
+            let knob = rs.iter().find(|r| r.rect.size() == egui::vec2(20.0, 20.0)).expect("the knob").clone();
+            (knob, track)
+        }
+
+        fn tap_switch(ctx: &egui::Context, time: f64, on: &mut bool) -> egui::FullOutput {
+            let at = egui::pos2(20.0, 20.0);
+            switch_frame(ctx, time - 0.02, vec![Event::PointerMoved(at)], on);
+            switch_frame(ctx, time - 0.01, vec![pointer(at, true)], on);
+            switch_frame(ctx, time, vec![pointer(at, false)], on);
+            // the caller turns it after the tap, so the new state is drawn in the next frame: that is where a movement starts
+            switch_frame(ctx, time + 0.001, vec![], on)
+        }
+
+        #[test]
+        fn a_switch_slides_and_the_colour_fades_along() {
+            let (ctx, mut on) = settled_switch(false, true);
+            let out = switch_frame(&ctx, 1.5, vec![], &mut on);
+            let (k0, t0) = knob_and_track(&out);
+            let out = tap_switch(&ctx, 2.0, &mut on);
+            assert!(on, "the tap turned it");
+            let (ks, ts) = knob_and_track(&out);
+            assert_eq!((ks.rect, ks.fill, ts.fill), (k0.rect, k0.fill, t0.fill), "it starts as it was");
+            assert!(asked(&out));
+            let out = switch_frame(&ctx, 2.0 + motion::QUICK as f64 / 2.0, vec![], &mut on);
+            let (km, tm) = knob_and_track(&out);
+            assert!(km.rect.center().x > k0.rect.center().x + 1.0, "the knob has moved");
+            assert!(tm.fill != t0.fill && tm.fill != PAPER, "and the fill is on its way: {:?}", tm.fill);
+            let out = switch_frame(&ctx, 2.0 + motion::QUICK as f64 + 0.01, vec![], &mut on);
+            let (ke, te) = knob_and_track(&out);
+            assert!(ke.rect.center().x > km.rect.center().x);
+            assert_eq!((te.fill, ke.fill), (PAPER, INK));
+            assert!((ke.rect.right() - (te.rect.right() - 4.0)).abs() < 0.01, "at the right end");
+            switch_frame(&ctx, 3.0, vec![], &mut on);
+            let out = switch_frame(&ctx, 4.0, vec![], &mut on);
+            assert!(!asked(&out), "and then it asks for nothing");
+        }
+
+        #[test]
+        fn a_switch_with_animations_off_is_at_its_end_at_once() {
+            let (ctx, mut on) = settled_switch(false, false);
+            let out = tap_switch(&ctx, 2.0, &mut on);
+            let (ke, te) = knob_and_track(&out);
+            assert_eq!((te.fill, ke.fill), (PAPER, INK));
+            assert!((ke.rect.right() - (te.rect.right() - 4.0)).abs() < 0.01);
+            switch_frame(&ctx, 3.0, vec![], &mut on);
+            let out = switch_frame(&ctx, 4.0, vec![], &mut on);
+            assert!(!asked(&out));
+        }
+
+        #[test]
+        fn a_switch_keeps_its_words_and_its_hit_area_while_it_slides_and_tells_the_truth_at_once() {
+            let (ctx, mut on) = settled_switch(false, true);
+            let words = |out: &egui::FullOutput| -> Vec<(Rect, String)> { out.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect() };
+            let before = switch_frame(&ctx, 1.5, vec![], &mut on);
+            let first = tap_switch(&ctx, 2.0, &mut on);
+            // the words on the row are the new state in the frame of the tap: the same places, only the word On instead of Off
+            let w_first = words(&first);
+            let mid = switch_frame(&ctx, 2.07, vec![], &mut on);
+            assert_eq!(words(&mid), w_first);
+            let places = |ws: &[(Rect, String)]| ws.iter().filter(|(_, t)| t == "Loudness").map(|(r, _)| *r).collect::<Vec<_>>();
+            assert_eq!(places(&words(&before)), places(&w_first), "the label does not move");
+            assert!(w_first.iter().any(|(_, t)| t == "ON"), "the word says On at once");
+            // a screen reader hears the real state in the frame of the tap and halfway
+            for out in [first, mid] {
+                let node = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).find(|n| n.label() == Some("loudness")).unwrap();
+                assert_eq!(node.toggled(), Some(accesskit::Toggled::True));
+            }
+            // a tap in the middle of the slide turns it back at once
+            let out = tap_switch(&ctx, 2.1, &mut on);
+            assert!(!on);
+            let node = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).find(|n| n.label() == Some("loudness")).unwrap();
+            assert_eq!(node.toggled(), Some(accesskit::Toggled::False));
+        }
+
+        // the choices
+
+        fn choices_frame(ctx: &egui::Context, time: f64, events: Vec<Event>, selected: &mut usize) -> egui::FullOutput {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 600.0))), events, time: Some(time), ..Default::default() };
+            let options: Vec<String> = ["Low", "Middle", "High"].iter().map(|s| s.to_string()).collect();
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
+                if let Some(i) = choices(ui, "size", &options, *selected) {
+                    *selected = i;
+                }
+            });
+            out.textures_delta.clear();
+            out
+        }
+
+        fn mark_of(out: &egui::FullOutput) -> Rect {
+            all_rects(out).into_iter().find(|r| r.fill == PAPER).expect("the mark").rect
+        }
+
+        fn label_colour(out: &egui::FullOutput, word: &str) -> Color32 {
+            fn find(shape: &Shape, word: &str) -> Option<Color32> {
+                match shape {
+                    Shape::Text(t) if t.galley.text() == word => t.galley.job.sections.first().map(|s| s.format.color),
+                    Shape::Vec(v) => v.iter().find_map(|s| find(s, word)),
+                    _ => None,
+                }
+            }
+            out.shapes.iter().find_map(|c| find(&c.shape, word)).unwrap_or_else(|| panic!("no {word}"))
+        }
+
+        fn settled_choices(selected: usize, moving: bool) -> (egui::Context, usize) {
+            let ctx = fresh();
+            let mut selected = selected;
+            for n in 0..4 {
+                choices_frame(&ctx, -4.0 + n as f64, vec![], &mut selected);
+            }
+            motion::set_on(&ctx, moving);
+            choices_frame(&ctx, 1.0, vec![], &mut selected);
+            (ctx, selected)
+        }
+
+        fn tap_third(ctx: &egui::Context, time: f64, selected: &mut usize) -> egui::FullOutput {
+            let at = egui::pos2(400.0 * 5.0 / 6.0, 30.0);
+            let at = egui::pos2(at.x, choices_row_y(ctx, selected));
+            choices_frame(ctx, time - 0.02, vec![Event::PointerMoved(at)], selected);
+            choices_frame(ctx, time - 0.01, vec![pointer(at, true)], selected);
+            choices_frame(ctx, time, vec![pointer(at, false)], selected);
+            // the new choice is drawn from the next frame on: that is where a movement starts
+            choices_frame(ctx, time + 0.001, vec![], selected)
+        }
+
+        fn choices_row_y(ctx: &egui::Context, selected: &mut usize) -> f32 {
+            mark_of(&choices_frame(ctx, 0.5, vec![], selected)).center().y
+        }
+
+        #[test]
+        fn the_mark_of_a_choice_glides_to_the_new_one() {
+            let (ctx, mut selected) = settled_choices(0, true);
+            let start = mark_of(&choices_frame(&ctx, 1.5, vec![], &mut selected));
+            let first = tap_third(&ctx, 2.0, &mut selected);
+            assert_eq!(selected, 2, "the tap's answer is there at once");
+            assert_eq!(mark_of(&first), start, "the mark starts where it was");
+            assert!(asked(&first));
+            let mid = choices_frame(&ctx, 2.0 + motion::QUICK as f64 / 2.0, vec![], &mut selected);
+            assert!(mark_of(&mid).left() > start.left() + 1.0 && mark_of(&mid).left() < 400.0 * 2.0 / 3.0, "{:?}", mark_of(&mid));
+            let colour = label_colour(&mid, "Low");
+            assert!(colour != PAPER && colour != INK || mark_of(&mid).left() > start.left(), "the words follow the mark");
+            let end = choices_frame(&ctx, 2.0 + motion::QUICK as f64 + 0.01, vec![], &mut selected);
+            assert!((mark_of(&end).left() - 400.0 * 2.0 / 3.0).abs() < 0.5, "{:?}", mark_of(&end));
+            assert_eq!((label_colour(&end, "High"), label_colour(&end, "Low")), (INK, PAPER));
+            choices_frame(&ctx, 3.0, vec![], &mut selected);
+            assert!(!asked(&choices_frame(&ctx, 4.0, vec![], &mut selected)));
+        }
+
+        #[test]
+        fn the_words_of_a_row_of_choices_stay_where_they_are_while_the_mark_moves() {
+            let (ctx, mut selected) = settled_choices(0, true);
+            let words = |out: &egui::FullOutput| -> Vec<(Rect, String)> { out.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect() };
+            let before = words(&choices_frame(&ctx, 1.5, vec![], &mut selected));
+            let first = tap_third(&ctx, 2.0, &mut selected);
+            assert_eq!(words(&first), before);
+            assert_eq!(words(&choices_frame(&ctx, 2.07, vec![], &mut selected)), before);
+            assert_eq!(words(&choices_frame(&ctx, 2.5, vec![], &mut selected)), before);
+        }
+
+        #[test]
+        fn with_animations_off_the_mark_is_on_the_new_choice_at_once() {
+            let (ctx, mut selected) = settled_choices(0, false);
+            let first = tap_third(&ctx, 2.0, &mut selected);
+            assert!((mark_of(&first).left() - 400.0 * 2.0 / 3.0).abs() < 0.5);
+            choices_frame(&ctx, 3.0, vec![], &mut selected);
+            assert!(!asked(&choices_frame(&ctx, 4.0, vec![], &mut selected)));
+        }
     }
 }

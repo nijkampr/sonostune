@@ -79,6 +79,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
         Ok(phone) => sonostune::app::phone_voice::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's voice is not available: {e}"),
     }
+    // a slider that passes zero asks the phone for a tick of vibration (#312)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::phone_touch::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's touch feedback is not available: {e}"),
+    }
     // the clock rules ask the phone for alarms (#88)
     match AndroidPhone::new(env, bridge) {
         Ok(phone) => sonostune::app::clock::install(std::sync::Arc::new(phone)),
@@ -238,5 +243,12 @@ impl Alarms for AndroidPhone {
     fn may_be_late(&self) -> bool {
         // when the phone can't say, nothing is claimed
         self.call("clock precision", |env, bridge| env.call_static_method(bridge, jni_str!("clockMayBeLate"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
+    }
+}
+
+impl sonostune::app::phone_touch::Touch for AndroidPhone {
+    fn tick(&self) {
+        // a phone that can't give one gives none
+        self.call("touch feedback", |env, bridge| env.call_static_method(bridge, jni_str!("tick"), jni_sig!("()V"), &[]).map(|_| ()));
     }
 }

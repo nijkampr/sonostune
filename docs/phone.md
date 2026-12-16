@@ -28,6 +28,18 @@ Four places in a bar at the bottom: **Playing**, **Sound**, **Sleep** and **More
 
 This part is the detail, for people who want to know exactly what a screen does.
 
+### Small movements
+
+The controls of the phone move a little, so it feels good to touch. Nothing makes you wait: a tap works at once, also while something still moves, and what goes to the speaker is the same with or without the movement.
+
+- **Slider:** the thumb grows a little while you hold it. While you drag it stays exactly under your finger. It glides when you tap minus or plus, and when a value comes from the speaker (never while you hold the thumb).
+- **Switch:** the knob slides and the colour fades along. **Choices:** the mark glides to the new choice.
+- **Buttons** (minus, plus and the profiles) give a little when you press them.
+- **A tick** of vibration when you drag a slider that has a middle (sub, bass, treble) over zero: once for each time you pass it, not when your finger trembles around it. It comes from the phone's own touch feedback, so the phone's setting for touch feedback decides. A tap on minus or plus makes no tick.
+- Each movement takes 100 to 150 ms, never more than 250. The text and the places you tap stay where they are. A screen reader hears the real value at once.
+- **Switched off:** when the phone's animations are off (Settings, Developer options, or Remove animations; the animator duration scale is 0), nothing moves and everything is at its end at once. The app reads the setting when the window opens and each time it comes back to the front. Pictures made with `SONOSTUNE_SHOT` stand still too.
+- When nothing moves, the window does not redraw for it.
+
 ### On a computer, and making pictures
 
 A window narrower than 600 points shows one screen at a time instead of the whole column. The window opens wider than that on a computer, so you only see it when you make the window narrow, and on a phone. Try it with `SONOSTUNE_SIZE=480x1200 sonostune`.
