@@ -2561,8 +2561,10 @@ fn favourites_question() {
     let window = seen_window();
     let ctx = window.context().clone();
     let mut problems = Vec::new();
-    let frame = until_drawn(&window, &mut app, TALL, |_, s| s.question_open(&ctx));
-    if !session_of(&mut app).question_open(&ctx) || named(&frame, &msg!("window-keep-queue")).is_none() {
+    // (a dialog's first frame only measures it: the question is up when its button is drawn)
+    let keep = msg!("window-keep-queue");
+    let frame = until_drawn(&window, &mut app, TALL, |f, s| s.question_open(&ctx) && named(f, &keep).is_some());
+    if !session_of(&mut app).question_open(&ctx) || named(&frame, &keep).is_none() {
         problems.push(format!("the question about replacing the queue is not up: {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>()));
     }
     // the picture's look asks again whenever the question is gone: it has done its part
