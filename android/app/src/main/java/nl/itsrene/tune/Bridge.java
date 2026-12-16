@@ -228,4 +228,11 @@ final class Bridge {
      * of the matching command line command. It talks to the network: never call it on the main thread.
      */
     static native String favourite(String folder, String command);
+
+    // The call below is made by the Rust side (android/src/phone.rs) from the window's thread.
+
+    /** One short tick of vibration, from the phone's own touch feedback (a slider passed zero, #312). Nothing when the person switched touch feedback off. */
+    static void tick() {
+        MainActivity.tick();
+    }
 }

@@ -679,7 +679,8 @@ fn volume_sliders(ui: &mut egui::Ui, v: &Volume, reply: &mut Reply) {
                     continue;
                 }
                 let mut level = r.level;
-                if phone_widgets::slider(ui, &short_name(&r.name, SHORT), &mut level, 0, 100, &|x| x.to_string()).changed() {
+                // two rooms can have the same (shortened) name: each slider has its own id, from the room, so they never share a movement or a drag
+                if ui.push_id(&r.id, |ui| phone_widgets::slider(ui, &short_name(&r.name, SHORT), &mut level, 0, 100, &|x| x.to_string())).inner.changed() {
                     reply.room_volume = Some((r.id.clone(), level));
                 }
             }
@@ -1516,6 +1517,36 @@ mod tests {
         });
         assert!(frame.text.contains("announcement") || frame.text.to_lowercase().contains("announc"), "{}", frame.text);
         assert!(tap(&m, "volume higher", &mut Open::default()).is_none_or(|r| r.this_room_volume.is_none()));
+    }
+
+    #[test]
+    fn two_rooms_with_the_same_name_have_sliders_of_their_own() {
+        let mut m = full(false);
+        let room = |id: &str, level: i64| RoomLevel { id: id.into(), name: "Den".into(), level, fixed: false };
+        m.volume = Some(Volume::Group { group: 40, rooms: vec![room("RINCON_A", 20), room("RINCON_B", 60)] });
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        let sliders: Vec<_> = frame.nodes.iter().filter(|n| n.role() == Role::Slider).collect();
+        assert_eq!(sliders.len(), 3);
+        // a tap on the plus of the second room changes that room only
+        let plus: Vec<_> = frame.nodes.iter().filter(|n| n.label().is_some_and(|l| l.ends_with("higher"))).collect();
+        assert_eq!(plus.len(), 3);
+        let b = plus[2].bounds().unwrap();
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let mut seen = Reply::default();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            window.frame_at(316.0, events, &mut |ui| {
+                let r = show(ui, &m, &mut Open::default());
+                if r != Reply::default() {
+                    seen = r;
+                }
+            });
+        }
+        assert_eq!(seen.room_volume, Some(("RINCON_B".to_string(), 61)));
     }
 
     #[test]
