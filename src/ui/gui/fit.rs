@@ -426,6 +426,21 @@ fn session_of(app: &mut super::App) -> &mut Session {
     }
 }
 
+/// The window with the demo's room open and read. The room is read on a thread of its own and a page is empty until then,
+/// so a test that draws a fixed number of frames starts here: on a slow computer those frames are over before the read is.
+fn demo_app_once_read(ctx: &egui::Context) -> super::App {
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(ctx, crate::adapters::demo::player()))));
+    // (drawing takes the read in; a window of its own, so the test's window starts fresh)
+    let window = narrow::Window::new();
+    let until = Instant::now() + Duration::from_secs(10);
+    while !session_of(&mut app).has_read() && Instant::now() < until {
+        window.frame_in(360.0, 780.0, vec![], &mut |ui| app.draw(ui));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(session_of(&mut app).has_read(), "the demo's room was read");
+    app
+}
+
 /// Draw the room the way a phone does, in a window of this size with these insets (in dp, as Java gives them), until it is read and settled.
 /// The window draws through the app's own `draw`: what it puts before the page, and in which order, is what the tests see.
 fn phone_frame(window: &narrow::Window, app: &mut super::App, dp: (f32, f32), zoom: f32, insets: super::shell::Insets) -> (narrow::Frame, egui::Rect, super::shell::Insets) {
@@ -961,7 +976,7 @@ fn the_rooms_a_room_plays_together_with_are_named_as_a_list_in_the_language_of_t
 fn group_line() {
     crate::adapters::demo::enter();
     let ctx = egui::Context::default();
-    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut app = demo_app_once_read(&ctx);
     let mut problems = Vec::new();
     for (language, rooms, said) in [
         ("en", vec!["Kitchen", "Den"], "kitchen and den"),
@@ -2220,7 +2235,7 @@ fn the_rooms_page_of_the_demo_offers_pause_everywhere_only_with_a_second_room() 
 fn pause_everywhere_in_the_demo() {
     crate::adapters::demo::enter();
     let ctx = egui::Context::default();
-    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut app = demo_app_once_read(&ctx);
     session_of(&mut app).open_screen(Screen::Rooms);
     let window = narrow::Window::new();
     let said = |app: &mut super::App, others: &[&str]| {
@@ -2248,7 +2263,7 @@ fn a_tap_on_another_room_controls_it_and_look_again_looks() {
 fn taps_on_the_rooms_page() {
     crate::adapters::demo::enter();
     let ctx = egui::Context::default();
-    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut app = demo_app_once_read(&ctx);
     session_of(&mut app).open_screen(Screen::Rooms);
     let window = narrow::Window::new();
     window.context().enable_accesskit();
@@ -2289,7 +2304,7 @@ fn rooms_page_goes_to_the_top() {
     use super::phone_rooms::Key;
     crate::adapters::demo::enter();
     let ctx = egui::Context::default();
-    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut app = demo_app_once_read(&ctx);
     session_of(&mut app).open_screen(Screen::Rooms);
     let window = narrow::Window::new();
     window.context().enable_accesskit();
@@ -2345,7 +2360,7 @@ fn the_second_leg_waits() {
     use super::phone_rooms::Key;
     crate::adapters::demo::enter();
     let ctx = egui::Context::default();
-    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut app = demo_app_once_read(&ctx);
     let session = session_of(&mut app);
     session.open_screen(Screen::Rooms);
     let draw = |app: &mut super::App| {
@@ -2385,7 +2400,7 @@ fn scroll_only_when_it_is_the_rooms_page() {
     use super::phone_rooms::Key;
     crate::adapters::demo::enter();
     let ctx = egui::Context::default();
-    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut app = demo_app_once_read(&ctx);
     let window = narrow::Window::new();
     let draw = |app: &mut super::App| {
         super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
@@ -2428,7 +2443,7 @@ fn the_join_note_on_the_page_follows_whether_the_speaker_has_a_tv_input() {
 fn join_note_follows_the_tv_input() {
     crate::adapters::demo::enter();
     let ctx = egui::Context::default();
-    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut app = demo_app_once_read(&ctx);
     session_of(&mut app).open_screen(Screen::Rooms);
     let window = narrow::Window::new();
     super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
@@ -2461,7 +2476,7 @@ fn real_scroll_offsets() {
     use super::phone_rooms::Key;
     crate::adapters::demo::enter();
     let ctx = egui::Context::default();
-    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let mut app = demo_app_once_read(&ctx);
     let window = narrow::Window::new();
     super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
     let draw = |app: &mut super::App, frames: usize| {
