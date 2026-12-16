@@ -107,7 +107,7 @@ tv Film
 
 ### On an Android phone, with the app closed
 
-A rule with a time and no source (`any 21:00-23:00 Late`, or `any 22:00-07:00 +light off`) is a **clock rule**. On the Android test build it runs with the app closed: Android wakes sonostune at 21:00, the profile goes on, and at 23:00 the sound is put back, with the same note as above, so a phone that is switched off or killed in between is put right the next time the app opens. The room screen has a **Clock rules** part to add and remove them. **A volume ceiling is not kept with the app closed**, and a clock rule does not cap its profile's volume under the room's ceiling: the ceiling only works while the app is open.
+A rule with a time and no source (`any 21:00-23:00 Late`, or `any 22:00-07:00 +light off`) is a **clock rule**. On the Android test build it runs with the app closed: Android wakes sonostune at 21:00, the profile goes on, and at 23:00 the sound is put back, with the same note as above, so a phone that is switched off or killed in between is put right the next time the app opens. On the phone, **Automatic profiles** under More lists them and has the form to add one (from, to and which profile). Each rule has **Remove**, which asks first. **A volume ceiling is not kept with the app closed**, and a clock rule does not cap its profile's volume under the room's ceiling: the ceiling only works while the app is open.
 
 - **This works while the phone is at home.** The phone has to reach the speaker on your Wi-Fi. A computer running `sonostune auto` is the other way: it also follows the TV and music.
 - **Only the speaker you used last.** The rules go to the room the app remembers.
@@ -130,7 +130,7 @@ sonostune profile evening --for 30m
 - **If sonostune is killed or the power goes**, it leaves a note, the same note automatic profiles leave. The next start (any command, or the window) puts back what is still as the profile left it and says what it did. A note older than a day is only reported.
 - **The volume ceiling holds.** A profile with a volume is capped at the room's ceiling, and a volume raised above it while the profile is on is turned down.
 - **One at a time per room.** It takes the room's lock, so it won't start beside automatic profiles, a measurement or another hold for that room, and it says so. In the window, the rules' loop puts its sound back first, waits while the profile is held, and starts again after.
-- **Not with `--json`**, because it keeps running until the time is up. Not in `--demo`. The phone app has no `--for` yet.
+- **Not with `--json`**, because it keeps running until the time is up. Not in `--demo`. On the phone, **For a while** is on the Sound screen, under the profiles.
 
 ## Sharing a profile
 
