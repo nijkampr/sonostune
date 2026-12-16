@@ -2368,7 +2368,6 @@ fn more_counts_the_alarms_again_when_it_is_drawn() {
 }
 
 fn more_counts_alarms() {
-    use crate::app::ports::Speaker;
     use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
     let (_ctx, mut app) = more_app(Screen::More);
     let window = seen_window();
