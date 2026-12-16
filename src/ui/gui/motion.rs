@@ -43,13 +43,16 @@ pub fn follow(ctx: &egui::Context) {
     set_on(ctx, super::phone::animations_on() && !picture);
 }
 
-/// A value on its way: where it was when the movement began, where it goes, and when that started.
+/// A value on its way: where it was when the movement began, where it goes, and when that started. `frame` is the last frame the control was
+/// drawn in and `scene` the generation it was made in (see [everything_at_its_end]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Tween {
     from: f32,
     to: f32,
     start: f64,
     seconds: f32,
+    frame: u64,
+    scene: u32,
 }
 
 impl Tween {
@@ -71,18 +74,42 @@ fn tween_id(id: egui::Id) -> egui::Id {
     id.with("motion-tween")
 }
 
+fn scene_id() -> egui::Id {
+    egui::Id::NULL.with("motion-scene")
+}
+
+/// The generation of what is on the screen. Every control remembers the one it was made in, and a control from an older one has no past.
+pub fn scene(ctx: &egui::Context) -> u32 {
+    ctx.data(|d| d.get_temp::<u32>(scene_id())).unwrap_or(0)
+}
+
+/// Put every control at its end, with no movement: what is shown now is a new thing and not a change of the old (another room or another
+/// speaker, where a slider of the same name has another value). Call it where that happens, once; no control needs to know.
+pub fn everything_at_its_end(ctx: &egui::Context) {
+    let next = scene(ctx).wrapping_add(1);
+    ctx.data_mut(|d| d.insert_temp(scene_id(), next));
+}
+
 /// The value to paint for `id` now, on its way to `target`. A new target starts a movement from where the value is painted at that
-/// moment (so a tap in the middle of a movement turns it round without a jump). The first time, with motion off, and when the
-/// window is long since still, the value is the target. Asks for the next frame only while it moves.
+/// moment (so a tap in the middle of a movement turns it round without a jump). It is at its target, with no movement and no frame asked
+/// for, when: this is the first time; motion is off (also when it is switched off in the middle of a movement); the control was not drawn in
+/// the last frame (a page that comes back shows what is true now); or [everything_at_its_end] was called since. It asks for the next frame
+/// only while the value moves.
 pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32, seconds: f32) -> f32 {
-    let now = ctx.input(|i| i.time);
     let key = tween_id(id);
+    if !on(ctx) {
+        ctx.data_mut(|d| d.remove::<Tween>(key));
+        return target;
+    }
+    let now = ctx.input(|i| i.time);
+    let (frame, scene) = (ctx.cumulative_frame_nr(), scene(ctx));
     let seconds = seconds.clamp(0.01, LONGEST);
-    let old = ctx.data(|d| d.get_temp::<Tween>(key));
-    let tween = match old {
-        Some(t) if t.to == target => t,
-        Some(t) if on(ctx) => Tween { from: t.at(now), to: target, start: now, seconds },
-        _ => Tween { from: target, to: target, start: now, seconds },
+    let rest = Tween { from: target, to: target, start: now, seconds, frame, scene };
+    let tween = match ctx.data(|d| d.get_temp::<Tween>(key)) {
+        Some(t) if t.scene != scene || t.frame + 1 < frame => rest,
+        Some(t) if t.to == target => Tween { frame, ..t },
+        Some(t) => Tween { from: t.at(now), to: target, start: now, ..rest },
+        None => rest,
     };
     ctx.data_mut(|d| d.insert_temp(key, tween));
     if tween.done(now) {
@@ -95,7 +122,8 @@ pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32, seconds: f32) -> f3
 /// Put the value for `id` at `value` with no movement (a finger holds it there).
 pub fn jump(ctx: &egui::Context, id: egui::Id, value: f32) {
     let now = ctx.input(|i| i.time);
-    ctx.data_mut(|d| d.insert_temp(tween_id(id), Tween { from: value, to: value, start: now, seconds: QUICK }));
+    let (frame, scene) = (ctx.cumulative_frame_nr(), scene(ctx));
+    ctx.data_mut(|d| d.insert_temp(tween_id(id), Tween { from: value, to: value, start: now, seconds: QUICK, frame, scene }));
 }
 
 /// Mix two numbers by how far along a movement is.
@@ -251,10 +279,75 @@ mod tests {
         frame(&ctx, 0.0, 0.0);
         assert_eq!(frame(&ctx, 0.5, 10.0), (10.0, false));
         set_on(&ctx, true);
-        assert_eq!(frame(&ctx, 1.0, 20.0).0, 10.0, "on again: it moves from where it was");
+        assert_eq!(frame(&ctx, 1.0, 20.0), (20.0, false), "on again: a value that was not moving has nothing to move from");
+        assert!(frame(&ctx, 2.0, 30.0).1, "and the next change moves");
         set_on(&ctx, false);
-        assert_eq!(frame(&ctx, 1.01, 30.0).0, 30.0, "off in the middle of a movement: at once");
-        assert!(!frame(&ctx, 1.02, 30.0).1);
+        assert_eq!(frame(&ctx, 2.01, 40.0).0, 40.0, "off in the middle of a movement: at once");
+        assert!(!frame(&ctx, 2.02, 40.0).1);
+    }
+
+    #[test]
+    fn switched_off_in_the_middle_of_a_movement_the_value_is_at_its_target_even_when_the_target_stays() {
+        let ctx = moving_window();
+        frame(&ctx, 0.0, 0.0);
+        let (first, asked) = frame(&ctx, 1.0, 10.0);
+        assert!(first < 10.0 && asked);
+        set_on(&ctx, false);
+        let (now, _) = frame(&ctx, 1.05, 10.0);
+        assert_eq!(now, 10.0, "the movement does not go on");
+        let (still, _) = frame(&ctx, 1.06, 10.0);
+        assert_eq!(still, 10.0);
+        frame(&ctx, 1.07, 10.0);
+        assert!(!frame(&ctx, 1.08, 10.0).1, "and nothing asks for a frame");
+        // on again, the old movement does not come back
+        set_on(&ctx, true);
+        assert_eq!(frame(&ctx, 1.09, 10.0), (10.0, false));
+    }
+
+    #[test]
+    fn a_movement_with_no_time_given_still_moves_and_one_with_a_lot_of_time_is_cut_short() {
+        let ctx = moving_window();
+        let run = |time: f64, target: f32, seconds: f32| {
+            let mut v = 0.0;
+            clock::step(&ctx, time, egui::vec2(100.0, 100.0), vec![], &mut |ui| v = glide(ui.ctx(), egui::Id::NULL.with("t"), target, seconds));
+            v
+        };
+        run(1.0, 0.0, 0.0);
+        assert_eq!(run(2.0, 10.0, 0.0), 0.0, "zero seconds is not a jump: it starts where it was");
+        assert_eq!(run(2.0 + LONGEST as f64 + 0.01, 10.0, 0.0), 10.0);
+        run(3.0, 10.0, 99.0);
+        assert_eq!(run(4.0, 5.0, 99.0), 10.0, "it starts where it was");
+        assert_eq!(run(4.0 + LONGEST as f64 + 0.01, 5.0, 99.0), 5.0, "a long time is cut to the longest");
+    }
+
+    #[test]
+    fn a_value_that_was_not_drawn_in_the_last_frame_is_at_its_target_when_it_comes_back() {
+        let ctx = moving_window();
+        frame(&ctx, 0.0, 0.0);
+        // the page is away for a frame
+        clock::step(&ctx, 1.0, egui::vec2(100.0, 100.0), vec![], &mut |_| {});
+        let (back, asked) = frame(&ctx, 1.01, 10.0);
+        assert_eq!((back, asked), (10.0, false), "it is just there");
+        // drawn every frame, it moves
+        assert!(frame(&ctx, 2.0, 20.0).1);
+    }
+
+    #[test]
+    fn when_everything_is_put_at_its_end_a_control_is_at_its_target_at_once_with_the_same_or_another_target() {
+        let ctx = moving_window();
+        frame(&ctx, 0.0, 0.0);
+        let (mid, asked) = frame(&ctx, 1.0, 10.0);
+        assert!(mid < 10.0 && asked);
+        let before = scene(&ctx);
+        everything_at_its_end(&ctx);
+        assert_ne!(scene(&ctx), before);
+        assert_eq!(frame(&ctx, 1.01, 10.0).0, 10.0, "the same target: there");
+        assert!(!frame(&ctx, 1.02, 10.0).1, "and no frame is asked for (egui draws one more after the frame that asked)");
+        frame(&ctx, 2.0, 15.0);
+        everything_at_its_end(&ctx);
+        assert_eq!(frame(&ctx, 2.01, 99.0).0, 99.0, "another value, another room: there as well");
+        assert!(!frame(&ctx, 2.02, 99.0).1);
+        assert!(frame(&ctx, 3.0, 50.0).1, "and from then on it moves again");
     }
 
     #[test]
