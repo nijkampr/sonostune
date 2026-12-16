@@ -172,6 +172,23 @@ final class Bridge {
         Speech.awake(on);
     }
 
+    // The text boxes (#311): the phone's clipboard and keyboard, called by the Rust side from the window's thread (src/app/phone_text.rs). Nothing typed, copied or pasted is logged.
+
+    /** Put this text on the phone's clipboard. */
+    static void copyText(String text) {
+        TextClipboard.copy(text);
+    }
+
+    /** The text on the phone's clipboard (cut to what a box takes), or null. Read only when the person asked to paste: Android shows a notice for each read. */
+    static String pasteText() {
+        return TextClipboard.paste();
+    }
+
+    /** The keyboard reads the focused box again: another box took the focus, or the box wants another kind of keyboard. */
+    static void restartKeyboard() {
+        MainActivity.restartKeyboard();
+    }
+
     /** The clock rules (#88). The Rust side calls this when the window changed the rules: set the alarm again, and ask for the exact-alarm access the first time. */
     static void clockRulesChanged() {
         ClockAlarm.rulesChanged();

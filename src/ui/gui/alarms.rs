@@ -356,7 +356,7 @@ impl Alarms {
         w::group_label(ui, &msg!("window-phone-alarm-new"));
         w::field_label(ui, &msg!("window-phone-alarm-time"));
         let wide = ui.available_width();
-        ui.add(super::theme::line_edit(&mut self.time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
+        ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
         ui.add_space(8.0);
         let days: Vec<String> = presets.iter().map(|p| p.words()).collect();
         if let Some(i) = w::choices(ui, &msg!("window-phone-alarm-days"), &days, self.days) {

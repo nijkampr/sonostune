@@ -79,6 +79,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
         Ok(phone) => sonostune::app::phone_voice::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's voice is not available: {e}"),
     }
+    // the text boxes use the phone's clipboard and ask its keyboard to restart (#311)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::phone_text::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's clipboard is not available: {e}"),
+    }
     // the clock rules ask the phone for alarms (#88)
     match AndroidPhone::new(env, bridge) {
         Ok(phone) => sonostune::app::clock::install(std::sync::Arc::new(phone)),
@@ -227,6 +232,32 @@ impl PhoneVoice for AndroidPhone {
 
     fn awake(&self, on: bool) {
         self.call("keep the phone awake", |env, bridge| env.call_static_method(bridge, jni_str!("speechAwake"), jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()));
+    }
+}
+
+impl sonostune::app::phone_text::PhoneText for AndroidPhone {
+    fn copy(&self, text: &str) {
+        // the text goes to Java and nowhere else: it is never logged
+        self.call("copy text", |env, bridge| {
+            let text = JObject::from(JString::from_str(env, text)?);
+            env.call_static_method(bridge, jni_str!("copyText"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&text)]).map(|_| ())
+        });
+    }
+
+    fn paste(&self) -> Option<String> {
+        self.call("paste text", |env, bridge| {
+            let out = env.call_static_method(bridge, jni_str!("pasteText"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+            if out.is_null() {
+                return Ok(None);
+            }
+            let text = env.cast_local::<JString>(out)?;
+            Ok(Some(text.to_string()))
+        })
+        .flatten()
+    }
+
+    fn restart_keyboard(&self) {
+        self.call("restart the keyboard", |env, bridge| env.call_static_method(bridge, jni_str!("restartKeyboard"), jni_sig!("()V"), &[]).map(|_| ()));
     }
 }
 

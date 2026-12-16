@@ -4556,7 +4556,7 @@ impl Session {
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-auto-ceiling")));
-                ui.add(super::theme::line_edit(&mut self.auto_ceiling).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
+                ui.add(super::theme::line_edit(&mut self.auto_ceiling).kind(super::field::Kind::Number).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
             });
         }
         // music for a clock rule: a time and no source, and not in the demo, which has no favourites
@@ -4564,7 +4564,7 @@ impl Session {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-auto-play")));
                 ui.add(super::theme::line_edit(&mut self.auto_play).hint_text(msg!("window-auto-play-hint")).desired_width(180.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-hint")))));
-                ui.add(super::theme::line_edit(&mut self.auto_volume).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-volume-hint")))));
+                ui.add(super::theme::line_edit(&mut self.auto_volume).kind(super::field::Kind::Number).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-volume-hint")))));
             });
         } else {
             self.auto_play.clear();
@@ -4762,6 +4762,7 @@ impl Session {
         ui.horizontal(|ui| {
             let field = ui.add(
                 super::theme::line_edit(&mut self.link)
+                    .kind(super::field::Kind::Address)
                     .hint_text(msg!("window-link-hint"))
                     .desired_width((ui.available_width() - button_room(ui, &msg!("window-play-link"))).max(120.0)),
             );

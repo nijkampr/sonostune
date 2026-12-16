@@ -5514,3 +5514,9 @@ window-phone-blind-round = Ronde { $round } van { $rounds }. Druk op A of B om h
 
 # The button on the favourites page of the phone that reads the list from the speaker again.
 window-phone-favourites-reload = Lees de lijst opnieuw
+
+# --- the menu after a long press in a text box on a phone
+window-text-cut = Knippen
+window-text-copy = Kopiëren
+window-text-paste = Plakken
+window-text-select-all = Alles selecteren

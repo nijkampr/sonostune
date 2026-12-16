@@ -164,7 +164,7 @@ impl Session {
         let wide = ui.available_width();
         for (label, hint, text) in [(msg!("window-phone-clock-from"), "21:00", &mut self.auto_from), (msg!("window-phone-clock-to"), "23:00", &mut self.auto_to)] {
             phone_widgets::field_label(ui, &label);
-            ui.add(super::super::theme::line_edit(text).hint_text(hint).desired_width(wide).min_size(egui::vec2(wide, phone::TOUCH)));
+            ui.add(super::super::theme::line_edit(text).kind(super::super::field::Kind::Time).hint_text(hint).desired_width(wide).min_size(egui::vec2(wide, phone::TOUCH)));
             ui.add_space(8.0);
         }
         let at = names.iter().position(|n| *n == self.auto_profile).unwrap_or(0);

@@ -42,6 +42,7 @@ pub mod move_music;
 pub mod pause_all;
 pub mod play;
 pub mod phone_mic;
+pub mod phone_text;
 pub mod phone_voice;
 pub mod playlist;
 pub mod playback;
