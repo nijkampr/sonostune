@@ -509,7 +509,10 @@ impl Blind {
                 let said = if *heard == [true, true] { msg!("window-blind-round-pick", round = (*round as i64), rounds = (*rounds as i64)) } else { msg!("window-blind-round-listen", round = (*round as i64), rounds = (*rounds as i64)) };
                 ui.add(egui::Label::new(RichText::new(said).color(PAPER)).wrap());
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
+                // on a narrow screen each button has its own line: a button that wraps in the room left on a line cuts its word in two
+                let narrow = ui.available_width() < 420.0;
+                let layout = if narrow { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true) };
+                ui.with_layout(layout, |ui| {
                     for label in [Label::A, Label::B] {
                         let name = if label == Label::A { msg!("window-blind-a") } else { msg!("window-blind-b") };
                         if ui.add_enabled_ui(can.listen && !g.switching, |ui| toggle(ui, &name, *now == Some(label))).inner.clicked() && *now != Some(label) {
