@@ -2990,3 +2990,28 @@ fn real_scroll_offsets() {
     draw(&mut app, 3);
     assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "the Rooms page goes to the top");
 }
+
+/// The list of More can be taller than its page (a small phone, large text): its last row is reached by scrolling, clear of the small player.
+#[cfg(feature = "measure")]
+#[test]
+fn the_last_row_of_more_is_reached_by_scrolling_to_the_end() {
+    in_a_copy_of_the_program("the_last_row_of_more_is_reached_by_scrolling_to_the_end", last_row_of_more);
+}
+
+#[cfg(feature = "measure")]
+fn last_row_of_more() {
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = demo_app_once_read(&ctx);
+    session_of(&mut app).open_screen(Screen::More);
+    for (dp, zoom) in [((400.0, 860.0), 1.0), ((360.0, 780.0), 2.0)] {
+        let window = narrow::Window::sized(zoom);
+        session_of(&mut app).scroll_to(Some(1.0e6));
+        let (frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait());
+        let layout = super::shell::layout(area, points, super::shell::chrome_of(window.context()));
+        let page_ends = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
+        let row = msg!("window-phone-measure").to_lowercase();
+        let ends = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.to_lowercase().starts_with(&row))).and_then(|n| n.bounds()).map(|b| b.y1 as f32);
+        assert!(ends.is_some_and(|y| y <= page_ends), "{dp:?}, text size {zoom}: the last row ends at {ends:?}, the page at {page_ends}");
+    }
+}

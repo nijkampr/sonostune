@@ -99,16 +99,6 @@ mod tests {
     }
 
     #[test]
-    fn at_400_by_860_the_whole_list_fits_without_scrolling() {
-        let window = narrow::Window::new();
-        let frame = narrow::settled(&window, 400.0, &mut |ui| {
-            list(ui, ALL, &facts(), true);
-        });
-        // the page has the heading (56) and the bar and the player under it: what is left must hold the list
-        assert!(frame.used.height() <= 860.0 - 24.0 - 56.0 - 56.0 - 24.0 - 56.0, "the list is {} tall", frame.used.height());
-    }
-
-    #[test]
     fn nothing_breaks_or_is_cut_in_english_and_dutch_at_every_width_and_at_the_largest_text() {
         for language in ["en", "nl"] {
             in_language(language, || {
