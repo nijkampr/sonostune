@@ -1672,6 +1672,23 @@ mod tests {
     }
 
     #[test]
+    fn no_hint_to_tap_a_room_when_no_other_room_can_be_reached() {
+        let window = narrow::Window::new();
+        let text_of = |m: &Model| narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, m, &mut Open::default());
+        })
+        .text;
+        let mut m = full(false);
+        assert!(text_of(&m).contains("Tap a room to control it."));
+        for l in m.lines.iter_mut().filter(|l| l.id != m.here) {
+            l.state = Some(RoomState::Unreachable);
+        }
+        let page = text_of(&m);
+        assert!(page.contains("Kitchen"), "the rooms are still listed: {page}");
+        assert!(!page.contains("Tap a room"), "none of them can be tapped, so no hint: {page}");
+    }
+
+    #[test]
     fn leaving_the_group_is_a_text_action_like_pause_and_not_a_row_that_opens() {
         let m = full(false);
         let window = narrow::Window::new();

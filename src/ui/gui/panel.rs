@@ -970,6 +970,9 @@ pub struct Session {
     scroll: Option<f32>,
     /// The page goes to the top the next time it is drawn (once): an action on the Rooms page started or ended, and its line is up there.
     rooms_to_top: bool,
+    /// How far the page was scrolled when it was last drawn (tests).
+    #[cfg(test)]
+    scrolled_to: f32,
     /// The Rooms page's button that sent the last command, if the last command came from it. A question about another app's session that follows
     /// is the page's only when this says so: the window's own Move and Line-in buttons send the same commands.
     rooms_origin: Option<super::phone_rooms::Key>,
@@ -1562,6 +1565,8 @@ impl Session {
             clock_missed: Vec::new(),
             retiring,
             rooms_to_top: false,
+            #[cfg(test)]
+            scrolled_to: 0.0,
             rooms_origin: None,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             nav: {
@@ -1591,6 +1596,24 @@ impl Session {
     #[cfg(test)]
     pub(super) fn ask_before_a_move_here(&mut self, from: &str) {
         self.session_asking = Some(SessionAsk { question: "Go on?".into(), then: Then::MoveHere(from.into()) });
+    }
+
+    /// How far the page was scrolled when it was last drawn (tests).
+    #[cfg(test)]
+    pub(super) fn scrolled_to(&self) -> f32 {
+        self.scrolled_to
+    }
+
+    /// The speaker has a TV input, or not, for a frame (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_tv(&mut self, tv: bool) {
+        self.pretend_state(|st| st.caps.tv = tv);
+    }
+
+    /// The Rooms page shows the list of rooms to play together with (tests).
+    #[cfg(test)]
+    pub(super) fn open_the_join_list(&mut self) {
+        self.rooms_page.open = super::phone_rooms::Open { actions: true, menu: Some(super::phone_rooms::Menu::Join) };
     }
 
     /// A button of the window itself sends a command (tests).
@@ -2641,6 +2664,10 @@ impl Session {
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
         if shell == Shell::Phone {
+            #[cfg(test)]
+            {
+                self.scrolled_to = out.state.clamped_offset().y;
+            }
             phone_widgets::scroll_fade(ui, out.inner_rect, out.state.clamped_offset().y, out.content_size.y);
         }
         };

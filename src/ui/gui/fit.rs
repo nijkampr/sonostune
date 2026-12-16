@@ -2418,3 +2418,87 @@ fn scroll_only_when_it_is_the_rooms_page() {
     draw(&mut app);
     assert!(!session_of(&mut app).rooms_goes_to_top(), "and none on the way back");
 }
+
+/// The note of Play together with follows what this room's speaker says it has: the TV sentence only for a room with a TV input.
+#[test]
+fn the_join_note_on_the_page_follows_whether_the_speaker_has_a_tv_input() {
+    in_a_copy_of_the_program("the_join_note_on_the_page_follows_whether_the_speaker_has_a_tv_input", join_note_follows_the_tv_input);
+}
+
+fn join_note_follows_the_tv_input() {
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Rooms);
+    let window = narrow::Window::new();
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    let (long, plain) = (crate::i18n::msg!("window-rooms-join-note"), crate::i18n::msg!("window-rooms-join-note-plain"));
+    let mut page = |tv: bool| {
+        let mut text = String::new();
+        for _ in 0..4 {
+            let s = session_of(&mut app);
+            s.pretend_rooms(&["Kitchen"], &[]);
+            s.pretend_tv(tv);
+            s.open_the_join_list();
+            text = window.frame_in(360.0, 1600.0, vec![], &mut |ui| app.draw(ui)).text;
+        }
+        text
+    };
+    let without = page(false);
+    assert!(without.contains(&plain), "a room without a TV input has the plain note: {without}");
+    assert!(!without.contains("soundbar"), "and no TV sentence: {without}");
+    let with = page(true);
+    assert!(with.contains(&long), "a room with a TV input has the long note: {with}");
+}
+
+/// The page really scrolls: the Rooms page to the top after an action, and a page that is not Rooms stays where the person left it.
+#[test]
+fn a_yes_from_the_rooms_page_scrolls_the_rooms_page_and_leaves_another_page_where_it_is() {
+    in_a_copy_of_the_program("a_yes_from_the_rooms_page_scrolls_the_rooms_page_and_leaves_another_page_where_it_is", real_scroll_offsets);
+}
+
+fn real_scroll_offsets() {
+    use super::phone_rooms::Key;
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let window = narrow::Window::new();
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    let draw = |app: &mut super::App, frames: usize| {
+        for _ in 0..frames {
+            session_of(app).pretend_rooms(&["Kitchen", "Den"], &[]);
+            window.frame_in(360.0, 330.0, vec![], &mut |ui| app.draw(ui));
+        }
+    };
+    // scroll a page down, then let it be
+    let scrolled = |app: &mut super::App, screen: Screen| -> f32 {
+        session_of(app).open_screen(screen);
+        session_of(app).scroll_to(Some(150.0));
+        draw(app, 4);
+        session_of(app).scroll_to(None);
+        draw(app, 2);
+        session_of(app).scrolled_to()
+    };
+    let sound = scrolled(&mut app, Screen::Sound);
+    assert!((sound - 150.0).abs() < 1.0, "the Sound page scrolls in a short window: {sound}");
+    // a question that came from the Rooms page is answered with a yes while the person is on Sound
+    let move_here = || Key::MoveHere("RINCON_K2".into());
+    let s = session_of(&mut app);
+    s.wait_for_rooms(move_here());
+    s.rooms_took(move_here(), true);
+    s.ask_before_a_move_here("RINCON_K2");
+    s.answer_the_session_question(true);
+    draw(&mut app, 3);
+    assert_eq!(session_of(&mut app).scrolled_to(), sound, "Sound stays where it was");
+    // the same without the demo's worker in the way (its answer would also take the flag back): an action of the Rooms page while Sound is open
+    session_of(&mut app).wait_for_rooms(Key::Leave);
+    assert!(!session_of(&mut app).rooms_goes_to_top(), "nothing to scroll on Sound");
+    draw(&mut app, 3);
+    assert_eq!(session_of(&mut app).scrolled_to(), sound, "Sound stays where it was, with no answer in the way");
+    // the Rooms page, scrolled down, goes to 0 after an action
+    let rooms = scrolled(&mut app, Screen::Rooms);
+    assert!((rooms - 150.0).abs() < 1.0, "the Rooms page scrolls in a short window: {rooms}");
+    session_of(&mut app).wait_for_rooms(Key::PauseAll);
+    draw(&mut app, 3);
+    assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "the Rooms page goes to the top");
+}
