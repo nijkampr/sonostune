@@ -215,7 +215,7 @@ window-phone-room-open = Tik om van kamer te wisselen of kamers te groeperen.
 window-mini-open = open de speler
 window-mini-open-tip = Ga naar de speler.
 # The heading over the fade buttons on the sleep screen.
-window-phone-fade = Nu langzaam zachter
+window-phone-fade = Volume nu langzaam veranderen
 # Said on the sleep timer screen when nothing plays any more.
 window-phone-sleep-nothing = Er speelt niets, dus er is niets om te stoppen. Start eerst wat muziek en zet dan de timer.
 # Said on the sleep timer screen while no timer is set.
@@ -224,7 +224,7 @@ window-phone-sleep-off = Timer uitzetten
 # The switch on the phone that fades the music out at the end of the sleep timer (the computer says how long in window-sleep-fade).
 window-phone-sleep-fade = Aan het eind langzaam zachter
 # Under that switch while it is greyed out because a fade runs or waits.
-window-phone-sleep-fade-locked = De muziek wordt nu langzaam zachter. Stop dat eerst om dit te wijzigen.
+window-phone-sleep-fade-locked = Het volume wordt nu of straks langzaam aangepast. Stop dat eerst om dit te wijzigen.
 # The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
 window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
@@ -845,7 +845,7 @@ rule-because = { $trigger ->
     [atmos] de tv Dolby Atmos stuurt
     [surround] de tv surroundgeluid stuurt
     [stereo] de tv stereo stuurt
-   *[any] de regel voor alle momenten het zo bepaalt
+   *[any] een regel voor alle momenten dat zo bepaalt
   }
 rule-because-window = { $trigger ->
     [tv] de tv aanstaat, tussen { $from } en { $to }
@@ -2206,7 +2206,7 @@ playlist-lost = het contact met de speaker verbroken na { $count ->
 playlist-track-failed = Kon nummer { $number } ({ $name }) niet starten. De speaker zei: { $why }. Kijk in de Sonos-app en speel de lijst opnieuw af.
 
 # What the command line says once the queue is on its way.
-load-keep-open = Laat sonostune draaien zolang de wachtrij speelt. Druk op q en Enter of op Ctrl-C om met aanbieden te stoppen.
+load-keep-open = Laat sonostune draaien zolang de wachtrij speelt. Druk op q en Enter of op Ctrl-C om te stoppen met het delen van je nummers.
 
 # { $room } is a room name. { $count } is a whole number of tracks.
 load-replaces = Dit vervangt de wachtrij in { $room } ({ $count ->
@@ -2522,8 +2522,8 @@ tuning-watch-unit-silent = { $speaker }: er kwam geen melding van.
 
 # { $speaker } is a label for one speaker. { $changes } is a whole number.
 tuning-watch-unit-asked = { $changes ->
-    [one] { $speaker }: laat ons niet meeluisteren, dus we hebben in plaats daarvan naar zijn status gevraagd. er kwam 1 afstemmingswaarde binnen.
-   *[other] { $speaker }: laat ons niet meeluisteren, dus we hebben in plaats daarvan naar zijn status gevraagd. er kwamen { $changes } afstemmingswaarden binnen.
+    [one] { $speaker }: laat ons niet meeluisteren, dus we hebben in plaats daarvan naar zijn status gevraagd. Er kwam 1 afstemmingswaarde binnen.
+   *[other] { $speaker }: laat ons niet meeluisteren, dus we hebben in plaats daarvan naar zijn status gevraagd. Er kwamen { $changes } afstemmingswaarden binnen.
   }
 
 # { $speaker } is a label for one speaker. { $names } is a list of names. { $link } is a web address.
@@ -3109,7 +3109,7 @@ cli-needs-yes = Hier is een ja voor nodig en er is niemand om het te vragen. Voe
 cli-say-what = wat moet ik zeggen? Voeg een paar woorden toe, bijvoorbeeld: { $command }
 
 # { $command } is a command to type. Keep it exactly as it is.
-cli-say-failed = De stem op deze computer kon die tekst niet in spraak omzetten. Probeer kortere woorden, of neem het bericht op als audiobestand en speel die af met: { $command }
+cli-say-failed = De stem op deze computer kon die tekst niet in spraak omzetten. Probeer kortere woorden, of neem het bericht op als audiobestand en speel dat af met: { $command }
 
 cli-no-temp-folder = kon geen tijdelijke map maken
 
@@ -3914,22 +3914,22 @@ cli-announce-quitting = Meteen stoppen. Staat de speaker niet zoals hij was, voe
 cli-announce-stopped = Eerder gestopt. Alles is teruggezet.
 
 # { $command } is a command to install a voice and { $play } a command to play a recording. Keep both exactly as they are.
-voice-missing-linux = Er is geen spraakprogramma gevonden. Installeer er een, bijvoorbeeld: { $command }. Of neem het bericht op als audiobestand en speel die af met: { $play }
+voice-missing-linux = Er is geen spraakprogramma gevonden. Installeer er een, bijvoorbeeld: { $command }. Of neem het bericht op als audiobestand en speel dat af met: { $play }
 
 # { $command } is a command to type. Keep it exactly as it is.
-voice-missing-windows = Windows startte zijn stem niet. Controleer of PowerShell werkt en of er een stem is geïnstalleerd onder Instellingen, Tijd en taal, Spraak. Of neem het bericht op als audiobestand en speel die af met: { $command }
+voice-missing-windows = Windows startte zijn stem niet. Controleer of PowerShell werkt en of er een stem is geïnstalleerd onder Instellingen, Tijd en taal, Spraak. Of neem het bericht op als audiobestand en speel dat af met: { $command }
 
 # { $command } is a command to type. Keep it exactly as it is.
-voice-missing-mac = Het say-commando van de Mac startte niet. Neem het bericht op als audiobestand en speel die af met: { $command }
+voice-missing-mac = Het say-commando van de Mac startte niet. Neem het bericht op als audiobestand en speel dat af met: { $command }
 
 # { $command } is a command to type. Keep it exactly as it is.
-voice-missing-other = Deze computer heeft geen stem die we kunnen gebruiken. Neem het bericht op als audiobestand en speel die af met: { $command }
+voice-missing-other = Deze computer heeft geen stem die we kunnen gebruiken. Neem het bericht op als audiobestand en speel dat af met: { $command }
 
 # { $why } is the reason from the computer.
 voice-no-folder = Kon geen plek maken voor het gesproken bericht ({ $why }). Controleer of deze computer vrije ruimte heeft en probeer het opnieuw.
 
 # { $max } is a number of characters.
-announce-message-too-long = Dat bericht is te lang om uit te spreken. Houd het onder { $max } tekens, of neem hem op als audiobestand en gebruik: sonostune announce message.mp3
+announce-message-too-long = Dat bericht is te lang om uit te spreken. Houd het onder { $max } tekens, of neem het op als audiobestand en gebruik: sonostune announce message.mp3
 
 announce-some-failed = Niet alles ging zoals gepland. Lees de regels hierboven en probeer het opnieuw.
 
@@ -4282,7 +4282,7 @@ fade-already-quiet = Het volume van { $room } is 0, dus het kan niet zachter wor
 fade-nothing-playing = Op { $room } speelt niets, dus het volume kan niet langzaam zachter worden. Start de muziek en probeer het opnieuw.
 # { $room } is a room name. Said when a fade in may only run on music that plays, and no music plays.
 fade-not-playing = Op { $room } speelt niets, dus de fade is niet gestart. Het volume is niet veranderd.
-fade-bad-target = Het volume om naartoe te gaan moet tussen 1 en 100 liggen. Als het volume van { $room } 0 is, zeg dan hoe hard het moet worden, bijvoorbeeld met --to 25.
+fade-bad-target = Het doelvolume moet tussen 1 en 100 liggen. Als het volume van { $room } 0 is, zeg dan hoe hard het moet worden, bijvoorbeeld met --to 25.
 # { $room } is a room name. { $was } and { $to } are volumes (numbers).
 fade-in-playing = Op { $room } speelt al muziek op volume { $was }, dat niet zachter is dan { $to }. Langzaam harder is bedoeld om zacht te beginnen. Zet de muziek eerst op pauze, of geef met --to een hoger volume.
 # { $room } is a room name. { $to } and { $was } are volumes (numbers). { $length } is a time, made by the sleep-left messages.
@@ -4365,7 +4365,7 @@ window-fade-in-hover = Dit begint zacht en wordt langzaam harder, tot het volume
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
 window-fade-in-playing = Op { $room } speelt al muziek. Dit begint zacht en wordt langzaam harder, dus zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. Said in the window when there is no volume to fade up to.
-window-fade-bad-target = Het volume van { $room } is 0, dus er is geen volume om langzaam naartoe te gaan. Zet het volume omhoog en probeer het opnieuw.
+window-fade-bad-target = Het volume van { $room } is 0, dus er is geen niveau om naartoe te stijgen. Zet het volume omhoog en probeer het opnieuw.
 # The button that stops a fade that runs. It puts the volume back.
 window-fade-stop = fade stoppen
 # { $time } is a time, made by the sleep-left messages. Shown while a fade runs, beside the stop button.
@@ -4786,11 +4786,11 @@ cli-sleep-fade-needs-time = Een fade hoort bij een slaaptijd. Geef eerst de tijd
 # { $command } is a command, shown as it is.
 soft-nowhere-to-keep = Sonostune heeft geen instellingenmap om zachte wekkers in te bewaren, dus het kan er geen maken. Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw. Voer { $command } uit om te zien waar die is.
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
-store-soft-cant-read = kan { $file } niet lezen ({ $why }). Zachte wekkers worden niet opgebracht totdat dat is opgelost. Verwijder dat bestand en maak de zachte wekkers opnieuw.
+store-soft-cant-read = kan { $file } niet lezen ({ $why }). Zachte wekkers laten het volume niet stijgen totdat dat is opgelost. Verwijder dat bestand en maak de zachte wekkers opnieuw.
 # { $least } is a volume (a number). { $room } is a room name.
 soft-volume-low = Een zachte wekker heeft een volume van { $least } of meer nodig, zodat hij ergens naartoe kan stijgen. Een volumegrens op { $room } telt ook mee. Kies met --volume een hoger volume, of haal de grens omhoog.
 # { $start } is a volume (a number).
-soft-no-number = De speaker zei niet welk nummer de wekker kreeg, dus sonostune kan hem niet laten opkomen. Hij gaat af op volume { $start }, zachter dan je vroeg. Stel zijn volume in in de Sonos-app.
+soft-no-number = De speaker zei niet welk wekkernummer deze wekker kreeg, dus sonostune kan hem niet laten opkomen. Hij gaat af op volume { $start }, zachter dan je vroeg. Stel zijn volume in in de Sonos-app.
 # { $why } is the reason from the computer.
 soft-not-kept = De wekker is niet gemaakt, omdat sonostune de zachte wekker niet kon bewaren ({ $why }). Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw.
 # { $why } is the reason from the computer. { $id } is the number of an alarm. { $command } is a command, shown as it is.
@@ -4803,17 +4803,17 @@ soft-capped = { $room } heeft een volumegrens van { $level }, dus de wekker stij
 # { $service } is a command to type: keep it exactly as it is.
 soft-added = Hij begint op volume { $start } en stijgt in { $length } naar { $to } zolang sonostune draait: houd het venster open, installeer de achtergronddienst ({ $service }) of laat { $command } draaien. Zonder een van die drie gaat de wekker nog steeds af, maar alleen op volume { $start }.
 # { $why } is the reason from the computer.
-soft-log-cant-read = Kon de zachte wekkers niet lezen, dus er is er geen opgebracht ({ $why }).
+soft-log-cant-read = Kon de zachte wekkers niet lezen, dus bij geen enkele wekker is het volume gestegen ({ $why }).
 # { $room } is a room name. { $why } is the reason, a whole sentence.
-soft-log-not-run = In { $room } begon een zachte wekker, maar die is niet opgebracht. { $why }
+soft-log-not-run = In { $room } begon een zachte wekker, maar het volume is niet gestegen. { $why }
 # { $room } is a room name.
 cli-soft-header = { $room } wordt in de gaten gehouden voor zachte wekkers. Laat sonostune open. Als er een wekker begint, stijgt het volume naar het volume dat je koos. Druk op Ctrl-C om te stoppen.
 # { $room } is a room name. { $command } is a command, shown as it is.
 cli-soft-none = In { $room } is geen zachte wekker ingesteld. Maak er een met: { $command }
 # { $why } is the reason from the computer.
-soft-log-cant-ask = Kon de speaker niet naar zijn wekkers of zijn klok vragen, dus er is geen zachte wekker opgebracht ({ $why }).
+soft-log-cant-ask = Kon de speaker niet naar zijn wekkers of zijn klok vragen, dus bij geen enkele zachte wekker is het volume gestegen ({ $why }).
 # Said when the speaker did not tell what time it is.
-soft-log-no-clock = De speaker zei niet hoe laat het is, dus sonostune kan niet zien of een wekker afgaat en er is geen zachte wekker opgebracht.
+soft-log-no-clock = De speaker zei niet hoe laat het is, dus sonostune kan niet zien of een wekker afgaat en bij geen enkele zachte wekker is het volume gestegen.
 # { $room } is a room name.
 sleep-fade-computer-slept = Deze computer ging slapen terwijl sonostune wachtte, dus de fade begon niet op tijd en er komt geen fade. Het volume van { $room } is niet veranderd. De slaaptimer op de speaker wordt hierdoor niet beïnvloed.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
@@ -5009,7 +5009,7 @@ alarm-with-rule-not-switched = { $on ->
 # { $word } is +alarm, keep it exactly as it is.
 rule-alarm-value = { $word } heeft het nummer van een wekker nodig, zoals: { $word } 12. Alleen het commando alarm add --with schrijft het, dus je hebt het zelden nodig.
 # Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms. { $command } is a command, shown as it is.
-alarm-with-no-id = De speaker zei niet welk nummer de wekker kreeg, dus sonostune heeft de regel die de andere kamers groepeert niet toegevoegd. De wekker gaat af in deze kamer. Verwijder hem met { $command } en probeer het opnieuw, of groepeer de kamers zelf met een regel (zie sonostune auto add).
+alarm-with-no-id = De speaker zei niet welk wekkernummer deze wekker kreeg, dus sonostune heeft de regel die de andere kamers groepeert niet toegevoegd. De wekker gaat af in deze kamer. Verwijder hem met { $command } en probeer het opnieuw, of groepeer de kamers zelf met een regel (zie sonostune auto add).
 # Said under a command line that has --with before the time. --with and the example are commands: keep them exactly as they are.
 cli-with-last = --with neemt elk woord erna als kamer, dus zet het als laatste, na de tijd en de andere opties, zoals: sonostune alarm add 07:00 --days weekdays --with Kitchen, Bathroom
 
@@ -5496,7 +5496,7 @@ check-hint-address-phone = { "  * " }Of geef het adres van de speaker, bijvoorbe
 window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }. Een afspeellijst of een album vervangt de wachtrij, en vraagt eerst als er nummers in de wachtrij staan.
 
 # The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
-window-phone-more-lost = De grijze regels werken weer zodra de speaker terug is.
+window-phone-more-lost = De grijze onderdelen werken weer zodra de speaker terug is.
 
 # The line of a running blind test on the phone. { $round } is the round, { $rounds } how many there are.
 window-phone-blind-round = Ronde { $round } van { $rounds }. Druk op A of B om het te horen en kies daarna wat je mooier vindt.
