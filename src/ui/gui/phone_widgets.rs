@@ -406,7 +406,7 @@ fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Respon
     let word = galley(ui, word(on), None);
     painter.galley(egui::pos2(track.left() - SIDE - word.size().x, line_y - word.size().y / 2.0), word, MUTED);
     // the knob slides and the colour fades along (the word and the state a screen reader hears are the real ones at once)
-    let along = motion::glide(ui.ctx(), r.id.with("knob"), if on { 1.0 } else { 0.0 }, motion::QUICK);
+    let along = motion::glide(ui.ctx(), ui.make_persistent_id(("phone-switch", name)).with("knob"), if on { 1.0 } else { 0.0 }, motion::QUICK);
     painter.rect(track, 2, INK.lerp_to_gamma(PAPER, along), Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let knob = Vec2::splat(SWITCH.y - 8.0);
     let knob_x = motion::mix(track.left() + 4.0 + knob.x / 2.0, track.right() - 4.0 - knob.x / 2.0, along);
@@ -420,14 +420,11 @@ fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Respon
     r
 }
 
-/// The colour of the switch's knob when the switch is `along` of the way from off (0) to on (1). It is grey on the dark track and dark on the
-/// white one; in between it goes to white first and turns dark once the track is lighter than middle grey, so it is never grey on grey.
+/// The colour of the switch's knob when the switch is `along` of the way from off (0) to on (1): grey on the dark track, dark on the white
+/// one, and a smooth fade between, with no step. Around the middle the knob is close to the track's colour for a few frames, and that is all right: it
+/// is a movement of 150 ms.
 fn knob_colour(along: f32) -> Color32 {
-    if along < 0.5 {
-        MUTED.lerp_to_gamma(PAPER, along * 2.0)
-    } else {
-        INK
-    }
+    MUTED.lerp_to_gamma(INK, along)
 }
 
 /// The width a switch row of this `width` gives its label when the state and the switch sit beside it, and the width of the label's widest word.
@@ -2208,15 +2205,48 @@ mod tests {
         }
 
         #[test]
-        fn the_knob_is_readable_on_the_track_the_whole_way() {
-            let light = |c: Color32| (c.r() as f32 + c.g() as f32 + c.b() as f32) / 3.0;
+        fn the_knob_fades_from_one_end_to_the_other_with_no_big_step() {
             assert_eq!((knob_colour(0.0), knob_colour(1.0)), (MUTED, INK), "the ends are as they were");
-            for n in 0..=100 {
-                let along = n as f32 / 100.0;
-                let track = INK.lerp_to_gamma(PAPER, along);
-                let gap = (light(knob_colour(along)) - light(track)).abs();
-                assert!(gap >= 60.0, "{along}: the knob is {gap} from the track");
+            let mut last = knob_colour(0.0);
+            for n in 1..=60 {
+                let now = knob_colour(n as f32 / 60.0);
+                let step = [(last.r(), now.r()), (last.g(), now.g()), (last.b(), now.b())].iter().map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+                assert!(step <= 8, "frame {n}: the knob jumps {step}");
+                last = now;
             }
+        }
+
+        #[test]
+        fn a_switch_that_appears_between_two_others_does_not_move_and_neither_do_the_others() {
+            fn column(ctx: &egui::Context, time: f64, rows: &[(&str, bool)]) -> (Vec<(f32, Color32)>, bool) {
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 800.0))), time: Some(time), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
+                    for (name, on) in rows {
+                        switch(ui, name, *on);
+                    }
+                });
+                out.textures_delta.clear();
+                let rs = all_rects(&out);
+                let tracks: Vec<_> = rs.iter().filter(|r| r.rect.size() == SWITCH).collect();
+                let knobs: Vec<_> = rs.iter().filter(|r| r.rect.size() == Vec2::splat(SWITCH.y - 8.0)).collect();
+                let at = tracks.iter().zip(&knobs).map(|(t, k)| (k.rect.center().x - t.rect.left(), t.fill)).collect();
+                (at, asked(&out))
+            }
+            let ctx = fresh();
+            motion::set_on(&ctx, true);
+            let two = [("loudness", false), ("trueplay", true)];
+            for n in 0..4 {
+                column(&ctx, 1.0 + n as f64, &two);
+            }
+            let (before, _) = column(&ctx, 6.0, &two);
+            // the night switch comes in between, off
+            let three = [("loudness", false), ("night", false), ("trueplay", true)];
+            let (mid, _) = column(&ctx, 6.01, &three);
+            assert_eq!(mid, vec![before[0], before[0], before[1]], "nothing moved, and the new one is where an off switch is");
+            column(&ctx, 7.0, &three);
+            let (_, asked) = column(&ctx, 8.0, &three);
+            assert!(!asked, "no frame is asked for");
         }
 
         #[test]
