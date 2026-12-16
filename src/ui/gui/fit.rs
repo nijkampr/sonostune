@@ -2363,6 +2363,31 @@ fn more_rows_wired() {
 }
 
 #[test]
+fn more_counts_the_alarms_again_when_it_is_drawn() {
+    in_a_copy_of_the_program("more_counts_the_alarms_again_when_it_is_drawn", more_counts_alarms);
+}
+
+fn more_counts_alarms() {
+    use crate::app::ports::Speaker;
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    let (_ctx, mut app) = more_app(Screen::More);
+    let window = seen_window();
+    let shown = |frame: &narrow::Frame, word: &str| frame.words.iter().any(|(_, t)| t.to_lowercase() == word.to_lowercase());
+    let none = crate::i18n::msg!("window-phone-more-alarms-none");
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| shown(f, &none));
+    assert!(shown(&frame, &none), "no alarms yet: {:?}", frame.text);
+    // More goes off the screen, and an alarm is made somewhere else (the Sonos app) meanwhile
+    session_of(&mut app).open_screen(Screen::Sound);
+    let _ = drawn(&window, &mut app, TALL, 3);
+    let sp = session_of(&mut app).sp.clone();
+    sp.create(&Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, &sp.player().uuid, 20)).unwrap();
+    let one = crate::i18n::msg!("window-phone-more-alarms-on", count = 1);
+    session_of(&mut app).open_screen(Screen::More);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| shown(f, &one));
+    assert!(shown(&frame, &one), "More should count the new alarm: {:?}", frame.text);
+}
+
+#[test]
 fn a_running_blind_test_is_the_whole_page_and_a_running_measurement_has_no_blind_part() {
     in_a_copy_of_the_program("a_running_blind_test_is_the_whole_page_and_a_running_measurement_has_no_blind_part", running_pages);
 }
