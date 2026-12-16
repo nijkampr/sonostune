@@ -218,7 +218,7 @@ echo "PASSED: play, next and the volume key worked through the media session"
 # 4c. the share menu (#41): a link shared to the app waits for a room and a yes, so the fake speaker must be asked
 # nothing but reads. A share that is not a link or an audio file is dropped. Nothing shared is played here.
 # everything the fake was asked that is not a read: any request that is not Get... or a Browse counts as a change
-writes() { grep 'fake speaker: asked ' "$FAKE_LOG" | grep -v -E 'asked (Get|Browse)' | wc -l | tr -d ' '; }
+writes() { grep 'fake speaker: asked ' "$FAKE_LOG" | grep -v -E 'asked (Get|Browse|ListAlarms)' | wc -l | tr -d ' '; }
 before=$(writes)
 adb shell "am start -n $PKG/nl.itsrene.tune.ShareActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Radio http://10.0.2.2:1400/radio.mp3'" || fail "the share did not start"
 wait_for 30 "the app took the shared link" sh -c "adb logcat -d -s sonostune | grep -q 'something was shared: text'"
@@ -907,7 +907,7 @@ loud() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2
 # Anything still on its way from the steps before (a slow widget button, a late read) must have landed before the count is
 # taken: wait until the fake has heard nothing but reads for 3 seconds (the app reads all the time, so only the
 # lines that are not reads count).
-not_reads() { grep -v -E 'asked (Get|Browse)' "$FAKE_LOG" | wc -l | tr -d ' '; }
+not_reads() { grep -v -E 'asked (Get|Browse|ListAlarms)' "$FAKE_LOG" | wc -l | tr -d ' '; }
 settled_for=0
 last=$(not_reads)
 for _ in $(seq 1 60); do
