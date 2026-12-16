@@ -5,6 +5,11 @@
 use super::*;
 use crate::domain::auto::Rule;
 
+/// The line above More while the speaker is gone: a note like the others, muted.
+fn more_lost_note(ui: &mut egui::Ui) {
+    ui.add(egui::Label::new(prose_sized(msg!("window-phone-more-lost"), 12.0).color(MUTED)).wrap());
+}
+
 impl Session {
     /// What the rows of More say about the room (the word at the right of each row).
     pub(super) fn more_facts(&self) -> phone::Facts {
@@ -28,7 +33,7 @@ impl Session {
         let facts = self.more_facts();
         // the speaker is gone: the line above the page says so (`window-lost`); this one says that the dimmed rows come back with it
         if self.lost.is_some() {
-            ui.add(egui::Label::new(prose_sized(msg!("window-phone-more-lost"), 12.0).color(PAPER)).wrap());
+            more_lost_note(ui);
             ui.add_space(8.0);
         }
         if let Some(screen) = super::super::phone_more::list(ui, offer, &facts, self.lost.is_none()) {
@@ -252,5 +257,27 @@ impl Session {
         if let Some(screen) = open {
             self.nav.open(screen);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_about_dimmed_rows_is_muted_like_the_other_notes() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 300.0))), ..Default::default() }, more_lost_note);
+        out.textures_delta.clear();
+        let words = msg!("window-phone-more-lost");
+        fn colour_of(s: &egui::epaint::Shape, words: &str) -> Option<egui::Color32> {
+            match s {
+                egui::epaint::Shape::Text(t) if t.galley.text() == words => t.galley.job.sections.first().map(|sec| sec.format.color),
+                egui::epaint::Shape::Vec(v) => v.iter().find_map(|s| colour_of(s, words)),
+                _ => None,
+            }
+        }
+        let colour = out.shapes.iter().find_map(|c| colour_of(&c.shape, &words)).expect("the line is drawn");
+        assert_eq!(colour, MUTED);
     }
 }

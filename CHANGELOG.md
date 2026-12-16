@@ -2,6 +2,13 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+- **The demo no longer says that updates are slow.** `--demo` has no speaker, but after 5 seconds the window told you to check the firewall. It does not any more.
+- **Two rooms with the same name can both be chosen in the window's Join, Line-in and Move lists.** A room with the same name as this one was left out. The lists now tell rooms apart by their unit id, and show the address after the name when two rooms share it, as the Rooms page on the phone does.
+- **On the phone, the line about dimmed rows on More is grey like the other notes,** not white.
+- **On the phone, the words of the bottom bar are all one size and have more space between them,** at the largest text size and in Dutch.
+
 ## 0.5.0 (2026-12-16)
 
 sonostune now speaks Dutch and can run in the background as a service. The window has caught up with the command line (say something, the blind test, the sub helper, the seat map, soft alarms), and you can remove a saved profile, ask whether a newer version is out and listen while you run Trueplay. Measuring and announcing put your music back more carefully. Most of this has been tested against a made-up speaker only, and each bullet says so where it matters. There is still **no phone app to install**: the Android build is a test build.
