@@ -57,10 +57,39 @@ fn in_a_copy_of_the_program(test: &str, body: fn()) {
 fn a_new_session_puts_every_control_at_its_end() {
     in_a_copy_of_the_program("a_new_session_puts_every_control_at_its_end", || {
         crate::adapters::demo::enter();
-        let ctx = egui::Context::default();
-        let before = super::motion::scene(&ctx);
+        // a slider as it is drawn at `time` with `value`: every box painted
+        fn drawn(ctx: &egui::Context, time: f64, value: i64) -> String {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0))), time: Some(time), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                let mut v = value;
+                super::phone_widgets::slider(ui, "bass", &mut v, -10, 10, &|x| x.to_string());
+            });
+            out.textures_delta.clear();
+            let rects: Vec<_> = out.shapes.iter().filter_map(|s| if let egui::epaint::Shape::Rect(r) = &s.shape { Some(format!("{:?} {:?} {:?}", r.rect, r.fill, r.stroke)) } else { None }).collect();
+            assert!(rects.len() > 3, "the slider's boxes are there");
+            rects.join("\n")
+        }
+        let moving = || {
+            let ctx = egui::Context::default();
+            for n in 0..4 {
+                drawn(&ctx, -4.0 + n as f64, 0);
+            }
+            super::motion::set_on(&ctx, true);
+            ctx
+        };
+        // the slider of the old room shows 2 for a while; the new room's has 9
+        let ctx = moving();
+        for n in 0..4 {
+            drawn(&ctx, 1.0 + n as f64, 2);
+        }
         let _session = Session::start(&ctx, crate::adapters::demo::player());
-        assert_ne!(super::motion::scene(&ctx), before, "no slider glides from the last room's value");
+        let after = drawn(&ctx, 5.01, 9);
+        // what a slider that was always at 9 looks like
+        let other = moving();
+        for n in 0..4 {
+            drawn(&other, 1.0 + n as f64, 9);
+        }
+        assert_eq!(after, drawn(&other, 5.01, 9), "it is at the new room's value in the first frame, not on its way from the old one");
     });
 }
 

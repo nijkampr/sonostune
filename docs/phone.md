@@ -33,7 +33,7 @@ This part is the detail, for people who want to know exactly what a screen does.
 The controls of the phone move a little, so it feels good to touch. Nothing makes you wait: a tap works at once, also while something still moves, and what goes to the speaker is the same with or without the movement.
 
 - **Slider:** the thumb grows a little while you hold it. While you drag it stays exactly under your finger. It glides when you tap minus or plus, and when a value comes from the speaker (never while you hold the thumb).
-- **Switch:** the knob slides and the colour fades along (the knob stays readable on the track the whole way). **Choices:** the mark glides to the new choice.
+- **Switch:** the knob slides and the colour fades along (the knob fades from grey to dark with no step). **Choices:** the mark glides to the new choice.
 - **Buttons** (minus, plus and the profiles) give a little when you press them.
 - **A tick** of vibration when you drag a slider that has a middle (sub, bass, treble) over zero: once for each time you pass it, not when your finger trembles around it. It comes from the phone's own touch feedback, so the phone's setting for touch feedback decides. A tap on minus or plus makes no tick.
 - **Cover:** a new cover fades in over the old one. The first cover after you open the app, and the first one of another room, just appears. There is never an empty cover while the next one loads.

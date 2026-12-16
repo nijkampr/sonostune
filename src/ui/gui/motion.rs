@@ -53,6 +53,8 @@ struct Tween {
     seconds: f32,
     frame: u64,
     scene: u32,
+    /// Two controls used this id in one frame with different targets: it never moves (see [glide]).
+    clash: bool,
 }
 
 impl Tween {
@@ -94,7 +96,8 @@ pub fn everything_at_its_end(ctx: &egui::Context) {
 /// moment (so a tap in the middle of a movement turns it round without a jump). It is at its target, with no movement and no frame asked
 /// for, when: this is the first time; motion is off (also when it is switched off in the middle of a movement); the control was not drawn in
 /// the last frame (a page that comes back shows what is true now); or [everything_at_its_end] was called since. It asks for the next frame
-/// only while the value moves.
+/// only while the value moves. Two calls for one id in one frame with different targets (two controls that share an id) settle: the id is
+/// at its target and never moves, so the window does not redraw for ever.
 pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32, seconds: f32) -> f32 {
     let key = tween_id(id);
     if !on(ctx) {
@@ -104,9 +107,11 @@ pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32, seconds: f32) -> f3
     let now = ctx.input(|i| i.time);
     let (frame, scene) = (ctx.cumulative_frame_nr(), scene(ctx));
     let seconds = seconds.clamp(0.01, LONGEST);
-    let rest = Tween { from: target, to: target, start: now, seconds, frame, scene };
+    let rest = Tween { from: target, to: target, start: now, seconds, frame, scene, clash: false };
     let tween = match ctx.data(|d| d.get_temp::<Tween>(key)) {
         Some(t) if t.scene != scene || t.frame + 1 < frame => rest,
+        Some(t) if t.clash => Tween { from: target, to: target, frame, ..t },
+        Some(t) if t.frame == frame && t.to != target => Tween { clash: true, ..rest },
         Some(t) if t.to == target => Tween { frame, ..t },
         Some(t) => Tween { from: t.at(now), to: target, start: now, ..rest },
         None => rest,
@@ -123,7 +128,7 @@ pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32, seconds: f32) -> f3
 pub fn jump(ctx: &egui::Context, id: egui::Id, value: f32) {
     let now = ctx.input(|i| i.time);
     let (frame, scene) = (ctx.cumulative_frame_nr(), scene(ctx));
-    ctx.data_mut(|d| d.insert_temp(tween_id(id), Tween { from: value, to: value, start: now, seconds: QUICK, frame, scene }));
+    ctx.data_mut(|d| d.insert_temp(tween_id(id), Tween { from: value, to: value, start: now, seconds: QUICK, frame, scene, clash: false }));
 }
 
 /// Mix two numbers by how far along a movement is.
@@ -318,6 +323,26 @@ mod tests {
         run(3.0, 10.0, 99.0);
         assert_eq!(run(4.0, 5.0, 99.0), 10.0, "it starts where it was");
         assert_eq!(run(4.0 + LONGEST as f64 + 0.01, 5.0, 99.0), 5.0, "a long time is cut to the longest");
+    }
+
+    #[test]
+    fn two_controls_with_one_id_and_different_targets_settle_and_ask_for_no_frames() {
+        let ctx = moving_window();
+        let id = egui::Id::NULL.with("shared");
+        let both = |ctx: &egui::Context, time: f64| {
+            let mut got = (0.0, 0.0);
+            let again = clock::step(ctx, time, egui::vec2(100.0, 100.0), vec![], &mut |ui| {
+                got = (glide(ui.ctx(), id, 3.0, QUICK), glide(ui.ctx(), id, 9.0, QUICK));
+            });
+            (got, again)
+        };
+        both(&ctx, 0.0);
+        let mut last = ((0.0, 0.0), true);
+        for n in 1..8 {
+            last = both(&ctx, n as f64 * 0.016);
+        }
+        assert!(!last.1, "no frame is asked for, however many frames come");
+        assert_eq!(last.0, (3.0, 9.0), "each is at its own target");
     }
 
     #[test]
