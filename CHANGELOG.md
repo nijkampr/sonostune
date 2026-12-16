@@ -4,8 +4,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
-- **The demo no longer says that updates are slow.** `--demo` has no speaker, but after 5 seconds the window told you to check the firewall. It does not any more.
-- **Two rooms with the same name can both be chosen in the window's Join, Line-in and Move lists.** A room with the same name as this one was left out. The lists now tell rooms apart by their unit id, and show the address after the name when two rooms share it, as the Rooms page on the phone does.
+- **The demo no longer says that updates are slow.** `--demo` has no speaker, but after 5 seconds the window told you to check the firewall. It does not any more, and the demo keeps reading every 2 seconds.
+- **Two rooms with the same name can both be chosen in the window's Join, Line-in and Move lists.** A room with the same name as this one was left out. The lists now tell rooms apart by their unit id, and show the address after the name when two rooms share it, as the Rooms page on the phone does. In Join, a name that two rooms have is always offered, because the window only knows the names of the rooms that already play together.
 - **On the phone, the line about dimmed rows on More is grey like the other notes,** not white.
 - **On the phone, the words of the bottom bar are all one size and have more space between them,** at the largest text size and in Dutch.
 

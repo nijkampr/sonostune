@@ -457,6 +457,12 @@ fn pause_everywhere_shown(demo: bool, rooms: usize) -> bool {
     !demo || rooms > 1
 }
 
+/// Whether the Join list offers this room. The group's mates come as names only, so a name that more than one room has is always offered
+/// (its address tells them apart): hiding it could hide a room that is not in the group.
+fn not_a_mate(all: &[Player], mates: &[String], p: &Player) -> bool {
+    !mates.contains(&p.room) || all.iter().filter(|o| o.room == p.room).count() > 1
+}
+
 /// The rooms a menu offers: every room of `pool` but this one (found by its unit id, never by its name: two rooms can share a name), as the
 /// id to send and the name to show. A name another room of `all` also has is shown with the address, as the Rooms page does.
 fn room_choices(pool: &[Player], all: &[Player], me: &Player, keep: impl Fn(&Player) -> bool) -> Vec<(String, String)> {
@@ -3234,7 +3240,7 @@ impl Session {
         let mates = st.grouped_with.clone();
         let me = self.sp.player();
         // (the id to send, the name to show: with its address when another room has the same name)
-        let others = room_choices(&self.rooms, &self.rooms, me, |p| !mates.contains(&p.room));
+        let others = room_choices(&self.rooms, &self.rooms, me, |p| not_a_mate(&self.rooms, &mates, p));
         // a line-in only where there is one: this room's own, and the other rooms that have one
         let own_line_in = st.caps.line_in;
         let line_ins = room_choices(&self.line_in_rooms, &self.rooms, me, |_| true);
@@ -5260,6 +5266,20 @@ mod tests {
         let alone = vec![me.clone(), den.clone()];
         assert_eq!(room_choices(&alone, &alone, &me, |_| true), vec![("RINCON_D".to_string(), "Den".to_string())], "no address where the name is the only one");
         assert_eq!(room_choices(&all, &all, &me, |p| p.uuid != "RINCON_D").len(), 1, "the filter of the caller still applies");
+    }
+
+    #[test]
+    fn a_name_that_a_group_mate_shares_with_another_room_is_still_offered_to_join() {
+        let (k1, k2) = (kitchen_at("RINCON_K1", "192.0.2.1"), kitchen_at("RINCON_K2", "192.0.2.2"));
+        let den = Player { address: "192.0.2.3".into(), uuid: "RINCON_D".into(), room: "Den".into() };
+        let all = vec![k1.clone(), k2.clone(), den.clone()];
+        let mates = vec!["Kitchen".to_string()];
+        assert!(not_a_mate(&all, &mates, &k2), "two rooms are called Kitchen: which one plays along is not known");
+        assert!(!not_a_mate(&all, &["Den".to_string()], &den), "a mate with a name of its own is hidden");
+        assert!(not_a_mate(&all, &["Den".to_string()], &k1));
+        let me = Player { address: "192.0.2.9".into(), uuid: "RINCON_ME".into(), room: "Fake Room".into() };
+        let offered = room_choices(&all, &all, &me, |p| not_a_mate(&all, &mates, p));
+        assert_eq!(offered.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["RINCON_K1", "RINCON_K2", "RINCON_D"]);
     }
 
     #[test]
