@@ -1131,6 +1131,8 @@ fn keys_ours(has_speaker: bool, closing: bool, measuring: bool, announcing: bool
 
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
+        // a new room is a new thing on the screen, not a change of the old one: no slider glides from the last room's value
+        crate::ui::gui::motion::everything_at_its_end(ctx);
         // the phone may show a media notification for this speaker (no effect on a computer)
         crate::app::find::speaker_chosen(&player);
         // a new room's first screen is just there

@@ -53,6 +53,17 @@ fn in_a_copy_of_the_program(test: &str, body: fn()) {
     assert!(out.status.success(), "{said}");
 }
 
+#[test]
+fn a_new_session_puts_every_control_at_its_end() {
+    in_a_copy_of_the_program("a_new_session_puts_every_control_at_its_end", || {
+        crate::adapters::demo::enter();
+        let ctx = egui::Context::default();
+        let before = super::motion::scene(&ctx);
+        let _session = Session::start(&ctx, crate::adapters::demo::player());
+        assert_ne!(super::motion::scene(&ctx), before, "no slider glides from the last room's value");
+    });
+}
+
 /// The queue with long titles, which the demo's made-up queue does not have: its own speaker, so it needs no demo.
 #[test]
 fn a_queue_with_long_titles_stays_inside_the_window() {

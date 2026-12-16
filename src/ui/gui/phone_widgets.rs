@@ -410,7 +410,7 @@ fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Respon
     painter.rect(track, 2, INK.lerp_to_gamma(PAPER, along), Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let knob = Vec2::splat(SWITCH.y - 8.0);
     let knob_x = motion::mix(track.left() + 4.0 + knob.x / 2.0, track.right() - 4.0 - knob.x / 2.0, along);
-    painter.rect_filled(Rect::from_center_size(egui::pos2(knob_x, track.center().y), knob), 1, MUTED.lerp_to_gamma(INK, along));
+    painter.rect_filled(Rect::from_center_size(egui::pos2(knob_x, track.center().y), knob), 1, knob_colour(along));
     if line {
         painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
     }
@@ -418,6 +418,16 @@ fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Respon
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, name));
     r
+}
+
+/// The colour of the switch's knob when the switch is `along` of the way from off (0) to on (1). It is grey on the dark track and dark on the
+/// white one; in between it goes to white first and turns dark once the track is lighter than middle grey, so it is never grey on grey.
+fn knob_colour(along: f32) -> Color32 {
+    if along < 0.5 {
+        MUTED.lerp_to_gamma(PAPER, along * 2.0)
+    } else {
+        INK
+    }
 }
 
 /// The width a switch row of this `width` gives its label when the state and the switch sit beside it, and the width of the label's widest word.
@@ -844,6 +854,8 @@ mod tests {
         out: Option<egui::FullOutput>,
         /// The time the next frame is drawn at, when a test drives the clock (see [Bench::go]).
         time: Option<f64>,
+        /// Whether the slider is drawn at all (a page that is not in view draws none).
+        draw: bool,
         /// Everything that senses a press in the last frame.
         pressable: Vec<Rect>,
     }
@@ -855,22 +867,25 @@ mod tests {
             ctx.run_ui(RawInput::default(), |_| {}).textures_delta.clear();
             ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
             ctx.enable_accesskit();
-            Bench { ctx, width, value, changed: false, offset: 0.0, row: Rect::NOTHING, out: None, time: None, pressable: Vec::new() }
+            Bench { ctx, width, value, changed: false, offset: 0.0, row: Rect::NOTHING, out: None, time: None, draw: true, pressable: Vec::new() }
         }
 
         fn frame(&mut self, events: Vec<Event>) {
             let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(self.width, 600.0))), events, time: self.time, ..Default::default() };
             let (mut value, mut changed, mut row, mut offset) = (self.value, false, self.row, self.offset);
             let mut pressable = Vec::new();
+            let draw = self.draw;
             let mut out = self.ctx.run_ui(input, |ui| {
                 crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
                 let area = egui::ScrollArea::vertical().id_salt("page").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource::DRAG).show(ui, |ui| {
                     keep_flinging(ui);
                     ui.add_space(30.0);
                     let at = ui.cursor().min;
-                    let r = slider(ui, "bass", &mut value, -10, 10, SHOW);
-                    changed |= r.changed();
-                    row = Rect::from_min_size(egui::pos2(at.x, r.rect.top()), egui::vec2(ui.available_width(), TOUCH));
+                    if draw {
+                        let r = slider(ui, "bass", &mut value, -10, 10, SHOW);
+                        changed |= r.changed();
+                        row = Rect::from_min_size(egui::pos2(at.x, r.rect.top()), egui::vec2(ui.available_width(), TOUCH));
+                    }
                     ui.add_space(2000.0);
                 });
                 offset = area.state.clamped_offset().y;
@@ -2190,6 +2205,109 @@ mod tests {
             assert!(!on);
             let node = out.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).find(|n| n.label() == Some("loudness")).unwrap();
             assert_eq!(node.toggled(), Some(accesskit::Toggled::False));
+        }
+
+        #[test]
+        fn the_knob_is_readable_on_the_track_the_whole_way() {
+            let light = |c: Color32| (c.r() as f32 + c.g() as f32 + c.b() as f32) / 3.0;
+            assert_eq!((knob_colour(0.0), knob_colour(1.0)), (MUTED, INK), "the ends are as they were");
+            for n in 0..=100 {
+                let along = n as f32 / 100.0;
+                let track = INK.lerp_to_gamma(PAPER, along);
+                let gap = (light(knob_colour(along)) - light(track)).abs();
+                assert!(gap >= 60.0, "{along}: the knob is {gap} from the track");
+            }
+        }
+
+        #[test]
+        fn a_slider_that_glides_over_zero_makes_no_tick() {
+            // a value from the speaker, a tap on the line and taps on the plus all move the thumb over the mark, with no finger on it
+            let mut b = Bench::moving(400.0, -6);
+            b.value = 6;
+            for n in 0..25 {
+                b.go(2.0 + n as f64 * 0.01, vec![]);
+            }
+            assert_eq!(b.thumb_rect().center().x, x_at(&b, 6));
+            let lay = b.lay();
+            b.tap_at(3.0, egui::pos2(x_of(-6, -10, 10, lay.left, lay.right), b.row.center().y));
+            for n in 0..25 {
+                b.go(3.01 + n as f64 * 0.01, vec![]);
+            }
+            assert_eq!(b.value, -6, "the tap on the line moved it back over zero");
+            let (plus, minus) = (lay.plus.center(), lay.minus.center());
+            let mut t = 4.0;
+            for _ in 0..8 {
+                b.tap_at(t, plus);
+                for n in 0..4 {
+                    b.go(t + 0.01 + n as f64 * 0.01, vec![]);
+                }
+                t += 0.2;
+            }
+            assert!(b.value > 0, "the plus took it over zero: {}", b.value);
+            for _ in 0..8 {
+                b.tap_at(t, minus);
+                for n in 0..4 {
+                    b.go(t + 0.01 + n as f64 * 0.01, vec![]);
+                }
+                t += 0.2;
+            }
+            assert_eq!(motion::ticks(&b.ctx), 0);
+        }
+
+        #[test]
+        fn a_slider_that_comes_back_after_a_frame_away_is_at_its_value_and_so_is_one_in_another_room() {
+            // (a) the page was not drawn for a frame, and the value changed meanwhile
+            let mut b = Bench::moving(400.0, 0);
+            b.draw = false;
+            b.go(2.0, vec![]);
+            b.value = 6;
+            b.draw = true;
+            b.go(2.01, vec![]);
+            assert_eq!(b.thumb_rect().center().x, x_at(&b, 6), "it is just there");
+            b.go(3.0, vec![]);
+            b.go(4.0, vec![]);
+            assert!(!b.asked());
+            // (b) the room changes while the slider stays on the screen: the same slider, another room's value
+            b.value = -4;
+            motion::everything_at_its_end(&b.ctx);
+            b.go(5.0, vec![]);
+            assert_eq!(b.thumb_rect().center().x, x_at(&b, -4), "it is there in the first frame of the new room");
+            // and a change in the same room glides, as it did
+            b.value = 5;
+            b.go(6.0, vec![]);
+            assert!(b.thumb_rect().center().x < x_at(&b, 5));
+        }
+
+        #[test]
+        fn a_switch_that_comes_back_or_is_in_another_room_is_in_its_state_at_once() {
+            let (ctx, _) = settled_switch(false, true);
+            let mut on = true;
+            // (a) one frame without it, and it is on when it comes back
+            ctx.run_ui(RawInput { time: Some(2.0), ..Default::default() }, |_| {}).textures_delta.clear();
+            let (knob, track) = knob_and_track(&switch_frame(&ctx, 2.01, vec![], &mut on));
+            assert_eq!((track.fill, knob.fill), (PAPER, INK));
+            // (b) the room changes: off in the other room
+            on = false;
+            switch_frame(&ctx, 3.0, vec![], &mut on);
+            on = true;
+            motion::everything_at_its_end(&ctx);
+            let (knob, track) = knob_and_track(&switch_frame(&ctx, 3.01, vec![], &mut on));
+            assert_eq!((track.fill, knob.fill), (PAPER, INK));
+        }
+
+        #[test]
+        fn choices_that_come_back_or_are_in_another_room_have_the_mark_on_the_choice_at_once() {
+            let (ctx, _) = settled_choices(0, true);
+            let mut sel = 2;
+            ctx.run_ui(RawInput { time: Some(2.0), ..Default::default() }, |_| {}).textures_delta.clear();
+            let out = choices_frame(&ctx, 2.01, vec![], &mut sel);
+            assert!((mark_of(&out).left() - 400.0 * 2.0 / 3.0).abs() < 0.5, "{:?}", mark_of(&out));
+            sel = 0;
+            choices_frame(&ctx, 3.0, vec![], &mut sel);
+            sel = 1;
+            motion::everything_at_its_end(&ctx);
+            let out = choices_frame(&ctx, 3.01, vec![], &mut sel);
+            assert!((mark_of(&out).left() - 400.0 / 3.0).abs() < 0.5, "{:?}", mark_of(&out));
         }
 
         // the choices
