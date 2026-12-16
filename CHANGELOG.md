@@ -5,6 +5,11 @@ What changed in each version of sonostune, in plain words. The newest version is
 ## Unreleased
 
 - **Android test build: Enter and the keyboard's Done key now work in the boxes.** On the Sound page, Enter after a typed name saves the profile, and Enter in the speaker's address box connects, as on a computer. Before, only the "Save this sound" button worked. The emulator test checks Enter. Not tried on a real phone yet, and the Done key is checked by a unit test only.
+- **Say something works on the Android test build.** The page used to be dimmed with "no voice yet". Now the phone's own text to speech reads the message, in the app's language, and the speaker plays it like it does from a computer. If the phone's voice has no data for that language, or does not speak it, the page says what to install and nothing is played. The music and the volume come back after it, also if you stop it or it fails. Tried on an emulator against a made-up speaker only, which never fetches the sound. Not tried on a real phone: with the screen off, the phone may stop the speaker from getting the sound, and then the message does not play.
+- **The demo no longer says that updates are slow.** `--demo` has no speaker, but after 5 seconds the window told you to check the firewall. It does not any more, and the demo keeps reading every 2 seconds.
+- **Two rooms with the same name can both be chosen in the window's Join, Line-in and Move lists.** A room with the same name as this one was left out. The lists now tell rooms apart by their unit id, and show the address after the name when two rooms share it, as the Rooms page on the phone does. In Join, a name that two rooms have is always offered, because the window only knows the names of the rooms that already play together.
+- **On the phone, the line about dimmed rows on More is grey like the other notes,** not white.
+- **On the phone, the words of the bottom bar are all one size and have more space between them,** at the largest text size and in Dutch.
 
 ## 0.5.0 (2026-12-16)
 

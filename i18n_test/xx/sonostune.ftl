@@ -4381,6 +4381,17 @@ announce-leader-missing = xx: Couldn't find the room that leads the group of { $
 
 voice-stopped = xx: Stopped before the message was ready. Nothing was played.
 
+# The phone has no text to speech voice, found when a message was to be read out.
+voice-phone-missing = xx: This phone has no text to speech voice to read a message with. Install one from your app store (Speech Services by Google is a common one), then try again. Nothing was played.
+
+# { $language } is the name of a language, such as Nederlands.
+voice-phone-no-data = xx: The phone's voice has no voice data for { $language } yet. In Settings, search for "text to speech", open the voice's settings and install the voice data, then try again. Nothing was played.
+
+# { $language } is the name of a language, such as Nederlands.
+voice-phone-no-language = xx: The phone's voice can't read { $language }. In Settings, search for "text to speech" and install a voice for it, or pick another language for sonostune under More, Language. Nothing was played.
+
+voice-phone-failed = xx: The phone's voice couldn't make the message. In Settings, search for "text to speech" and press the button that plays an example. If that stays silent, fix it there, then try again. Nothing was played.
+
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
 ceiling-set-window = xx: The volume in { $room } will not stay above { $level } while this window is open or the background service runs, whether the automatic profiles are on or off. With both closed, nothing keeps it.
 # { $room } is a room name. { $level } is the ceiling. Said on the phone, which has no background service.
@@ -5384,7 +5395,7 @@ window-phone-say-hint = xx: Type what the speaker should say. Nothing plays unti
 window-phone-say-where = xx: where
 
 # The say something page on a device that has no voice to read a message with.
-window-phone-say-no-voice = xx: This device has no voice to read a message yet. Nothing here plays or changes.
+window-phone-say-no-voice = xx: This phone has no voice to read a message with. Install a text to speech app from your app store (Speech Services by Google is a common one) and this page works. Nothing here plays or changes.
 
 # The seats page and the blind test page in the demo, which has no measurements and plays no test.
 window-phone-demo-no-measuring = xx: The demo has no measurements and no blind test. With a real speaker, they are here.

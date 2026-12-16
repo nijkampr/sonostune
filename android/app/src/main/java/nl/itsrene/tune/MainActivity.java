@@ -68,6 +68,8 @@ public class MainActivity extends GameActivity {
         localNetworkWasAllowed = Finder.localNetworkAllowed(this);
         // before the Rust side starts: its search asks for the lock, the announcements and the network state
         Finder.start(this, BuildConfig.DEBUG && getIntent() != null && getIntent().getBooleanExtra(EXTRA_NO_LOCK, false));
+        // saying something with the phone's own voice (#307)
+        Speech.start(this);
         // the clock rules' alarm (#88): the window can set it, and the question for the exact-alarm access is shown here
         ClockAlarm.attach(this);
         // the microphone's question and settings page (#38)
@@ -353,6 +355,9 @@ public class MainActivity extends GameActivity {
         LocalNetworkGate.releaseAll();
         // the multicast lock goes first: a search that is still running must not keep it held
         Finder.stop();
+        // cuts a message off, nothing more: the locks go when Rust has put the music back (its Awake guard), or by the timer.
+        // Turning the phone does not get here (configChanges lists it), and any other destroy ends this process after the put-back.
+        Speech.stop();
         ClockAlarm.detach(this);
         // before the system tells the Rust side: it keeps calling into a dead activity if it is not told (#102)
         Bridge.windowGone();

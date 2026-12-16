@@ -206,7 +206,7 @@ impl<C: Clock> Watcher<C> {
         // address again in case the network changed.
         if now < self.renewed || now - self.renewed >= timeout {
             self.start_over();
-        } else if !self.heard && now.saturating_sub(self.since) >= FIRST_NOTICE {
+        } else if !self.heard && now.saturating_sub(self.since) >= FIRST_NOTICE && !self.sub.as_ref().is_some_and(|s| s.never_notified()) {
             self.give_up();
         } else if now >= self.renew_at {
             let renewed = self.sub.as_mut().is_some_and(|s| s.renew().is_ok());

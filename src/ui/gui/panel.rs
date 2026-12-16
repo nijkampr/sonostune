@@ -457,6 +457,27 @@ fn pause_everywhere_shown(demo: bool, rooms: usize) -> bool {
     !demo || rooms > 1
 }
 
+/// Whether the Join list offers this room. The group's mates come as names only, so a name that more than one room has is always offered
+/// (its address tells them apart): hiding it could hide a room that is not in the group.
+fn not_a_mate(all: &[Player], mates: &[String], p: &Player) -> bool {
+    !mates.contains(&p.room) || all.iter().filter(|o| o.room == p.room).count() > 1
+}
+
+/// The rooms a menu offers: every room of `pool` but this one (found by its unit id, never by its name: two rooms can share a name), as the
+/// id to send and the name to show. A name another room of `all` also has is shown with the address, as the Rooms page does.
+fn room_choices(pool: &[Player], all: &[Player], me: &Player, keep: impl Fn(&Player) -> bool) -> Vec<(String, String)> {
+    let same = |a: &Player, b: &Player| clean_text(&a.room).to_lowercase() == clean_text(&b.room).to_lowercase();
+    pool.iter()
+        .filter(|p| p.uuid != me.uuid && keep(p))
+        .map(|p| {
+            let twin = all.iter().chain(std::iter::once(me)).any(|o| o.uuid != p.uuid && same(o, p));
+            let name = clean_text(&p.room);
+            let shown = if twin { msg!("window-rooms-at", room = name.as_str(), address = p.address.as_str()) } else { name };
+            (p.uuid.clone(), shown)
+        })
+        .collect()
+}
+
 /// The room a tap on the Rooms page named, by its unit id (two rooms may share a name).
 fn room_picked(id: &str, seen: &[Player], known: &[Player]) -> Option<Player> {
     seen.iter().chain(known.iter()).find(|p| p.uuid == id).cloned()
@@ -851,9 +872,6 @@ pub struct Session {
     /// Reads of the speaker are thrown away, so a state a test made stays (tests).
     #[cfg(test)]
     hold_reads: bool,
-    /// The line about slow updates is dropped when it comes (tests).
-    #[cfg(test)]
-    hold_live_note: bool,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
     /// Whether a measurement or a restore runs, shared with the worker.
@@ -1503,8 +1521,6 @@ impl Session {
             changes: 0,
             #[cfg(test)]
             hold_reads: false,
-            #[cfg(test)]
-            hold_live_note: false,
             paused_any,
             busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
@@ -1764,13 +1780,6 @@ impl Session {
     pub(super) fn forget_status(&mut self) {
         self.status = None;
         self.live_note = None;
-    }
-
-    /// The line about slow updates never comes (tests): the demo's speaker sends no notices, so it is said after 5 seconds, and a test that takes
-    /// longer than that on a busy computer had everything under it moved down in the middle.
-    #[cfg(test)]
-    pub(super) fn hold_live_note(&mut self) {
-        self.hold_live_note = true;
     }
 
     /// Playing is made to look like a state the demo does not have (tests; the same words as SONOSTUNE_LOOK).
@@ -2554,10 +2563,6 @@ impl Session {
         if let Some(m) = self.live.note() {
             self.live_note = Some(m);
         }
-        #[cfg(test)]
-        if self.hold_live_note {
-            self.live_note = None;
-        }
         if self.status.is_none() {
             if let Some(m) = self.live_note.take() {
                 self.status = Some(Status::action(Ok(m)));
@@ -3234,23 +3239,18 @@ impl Session {
         let Some(st) = &self.state else { return };
         let mates = st.grouped_with.clone();
         let me = self.sp.player();
-        // (the name to send, the name to show)
-        let others: Vec<(String, String)> = self
-            .rooms
-            .iter()
-            .filter(|p| p.uuid != me.uuid && p.room != me.room && !mates.contains(&p.room))
-            .map(|p| (p.room.clone(), clean_text(&p.room)))
-            .collect();
+        // (the id to send, the name to show: with its address when another room has the same name)
+        let others = room_choices(&self.rooms, &self.rooms, me, |p| not_a_mate(&self.rooms, &mates, p));
         // a line-in only where there is one: this room's own, and the other rooms that have one
         let own_line_in = st.caps.line_in;
-        let line_ins: Vec<(String, String)> = self.line_in_rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).map(|p| (p.room.clone(), clean_text(&p.room))).collect();
+        let line_ins = room_choices(&self.line_in_rooms, &self.rooms, me, |_| true);
         let can_line_in = own_line_in || !line_ins.is_empty();
         if mates.is_empty() && others.is_empty() && !can_line_in {
             return;
         }
         let mut cmd = None;
         // the TV, a line-in and a room that follows another can't move: no button for them
-        let moves: Vec<(String, String)> = self.rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).map(|p| (p.room.clone(), clean_text(&p.room))).collect();
+        let moves = room_choices(&self.rooms, &self.rooms, me, |_| true);
         let can_move = self.strip.can_move() && !moves.is_empty();
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
@@ -5254,6 +5254,32 @@ mod tests {
         assert!(said.is_ok(), "{:?}", said.err().map(|e| e.to_string()));
         assert_eq!(source.coordinator_of("RINCON_ME").unwrap(), "RINCON_ME", "the music went toward this room, which leads now");
         assert!(seen.lock().unwrap().iter().all(|u| u != "RINCON_K1"), "the other Kitchen was never touched: {:?}", seen.lock().unwrap());
+    }
+
+    #[test]
+    fn a_room_with_this_rooms_name_is_offered_by_its_id_and_shown_with_its_address() {
+        let me = kitchen_at("RINCON_K1", "192.0.2.1");
+        let twin = kitchen_at("RINCON_K2", "192.0.2.2");
+        let den = Player { address: "192.0.2.3".into(), uuid: "RINCON_D".into(), room: "Den".into() };
+        let all = vec![me.clone(), twin.clone(), den.clone()];
+        assert_eq!(room_choices(&all, &all, &me, |_| true), vec![("RINCON_K2".to_string(), "Kitchen at 192.0.2.2".to_string()), ("RINCON_D".to_string(), "Den".to_string())], "this room is left out by id, its namesake is not");
+        let alone = vec![me.clone(), den.clone()];
+        assert_eq!(room_choices(&alone, &alone, &me, |_| true), vec![("RINCON_D".to_string(), "Den".to_string())], "no address where the name is the only one");
+        assert_eq!(room_choices(&all, &all, &me, |p| p.uuid != "RINCON_D").len(), 1, "the filter of the caller still applies");
+    }
+
+    #[test]
+    fn a_name_that_a_group_mate_shares_with_another_room_is_still_offered_to_join() {
+        let (k1, k2) = (kitchen_at("RINCON_K1", "192.0.2.1"), kitchen_at("RINCON_K2", "192.0.2.2"));
+        let den = Player { address: "192.0.2.3".into(), uuid: "RINCON_D".into(), room: "Den".into() };
+        let all = vec![k1.clone(), k2.clone(), den.clone()];
+        let mates = vec!["Kitchen".to_string()];
+        assert!(not_a_mate(&all, &mates, &k2), "two rooms are called Kitchen: which one plays along is not known");
+        assert!(!not_a_mate(&all, &["Den".to_string()], &den), "a mate with a name of its own is hidden");
+        assert!(not_a_mate(&all, &["Den".to_string()], &k1));
+        let me = Player { address: "192.0.2.9".into(), uuid: "RINCON_ME".into(), room: "Fake Room".into() };
+        let offered = room_choices(&all, &all, &me, |p| not_a_mate(&all, &mates, p));
+        assert_eq!(offered.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["RINCON_K1", "RINCON_K2", "RINCON_D"]);
     }
 
     #[test]

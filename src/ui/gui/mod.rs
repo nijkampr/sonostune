@@ -136,6 +136,12 @@ static ACTIVITIES_DESTROYED: AtomicUsize = AtomicUsize::new(0);
 #[cfg(target_os = "android")]
 static STARTED_AT: AtomicUsize = AtomicUsize::new(0);
 
+/// The phone's own folder for temporary files (`android_main` points TMPDIR at it): what an earlier, killed window left there goes.
+#[cfg(target_os = "android")]
+pub fn clear_temporary_leftovers(base: &std::path::Path) {
+    announce::clear_leftovers(base);
+}
+
 /// The activity is being created (called from Java, before the Rust side starts).
 #[cfg(target_os = "android")]
 pub fn activity_created() {

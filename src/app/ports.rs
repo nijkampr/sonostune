@@ -490,6 +490,11 @@ pub trait Subscription: Send {
     fn take_refused(&self) -> Vec<Refused> {
         self.refused().into_iter().collect()
     }
+    /// This subscription never gets a notice, because there is no speaker behind it (the demo). Waiting for a first notice is then pointless,
+    /// and nobody is told that updates are slow.
+    fn never_notified(&self) -> bool {
+        false
+    }
     /// How long the speaker keeps the subscription without a renewal.
     fn timeout(&self) -> Duration;
     /// Ask the speaker to keep it for another `timeout`.

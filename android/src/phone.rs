@@ -14,6 +14,7 @@ use jni::{jni_sig, jni_str, Env, JValue, JavaVM};
 use sonostune::app::clock::Alarms;
 use sonostune::app::find::{Link, Phone};
 use sonostune::app::phone_mic::{Access, PhoneMic};
+use sonostune::app::phone_voice::{PhoneVoice, Progress};
 use sonostune::R;
 
 pub struct AndroidPhone {
@@ -21,12 +22,14 @@ pub struct AndroidPhone {
     bridge: Global<JClass<'static>>,
     /// The tag writer's state, for a second: the window asks on every repaint.
     tag_state: sonostune::app::tag::StateCache,
+    /// Whether an engine is installed, for a second: the Say page asks on every repaint.
+    engine_state: sonostune::app::tag::StateCache,
 }
 
 impl AndroidPhone {
     /// `bridge` is the Bridge class, from a call Java made (so its class loader is the app's).
     pub fn new(env: &mut Env, bridge: &JClass) -> jni::errors::Result<AndroidPhone> {
-        Ok(AndroidPhone { vm: env.get_java_vm()?, bridge: env.new_global_ref(bridge)?, tag_state: sonostune::app::tag::StateCache::new() })
+        Ok(AndroidPhone { vm: env.get_java_vm()?, bridge: env.new_global_ref(bridge)?, tag_state: sonostune::app::tag::StateCache::new(), engine_state: sonostune::app::tag::StateCache::new() })
     }
 
     /// Run `call` on this thread, attached to Java. A Java exception is cleared and logged, not left pending.
@@ -70,6 +73,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
     match AndroidPhone::new(env, bridge) {
         Ok(phone) => sonostune::app::tag::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's way of writing a tag is not available: {e}"),
+    }
+    // saying something goes through the phone's text to speech (#307)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::phone_voice::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's voice is not available: {e}"),
     }
     // the clock rules ask the phone for alarms (#88)
     match AndroidPhone::new(env, bridge) {
@@ -184,6 +192,41 @@ impl sonostune::app::tag::Phone for AndroidPhone {
     fn cancel(&self) {
         self.tag_state.clear();
         self.call("cancel the tag writer", |env, bridge| env.call_static_method(bridge, jni_str!("cancelTag"), jni_sig!("()V"), &[]).map(|_| ()));
+    }
+}
+
+impl PhoneVoice for AndroidPhone {
+    fn engine(&self) -> bool {
+        // a phone that can't say has no voice to offer
+        self.engine_state.get(|| i32::from(self.call("text to speech engine", |env, bridge| env.call_static_method(bridge, jni_str!("speechEngine"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false))) != 0
+    }
+
+    fn begin(&self, text: &str, language: &str, file: &std::path::Path) -> bool {
+        // the text goes to Java and nowhere else: it is never logged
+        self.call("text to speech", |env, bridge| {
+            let (text, language, file) = (JObject::from(JString::from_str(env, text)?), JObject::from(JString::from_str(env, language)?), JObject::from(JString::from_str(env, &file.to_string_lossy())?));
+            env.call_static_method(
+                bridge,
+                jni_str!("speechBegin"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z"),
+                &[JValue::Object(&text), JValue::Object(&language), JValue::Object(&file)],
+            )?
+            .z()
+        })
+        .unwrap_or(false)
+    }
+
+    fn progress(&self) -> Progress {
+        // a phone that can't answer has failed
+        self.call("text to speech progress", |env, bridge| env.call_static_method(bridge, jni_str!("speechState"), jni_sig!("()I"), &[])?.i()).map_or(Progress::Failed, Progress::from_code)
+    }
+
+    fn cancel(&self) {
+        self.call("stop text to speech", |env, bridge| env.call_static_method(bridge, jni_str!("speechCancel"), jni_sig!("()V"), &[]).map(|_| ()));
+    }
+
+    fn awake(&self, on: bool) {
+        self.call("keep the phone awake", |env, bridge| env.call_static_method(bridge, jni_str!("speechAwake"), jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()));
     }
 }
 
