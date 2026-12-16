@@ -371,6 +371,17 @@ impl Speaker for DemoSpeaker {
         st.volume = (st.volume + delta).clamp(0, 100);
         Ok(st.volume)
     }
+    // the demo room can be muted and unmuted, as the window's MUTED text asks
+    fn set_room_mute(&self, room: &Player, muted: bool) -> R<()> {
+        if room.uuid != self.player.uuid {
+            return Err(msg!("speaker-cant-change-rooms").into());
+        }
+        self.state().mute = muted;
+        Ok(())
+    }
+    fn set_group_mute(&self, lead: &Player, muted: bool) -> R<()> {
+        self.set_room_mute(lead, muted)
+    }
     fn input_format(&self) -> R<AudioFormat> {
         Ok(self.state().format)
     }

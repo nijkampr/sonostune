@@ -877,6 +877,18 @@ impl Speaker for UpnpSpeaker {
         UpnpSpeaker::new(self.other(lead)?).int(GROUP_RENDER, "SetRelativeGroupVolume", &format!("<InstanceID>0</InstanceID><Adjustment>{}</Adjustment>", delta.clamp(-100, 100)), "NewVolume")
     }
 
+    fn set_room_mute(&self, room: &Player, muted: bool) -> R<()> {
+        UpnpSpeaker::new(self.other(room)?)
+            .call(RENDER, "SetMute", &format!("<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>{}</DesiredMute>", muted as u8))
+            .map(|_| ())
+    }
+
+    fn set_group_mute(&self, lead: &Player, muted: bool) -> R<()> {
+        UpnpSpeaker::new(self.other(lead)?)
+            .call(GROUP_RENDER, "SetGroupMute", &format!("<InstanceID>0</InstanceID><DesiredMute>{}</DesiredMute>", muted as u8))
+            .map(|_| ())
+    }
+
     fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
         UpnpSpeaker::new(self.other(lead)?)
             .call(GROUP_RENDER, "SetGroupVolume", &format!("<InstanceID>0</InstanceID><DesiredVolume>{}</DesiredVolume>", volume.clamp(0, 100)))

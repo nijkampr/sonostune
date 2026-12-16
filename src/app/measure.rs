@@ -134,7 +134,7 @@ fn preflight_with(st: &State, room: &str, force: bool, ungroup: bool, refused: O
         return hard(&why);
     }
     if st.mute {
-        return hard(&msg!("measure-muted"));
+        return hard(&msg!("measure-muted", command = "sonostune unmute"));
     }
     if force {
         return Ok(());

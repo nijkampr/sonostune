@@ -174,6 +174,18 @@ pub(super) enum SoundCmd {
         #[arg(long, requires = "value")]
         level_all: bool,
     },
+    /// Turn the sound off. The volume is kept, so unmute brings it back as it was. In a group of rooms it mutes every room
+    Mute {
+        /// Change only this room, not the rooms it plays together with
+        #[arg(long)]
+        room_only: bool,
+    },
+    /// Turn the sound back on, at the volume the speaker has. In a group of rooms it unmutes every room
+    Unmute {
+        /// Change only this room, not the rooms it plays together with
+        #[arg(long)]
+        room_only: bool,
+    },
     /// Bass, -10 to 10
     Bass {
         #[arg(allow_negative_numbers = true)]

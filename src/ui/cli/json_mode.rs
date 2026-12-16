@@ -149,6 +149,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         }
 
         Cmd::Sound(SoundCmd::Volume { value, room_only, level_all }) => json_volume(room, &store, value, volume_way(room_only, level_all))?,
+        Cmd::Sound(SoundCmd::Mute { room_only }) => json::ok(&mute_cmd(room, true, room_only)?),
+        Cmd::Sound(SoundCmd::Unmute { room_only }) => json::ok(&mute_cmd(room, false, room_only)?),
         Cmd::Sound(SoundCmd::Bass { value }) => json_setting(room, &store, Setting::Bass, value)?,
         Cmd::Sound(SoundCmd::Treble { value }) => json_setting(room, &store, Setting::Treble, value)?,
         Cmd::Sound(SoundCmd::Sub { value }) => json_setting(room, &store, Setting::Sub, value)?,

@@ -141,18 +141,34 @@ pub fn keep_flinging(ui: &mut egui::Ui) {
 /// A finger that goes down on the line (not on the thumb) only counts when it goes up again without moving, so a page that is swiped
 /// from there scrolls. A finger on the thumb that moves up or down (more than sideways) scrolls the page too and changes nothing.
 pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> Response {
-    slider_core(ui, name, value, min, max, show, None)
+    slider_core(ui, name, value, min, max, show, Extras::default())
 }
 
 /// The same slider, but a tap on the minus or the plus does not move the value: it is handed back (-1 or 1) for the caller to take as a
 /// step by its own rules (the volume's key limit), and the value follows when the caller has moved it.
 pub fn slider_stepping(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> (Response, Option<i64>) {
     let mut step = None;
-    let r = slider_core(ui, name, value, min, max, show, Some(&mut step));
+    let r = slider_core(ui, name, value, min, max, show, Extras { stepping: Some(&mut step), value_button: None });
     (r, step)
 }
 
-fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, mut stepping: Option<&mut Option<i64>>) -> Response {
+/// The stepping slider whose value is also a button, for a value that is a word and not a number (a muted volume says "muted"): a tap on it
+/// sets the flag in `button`, whose text is the name a screen reader gives the button. The header row is as tall as a touch target while it shows.
+pub fn slider_stepping_with_value_button(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, button: (&str, &mut bool)) -> (Response, Option<i64>) {
+    let mut step = None;
+    let r = slider_core(ui, name, value, min, max, show, Extras { stepping: Some(&mut step), value_button: Some(button) });
+    (r, step)
+}
+
+/// What only some sliders have: the minus and the plus handed back as steps, and a value that is a button.
+#[derive(Default)]
+struct Extras<'a> {
+    stepping: Option<&'a mut Option<i64>>,
+    value_button: Option<(&'a str, &'a mut bool)>,
+}
+
+fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, extras: Extras) -> Response {
+    let Extras { mut stepping, value_button } = extras;
     let id = ui.make_persistent_id(("phone-slider", name));
     let width = ui.available_width();
     let text = |v: i64| mono_sized(show(v), VALUE_SIZE).color(PAPER);
@@ -162,7 +178,8 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     // the name belongs to its own row: twice the room above it that there is below it
     ui.add_space(ABOVE_NAME);
     let value_height = galley(ui, text(*value), None).size().y;
-    let header_height = name_galley.size().y.max(value_height);
+    // a value that is a button has a touch target of the usual size: its row is that tall, up to the row below it
+    let header_height = name_galley.size().y.max(value_height).max(if value_button.is_some() { TOUCH - BELOW_NAME } else { 0.0 });
     let (header, _) = ui.allocate_exact_size(egui::vec2(width, header_height), Sense::hover());
     ui.add_space(BELOW_NAME - ui.spacing().item_spacing.y);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
@@ -295,7 +312,21 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     let painter = ui.painter();
     painter.galley(egui::pos2(header.left(), header.center().y - name_galley.size().y / 2.0), name_galley, MUTED);
     let value_galley = galley(ui, text(*value), None);
+    let value_box = Rect::from_center_size(egui::pos2(header.right() - value_galley.size().x / 2.0, header.center().y), value_galley.size());
     painter.galley(egui::pos2(header.right() - value_galley.size().x, header.center().y - value_galley.size().y / 2.0), value_galley, PAPER);
+    if let Some((spoken, tapped)) = value_button {
+        // the outline round the word says it can be tapped; the place that senses a tap reaches the sides and the whole row's height
+        let hit = Rect::from_min_max(egui::pos2(value_box.left() - SIDE, header.top()), egui::pos2(header.right(), header.bottom()));
+        let button = ui.interact(hit, id.with("value-button"), Sense::click());
+        let edge = if button.is_pointer_button_down_on() { PAPER } else if button.hovered() { MUTED } else { EDGE };
+        ui.painter().rect_stroke(value_box.expand2(egui::vec2(8.0, 4.0)), 2, Stroke::new(1.0, edge), StrokeKind::Outside);
+        focus_ring(ui, &button, hit);
+        let enabled = ui.is_enabled();
+        button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, spoken));
+        if button.clicked() {
+            *tapped = true;
+        }
+    }
 
     // the line, what is filled, and the mark at zero
     painter.rect_filled(Rect::from_min_max(egui::pos2(lay.track.left(), cy - RAIL / 2.0), egui::pos2(lay.track.right(), cy + RAIL / 2.0)), 2, EDGE);

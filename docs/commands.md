@@ -34,6 +34,9 @@ sonostune --room Kitchen ...  one command for another room
 sonostune volume 20           0 to 100 (rooms that play together: the whole group)
 sonostune volume 20 --room-only   just this room, not the group
 sonostune volume 20 --level-all   every room of the group at 20
+sonostune mute                turn the sound off, the volume is kept (a group: every room)
+sonostune unmute              turn the sound back on, at the volume it has (a group: every room)
+sonostune unmute --room-only  just this room, not the group (also for mute)
 sonostune bass -2             -10 to 10, the same for treble and height
 sonostune sub 4               -15 to 15, the same for surround
 sonostune surrounds off      on or off: the surround speakers

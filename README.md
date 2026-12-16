@@ -76,6 +76,7 @@ Everything in the window also works from a terminal. Leave out the number and a 
 ```text
 sonostune status              everything at once
 sonostune volume 20           0 to 100
+sonostune unmute              turn the sound back on (mute turns it off)
 sonostune bass -2             also treble and height
 sonostune sub 4               also surround
 sonostune film                a profile; also music, late and party

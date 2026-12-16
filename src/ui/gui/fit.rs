@@ -1062,6 +1062,76 @@ fn group_line() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// A muted room: plus brings the sound back (the volume is set first, so it is never louder than asked for), minus changes the volume and leaves it
+/// muted, and the word muted is a button that turns the sound on at the volume the speaker has.
+#[test]
+fn the_word_muted_and_the_plus_turn_the_sound_back_on_and_the_minus_does_not() {
+    in_a_copy_of_the_program("the_word_muted_and_the_plus_turn_the_sound_back_on_and_the_minus_does_not", muted_room);
+}
+
+fn muted_room() {
+    use super::shell::Insets;
+    use crate::app::ports::Speaker;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain"]);
+    session_of(&mut app).open_screen(Screen::Playing);
+    let window = narrow::Window::new();
+    let insets = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+    let dp = (400.0, 860.0);
+    phone_frame(&window, &mut app, dp, 1.0, insets);
+    let speaker = crate::adapters::demo::shared_speaker();
+    let me = speaker.player().clone();
+    let mut problems = Vec::new();
+    let settle = |app: &mut super::App| {
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(60));
+            window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        }
+    };
+    let tap = |app: &mut super::App, name: &str| {
+        let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+        let Some(b) = named(&frame, name).and_then(|n| n.bounds()) else { return false };
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+        }
+        true
+    };
+    let (up, down) = (msg!("window-slider-higher", name = msg!("window-section-volume")), msg!("window-slider-lower", name = msg!("window-section-volume")));
+    let word = msg!("window-unmute-name");
+    session_of(&mut app).pretend_key_limit(None);
+    session_of(&mut app).hold_reads_for_test(true);
+    // (what to tap, is the room muted after it, how far the volume moved)
+    for (name, muted_after, moved) in [(&up, false, 1), (&down, true, -1), (&word, false, 0)] {
+        speaker.set_room_mute(&me, true).unwrap();
+        session_of(&mut app).pretend_muted(true);
+        settle(&mut app);
+        let before = speaker.read().map(|s| s.volume).unwrap_or(-1);
+        session_of(&mut app).pretend(|s| s.volume = before);
+        if !tap(&mut app, name) {
+            problems.push(format!("{name:?} is not there on a muted room"));
+            continue;
+        }
+        settle(&mut app);
+        let st = speaker.read().unwrap();
+        if st.mute != muted_after || st.volume != before + moved {
+            problems.push(format!("after {name:?}: muted {} and volume {}, wanted muted {muted_after} and {}", st.mute, st.volume, before + moved));
+        }
+    }
+    // a room that is not muted has no such button, and the plus is only the plus
+    speaker.set_room_mute(&me, false).unwrap();
+    session_of(&mut app).pretend_muted(false);
+    settle(&mut app);
+    if tap(&mut app, &word) {
+        problems.push("the muted button is there on a room that is not muted".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 /// The rules the buttons of Playing share with the rest of the window: the minus and the plus stop at the limit for the keys, a profile says what it
 /// did on every screen (the computer's window as it always did), the notice goes when its undo step is not the last one any more.
 #[test]

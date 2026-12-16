@@ -137,6 +137,10 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             let said = volume::set(sp, store, volume::parse(&raw)?, volume_way(room_only, level_all), true)?;
             changed(json, &said);
         }
+        Cmd::Sound(SoundCmd::Mute { room_only }) | Cmd::Sound(SoundCmd::Unmute { room_only }) => {
+            let said = crate::app::mute::set(sp, matches!(cmd, Cmd::Sound(SoundCmd::Mute { .. })), if room_only { volume::Way::RoomOnly } else { volume::Way::Group })?;
+            changed(json, &said);
+        }
         Cmd::Sound(SoundCmd::Tv) => {
             let said = control::select_tv(sp)?;
             if json {

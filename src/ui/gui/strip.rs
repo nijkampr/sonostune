@@ -146,8 +146,21 @@ impl Strip {
 
 /// Status labels in reading order. In a right-to-left row (a group pushed to the right edge) they are added
 /// backwards, so the order on the screen is the same everywhere.
-pub fn chips(ui: &mut egui::Ui, chips: &[Chip], right_to_left: bool, size: f32) {
-    let one = |ui: &mut egui::Ui, c: &Chip| {
+pub fn chips(ui: &mut egui::Ui, chips: &[Chip], right_to_left: bool, size: f32) -> bool {
+    let mut unmute = false;
+    let mut one = |ui: &mut egui::Ui, c: &Chip| {
+        if c.unmute {
+            // the word muted is a button: a tap turns the sound back on
+            let text = mono_sized(&c.text, size).color(c.colour);
+            let r = ui.add(egui::Button::new(text).stroke(egui::Stroke::new(1.0, LINE)).fill(egui::Color32::TRANSPARENT));
+            let spoken = msg!("window-unmute-name");
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &spoken));
+            unmute |= r.clicked();
+            if let Some(tip) = &c.tip {
+                r.on_hover_text(tip);
+            }
+            return;
+        }
         let r = ui.label(mono_sized(&c.text, size).color(c.colour));
         if let Some(tip) = &c.tip {
             r.on_hover_text(tip);
@@ -158,6 +171,7 @@ pub fn chips(ui: &mut egui::Ui, chips: &[Chip], right_to_left: bool, size: f32) 
     } else {
         chips.iter().for_each(|c| one(ui, c));
     }
+    unmute
 }
 
 impl Drop for Strip {
@@ -197,6 +211,8 @@ pub struct Chip {
     pub colour: egui::Color32,
     /// What to say when the pointer rests on it.
     pub tip: Option<String>,
+    /// The label is a button that turns the sound back on (the word muted).
+    pub unmute: bool,
 }
 
 /// The TV input's format, as the one card shows it.
@@ -231,6 +247,8 @@ pub struct Strip {
     sleep_asked: Option<Source>,
     /// The source the speaker refused a timer for; the button is hidden while it plays.
     sleep_refused: Option<Source>,
+    /// The word muted on the card was tapped, and the panel has not taken it yet.
+    unmute_tapped: bool,
     msg_rx: Receiver<Result<String, String>>,
     sp: Arc<dyn Device>,
     /// A fade that is running: the way to stop it, and where it says how it ended.
@@ -364,6 +382,7 @@ impl Strip {
             sleep_answer_rx,
             sleep_asked: None,
             sleep_refused: None,
+            unmute_tapped: false,
             msg_rx,
             sp: device,
             fade: None,
@@ -453,6 +472,11 @@ impl Strip {
         self.now.as_ref().is_some_and(|n| strip::visible(n) && n.source == Source::Tv)
     }
 
+    /// Was the word muted on the card tapped since the last time this was asked?
+    pub fn take_unmute(&mut self) -> bool {
+        std::mem::take(&mut self.unmute_tapped)
+    }
+
     /// The card of what plays. `phone`: the phone has no sleep or fade buttons here, they are on its sleep screen.
     pub fn ui(&mut self, ui: &mut egui::Ui, card: &Card, phone: bool) {
         let Some(n) = self.now.clone().filter(strip::visible) else {
@@ -482,7 +506,7 @@ impl Strip {
                 Some(tv) => {
                     ui.horizontal(|ui| {
                         ui.label(mono(msg!("window-hud-tv-input")));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chips(ui, &card.status, true, 10.5));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.unmute_tapped |= chips(ui, &card.status, true, 10.5));
                     });
                     ui.add_space(2.0);
                     ui.label(big(&tv.word, 54.0).color(tv.colour));
@@ -515,7 +539,7 @@ impl Strip {
                                 // wraps: a narrow card has no room for the source and the chips on one line
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(mono_sized(n.source.word(), 10.5));
-                                    chips(ui, &card.status, false, 10.5);
+                                    self.unmute_tapped |= chips(ui, &card.status, false, 10.5);
                                 });
                             });
                             // only what the track's details say: nothing is guessed

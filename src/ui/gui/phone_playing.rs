@@ -242,6 +242,8 @@ pub struct Reply {
     pub volume: Option<i64>,
     /// A tap on the minus (-1) or the plus (1) of the volume: taken as a step by the window's own rules (the key limit).
     pub step: Option<i64>,
+    /// A tap on the word muted: turn the sound back on.
+    pub unmute: bool,
     pub profile: Option<String>,
     pub undo: bool,
     pub favourites: bool,
@@ -779,7 +781,15 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
                     let muted = v.muted;
                     let show = move |x: i64| if gone || m.look == Look::Loading { "...".to_string() } else if muted { msg!("window-muted") } else { x.to_string() };
                     // the minus and the plus are steps for the window to take by its own rules; the rest is a new level
-                    let (changed, step) = phone_widgets::slider_stepping(ui, &v.name, &mut value, 0, 100, &show);
+                    let shown_muted = muted && !gone;
+                    let spoken = msg!("window-unmute-name");
+                    let mut unmute = false;
+                    let (changed, step) = if shown_muted {
+                        phone_widgets::slider_stepping_with_value_button(ui, &v.name, &mut value, 0, 100, &show, (&spoken, &mut unmute))
+                    } else {
+                        phone_widgets::slider_stepping(ui, &v.name, &mut value, 0, 100, &show)
+                    };
+                    r.unmute = unmute;
                     if changed.changed() {
                         r.volume = Some(value);
                     }
@@ -1635,5 +1645,39 @@ mod tests {
         assert_eq!((plus.step, plus.volume), (Some(1), None), "plus is one step up, to be taken by the rules of the keys");
         let minus = tap_in(&window, &m, centre_of(&tree, &msg!("window-slider-lower", name = "Volume")));
         assert_eq!((minus.step, minus.volume), (Some(-1), None));
+    }
+
+    #[test]
+    fn the_word_muted_is_a_button_with_a_spoken_name_that_asks_for_the_sound_back() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let mut m = song();
+        // not muted: no such button, and the plain slider as before
+        let (out, _) = settled(&window, 400.0, 900.0, &m);
+        assert!(!tree_of(&out).iter().any(|(_, n)| n.label() == Some(msg!("window-unmute-name").as_str())));
+        look_for_picture(&mut m, &["muted".to_string()]);
+        let (out, _) = settled(&window, 400.0, 900.0, &m);
+        let tree = tree_of(&out);
+        let name = msg!("window-unmute-name");
+        let (_, node) = tree.iter().find(|(_, n)| n.label() == Some(name.as_str())).expect("the muted word is a button with a spoken name");
+        assert_eq!(node.role(), egui::accesskit::Role::Button);
+        let b = node.bounds().unwrap();
+        assert!(b.y1 - b.y0 >= f64::from(TOUCH) - 4.5, "a target of the usual height, not the height of the letters: {b:?}");
+        let tapped = tap_in(&window, &m, centre_of(&tree, &name));
+        assert!(tapped.unmute, "a tap on it asks for the sound back");
+        assert_eq!((tapped.volume, tapped.step), (None, None), "and moves no volume");
+        assert!(!tap_in(&window, &m, egui::pos2(20.0, 20.0)).unmute, "a tap elsewhere does not");
+    }
+
+    #[test]
+    fn plus_and_minus_stay_where_they_were_on_a_muted_room() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let mut m = song();
+        look_for_picture(&mut m, &["muted".to_string()]);
+        let (out, _) = settled(&window, 400.0, 900.0, &m);
+        let tree = tree_of(&out);
+        let plus = tap_in(&window, &m, centre_of(&tree, &msg!("window-slider-higher", name = "Volume")));
+        assert_eq!((plus.step, plus.unmute), (Some(1), false), "the window decides what plus does on a muted room");
     }
 }
