@@ -2667,6 +2667,26 @@ mod tests {
     }
 
     #[test]
+    fn a_tv_rule_that_is_on_and_removed_by_its_line_puts_the_sound_back() {
+        let (sp, store) = rig();
+        with_rules(&store, &["tv late"]);
+        let line = store.load_auto().unwrap().rules[0].to_line();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &store.load_auto().unwrap().rules, MIN, at(0)).unwrap().unwrap();
+        assert!(sp.state().night, "the TV rule is on");
+        // the person removes the rule that is on now, as the phone's question does; the loop reads the file again
+        remove_rule(&store, &line).unwrap();
+        let rules = store.load_auto().unwrap().rules;
+        assert!(rules.is_empty());
+        let mut said = Vec::new();
+        for secs in [1, 2, 3] {
+            said.extend(auto.tick(&sp, &store, &rules, MIN, at(secs) + GRACE).unwrap());
+        }
+        assert_eq!((sp.state().sub, sp.state().night), (4, false), "the sound from before is back: {said:?}");
+        assert!(!auto.switched());
+    }
+
+    #[test]
     fn the_rule_that_was_asked_about_is_the_one_removed_whatever_moved_in_the_list() {
         let store = MemStore::default();
         add(&store, &["tv", "late"]).unwrap();

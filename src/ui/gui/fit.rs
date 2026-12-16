@@ -2363,6 +2363,89 @@ fn more_rows_wired() {
 }
 
 #[test]
+fn a_running_blind_test_is_the_whole_page_and_a_running_measurement_has_no_blind_part() {
+    in_a_copy_of_the_program("a_running_blind_test_is_the_whole_page_and_a_running_measurement_has_no_blind_part", running_pages);
+}
+
+#[cfg(feature = "measure")]
+fn running_pages() {
+    let (_ctx, mut app) = more_app(Screen::Blind);
+    let window = seen_window();
+    let mut problems = Vec::new();
+    session_of(&mut app).pretend_looks(&["plain", "blindround"]);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &msg!("window-blind-like")).is_some());
+    let round = msg!("window-phone-blind-round", round = 2_i64, rounds = 5_i64);
+    for name in [msg!("window-blind-a"), msg!("window-blind-b"), msg!("window-blind-like"), msg!("window-blind-same"), msg!("window-blind-stop")] {
+        match named(&frame, &name) {
+            Some(n) if n.bounds().is_some_and(|b| b.y1 - b.y0 >= f64::from(super::phone::TOUCH) - 0.5) => {}
+            other => problems.push(format!("{name:?} is missing or lower than a thumb: {:?}", other.and_then(|n| n.bounds()))),
+        }
+    }
+    // A and B stand side by side
+    if let (Some(a), Some(b)) = (named(&frame, &msg!("window-blind-a")).and_then(|n| n.bounds()), named(&frame, &msg!("window-blind-b")).and_then(|n| n.bounds())) {
+        if (a.y0 - b.y0).abs() > 1.0 || b.x0 < a.x1 {
+            problems.push(format!("A and B are not side by side: {a:?} {b:?}"));
+        }
+    }
+    if !frame.text.contains(&round) {
+        problems.push(format!("the round line is missing: {}", frame.text));
+    }
+    for gone in [msg!("window-measure-start"), msg!("window-measure-what-changed")] {
+        if named(&frame, &gone).is_some() || frame.text.to_lowercase().contains(&gone.to_lowercase()) {
+            problems.push(format!("the running test still shows {gone:?}"));
+        }
+    }
+    // a measurement that runs shows no blind part
+    session_of(&mut app).pretend_looks(&["plain"]);
+    session_of(&mut app).pretend_measuring(true);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.to_lowercase().contains(&msg!("window-measure-what-changed").to_lowercase()));
+    for gone in [msg!("window-blind-like"), msg!("window-blind-stop"), msg!("window-blind-open")] {
+        if named(&frame, &gone).is_some() {
+            problems.push(format!("the running measurement shows the blind part {gone:?}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[cfg(not(feature = "measure"))]
+fn running_pages() {}
+
+#[test]
+fn rules_for_the_tv_have_remove_like_the_clock_rules_and_the_speaker_is_lost_in_a_line_on_more() {
+    in_a_copy_of_the_program("rules_for_the_tv_have_remove_like_the_clock_rules_and_the_speaker_is_lost_in_a_line_on_more", tv_rule_and_lost_line);
+}
+
+fn tv_rule_and_lost_line() {
+    let (_ctx, mut app) = more_app(Screen::Automatic);
+    let store = super::store();
+    crate::app::auto::add(&*store, &["tv", "film"]).unwrap();
+    crate::app::auto::add(&*store, &["any", "22:00-23:00", "film"]).unwrap();
+    session_of(&mut app).read_rules_again();
+    let window = seen_window();
+    let mut problems = Vec::<String>::new();
+    let tv = store.load_auto().unwrap().rules[0].clone();
+    let about = msg!("window-phone-auto-remove-about", rule = tv.says());
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &about).is_some());
+    let frame = finger(&window, &mut app, TALL, &frame, &about).unwrap();
+    let _ = finger(&window, &mut app, TALL, &frame, &msg!("window-profile-remove-it"));
+    if store.load_auto().unwrap().rules.iter().any(|r| *r == tv) || store.load_auto().unwrap().rules.len() != 1 {
+        problems.push("the TV rule was not removed alone".into());
+    }
+    // More says when the speaker is gone, and says nothing when it is there
+    session_of(&mut app).open_screen(Screen::More);
+    let lost = msg!("window-phone-more-lost");
+    if page_of(&window, &mut app).text.contains(&lost) {
+        problems.push("More says the speaker is gone while it is there".into());
+    }
+    let state = session_of(&mut app).pretend_unread(false, true);
+    if !page_of(&window, &mut app).text.contains(&lost) {
+        problems.push("More does not say the speaker is gone".into());
+    }
+    session_of(&mut app).give_back_state(state);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn the_language_page_is_the_language_page_and_the_choice_is_kept_in_the_settings_folder() {
     in_a_copy_of_the_program("the_language_page_is_the_language_page_and_the_choice_is_kept_in_the_settings_folder", language_page);
 }

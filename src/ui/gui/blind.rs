@@ -400,7 +400,7 @@ impl Blind {
 
     fn body(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
         if self.going.is_some() {
-            self.going_ui(ui);
+            self.going_ui(ui, false);
             return;
         }
         if let Some(r) = &self.result {
@@ -497,13 +497,45 @@ impl Blind {
     }
 
     /// While the test goes: the letters, the answer, and what to do when the music stops or the reveal is up.
-    fn going_ui(&mut self, ui: &mut egui::Ui) {
+    /// A test that runs, on the phone: the page is only the test. Its heading, then the round and the buttons, each as wide as it can be.
+    pub fn phone_running_ui(&mut self, ui: &mut egui::Ui) {
+        super::phone_chrome::screen_title(ui, &msg!("window-section-blind"));
+        ui.add_space(8.0);
+        self.going_ui(ui, true);
+    }
+
+    fn going_ui(&mut self, ui: &mut egui::Ui, phone: bool) {
         let Some(g) = &mut self.going else { return };
         let can = g.stage.buttons();
         let mut send = None;
         match &g.stage {
             Stage::Between => {
                 ui.add(egui::Label::new(mono(&g.log).color(ACCENT)).wrap());
+            }
+            Stage::Round { round, rounds, now, .. } if phone => {
+                use super::phone_widgets as w;
+                let said = msg!("window-phone-blind-round", round = (*round as i64), rounds = (*rounds as i64));
+                ui.add(egui::Label::new(prose(said).color(PAPER)).wrap());
+                ui.add_space(8.0);
+                // A and B side by side, each half the width: a letter never breaks
+                ui.columns(2, |cols| {
+                    for (col, label) in cols.iter_mut().zip([Label::A, Label::B]) {
+                        let name = if label == Label::A { msg!("window-blind-a") } else { msg!("window-blind-b") };
+                        let playing = *now == Some(label);
+                        let pressed = col.add_enabled_ui(can.listen && !g.switching, |ui| if playing { w::button_filled(ui, &name) } else { w::button(ui, &name) }).inner.clicked();
+                        if pressed && !playing {
+                            send = Some(Reply::Hear(label));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                if ui.add_enabled_ui(can.answer && !g.switching, |ui| w::button(ui, &msg!("window-blind-like"))).inner.clicked() {
+                    send = now.map(|l| Reply::Answer(Answer::Prefer(l)));
+                }
+                ui.add_space(4.0);
+                if ui.add_enabled_ui(can.same && !g.switching, |ui| w::button(ui, &msg!("window-blind-same"))).inner.clicked() {
+                    send = Some(Reply::Answer(Answer::Same));
+                }
             }
             Stage::Round { round, rounds, now, heard } => {
                 let said = if *heard == [true, true] { msg!("window-blind-round-pick", round = (*round as i64), rounds = (*rounds as i64)) } else { msg!("window-blind-round-listen", round = (*round as i64), rounds = (*rounds as i64)) };
@@ -569,7 +601,7 @@ impl Blind {
         let mut stop = false;
         if can.stop && !matches!(g.stage, Stage::Asking(_)) {
             ui.add_space(4.0);
-            stop = toggle(ui, &msg!("window-blind-stop"), false).clicked();
+            stop = if phone { super::phone_widgets::button(ui, &msg!("window-blind-stop")).clicked() } else { toggle(ui, &msg!("window-blind-stop"), false).clicked() };
         }
         if stop {
             self.stop(false);

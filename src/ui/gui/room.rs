@@ -677,11 +677,14 @@ impl Room {
         }
 
         if !self.confirm {
-            // said before the first tap: what it does to the room, and for how long (the same numbers the box and the progress bar use)
-            let o = Opts::default();
-            let total = o.secs + noise_seconds(&o);
-            ui.add(egui::Label::new(RichText::new(msg!("window-measure-before-start", room = clean_text(&sp.player().room), seconds = format!("{total:.0}"))).color(PAPER)).wrap());
-            ui.add_space(4.0);
+            // on the phone, said before the first tap: what it does to the room, and for how long (the same numbers as the box that comes after
+            // the tap, which has the default options too: the phone has no way to change them first)
+            if crate::app::phone_mic::phone().is_some() || self.phone_look {
+                let o = Opts::default();
+                let total = o.secs + noise_seconds(&o);
+                ui.add(egui::Label::new(RichText::new(msg!("window-measure-before-start", room = clean_text(&sp.player().room), seconds = format!("{total:.0}"))).color(PAPER)).wrap());
+                ui.add_space(4.0);
+            }
             if primary(ui, &msg!("window-measure-start"), false).clicked() {
                 self.confirm = true;
                 self.null_run = false;

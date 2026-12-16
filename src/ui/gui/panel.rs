@@ -2539,8 +2539,17 @@ impl Session {
                     #[cfg(feature = "measure")]
                     {
                         // a measurement that runs takes the window over, with its own heading; the page has the screen's title otherwise
-                        if self.running().measuring {
-                            self.measure_parts(ui, true);
+                        if self.blind.running() {
+                            // a blind test that runs is the whole page: no introduction to measuring, no button that measures
+                            self.blind.phone_running_ui(ui);
+                        } else if self.running().measuring {
+                            // and a measurement that runs shows no blind test
+                            if let Some(st) = &self.state {
+                                self.room.ui(ui, &self.sp, st, false, true);
+                            }
+                            if let Some(s) = self.room.take_try() {
+                                self.send(Cmd::TrySuggestion(s));
+                            }
                         } else {
                             self.phone_measure(ui);
                         }

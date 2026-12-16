@@ -542,7 +542,7 @@ mod tests {
             a.voice = if voice { || true } else { || false };
             a.pretend_text("Dinner is ready");
             let window = narrow::Window::new();
-            let mut draw = |a: &mut Announcer, ui: &mut egui::Ui| a.phone_ui(ui, None, false, "Den", 20, None);
+            let draw = |a: &mut Announcer, ui: &mut egui::Ui| a.phone_ui(ui, None, false, "Den", 20, None);
             let frame = window.frame(vec![], &mut |ui| draw(&mut a, ui));
             assert_eq!(frame.text.contains("no voice"), !voice, "{}", frame.text);
             let say = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("say it")).expect("the say button").0.center();

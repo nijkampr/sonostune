@@ -190,7 +190,7 @@ impl Favourites {
             None => {}
         }
         ui.add_space(6.0);
-        if w::button(ui, &msg!("window-reload")).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
+        if w::button(ui, &msg!("window-phone-favourites-reload")).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
             let _ = self.job_tx.send(Job::Reload);
         }
         self.answer(agreed, play);

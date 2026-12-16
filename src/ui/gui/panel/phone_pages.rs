@@ -26,6 +26,11 @@ impl Session {
         let demo = crate::adapters::demo::active() && !self.looks.iter().any(|l| l == "phone");
         let offer = phone::Offer { favourites: !demo, automatic: true, measure: cfg!(feature = "measure"), language: !demo };
         let facts = self.more_facts();
+        // the speaker is gone: say so once, at the top, and that the dimmed rows come back with it
+        if self.lost.is_some() {
+            ui.add(egui::Label::new(prose_sized(msg!("window-phone-more-lost"), 12.0).color(PAPER)).wrap());
+            ui.add_space(8.0);
+        }
         if let Some(screen) = super::super::phone_more::list(ui, offer, &facts, self.lost.is_none()) {
             self.nav.open(screen);
         }
@@ -58,7 +63,7 @@ impl Session {
             if let Some(why) = never {
                 g.on_hover_text(why);
             }
-            if crate::domain::clock::is_clock(&rule) {
+            {
                 ui.add_space(4.0);
                 let about = msg!("window-phone-auto-remove-about", rule = says.as_str());
                 let remove = phone_widgets::text_action_about(ui, &msg!("window-auto-remove"), &about);

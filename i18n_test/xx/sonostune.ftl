@@ -4740,7 +4740,7 @@ soft-log-interrupted = xx: An alarm started in { $room } while music was playing
 
 window-section-announce = xx: say something
 window-announce-hint = xx: Type what the speaker should say, or play a sound file. The music comes back afterwards.
-window-announce-text-hint = xx: What should it say?
+window-announce-text-hint = xx: Your message
 window-announce-say = xx: say it
 # Shown on the greyed out say button when no words are typed yet.
 window-announce-say-tip = xx: Type what the speaker should say first.
@@ -5341,3 +5341,12 @@ check-hint-address-phone = { "  * " }xx: Or give the speaker's address, for exam
 
 # The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
 window-phone-favourites-intro = xx: Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs.
+
+# The line at the top of More when the speaker can't be reached. The rows that need the speaker are dimmed until it is back.
+window-phone-more-lost = xx: We can't reach the speaker right now. Check that it's on and on the same Wi-Fi. The dimmed rows work again when it is back.
+
+# The line of a running blind test on the phone. { $round } is the round, { $rounds } how many there are.
+window-phone-blind-round = xx: Round { $round } of { $rounds }. Press A or B to hear it, then say which you like.
+
+# The button on the favourites page of the phone that reads the list from the speaker again.
+window-phone-favourites-reload = xx: Read the list again
