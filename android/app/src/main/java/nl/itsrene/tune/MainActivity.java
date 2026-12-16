@@ -336,7 +336,8 @@ public class MainActivity extends GameActivity {
         LocalNetworkGate.releaseAll();
         // the multicast lock goes first: a search that is still running must not keep it held
         Finder.stop();
-        // no engine and no wake lock stays behind
+        // cuts a message off, nothing more: the locks go when Rust has put the music back (its Awake guard), or by the timer.
+        // Turning the phone does not get here (configChanges lists it), and any other destroy ends this process after the put-back.
         Speech.stop();
         ClockAlarm.detach(this);
         // before the system tells the Rust side: it keeps calling into a dead activity if it is not told (#102)

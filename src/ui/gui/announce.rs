@@ -22,14 +22,20 @@ use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::UpnpSpeaker;
 use crate::adapters::voice::{PhoneSpeech, SystemVoice};
 use crate::app::announce::{self, Report, LONGEST_MESSAGE};
+use crate::app::phone_voice::PhoneVoice;
 use crate::app::ports::{Device, MediaHost, QueueSpeaker, Store, Voice};
 use crate::i18n::msg;
 
 /// Can this device turn a message into a sound? A phone asks its text to speech engine; a computer looks for a voice program. With
 /// none, the page says so and nothing is played or changed.
 fn can_speak() -> bool {
+    can_speak_with(crate::app::phone_voice::phone().map(|p| &**p))
+}
+
+/// `phone` is the phone's voice when this runs on a phone.
+fn can_speak_with(phone: Option<&dyn PhoneVoice>) -> bool {
     use crate::adapters::voice::{ways, Os};
-    match crate::app::phone_voice::phone() {
+    match phone {
         Some(phone) => phone.engine(),
         None => !ways(Os::here(), std::path::Path::new("message.txt"), std::path::Path::new(".")).is_empty(),
     }
@@ -447,13 +453,17 @@ fn real(sp: &Arc<dyn Device>, req: &Request, stop: &AtomicBool) -> Outcome {
         }
     };
     let rooms: Vec<&dyn QueueSpeaker> = speakers.iter().map(|s| &**s as &dyn QueueSpeaker).collect();
-    match crate::app::phone_voice::phone() {
-        // on a phone: the phone's own voice, and the phone kept awake until everything is back (screen off, app in the background)
+    perform_with(crate::app::phone_voice::phone().map(|p| &**p), &rooms, &LocalServer, &*super::store(), req, stop)
+}
+
+/// Pick the voice: on a phone its own, and the phone kept awake until everything is back; on a computer the system's voice.
+fn perform_with(phone: Option<&dyn PhoneVoice>, rooms: &[&dyn QueueSpeaker], host: &dyn MediaHost, store: &dyn Store, req: &Request, stop: &AtomicBool) -> Outcome {
+    match phone {
         Some(phone) => {
-            let _awake = crate::app::phone_voice::Awake::hold(&**phone);
-            perform(&rooms, &LocalServer, &*super::store(), &PhoneSpeech::new(&**phone), req, stop)
+            let _awake = crate::app::phone_voice::Awake::hold(phone);
+            perform(rooms, host, store, &PhoneSpeech::new(phone), req, stop)
         }
-        None => perform(&rooms, &LocalServer, &*super::store(), &SystemVoice, req, stop),
+        None => perform(rooms, host, store, &SystemVoice, req, stop),
     }
 }
 
@@ -892,6 +902,26 @@ mod tests {
         let Outcome::Failed(why) = phone_says(&phone, &sp, &store, &words("hello"), &AtomicBool::new(false)) else { panic!("not failed") };
         assert!(why.contains("app store"), "{why}");
         assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0 && phone.file.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_phone_can_speak_when_it_has_a_voice_and_not_when_it_has_none() {
+        assert!(can_speak_with(Some(&FakePhoneVoice::new(&[Progress::Ready]))));
+        assert!(!can_speak_with(Some(&FakePhoneVoice { engine: false, ..FakePhoneVoice::new(&[Progress::Ready]) })));
+    }
+
+    #[test]
+    fn on_a_phone_the_phones_voice_is_used_and_the_phone_is_held_awake_until_the_room_is_back() {
+        let (sp, store) = (queue_room(), MemStore::default());
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        let rooms: [&dyn QueueSpeaker; 1] = [&*sp];
+        // stopped at once: the phone's voice was asked and cut off
+        let Outcome::Done(_) = perform_with(Some(&phone), &rooms, &FakeHost::default(), &store, &words("hello"), &AtomicBool::new(true)) else { panic!("not done") };
+        assert_eq!(phone.begun.lock().unwrap().len(), 1, "the phone's voice was asked, not the computer's");
+        assert_eq!(*phone.awake_calls.lock().unwrap(), [true, false], "held awake for the whole run, and let go");
+        let phone = FakePhoneVoice { engine: false, ..FakePhoneVoice::new(&[Progress::Ready]) };
+        let Outcome::Failed(_) = perform_with(Some(&phone), &rooms, &FakeHost::default(), &store, &words("hello"), &AtomicBool::new(false)) else { panic!("not failed") };
+        assert_eq!(*phone.awake_calls.lock().unwrap(), [true, false], "let go after a failure too");
     }
 
     #[test]

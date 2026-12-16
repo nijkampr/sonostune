@@ -12,19 +12,22 @@ pub enum Progress {
     Working,
     /// The file is written.
     Ready,
-    /// The engine has no voice data for the language, or the data is not installed yet.
+    /// The voice has no data for the language, or the data is not installed yet.
     NoVoiceData,
+    /// The voice does not speak the language at all.
+    NoLanguage,
     /// The engine stopped, refused, or died.
     Failed,
 }
 
 impl Progress {
-    /// The numbers `Speech.java` gives: 0 working, 1 ready, 2 no voice data, anything else failed.
+    /// The numbers `Speech.java` gives: 0 working, 1 ready, 2 no voice data, 4 no such language, anything else failed.
     pub fn from_code(code: i32) -> Progress {
         match code {
             0 => Progress::Working,
             1 => Progress::Ready,
             2 => Progress::NoVoiceData,
+            4 => Progress::NoLanguage,
             _ => Progress::Failed,
         }
     }
@@ -153,8 +156,8 @@ mod tests {
 
     #[test]
     fn the_numbers_of_the_java_side_mean_what_they_say() {
-        let all: Vec<_> = (0..5).map(Progress::from_code).collect();
-        assert_eq!(all, [Progress::Working, Progress::Ready, Progress::NoVoiceData, Progress::Failed, Progress::Failed]);
+        let all: Vec<_> = (0..6).map(Progress::from_code).collect();
+        assert_eq!(all, [Progress::Working, Progress::Ready, Progress::NoVoiceData, Progress::Failed, Progress::NoLanguage, Progress::Failed]);
         assert_eq!(Progress::from_code(-1), Progress::Failed, "a number nobody knows is a failure");
     }
 

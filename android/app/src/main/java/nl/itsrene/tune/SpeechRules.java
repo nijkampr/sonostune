@@ -1,8 +1,5 @@
 package nl.itsrene.tune;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /**
  * The choices of {@link Speech} that need no Android classes, so a plain JVM tests them. The state numbers are the ones the Rust side
  * reads (src/app/phone_voice.rs, {@code Progress::from_code}).
@@ -19,25 +16,36 @@ final class SpeechRules {
 
     private SpeechRules() {}
 
+    /** The voice has no such language at all. */
+    static final int NO_LANGUAGE = 4;
+
+    /** TextToSpeech.SUCCESS. */
+    static final int INIT_SUCCESS = 0;
+
     /**
-     * The languages to try, best first: the app's own (the one the person sees), then the phone's. A tag is tried once, whatever its case.
-     * When none is available the engine keeps its own default voice.
+     * The language to ask for: the app's own, the one the person reads the app in. There is no fallback to the phone's language or the
+     * engine's default: a message must not be read in another language's voice without anyone saying so. Null when the app has none.
      */
-    static List<String> candidates(String appTag, String phoneTag) {
-        List<String> out = new ArrayList<>();
-        for (String tag : new String[] {appTag, phoneTag}) {
-            if (tag == null || tag.trim().isEmpty()) {
-                continue;
-            }
-            boolean seen = false;
-            for (String other : out) {
-                seen |= other.equalsIgnoreCase(tag.trim());
-            }
-            if (!seen) {
-                out.add(tag.trim());
+    static String language(String appTag) {
+        return appTag == null || appTag.trim().isEmpty() ? null : appTag.trim();
+    }
+
+    /** What an init answer means: success goes on, anything else is a failure at once (it can arrive before the constructor returns). */
+    static int stateForInit(int status) {
+        return status == INIT_SUCCESS ? WORKING : FAILED;
+    }
+
+    /**
+     * What to say when the language could not be set. {@code answers} are what {@code isLanguageAvailable} and {@code setLanguage}
+     * said: -1 (LANG_MISSING_DATA) anywhere means the data is missing (install it), otherwise the voice does not speak the language.
+     */
+    static int stateForNoLanguage(int... answers) {
+        for (int a : answers) {
+            if (a == -1) {
+                return NO_DATA;
             }
         }
-        return out;
+        return NO_LANGUAGE;
     }
 
     /** What {@code TextToSpeech.isLanguageAvailable} and {@code setLanguage} answer: 0 or more is a language the engine can speak. */

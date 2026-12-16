@@ -199,6 +199,7 @@ impl Voice for PhoneSpeech<'_> {
                     };
                 }
                 Progress::NoVoiceData => return Err(cut(msg!("voice-phone-no-data", language = crate::i18n::name_of(&self.language)).into())),
+                Progress::NoLanguage => return Err(cut(msg!("voice-phone-no-language", language = crate::i18n::name_of(&self.language)).into())),
                 Progress::Failed => return Err(cut(msg!("voice-phone-failed").into())),
                 Progress::Working if Instant::now() >= end => return Err(cut(msg!("voice-phone-failed").into())),
                 Progress::Working => std::thread::sleep(Duration::from_millis(20)),
@@ -339,6 +340,16 @@ mod tests {
         assert!(why.contains("Nederlands") && why.contains("voice data"), "{why}");
         assert_eq!(*phone.cancelled.lock().unwrap(), 1);
         assert!(!dir.join("speech.wav").exists(), "the half written file is removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_voice_that_does_not_speak_the_language_says_so_and_is_not_swapped_for_another() {
+        let phone = FakePhoneVoice::new(&[Progress::NoLanguage]);
+        let dir = folder("nolang");
+        let why = speech(&phone).speak("hello", &dir, &AtomicBool::new(false)).unwrap_err().to_string();
+        assert!(why.contains("Nederlands") && why.contains("Nothing was played"), "{why}");
+        assert!(!dir.join("speech.wav").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

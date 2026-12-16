@@ -2,27 +2,33 @@ package nl.itsrene.tune;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import java.util.Arrays;
 import org.junit.Test;
 
 public class SpeechRulesTest {
     @Test
-    public void theAppsLanguageComesBeforeThePhones() {
-        assertEquals(Arrays.asList("nl", "en-US"), SpeechRules.candidates("nl", "en-US"));
+    public void onlyTheAppsLanguageIsAsked() {
+        assertEquals("nl", SpeechRules.language("nl"));
+        assertEquals("nl", SpeechRules.language(" nl "));
+        assertNull(SpeechRules.language(null));
+        assertNull(SpeechRules.language(" "));
     }
 
     @Test
-    public void aTagIsTriedOnceWhateverItsCase() {
-        assertEquals(Arrays.asList("en"), SpeechRules.candidates("en", "EN"));
+    public void anInitAnswerThatIsNotSuccessFailsAtOnce() {
+        assertEquals(SpeechRules.WORKING, SpeechRules.stateForInit(0));
+        assertEquals(SpeechRules.FAILED, SpeechRules.stateForInit(-1));
+        assertEquals(SpeechRules.FAILED, SpeechRules.stateForInit(1));
     }
 
     @Test
-    public void aMissingTagIsLeftOutAndNothingLeftMeansTheEnginesOwnDefault() {
-        assertEquals(Arrays.asList("nl-NL"), SpeechRules.candidates(null, " nl-NL "));
-        assertEquals(Arrays.asList("en"), SpeechRules.candidates("", "en"));
-        assertTrue(SpeechRules.candidates(null, "").isEmpty());
+    public void missingDataIsToldApartFromALanguageTheVoiceDoesNotSpeak() {
+        assertEquals(SpeechRules.NO_DATA, SpeechRules.stateForNoLanguage(-1));
+        assertEquals(SpeechRules.NO_DATA, SpeechRules.stateForNoLanguage(0, -1));
+        assertEquals(SpeechRules.NO_LANGUAGE, SpeechRules.stateForNoLanguage(-2));
+        assertEquals(SpeechRules.NO_LANGUAGE, SpeechRules.stateForNoLanguage(-2, -2));
     }
 
     @Test
@@ -48,5 +54,6 @@ public class SpeechRulesTest {
         assertEquals(1, SpeechRules.READY);
         assertEquals(2, SpeechRules.NO_DATA);
         assertEquals(3, SpeechRules.FAILED);
+        assertEquals(4, SpeechRules.NO_LANGUAGE);
     }
 }

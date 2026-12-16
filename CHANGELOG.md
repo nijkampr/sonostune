@@ -4,7 +4,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
-- **Say something works on the Android test build.** The page used to be dimmed with "no voice yet". Now the phone's own text to speech reads the message, in the app's language when the phone has that voice, and the speaker plays it like it does from a computer. The music and the volume come back after it, also if you stop it, it fails or the screen goes off. A phone with no text to speech engine, or no voice data for your language, says what to install. Tried on an emulator against a made-up speaker only; not yet on a real phone.
+- **Say something works on the Android test build.** The page used to be dimmed with "no voice yet". Now the phone's own text to speech reads the message, in the app's language, and the speaker plays it like it does from a computer. If the phone's voice has no data for that language, or does not speak it, the page says what to install and nothing is played. The music and the volume come back after it, also if you stop it or it fails. Tried on an emulator against a made-up speaker only, which never fetches the sound. Not tried on a real phone: with the screen off, the phone may stop the speaker from getting the sound, and then the message does not play.
 
 ## 0.5.0 (2026-12-16)
 

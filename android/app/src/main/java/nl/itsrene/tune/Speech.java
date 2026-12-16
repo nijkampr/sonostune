@@ -20,8 +20,9 @@ import java.util.Locale;
  * the way a computer does. One message at a time. The window's process only. The text is never logged.
  *
  * <p>The Rust side calls {@link #begin}, asks {@link #state} until it is not {@link SpeechRules#WORKING}, and calls {@link #cancel}
- * (which also lets go of the engine after a good run). {@link #awake} keeps the phone's processor and Wi-Fi from sleeping while the
- * speaker fetches the file and the music is put back with the screen off.
+ * (which also lets go of the engine after a good run). {@link #awake} holds a wake lock and a Wi-Fi lock while the speaker fetches
+ * the file and the music is put back. From Android 14 the Wi-Fi lock only works with the screen on and the app in front (the
+ * platform's documentation), so with the screen off only the wake lock helps, and that is not tried on a real phone.
  */
 final class Speech {
     private static final String TAG = "sonostune";
@@ -51,10 +52,13 @@ final class Speech {
         context = c.getApplicationContext();
     }
 
-    /** The window is destroyed: no engine and no lock stays behind. */
+    /**
+     * The window is destroyed: cut a message off. This does not let go of the locks: Rust may still be putting the music back, and its
+     * {@code Awake} guard calls {@link #awake}(false) when that is done. The timer ({@link #LOCKS_MAX_MS}) is the backstop. Any
+     * {@code onDestroy} of the window ends its process anyway (after the put-back), so a message cannot outlive it.
+     */
     static void stop() {
         cancel();
-        awake(false);
     }
 
     /** Is a text to speech engine installed? (The manifest's {@code queries} entry is what lets the phone answer this.) */
@@ -72,88 +76,160 @@ final class Speech {
         }
     }
 
-    /** Start writing {@code text} into {@code path}, in {@code language} (then the phone's, then the engine's default). False: it could not start. */
-    static boolean begin(final String text, final String language, final String path) {
+    /** One run: what to say and where it stands. The fields after the constructor are read and written under {@link #LOCK}. */
+    private static final class Job {
+        final int mine;
+        final String text;
+        final String language;
+        final String path;
+        /** The engine said it is ready, possibly before the constructor returned (then {@link #tts} is still null). */
+        boolean inited;
+
+        Job(int mine, String text, String language, String path) {
+            this.mine = mine;
+            this.text = text;
+            this.language = language;
+            this.path = path;
+        }
+    }
+
+    /**
+     * Start writing {@code text} into {@code path}, in {@code language} (the app's own, with no fallback to another). False: it could not
+     * start. The engine is made outside the lock, because it may answer on this very thread before the constructor returns.
+     */
+    static boolean begin(String text, String language, String path) {
         Context c = context;
         if (c == null || text == null || path == null) {
             return false;
         }
+        final Job job;
+        TextToSpeech old;
         synchronized (LOCK) {
-            release();
-            final int mine = ++run;
+            old = detach();
+            job = new Job(++run, text, language, path);
             state = SpeechRules.WORKING;
-            try {
-                // the engine answers later, on the main thread, and waits here for the lock until the field is set
-                tts = new TextToSpeech(c, new TextToSpeech.OnInitListener() {
-                    @Override
-                    public void onInit(int status) {
-                        ready(mine, status, text, language, path);
+        }
+        shutDown(old);
+        TextToSpeech made;
+        try {
+            made = new TextToSpeech(c, new TextToSpeech.OnInitListener() {
+                @Override
+                public void onInit(int status) {
+                    if (SpeechRules.stateForInit(status) != SpeechRules.WORKING) {
+                        // also when it comes before the constructor returns and tts is still null: do not wait for the timeout
+                        Log.w(TAG, "the text to speech engine did not start");
+                        finish(job.mine, SpeechRules.FAILED);
+                        return;
                     }
-                });
-            } catch (RuntimeException e) {
-                Log.w(TAG, "could not start text to speech: " + e);
-                state = SpeechRules.FAILED;
-                return false;
+                    boolean go;
+                    synchronized (LOCK) {
+                        if (job.mine != run) {
+                            return;
+                        }
+                        job.inited = true;
+                        go = tts != null;
+                    }
+                    if (go) {
+                        work(job);
+                    }
+                }
+            });
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not start text to speech: " + e);
+            finish(job.mine, SpeechRules.FAILED);
+            return false;
+        }
+        boolean go = false;
+        TextToSpeech drop = null;
+        synchronized (LOCK) {
+            if (job.mine != run) {
+                drop = made;
+            } else {
+                tts = made;
+                go = job.inited;
             }
+        }
+        shutDown(drop);
+        if (go) {
+            work(job);
         }
         return true;
     }
 
-    private static void ready(final int mine, int status, String text, String language, final String path) {
+    /** The binder calls (language, writing the file) run on a thread of their own: not on the main thread and not under the lock. */
+    private static void work(final Job job) {
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    speak(job);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "could not write the message: " + e);
+                    finish(job.mine, SpeechRules.FAILED);
+                }
+            }
+        }, "sonostune-say");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void speak(final Job job) {
+        final TextToSpeech e;
         synchronized (LOCK) {
-            if (mine != run || tts == null) {
+            if (job.mine != run) {
                 return;
             }
-            if (status != TextToSpeech.SUCCESS) {
-                Log.w(TAG, "the text to speech engine did not start");
-                finish(mine, SpeechRules.FAILED);
-                return;
-            }
-            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                @Override
-                public void onStart(String utteranceId) {}
+            e = tts;
+        }
+        if (e == null) {
+            return;
+        }
+        e.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override
+            public void onStart(String utteranceId) {}
 
-                @Override
-                public void onDone(String utteranceId) {
-                    // the size only: never the text
-                    Log.i(TAG, "text to speech: the message is written (" + new File(path).length() + " bytes)");
-                    finish(mine, SpeechRules.READY);
-                }
-
-                @Override
-                @SuppressWarnings("deprecation")
-                public void onError(String utteranceId) {
-                    finish(mine, SpeechRules.FAILED);
-                }
-
-                @Override
-                public void onError(String utteranceId, int errorCode) {
-                    finish(mine, SpeechRules.stateForError(errorCode));
-                }
-
-                @Override
-                public void onStop(String utteranceId, boolean interrupted) {
-                    finish(mine, SpeechRules.FAILED);
-                }
-            });
-            String phone = Locale.getDefault().toLanguageTag();
-            for (String tag : SpeechRules.candidates(language, phone)) {
-                Locale locale = Locale.forLanguageTag(tag);
-                if (SpeechRules.usable(tts.isLanguageAvailable(locale)) && SpeechRules.usable(tts.setLanguage(locale))) {
-                    Log.i(TAG, "text to speech: speaking in " + tag);
-                    break;
-                }
+            @Override
+            public void onDone(String utteranceId) {
+                // the size only: never the text
+                Log.i(TAG, "text to speech: the message is written (" + new File(job.path).length() + " bytes)");
+                finish(job.mine, SpeechRules.READY);
             }
-            int started;
-            try {
-                started = tts.synthesizeToFile(text, new Bundle(), new File(path), "sonostune-" + mine);
-            } catch (RuntimeException e) {
-                Log.w(TAG, "could not write the message: " + e);
-                started = TextToSpeech.ERROR;
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public void onError(String utteranceId) {
+                finish(job.mine, SpeechRules.FAILED);
             }
-            if (started != TextToSpeech.SUCCESS) {
-                finish(mine, SpeechRules.FAILED);
+
+            @Override
+            public void onError(String utteranceId, int errorCode) {
+                finish(job.mine, SpeechRules.stateForError(errorCode));
             }
+
+            @Override
+            public void onStop(String utteranceId, boolean interrupted) {
+                finish(job.mine, SpeechRules.FAILED);
+            }
+        });
+        String tag = SpeechRules.language(job.language);
+        if (tag == null) {
+            finish(job.mine, SpeechRules.NO_LANGUAGE);
+            return;
+        }
+        Locale locale = Locale.forLanguageTag(tag);
+        int available = e.isLanguageAvailable(locale);
+        if (!SpeechRules.usable(available)) {
+            finish(job.mine, SpeechRules.stateForNoLanguage(available));
+            return;
+        }
+        int set = e.setLanguage(locale);
+        if (!SpeechRules.usable(set)) {
+            finish(job.mine, SpeechRules.stateForNoLanguage(available, set));
+            return;
+        }
+        int started = e.synthesizeToFile(job.text, new Bundle(), new File(job.path), "sonostune-" + job.mine);
+        if (started != TextToSpeech.SUCCESS) {
+            finish(job.mine, SpeechRules.FAILED);
         }
     }
 
@@ -173,18 +249,25 @@ final class Speech {
 
     /** Cut the engine off and let go of it. Safe when nothing runs. */
     static void cancel() {
+        TextToSpeech old;
         synchronized (LOCK) {
             run++;
             if (state == SpeechRules.WORKING) {
                 state = SpeechRules.FAILED;
             }
-            release();
+            old = detach();
         }
+        shutDown(old);
     }
 
-    private static void release() {
+    /** Take the engine out of the field (under the lock); the caller shuts it down outside the lock, because that is a binder call. */
+    private static TextToSpeech detach() {
         TextToSpeech e = tts;
         tts = null;
+        return e;
+    }
+
+    private static void shutDown(TextToSpeech e) {
         if (e != null) {
             try {
                 e.stop();
@@ -224,7 +307,7 @@ final class Speech {
                 if (wifi == null) {
                     WifiManager manager = (WifiManager) c.getSystemService(Context.WIFI_SERVICE);
                     if (manager != null) {
-                        wifi = manager.createWifiLock(Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sonostune:say");
+                        wifi = manager.createWifiLock(Build.VERSION.SDK_INT >= 34 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sonostune:say");
                         wifi.setReferenceCounted(false);
                     }
                 }
