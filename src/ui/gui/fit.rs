@@ -756,7 +756,8 @@ fn playing() {
     {
         session_of(&mut app).profile_for_test("Film");
         let mut seen = false;
-        for _ in 0..40 {
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
             let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
             if session_of(&mut app).notice_up() {
@@ -797,6 +798,14 @@ fn playing() {
                 window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
             }
         };
+        // the worker answers a tap a moment later, and a slow computer takes longer: draw until it has, for at most 10 seconds
+        let frames_until = |app: &mut super::App, done: &dyn Fn(&mut Session) -> bool| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !done(session_of(app)) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
+            }
+        };
         // the ordinary case: nothing newer, and Undo puts the sound back
         settle_frames(&mut app);
         session_of(&mut app).forget_notice();
@@ -807,7 +816,7 @@ fn playing() {
         if !tap(&mut app, &window, &frame, &undo) {
             problems.push("the notice has no Undo to tap".to_string());
         }
-        settle_frames(&mut app);
+        frames_until(&mut app, &|_| speaker.read().map(|s| s.sound()).unwrap_or_default() == before);
         let back = speaker.read().map(|s| s.sound()).unwrap_or_default();
         if back != before {
             problems.push("the notice's Undo did not put the sound back when nothing newer was saved".to_string());
@@ -824,7 +833,7 @@ fn playing() {
         if !tap(&mut app, &window, &frame, &undo) {
             problems.push("the notice is gone before a rule saved a step (it should stay: nothing of this window changed)".to_string());
         }
-        settle_frames(&mut app);
+        frames_until(&mut app, &|s| matches!(s.status_for_test(), Some((said, true)) if said == msg!("control-undo-changed-again")));
         if speaker.read().map(|s| s.sound()).unwrap_or_default() != writes_now {
             problems.push("the notice's Undo changed the speaker after a rule had saved a newer step".to_string());
         }
@@ -2380,8 +2389,10 @@ fn the_second_leg_waits() {
     session.answer_the_session_question(true);
     assert_eq!(session.rooms_waiting_key(), Some(move_here()), "the yes starts the move, which waits for its own answer");
     draw(&mut app);
+    session_of(&mut app).rooms_took(move_here(), true);
+    // the answer scrolls the page too, unless the demo's worker was quicker with its own: a frame uses that up
+    draw(&mut app);
     let session = session_of(&mut app);
-    session.rooms_took(move_here(), true);
     // the window's own Move button sent the same command: its yes shows nothing on the Rooms page and does not scroll it
     session.send_a_move_here_from_the_window("RINCON_K2");
     session.ask_before_a_move_here("RINCON_K2");
