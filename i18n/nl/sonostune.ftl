@@ -5375,7 +5375,7 @@ window-phone-language-auto = zoals de telefoon
 window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start. Om het opnieuw te starten sluit je de app (veeg hem weg bij je recente apps) en open je hem weer.
 
 # The check page on the phone when the check did not finish.
-window-phone-check-failed = De controle is niet klaar gekomen. Ga terug en open Controleer mijn systeem opnieuw.
+window-phone-check-failed = De controle is niet afgerond. Ga terug en open Controleer mijn systeem opnieuw.
 
 # The line over the report on the check page of the phone.
 window-phone-check-hint = Dit is wat er gekopieerd zou worden. Er verlaat niets deze telefoon totdat je "verslag kopiëren" kiest.

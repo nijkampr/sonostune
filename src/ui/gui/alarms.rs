@@ -414,9 +414,13 @@ impl Alarms {
         said
     }
 
-    /// How many alarms are on and how many there are, once they are read.
+    /// How many alarms are on and how many there are, once they are read. Nothing when some alarms can't be read and none of the others is on.
     pub fn counts(&self) -> Option<(usize, usize)> {
-        self.listing.as_ref().map(|l| (l.rows.iter().filter(|r| r.alarm.enabled).count(), l.rows.len()))
+        self.listing.as_ref().and_then(|l| {
+            let on = l.rows.iter().filter(|r| r.alarm.enabled).count();
+            // alarms the phone can't show may be on or off: "None" and "All off" would be wrong, so only a count of what is on says anything
+            (l.unreadable == 0 || on > 0).then_some((on, l.rows.len()))
+        })
     }
 
     /// More is on the screen: its count of alarms is read again at the pace of the Alarms page, and not while neither is shown.
@@ -892,6 +896,19 @@ mod tests {
         // More is drawn: the next frame asks for a fresh read
         a.count_is_drawn();
         settle(&mut a, |a| a.counts() == Some((2, 2)));
+    }
+
+    #[test]
+    fn alarms_that_cannot_be_read_stop_the_count_from_saying_none_or_all_off() {
+        let (_sp, mut a) = read(Vec::new());
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 2, rooms: Vec::new() });
+        assert_eq!(a.counts(), None, "two the phone can't show: not \"None\"");
+        let mut off = alarm("1", 7);
+        off.enabled = false;
+        a.listing = Some(Listing { rows: vec![crate::app::alarms::Row { alarm: off, room: None, with: Vec::new() }], unreadable: 1, rooms: Vec::new() });
+        assert_eq!(a.counts(), None, "one off and one unknown: not \"All off\"");
+        a.listing = Some(Listing { rows: vec![crate::app::alarms::Row { alarm: alarm("1", 7), room: None, with: Vec::new() }], unreadable: 1, rooms: Vec::new() });
+        assert_eq!(a.counts(), Some((1, 1)), "one that is on can be counted");
     }
 
     use crate::app::ports::Speaker;
