@@ -5,6 +5,7 @@ use super::ports::{Network, NotASpeaker, Store};
 use super::rooms;
 use super::upnp_off::is_off;
 use std::time::{Duration, Instant};
+use crate::domain::now::clean_text;
 use crate::domain::player::{choose, looks_like_address, Choice};
 use crate::domain::Player;
 use crate::i18n::{list_comma, msg};
@@ -198,6 +199,31 @@ pub fn several_called(name: &str, rooms: &[&Player]) -> Box<dyn std::error::Erro
         s += &format!("\n  {}", msg!("connect-several-line", room = p.room.as_str(), address = p.address.as_str(), id = p.uuid.as_str()));
     }
     Coded::boxed(Code::DuplicateRoom, s)
+}
+
+/// The rooms to pick from, as a list for a message. This room is left out. A room whose name another room has, or this room has, shows its
+/// address behind the name. The second value is true when one does: the message then says an address can be used (`noted`).
+pub fn pick_list(rooms: &[Player], me: &Player) -> (String, bool) {
+    let mut others: Vec<&Player> = Vec::new();
+    for p in rooms.iter().filter(|p| p.uuid != me.uuid) {
+        if !others.iter().any(|q| q.uuid == p.uuid) {
+            others.push(p);
+        }
+    }
+    let twin = |p: &Player| crate::domain::rooms::same(&p.room, &me.room) || others.iter().any(|q| q.uuid != p.uuid && crate::domain::rooms::same(&q.room, &p.room));
+    let items: Vec<String> = others
+        .iter()
+        .map(|p| {
+            let name = clean_text(&p.room);
+            if twin(p) { msg!("rooms-listed-with-address", room = name.as_str(), address = p.address.as_str()) } else { name }
+        })
+        .collect();
+    (list_comma(&items), others.iter().any(|p| twin(p)))
+}
+
+/// A message with, when `twins` says so, the sentence that two rooms are called the same and an address picks one.
+pub fn noted(said: String, twins: bool) -> String {
+    if twins { format!("{said} {}", msg!("rooms-same-name-note")) } else { said }
 }
 
 /// Someone picked a room from the list: use it from now on.

@@ -235,7 +235,7 @@ window-leave-group = xx: leave group
 window-leave-group-tip = xx: Play on this room's own again.
 window-join = xx: join...
 window-join-tip = xx: Play together with another room.
-window-join-note = xx: plays what that room plays. A soundbar on the TV loses the TV sound until it leaves the group and you press TV.
+window-join-note = xx: plays what that room plays. If this room is the TV's soundbar, the TV goes silent while it plays with another room. To get it back, leave the group and choose TV in the Sonos app.
 window-move = xx: move music...
 window-move-tip = xx: Move what plays here to another room. It goes on there and stops here.
 window-move-note = xx: the music, the place in it and the volume go along. A room that plays something or is in another group can't take it.
@@ -245,6 +245,72 @@ window-line-in-tip = xx: Play a line-in here (a cable plugged into a speaker).
 window-line-in-other = xx: the line-in of { $room }
 window-line-in-own = xx: this room's line-in
 window-line-in-note = xx: the whole group plays it when this room leads one. A line-in can't be paused.
+
+# --- the phone's Rooms page
+# The label over the rooms that play together with the room you control.
+window-rooms-together = xx: Playing together
+# The label over the other rooms, shown only when some rooms play together.
+window-rooms-others = xx: Other rooms
+# What a room is doing, at the right of its name on the Rooms page. Short: it is a label.
+window-rooms-playing = xx: Playing
+window-rooms-paused = xx: Paused
+window-rooms-quiet = xx: Nothing playing
+# A room that does not answer. The other rooms stay usable.
+window-rooms-unreachable = xx: Can't reach
+# What the row of the room you control says about it (whole messages, one for each state).
+window-rooms-this-playing = xx: This room, playing
+window-rooms-this-paused = xx: This room, paused
+window-rooms-this-quiet = xx: This room, nothing playing
+window-rooms-this-unreachable = xx: This room, can't be reached
+# What a room that plays together with other rooms elsewhere shows. { $rooms } is the names of those rooms as a list, for example "Kitchen and Den".
+window-rooms-with = xx: With { $rooms }
+# What a screen reader says for a room that has the same name as another room. { $room } is the name, { $address } the speaker's address.
+window-rooms-at = xx: { $room } at { $address }
+# What a screen reader says for a room's row. { $room } is its name, { $state } what it is doing (for example "Playing").
+window-rooms-row = xx: { $room }, { $state }
+# The hint a screen reader adds to a row: the first for another room, the second for the room you control while it has actions, the third while it has none.
+window-rooms-row-hint = xx: Tap to control this room.
+window-rooms-row-here-hint = xx: This is the room you control. Tap to show or hide what you can do with it.
+window-rooms-row-here-plain = xx: This is the room you control.
+# The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
+window-rooms-pause-all = xx: Pause everywhere
+window-rooms-resume-all = xx: Resume what I paused
+# Under Pause everywhere: what it does.
+window-rooms-pause-note = xx: Pauses every playing room, except the TV and line-in. You can resume them.
+window-rooms-join = xx: Play together with...
+window-rooms-leave = xx: Leave the group
+# Under Leave the group: what it does to this room.
+window-rooms-leave-note = xx: This room stops playing along with the other rooms. To hear something here again, start it here.
+window-rooms-move-here = xx: Move the music here from...
+window-rooms-move-to = xx: Move the music to...
+window-rooms-line-in = xx: Line-in...
+# What a button of the Rooms page does, said whole: the result and the rooms it is about. { $room } is the room you pick, { $here } the room you control.
+window-rooms-do-join = xx: Play together with { $room }
+window-rooms-do-move-here = xx: Move the music from { $room } to { $here }
+window-rooms-do-move-to = xx: Move the music to { $room }
+window-rooms-do-line-in-other = xx: Play the line-in of { $room } in { $here }
+window-rooms-do-line-in-own = xx: Play the line-in of { $here }
+# The sentence over the buttons of an action on the Rooms page: what it does, said before you tap.
+window-rooms-join-note = xx: This room plays what the room you pick plays. A soundbar on the TV loses the TV sound until it leaves the group and you press TV.
+window-rooms-join-note-plain = xx: This room plays what the room you pick plays.
+# One line over the other rooms of the Rooms page: a tap on one controls it.
+window-rooms-tap-hint = xx: Tap a room to control it.
+window-rooms-move-here-note = xx: The music, the place in it and the volume come here from the room you pick. This room can't take them while it plays something or is in another group.
+window-rooms-move-to-note = xx: The music, the place in it and the volume go to the room you pick. A room that plays something or is in another group can't take them.
+window-rooms-line-in-note = xx: The line-in plays in this room and in the rooms that play together with it. You can't pause a line-in. To stop it, play something else.
+# Said once, when two rooms have the same name (their addresses are shown to tell them apart).
+window-rooms-twin-note = xx: Two rooms have the same name. Give one of them another name in the Sonos app and they are easy to tell apart.
+# Said at the top of the Rooms page while the action just tapped runs.
+window-rooms-working-pause = xx: Pausing every room...
+window-rooms-working-resume = xx: Starting what was paused...
+window-rooms-working-join = xx: Putting the rooms together...
+window-rooms-working-leave = xx: Leaving the group...
+window-rooms-working-move = xx: Moving the music...
+window-rooms-working-line-in = xx: Switching to the line-in...
+# Said under the only room there is, over the action "Look again".
+window-rooms-alone = xx: No other room found.
+# Said over "Look again" when the last look could not read the rooms: the list shown is the one from before.
+window-rooms-stale = xx: Couldn't read the rooms just now. The list may be out of date.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = xx: tv input
@@ -396,6 +462,8 @@ window-putting-back-before-measuring = xx: Putting the sound back before measuri
 window-measuring-drop = xx: measuring right now; drop the file again when the noise stops
 window-measuring-link = xx: measuring right now; play the link when the noise stops
 window-cant-see-rooms = xx: Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.
+window-cant-see-rooms-pause = xx: Couldn't see the other rooms, so nothing was paused. Check that the speaker is on and on the same Wi-Fi, then try again.
+window-cant-see-rooms-resume = xx: Couldn't see the other rooms, so nothing was resumed. Check that the speaker is on and on the same Wi-Fi, then try again.
 window-sharing = xx: Sharing your songs while this window is open.
 # { $name } is the name of a file, a radio stream or a link.
 window-playing-name = xx: playing { $name }
@@ -1429,7 +1497,7 @@ move-tv = xx: { $room } is playing the TV, and TV sound can't move to another ro
 move-line-in = xx: { $room } is playing from its line-in, and that sound can't move to another room. Nothing was changed.
 # { $command } is a command to type: keep it exactly as it is.
 move-target-grouped = xx: { $other } plays together with other rooms, so the music can't go there without breaking that group. Nothing was changed. Take { $other } out of its group first (in the window: leave group), or run: { $command }
-move-target-busy = xx: { $other } is playing something already, and moving the music there would stop it. Nothing was changed. Stop it first, then try again.
+move-target-busy = xx: { $other } is playing something already, and moving the music there would stop it. Nothing was changed. If nobody is listening there, pause it there first, then try again.
 # { $why } is the reason from the speaker.
 move-failed-back = xx: Couldn't move the music to { $other } ({ $why }). Both rooms are as they were.
 move-failed-stuck = xx: Couldn't move the music to { $other } ({ $why }), and couldn't put the rooms back as they were. Check the Sonos app: look at { $other } first, to see whether it is still grouped with { $room } and how loud it is, then at { $room }.
@@ -1483,6 +1551,10 @@ rooms-pin-which = xx: Say which room to pin, for example: sonostune pin "Kitchen
 rooms-unpin-which = xx: Say which room to unpin, for example: sonostune unpin "Kitchen"
 # { $wanted } is the room name that was typed. { $rooms } is a list of room names.
 rooms-no-room = xx: there's no room called '{ $wanted }' here. Rooms: { $rooms }
+# One room in a list of rooms to pick from, when another room has the same name. { $room } is the room's name, { $address } its address.
+rooms-listed-with-address = xx: { $room } ({ $address })
+# Said after a list of rooms when two of them have the same name.
+rooms-same-name-note = xx: Two rooms have the same name. Use the address of the one you mean.
 # { $address } is the address of the speaker.
 rooms-cant-pin-address = xx: { $address } has a name that can't be pinned. Rename the room in the Sonos app, then try again.
 rooms-cant-pin = xx: This room has a name that can't be pinned. Rename the room in the Sonos app, then try again.

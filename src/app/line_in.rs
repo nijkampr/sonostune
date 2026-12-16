@@ -5,13 +5,13 @@
 //! source, the place in the queue and whether it played), also when something panics. Nothing is held
 //! across a write to the speaker: what is kept is plain values in this function.
 
-use super::connect::several_called;
+use super::connect::{noted, pick_list, several_called};
 use super::playback::Open;
 use super::ports::QueueSpeaker;
 use crate::domain::now::clean_text;
 use crate::domain::player::{find_room, is_tv, Found};
 use crate::domain::{Media, Player};
-use crate::i18n::{list_comma, msg};
+use crate::i18n::msg;
 use crate::R;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -68,8 +68,8 @@ pub fn select_line_in_with(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, 
             Found::One(p) => p.clone(),
             Found::Several(same) => return Err(several_called(w, &same)),
             Found::Nobody => {
-                let names: Vec<String> = rooms.iter().map(|p| clean_text(&p.room)).collect();
-                return Err(msg!("rooms-no-room", wanted = w, rooms = list_comma(&names)).into());
+                let (list, twins) = pick_list(rooms, me);
+                return Err(noted(msg!("rooms-no-room", wanted = w, rooms = list.as_str()), twins).into());
             }
         },
     };
