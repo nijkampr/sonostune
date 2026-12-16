@@ -826,6 +826,8 @@ pub struct Session {
     looks: Vec<String>,
     /// Only for a picture: what is folded out on the Rooms page was set once.
     picture_rooms_open: bool,
+    /// A picture of a room without a TV input (see `phone_rooms::picture`).
+    picture_no_tv: bool,
     /// What the Rooms page is doing for the button just pressed, until the worker answers (or a minute has passed).
     rooms_working: Option<(super::phone_rooms::Working, Instant)>,
     /// The answers to what the Rooms page started: which button, and whether it worked.
@@ -968,6 +970,9 @@ pub struct Session {
     scroll: Option<f32>,
     /// The page goes to the top the next time it is drawn (once): an action on the Rooms page started or ended, and its line is up there.
     rooms_to_top: bool,
+    /// The Rooms page's button that sent the last command, if the last command came from it. A question about another app's session that follows
+    /// is the page's only when this says so: the window's own Move and Line-in buttons send the same commands.
+    rooms_origin: Option<super::phone_rooms::Key>,
     /// Which screen of the room the phone layout shows. It is not looked at by the wide layout and does not
     /// depend on the width, so turning the phone keeps the person where they were.
     nav: phone::Nav,
@@ -1471,6 +1476,7 @@ impl Session {
             tv_check_open: false,
             looks: if shot { std::env::var("SONOSTUNE_LOOK").map(|v| v.split(',').map(|w| w.trim().to_string()).collect()).unwrap_or_default() } else { Vec::new() },
             picture_rooms_open: false,
+            picture_no_tv: false,
             rooms_working: None,
             rooms_done: rooms_done_rx,
             rooms_rx,
@@ -1556,6 +1562,7 @@ impl Session {
             clock_missed: Vec::new(),
             retiring,
             rooms_to_top: false,
+            rooms_origin: None,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             nav: {
                 // SONOSTUNE_SCREEN=sound (or favourites, sleep, alarms, queue) with SONOSTUNE_SHOT: a picture of that screen
@@ -1584,6 +1591,20 @@ impl Session {
     #[cfg(test)]
     pub(super) fn ask_before_a_move_here(&mut self, from: &str) {
         self.session_asking = Some(SessionAsk { question: "Go on?".into(), then: Then::MoveHere(from.into()) });
+    }
+
+    /// A button of the window itself sends a command (tests).
+    #[cfg(test)]
+    pub(super) fn send_a_move_here_from_the_window(&mut self, from: &str) {
+        self.send(Cmd::MoveHere(from.into(), false));
+    }
+
+    /// The wait for a button began this long ago (tests).
+    #[cfg(test)]
+    pub(super) fn rooms_wait_began(&mut self, ago: Duration) {
+        if let Some((_, since)) = &mut self.rooms_working {
+            *since = Instant::now() - ago;
+        }
     }
 
     /// The person answered that question (tests).
@@ -2085,6 +2106,7 @@ impl Session {
             self.rooms_page.glance = pic.glance;
             self.rooms_page.pretend_searching = pic.searching;
             self.rooms_page.failed = pic.stale;
+            self.picture_no_tv = pic.no_tv;
             if !self.picture_rooms_open {
                 self.picture_rooms_open = true;
                 self.rooms_page.open = pic.open;
@@ -2246,18 +2268,29 @@ impl Session {
     /// The worker answered for the Rooms page's button `key`. The working, done or failed line is at the top: the page goes there to show it.
     pub(super) fn rooms_took(&mut self, key: super::phone_rooms::Key, worked: bool) {
         if rooms_answered(&key, worked, &mut self.rooms_working, &mut self.rooms_page.joined, &mut self.rooms_page.open.menu) {
-            self.rooms_to_top = true;
+            self.rooms_to_top = self.nav.screen() == phone::Screen::Rooms;
+        }
+    }
+
+    /// A wait that has lasted too long is let go for real: its answer, if it comes at all, is not the page's business any more.
+    fn let_go_of_a_long_wait(&mut self) {
+        if rooms_waiting(&self.rooms_working, Instant::now()).is_none() {
+            self.rooms_working = None;
         }
     }
 
     /// The Rooms page's button `key` started something: the page shows the working line and dims the rest until the answer, and goes to the top to show it.
     pub(super) fn wait_for_rooms(&mut self, key: super::phone_rooms::Key) {
         let said = rooms_working_said(&key);
-        self.rooms_working = Some((super::phone_rooms::Working { said, key }, Instant::now()));
-        self.rooms_to_top = true;
+        self.rooms_working = Some((super::phone_rooms::Working { said, key: key.clone() }, Instant::now()));
+        self.rooms_origin = Some(key);
+        // only the Rooms page has a line up there to show
+        self.rooms_to_top = self.nav.screen() == phone::Screen::Rooms;
     }
 
     fn send(&mut self, cmd: Cmd) {
+        // a command from anywhere else than the Rooms page's button (which says so right after, in `wait_for_rooms`)
+        self.rooms_origin = None;
         self.last_sent = None; // these keep their own undo step; the next change starts fresh
         let _ = self.dispatch(cmd);
     }
@@ -2341,6 +2374,7 @@ impl Session {
             self.status = Some(Status::action(Ok(line)));
         }
         // the answer to what the Rooms page started: only the button that is waiting is let go, and a join that failed is not counted as together
+        self.let_go_of_a_long_wait();
         while let Ok((key, worked)) = self.rooms_done.try_recv() {
             self.rooms_took(key, worked);
         }
@@ -2521,7 +2555,8 @@ impl Session {
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
         }
-        if std::mem::take(&mut self.rooms_to_top) {
+        // used up on whatever page is open: a page the person left is not scrolled when they come back
+        if std::mem::take(&mut self.rooms_to_top) && self.nav.screen() == phone::Screen::Rooms {
             area = area.vertical_scroll_offset(0.0);
         }
         let show = |ui: &mut egui::Ui| {
@@ -2765,7 +2800,11 @@ impl Session {
                 }
                 Part::Status => {
                     ui.add_space(8.0);
-                    super::status_line(ui, &self.status);
+                    if self.nav.screen() == phone::Screen::Rooms {
+                        super::status_line_sized(ui, &self.status, 14.0, Some(PAPER));
+                    } else {
+                        super::status_line(ui, &self.status);
+                    }
                     ui.response()
                 }
             });
@@ -2789,7 +2828,8 @@ impl Session {
         let lines = pr::lines_of(&members);
         let own_line_in = self.state.as_ref().is_some_and(|s| s.caps.line_in);
         // a room that can't be reached has nothing to do: its actions would all fail
-        let actions = if lost { pr::Actions::default() } else { pr::actions_from(&me.uuid, &lines, &crate::app::room_list::choices(&members, &me.uuid, &self.line_in_rooms, self.strip.can_move()), own_line_in) };
+        let mut actions = if lost { pr::Actions::default() } else { pr::actions_from(&me.uuid, &lines, &crate::app::room_list::choices(&members, &me.uuid, &self.line_in_rooms, self.strip.can_move()), own_line_in) };
+        actions.tv = self.state.as_ref().is_some_and(|s| s.caps.tv) && !self.picture_no_tv;
         let grouped = !here_group.is_empty();
         let volume = rooms_volume(self.levels.as_ref(), self.group_mirror, &self.room_mirror, grouped, self.levels_seen, self.mirror.volume);
         let held = self.announcer.holds_room();
@@ -2810,14 +2850,14 @@ impl Session {
         if to_do.look_now {
             self.rooms_page.poll(&ctx, &self.sp, true);
         }
-        if let Some(key) = reply.key.clone() {
-            self.wait_for_rooms(key);
-        }
         if let Some(id) = to_do.joined {
             self.rooms_page.joined_room(id);
         }
         for cmd in to_do.cmds {
             self.send(cmd);
+        }
+        if let Some(key) = reply.key.clone() {
+            self.wait_for_rooms(key);
         }
         if to_do.look_soon {
             self.rooms_page.look_soon();
@@ -4574,11 +4614,13 @@ impl Session {
         if let Some(ask) = self.session_asking.take().filter(|_| yes) {
             match go_on_with(ask.then) {
                 Some(cmd) => {
-                    // the question's answer let the button go: the move that follows waits for its own answer
-                    if let Some(key) = rooms_key_of(&cmd) {
+                    // the question's answer let the button go: when the question came from the Rooms page, the move that follows waits for
+                    // its own answer. A question from the window's own buttons has no such page to show it on.
+                    let key = rooms_key_of(&cmd).filter(|k| self.rooms_origin.as_ref() == Some(k));
+                    self.send(cmd);
+                    if let Some(key) = key {
                         self.wait_for_rooms(key);
                     }
-                    self.send(cmd)
                 }
                 None => self.announcer.go_on(),
             }

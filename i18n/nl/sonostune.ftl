@@ -273,7 +273,7 @@ window-rooms-row-here-hint = Dit is de kamer die je bedient. Tik om te tonen of 
 window-rooms-row-here-plain = Dit is de kamer die je bedient.
 # The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
 window-rooms-pause-all = Overal pauzeren
-window-rooms-resume-all = Hervat wat ik heb gepauzeerd
+window-rooms-resume-all = Hervat wat ik gepauzeerd heb
 # Under Pause everywhere: what it does.
 window-rooms-pause-note = Zet elke kamer die speelt op pauze, behalve tv en line-in. Je kunt ze daarna weer starten.
 window-rooms-join = Samen spelen met...
@@ -290,7 +290,10 @@ window-rooms-do-move-to = Verplaats de muziek naar { $room }
 window-rooms-do-line-in-other = Speel de line-in van { $room } af in { $here }
 window-rooms-do-line-in-own = Speel de line-in van { $here } af
 # The sentence over the buttons of an action on the Rooms page: what it does, said before you tap.
-window-rooms-join-note = Deze kamer speelt af wat de kamer die je kiest afspeelt. Is deze kamer de soundbar van de tv, dan is de tv stil zolang de kamer met een andere kamer speelt. Verlaat de groep en kies in de Sonos-app de tv om het geluid terug te krijgen.
+window-rooms-join-note = Deze kamer speelt mee met de kamer die je kiest. Is deze kamer de soundbar van de tv, dan is de tv stil zolang de kamer met een andere kamer speelt. Verlaat de groep en kies in de Sonos-app de tv om het geluid terug te krijgen.
+window-rooms-join-note-plain = Deze kamer speelt mee met de kamer die je kiest.
+# One line over the other rooms of the Rooms page: a tap on one controls it.
+window-rooms-tap-hint = Tik op een kamer om die te bedienen.
 window-rooms-move-here-note = De muziek, de plek daarin en het volume komen hierheen vanuit de kamer die je kiest. Deze kamer kan ze niet overnemen zolang hij iets afspeelt of in een andere groep zit.
 window-rooms-move-to-note = De muziek, de plek daarin en het volume gaan naar de kamer die je kiest. Een kamer die iets afspeelt of in een andere groep zit, kan ze niet overnemen.
 window-rooms-line-in-note = De line-in speelt in deze kamer en in de kamers die samen met deze kamer spelen. Je kunt een line-in niet pauzeren. Speel iets anders af om hem te stoppen.

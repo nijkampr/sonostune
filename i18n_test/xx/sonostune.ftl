@@ -292,6 +292,9 @@ window-rooms-do-line-in-other = xx: Play the line-in of { $room } in { $here }
 window-rooms-do-line-in-own = xx: Play the line-in of { $here }
 # The sentence over the buttons of an action on the Rooms page: what it does, said before you tap.
 window-rooms-join-note = xx: This room plays what the room you pick plays. A soundbar on the TV loses the TV sound until it leaves the group and you press TV.
+window-rooms-join-note-plain = xx: This room plays what the room you pick plays.
+# One line over the other rooms of the Rooms page: a tap on one controls it.
+window-rooms-tap-hint = xx: Tap a room to control it.
 window-rooms-move-here-note = xx: The music, the place in it and the volume come here from the room you pick. This room can't take them while it plays something or is in another group.
 window-rooms-move-to-note = xx: The music, the place in it and the volume go to the room you pick. A room that plays something or is in another group can't take them.
 window-rooms-line-in-note = xx: The line-in plays in this room and in the rooms that play together with it. You can't pause a line-in. To stop it, play something else.

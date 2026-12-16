@@ -2347,13 +2347,74 @@ fn the_second_leg_waits() {
     let ctx = egui::Context::default();
     let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
     let session = session_of(&mut app);
-    session.rooms_took(Key::MoveHere("RINCON_K2".into()), true);
-    assert_eq!(session.rooms_waiting_key(), None, "the question's answer let the button go");
+    session.open_screen(Screen::Rooms);
+    let draw = |app: &mut super::App| {
+        let window = narrow::Window::new();
+        window.frame_in(360.0, 780.0, vec![], &mut |ui| app.draw(ui));
+    };
+    let move_here = || Key::MoveHere("RINCON_K2".into());
+    // the phone's Rooms page sent the move, and the question came back: the question's answer let the button go
+    let session = session_of(&mut app);
+    session.wait_for_rooms(move_here());
+    session.rooms_took(move_here(), true);
+    assert_eq!(session.rooms_waiting_key(), None);
     session.ask_before_a_move_here("RINCON_K2");
     session.answer_the_session_question(false);
     assert_eq!(session.rooms_waiting_key(), None, "a no goes on with nothing");
     session.ask_before_a_move_here("RINCON_K2");
     session.answer_the_session_question(true);
-    assert_eq!(session.rooms_waiting_key(), Some(Key::MoveHere("RINCON_K2".into())), "the yes starts the move, which waits for its own answer");
-    assert!(session.rooms_goes_to_top());
+    assert_eq!(session.rooms_waiting_key(), Some(move_here()), "the yes starts the move, which waits for its own answer");
+    draw(&mut app);
+    let session = session_of(&mut app);
+    session.rooms_took(move_here(), true);
+    // the window's own Move button sent the same command: its yes shows nothing on the Rooms page and does not scroll it
+    session.send_a_move_here_from_the_window("RINCON_K2");
+    session.ask_before_a_move_here("RINCON_K2");
+    session.answer_the_session_question(true);
+    assert_eq!(session.rooms_waiting_key(), None, "the window's yes does not wait on the Rooms page");
+    assert!(!session.rooms_goes_to_top(), "and does not scroll");
+}
+
+/// The scroll to the top belongs to the Rooms page: not after a wait that was let go, not on another page, not on the way back.
+#[test]
+fn the_scroll_to_the_top_only_happens_for_an_answer_that_is_waited_for_on_the_rooms_page() {
+    in_a_copy_of_the_program("the_scroll_to_the_top_only_happens_for_an_answer_that_is_waited_for_on_the_rooms_page", scroll_only_when_it_is_the_rooms_page);
+}
+
+fn scroll_only_when_it_is_the_rooms_page() {
+    use super::phone_rooms::Key;
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    let window = narrow::Window::new();
+    let draw = |app: &mut super::App| {
+        super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+        window.frame_in(360.0, 780.0, vec![], &mut |ui| app.draw(ui));
+    };
+    session_of(&mut app).open_screen(Screen::Rooms);
+    draw(&mut app);
+    // an answer after 70 seconds: the wait was let go at 60, so the page does not jump
+    let session = session_of(&mut app);
+    session.wait_for_rooms(Key::Leave);
+    draw(&mut app);
+    let session = session_of(&mut app);
+    session.rooms_wait_began(std::time::Duration::from_secs(70));
+    draw(&mut app);
+    let session = session_of(&mut app);
+    assert_eq!(session.rooms_waiting_key(), None, "a wait of 70 seconds is let go for real");
+    session.rooms_took(Key::Leave, true);
+    assert!(!session.rooms_goes_to_top(), "its late answer does not scroll the page");
+    // a tap, then the person goes to another page: no jump there when the answer lands
+    session.wait_for_rooms(Key::Leave);
+    assert!(session.rooms_goes_to_top(), "the tap on the Rooms page scrolls it");
+    session.open_screen(Screen::Sound);
+    draw(&mut app);
+    assert!(!session_of(&mut app).rooms_goes_to_top(), "the flag is used up on the page that was open");
+    let session = session_of(&mut app);
+    session.rooms_took(Key::Leave, true);
+    assert_eq!(session.rooms_waiting_key(), None, "the answer still ends the working");
+    assert!(!session.rooms_goes_to_top(), "no jump on Sound");
+    session.open_screen(Screen::Rooms);
+    draw(&mut app);
+    assert!(!session_of(&mut app).rooms_goes_to_top(), "and none on the way back");
 }

@@ -155,6 +155,8 @@ pub struct Actions {
     pub join: Vec<Pick>,
     /// The room plays together with others, and can leave.
     pub leave: bool,
+    /// This room has a TV input: a soundbar goes silent for the TV while it plays with another room.
+    pub tv: bool,
     /// Rooms to take the music from. Not a room that plays nothing, and not one that does not answer.
     pub move_here: Vec<Pick>,
     /// Rooms to send the music to (only when what plays here can move: not the TV, not a line-in).
@@ -178,6 +180,7 @@ pub fn actions_from(here: &str, lines: &[Line], c: &Choices, own_line_in: bool) 
         here: lines.iter().find(|l| l.id == here).map(|l| short_name(&l.name, PAIR)).unwrap_or_default(),
         join: picks(&c.join),
         leave: c.leave,
+        tv: false,
         move_here: picks(&c.move_here),
         move_to: picks(&c.move_to),
         line_in_own: own_line_in,
@@ -429,6 +432,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
     }
     let together = m.lines.iter().filter(|l| l.together).count() > 1;
     let mut section = None;
+    let mut hinted = false;
     for l in &m.lines {
         let now = if together { Some(l.together) } else { None };
         if now != section {
@@ -454,6 +458,13 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
             Tap::Nothing if here => msg!("window-rooms-row-here-plain"),
             Tap::Nothing => String::new(),
         };
+        if !here && reach && !hinted {
+            // once, where the other rooms start: a tap on one controls it
+            hinted = true;
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(prose_sized(msg!("window-rooms-tap-hint"), 14.0).color(MUTED)).wrap());
+            ui.add_space(4.0);
+        }
         let r = row(ui, &Row { name: &l.name, sub: l.twin.then_some(l.address.as_str()), state: shown, here, tap, label: &label, hint: &hint });
         if r.clicked() {
             match tap {
@@ -571,7 +582,7 @@ fn actions_block(ui: &mut egui::Ui, a: &Actions, working: &Option<Working>, open
     };
     if !a.join.is_empty() {
         if fold(ui, open, Menu::Join, msg!("window-rooms-join"), None) {
-            note(ui, msg!("window-rooms-join-note"));
+            note(ui, if a.tv { msg!("window-rooms-join-note") } else { msg!("window-rooms-join-note-plain") });
             for p in &a.join {
                 if do_button(ui, working, Key::Join(p.id.clone()), &msg!("window-rooms-do-join", room = p.shown.as_str())) {
                     reply.join = Some(p.id.clone());
@@ -582,9 +593,7 @@ fn actions_block(ui: &mut egui::Ui, a: &Actions, working: &Option<Working>, open
         ui.add_space(12.0);
     }
     if a.leave {
-        let ours = working.as_ref().is_some_and(|w| w.key == Key::Leave);
-        let pressed = gate(ui, working, &Key::Leave, |ui, _| head(ui, &msg!("window-rooms-leave"), None).on_hover_text(msg!("window-leave-group-tip")).clicked());
-        if pressed && !ours {
+        if text_button(ui, working, Key::Leave, &msg!("window-rooms-leave"), &msg!("window-leave-group-tip")) {
             reply.leave = true;
             reply.key = Some(Key::Leave);
         }
@@ -709,6 +718,8 @@ pub struct Picture {
     pub resume: bool,
     /// The last look could not read the rooms.
     pub stale: bool,
+    /// The room has no TV input (so the note of Play together has no TV sentence).
+    pub no_tv: bool,
 }
 
 /// The words of `SONOSTUNE_LOOK` that are for this page: `rooms` (three other rooms, one playing, one paused, one quiet), `group` (this room plays
@@ -719,7 +730,7 @@ pub struct Picture {
 /// `roomdonepause` and `roomfailpause` (the line at the top says how it went). None when none of them is there.
 pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
     let has = |w: &str| looks.iter().any(|l| l == w);
-    const WORDS: [&str; 24] = ["roomstale", "rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone", "roomresume", "roomworkmove", "roomworkpause", "roomdonemove", "roomfailmove", "roomdonepause", "roomfailpause"];
+    const WORDS: [&str; 25] = ["roomnotv", "roomstale", "rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone", "roomresume", "roomworkmove", "roomworkpause", "roomdonemove", "roomfailmove", "roomdonepause", "roomfailpause"];
     if !WORDS.iter().any(|w| has(w)) {
         return None;
     }
@@ -781,12 +792,13 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
         } else if has("roomdonepause") {
             Some(Ok(msg!("everywhere-paused", rooms = paused_names.as_str())))
         } else if has("roomfailpause") {
-            Some(Err(msg!("window-cant-see-rooms")))
+            Some(Err(msg!("window-cant-see-rooms-pause")))
         } else {
             None
         },
         resume: has("roomresume") || has("roomdonepause"),
         stale: has("roomstale"),
+        no_tv: has("roomnotv"),
     })
 }
 
@@ -1110,6 +1122,7 @@ mod tests {
         let seen = lines(&here(), &[all[1].room.room.clone()], &all, &[], false);
         let a = actions("RINCON_HERE", &seen, &[p("Attic", "RINCON_A")], true, true);
         let mut m = model(seen, a);
+        m.actions.tv = true;
         m.resume_all = true;
         m.volume = Some(Volume::Group { group: 40, rooms: vec![RoomLevel { id: "RINCON_HERE".into(), name: "Demo room".into(), level: 30, fixed: false }, RoomLevel { id: "RINCON_K".into(), name: name("Kitchen"), level: 50, fixed: true }] });
         m
@@ -1618,6 +1631,59 @@ mod tests {
         // a second join, after that look, and a look from before it: kept
         watch.joined_room("RINCON_L".into());
         assert_eq!(watch.joined, ["RINCON_L"]);
+    }
+
+    #[test]
+    fn the_join_note_has_the_tv_sentence_only_for_a_room_with_a_tv_input() {
+        let window = narrow::Window::new();
+        let page = |tv: bool| {
+            let mut m = full(false);
+            m.actions.tv = tv;
+            narrow::settled(&window, 316.0, &mut |ui| {
+                show(ui, &m, &mut Open { actions: true, menu: Some(Menu::Join) });
+            })
+            .text
+        };
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let (with_tv, plain) = (msg!("window-rooms-join-note"), msg!("window-rooms-join-note-plain"));
+                assert!(page(true).contains(&with_tv), "{language}: a room with a TV input says what happens to the TV");
+                assert!(page(false).contains(&plain) && !page(false).contains(&with_tv), "{language}: a room without one only says what playing together does");
+                assert!(with_tv.starts_with(plain.trim_end_matches('.')), "{language}: the long note begins with the short one: {with_tv}");
+                assert!(!plain.contains("TV") && !plain.contains("tv"), "{plain}");
+            });
+        }
+        assert_eq!(in_language("nl", || msg!("window-rooms-join-note-plain")), "Deze kamer speelt mee met de kamer die je kiest.");
+    }
+
+    #[test]
+    fn one_line_where_the_other_rooms_start_says_a_tap_controls_one_and_only_when_there_is_one() {
+        let window = narrow::Window::new();
+        let text_of = |m: &Model| narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, m, &mut Open::default());
+        })
+        .text;
+        let page = text_of(&full(false));
+        assert_eq!(page.matches("Tap a room to control it.").count(), 1, "{page}");
+        assert!(page.find("Demo room").unwrap() < page.find("Tap a room to control it.").unwrap() && page.find("Tap a room to control it.").unwrap() < page.find("Kitchen").unwrap(), "{page}");
+        let alone = model(lines(&here(), &[], &[], &[], false), Actions::default());
+        assert!(!text_of(&alone).contains("Tap a room"), "no other room, nothing to tap");
+        assert_eq!(in_language("nl", || msg!("window-rooms-tap-hint")), "Tik op een kamer om die te bedienen.");
+    }
+
+    #[test]
+    fn leaving_the_group_is_a_text_action_like_pause_and_not_a_row_that_opens() {
+        let m = full(false);
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open { actions: true, menu: None });
+        });
+        let node = |name: &str| frame.nodes.iter().find(|n| n.label() == Some(name)).unwrap_or_else(|| panic!("{name} is not on the page"));
+        assert_eq!(node("Leave the group").role(), node("Pause everywhere").role(), "the same kind of control");
+        assert!(node("Leave the group").is_expanded().is_none(), "it opens nothing");
+        let b = node("Leave the group").bounds().unwrap();
+        assert!(b.y1 - b.y0 >= 40.0, "the touch height stays: {b:?}");
     }
 
     #[test]

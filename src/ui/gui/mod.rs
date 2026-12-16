@@ -1027,9 +1027,15 @@ fn write_bmp(path: &std::path::Path, img: &egui::ColorImage) -> std::io::Result<
 
 /// Small text under the controls; problems in full white.
 fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
+    status_line_sized(ui, status, 12.0, None)
+}
+
+/// The line that says what the last action did. The Rooms page makes it as big as its notes and in the normal text colour: it is what the person looks for.
+fn status_line_sized(ui: &mut egui::Ui, status: &Option<Status>, size: f32, ink: Option<egui::Color32>) {
     match status.as_ref().map(|s| &s.result) {
         Some(Ok(m)) => {
-            ui.label(prose_sized(m, 12.0));
+            let text = prose_sized(m, size);
+            ui.label(if let Some(c) = ink { text.color(c) } else { text });
         }
         Some(Err(e)) => {
             ui.label(RichText::new(e).color(PAPER));
