@@ -740,7 +740,7 @@ impl App {
             next = Some(Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
         }
         if open_check {
-            next = Some(Phase::Check(check::Page::start(&ctx)));
+            next = Some(Phase::Check(check::Page::start(&ctx, None)));
         }
         if let Some(n) = next {
             // "look again" reads the kept rooms again: one that did not answer a moment ago may be back

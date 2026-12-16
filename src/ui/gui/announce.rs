@@ -136,6 +136,8 @@ pub(super) struct Announcer {
     ctx: egui::Context,
     job: Job,
     text: String,
+    /// Only for a picture (SONOSTUNE_LOOK `saying`): the running announcement is made up.
+    picture_run: bool,
     everywhere: bool,
     volume: Option<i64>,
     run: Option<Run>,
@@ -153,7 +155,7 @@ impl Announcer {
     }
 
     pub(super) fn with_job(ctx: &egui::Context, job: Job) -> Announcer {
-        Announcer { ctx: ctx.clone(), job, text: String::new(), everywhere: false, volume: None, run: None, last: None, ask: None, said: Vec::new() }
+        Announcer { ctx: ctx.clone(), job, text: String::new(), picture_run: false, everywhere: false, volume: None, run: None, last: None, ask: None, said: Vec::new() }
     }
 
     pub(super) fn state(&self) -> State {
@@ -176,9 +178,25 @@ impl Announcer {
         self.running()
     }
 
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `saying` shows the page while an announcement runs.
+    pub(super) fn for_a_picture(&mut self, looks: &[String]) {
+        let saying = looks.iter().any(|l| l == "saying");
+        if saying && self.run.is_none() {
+            self.pretend_running(true);
+            self.picture_run = true;
+        } else if !saying && std::mem::take(&mut self.picture_run) {
+            self.pretend_running(false);
+        }
+    }
+
+    /// The words typed in the box (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_text(&mut self, text: &str) {
+        self.text = text.to_string();
+    }
+
     /// Make the announcement hold the room, as one that is running does, without starting one (tests of the window around it). The channel
     /// is left open on purpose: a worker that has ended would end the hold at the next draw.
-    #[cfg(test)]
     pub(super) fn pretend_running(&mut self, on: bool) {
         self.run = on.then(|| {
             let (tx, rx) = channel();
@@ -325,7 +343,7 @@ impl Announcer {
 
     /// The page on the phone, under the heading the window keeps at the top. It says first that this plays out loud and where, and nothing
     /// starts until "say it" is pressed. A phone has no sound file to pick, and a device with no voice says so up front.
-    pub(super) fn phone_ui(&mut self, ui: &mut egui::Ui, wait: Option<Wait>, room: &str, room_volume: i64, ceiling: Option<i64>) {
+    pub(super) fn phone_ui(&mut self, ui: &mut egui::Ui, wait: Option<Wait>, held_back: bool, room: &str, room_volume: i64, ceiling: Option<i64>) {
         use super::phone_widgets as w;
         match self.state() {
             State::Running | State::Stopping => {
@@ -369,7 +387,8 @@ impl Announcer {
             }
         }
         ui.add_space(12.0);
-        let can = wait.is_none();
+        // held back (a measurement runs, the speaker is gone): the button that starts one is dimmed, Stop above is never
+        let can = wait.is_none() && !held_back;
         let speaks = can_speak();
         let words = self.text.trim().to_string();
         let say = ui.add_enabled_ui(can && speaks && !words.is_empty(), |ui| w::button(ui, &msg!("window-announce-say"))).inner;

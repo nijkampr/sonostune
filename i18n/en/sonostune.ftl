@@ -589,6 +589,8 @@ window-details = details
 window-fold-tip = Opens or closes this section.
 window-measure-stop = stop
 window-measure-stop-tip = Stops the noise and puts everything back.
+# { $room } is the room's name. { $seconds } is a number of seconds. Shown above the measure button, before anything plays.
+window-measure-before-start = Measuring plays loud pink noise in { $room } for about { $seconds } seconds.
 window-measure-start = measure the room
 window-measure-noise-title = this makes noise
 # { $quiet } and { $noise } are numbers of seconds. { $volume } is the volume the noise plays at.
@@ -4893,7 +4895,7 @@ cli-with-last = --with takes every word after it as a room, so put it last, afte
 window-section-seats = seats
 window-seats-what = the same room at different seats
 # Said when fewer than two seats are measured. There is no command in it.
-window-seats-few = To compare seats, measure at least two. Press "measure the room", type a name for the seat in the box, sit where you listen and measure. Then move the computer to the next seat, give that seat another name and measure again.
+window-seats-few = To compare seats, measure at least two. Press "measure the room", type a name for the seat in the box, sit where you listen and measure. Then move to the next seat, give that seat another name and measure again.
 # { $name } is the name of a seat. { $vol } is the volume the noise played at, a number. { $when } is the date and time of the measurement.
 window-seats-line = { $name } was measured at volume { $vol }, { $when }.
 # Button: read the saved seats again.
@@ -4971,8 +4973,8 @@ window-blind-ok = ok
 # Button: hide the result of the last test.
 window-blind-close = close
 # { $name } is a setting. { $value } is what it is now and { $was } what it was.
-window-blind-kept = { $name } stays at { $value }. To go back to { $was }, press undo at the bottom of the window.
-window-blind-lost = The listening test stopped without an answer. Your setting may still be switched. Look at it in the window and set it back by hand, then try again.
+window-blind-kept = { $name } stays at { $value }. To go back to { $was }, press undo.
+window-blind-lost = The listening test stopped without an answer. Your setting may still be switched. Look at it in sonostune and set it back by hand, then try again.
 # Said on a button that is off because a blind listening test has the room.
 window-measure-blind-busy = A blind test is using this room. Finish or stop it first, then try again.
 
@@ -5199,7 +5201,10 @@ window-phone-group-app = this app
 window-phone-group-measure = measure
 
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
-window-phone-more-alarms-on = { $count } on
+window-phone-more-alarms-on = { $count ->
+    [0] none on
+   *[other] { $count } on
+  }
 
 # The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
 window-phone-more-rules = { $count ->
@@ -5284,7 +5289,7 @@ window-phone-clock-to = to
 window-phone-language-auto = same as the phone
 
 # The line on the language page of the phone.
-window-phone-language-hint = Pick the language. It takes effect the next time sonostune starts.
+window-phone-language-hint = Pick the language. It takes effect the next time sonostune starts. To start it again, close the app (swipe it away in your recent apps) and open it again.
 
 # The check page on the phone when the check did not finish.
 window-phone-check-failed = The check did not finish. Go back, then open Check my system again.
@@ -5315,3 +5320,22 @@ window-phone-replace-question = { $notice } Play { $title } now?
 
 # Said after the phone's language page is set back to following the phone.
 window-phone-language-restart-auto = Saved. Close sonostune and open it again to use the language of this phone.
+
+# Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
+auto-rule-changed = That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.
+
+# The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
+check-file-server-phone = Playing a file from this phone was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.
+# { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
+check-tried-sources-phone = { $count ->
+    [one] We asked from { $count } network connection on this phone: { $sources }.
+   *[other] We asked from { $count } network connections on this phone: { $sources }.
+  }
+check-tried-sources-unknown-phone = We could not read the list of network connections on this phone, so we asked from the ones the system picked.
+check-tried-failed-phone = The search could not start on this phone. Check that sonostune is allowed to use the network, then run the check again.
+check-vpn-phone = A VPN may be on. A VPN keeps this phone apart from the speakers. Turn it off and run the check again.
+check-hint-network-phone = { "  * " }Is this phone on the same Wi-Fi network as the speaker? Mobile data can't reach it, and a guest network or a VPN keeps them apart.
+check-hint-address-phone = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In sonostune, choose "back" and type the address in the box under the problem.
+
+# The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
+window-phone-favourites-intro = Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs.

@@ -99,7 +99,16 @@ fn fit_name(ui: &egui::Ui, sentence: &dyn Fn(&str) -> String, name: &str, width:
     if chars.len() <= KEEP_CHARS {
         return whole;
     }
-    let cut = |k: usize| format!("{}…", chars[..k].iter().collect::<String>().trim_end());
+    // the cut falls between words when the name has a space before it: a word is never cut in two (a name of one long word is)
+    let cut = |k: usize| {
+        let mut end = k;
+        if end < chars.len() && !chars[end].is_whitespace() && !chars[end - 1].is_whitespace() {
+            if let Some(space) = chars[..end].iter().rposition(|c| c.is_whitespace()) {
+                end = space;
+            }
+        }
+        format!("{}…", chars[..end].iter().collect::<String>().trim_end())
+    };
     // the most characters of the name that still fit (the sentence only grows with the name)
     let (mut low, mut high) = (SHORTEST_CUT, chars.len());
     while low < high {
@@ -439,7 +448,7 @@ mod tests {
                 }
                 let gap = frame.words[at].0.top() - frame.words[at - 1].0.bottom();
                 // less room than that between the last line and Keep means the words overflow their scroll area, which is only right when the name is already down to its least (a window too short for more)
-                assert!(gap >= spare - 0.5 || frame.text.contains("Remove word wor…") || frame.text.contains("Take word wor…"), "track {track} height {height}: {gap} from the last line to Keep, {:?}", frame.words);
+                assert!(gap >= spare - 0.5 || frame.text.contains("Remove word…") || frame.text.contains("Take word…"), "track {track} height {height}: {gap} from the last line to Keep, {:?}", frame.words);
             }
         }
     }

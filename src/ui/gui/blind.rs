@@ -216,6 +216,8 @@ struct Result_ {
 
 #[derive(Default)]
 pub struct Blind {
+    /// Only for a picture (SONOSTUNE_LOOK `blind`, `blindround`): the demo has no test, so the page shows one that is set up or going.
+    picture: bool,
     pick: Option<Setting>,
     levels: (i64, i64),
     seeded: Option<Setting>,
@@ -346,7 +348,7 @@ impl Blind {
 
     /// The box. `busy`: a measurement has the room, so a test can't start.
     pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
-        if !offered(crate::adapters::demo::active()) {
+        if !offered(crate::adapters::demo::active()) && !self.picture {
             return;
         }
         // a test that is going, or a result that was not closed, keeps the part open
@@ -360,8 +362,34 @@ impl Blind {
     }
 
     /// The phone's page under its heading: what the test is for, then the same body as `ui`, always open. The demo says it has none.
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `blind` opens the question before a test, `blindround` is a test in its second
+    /// round, with made-up data.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        let round = looks.iter().any(|l| l == "blindround");
+        if !round && !looks.iter().any(|l| l == "blind") {
+            // the look is over (the pictures of the tests go one after the other): the page is its own again
+            if std::mem::take(&mut self.picture) {
+                self.going = None;
+                self.confirm = false;
+            }
+            return;
+        }
+        self.picture = true;
+        if round {
+            if self.going.is_none() {
+                // both ends the test would hold stay open, so the window does not take the test for a crashed one
+                let (tx, replies) = channel();
+                let (said, rx) = channel();
+                std::mem::forget((replies, said));
+                self.going = Some(Going { rx, tx, cancel: Arc::new(AtomicBool::new(false)), stage: Stage::Round { round: 2, rounds: 5, now: Some(Label::A), heard: [true, true] }, log: String::new(), switching: false });
+            }
+        } else {
+            self.confirm = true;
+        }
+    }
+
     pub fn phone_ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
-        if !offered(crate::adapters::demo::active()) {
+        if !offered(crate::adapters::demo::active()) && !self.picture {
             ui.label(prose(msg!("window-phone-demo-no-measuring")));
             return;
         }

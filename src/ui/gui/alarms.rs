@@ -185,11 +185,14 @@ impl Alarms {
         let row = |alarm| alarms::Row { alarm, room: None, with: Vec::new() };
         let mut second = alarm("2", 8, 15, &Recurrence::Daily);
         second.enabled = false;
-        self.listing = Some(Listing { rows: vec![row(alarm("1", 6, 45, &Recurrence::Daily)), row(second)], unreadable: 0, rooms: vec!["Kitchen".into(), "Bedroom".into()] });
+        let first = alarm("1", 6, 45, &Recurrence::Daily);
+        // the name the page gives the alarm, in the language of the picture
+        let name = format!("{}, {}", first.time_words(), first.days().words());
+        self.listing = Some(Listing { rows: vec![row(first), row(second)], unreadable: 0, rooms: vec!["Kitchen".into(), "Bedroom".into()] });
         self.problem = None;
         if looks.iter().any(|l| l == "ask") && !self.removing.is_open() && !self.picture_asked {
             self.picture_asked = true;
-            self.removing.ask_about("1", msg!("window-phone-alarm-remove-title"), "06:45, every day", |n| msg!("window-phone-alarm-remove-question", alarm = n), egui::Id::NULL.with("picture"));
+            self.removing.ask_about("1", msg!("window-phone-alarm-remove-title"), &name, |n| msg!("window-phone-alarm-remove-question", alarm = n), egui::Id::NULL.with("picture"));
         }
     }
 
@@ -324,19 +327,25 @@ impl Alarms {
             let on = a.enabled;
             let name = format!("{}, {}", a.time_words(), a.days().words());
             let tip = if on { msg!("window-alarm-turn-off-tip") } else { msg!("window-alarm-turn-on-tip") };
-            if w::switch(ui, &name, on).on_hover_text(tip).clicked() {
+            if w::switch_in_block(ui, &name, on).on_hover_text(tip).clicked() {
                 job = Some(Job::Set(a.id.clone(), !on));
             }
             let plays = alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref());
             let also = also_in(r).unwrap_or_default();
+            // what it plays, across the whole width under the time and days
+            ui.add(egui::Label::new(prose_sized(plays, 14.0).color(MUTED)).wrap());
+            if !also.is_empty() {
+                ui.add(egui::Label::new(prose_sized(also, 14.0).color(MUTED)).wrap());
+            }
+            ui.add_space(4.0);
             let about = msg!("window-phone-alarm-remove-about", time = a.time_words());
-            let remove = w::name_detail_action(ui, &plays, &also, &msg!("window-alarm-remove"), &about).on_hover_text(msg!("window-alarm-remove-tip"));
+            let remove = w::text_action_about(ui, &msg!("window-alarm-remove"), &about).on_hover_text(msg!("window-alarm-remove-tip"));
             if remove.clicked() {
                 // there is no undo: the question comes first, as for a profile
                 let (time, days) = (a.time_words(), a.days().words());
                 self.removing.ask_about(&a.id, msg!("window-phone-alarm-remove-title"), &format!("{time}, {days}"), |n| msg!("window-phone-alarm-remove-question", alarm = n), remove.id);
             }
-            ui.add_space(6.0);
+            w::block_end(ui);
         }
         if listing.unreadable > 0 {
             ui.label(prose_sized(unreadable_note(listing.unreadable), 12.0).color(MUTED));

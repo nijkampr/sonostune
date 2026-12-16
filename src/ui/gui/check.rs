@@ -26,10 +26,15 @@ pub(super) struct Page {
 
 impl Page {
     /// Look at the real network in the background.
-    pub(super) fn start(ctx: &egui::Context) -> Page {
-        Page::start_with(ctx, || {
+    /// `as_device` is for a picture of the phone's page made on a computer: the report is worded for that device.
+    pub(super) fn start(ctx: &egui::Context, as_device: Option<crate::domain::check::Device>) -> Page {
+        Page::start_with(ctx, move || {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            check_setup(&UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), REACH_WAIT, &FileStore::open(), now, crate::adapters::clock::local_offset())
+            let mut report = check_setup(&UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), REACH_WAIT, &FileStore::open(), now, crate::adapters::clock::local_offset());
+            if let Some(device) = as_device {
+                report.device = device;
+            }
+            report
         })
     }
 

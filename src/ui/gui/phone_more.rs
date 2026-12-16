@@ -29,7 +29,7 @@ mod tests {
     use crate::i18n::tests::in_language;
     use crate::ui::gui::phone::narrow;
 
-    const ALL: Offer = Offer { favourites: true, automatic: true, measure: true };
+    const ALL: Offer = Offer { favourites: true, automatic: true, measure: true, language: true };
 
     fn facts() -> Facts {
         Facts { room: "Living room".into(), alarms_on: Some(2), rules: 3, language: "English".into() }

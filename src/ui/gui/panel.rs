@@ -591,6 +591,8 @@ pub struct Session {
     /// The language chosen in this window and kept in the settings (None: follow the computer's language).
     #[cfg_attr(target_os = "android", allow(dead_code))]
     language_saved: Option<String>,
+    /// The settings folder the language choice is kept in (a test gives it a folder of its own).
+    settings: FileStore,
     /// The highest volume this room may have while sonostune runs (None: no ceiling).
     ceiling: Option<i64>,
     /// What the reading thread last found in the ceilings file for this room: 0 for none, -1 when it can't be read. A
@@ -1253,6 +1255,7 @@ impl Session {
             volume_rx,
             key_limit: store().load_key_limit(),
             language_saved: if crate::adapters::demo::active() { None } else { FileStore::open().saved_language() },
+            settings: FileStore::open(),
             ceiling: ceiling::standing(&*store(), &uuid_now).ok().flatten(),
             ceiling_seen,
             ceiling_edit: Instant::now() - Duration::from_secs(60),
@@ -1366,6 +1369,12 @@ impl Session {
         }
     }
 
+    /// Keep the language choice in this folder, not the person's settings folder (tests).
+    #[cfg(test)]
+    pub(super) fn keep_settings_in(&mut self, dir: &std::path::Path) {
+        self.settings = FileStore::at(dir);
+    }
+
     /// The phone screen a test wants drawn.
     #[cfg(test)]
     pub fn open_screen(&mut self, screen: phone::Screen) {
@@ -1409,6 +1418,30 @@ impl Session {
     #[cfg(test)]
     pub(super) fn pretend_announcing(&mut self, on: bool) {
         self.announcer.pretend_running(on);
+    }
+
+    /// Read the rules file again now, as the window does when its version changes (the demo's store has no version) (tests).
+    #[cfg(test)]
+    pub(super) fn read_rules_again(&mut self) {
+        self.auto_file = self.auto_store.load_auto().unwrap_or_default();
+    }
+
+    /// Forget the report of Check my system, so the page makes it again (tests).
+    #[cfg(test)]
+    pub(super) fn forget_check_page(&mut self) {
+        self.check_page = None;
+    }
+
+    /// Words typed on the Say page (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_say_text(&mut self, text: &str) {
+        self.announcer.pretend_text(text);
+    }
+
+    /// What the Say page is doing (tests).
+    #[cfg(test)]
+    pub(super) fn say_state(&self) -> super::announce::State {
+        self.announcer.state()
     }
 
     /// A measurement runs, as far as the window can tell (tests).
@@ -1853,6 +1886,25 @@ impl Session {
         self.queue_panel.for_a_picture(&self.looks);
         self.alarms.for_a_picture(&self.looks);
         self.favourites.for_a_picture(&self.looks);
+        // a running announcement holds the room's reads, so it starts only once the first read is in
+        if self.state.is_some() {
+            self.announcer.for_a_picture(&self.looks);
+        }
+        #[cfg(feature = "measure")]
+        {
+            self.seats.for_a_picture(&self.looks);
+            self.blind.for_a_picture(&self.looks);
+            self.room.for_a_picture(&self.looks);
+        }
+        if self.looks.iter().any(|l| l == "rules") {
+            let rule = |words: &[&str]| crate::domain::auto::Rule::parse(words).expect("a rule for a picture");
+            self.auto_file.rules = vec![rule(&["tv", "film"]), rule(&["any", "22:00-07:00", "late"]), rule(&["any", "06:00-09:30", "film"])];
+            if self.looks.iter().any(|l| l == "ruleask") && !self.rule_asking.is_open() {
+                let second = self.auto_file.rules[1].clone();
+                let says = second.says();
+                self.rule_asking.ask_about(&second.to_line(), msg!("window-phone-auto-remove-title"), "", move |_| msg!("window-phone-auto-remove-question", rule = says.as_str()), egui::Id::NULL.with("picture"));
+            }
+        }
         if self.looks.iter().any(|l| l == "own") {
             self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
             if self.looks.iter().any(|l| l == "longname") {
@@ -2455,8 +2507,15 @@ impl Session {
                     self.phone_check(ui);
                     ui.response()
                 }
-                Part::SayForm => ui.add_enabled_ui(!busy && self.lost.is_none(), |ui| self.phone_say(ui)).response,
-                Part::FavouritesList => ui.add_enabled_ui(!busy, |ui| self.favourites.phone_ui(ui)).response,
+                // the form may be dimmed, but a running announcement can always be stopped: only the button that starts one is held back
+                Part::SayForm => {
+                    let held_back = busy || self.lost.is_some();
+                    ui.scope(|ui| self.phone_say(ui, held_back)).response
+                }
+                Part::FavouritesList => {
+                    let room = clean_text(&self.sp.player().room);
+                    ui.add_enabled_ui(!busy, |ui| self.favourites.phone_ui(ui, &room)).response
+                }
                 Part::SleepTimer => ui.add_enabled_ui(!busy, |ui| self.strip.phone_sleep(ui)).response,
                 Part::FadeByHand => ui.add_enabled_ui(!busy, |ui| self.strip.phone_fade(ui)).response,
                 Part::AlarmList => ui
@@ -4192,7 +4251,7 @@ impl Session {
                 }
             }
             if let Some(choice) = picked {
-                let said = change_language(&FileStore::open(), choice.as_deref());
+                let said = change_language(&self.settings, choice.as_deref());
                 if said.is_ok() {
                     self.language_saved = choice;
                 }

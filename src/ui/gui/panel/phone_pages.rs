@@ -3,6 +3,7 @@
 //! (see `Screen::fixed_heading`). What they change is what the computer's window changes, through the same use cases.
 
 use super::*;
+use crate::domain::auto::Rule;
 
 impl Session {
     /// What the rows of More say about the room (the word at the right of each row).
@@ -20,8 +21,10 @@ impl Session {
 
     /// The rows of More.
     pub(super) fn phone_more(&mut self, ui: &mut egui::Ui) {
-        let running = self.running();
-        let offer = phone::Offer { favourites: !crate::adapters::demo::active(), automatic: running.automatic || running.clock, measure: cfg!(feature = "measure") };
+        // Favourites is left out only in the demo, which has none; Automatic profiles is always there, its page says what they are for
+        // (a picture of a real phone, `phone`, shows them too)
+        let demo = crate::adapters::demo::active() && !self.looks.iter().any(|l| l == "phone");
+        let offer = phone::Offer { favourites: !demo, automatic: true, measure: cfg!(feature = "measure"), language: !demo };
         let facts = self.more_facts();
         if let Some(screen) = super::super::phone_more::list(ui, offer, &facts, self.lost.is_none()) {
             self.nav.open(screen);
@@ -47,27 +50,29 @@ impl Session {
             ui.label(prose(if clock::may_be_late().is_some() { msg!("window-clock-none") } else { msg!("window-phone-auto-none") }));
         }
         let caps = self.mirror.caps;
-        let rules: Vec<(usize, String, bool, Option<String>)> =
-            self.auto_file.rules.iter().enumerate().map(|(i, r)| (i + 1, r.says(), crate::domain::clock::is_clock(r), r.not_applicable(&caps))).collect();
-        for (number, says, is_clock, never) in rules {
+        let rules: Vec<(Rule, String, Option<String>)> = self.auto_file.rules.iter().map(|r| (r.clone(), r.says(), r.not_applicable(&caps))).collect();
+        for (rule, says, never) in rules {
             let line = if never.is_some() { msg!("window-phone-auto-rule-never", rule = says.as_str()) } else { says.clone() };
-            if is_clock {
-                let about = msg!("window-phone-auto-remove-about", rule = says.as_str());
-                let remove = phone_widgets::name_with_action(ui, &line, &msg!("window-auto-remove"), &about);
-                if remove.clicked() {
-                    self.rule_asking.ask_about(&number.to_string(), msg!("window-phone-auto-remove-title"), &says, |r| msg!("window-phone-auto-remove-question", rule = r), remove.id);
-                }
-            } else {
-                // made on a computer: the phone shows it, and leaves it alone
-                let g = ui.add(egui::Label::new(prose(&line).color(if never.is_some() { MUTED } else { PAPER })).wrap());
-                if let Some(why) = never {
-                    g.on_hover_text(why);
-                }
-                ui.add_space(8.0);
+            // one rule is one block: its words across the whole width, Remove under them (a clock rule), more air before the next
+            let g = ui.add(egui::Label::new(prose(&line).color(if never.is_some() { MUTED } else { PAPER })).wrap());
+            if let Some(why) = never {
+                g.on_hover_text(why);
             }
+            if crate::domain::clock::is_clock(&rule) {
+                ui.add_space(4.0);
+                let about = msg!("window-phone-auto-remove-about", rule = says.as_str());
+                let remove = phone_widgets::text_action_about(ui, &msg!("window-auto-remove"), &about);
+                if remove.clicked() {
+                    // the question is keyed by the rule's own line, not its place in the list: the list may change while the question is up
+                    // the rule is the whole point of the question, so it is never cut short: the question carries it and cuts no name
+                    let whole = says.clone();
+                    self.rule_asking.ask_about(&rule.to_line(), msg!("window-phone-auto-remove-title"), "", move |_| msg!("window-phone-auto-remove-question", rule = whole.as_str()), remove.id);
+                }
+            }
+            phone_widgets::block_end(ui);
         }
-        if let Some(number) = self.rule_asking.dialog(ui.ctx()) {
-            let r = auto::remove(&*self.auto_store, &number);
+        if let Some(line) = self.rule_asking.dialog(ui.ctx()) {
+            let r = auto::remove_rule(&*self.auto_store, &line);
             let changed = r.is_ok();
             if changed {
                 // a profile this rule holds goes back at once, not at the next alarm
@@ -195,7 +200,7 @@ impl Session {
             let choice = i.checked_sub(1).map(|k| shown[k].clone());
             if i != at {
                 // on the phone, following the language means the phone's own
-                let said = change_language(&FileStore::open(), choice.as_deref()).map(|m| if choice.is_none() { msg!("window-phone-language-restart-auto") } else { m });
+                let said = change_language(&self.settings, choice.as_deref()).map(|m| if choice.is_none() { msg!("window-phone-language-restart-auto") } else { m });
                 if said.is_ok() {
                     self.language_saved = choice;
                 }
@@ -206,15 +211,15 @@ impl Session {
 
     /// Check my system: the report is made when the page opens (it only reads the network and the speakers), shown before anything is copied.
     pub(super) fn phone_check(&mut self, ui: &mut egui::Ui) {
-        let page = self.check_page.get_or_insert_with(|| super::super::check::Page::start(ui.ctx()));
+        let page = self.check_page.get_or_insert_with(|| super::super::check::Page::start(ui.ctx(), self.looks.iter().any(|l| l == "phone").then_some(crate::domain::check::Device::Phone)));
         page.phone_ui(ui);
     }
 
     /// Say something: the words and where, then one button. It plays out loud, so nothing starts until the button is pressed.
-    pub(super) fn phone_say(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn phone_say(&mut self, ui: &mut egui::Ui, held_back: bool) {
         let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
         let room = clean_text(&self.sp.player().room);
-        self.announcer.phone_ui(ui, wait, &room, self.mirror.volume, self.ceiling);
+        self.announcer.phone_ui(ui, wait, held_back, &room, self.mirror.volume, self.ceiling);
     }
 
     /// Measuring the room, on its page: what changed, the suggestion and the button that starts a measurement. The seats and the blind test are

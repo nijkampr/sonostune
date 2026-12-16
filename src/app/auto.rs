@@ -1603,6 +1603,19 @@ pub fn remove(store: &dyn Store, n: &str) -> R<String> {
     Ok(msg!("auto-rule-removed", number = (nth as i64), rule = gone.says()))
 }
 
+/// Remove the rule a person was asked about. The rule is named by its line (what the rules file holds, `Rule::to_line`), not by its place in the
+/// list, which another copy of sonostune, the service or the command line may have moved since: it is looked for in the file as it is now.
+/// When the rule is gone or changed, nothing is removed. Of two rules that are exactly the same, one goes.
+pub fn remove_rule(store: &dyn Store, line: &str) -> R<String> {
+    let mut file = store.load_auto()?;
+    let Some(at) = file.rules.iter().position(|r| r.to_line() == line) else {
+        return Err(msg!("auto-rule-changed").into());
+    };
+    let gone = file.rules.remove(at);
+    store.save_auto(&file)?;
+    Ok(msg!("auto-rule-removed", number = ((at + 1) as i64), rule = gone.says()))
+}
+
 /// The rules as lines for a person. With the speaker's hardware known, a rule it can't
 /// use says so.
 pub fn list(file: &AutoFile, caps: Option<&Capabilities>) -> Vec<String> {
@@ -2651,6 +2664,60 @@ mod tests {
         assert_eq!(lines, ["1. when the TV is on, between 22:00 and 07:00, use Late", "2. always, use film"]);
         assert!(remove(&store, "1").unwrap().starts_with("Removed rule 1"));
         assert_eq!(list(&store.load_auto().unwrap(), None), ["1. always, use film"]);
+    }
+
+    #[test]
+    fn the_rule_that_was_asked_about_is_the_one_removed_whatever_moved_in_the_list() {
+        let store = MemStore::default();
+        add(&store, &["tv", "late"]).unwrap();
+        add(&store, &["any", "film"]).unwrap();
+        let asked = store.load_auto().unwrap().rules[1].to_line();
+        // while the question is open another copy puts a rule in front: the place of the asked rule moves from 2 to 3
+        let mut file = store.load_auto().unwrap();
+        file.rules.insert(0, Rule::parse_line("music night").unwrap());
+        store.save_auto(&file).unwrap();
+        assert!(remove_rule(&store, &asked).unwrap().starts_with("Removed rule 3"));
+        assert_eq!(list(&store.load_auto().unwrap(), None), ["1. when music is playing, use night", "2. when the TV is on, use late"]);
+    }
+
+    #[test]
+    fn a_rule_that_is_gone_or_changed_removes_nothing_and_says_so() {
+        let store = MemStore::default();
+        add(&store, &["tv", "late"]).unwrap();
+        add(&store, &["any", "film"]).unwrap();
+        let asked = store.load_auto().unwrap().rules[0].to_line();
+        // changed: the same place now holds another rule
+        let mut file = store.load_auto().unwrap();
+        file.rules[0] = Rule::parse_line("music night").unwrap();
+        store.save_auto(&file).unwrap();
+        let before = store.load_auto().unwrap().rules;
+        let said = remove_rule(&store, &asked).unwrap_err().to_string();
+        assert!(said.contains("nothing was removed"), "{said}");
+        assert_eq!(store.load_auto().unwrap().rules, before);
+        // gone: asked twice, the second finds nothing
+        let second = store.load_auto().unwrap().rules[1].to_line();
+        remove_rule(&store, &second).unwrap();
+        let before = store.load_auto().unwrap().rules;
+        assert!(remove_rule(&store, &second).is_err());
+        assert_eq!(store.load_auto().unwrap().rules, before);
+        // an empty file
+        let empty = MemStore::default();
+        assert!(remove_rule(&empty, &asked).is_err());
+    }
+
+    #[test]
+    fn of_two_rules_that_are_exactly_the_same_one_goes() {
+        let store = MemStore::default();
+        add(&store, &["any", "film"]).unwrap();
+        // `add` refuses a copy, but a file edited by hand can hold two
+        let mut file = store.load_auto().unwrap();
+        file.rules.push(file.rules[0].clone());
+        store.save_auto(&file).unwrap();
+        let asked = store.load_auto().unwrap().rules[0].to_line();
+        remove_rule(&store, &asked).unwrap();
+        assert_eq!(store.load_auto().unwrap().rules.len(), 1);
+        remove_rule(&store, &asked).unwrap();
+        assert!(store.load_auto().unwrap().rules.is_empty());
     }
 
     #[test]

@@ -127,6 +127,8 @@ fn lost_sub() -> String {
 
 #[derive(Default)]
 pub struct Room {
+    /// Only for a picture (SONOSTUNE_LOOK `phone`): the page says what the phone's page says.
+    phone_look: bool,
     /// Newest first.
     curves: Vec<Curve>,
     sel: usize,
@@ -281,6 +283,11 @@ fn store_with_curves() -> crate::adapters::store::FileStore {
 }
 
 impl Room {
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT).
+    pub(super) fn for_a_picture(&mut self, looks: &[String]) {
+        self.phone_look = looks.iter().any(|l| l == "phone");
+    }
+
     pub fn load() -> Room {
         let (curves, unread) = if crate::adapters::demo::active() {
             (Vec::new(), false)
@@ -670,6 +677,11 @@ impl Room {
         }
 
         if !self.confirm {
+            // said before the first tap: what it does to the room, and for how long (the same numbers the box and the progress bar use)
+            let o = Opts::default();
+            let total = o.secs + noise_seconds(&o);
+            ui.add(egui::Label::new(RichText::new(msg!("window-measure-before-start", room = clean_text(&sp.player().room), seconds = format!("{total:.0}"))).color(PAPER)).wrap());
+            ui.add_space(4.0);
             if primary(ui, &msg!("window-measure-start"), false).clicked() {
                 self.confirm = true;
                 self.null_run = false;
@@ -1026,7 +1038,7 @@ impl Room {
     fn chart(&mut self, ui: &mut egui::Ui) {
         let Some(c) = self.curves.get(self.sel) else {
             ui.label(
-                RichText::new(room_intro(cfg!(target_os = "android"))).color(PAPER),
+                RichText::new(room_intro(cfg!(target_os = "android") || self.phone_look)).color(PAPER),
             );
             return;
         };

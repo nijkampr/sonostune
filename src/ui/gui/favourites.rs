@@ -137,8 +137,10 @@ impl Favourites {
 
     /// The phone's page under its heading: each favourite is a name with its kind under it and Play at the right, so a stray thumb on the name
     /// plays nothing. The reading, the replace question and the job are the same as in `ui`.
-    pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
+    pub fn phone_ui(&mut self, ui: &mut egui::Ui, room: &str) {
         use super::phone_widgets as w;
+        ui.add(egui::Label::new(prose_sized(msg!("window-phone-favourites-intro", room = room), 12.0).color(super::theme::MUTED)).wrap());
+        ui.add_space(8.0);
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-favourites-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if w::button(ui, &msg!("window-try-again")).clicked() {
@@ -302,10 +304,10 @@ mod tests {
     fn favourites_with_long_titles_stay_inside_the_window_and_start_at_the_left() {
         let long = "A favourite with a title that goes on and on, much longer than any phone screen is wide";
         let (_sp, mut f) = read(vec![Entry { title: long.into(), ..radio(1) }, radio(2), Entry { title: "Mid length title".into(), ..radio(3) }]);
-        let problems = narrow::everywhere("favourites", &mut |ui| f.phone_ui(ui));
+        let problems = narrow::everywhere("favourites", &mut |ui| f.phone_ui(ui, "Den"));
         assert!(problems.is_empty(), "{}", problems.join("\n"));
         // the text of every button starts at the same place, whatever its length
-        let frame = narrow::Window::new().frame(vec![], &mut |ui| f.phone_ui(ui));
+        let frame = narrow::Window::new().frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
         let starts: Vec<f32> = frame.words.iter().filter(|(_, t)| t.starts_with("Station") || t.starts_with("Mid") || t.starts_with("A fav")).map(|(r, _)| r.left()).collect();
         assert_eq!(starts.len(), 3, "{:?}", frame.words);
         assert!(starts.iter().all(|x| (x - starts[0]).abs() < 1.5), "{starts:?}");
@@ -315,7 +317,7 @@ mod tests {
     fn the_phone_screen_is_one_button_for_each_favourite_in_a_narrow_window() {
         let (_sp, mut f) = read((0..8).map(radio).collect());
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
         // all of them, not the first six, and the reload button
         assert_eq!(frame.pressable.len(), 8 + 1);
         assert_eq!(narrow::problem(&frame), None);
@@ -325,9 +327,9 @@ mod tests {
     fn one_tap_on_a_favourite_plays_it() {
         let (sp, mut f) = read(vec![radio(0), radio(1)]);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
         // the second favourite is the second button
-        window.tap(frame.pressable[1].center(), &mut |ui| f.phone_ui(ui));
+        window.tap(frame.pressable[1].center(), &mut |ui| f.phone_ui(ui, "Den"));
         let until = Instant::now() + Duration::from_secs(5);
         let mut said = Vec::new();
         while said.is_empty() && Instant::now() < until {
@@ -342,7 +344,7 @@ mod tests {
     fn a_speaker_with_no_favourites_says_so_and_how_to_add_one() {
         let (_sp, mut f) = read(Vec::new());
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
         assert_eq!(frame.pressable.len(), 1, "only reload");
         assert_eq!(narrow::problem(&frame), None);
     }
@@ -352,8 +354,8 @@ mod tests {
         let (sp, mut f) = read(vec![Entry { kind: Kind::Playlist, uri: "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a1?sid=9".into(), ..radio(0) }]);
         sp.fill_queue(3);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
-        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui));
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui, "Den"));
         let until = Instant::now() + Duration::from_secs(5);
         while f.ask.is_none() && Instant::now() < until {
             f.drain();
@@ -361,7 +363,7 @@ mod tests {
         }
         assert!(f.ask.is_some(), "it asks before it replaces three songs");
         assert_eq!(sp.queue().len(), 3, "nothing changed yet");
-        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui));
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
         // the question is over the page: its title, both answers, Keep first and the safe one
         assert!(asked.text.to_lowercase().contains("replace the queue?"), "{}", asked.text);
         let keep = asked.words.iter().position(|(_, t)| t.eq_ignore_ascii_case("keep the queue")).expect("keep the queue");
@@ -370,9 +372,9 @@ mod tests {
         assert_eq!(narrow::problem(&asked), None);
         assert_eq!(sp.queue().len(), 3, "nothing changed while it is asked");
         // keeping closes it, changes nothing and does not ask again by itself
-        window.tap(asked.words[keep].0.center(), &mut |ui| f.phone_ui(ui));
+        window.tap(asked.words[keep].0.center(), &mut |ui| f.phone_ui(ui, "Den"));
         assert!(!f.question_open() && f.ask.is_none(), "keeping closes the question");
-        let after = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui));
+        let after = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
         assert!(!after.text.to_lowercase().contains("replace the queue?"), "it is not asked again");
         assert_eq!(sp.queue().len(), 3);
     }
@@ -382,28 +384,28 @@ mod tests {
         let (sp, mut f) = read(vec![Entry { kind: Kind::Playlist, uri: "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a1?sid=9".into(), ..radio(0) }]);
         sp.fill_queue(3);
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
-        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui));
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui, "Den"));
         let until = Instant::now() + Duration::from_secs(5);
         while f.ask.is_none() && Instant::now() < until {
             f.drain();
             std::thread::sleep(Duration::from_millis(5));
         }
-        narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui));
+        narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
         assert!(f.question_open());
         f.close_question();
         assert!(!f.question_open() && f.ask.is_none());
         assert_eq!(sp.queue().len(), 3);
         // asked again, and answered with the replace button
-        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui));
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui, "Den"));
         let until = Instant::now() + Duration::from_secs(5);
         while f.ask.is_none() && Instant::now() < until {
             f.drain();
             std::thread::sleep(Duration::from_millis(5));
         }
-        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui));
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
         let yes = asked.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("replace and play")).expect("replace and play").0.center();
-        window.tap(yes, &mut |ui| f.phone_ui(ui));
+        window.tap(yes, &mut |ui| f.phone_ui(ui, "Den"));
         let until = Instant::now() + Duration::from_secs(5);
         while sp.queue().len() == 3 && Instant::now() < until {
             f.drain();
@@ -423,7 +425,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let window = narrow::Window::new();
-        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
         assert_eq!(frame.pressable.len(), 1, "try again");
         assert_eq!(narrow::problem(&frame), None);
     }

@@ -8,6 +8,7 @@ use super::theme::{prose, prose_sized, folded, toggle, MUTED};
 use crate::adapters::store::FileStore;
 use crate::app::seats::{read, said, Seats, TooFew};
 use crate::domain::compare::Which;
+use crate::domain::measurement::{Band, Curve};
 use crate::i18n::msg;
 
 /// What the view says about one reading of the saved seats, made once when they are read (not on every repaint).
@@ -56,15 +57,41 @@ pub struct SeatsView {
     /// What was read and said, or none until the section is opened (and again after a measurement or a press of "look again").
     seen: Option<Shown>,
     tz: i64,
+    /// Only for a picture (SONOSTUNE_LOOK `seats`): what is seen is made up.
+    picture: bool,
 }
 
 impl Default for SeatsView {
     fn default() -> SeatsView {
-        SeatsView { which: Which::TrueplayOn, seen: None, tz: crate::adapters::clock::local_offset() }
+        SeatsView { which: Which::TrueplayOn, seen: None, tz: crate::adapters::clock::local_offset(), picture: false }
     }
 }
 
 impl SeatsView {
+    /// Only for a picture (SONOSTUNE_LOOK `seats` with SONOSTUNE_SHOT): two made-up seats, since the demo has no measurements.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        if !looks.iter().any(|l| l == "seats") {
+            if std::mem::take(&mut self.picture) {
+                self.seen = None;
+            }
+            return;
+        }
+        if self.seen.is_some() {
+            return;
+        }
+        self.picture = true;
+        let seat = |name: &str, when: u64, bump_db: f64| {
+            let band = |hz: f64, level: f64| {
+                let raw = level - 10.0 * (hz / 1000.0).log10();
+                Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.4, snr_db: 20.0 }
+            };
+            let bands = [(63.0, 0.0), (100.0, 0.0), (200.0, bump_db), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
+            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Demo mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), software: String::new(), room: "Demo room".into(), seat: name.into(), dials: Vec::new(), file: None }
+        };
+        let map = crate::domain::seats::seat_map(vec![seat("Desk", 1_700_000_000, 0.0), seat("Sofa", 1_700_100_000, 6.0)], self.which);
+        self.seen = Some(shown(&Ok(Seats { map, skipped: Vec::new(), other_room: 0 }), self.tz));
+    }
+
     /// A measurement ended: read the files again the next time the section is drawn open.
     pub fn refresh(&mut self) {
         self.seen = None;
@@ -83,7 +110,7 @@ impl SeatsView {
 
     /// The phone's page under its heading: what the seats are for, then the same body as `ui`, always open. The demo says it has none.
     pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
-        if crate::adapters::demo::active() {
+        if crate::adapters::demo::active() && self.seen.is_none() {
             ui.label(prose(msg!("window-phone-demo-no-measuring")));
             return;
         }

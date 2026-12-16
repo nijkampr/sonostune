@@ -305,12 +305,32 @@ impl Tried {
     }
 }
 
+/// What kind of device made the report: a computer or a phone. The report's advice is for that device (a phone has no terminal, no
+/// Mac privacy settings and no firewall to set). Decided by this type, never by reading text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Device {
+    Computer,
+    Phone,
+}
+
+impl Device {
+    pub fn here() -> Device {
+        if cfg!(target_os = "android") {
+            Device::Phone
+        } else {
+            Device::Computer
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     /// The version of sonostune.
     pub version: String,
     /// The operating system, as Rust names it ("macos", "windows", "linux").
     pub system: String,
+    /// The kind of device that ran the check: it picks the wording of the advice.
+    pub device: Device,
     pub speakers: Vec<SpeakerLine>,
     /// Only when no speaker was found.
     pub tried: Option<Tried>,
@@ -340,10 +360,13 @@ impl Report {
             }
         }
         out.push(String::new());
-        out.push(msg!("check-file-server"));
+        out.push(match self.device {
+            Device::Computer => msg!("check-file-server"),
+            Device::Phone => msg!("check-file-server-phone"),
+        });
         if let Some(t) = &self.tried {
             out.push(String::new());
-            out.extend(tried_lines(t));
+            out.extend(tried_lines(t, self.device));
         }
         out.join("\n")
     }
@@ -401,25 +424,30 @@ fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
     out
 }
 
-fn tried_lines(t: &Tried) -> Vec<String> {
+fn tried_lines(t: &Tried, device: Device) -> Vec<String> {
+    let phone = device == Device::Phone;
     let mut out = vec![msg!("check-tried-heading"), msg!("check-tried-search")];
     if t.search_failed {
-        out.push(msg!("check-tried-failed"));
+        out.push(if phone { msg!("check-tried-failed-phone") } else { msg!("check-tried-failed") });
     } else if !t.sources_known {
-        out.push(msg!("check-tried-sources-unknown"));
+        out.push(if phone { msg!("check-tried-sources-unknown-phone") } else { msg!("check-tried-sources-unknown") });
     } else if !t.sources.is_empty() {
-        out.push(msg!("check-tried-sources", count = (t.sources.len() as i64), sources = list_comma(&t.sources)));
+        let (count, sources) = (t.sources.len() as i64, list_comma(&t.sources));
+        out.push(if phone { msg!("check-tried-sources-phone", count = count, sources = sources) } else { msg!("check-tried-sources", count = count, sources = sources) });
     }
     if !t.search_failed {
         out.push(if t.answered == 0 { msg!("check-tried-nothing-answered") } else { msg!("check-tried-answered", count = (t.answered as i64)) });
     }
     if t.vpn_may_be_on {
-        out.push(msg!("check-vpn"));
+        out.push(if phone { msg!("check-vpn-phone") } else { msg!("check-vpn") });
     }
     out.push(String::new());
     out.push(msg!("check-hints-heading"));
-    for hint in [msg!("check-hint-on"), msg!("check-hint-network"), msg!("check-hint-mac"), msg!("check-hint-firewall"), msg!("check-hint-address", command = "sonostune use 192.168.1.20")] {
-        out.push(hint);
+    if phone {
+        // no Mac privacy setting, no firewall and no terminal on a phone
+        out.extend([msg!("check-hint-on"), msg!("check-hint-network-phone"), msg!("check-hint-address-phone")]);
+    } else {
+        out.extend([msg!("check-hint-on"), msg!("check-hint-network"), msg!("check-hint-mac"), msg!("check-hint-firewall"), msg!("check-hint-address", command = "sonostune use 192.168.1.20")]);
     }
     out
 }
@@ -549,5 +577,41 @@ mod tests {
     fn the_words_in_the_json_are_fixed() {
         assert_eq!([Control::Answers, Control::UpnpOff, Control::NoAnswer].map(Control::key), ["answers", "upnp_off", "no_answer"]);
         assert_eq!([Reach::Yes, Reach::No, Reach::Failed, Reach::NotChecked].map(Reach::key), ["yes", "no", "failed", "not_checked"]);
+    }
+    fn nothing_found(device: Device, sources_known: bool, failed: bool) -> String {
+        let tried = Tried::new(&["192.168.1.49".to_string()], sources_known, true, failed, 0);
+        Report { version: "1".into(), system: "x".into(), device, speakers: Vec::new(), tried: Some(tried), setup: None }.text()
+    }
+
+    #[test]
+    fn a_phone_report_speaks_of_the_phone_and_gives_no_advice_for_a_mac_a_firewall_or_a_terminal() {
+        for (known, failed) in [(true, false), (false, false), (true, true)] {
+            let text = nothing_found(Device::Phone, known, failed);
+            for word in ["computer", "Mac", "terminal", "firewall", "Firewall", "Windows", "Linux", "window"] {
+                assert!(!text.contains(word), "{word} in the phone's report:\n{text}");
+            }
+            assert!(text.contains("this phone"), "{text}");
+            assert!(text.contains("192.168.1.20"), "the address hint stays: {text}");
+        }
+        let text = nothing_found(Device::Phone, true, false);
+        assert!(text.contains("VPN") && text.contains("Wi-Fi"));
+    }
+
+    #[test]
+    fn the_computers_report_keeps_its_wording() {
+        let text = nothing_found(Device::Computer, true, false);
+        for word in ["this computer", "On a Mac", "firewall", "In a terminal"] {
+            assert!(text.contains(word), "{word} missing:\n{text}");
+        }
+        assert!(!text.contains("this phone"));
+    }
+
+    #[test]
+    fn the_phone_report_is_whole_in_the_other_languages_too() {
+        crate::i18n::tests::in_language("nl", || {
+            let text = nothing_found(Device::Phone, true, false);
+            assert!(text.contains("deze telefoon") && !text.contains("computer") && !text.contains("Mac"), "{text}");
+        });
+        crate::i18n::tests::in_language("xx", || assert!(nothing_found(Device::Phone, true, false).contains("xx: ")));
     }
 }

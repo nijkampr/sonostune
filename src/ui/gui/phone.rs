@@ -211,6 +211,8 @@ pub struct Offer {
     pub automatic: bool,
     /// This build can measure (the `measure` feature).
     pub measure: bool,
+    /// The demo keeps no choice of language, as the computer's window does not either.
+    pub language: bool,
 }
 
 /// The screen a picture is asked for by name (`SONOSTUNE_SCREEN`, with `SONOSTUNE_SHOT`). "playing" is the default.
@@ -267,7 +269,12 @@ pub fn more_groups(offer: Offer) -> Vec<(MoreGroup, Vec<Screen>)> {
     if offer.automatic {
         speaker.push(Screen::Automatic);
     }
-    let mut groups = vec![(MoreGroup::Speaker, speaker), (MoreGroup::App, vec![Screen::Language, Screen::Check])];
+    let mut app = Vec::new();
+    if offer.language {
+        app.push(Screen::Language);
+    }
+    app.push(Screen::Check);
+    let mut groups = vec![(MoreGroup::Speaker, speaker), (MoreGroup::App, app)];
     if offer.measure {
         groups.push((MoreGroup::Measure, vec![Screen::Measure]));
     }
@@ -630,6 +637,9 @@ pub(super) mod narrow {
         pub tree: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
         /// Every line of text as it was broken, one string each (a word that did not fit shows up cut in two).
         pub rows: Vec<String>,
+        /// The lines that were broken badly: a word cut in two where the line ended, a line that starts with a space, or a line with nothing
+        /// on it but a space (each as the line and, for a cut word, the start of the one after it).
+        pub broken: Vec<String>,
     }
 
     pub struct Window {
@@ -685,7 +695,7 @@ pub(super) mod narrow {
                 add(ui);
                 let layer = ui.layer_id();
                 let pressable = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive()).map(|w| w.rect).collect::<Vec<_>>());
-                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new(), tree: Vec::new(), rows: Vec::new() });
+                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new(), tree: Vec::new(), rows: Vec::new(), broken: Vec::new() });
             });
             out.textures_delta.clear();
             let tree: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.clone()).unwrap_or_default();
@@ -703,7 +713,32 @@ pub(super) mod narrow {
                 .collect();
             let reach = drawn.iter().map(|(r, _)| r.right()).fold(f32::MIN, f32::max);
             let cut: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { t.galley.elided.then(|| t.galley.text().to_string()) } else { None }).collect();
-            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, nodes, tree, rows, ..f }).expect("the frame was drawn")
+            let broken: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(Window::broken_lines(&t.galley)) } else { None }).flatten().collect();
+            seen.map(|f| Frame { text, texts, words, reach, cut, drawn, nodes, tree, rows, broken, ..f }).expect("the frame was drawn")
+        }
+
+        /// The lines of one text that were broken badly (see [Frame::broken]).
+        fn broken_lines(galley: &egui::Galley) -> Vec<String> {
+            let mut bad = Vec::new();
+            let last = galley.rows.len().saturating_sub(1);
+            for (i, placed) in galley.rows.iter().enumerate() {
+                let text = placed.text();
+                let next = galley.rows.get(i + 1).map(|r| r.text().to_string()).unwrap_or_default();
+                // a line that goes on in the next one without a space between: the word was cut where the line ended
+                if i < last && !placed.ends_with_newline && !text.is_empty() && !text.ends_with(char::is_whitespace) && !next.starts_with(char::is_whitespace) {
+                    bad.push(format!("{text:?} goes on as {:?}", next.chars().take(12).collect::<String>()));
+                }
+                // (a line that starts a paragraph may be indented by the text itself, as the report's bullets are: only a line that goes on from the
+                // one above is looked at)
+                let goes_on = i > 0 && !galley.rows[i - 1].ends_with_newline;
+                if goes_on && text.starts_with(char::is_whitespace) && !text.trim().is_empty() {
+                    bad.push(format!("{:?} starts with a space", text.trim_end()));
+                }
+                if goes_on && text.trim().is_empty() && !text.is_empty() {
+                    bad.push("a line with only a space".to_string());
+                }
+            }
+            bad
         }
 
         /// Press and let go at a point, drawing a frame for each step as a finger does.
@@ -808,6 +843,11 @@ pub(super) mod narrow {
             .map(|t| format!("the text \"{t}\" is cut short"))
     }
 
+    /// Say if a word was cut in two where a line ended, or a line starts with a space or holds only one.
+    pub fn broken_line(f: &Frame) -> Option<String> {
+        f.broken.first().map(|b| format!("a line is broken badly: {b}"))
+    }
+
     /// Say if two texts are printed over each other.
     fn overlap(f: &Frame) -> Option<String> {
         // two texts printed over each other (a sliver of touching edges does not count)
@@ -826,6 +866,24 @@ mod tests {
 
     fn caps(sub: bool, surrounds: bool, height: bool) -> Capabilities {
         Capabilities { sub, surrounds, height, tv: true, line_in: true, fixed_volume: false }
+    }
+
+    #[test]
+    fn a_word_cut_in_two_where_the_line_ends_is_found_and_a_sentence_that_wraps_at_its_spaces_is_not() {
+        let window = narrow::Window::new();
+        let cut = narrow::settled(&window, 120.0, &mut |ui| {
+            ui.add(egui::Label::new("Pneumonoultramicroscopicsilicovolcanoconiosis and more").wrap());
+        });
+        assert!(narrow::broken_line(&cut).is_some(), "{:?}", cut.rows);
+        let fine = narrow::settled(&window, 120.0, &mut |ui| {
+            ui.add(egui::Label::new("Nothing here is longer than a line, so it wraps at its spaces and nowhere else").wrap());
+        });
+        assert!(fine.rows.len() > 1 && narrow::broken_line(&fine).is_none(), "{:?} {:?}", fine.rows, fine.broken);
+        // a text that indents itself (the report's bullets) is not a bad line
+        let indented = narrow::settled(&window, 400.0, &mut |ui| {
+            ui.add(egui::Label::new("report\n  * a bullet\n  * another").wrap());
+        });
+        assert!(narrow::broken_line(&indented).is_none(), "{:?}", indented.broken);
     }
 
     #[test]
@@ -1137,17 +1195,19 @@ mod tests {
 
     #[test]
     fn a_page_is_left_out_of_more_when_the_speaker_has_nothing_for_it() {
-        let all = Offer { favourites: true, automatic: true, measure: true };
+        let all = Offer { favourites: true, automatic: true, measure: true, language: true };
         assert_eq!(more_rows(all), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check, Screen::Measure]);
         // the demo has no favourites; a build without measuring has no measure page
         assert_eq!(more_rows(Offer { favourites: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check, Screen::Measure]);
         assert_eq!(more_rows(Offer { measure: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check]);
-        assert_eq!(more_rows(Offer::default()), [Screen::Rooms, Screen::Alarms, Screen::Say, Screen::Language, Screen::Check]);
+        assert_eq!(more_rows(Offer::default()), [Screen::Rooms, Screen::Alarms, Screen::Say, Screen::Check]);
+        // the demo keeps no choice of language
+        assert_eq!(more_rows(Offer { language: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Check, Screen::Measure]);
     }
 
     #[test]
     fn more_has_three_groups_and_no_expert_switch_backup_or_version_row() {
-        let all = Offer { favourites: true, automatic: true, measure: true };
+        let all = Offer { favourites: true, automatic: true, measure: true, language: true };
         let groups = more_groups(all);
         assert_eq!(groups.iter().map(|(g, _)| *g).collect::<Vec<_>>(), [MoreGroup::Speaker, MoreGroup::App, MoreGroup::Measure]);
         // measuring is one row: the seats and the blind test are inside it
@@ -1185,7 +1245,7 @@ mod tests {
         let blank = Facts { alarms_on: None, rules: 0, ..facts.clone() };
         assert_eq!(more_value(Screen::Alarms, &blank), "");
         assert_eq!(more_value(Screen::Automatic, &blank), "");
-        assert_eq!(more_value(Screen::Alarms, &Facts { alarms_on: Some(0), ..facts.clone() }), "0 on");
+        assert_eq!(more_value(Screen::Alarms, &Facts { alarms_on: Some(0), ..facts.clone() }), "none on", "no alarm on says none, not a zero");
         assert_eq!(more_value(Screen::Automatic, &Facts { rules: 1, ..facts }), "1 rule");
     }
 
@@ -1194,7 +1254,7 @@ mod tests {
         // nothing opens a page that Back and the bar can't leave
         let mut nav = Nav::default();
         nav.select(Tab::More);
-        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true }) {
+        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true, language: true }) {
             nav.select(Tab::More);
             nav.open(screen);
             assert_eq!(nav.screen(), screen);
@@ -1225,7 +1285,7 @@ mod tests {
             let (label, tip) = tab.labels();
             assert!(!label.is_empty() && !tip.is_empty(), "{tab:?}");
         }
-        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true }) {
+        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true, language: true }) {
             assert!(!screen.tip().is_empty(), "{screen:?} has no hover text");
         }
     }
@@ -1254,9 +1314,9 @@ mod tests {
         assert_eq!(narrow::problem(&frame), None);
         assert!(frame.pressable.iter().all(|r| r.height() >= TOUCH));
         // a screen that is too wide is noticed
-        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: vec![] };
+        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 500.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: Vec::new(), broken: Vec::new() };
         assert!(narrow::problem(&wide).is_some());
-        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: vec![] };
+        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new(), texts: vec![], words: vec![], width: narrow::WIDTH, reach: 130.0, cut: vec![], drawn: vec![], nodes: vec![], tree: vec![], rows: Vec::new(), broken: Vec::new() };
         assert!(narrow::problem(&small).is_some());
     }
 

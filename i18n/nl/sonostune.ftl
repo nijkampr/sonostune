@@ -589,6 +589,8 @@ window-details = details
 window-fold-tip = Opent of sluit dit onderdeel.
 window-measure-stop = stop
 window-measure-stop-tip = Stopt de ruis en zet alles terug.
+# { $room } is the room's name. { $seconds } is a number of seconds. Shown above the measure button, before anything plays.
+window-measure-before-start = Meten speelt ongeveer { $seconds } seconden lang harde roze ruis in { $room }.
 window-measure-start = de kamer meten
 window-measure-noise-title = dit maakt lawaai
 # { $quiet } and { $noise } are numbers of seconds. { $volume } is the volume the noise plays at.
@@ -4943,7 +4945,7 @@ cli-with-last = --with neemt elk woord erna als kamer, dus zet het als laatste, 
 window-section-seats = plekken
 window-seats-what = dezelfde kamer op verschillende plekken
 # Said when fewer than two seats are measured. There is no command in it.
-window-seats-few = Om plekken te vergelijken meet je er minstens twee. Druk op "de kamer meten", typ in het vak een naam voor de plek, ga zitten waar je luistert en meet. Neem de computer daarna mee naar de volgende plek, geef die een andere naam en meet opnieuw.
+window-seats-few = Om plekken te vergelijken meet je er minstens twee. Druk op "de kamer meten", typ in het vak een naam voor de plek, ga zitten waar je luistert en meet. Ga daarna naar de volgende plek, geef die een andere naam en meet opnieuw.
 # { $name } is the name of a seat. { $vol } is the volume the noise played at, a number. { $when } is the date and time of the measurement.
 window-seats-line = { $name } is gemeten op volume { $vol }, { $when }.
 # Button: read the saved seats again.
@@ -5021,8 +5023,8 @@ window-blind-ok = ok
 # Button: hide the result of the last test.
 window-blind-close = sluiten
 # { $name } is a setting. { $value } is what it is now and { $was } what it was.
-window-blind-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was } druk je onderin het venster op ongedaan maken.
-window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling staat misschien nog omgeschakeld. Kijk er in het venster naar, zet hem zelf terug en probeer het opnieuw.
+window-blind-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was } druk je op ongedaan maken.
+window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling staat misschien nog omgeschakeld. Kijk er in sonostune naar, zet hem zelf terug en probeer het opnieuw.
 # Said on a button that is off because a blind listening test has the room.
 window-measure-blind-busy = Een blinde test gebruikt deze kamer. Maak hem af of stop hem en probeer het dan opnieuw.
 
@@ -5279,7 +5281,10 @@ window-phone-group-app = deze app
 window-phone-group-measure = meten
 
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
-window-phone-more-alarms-on = { $count } aan
+window-phone-more-alarms-on = { $count ->
+    [0] geen aan
+   *[other] { $count } aan
+  }
 
 # The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
 window-phone-more-rules = { $count ->
@@ -5364,7 +5369,7 @@ window-phone-clock-to = tot
 window-phone-language-auto = zoals de telefoon
 
 # The line on the language page of the phone.
-window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start.
+window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start. Om het opnieuw te starten sluit je de app (veeg hem weg bij je recente apps) en open je hem weer.
 
 # The check page on the phone when the check did not finish.
 window-phone-check-failed = De controle is niet klaar gekomen. Ga terug en open Controleer mijn systeem opnieuw.
@@ -5395,3 +5400,22 @@ window-phone-replace-question = { $notice } { $title } nu afspelen?
 
 # Said after the phone's language page is set back to following the phone.
 window-phone-language-restart-auto = Opgeslagen. Sluit sonostune en open het opnieuw om de taal van deze telefoon te gebruiken.
+
+# Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
+auto-rule-changed = Die regel staat niet meer in de lijst, of hij is veranderd, dus er is niets verwijderd. Kijk in de lijst en probeer het opnieuw.
+
+# The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
+check-file-server-phone = Een bestand van deze telefoon afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen, speel dan een bestand af met sonostune als je klaar bent voor het lawaai.
+# { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
+check-tried-sources-phone = { $count ->
+    [one] We vroegen vanaf { $count } netwerkverbinding van deze telefoon: { $sources }.
+   *[other] We vroegen vanaf { $count } netwerkverbindingen van deze telefoon: { $sources }.
+  }
+check-tried-sources-unknown-phone = We konden de lijst met netwerkverbindingen van deze telefoon niet lezen, dus we vroegen vanaf degene die het systeem koos.
+check-tried-failed-phone = Het zoeken kon niet beginnen op deze telefoon. Controleer of sonostune het netwerk mag gebruiken en voer de controle opnieuw uit.
+check-vpn-phone = Er staat misschien een VPN aan. Een VPN houdt deze telefoon gescheiden van de speakers. Zet hem uit en voer de controle opnieuw uit.
+check-hint-network-phone = { "  * " }Zit deze telefoon op hetzelfde wifinetwerk als de speaker? Mobiele data kan er niet bij, en een gastnetwerk of een VPN houdt ze uit elkaar.
+check-hint-address-phone = { "  * " }Of geef het adres van de speaker, bijvoorbeeld 192.168.1.20. De Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem. Kies in sonostune "terug" en typ het adres in het vak onder het probleem.
+
+# The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
+window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }. Een afspeellijst of een album vervangt de wachtrij, en vraagt eerst als er nummers in de wachtrij staan.

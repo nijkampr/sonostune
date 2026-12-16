@@ -78,9 +78,9 @@ wait_for() {
 
 fake_said() { grep -q -- "$1" "$FAKE_LOG" 2>/dev/null; }
 
-# 1. the fake speaker: a Spotify track, playing
+# 1. the fake speaker: a Spotify track, playing. SONOSTUNE_FAKE_SECONDS has to outlive the whole test (about 9 minutes and more with the steps of the pages under More)
 echo "starting the fake speaker"
-SONOSTUNE_FAKE_BIND=127.0.0.1:1400 SONOSTUNE_FAKE_ADVERTISE="$ADDRESS" SONOSTUNE_FAKE_SECONDS=900 SONOSTUNE_FAKE_RESET="$FAKE_RESET" \
+SONOSTUNE_FAKE_BIND=127.0.0.1:1400 SONOSTUNE_FAKE_ADVERTISE="$ADDRESS" SONOSTUNE_FAKE_SECONDS=1500 SONOSTUNE_FAKE_RESET="$FAKE_RESET" \
   cargo test --locked --test fake_device serve_for_the_emulator -- --ignored --nocapture > "$FAKE_LOG" 2>&1 &
 wait_for 120 "the fake speaker is listening" fake_said "listening on"
 wait_for 10 "the fake speaker is playing" fake_said "TransportState=PLAYING"
@@ -726,8 +726,8 @@ back_to_room
 # the alarms: a row of More. The fake's one alarm is on, and its button says so. A tap switches it off (a type-and-add step would need the keyboard).
 open_page "alarms" alarms "Remove the alarm at *"
 asks=$(fake_acts UpdateAlarm)
-# the alarm is a switch row named by its time ("7:00, every day"); the Remove button under it is named for the alarm and asks first
-wait_for 60 "the alarm's switch is tapped" tap_scrolled "7*"
+# the alarm is a switch row named by its time ("07:00, Every day"); the Remove button under it is named for the alarm and asks first
+wait_for 60 "the alarm's switch is tapped" tap_scrolled "07:00*"
 wait_for 60 "the fake speaker was asked to change the alarm" more_acts UpdateAlarm "$asks"
 wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=0$"
 # Remove asks first, and Keep takes nothing out
@@ -792,9 +792,9 @@ wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"
 back_once queue playing
 
 # the favourites: a row of More. A radio station plays at once (a playlist would ask about the queue first)
-open_page "favourites" favourites "Radio 2"
+open_page "favourites" favourites "Play Radio 2"
 asks=$(fake_acts SetAVTransportURI)
-wait_for 60 "the radio station is tapped" tap_scrolled "Radio 2"
+wait_for 60 "the radio station is tapped" tap_scrolled "Play Radio 2"
 wait_for 60 "the fake speaker was told to load the station" more_acts SetAVTransportURI "$asks"
 wait_for 30 "the fake speaker holds the station" fake_said "TrackURI=x-sonosapi-stream:s6534"
 # the small player is up on every screen but Playing: it shows the song, and a tap beside its pause button opens Playing
