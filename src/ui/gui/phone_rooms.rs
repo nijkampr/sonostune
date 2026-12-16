@@ -83,6 +83,24 @@ pub fn lines_of(members: &[Member]) -> Vec<Line> {
 /// What a room says it is doing: its own word, "With Kitchen" for a room that plays together with others elsewhere, "Can't reach" for one
 /// that does not answer. None while it is not known.
 pub fn state_word(l: &Line) -> Option<String> {
+    word_for(l, false)
+}
+
+/// The same for the room you control: it says so (whole messages, one for each state).
+pub fn here_word(l: &Line) -> Option<String> {
+    word_for(l, true)
+}
+
+fn word_for(l: &Line, here: bool) -> Option<String> {
+    if here {
+        return match l.state {
+            Some(RoomState::Unreachable) => Some(msg!("window-rooms-this-unreachable")),
+            Some(RoomState::Playing) => Some(msg!("window-rooms-this-playing")),
+            Some(RoomState::Paused) => Some(msg!("window-rooms-this-paused")),
+            Some(RoomState::Quiet) => Some(msg!("window-rooms-this-quiet")),
+            None => None,
+        };
+    }
     match l.state {
         Some(RoomState::Unreachable) => Some(msg!("window-rooms-unreachable")),
         _ if !l.together && !l.with.is_empty() => Some(msg!("window-rooms-with", rooms = list_and(&l.with))),
@@ -306,9 +324,10 @@ fn capped(ui: &egui::Ui, text: egui::RichText, width: f32, rows: usize) -> Arc<e
 fn row(ui: &mut egui::Ui, r: &Row) -> Response {
     let width = ui.available_width();
     let ink = if r.here { INK } else if r.tap == Tap::Nothing { MUTED } else { PAPER };
-    let state = (!r.state.is_empty()).then(|| galley(ui, mono_sized(r.state, 12.0).color(ink), None));
     let mark = if r.tap == Tap::Nothing { 0.0 } else { CHEVRON };
     let inner = (width - 2.0 * SIDE - mark).max(24.0);
+    // (a long word, like "This room, playing" at the largest text, wraps instead of running under the chevron)
+    let state = (!r.state.is_empty()).then(|| galley(ui, mono_sized(r.state, 12.0).color(ink), Some(inner)));
     let beside = state.as_ref().map_or(inner, |g| inner - g.size().x - SIDE);
     let under = state.is_some() && beside < NAME_BESIDE_MIN;
     let name = capped(ui, prose_sized(r.name, 16.0).color(ink), if under || state.is_none() { inner } else { beside }, NAME_ROWS);
@@ -381,6 +400,10 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
         reply.pause_all = true;
         reply.key = Some(Key::PauseAll);
     }
+    if m.pause_all {
+        // a phone shows no tooltip: what Pause everywhere does is said on the page
+        ui.add(egui::Label::new(prose_sized(msg!("window-rooms-pause-note"), 14.0).color(MUTED)).wrap());
+    }
     if m.resume_all && text_button(ui, &m.working, Key::ResumeAll, &msg!("window-rooms-resume-all"), &msg!("window-resume-everywhere-tip")) {
         reply.resume_all = true;
         reply.key = Some(Key::ResumeAll);
@@ -407,7 +430,8 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
         }
         let here = l.id == m.here;
         let word = state_word(l);
-        let shown = word.as_deref().unwrap_or("");
+        let seen = if here { here_word(l) } else { word.clone() };
+        let shown = seen.as_deref().unwrap_or("");
         let spoken = spoken_name(l);
         let reach = l.state != Some(RoomState::Unreachable);
         let tap = if here { if m.actions.any() { Tap::Actions(open.actions) } else { Tap::Nothing } } else if reach { Tap::Switch } else { Tap::Nothing };
@@ -675,6 +699,8 @@ pub struct Picture {
     pub status: Option<Result<String, String>>,
     /// Something was paused, so Resume is offered.
     pub resume: bool,
+    /// The last look could not read the rooms.
+    pub stale: bool,
 }
 
 /// The words of `SONOSTUNE_LOOK` that are for this page: `rooms` (three other rooms, one playing, one paused, one quiet), `group` (this room plays
@@ -685,7 +711,7 @@ pub struct Picture {
 /// `roomdonepause` and `roomfailpause` (the line at the top says how it went). None when none of them is there.
 pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
     let has = |w: &str| looks.iter().any(|l| l == w);
-    const WORDS: [&str; 23] = ["rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone", "roomresume", "roomworkmove", "roomworkpause", "roomdonemove", "roomfailmove", "roomdonepause", "roomfailpause"];
+    const WORDS: [&str; 24] = ["roomstale", "rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone", "roomresume", "roomworkmove", "roomworkpause", "roomdonemove", "roomfailmove", "roomdonepause", "roomfailpause"];
     if !WORDS.iter().any(|w| has(w)) {
         return None;
     }
@@ -695,9 +721,11 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
     let den = room("Den", "RINCON_DEN");
     let bedroom = room("Bedroom", "RINCON_BEDROOM");
     let grouped = has("group") || has("levels") || has("fixed") || has("unreadable");
-    let mut all: Vec<(Player, RoomState, Vec<Player>)> = vec![(here.clone(), RoomState::Playing, Vec::new())];
+    // after Pause everywhere the rooms that played say Paused (the real page looks again a moment after the press)
+    let played = if has("roomdonepause") { RoomState::Paused } else { RoomState::Playing };
+    let mut all: Vec<(Player, RoomState, Vec<Player>)> = vec![(here.clone(), played, Vec::new())];
     if !has("roomalone") {
-        all.push((kitchen.clone(), RoomState::Playing, Vec::new()));
+        all.push((kitchen.clone(), played, Vec::new()));
         all.push((den.clone(), RoomState::Paused, Vec::new()));
         all.push((bedroom.clone(), if has("roomlost") { RoomState::Unreachable } else { RoomState::Quiet }, Vec::new()));
         if has("roomsame") {
@@ -750,18 +778,22 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
             None
         },
         resume: has("roomresume") || has("roomdonepause"),
+        stale: has("roomstale"),
     })
 }
 
 /// How the rooms are looked at: gives what the look found, or None when the rooms could not be read at all.
 pub type Looker = Arc<dyn Fn(&Arc<dyn Device>, &Look) -> Option<Vec<RoomLine>> + Send + Sync>;
 
-/// The real look: the rooms of the network, each asked at the same time (see `room_list::glance`).
+/// How long the layout of the rooms may take. With the time the rooms get (`Look::limit`), a look takes about 7 seconds at the most.
+const LAYOUT_LIMIT: Duration = Duration::from_secs(3);
+
+/// The real look: the rooms of the layout, each asked at the same time (see `room_list::glance`).
 fn look_at_the_house(sp: &Arc<dyn Device>, look: &Look) -> Option<Vec<RoomLine>> {
-    let me = sp.player().clone();
-    let list = crate::adapters::upnp::discovery::rooms(&me.address).ok()?;
+    let address = sp.player().address.clone();
     let open: Opener = Arc::new(|p| Box::new(crate::adapters::upnp::UpnpSpeaker::new(p)));
-    Some(room_list::glance(&**sp, &list, &open, look))
+    let layout = move || crate::adapters::upnp::discovery::layout_within(&address, LAYOUT_LIMIT).map(|(rooms, leads)| room_list::Layout::new(rooms, leads));
+    room_list::look_at_the_house(layout, LAYOUT_LIMIT, &open, look)
 }
 
 /// Ends a look however its thread ends: the flag is cleared, and a look that sent nothing (a panic) says it failed.
@@ -807,6 +839,9 @@ pub struct Watch {
     /// A picture of the page while it searches (see [picture]).
     pub pretend_searching: bool,
     pub open: Open,
+    /// How many times a look was asked for by hand (tests).
+    #[cfg(test)]
+    pub forced: usize,
 }
 
 impl Watch {
@@ -816,7 +851,7 @@ impl Watch {
 
     pub fn with(looker: Looker, look: Look) -> Watch {
         let (tx, rx) = channel();
-        Watch { tx, rx, looking: Arc::new(AtomicBool::new(false)), asked: None, look, looker, glance: Vec::new(), again: false, failed: false, joined: Vec::new(), pretend_searching: false, open: Open::default() }
+        Watch { tx, rx, looking: Arc::new(AtomicBool::new(false)), asked: None, look, looker, glance: Vec::new(), again: false, failed: false, joined: Vec::new(), pretend_searching: false, open: Open::default(), #[cfg(test)] forced: 0 }
     }
 
     /// Take what a look found, and start the next when it is due (`force`: now). The demo has one made-up room and nothing to look at.
@@ -825,6 +860,10 @@ impl Watch {
     }
 
     fn poll_with(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, force: bool, demo: bool) {
+        #[cfg(test)]
+        if force {
+            self.forced += 1;
+        }
         while let Ok(found) = self.rx.try_recv() {
             self.again = false;
             match found {
@@ -1122,7 +1161,7 @@ mod tests {
         for action in ["Play together with...", "Leave the group", "Move the music here from...", "Move the music to..."] {
             let b = frame.nodes.iter().find(|n| n.label() == Some(action)).and_then(|n| n.bounds());
             // the room that is controlled is the first row: its actions follow it directly
-            assert!(b.is_some_and(|b| b.y1 < 520.0), "{action} is at {b:?}");
+            assert!(b.is_some_and(|b| b.y1 < 600.0), "{action} is at {b:?}");
         }
     }
 
@@ -1602,6 +1641,49 @@ mod tests {
         watch.look.running.fetch_sub(1, Ordering::SeqCst);
         watch.poll_with(&ctx, &sp, true, false);
         assert!(wait_for(|| count.load(Ordering::SeqCst) == 1));
+    }
+
+    #[test]
+    fn pause_everywhere_says_on_the_page_what_it_does_because_a_phone_shows_no_tooltip() {
+        let mut m = full(false);
+        let window = narrow::Window::new();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        let note = msg!("window-rooms-pause-note");
+        assert!(note.contains("every room that is playing") && note.contains("TV") && note.contains("resume"), "{note}");
+        let at = |text: &str| frame.text.find(text).unwrap_or_else(|| panic!("{text:?} is not on the page: {}", frame.text));
+        assert!(at("Pause everywhere") < at("Pauses every room") && at("Pauses every room") < at("Resume what I paused"), "the line sits under the button it belongs to");
+        m.pause_all = false;
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        assert!(!frame.text.contains("Pauses every room"), "no button, no line");
+    }
+
+    #[test]
+    fn the_room_you_control_says_so_in_words_and_the_others_do_not() {
+        let m = full(false);
+        let window = narrow::Window::new();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        let text = frame.text.to_lowercase();
+        assert!(text.contains("this room, playing"), "{text}");
+        assert_eq!(text.matches("this room,").count(), 1, "only the room you control: {text}");
+        let line = |state, together| Line { id: "RINCON_HERE".into(), name: "Demo room".into(), address: "x".into(), state, with: Vec::new(), together, twin: false };
+        for (state, want) in [(RoomState::Paused, "This room, paused"), (RoomState::Quiet, "This room, nothing playing"), (RoomState::Unreachable, "This room, can't be reached")] {
+            assert_eq!(here_word(&line(Some(state), true)).as_deref(), Some(want));
+        }
+        assert_eq!(here_word(&line(None, true)), None);
+    }
+
+    #[test]
+    fn the_join_note_says_what_happens_to_the_tv_and_how_to_get_it_back_with_a_button_that_exists() {
+        let note = msg!("window-rooms-join-note");
+        assert!(note.contains("If this room is the TV's soundbar, the TV goes silent while it plays with another room.") && note.contains("leave the group and choose TV in the Sonos app"), "{note}");
+        assert!(!note.contains("press TV"), "this app has no TV button to press: {note}");
+        in_language("nl", || assert!(msg!("window-rooms-join-note").contains("Sonos-app")));
     }
 
     #[test]

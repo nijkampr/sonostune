@@ -167,7 +167,6 @@ impl Speaker for Guarded {
     fn seek_track(&self, n: usize) -> R<()> { self.may_write()?; self.inner.seek_track(n) }
     fn grouped_with(&self) -> R<Vec<String>> { self.may_read()?; self.inner.grouped_with() }
     fn coordinator_of(&self, uuid: &str) -> R<String> { self.may_read()?; self.inner.coordinator_of(uuid) }
-    fn coordinators(&self, uuids: &[String]) -> Vec<Option<String>> { if self.may_read().is_err() { return vec![None; uuids.len()]; } self.inner.coordinators(uuids) }
     fn layout_rooms(&self) -> R<Vec<Player>> { self.inner.layout_rooms() }
     fn identify(&self, a: &str) -> R<String> { self.inner.identify(a) }
     fn identity(&self) -> Identity { self.check() }
@@ -226,9 +225,9 @@ mod tests {
         "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media",
         "create", "update", "destroy",
     ];
-    const READS: [&str; 22] = [
+    const READS: [&str; 21] = [
         "player", "read", "software", "input_format", "has_line_in", "has_fixed_volume", "last_known_fixed", "media", "transport", "now_playing", "grouped_with",
-        "coordinator_of", "coordinators", "layout_rooms", "identify", "identity", "room_volume", "room_has_fixed_volume", "room_last_known_fixed", "group_volume", "sleep_timer", "browse",
+        "coordinator_of", "layout_rooms", "identify", "identity", "room_volume", "room_has_fixed_volume", "room_last_known_fixed", "group_volume", "sleep_timer", "browse",
     ];
 
     fn alarm() -> crate::domain::alarm::Alarm {

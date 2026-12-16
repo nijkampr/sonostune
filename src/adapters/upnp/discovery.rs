@@ -360,6 +360,14 @@ pub fn rooms(address: &str) -> R<Vec<Player>> {
     Ok(rooms_in(&topology(address)?))
 }
 
+/// Every room's main unit and the unit that leads the room's group (one reading of the layout, within `total`).
+pub fn layout_within(address: &str, total: Duration) -> R<(Vec<Player>, Vec<Option<String>>)> {
+    let layout = topology_within(address, total)?;
+    let rooms = rooms_in(&layout);
+    let leads = rooms.iter().map(|p| coordinator_of(&layout, &p.uuid)).collect();
+    Ok((rooms, leads))
+}
+
 fn rooms_within(address: &str, total: Duration) -> R<Vec<Player>> {
     Ok(rooms_in(&topology_within(address, total)?))
 }

@@ -256,6 +256,11 @@ window-rooms-paused = Gepauzeerd
 window-rooms-quiet = Speelt niets
 # A room that does not answer. The other rooms stay usable.
 window-rooms-unreachable = Niet bereikbaar
+# What the row of the room you control says about it (whole messages, one for each state).
+window-rooms-this-playing = Deze kamer, speelt
+window-rooms-this-paused = Deze kamer, gepauzeerd
+window-rooms-this-quiet = Deze kamer, speelt niets
+window-rooms-this-unreachable = Deze kamer, niet bereikbaar
 # What a room that plays together with other rooms elsewhere shows. { $rooms } is the names of those rooms as a list, for example "Kitchen and Den".
 window-rooms-with = Met { $rooms }
 # What a screen reader says for a room that has the same name as another room. { $room } is the name, { $address } the speaker's address.
@@ -269,6 +274,8 @@ window-rooms-row-here-plain = Dit is de kamer die je bedient.
 # The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
 window-rooms-pause-all = Overal pauzeren
 window-rooms-resume-all = Hervat wat ik heb gepauzeerd
+# Under Pause everywhere: what it does.
+window-rooms-pause-note = Zet elke kamer die speelt op pauze. Kamers die de tv of een line-in afspelen, blijven met rust. Daarna kun je de kamers die op pauze zijn gezet weer starten.
 window-rooms-join = Samen spelen met...
 window-rooms-leave = Verlaat de groep
 window-rooms-move-here = Verplaats de muziek hierheen vanaf...
@@ -281,7 +288,7 @@ window-rooms-do-move-to = Verplaats de muziek naar { $room }
 window-rooms-do-line-in-other = Speel de line-in van { $room } af in { $here }
 window-rooms-do-line-in-own = Speel de line-in van { $here } af
 # The sentence over the buttons of an action on the Rooms page: what it does, said before you tap.
-window-rooms-join-note = Deze kamer speelt af wat de kamer die je kiest afspeelt. Een soundbar bij de tv verliest het tv-geluid tot hij de groep verlaat en je op TV drukt.
+window-rooms-join-note = Deze kamer speelt af wat de kamer die je kiest afspeelt. Is deze kamer de soundbar van de tv, dan is de tv stil zolang de kamer met een andere kamer speelt. Verlaat de groep en kies in de Sonos-app de tv om het geluid terug te krijgen.
 window-rooms-move-here-note = De muziek, de plek daarin en het volume komen hierheen vanuit de kamer die je kiest. Deze kamer kan ze niet overnemen zolang hij iets afspeelt of in een andere groep zit.
 window-rooms-move-to-note = De muziek, de plek daarin en het volume gaan naar de kamer die je kiest. Een kamer die iets afspeelt of in een andere groep zit, kan ze niet overnemen.
 window-rooms-line-in-note = De line-in speelt in deze kamer en in de kamers die samen met deze kamer spelen. Je kunt een line-in niet pauzeren. Speel iets anders af om hem te stoppen.
@@ -448,7 +455,7 @@ window-putting-back = Het geluid wordt teruggezet...
 window-putting-back-before-measuring = Het geluid wordt teruggezet voor het meten...
 window-measuring-drop = er wordt nu gemeten; zet het bestand opnieuw neer als het geluid stopt
 window-measuring-link = er wordt nu gemeten; speel de link af als het geluid stopt
-window-cant-see-rooms = Kon de andere kamers niet zien. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
+window-cant-see-rooms = Kon de andere kamers niet vinden. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
 window-sharing = Je nummers worden gedeeld zolang dit venster open is.
 # { $name } is the name of a file, a radio stream or a link.
 window-playing-name = { $name } wordt afgespeeld
@@ -1482,7 +1489,7 @@ move-tv = { $room } speelt de tv af en tv-geluid kan niet naar een andere kamer.
 move-line-in = { $room } speelt via zijn line-in en dat geluid kan niet naar een andere kamer. Er is niets veranderd.
 # { $command } is a command to type: keep it exactly as it is.
 move-target-grouped = { $other } speelt samen met andere kamers, dus de muziek kan er niet heen zonder die groep te verbreken. Er is niets veranderd. Haal { $other } eerst uit zijn groep (in het venster: groep verlaten), of voer uit: { $command }
-move-target-busy = In { $other } speelt al iets en de muziek erheen verplaatsen zou dat stoppen. Er is niets veranderd. Stop het eerst en probeer het dan opnieuw.
+move-target-busy = In { $other } speelt al iets en de muziek erheen verplaatsen zou dat stoppen. Er is niets veranderd. Luistert daar niemand, zet het daar dan eerst op pauze en probeer het opnieuw.
 # { $why } is the reason from the speaker.
 move-failed-back = Kon de muziek niet naar { $other } verplaatsen ({ $why }). Beide kamers staan zoals ze stonden.
 move-failed-stuck = Kon de muziek niet naar { $other } verplaatsen ({ $why }) en kon de kamers ook niet terugzetten zoals ze stonden. Kijk in de Sonos-app: kijk eerst bij { $other } of hij nog gegroepeerd is met { $room } en hoe hard hij staat, en dan bij { $room }.
@@ -1536,6 +1543,10 @@ rooms-pin-which = Zeg welke kamer je wilt vastzetten, bijvoorbeeld: sonostune pi
 rooms-unpin-which = Zeg welke kamer je wilt losmaken, bijvoorbeeld: sonostune unpin "Kitchen"
 # { $wanted } is the room name that was typed. { $rooms } is a list of room names.
 rooms-no-room = er is hier geen kamer die '{ $wanted }' heet. Kamers: { $rooms }
+# One room in a list of rooms to pick from, when another room has the same name. { $room } is the room's name, { $address } its address.
+rooms-listed-with-address = { $room } ({ $address })
+# Said after a list of rooms when two of them have the same name.
+rooms-same-name-note = Twee kamers hebben dezelfde naam. Gebruik het adres van de kamer die je bedoelt.
 # { $address } is the address of the speaker.
 rooms-cant-pin-address = { $address } heeft een naam die niet kan worden vastgezet. Geef de kamer een andere naam in de Sonos-app en probeer het opnieuw.
 rooms-cant-pin = Deze kamer heeft een naam die niet kan worden vastgezet. Geef de kamer een andere naam in de Sonos-app en probeer het opnieuw.
@@ -2835,7 +2846,7 @@ cli-profiles-hint = pas er een toe met: { $apply }    bewaar je eigen: { $save }
 # { $leader } is a room name.
 cli-plays-with = speelt samen met { $leader }
 
-cli-cant-see-rooms = Kon de andere kamers niet zien. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
+cli-cant-see-rooms = Kon de andere kamers niet vinden. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
 
 # { $room } is a room name.
 cli-tuning-asking = { $room } wordt om zijn kamerafstemming gevraagd. Er wordt niets op de speaker veranderd.

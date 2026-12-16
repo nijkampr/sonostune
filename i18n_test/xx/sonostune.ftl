@@ -235,7 +235,7 @@ window-leave-group = xx: leave group
 window-leave-group-tip = xx: Play on this room's own again.
 window-join = xx: join...
 window-join-tip = xx: Play together with another room.
-window-join-note = xx: plays what that room plays. A soundbar on the TV loses the TV sound until it leaves the group and you press TV.
+window-join-note = xx: plays what that room plays. If this room is the TV's soundbar, the TV goes silent while it plays with another room. To get it back, leave the group and choose TV in the Sonos app.
 window-move = xx: move music...
 window-move-tip = xx: Move what plays here to another room. It goes on there and stops here.
 window-move-note = xx: the music, the place in it and the volume go along. A room that plays something or is in another group can't take it.
@@ -257,6 +257,11 @@ window-rooms-paused = xx: Paused
 window-rooms-quiet = xx: Nothing playing
 # A room that does not answer. The other rooms stay usable.
 window-rooms-unreachable = xx: Can't reach
+# What the row of the room you control says about it (whole messages, one for each state).
+window-rooms-this-playing = xx: This room, playing
+window-rooms-this-paused = xx: This room, paused
+window-rooms-this-quiet = xx: This room, nothing playing
+window-rooms-this-unreachable = xx: This room, can't be reached
 # What a room that plays together with other rooms elsewhere shows. { $rooms } is the names of those rooms as a list, for example "Kitchen and Den".
 window-rooms-with = xx: With { $rooms }
 # What a screen reader says for a room that has the same name as another room. { $room } is the name, { $address } the speaker's address.
@@ -270,6 +275,8 @@ window-rooms-row-here-plain = xx: This is the room you control.
 # The text actions of the Rooms page. The ones that end in ... open a list of rooms to pick from.
 window-rooms-pause-all = xx: Pause everywhere
 window-rooms-resume-all = xx: Resume what I paused
+# Under Pause everywhere: what it does.
+window-rooms-pause-note = xx: Pauses every room that is playing. Rooms that play the TV or a line-in are left alone. Afterwards you can resume the rooms it paused.
 window-rooms-join = xx: Play together with...
 window-rooms-leave = xx: Leave the group
 window-rooms-move-here = xx: Move the music here from...
@@ -1483,7 +1490,7 @@ move-tv = xx: { $room } is playing the TV, and TV sound can't move to another ro
 move-line-in = xx: { $room } is playing from its line-in, and that sound can't move to another room. Nothing was changed.
 # { $command } is a command to type: keep it exactly as it is.
 move-target-grouped = xx: { $other } plays together with other rooms, so the music can't go there without breaking that group. Nothing was changed. Take { $other } out of its group first (in the window: leave group), or run: { $command }
-move-target-busy = xx: { $other } is playing something already, and moving the music there would stop it. Nothing was changed. Stop it first, then try again.
+move-target-busy = xx: { $other } is playing something already, and moving the music there would stop it. Nothing was changed. If nobody is listening there, pause it there first, then try again.
 # { $why } is the reason from the speaker.
 move-failed-back = xx: Couldn't move the music to { $other } ({ $why }). Both rooms are as they were.
 move-failed-stuck = xx: Couldn't move the music to { $other } ({ $why }), and couldn't put the rooms back as they were. Check the Sonos app: look at { $other } first, to see whether it is still grouped with { $room } and how loud it is, then at { $room }.
@@ -1537,6 +1544,10 @@ rooms-pin-which = xx: Say which room to pin, for example: sonostune pin "Kitchen
 rooms-unpin-which = xx: Say which room to unpin, for example: sonostune unpin "Kitchen"
 # { $wanted } is the room name that was typed. { $rooms } is a list of room names.
 rooms-no-room = xx: there's no room called '{ $wanted }' here. Rooms: { $rooms }
+# One room in a list of rooms to pick from, when another room has the same name. { $room } is the room's name, { $address } its address.
+rooms-listed-with-address = xx: { $room } ({ $address })
+# Said after a list of rooms when two of them have the same name.
+rooms-same-name-note = xx: Two rooms have the same name. Use the address of the one you mean.
 # { $address } is the address of the speaker.
 rooms-cant-pin-address = xx: { $address } has a name that can't be pinned. Rename the room in the Sonos app, then try again.
 rooms-cant-pin = xx: This room has a name that can't be pinned. Rename the room in the Sonos app, then try again.

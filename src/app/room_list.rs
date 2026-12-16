@@ -81,28 +81,37 @@ fn state_of(asked: crate::R<String>) -> RoomState {
     }
 }
 
-/// Look at every room of `rooms` (the whole house, this room among them). `sp` is this room's speaker, which also answers for the layout (read once);
-/// `open` opens the speaker of another room. The other rooms are asked at the same time, and one that has not answered when `look.limit` is up is
-/// marked as not reachable. A room that follows another shows what the room it follows is doing.
-pub fn glance(sp: &dyn Speaker, rooms: &[Player], open: &Opener, look: &Look) -> Vec<RoomLine> {
-    let started = Instant::now();
-    let me = sp.player();
-    // the same unit heard twice is one room; two rooms with the same name are two
-    let mut list: Vec<Player> = Vec::new();
-    for p in rooms {
-        if !list.iter().any(|q| q.uuid == p.uuid) {
-            list.push(p.clone());
+/// The rooms of the house as one reading of the layout said: each room and the unit that leads its group (None when the layout does not say).
+#[derive(Clone, Debug, Default)]
+pub struct Layout {
+    pub rooms: Vec<Player>,
+    pub leads: Vec<Option<String>>,
+}
+
+impl Layout {
+    /// The same unit heard twice is one room; two rooms with the same name are two. `leads` goes with `rooms`, one for each.
+    pub fn new(rooms: Vec<Player>, leads: Vec<Option<String>>) -> Layout {
+        let mut out = Layout::default();
+        for (i, p) in rooms.into_iter().enumerate() {
+            if !out.rooms.iter().any(|q| q.uuid == p.uuid) {
+                out.rooms.push(p);
+                out.leads.push(leads.get(i).cloned().flatten());
+            }
         }
+        out
     }
-    let ids: Vec<String> = list.iter().map(|p| p.uuid.clone()).collect();
-    let leads = sp.coordinators(&ids);
+}
+
+/// Look at every room of the layout (this room among them), all at the same time on threads of their own. Every room gets all of `look.limit`,
+/// counted from when the questions go out; one that has not answered by then is marked as not reachable. A room that follows another shows what
+/// the room it follows is doing. `open` opens the speaker of a room.
+pub fn glance(layout: &Layout, open: &Opener, look: &Look) -> Vec<RoomLine> {
+    let (list, leads) = (&layout.rooms, &layout.leads);
     let mut own: Vec<Option<RoomState>> = vec![None; list.len()];
     let (tx, rx) = channel();
     let mut waiting = 0;
     for (i, p) in list.iter().enumerate() {
-        if p.uuid == me.uuid {
-            own[i] = Some(state_of(sp.transport()));
-        } else if look.running.load(Ordering::SeqCst) >= look.cap {
+        if look.running.load(Ordering::SeqCst) >= look.cap {
             // too many are out already: this one is not asked, and says it did not answer
             own[i] = Some(RoomState::Unreachable);
         } else {
@@ -117,6 +126,7 @@ pub fn glance(sp: &dyn Speaker, rooms: &[Player], open: &Opener, look: &Look) ->
         }
     }
     drop(tx);
+    let started = Instant::now();
     while waiting > 0 {
         match rx.recv_timeout(look.limit.saturating_sub(started.elapsed())) {
             Ok((i, state)) => {
@@ -143,6 +153,20 @@ pub fn glance(sp: &dyn Speaker, rooms: &[Player], open: &Opener, look: &Look) ->
             RoomLine { room: p.clone(), state, with }
         })
         .collect()
+}
+
+/// The whole look: read the layout (one reading, which gets `layout_limit` and no more), then ask every room. None when the layout can't be read in time,
+/// or lists no room: the page keeps what it had and says it may be out of date.
+pub fn look_at_the_house(read_layout: impl FnOnce() -> crate::R<Layout> + Send + 'static, layout_limit: Duration, open: &Opener, look: &Look) -> Option<Vec<RoomLine>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(read_layout().ok());
+    });
+    let layout = rx.recv_timeout(layout_limit).ok()??;
+    if layout.rooms.is_empty() {
+        return None;
+    }
+    Some(glance(&layout, open, look))
 }
 
 /// A room of the house for the page: what the last look said about it, and whether it plays together with the room that is controlled.
@@ -271,6 +295,18 @@ mod tests {
         Look::new()
     }
 
+    /// The layout `sp` reports for these rooms, and a way to open every room: this room is `sp`, the others are what `other` makes.
+    fn layout_of(sp: &FakeSpeaker, rooms: &[Player]) -> Layout {
+        Layout::new(rooms.to_vec(), rooms.iter().map(|p| sp.coordinator_of(&p.uuid).ok()).collect())
+    }
+
+    fn run(sp: FakeSpeaker, rooms: &[Player], other: &Opener, look: &Look) -> Vec<RoomLine> {
+        let layout = layout_of(&sp, rooms);
+        let (sp, other) = (Arc::new(sp), other.clone());
+        let open: Opener = Arc::new(move |p| if p.uuid == ME { Box::new(sp.clone()) } else { other(p) });
+        glance(&layout, &open, look)
+    }
+
     fn me(transport: &str) -> FakeSpeaker {
         let sp = FakeSpeaker::new();
         sp.set_now(NowPlaying::default());
@@ -281,7 +317,7 @@ mod tests {
     #[test]
     fn every_room_says_whether_it_plays_pauses_or_has_nothing() {
         let sp = me("PLAYING");
-        let seen = glance(&sp, &rooms(), &(Arc::new(|player: Player| -> Box<dyn Speaker> {
+        let seen = run(sp, &rooms(), &(Arc::new(|player: Player| -> Box<dyn Speaker> {
             let other = FakeSpeaker::with_player(player.clone());
             other.edit(|s| s.transport = if player.room == "Kitchen" { "PAUSED_PLAYBACK".into() } else { "STOPPED".into() });
             Box::new(other)
@@ -292,14 +328,14 @@ mod tests {
 
     #[test]
     fn starting_up_counts_as_playing() {
-        let seen = glance(&me("TRANSITIONING"), &rooms()[..1], &transport_of("STOPPED"), &look());
+        let seen = run(me("TRANSITIONING"), &rooms()[..1], &transport_of("STOPPED"), &look());
         assert_eq!(seen[0].state, RoomState::Playing);
     }
 
     #[test]
     fn a_room_that_does_not_answer_is_marked_and_the_others_still_show() {
         let sp = me("PLAYING");
-        let seen = glance(&sp, &rooms(), &(Arc::new(|player: Player| -> Box<dyn Speaker> {
+        let seen = run(sp, &rooms(), &(Arc::new(|player: Player| -> Box<dyn Speaker> {
             let other = FakeSpeaker::with_player(player.clone());
             other.edit(|s| s.transport = "STOPPED".into());
             other.fail_transport(player.room == "Kitchen");
@@ -314,7 +350,7 @@ mod tests {
     fn this_room_not_answering_is_marked_too() {
         let sp = me("PLAYING");
         sp.fail_transport(true);
-        let seen = glance(&sp, &rooms(), &transport_of("PLAYING"), &look());
+        let seen = run(sp, &rooms(), &transport_of("PLAYING"), &look());
         assert_eq!(seen[0].state, RoomState::Unreachable);
         assert_eq!(seen[1].state, RoomState::Playing);
     }
@@ -324,7 +360,7 @@ mod tests {
         let sp = me("PAUSED_PLAYBACK");
         sp.set_coordinator("RINCON_K", ME);
         // Kitchen itself says "stopped": it follows Fake Room, which is paused
-        let seen = glance(&sp, &rooms(), &transport_of("STOPPED"), &look());
+        let seen = run(sp, &rooms(), &transport_of("STOPPED"), &look());
         assert_eq!(seen[0].with.iter().map(|q| q.room.as_str()).collect::<Vec<_>>(), ["Kitchen"]);
         assert_eq!(seen[1].with.iter().map(|q| q.room.as_str()).collect::<Vec<_>>(), ["Fake Room"]);
         assert!(seen[2].with.is_empty());
@@ -336,7 +372,7 @@ mod tests {
         let sp = me("PLAYING");
         sp.fail_transport(true);
         sp.set_coordinator("RINCON_K", ME);
-        let seen = glance(&sp, &rooms(), &transport_of("PAUSED_PLAYBACK"), &look());
+        let seen = run(sp, &rooms(), &transport_of("PAUSED_PLAYBACK"), &look());
         assert_eq!(seen[0].state, RoomState::Unreachable);
         assert_eq!(seen[1].state, RoomState::Paused);
     }
@@ -345,7 +381,7 @@ mod tests {
     fn a_layout_that_can_not_be_read_still_gives_every_room_its_state() {
         let sp = me("PLAYING");
         sp.fail_coordinator(true);
-        let seen = glance(&sp, &rooms(), &transport_of("PAUSED_PLAYBACK"), &look());
+        let seen = run(sp, &rooms(), &transport_of("PAUSED_PLAYBACK"), &look());
         assert!(seen.iter().all(|l| l.with.is_empty()));
         assert_eq!(seen[1].state, RoomState::Paused);
     }
@@ -356,7 +392,7 @@ mod tests {
         let mut all = rooms();
         all.push(p("Kitchen", "RINCON_K2"));
         all.push(p("Kitchen", "RINCON_K2"));
-        let seen = glance(&sp, &all, &transport_of("STOPPED"), &look());
+        let seen = run(sp, &all, &transport_of("STOPPED"), &look());
         assert_eq!(seen.iter().filter(|l| l.room.room == "Kitchen").map(|l| l.room.uuid.as_str()).collect::<Vec<_>>(), ["RINCON_K", "RINCON_K2"]);
         assert_eq!(seen.len(), 4);
     }
@@ -491,7 +527,7 @@ mod tests {
         all.extend([p("Dead 1", "RINCON_D1"), p("Dead 2", "RINCON_D2"), p("Slow", "RINCON_S")]);
         let look = Look { limit: Duration::from_millis(200), running: Arc::new(AtomicUsize::new(0)), cap: 16 };
         let began = Instant::now();
-        let seen = glance(&me("PLAYING"), &all, &slow("Slow", 1500), &look);
+        let seen = run(me("PLAYING"), &all, &slow("Slow", 1500), &look);
         assert!(began.elapsed() < Duration::from_millis(1200), "the look took {:?}", began.elapsed());
         let state = |room: &str| seen.iter().find(|l| l.room.room == room).unwrap().state;
         assert_eq!((state("Slow"), state("Dead 1"), state("Dead 2")), (RoomState::Unreachable, RoomState::Unreachable, RoomState::Unreachable));
@@ -512,7 +548,7 @@ mod tests {
             Box::new(other)
         });
         let began = Instant::now();
-        let seen = glance(&me("PLAYING"), &all, &opener, &look());
+        let seen = run(me("PLAYING"), &all, &opener, &look());
         assert!(began.elapsed() < Duration::from_millis(1200), "8 rooms of 300 ms took {:?}", began.elapsed());
         assert!(seen.iter().all(|l| l.state == RoomState::Playing));
     }
@@ -526,21 +562,101 @@ mod tests {
             std::thread::sleep(Duration::from_millis(600));
             Box::new(FakeSpeaker::with_player(player))
         });
-        let seen = glance(&me("PLAYING"), &all, &opener, &look);
+        let seen = run(me("PLAYING"), &all, &opener, &look);
         assert!(look.running.load(Ordering::SeqCst) <= 3, "{} out", look.running.load(Ordering::SeqCst));
         assert_eq!(seen.iter().filter(|l| l.state == RoomState::Unreachable).count(), 8, "every room but this one: three timed out, the rest were not asked");
         // a second look while the first has threads out starts none more, and nothing piles up
-        let again = glance(&me("PLAYING"), &all, &opener, &look);
+        let again = run(me("PLAYING"), &all, &opener, &look);
         assert!(look.running.load(Ordering::SeqCst) <= 3);
         assert_eq!(again.len(), 9);
         wait_until("every thread ends", || !look.busy());
     }
 
+    /// Opens this room slowly (it answers after `ms`), the others at once.
+    fn slow_me(ms: u64, transport: &'static str) -> Opener {
+        Arc::new(move |player| {
+            if player.uuid == ME {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
+            let s = FakeSpeaker::with_player(player);
+            s.edit(|s| s.transport = transport.into());
+            Box::new(s)
+        })
+    }
+
     #[test]
-    fn the_layout_is_read_once_for_all_rooms() {
+    fn this_room_answering_slowly_costs_the_other_rooms_nothing() {
         let sp = me("PLAYING");
-        let before = sp.layout_reads();
-        glance(&sp, &rooms(), &transport_of("STOPPED"), &look());
-        assert_eq!(sp.layout_reads() - before, 1, "one reading of the layout, not one per room");
+        let layout = layout_of(&sp, &rooms());
+        let look = Look { limit: Duration::from_millis(300), ..Look::new() };
+        let began = Instant::now();
+        let seen = glance(&layout, &slow_me(2000, "PLAYING"), &look);
+        assert!(began.elapsed() < Duration::from_millis(1500), "waited {:?}", began.elapsed());
+        assert_eq!(seen.iter().map(|l| l.state).collect::<Vec<_>>(), [RoomState::Unreachable, RoomState::Playing, RoomState::Playing], "only this room is not reachable");
+        wait_until("the slow thread ends", || !look.busy());
+    }
+
+    fn ok_layout() -> crate::R<Layout> {
+        Ok(Layout::new(rooms(), vec![None; 3]))
+    }
+
+    #[test]
+    fn a_layout_that_comes_in_time_is_looked_at() {
+        let seen = look_at_the_house(ok_layout, Duration::from_secs(2), &transport_of("PLAYING"), &look()).expect("a look");
+        assert_eq!(seen.len(), 3);
+        assert!(seen.iter().all(|l| l.state == RoomState::Playing));
+    }
+
+    #[test]
+    fn a_layout_that_fails_is_a_failed_look_and_no_room_is_asked() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let a = asked.clone();
+        let open: Opener = Arc::new(move |p| {
+            a.fetch_add(1, Ordering::SeqCst);
+            Box::new(FakeSpeaker::with_player(p))
+        });
+        assert!(look_at_the_house(|| Err("GetZoneGroupState failed".into()), Duration::from_secs(2), &open, &look()).is_none());
+        assert!(look_at_the_house(|| Ok(Layout::default()), Duration::from_secs(2), &open, &look()).is_none(), "a layout without rooms says nothing");
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_layout_that_takes_too_long_is_a_failed_look_at_its_own_limit() {
+        let began = Instant::now();
+        let seen = look_at_the_house(
+            || {
+                std::thread::sleep(Duration::from_millis(1500));
+                ok_layout()
+            },
+            Duration::from_millis(150),
+            &transport_of("PLAYING"),
+            &look(),
+        );
+        assert!(seen.is_none());
+        assert!(began.elapsed() < Duration::from_millis(1000), "gave up after {:?}", began.elapsed());
+    }
+
+    #[test]
+    fn every_room_gets_its_full_time_counted_from_when_the_questions_go_out() {
+        // the layout took most of its limit; the rooms still have all of theirs
+        let began = Instant::now();
+        let look = Look { limit: Duration::from_millis(600), ..Look::new() };
+        let slow: Opener = Arc::new(|player| {
+            std::thread::sleep(Duration::from_millis(450));
+            let s = FakeSpeaker::with_player(player);
+            s.edit(|s| s.transport = "PLAYING".into());
+            Box::new(s)
+        });
+        let seen = look_at_the_house(
+            || {
+                std::thread::sleep(Duration::from_millis(400));
+                ok_layout()
+            },
+            Duration::from_millis(1000),
+            &slow,
+            &look,
+        )
+        .expect("a look");
+        assert!(seen.iter().all(|l| l.state == RoomState::Playing), "{seen:?} after {:?}", began.elapsed());
     }
 }

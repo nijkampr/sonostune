@@ -88,11 +88,6 @@ pub trait Speaker: Send + Sync {
     /// (that room's own unit when it is alone), asked fresh. Any speaker can
     /// answer: every one reports the layout of the whole house.
     fn coordinator_of(&self, uuid: &str) -> R<String>;
-    /// `coordinator_of` for several rooms from one reading of the layout (None for a room that is not in it, or when the layout can't be read).
-    /// A speaker that can read the layout once overrides this; the default asks once per room.
-    fn coordinators(&self, uuids: &[String]) -> Vec<Option<String>> {
-        uuids.iter().map(|u| self.coordinator_of(u).ok()).collect()
-    }
     /// Every room's main player, from the room layout this speaker reports,
     /// asked fresh. Much quicker than searching the network. Fails when it can't tell.
     fn layout_rooms(&self) -> R<Vec<Player>> {

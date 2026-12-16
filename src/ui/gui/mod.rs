@@ -725,11 +725,13 @@ impl App {
                     next = Some(search(&ctx, wanted, false));
                 }
             }
-            Phase::Ready(s) => match s.ui(ui) {
-                Some(Leave::SwitchRoom) => next = Some(search(&ctx, None, true)),
-                Some(Leave::Room(p)) => chosen = Some(p),
-                None => {}
-            },
+            Phase::Ready(s) => {
+                let (search_again, picked) = after_leave(s.ui(ui));
+                if search_again {
+                    next = Some(search(&ctx, None, true));
+                }
+                chosen = picked;
+            }
             }
         });
         if start_demo {
@@ -765,6 +767,15 @@ impl App {
             Phase::Searching(_) => false,
         };
         self.shot.tick(&ctx, ready);
+    }
+}
+
+/// What the window does when a room's page asks to leave: whether to search for rooms again, and the room to control instead.
+pub(crate) fn after_leave(leave: Option<Leave>) -> (bool, Option<Player>) {
+    match leave {
+        Some(Leave::SwitchRoom) => (true, None),
+        Some(Leave::Room(p)) => (false, Some(p)),
+        None => (false, None),
     }
 }
 

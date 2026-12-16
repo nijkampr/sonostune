@@ -13,11 +13,11 @@ use crate::domain::now::clean_text;
 use crate::domain::player::{find_room, Found};
 use crate::domain::ceiling;
 use crate::domain::{Play, Player, Source};
-use crate::i18n::{list_comma, msg};
+use crate::i18n::msg;
 use crate::R;
 use std::time::Duration;
 
-use super::connect::several_called;
+use super::connect::{noted, pick_list, several_called};
 
 /// Move what the room of `sp` plays to the room called `target`. `rooms` is every room on the network.
 /// The room that gets the music is never taken above its own volume ceiling (from `store`). A ceilings file that can't
@@ -84,19 +84,19 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let mine = clean_text(&me.room);
     // a room that has this room's name is another room (two speakers can be called the same): only its id or address picks it
     let others: Vec<Player> = rooms.iter().filter(|p| p.uuid != me.uuid).cloned().collect();
-    let list = || list_comma(&others.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>());
+    let (list, twins) = pick_list(rooms, me);
     let wanted = target.trim();
     if wanted.is_empty() {
-        return Err(msg!("move-say-which", rooms = list()).into());
+        return Err(noted(msg!("move-say-which", rooms = list.as_str()), twins).into());
     }
     if wanted.eq_ignore_ascii_case(me.room.trim()) && !others.iter().any(|p| p.uuid == wanted || p.address == wanted) {
-        return Err(msg!("move-itself", room = mine.as_str(), rooms = list()).into());
+        return Err(noted(msg!("move-itself", room = mine.as_str(), rooms = list.as_str()), twins).into());
     }
     let to = match find_room(&others, wanted) {
         Found::One(p) => p.clone(),
         Found::Several(same) => return Err(several_called(wanted, &same)),
         Found::Nobody => {
-            return Err(if others.is_empty() { msg!("move-no-other-room", wanted = wanted) } else { msg!("rooms-no-room", wanted = wanted, rooms = list()) }.into());
+            return Err(if others.is_empty() { msg!("move-no-other-room", wanted = wanted) } else { noted(msg!("rooms-no-room", wanted = wanted, rooms = list.as_str()), twins) }.into());
         }
     };
     let theirs = clean_text(&to.room);
@@ -570,6 +570,19 @@ mod tests {
     }
 
     #[test]
+    fn the_rooms_to_move_to_leave_this_room_out_and_a_twin_shows_its_address() {
+        let sp = house(Source::Queue);
+        let e = go(&sp, "").unwrap_err().to_string();
+        assert!(e.ends_with("Rooms: Kitchen, Office") && !e.contains("same name"), "{e}");
+        let mut all = rooms();
+        all.push(p("Fake Room", "RINCON_F2"));
+        for target in ["", "fake room", "Garage"] {
+            let e = move_with(&sp, &all, &|_| None, &quiet, target, &MemStore::default(), fast(3), false).unwrap_err().to_string();
+            assert!(e.contains("Fake Room (192.0.2.9)") && e.contains("same name") && e.contains("address"), "{target:?}: {e}");
+        }
+    }
+
+    #[test]
     fn a_room_with_the_same_name_as_this_one_is_another_room_and_an_id_picks_it() {
         let sp = house(Source::Queue);
         let mut all = rooms();
@@ -609,8 +622,22 @@ mod tests {
             Box::new(other)
         };
         let e = move_music(&sp, &rooms(), &|_| None, &busy, "Kitchen", &MemStore::default(), false).unwrap_err().to_string();
-        assert!(e.contains("Kitchen is playing something already") && e.contains("Nothing was changed"), "{e}");
+        assert!(e.contains("Kitchen is playing something already") && e.contains("Nothing was changed") && e.contains("pause it there first"), "{e}");
         assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn a_target_that_is_paused_is_enough_for_a_move_and_one_that_plays_is_not() {
+        for (state, moves) in [(Play::Paused, true), (Play::Stopped, true), (Play::Playing, false)] {
+            let sp = house(Source::Queue);
+            let target = move |player: Player| -> Box<dyn Speaker> {
+                let other = FakeSpeaker::with_player(player);
+                other.set_now(NowPlaying { source: Source::Radio, state, ..NowPlaying::default() });
+                Box::new(other)
+            };
+            let said = move_with(&sp, &rooms(), &|_| None, &target, "Kitchen", &MemStore::default(), fast(17), false);
+            assert_eq!(said.is_ok(), moves, "{state:?}: {:?}", said.err().map(|e| e.to_string()));
+        }
     }
 
     #[test]

@@ -2210,3 +2210,71 @@ fn fold_between_rows() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+/// The demo has one made-up room: Rooms has nothing to pause everywhere there, until a second room is known.
+#[test]
+fn the_rooms_page_of_the_demo_offers_pause_everywhere_only_with_a_second_room() {
+    in_a_copy_of_the_program("the_rooms_page_of_the_demo_offers_pause_everywhere_only_with_a_second_room", pause_everywhere_in_the_demo);
+}
+
+fn pause_everywhere_in_the_demo() {
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Rooms);
+    let window = narrow::Window::new();
+    let said = |app: &mut super::App, others: &[&str]| {
+        let mut text = String::new();
+        for _ in 0..8 {
+            session_of(app).pretend_rooms(others, &[]);
+            super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+            text = window.frame_in(360.0, 780.0, vec![], &mut |ui| app.draw(ui)).text;
+        }
+        text
+    };
+    let alone = said(&mut app, &[]);
+    assert!(alone.contains("Rooms") || alone.to_lowercase().contains("rooms"), "the page is drawn: {alone}");
+    assert!(!alone.contains("Pause everywhere"), "alone in the demo: {alone}");
+    let two = said(&mut app, &["Kitchen"]);
+    assert!(two.contains("Pause everywhere"), "with a second room: {two}");
+}
+
+/// What a press on the Rooms page does in the window, through the whole chain: a tap on another room controls it, and "Look again" looks.
+#[test]
+fn a_tap_on_another_room_controls_it_and_look_again_looks() {
+    in_a_copy_of_the_program("a_tap_on_another_room_controls_it_and_look_again_looks", taps_on_the_rooms_page);
+}
+
+fn taps_on_the_rooms_page() {
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).open_screen(Screen::Rooms);
+    let window = narrow::Window::new();
+    window.context().enable_accesskit();
+    let (w, h) = (360.0, 780.0);
+    let tap = |app: &mut super::App, others: &[&str], name: &str| -> bool {
+        session_of(app).pretend_rooms(others, &[]);
+        super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut frame = window.frame_in(w, h, vec![], &mut |ui| app.draw(ui));
+        for _ in 0..3 {
+            session_of(app).pretend_rooms(others, &[]);
+            frame = window.frame_in(w, h, vec![], &mut |ui| app.draw(ui));
+        }
+        let Some(b) = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.starts_with(name))).and_then(|n| n.bounds()) else { return false };
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            session_of(app).pretend_rooms(others, &[]);
+            window.frame_in(w, h, events, &mut |ui| app.draw(ui));
+        }
+        true
+    };
+    assert_eq!(session_of(&mut app).rooms_looks_asked(), 0);
+    assert!(tap(&mut app, &[], "Look again"), "Look again is on the page when this room is alone");
+    assert_eq!(session_of(&mut app).rooms_looks_asked(), 1, "a tap on Look again asked for a look");
+    assert_eq!(session_of(&mut app).screen(), Screen::Rooms);
+    assert!(tap(&mut app, &["Kitchen"], "Kitchen"), "the other room is a row");
+    // the demo has one made-up speaker, so the name stays: a new session is what shows the room was switched (it starts on Playing)
+    assert_eq!(session_of(&mut app).screen(), Screen::Playing, "a tap on its row started a session for that room, which opens on Playing");
+}
