@@ -38,6 +38,8 @@ Download the file for your computer from the [latest release](https://github.com
 sudo apt install libasound2 libgtk-3-0 libxkbcommon0
 ```
 
+**Phone.** There is no phone app in the release yet. An Android test build exists for people who want to try it, and it has only been run on an emulator. See [The phone](docs/phone.md).
+
 **Firewall.** Playing a file from your computer and live updates need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. [Troubleshooting](docs/troubleshooting.md#the-firewall) has the steps for each system.
 
 To check that your download is whole, to build sonostune yourself, or to see if a newer version is out (the **check for a new version** button, or `sonostune version --check`), see [Install and build](docs/install.md). What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
@@ -61,11 +63,11 @@ If nothing is found, check these:
 
 ## The window
 
-<p align="center"><img src="docs/images/window-top.png" alt="The sonostune window on a demo speaker: the card for what plays, volume and sound sliders" width="360"> <img src="docs/images/window-phone.png" alt="The phone layout of the window: one room at a time, with now playing and volume" width="270"></p>
+<p align="center"><img src="docs/images/window-top.png" alt="The sonostune window on a demo speaker: the card for what plays, volume and sound sliders" width="360"> <img src="docs/images/window-phone.png" alt="The phone layout, Playing: a large cover, previous, pause and next, a volume slider and four profile buttons, with a bar for Playing, Sound, Sleep and More at the bottom" width="190"> <img src="docs/images/window-phone-sound.png" alt="The phone layout, Sound: the four profiles and sliders for sub, bass, treble and height, each with a minus and a plus" width="190"></p>
 
 The pictures are from the demo, a made-up speaker.
 
-The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. A window narrower than 600 points shows one screen at a time, which is what the phone layout uses. [The window](docs/window.md) goes through each part. sonostune speaks English and Dutch and starts in your computer's language: [Language](docs/window.md#language).
+The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. A window narrower than 600 points shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More. That is the phone layout, and [The phone](docs/phone.md) has a picture of each screen. [The window](docs/window.md) goes through each part. sonostune speaks English and Dutch and starts in your computer's language: [Language](docs/window.md#language).
 
 ## The command line
 
@@ -123,7 +125,7 @@ All of it is in [Troubleshooting](docs/troubleshooting.md).
 - [Safety, backups and your files](docs/safety.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Scripts and home automation](docs/scripts.md) (`--json` and the stream of changes)
-- [The phone (Android test build)](docs/phone.md). There is no phone app to install yet.
+- [The phone (Android test build)](docs/phone.md). There is no phone app to install yet. The test build has run on an Android emulator, not on a real phone.
 - [Roadmap and known limitations](docs/roadmap.md)
 - Research notes: [how Trueplay stores a tuning](docs/trueplay-reverse-engineering.md)
 - [For developers](docs/developers.md), and `AGENTS.md` for working on the code

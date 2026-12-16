@@ -62,7 +62,7 @@
 **Next**
 
 - **Phase two: our own room tuning, favourites and streaming search** ([#51](https://github.com/nijkampr/sonostune/issues/51)). `tuning save` only reads and keeps what the speaker reports today. The next step is to learn from real files what they hold.
-- **An Android app you can install** ([#5](https://github.com/nijkampr/sonostune/issues/5)). The test build does a lot already (see Done), including the screens for favourites, the sleep timer, alarms and the queue, but there is still no phone app to install: it is for trying things out (see [The phone](phone.md)). No iPhone version: Apple charges a yearly fee for that.
+- **An Android app you can install** ([#5](https://github.com/nijkampr/sonostune/issues/5)). The test build does a lot already (see Done), including the screens for favourites, the sleep timer, alarms and the queue, but there is still no phone app to install: it is for trying things out, and it has only run on an Android emulator, not on a real phone (see [The phone](phone.md)). No iPhone version: Apple charges a yearly fee for that.
 - **A small remote in the tray or menu bar, and the media keys** ([#144](https://github.com/nijkampr/sonostune/issues/144)).
 - **Battery level for Move and Roam** ([#139](https://github.com/nijkampr/sonostune/issues/139)).
 - **Front left and right speakers** ([#92](https://github.com/nijkampr/sonostune/issues/92)). Research first, to see what the speaker lets us read and set.

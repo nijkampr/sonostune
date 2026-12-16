@@ -41,8 +41,8 @@ Choices made for this spike:
 ## What works, and what is unknown
 
 - Works: the library builds and the APK is produced by the android-spike workflow.
-- Not tried yet, so unknown: everything in the list below, on a real phone.
-- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it, up to 1.5 for the layout; the text takes the rest. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. With `SONOSTUNE_SHOT` the window can be 360 wide (otherwise 400 at the least), and `SONOSTUNE_TEXT_SIZE=2` draws it at the largest text size (0.8 to 2, the value Java passes; only with `SONOSTUNE_SHOT`). Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles. Measuring is there since [#38] (see below).
+- Tested on an emulator only (API 34 and 36, by the android-e2e workflow). Not tried yet, so unknown: everything in the list below, on a real phone.
+- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More, a small player over the bar, and 48 point touch targets (the pictures are in [docs/phone.md](../docs/phone.md)). Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it, up to 1.5 for the layout; the text takes the rest. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. With `SONOSTUNE_SHOT` the window can be 360 wide (otherwise 400 at the least), and `SONOSTUNE_TEXT_SIZE=2` draws it at the largest text size (0.8 to 2, the value Java passes; only with `SONOSTUNE_SHOT`). The queue and Rooms open from Playing. Alarms, favourites, automatic profiles, saying something, language, the system check and measuring are pages under More.
 - Not built on purpose: picking files.
   Expect a short search (see "Finding speakers" below), then either the speakers or a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.
@@ -221,7 +221,7 @@ Not verified (needs a phone): that an inexact alarm really arrives within an hou
 
 Write pass or fail for each step on [#88]. This changes the speaker: say before you start.
 
-1. Open the app, find the speaker (it is remembered), and open **Clock rules** on the room screen. Add a rule for about 5 minutes from now, to 10 minutes later (for example 21:00 to 21:10, **Late**).
+1. Open the app, find the speaker (it is remembered), and open **Automatic profiles** under **More**, where the clock rules are. Add a rule for about 5 minutes from now, to 10 minutes later (for example 21:00 to 21:10, **Late**).
 2. The first time, the question for "Alarms & reminders" appears with the reason. Allow it. (To see the other path, say **Not now**: the screen must say rules can run up to an hour late.)
 3. Close the app (swipe it away) and lock the phone. At 21:00, within a few minutes, the speaker switches to Late. Write down how late it was.
 4. At 21:10 the sound is back as it was.
@@ -335,7 +335,7 @@ Check on a phone (write pass or fail on [#40]):
 
 ## Measuring with the phone's microphone ([#38])
 
-The room screen shows the measure section. All the logic is in Rust and tested on any computer; Java holds only what Android owns.
+**Measure the room** under **More** opens the measure section. All the logic is in Rust and tested on any computer; Java holds only what Android owns.
 
 - **The microphone.** The Rust side opens it with cpal, whose Android host is AAudio (the NDK's audio API). The name shown before measuring comes from Java, because AAudio's default input is just "default": `MicInput.pick` reads Android's list of inputs and says builtin, headset or usb, and the window words it (`src/app/phone_mic.rs`). cpal does not set an input preset, so the system's default applies. Whether a phone adds noise reduction or automatic gain to it is unverified. The test without a change shows what it does to a result.
 - **The permission** (`RECORD_AUDIO`). `MicPermission` holds the rules (JUnit: `MicPermissionTest`): at most two no's, a "don't ask again" counts as the last, a yes starts over. `MicAccess` asks, counts the no's in the app's own preferences (`microphone`) and opens the settings page. The Rust side polls the answer, since the question is the system's own dialog. The reason, the no message and the settings help are Rust messages (`mic-phone-*`).
@@ -348,7 +348,7 @@ The room screen shows the measure section. All the logic is in Rust and tested o
 
 Noise needs your OK each time. Write each result on [#38].
 
-1. Open the room screen. Tap measure. Before the noise card lets you play, the reason is shown and the button says allow the microphone. Pass: nothing plays yet.
+1. Open **More**, then **Measure the room**. Tap measure. Before the noise card lets you play, the reason is shown and the button says allow the microphone. Pass: nothing plays yet.
 2. Say no. Pass: the message says what you lose, and the button asks again. Say no again. Pass: the button now opens the phone's settings and the message says where to switch the microphone on.
 3. Switch it on in the settings, come back. Pass: the card shows "Microphone: ..." and "play the noise" works. Keep the volume where it is (it is capped at 40).
 4. Plug in a headset with a microphone, look again. Pass: the name changes to the headset's.
