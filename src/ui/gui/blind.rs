@@ -499,6 +499,8 @@ impl Blind {
     /// While the test goes: the letters, the answer, and what to do when the music stops or the reveal is up.
     /// A test that runs, on the phone: the page is only the test. Its heading, then the round and the buttons, each as wide as it can be.
     pub fn phone_running_ui(&mut self, ui: &mut egui::Ui) {
+        // no way back while it runs: Back is the phone's own and leaving stops the test (see app::leave), so no arrow is drawn
+        super::phone_chrome::set_back(ui.ctx(), None);
         super::phone_chrome::screen_title(ui, &msg!("window-section-blind"));
         ui.add_space(8.0);
         self.going_ui(ui, true);

@@ -5423,8 +5423,8 @@ check-hint-address-phone = { "  * " }Of geef het adres van de speaker, bijvoorbe
 # The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
 window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }. Een afspeellijst of een album vervangt de wachtrij, en vraagt eerst als er nummers in de wachtrij staan.
 
-# The line at the top of More when the speaker can't be reached. The rows that need the speaker are dimmed until it is back.
-window-phone-more-lost = We kunnen de speaker nu niet bereiken. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit. De gedimde rijen werken weer zodra hij terug is.
+# The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
+window-phone-more-lost = De gedimde rijen werken weer zodra de speaker terug is.
 
 # The line of a running blind test on the phone. { $round } is the round, { $rounds } how many there are.
 window-phone-blind-round = Ronde { $round } van { $rounds }. Druk op A of B om het te horen en kies daarna wat je mooier vindt.

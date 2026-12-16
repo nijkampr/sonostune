@@ -26,7 +26,7 @@ impl Session {
         let demo = crate::adapters::demo::active() && !self.looks.iter().any(|l| l == "phone");
         let offer = phone::Offer { favourites: !demo, automatic: true, measure: cfg!(feature = "measure"), language: !demo };
         let facts = self.more_facts();
-        // the speaker is gone: say so once, at the top, and that the dimmed rows come back with it
+        // the speaker is gone: the line above the page says so (`window-lost`); this one says that the dimmed rows come back with it
         if self.lost.is_some() {
             ui.add(egui::Label::new(prose_sized(msg!("window-phone-more-lost"), 12.0).color(PAPER)).wrap());
             ui.add_space(8.0);

@@ -5342,8 +5342,8 @@ check-hint-address-phone = { "  * " }xx: Or give the speaker's address, for exam
 # The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
 window-phone-favourites-intro = xx: Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs.
 
-# The line at the top of More when the speaker can't be reached. The rows that need the speaker are dimmed until it is back.
-window-phone-more-lost = xx: We can't reach the speaker right now. Check that it's on and on the same Wi-Fi. The dimmed rows work again when it is back.
+# The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
+window-phone-more-lost = xx: The dimmed rows work again when the speaker is back.
 
 # The line of a running blind test on the phone. { $round } is the round, { $rounds } how many there are.
 window-phone-blind-round = xx: Round { $round } of { $rounds }. Press A or B to hear it, then say which you like.

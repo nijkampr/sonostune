@@ -1882,6 +1882,10 @@ impl Session {
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `own` gives the window profiles of its own, which the demo does not keep, and `ask`
     /// puts up the question about removing the first of them.
     fn for_a_picture(&mut self) {
+        // `lost`: the speaker can't be reached (the rows that need it are dimmed); set again each frame, as a read that works would clear it
+        if self.looks.iter().any(|l| l == "lost") && self.state.is_some() {
+            self.lost.get_or_insert(super::Trouble { why: "the speaker is not there".into(), upnp_off: false, not_found: false, details: None });
+        }
         self.strip.for_a_picture(&self.looks);
         self.queue_panel.for_a_picture(&self.looks);
         self.alarms.for_a_picture(&self.looks);
