@@ -38,7 +38,7 @@ Download the file for your computer from the [latest release](https://github.com
 sudo apt install libasound2 libgtk-3-0 libxkbcommon0
 ```
 
-**Phone.** There is no phone app in the release yet. An Android test build exists for people who want to try it. Its new screens have been tested on an emulator and not yet on a real phone. See [The phone](docs/phone.md).
+**Phone.** There is no phone app in the release yet. An Android test build exists, but you have to make it yourself, with tools for programmers. Its new screens have been tested on an emulator and not yet on a real phone. See [The phone](docs/phone.md).
 
 **Firewall.** Playing a file from your computer and live updates need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. [Troubleshooting](docs/troubleshooting.md#the-firewall) has the steps for each system.
 
@@ -67,7 +67,7 @@ If nothing is found, check these:
 
 The pictures are from the demo, a made-up speaker.
 
-The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. A window narrower than 600 points shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More. That is the phone layout, and [The phone](docs/phone.md) has a picture of each screen. [The window](docs/window.md) goes through each part. sonostune speaks English and Dutch and starts in your computer's language: [Language](docs/window.md#language).
+The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. A window narrower than 600 points shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More. That is the phone layout, and [The phone](docs/phone.md) has pictures of the main screens. [The window](docs/window.md) goes through each part. sonostune speaks English and Dutch and starts in your computer's language: [Language](docs/window.md#language).
 
 ## The command line
 

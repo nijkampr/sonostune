@@ -2,11 +2,11 @@
 
 There is no phone app to install from a store or from a release yet. There is a test build: the same program as on a computer, with a layout made for a phone screen. It is for trying things out. The technical notes are in [android/README.md](../android/README.md).
 
-**The new screens are tested on an emulator, not yet on a real phone.** The test build runs in an Android emulator on GitHub (Android 14 and Android 16, API 34 and 36) after every push to main, against a made-up speaker. An earlier build was tried on a real phone in December 2026, and what went wrong there is why the screens were made again. The new ones still need that check, above all for what only a phone shows: the camera hole, NFC, the microphone, the lock screen player and battery use. Expect rough edges and tell us about them in an [issue](https://github.com/nijkampr/sonostune/issues).
+**The new screens are tested on an emulator, not yet on a real phone.** The test build runs in an Android emulator on GitHub (Android 14 and Android 16, API 34 and 36) after every push to main, against a made-up speaker. An earlier build was tried on a real phone in December 2026, and what went wrong there is why the screens were made again. The new ones still need that check, above all for what only a phone shows: the camera hole, NFC tags (stickers you tap with the phone), the microphone, the player on the lock screen and battery use. If you try it and something is off, tell us in an [issue](https://github.com/nijkampr/sonostune/issues).
 
 ## Getting the test build
 
-The release page has no phone file. The test build is made by hand: a person with write access to the repository runs the **android-spike** workflow in the Actions tab, downloads the APK it makes (kept for 14 days) and puts it on a phone with `adb`, a small tool for a cable. It needs Android 8 or newer. The steps are in [Get the APK](../android/README.md#get-the-apk). The file is signed with a throwaway key and Android will warn about it, because it does not come from a store.
+You can't download this one yet: the release page has no phone file. The steps below are for people who are used to building software. The test build is made by hand: a person with write access to the repository runs the **android-spike** workflow in the Actions tab, downloads the APK it makes (kept for 14 days) and puts it on a phone with `adb`, a small tool for a cable. It needs Android 8 or newer. The steps are in [Get the APK](../android/README.md#get-the-apk). The file is signed with a throwaway key and Android will warn about it, because it does not come from a store.
 
 ## The screens
 
@@ -19,7 +19,7 @@ Four places in a bar at the bottom: **Playing**, **Sound**, **Sleep** and **More
 - **Playing** is the song, the buttons, the volume and your profiles. A profile tap says what changed, with **Undo**.
 - **Sound** has every sound setting, your profiles, and the volume limits. **Undo** is always at the top right.
 - **Sleep** is the sleep timer and the fade.
-- **More** is a list. Under it are pages for Rooms, Alarms, Favourites, Say something, Automatic profiles, Language, Check my system and Measure the room. Back goes one page back. The queue opens from the button at the top right of Playing.
+- **More** is a list. Under it are pages for Rooms, Alarms, Favourites, Say something, Automatic profiles, Language, Check my system and Measure the room. The demo has no favourites and no language choice, so those two rows are missing from the picture. **Say something** does not work on Android yet: its button is dimmed and the page says why. Back goes one page back. The queue opens from the button at the top right of Playing.
 - **The small player** sits above the bar on every screen except Playing. It shows the song and a pause or play button. A tap beside the button opens Playing.
 - **Rooms** lists every room with what it is doing, and has the actions for playing together, moving music and pausing everywhere.
 - **Questions first.** Anything that can't be undone asks before it goes: removing a profile, an alarm, a rule, or a track from the queue. Pause everywhere is one tap with no question, and Resume puts back what it paused.
