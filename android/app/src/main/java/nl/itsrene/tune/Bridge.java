@@ -157,7 +157,7 @@ final class Bridge {
         return Speech.begin(text, language, path);
     }
 
-    /** A {@link SpeechRules} number: working, ready, no voice data, failed. */
+    /** A {@link SpeechRules} number: working, ready, no voice data, failed, no such language. */
     static int speechState() {
         return Speech.state();
     }

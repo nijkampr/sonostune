@@ -37,8 +37,8 @@ impl Progress {
 pub trait PhoneVoice: Send + Sync {
     /// Is a text to speech engine installed? Cheap: the window asks while it draws.
     fn engine(&self) -> bool;
-    /// Start turning `text` into a sound file at `file`, in `language` (a tag such as `nl`; the phone's own language and the
-    /// engine's default come after it). False: it could not even start. The answer comes through [`PhoneVoice::progress`].
+    /// Start turning `text` into a sound file at `file`, in `language` (a tag such as `nl`; no other language
+    /// is tried, see [`Progress`] for what comes back then). False: it could not even start. The answer comes through [`PhoneVoice::progress`].
     fn begin(&self, text: &str, language: &str, file: &Path) -> bool;
     /// How the message started by the last `begin` is going.
     fn progress(&self) -> Progress;
