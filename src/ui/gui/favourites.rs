@@ -126,13 +126,22 @@ impl Favourites {
         if gone && !std::mem::replace(&mut self.ended, true) {
             notes.push(Err(super::worker_gone()));
         }
-        for s in self.said_rx.try_iter() {
+        let said: Vec<Said> = self.said_rx.try_iter().collect();
+        for s in said {
             match s {
                 Said::Note(n) => notes.push(n),
-                Said::Ask(e, n) => self.ask = Some((e, n)),
+                Said::Ask(e, n) => self.take_ask(e, n),
             }
         }
         notes
+    }
+
+    /// A question from the worker. One is asked at a time: while one waits, another is dropped, so the answer is always about the favourite
+    /// that was asked about and never about a later tap.
+    fn take_ask(&mut self, e: Box<Entry>, n: Replacing) {
+        if self.ask.is_none() {
+            self.ask = Some((e, n));
+        }
     }
 
     /// The phone's page under its heading: each favourite is a name with its kind under it and Play at the right, so a stray thumb on the name
@@ -412,6 +421,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_ne!(sp.queue().len(), 3, "the queue was replaced");
+    }
+
+    #[test]
+    fn a_second_question_while_one_is_open_is_dropped_so_the_answer_plays_the_first() {
+        let (_sp, mut f) = read(vec![radio(0)]);
+        let named = |n: usize, title: &str| Box::new(Entry { title: title.into(), ..radio(n) });
+        let r = || Replacing { room: "Den".into(), tracks: 3 };
+        f.take_ask(named(1, "Aaa"), r());
+        f.take_ask(named(2, "Bbb"), r());
+        assert_eq!(f.ask.as_ref().map(|(e, _)| e.title.as_str()), Some("Aaa"), "the question stays about the first");
+        // keeping plays nothing and clears it; a later question is taken again
+        f.answer(Some(false), None);
+        assert!(f.ask.is_none());
+        f.take_ask(named(2, "Bbb"), r());
+        assert_eq!(f.ask.as_ref().map(|(e, _)| e.title.as_str()), Some("Bbb"));
     }
 
     #[test]

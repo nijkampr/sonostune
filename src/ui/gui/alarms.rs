@@ -414,9 +414,14 @@ impl Alarms {
         said
     }
 
-    /// How many alarms are on, once they are read.
-    pub fn on_count(&self) -> Option<usize> {
-        self.listing.as_ref().map(|l| l.rows.iter().filter(|r| r.alarm.enabled).count())
+    /// How many alarms are on and how many there are, once they are read.
+    pub fn counts(&self) -> Option<(usize, usize)> {
+        self.listing.as_ref().map(|l| (l.rows.iter().filter(|r| r.alarm.enabled).count(), l.rows.len()))
+    }
+
+    /// More is on the screen: its count of alarms is read again at the pace of the Alarms page, and not while neither is shown.
+    pub fn count_is_drawn(&mut self) {
+        self.shown.drawn();
     }
 
     /// Is the question about removing an alarm up? Back closes it (the answer is Keep).
@@ -715,6 +720,37 @@ mod tests {
     }
 
     #[test]
+    fn the_question_is_about_the_alarm_that_was_tapped_even_when_the_list_moves_under_it() {
+        let (sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8), alarm("3", 9)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        // the second Remove on the page is the second alarm's
+        let mut removes: Vec<egui::Pos2> = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case("remove")).map(|(r, _)| r.center()).collect();
+        removes.sort_by(|x, y| x.y.total_cmp(&y.y));
+        assert_eq!(removes.len(), 3);
+        window.tap(removes[1], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(a.question_open());
+        // another device removes the first alarm while the question is open, and the list is read again
+        sp.edit_alarms(|all| all.retain(|x| x.id != "1"));
+        let _ = a.job_tx.send(Job::Look);
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 2));
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| {
+            a.phone_ui(ui);
+        });
+        let yes = asked.words.iter().rfind(|(_, t)| t.eq_ignore_ascii_case("remove")).unwrap().0.center();
+        window.tap(yes, &mut |ui| {
+            a.phone_ui(ui);
+        });
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
+        let left: Vec<String> = sp.stored_alarms().into_iter().map(|x| x.id).collect();
+        assert_eq!(left, ["3"], "only the alarm that was asked about is gone");
+    }
+
+    #[test]
     fn the_phone_offers_the_other_rooms_and_they_go_with_the_new_alarm() {
         let (_sp, mut a) = read(Vec::new());
         a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()] });
@@ -826,14 +862,38 @@ mod tests {
     }
 
     #[test]
-    fn how_many_alarms_are_on_is_none_until_they_are_read_and_counts_only_the_ones_that_are_on() {
+    fn how_many_alarms_are_on_and_there_are_is_none_until_they_are_read_and_counts_only_the_ones_that_are_on() {
         let sp = Arc::new(crate::app::fakes::FakeSpeaker::new());
         sp.put_alarm(alarm("1", 7));
         sp.put_alarm(crate::domain::alarm::Alarm { enabled: false, ..alarm("2", 8) });
         let mut a = Alarms::start(&egui::Context::default(), sp);
         settle(&mut a, |a| a.listing.is_some());
-        assert_eq!(a.on_count(), Some(1));
+        assert_eq!(a.counts(), Some((1, 2)));
     }
+
+    #[test]
+    fn the_count_on_more_is_read_again_when_more_is_drawn_and_not_while_nothing_is_shown() {
+        let sp = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        sp.put_alarm(alarm("1", 7));
+        let mut a = Alarms::start(&egui::Context::default(), sp.clone());
+        settle(&mut a, |a| a.listing.is_some());
+        assert_eq!(a.counts(), Some((1, 1)));
+        // frames with neither More nor Alarms on the screen: an alarm added elsewhere is not read
+        for _ in 0..3 {
+            a.drain();
+        }
+        sp.put_alarm(alarm("2", 8));
+        let until = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < until {
+            a.drain();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(a.counts(), Some((1, 1)), "nothing is read in the background");
+        // More is drawn: the next frame asks for a fresh read
+        a.count_is_drawn();
+        settle(&mut a, |a| a.counts() == Some((2, 2)));
+    }
+
     use crate::app::ports::Speaker;
     use crate::i18n::tests::in_language;
 

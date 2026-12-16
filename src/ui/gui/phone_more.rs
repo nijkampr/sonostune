@@ -32,7 +32,7 @@ mod tests {
     const ALL: Offer = Offer { favourites: true, automatic: true, measure: true, language: true };
 
     fn facts() -> Facts {
-        Facts { room: "Living room".into(), alarms_on: Some(2), rules: 3, language: "English".into() }
+        Facts { room: "Living room".into(), alarms: Some((2, 3)), rules: 3, language: "English".into() }
     }
 
     fn draw(window: &narrow::Window, width: f32, speaker: bool, events: Vec<egui::Event>, opened: &mut Option<Screen>) -> narrow::Frame {

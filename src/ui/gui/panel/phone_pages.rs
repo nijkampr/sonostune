@@ -12,7 +12,7 @@ impl Session {
         let kept = self.language_saved.clone().filter(|l| shown.contains(l));
         phone::Facts {
             room: clean_text(&self.sp.player().room),
-            alarms_on: self.alarms.on_count(),
+            alarms: self.alarms.counts(),
             rules: self.auto_file.rules.len(),
             // the language by its own name, also while it follows the phone: "Auto" says nothing about which one it is
             language: crate::i18n::name_of(&kept.unwrap_or_else(crate::i18n::current)).to_string(),

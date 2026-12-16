@@ -5282,9 +5282,12 @@ window-phone-group-measure = meten
 
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
 window-phone-more-alarms-on = { $count ->
-    [0] geen aan
+    [0] Allemaal uit
    *[other] { $count } aan
   }
+
+# The word at the right of the Alarms row in More when the speaker has no alarms at all.
+window-phone-more-alarms-none = Geen
 
 # The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
 window-phone-more-rules = { $count ->

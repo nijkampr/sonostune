@@ -298,8 +298,8 @@ pub fn needs_speaker(screen: Screen) -> bool {
 pub struct Facts {
     /// The name of the room.
     pub room: String,
-    /// How many alarms are on, once they are read.
-    pub alarms_on: Option<usize>,
+    /// How many alarms are on and how many there are, once they are read.
+    pub alarms: Option<(usize, usize)>,
     /// How many automatic rules there are.
     pub rules: usize,
     /// The language, by its own name.
@@ -311,7 +311,11 @@ pub fn more_value(screen: Screen, facts: &Facts) -> String {
     use crate::i18n::msg;
     match screen {
         Screen::Rooms => facts.room.clone(),
-        Screen::Alarms => facts.alarms_on.map(|n| msg!("window-phone-more-alarms-on", count = (n as i64))).unwrap_or_default(),
+        Screen::Alarms => match facts.alarms {
+            None => String::new(),
+            Some((_, 0)) => msg!("window-phone-more-alarms-none"),
+            Some((on, _)) => msg!("window-phone-more-alarms-on", count = (on as i64)),
+        },
         Screen::Automatic if facts.rules > 0 => msg!("window-phone-more-rules", count = (facts.rules as i64)),
         Screen::Language => facts.language.clone(),
         _ => String::new(),
@@ -1233,7 +1237,7 @@ mod tests {
 
     #[test]
     fn a_row_of_more_says_what_is_behind_it_and_a_row_with_nothing_to_say_says_nothing() {
-        let facts = Facts { room: "Living room".into(), alarms_on: Some(2), rules: 3, language: "English".into() };
+        let facts = Facts { room: "Living room".into(), alarms: Some((2, 3)), rules: 3, language: "English".into() };
         assert_eq!(more_value(Screen::Rooms, &facts), "Living room");
         assert_eq!(more_value(Screen::Alarms, &facts), "2 on");
         assert_eq!(more_value(Screen::Automatic, &facts), "3 rules");
@@ -1242,10 +1246,11 @@ mod tests {
             assert_eq!(more_value(screen, &facts), "", "{screen:?}");
         }
         // alarms that are not read yet and no rules: nothing, never a made-up zero
-        let blank = Facts { alarms_on: None, rules: 0, ..facts.clone() };
+        let blank = Facts { alarms: None, rules: 0, ..facts.clone() };
         assert_eq!(more_value(Screen::Alarms, &blank), "");
         assert_eq!(more_value(Screen::Automatic, &blank), "");
-        assert_eq!(more_value(Screen::Alarms, &Facts { alarms_on: Some(0), ..facts.clone() }), "none on", "no alarm on says none, not a zero");
+        assert_eq!(more_value(Screen::Alarms, &Facts { alarms: Some((0, 3)), ..facts.clone() }), "All off", "alarms that are all off say so, not a zero");
+        assert_eq!(more_value(Screen::Alarms, &Facts { alarms: Some((0, 0)), ..facts.clone() }), "None", "no alarms at all say none");
         assert_eq!(more_value(Screen::Automatic, &Facts { rules: 1, ..facts }), "1 rule");
     }
 

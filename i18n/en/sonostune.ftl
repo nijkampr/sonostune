@@ -5202,9 +5202,12 @@ window-phone-group-measure = measure
 
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
 window-phone-more-alarms-on = { $count ->
-    [0] none on
+    [0] All off
    *[other] { $count } on
   }
+
+# The word at the right of the Alarms row in More when the speaker has no alarms at all.
+window-phone-more-alarms-none = None
 
 # The word at the right of the Automatic profiles row in More. { $count } is how many rules there are.
 window-phone-more-rules = { $count ->

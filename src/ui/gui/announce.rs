@@ -138,6 +138,8 @@ pub(super) struct Announcer {
     text: String,
     /// Only for a picture (SONOSTUNE_LOOK `saying`): the running announcement is made up.
     picture_run: bool,
+    /// Can this device turn a message into a sound? A test puts its own answer here.
+    voice: fn() -> bool,
     everywhere: bool,
     volume: Option<i64>,
     run: Option<Run>,
@@ -155,7 +157,7 @@ impl Announcer {
     }
 
     pub(super) fn with_job(ctx: &egui::Context, job: Job) -> Announcer {
-        Announcer { ctx: ctx.clone(), job, text: String::new(), picture_run: false, everywhere: false, volume: None, run: None, last: None, ask: None, said: Vec::new() }
+        Announcer { ctx: ctx.clone(), job, text: String::new(), picture_run: false, voice: can_speak, everywhere: false, volume: None, run: None, last: None, ask: None, said: Vec::new() }
     }
 
     pub(super) fn state(&self) -> State {
@@ -389,7 +391,7 @@ impl Announcer {
         ui.add_space(12.0);
         // held back (a measurement runs, the speaker is gone): the button that starts one is dimmed, Stop above is never
         let can = wait.is_none() && !held_back;
-        let speaks = can_speak();
+        let speaks = (self.voice)();
         let words = self.text.trim().to_string();
         let say = ui.add_enabled_ui(can && speaks && !words.is_empty(), |ui| w::button(ui, &msg!("window-announce-say"))).inner;
         let say = if can && speaks && words.is_empty() { say.on_disabled_hover_text(msg!("window-announce-say-tip")) } else { say };
@@ -529,6 +531,27 @@ mod tests {
             }
             Outcome::Done(Report { heard: vec!["Kitchen".into()], stopped: true, ..Report::default() })
         })
+    }
+
+    #[test]
+    fn without_a_voice_the_say_button_does_nothing_and_the_page_says_why() {
+        use crate::ui::gui::phone::narrow;
+        for (voice, starts) in [(true, 1), (false, 0)] {
+            let started = Arc::new(AtomicUsize::new(0));
+            let mut a = Announcer::with_job(&egui::Context::default(), plays_until_stopped(started.clone()));
+            a.voice = if voice { || true } else { || false };
+            a.pretend_text("Dinner is ready");
+            let window = narrow::Window::new();
+            let mut draw = |a: &mut Announcer, ui: &mut egui::Ui| a.phone_ui(ui, None, false, "Den", 20, None);
+            let frame = window.frame(vec![], &mut |ui| draw(&mut a, ui));
+            assert_eq!(frame.text.contains("no voice"), !voice, "{}", frame.text);
+            let say = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("say it")).expect("the say button").0.center();
+            window.tap(say, &mut |ui| draw(&mut a, ui));
+            assert!(until(|| started.load(Ordering::SeqCst) == starts || voice));
+            thread::sleep(Duration::from_millis(100));
+            assert_eq!(started.load(Ordering::SeqCst), starts, "voice {voice}");
+            a.pretend_running(false);
+        }
     }
 
     fn drained(a: &mut Announcer) -> Vec<Result<String, String>> {

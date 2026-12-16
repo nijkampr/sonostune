@@ -2496,6 +2496,7 @@ impl Session {
                     ui.response()
                 }
                 Part::MoreList => {
+                    self.alarms.count_is_drawn();
                     self.phone_more(ui);
                     ui.response()
                 }
