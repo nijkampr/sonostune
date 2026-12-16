@@ -1,6 +1,6 @@
 [package]
 name = "sonostune-android"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "The Android build of sonostune: a library the Gradle project in this folder loads."
 license = "MIT"

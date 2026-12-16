@@ -88,7 +88,7 @@ end
 
 ## Where your settings live
 
-One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings, the room you picked and the rooms you pinned (`pinned.txt`, one name per line) and the language you picked in the window (`language.txt`), the rooms that `pause --all` paused and has not started again (`paused.txt`: the room, the time and a number for what played, never the music's address), and the history of what played if you turned it on (`history.txt`, and `history-on` is its switch).
+One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings and what `tuning watch` heard (the `tuning` folder), the room you picked and the rooms you pinned (`pinned.txt`, one name per line), the language you picked in the window (`language.txt`), the note `check` keeps about your rooms, pairs and subs (`setup.txt`), what the background service could not put back (`service-left`) and its lock files (the `locks` folder, so two copies don't work on one room), the rooms that `pause --all` paused and has not started again (`paused.txt`: the room, the time and a number for what played, never the music's address), and the history of what played if you turned it on (`history.txt`, and `history-on` is its switch).
 
 | System | Folder |
 |---|---|
