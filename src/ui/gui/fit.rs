@@ -2395,6 +2395,26 @@ fn running_pages() {
             problems.push(format!("the running test still shows {gone:?}"));
         }
     }
+    // no way back is drawn in any stage of a running test, and the other stages are full-width buttons too
+    let is_back = |f: &narrow::Frame| f.nodes.iter().any(|n| n.label().is_some_and(|l| l.starts_with("Back to")));
+    if is_back(&frame) {
+        problems.push("a back arrow is drawn in a round".into());
+    }
+    for (look, wanted) in [("blindsilent", vec![msg!("window-blind-resume"), msg!("window-blind-stop")]), ("blindask", vec![msg!("window-blind-putback", was = "off"), msg!("window-blind-keep", value = "on")])] {
+        session_of(&mut app).pretend_looks(&["plain"]);
+        let _ = until_drawn(&window, &mut app, TALL, |f, _| named(f, &msg!("window-blind-like")).is_none());
+        session_of(&mut app).pretend_looks(&["plain", look]);
+        let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &wanted[0]).is_some());
+        if is_back(&frame) {
+            problems.push(format!("a back arrow is drawn in {look}"));
+        }
+        for name in &wanted {
+            match named(&frame, name).and_then(|n| n.bounds()) {
+                Some(b) if b.y1 - b.y0 >= f64::from(super::phone::TOUCH) - 0.5 && b.x1 - b.x0 > 250.0 => {}
+                other => problems.push(format!("{look}: {name:?} is missing, low or narrow: {other:?}")),
+            }
+        }
+    }
     // a measurement that runs shows no blind part
     session_of(&mut app).pretend_looks(&["plain"]);
     session_of(&mut app).pretend_measuring(true);

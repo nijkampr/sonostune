@@ -365,8 +365,22 @@ impl Blind {
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `blind` opens the question before a test, `blindround` is a test in its second
     /// round, with made-up data.
     pub fn for_a_picture(&mut self, looks: &[String]) {
-        let round = looks.iter().any(|l| l == "blindround");
-        if !round && !looks.iter().any(|l| l == "blind") {
+        let has = |word: &str| looks.iter().any(|l| l == word);
+        let stage = if has("blindask") {
+            let change = Change::parse(Setting::Loudness, None).expect("a change for a picture");
+            let (on, off) = (Value::On(true), Value::On(false));
+            let round = |answer| crate::domain::blind::Round { a: on, b: off, answer };
+            let rounds = vec![round(Answer::Prefer(Label::A)), round(Answer::Prefer(Label::A)), round(Answer::Prefer(Label::B))];
+            let out = Outcome { change, was: off, rounds, tally: crate::domain::blind::Tally { first: 2, second: 1, same: 0 }, leading: Some(on), could_be_luck: false, winner: Some(on), stopped: false, kept: false };
+            Some(Stage::Asking(Box::new(out)))
+        } else if has("blindsilent") {
+            Some(Stage::Silent)
+        } else if has("blindround") {
+            Some(Stage::Round { round: 2, rounds: 5, now: Some(Label::A), heard: [true, true] })
+        } else {
+            None
+        };
+        if stage.is_none() && !has("blind") {
             // the look is over (the pictures of the tests go one after the other): the page is its own again
             if std::mem::take(&mut self.picture) {
                 self.going = None;
@@ -375,16 +389,17 @@ impl Blind {
             return;
         }
         self.picture = true;
-        if round {
-            if self.going.is_none() {
-                // both ends the test would hold stay open, so the window does not take the test for a crashed one
-                let (tx, replies) = channel();
-                let (said, rx) = channel();
-                std::mem::forget((replies, said));
-                self.going = Some(Going { rx, tx, cancel: Arc::new(AtomicBool::new(false)), stage: Stage::Round { round: 2, rounds: 5, now: Some(Label::A), heard: [true, true] }, log: String::new(), switching: false });
+        match stage {
+            Some(stage) => {
+                if self.going.is_none() {
+                    // both ends the test would hold stay open, so the window does not take the test for a crashed one
+                    let (tx, replies) = channel();
+                    let (said, rx) = channel();
+                    std::mem::forget((replies, said));
+                    self.going = Some(Going { rx, tx, cancel: Arc::new(AtomicBool::new(false)), stage, log: String::new(), switching: false });
+                }
             }
-        } else {
-            self.confirm = true;
+            None => self.confirm = true,
         }
     }
 
@@ -563,8 +578,37 @@ impl Blind {
             }
             Stage::Silent => {
                 ui.add(egui::Label::new(RichText::new(msg!("window-blind-silent")).color(PAPER)).wrap());
-                if ui.add_enabled_ui(can.resume, |ui| primary(ui, &msg!("window-blind-resume"), true)).inner.clicked() {
+                if phone {
+                    ui.add_space(8.0);
+                }
+                let resume = ui.add_enabled_ui(can.resume, |ui| if phone { super::phone_widgets::button_filled(ui, &msg!("window-blind-resume")) } else { primary(ui, &msg!("window-blind-resume"), true) }).inner;
+                if resume.clicked() {
                     send = Some(Reply::Resume);
+                }
+            }
+            Stage::Asking(out) if phone => {
+                use super::phone_widgets as w;
+                for l in blind::reveal(out) {
+                    ui.add(egui::Label::new(prose(l).color(PAPER)).wrap());
+                }
+                ui.add_space(8.0);
+                let s = out.change.setting;
+                match out.winner {
+                    // the safe answer, putting it back, is the filled one and comes first
+                    Some(win) => {
+                        if ui.add_enabled_ui(can.keep, |ui| w::button_filled(ui, &msg!("window-blind-putback", was = s.shown(out.was)))).inner.clicked() {
+                            send = Some(Reply::Keep(false));
+                        }
+                        ui.add_space(4.0);
+                        if ui.add_enabled_ui(can.keep, |ui| w::button(ui, &msg!("window-blind-keep", value = s.shown(win)))).inner.clicked() {
+                            send = Some(Reply::Keep(true));
+                        }
+                    }
+                    None => {
+                        if ui.add_enabled_ui(can.keep, |ui| w::button_filled(ui, &msg!("window-blind-ok"))).inner.clicked() {
+                            send = Some(Reply::Keep(false));
+                        }
+                    }
                 }
             }
             Stage::Asking(out) => {
