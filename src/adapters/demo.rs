@@ -767,7 +767,8 @@ impl AlarmClock for DemoSpeaker {
     }
 }
 
-/// The speaker's notices, in the demo: none ever come, so a window reading on a timer is all that runs.
+/// The speaker's notices, in the demo: none ever come, and the subscription says so (`never_notified`), so the window keeps reading on its fast
+/// timer and never says that updates are slow: the demo has no speaker to wait for.
 pub struct DemoEvents;
 
 struct Quiet {
@@ -785,6 +786,9 @@ impl Subscription for Quiet {
     }
     fn refused(&self) -> Option<Refused> {
         None
+    }
+    fn never_notified(&self) -> bool {
+        true
     }
     fn timeout(&self) -> Duration {
         Duration::from_secs(3600)
@@ -1025,6 +1029,20 @@ mod tests {
     fn no_notice_ever_comes_and_the_subscription_stays_open() {
         let sub = DemoEvents.subscribe(&[EventService::Transport], &AtomicBool::new(false)).unwrap();
         assert_eq!(sub.changes().try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        assert!(sub.never_notified());
+    }
+
+    #[test]
+    fn the_demo_never_says_that_updates_are_slow_and_keeps_reading_fast() {
+        use crate::app::fakes::FakeClock;
+        use crate::app::live::{Watcher, FIRST_NOTICE};
+        let clock = FakeClock::default();
+        let mut w = Watcher::start(Arc::new(DemoEvents), clock.clone());
+        clock.advance(FIRST_NOTICE * 20);
+        assert!(!w.wait(Duration::ZERO));
+        assert_eq!(w.take_note(), None);
+        assert_eq!(w.interval(Duration::from_secs(2)), Duration::from_secs(2), "the fast reading stays");
+        assert!(!w.slow());
     }
 
     #[test]
