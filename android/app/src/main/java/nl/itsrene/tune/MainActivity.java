@@ -13,6 +13,7 @@ import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -198,6 +199,24 @@ public class MainActivity extends GameActivity {
         } catch (Exception e) {
             return -1;
         }
+    }
+
+    private final EditorActions editorActions = new EditorActions();
+
+    /**
+     * The keyboard's Enter and Done keys (#298). The window's text input does not send them on as keys but as an "editor action",
+     * which the window library drops, so no box ever saw Enter on a phone. Here the action becomes the Enter key again, sent the
+     * way a key from a computer's keyboard arrives, and the library's own copy of the action is not passed on.
+     */
+    @Override
+    public void onEditorAction(int action) {
+        long now = SystemClock.uptimeMillis();
+        if (!editorActions.takes(now)) {
+            return;
+        }
+        Log.i("sonostune", "the keyboard's Enter or Done key: sent to the window as Enter");
+        onKeyDown(KeyEvent.KEYCODE_ENTER, new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0));
+        onKeyUp(KeyEvent.KEYCODE_ENTER, new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0));
     }
 
     /** The press of a volume key that the window took, until its key comes up: that key up is ours too. */

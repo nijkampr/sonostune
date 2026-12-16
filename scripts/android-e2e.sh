@@ -678,7 +678,7 @@ wait_for 30 "the fake speaker holds a sleep timer of 30 minutes" fake_said "Slee
 wait_for 30 "the sleep screen shows the time left" has_control "30 min left"
 back_to_room
 
-# a profile of your own: saved on Sound (typed, and a tap on "Save this sound" saves it), then removed after the question. The fake speaker is read for the sound,
+# a profile of your own: saved on Sound (typed, and the Enter key saves it; a second one is saved with a tap on "Save this sound"), then removed after the question. The fake speaker is read for the sound,
 # nothing on it changes. The hand-made profile is gone again at the end, so the steps after this one start as before.
 wait_for 60 "the Sound place of the bar is tapped" tap_bar sound
 wait_for 60 "the sound screen is up (its heading)" on_screen sound
@@ -689,7 +689,7 @@ wait_for 60 "the sound screen shows the fixed profiles" has_control "film"
 sets() { grep -c -- 'fake speaker: asked Set' "$FAKE_LOG" 2>/dev/null; }
 sets_before=$(sets)
 # The end of the list of your own profiles is proved by what stands around it: the name box above and the heading "For a while" below are
-# both in view, and between them there is no "Remove Quiet". (In the tree "absent" alone would also be true of a row that has scrolled away.)
+# both in view, and between them there is no "Remove <name>". (In the tree "absent" alone would also be true of a row that has scrolled away.)
 quiet_list_in_view() {
   for _ in $(seq 1 8); do
     [ -n "${HELPER_UNTIL:-}" ] && [ "$SECONDS" -ge "$HELPER_UNTIL" ] && return 1
@@ -702,24 +702,40 @@ quiet_list_in_view() {
   done
   return 1
 }
-quiet_absent() { quiet_list_in_view && ! $UI present "$OUT/ui.xml" "$PKG" "Remove Quiet"; }
-quiet_there() { quiet_list_in_view && $UI present "$OUT/ui.xml" "$PKG" "Remove Quiet" && $UI find "$OUT/ui.xml" "$PKG" "Remove Quiet" > /dev/null; }
-wait_for 90 "there is no Quiet on Sound before it is saved (the list is in view, with no Remove Quiet)" quiet_absent
-wait_for 90 "the name box is tapped" seek_far "@edittext"
-sleep 2
-adb shell input text "Quiet"
-sleep 2
-# Back closes the keyboard, but only when the system says it is showing: with no keyboard up, Back leaves Sound. (The Enter key and the
-# keyboard's Done key are not relied on: Enter did not save here, see android/README.md.)
-if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
-wait_for 90 "Save this sound is tapped" seek_far "Save this sound"
-wait_for 90 "the new profile has its remove row in view, between the name box and For a while" quiet_there
-shot sound-own
-wait_for 90 "the remove button of the new profile is tapped" seek_far "Remove Quiet"
-wait_for 60 "the screen asks first" has_control "keep"
-shot sound-remove-question
-wait_for 60 "the question's Remove is tapped" tap_scrolled remove
-wait_for 90 "the profile is gone: the list is in view and has no Remove Quiet" quiet_absent
+# the name is the one argument of both: the profile that is looked for
+quiet_absent() { quiet_list_in_view && ! $UI present "$OUT/ui.xml" "$PKG" "Remove $1"; }
+quiet_there() { quiet_list_in_view && $UI present "$OUT/ui.xml" "$PKG" "Remove $1" && $UI find "$OUT/ui.xml" "$PKG" "Remove $1" > /dev/null; }
+# own_profile <name> enter|tap: types the name on Sound, saves it (the Enter key, or a tap on "Save this sound"), checks its remove row
+# is there, then removes it again after the question and checks it is gone.
+own_profile() {
+  name=$1; how=$2
+  wait_for 90 "there is no $name on Sound before it is saved (the list is in view, with no Remove $name)" quiet_absent "$name"
+  wait_for 90 "the name box is tapped" seek_far "@edittext"
+  sleep 2
+  adb shell input text "$name"
+  sleep 2
+  if [ "$how" = enter ]; then
+    # The keyboard's Enter key arrives as an editor action of the window's text input, not as a key: MainActivity turns it back into Enter (#298).
+    # No Back first: Back would close the keyboard and nothing else.
+    adb shell input keyevent KEYCODE_ENTER || fail "could not press Enter"
+    wait_for 30 "the app turned the keyboard's Enter into the Enter key" sh -c "adb logcat -d -s sonostune | grep -q 'sent to the window as Enter'"
+  else
+    # Back closes the keyboard, but only when the system says it is showing: with no keyboard up, Back leaves Sound.
+    if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+    wait_for 90 "Save this sound is tapped" seek_far "Save this sound"
+  fi
+  wait_for 90 "the new profile $name ($how) has its remove row in view, between the name box and For a while" quiet_there "$name"
+  # the keyboard may still be up after Enter; Back closes it, but only when the system says it is showing
+  if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+  shot "sound-own-$how"
+  wait_for 90 "the remove button of $name is tapped" seek_far "Remove $name"
+  wait_for 60 "the screen asks first" has_control "keep"
+  shot "sound-remove-question-$how"
+  wait_for 60 "the question's Remove is tapped" tap_scrolled remove
+  wait_for 90 "the profile $name is gone: the list is in view and has no Remove $name" quiet_absent "$name"
+}
+own_profile Quiet enter
+own_profile Calm tap
 [ "$(sets)" -eq "$sets_before" ] || fail "the swipes or the steps on Sound wrote to the fake speaker ($(sets) Set calls, $sets_before before)"
 back_to_room
 

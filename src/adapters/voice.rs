@@ -151,7 +151,7 @@ impl Voice for SystemVoice {
 }
 
 /// The phone's voice: Android's text to speech writes the message into a sound file in `folder`. The phone is asked for
-/// the language of the app first, then its own and its engine's default (Java does that part).
+/// the language of the app only: without a voice for it nothing is played.
 pub struct PhoneSpeech<'a> {
     pub phone: &'a dyn PhoneVoice,
     /// The app's language, a tag such as `nl`.

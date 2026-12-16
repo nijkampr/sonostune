@@ -231,7 +231,7 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     let seen = STARTED_AT.load(Ordering::SeqCst);
     let mut builder = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event();
     // The keyboard in its plain mode (no suggestions, no corrections) sends each key as a key press, which is easier to follow than
-    // text it composes. Enter is a new line in the buffer that `ime` reads.
+    // text it composes. Enter and Done are not in that buffer: MainActivity turns them into the Enter key (see `ime`).
     app.set_ime_editor_info(
         android_activity::input::InputType::TYPE_NULL,
         android_activity::input::TextInputAction::None,
