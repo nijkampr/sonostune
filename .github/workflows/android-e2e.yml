@@ -44,7 +44,7 @@ jobs:
         api: ${{ fromJSON(inputs.api_level && format('["{0}"]', inputs.api_level) || '["34","36"]') }}
     # pinned, so a new default image can't change the test under us
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,8 +142,9 @@ jobs:
           done
           exit 1
       # google_apis (not the Play image) so that `adb root` works: the service is not exported
+      # this also downloads the Android image: under a minute most days, over five on a slow one. The test itself takes about ten
       - name: Emulator test
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           E2E_SKIP_FLICKS: ${{ inputs.skip_flicks && '1' || '' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
