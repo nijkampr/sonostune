@@ -851,6 +851,9 @@ pub struct Session {
     /// Reads of the speaker are thrown away, so a state a test made stays (tests).
     #[cfg(test)]
     hold_reads: bool,
+    /// The line about slow updates is dropped when it comes (tests).
+    #[cfg(test)]
+    hold_live_note: bool,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
     /// Whether a measurement or a restore runs, shared with the worker.
@@ -1500,6 +1503,8 @@ impl Session {
             changes: 0,
             #[cfg(test)]
             hold_reads: false,
+            #[cfg(test)]
+            hold_live_note: false,
             paused_any,
             busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
@@ -1689,9 +1694,11 @@ impl Session {
         self.session_asking = Some(SessionAsk { question: "Go on?".into(), then: Then::Announce });
     }
 
-    /// Change what the speaker last said, for a frame (tests): the next read of it puts it back.
+    /// Change what the speaker last said (tests). Later reads are dropped, or the reader on its own thread could put the old
+    /// state back before the next frame is drawn.
     #[cfg(test)]
     pub(super) fn pretend_state(&mut self, change: impl FnOnce(&mut crate::domain::State)) {
+        self.hold_reads = true;
         if let Some(st) = &mut self.state {
             change(st);
         }
@@ -1757,6 +1764,13 @@ impl Session {
     pub(super) fn forget_status(&mut self) {
         self.status = None;
         self.live_note = None;
+    }
+
+    /// The line about slow updates never comes (tests): the demo's speaker sends no notices, so it is said after 5 seconds, and a test that takes
+    /// longer than that on a busy computer had everything under it moved down in the middle.
+    #[cfg(test)]
+    pub(super) fn hold_live_note(&mut self) {
+        self.hold_live_note = true;
     }
 
     /// Playing is made to look like a state the demo does not have (tests; the same words as SONOSTUNE_LOOK).
@@ -2539,6 +2553,10 @@ impl Session {
         // a calm line, and never over what someone just did
         if let Some(m) = self.live.note() {
             self.live_note = Some(m);
+        }
+        #[cfg(test)]
+        if self.hold_live_note {
+            self.live_note = None;
         }
         if self.status.is_none() {
             if let Some(m) = self.live_note.take() {
