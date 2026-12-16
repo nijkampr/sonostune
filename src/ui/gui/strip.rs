@@ -1085,6 +1085,7 @@ mod tests {
     }
 
     /// A cache with a made-up speaker, for the frames of the cover: a window that moves, and a way to answer for a track.
+    #[allow(clippy::type_complexity)]
     fn cover_bench() -> (egui::Context, ArtCache, Sender<(Vec<ArtAddress>, Option<art::Picture>)>) {
         let ctx = egui::Context::default();
         for n in 0..3 {

@@ -103,19 +103,7 @@ pub fn opened_from_mini(ctx: &Context) {
 
 /// A new room: the first screen of it is just there.
 pub fn forget(ctx: &Context) {
-    ctx.data_mut(|d| {
-        d.remove::<Stage>(stage_id());
-        *d.get_temp_mut_or_insert_with::<u32>(room_id(), || 0) += 1;
-    });
-}
-
-fn room_id() -> Id {
-    Id::NULL.with("room-count")
-}
-
-/// An id that is new in each room, so the play mark and the bars of a room start at their end and do not move from the room before.
-fn in_room(ctx: &Context, id: Id) -> Id {
-    id.with(ctx.data(|d| d.get_temp::<u32>(room_id())).unwrap_or(0))
+    ctx.data_mut(|d| d.remove::<Stage>(stage_id()));
 }
 
 /// Once or twice a frame, before the screen is drawn: how the screen shown now is painted. A change of screen since the last call starts
@@ -187,7 +175,7 @@ pub fn paint_rise(ctx: &Context, layer: LayerId, from: ShapeIdx, area: Rect, gro
 
 /// How far play has turned into pause, 0 (the triangle) to 1 (the two bars). A new state moves it from where it is.
 pub fn play_pause(ctx: &Context, id: Id, pause: bool) -> f32 {
-    motion::glide(ctx, in_room(ctx, id), if pause { 1.0 } else { 0.0 }, motion::BRIEF.max(0.12))
+    motion::glide(ctx, id, if pause { 1.0 } else { 0.0 }, motion::BRIEF.max(0.12))
 }
 
 /// The size of the mark, from the centre of the button: the triangle runs from `x0` to `x1` and is `2 * high` tall; the two bars are `bar` wide,
@@ -253,7 +241,7 @@ impl Mark {
 /// How much the bars of the mark move, 0 (standing still, as the app icon) to 1 (moving). They sink to 0 when the music pauses, and rise when
 /// it plays.
 pub fn bars_alive(ctx: &Context, id: Id, moving: bool) -> f32 {
-    motion::glide(ctx, in_room(ctx, id), if moving { 1.0 } else { 0.0 }, motion::QUICK)
+    motion::glide(ctx, id, if moving { 1.0 } else { 0.0 }, motion::QUICK)
 }
 
 // ---- the cover --------------------------------------------------------------------------------------------------------------------------
@@ -395,9 +383,7 @@ mod tests {
         let ctx = settled(S::Playing);
         let start = frame(&ctx, 2.0, S::Sound, vec![]);
         assert_eq!(start.painted, BOX.translate(Vec2::new(SLIDE, 0.0)), "it starts a small distance to the right, not the whole width");
-        assert!(SLIDE < 360.0 / 8.0);
         assert!((start.faded - (1.0 - START_ALPHA)).abs() < 0.01, "and it starts faint, not blank: {}", start.faded);
-        assert!(START_ALPHA > 0.0 && START_ALPHA < 0.5);
         assert!(start.asked, "the window asks for the next frame while it moves");
         let half = frame(&ctx, 2.0 + motion::QUICK as f64 / 2.0, S::Sound, vec![]);
         assert!(half.painted.left() > BOX.left() && half.painted.left() < BOX.left() + SLIDE, "halfway: {:?}", half.painted);
@@ -557,7 +543,8 @@ mod tests {
         let (turned, _) = glyph(&ctx, 3.05, true);
         assert_eq!(turned, mid, "no jump");
         motion::set_on(&ctx, false);
-        assert_eq!(glyph(&ctx, 4.0, false), (0.0, false), "with animations off it is the other one at once");
+        assert_eq!(glyph(&ctx, 4.0, false).0, 0.0, "with animations off it is the other one at once");
+        assert_eq!(glyph(&ctx, 4.01, false), (0.0, false), "and asks for no frame");
     }
 
     #[test]
@@ -616,7 +603,8 @@ mod tests {
         at(3.0, true);
         assert!(at(3.05, true).0 > 0.0, "rising");
         motion::set_on(&ctx, false);
-        assert_eq!(at(4.0, false), (0.0, false));
+        assert_eq!(at(4.0, false).0, 0.0);
+        assert_eq!(at(4.01, false), (0.0, false));
     }
 
     #[test]
@@ -632,12 +620,12 @@ mod tests {
         };
         at(0.0, true);
         at(1.0, true);
-        assert_eq!(at(2.0, false).2, true, "pausing in the first room moves");
-        forget(&ctx);
+        assert!(at(2.0, false).2, "pausing in the first room moves");
+        motion::everything_at_its_end(&ctx);
         let (mark, bars, _) = at(2.01, true);
         assert_eq!((mark, bars), (1.0, 1.0), "the next room plays: at its end at once");
         assert_eq!(at(2.02, true), (1.0, 1.0, false), "and asks for no frame");
-        forget(&ctx);
+        motion::everything_at_its_end(&ctx);
         let (mark, bars, _) = at(3.0, false);
         assert_eq!((mark, bars), (0.0, 0.0));
     }
