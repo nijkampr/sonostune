@@ -840,6 +840,65 @@ crashed_now && fail "the app crashed on the rooms screen"
 echo "PASSED: the rooms screen opened from More, looked again, and went back"
 back_to_room
 
+# 6e. Say something with the phone's own voice (#307). The page asks Android's text to speech engine to write the message into a sound file in the
+# app's own folder, serves it from the phone and tells the fake speaker where to fetch it, then puts everything back. Two things only this
+# emulator can show: whether its image has a text to speech engine (and voice data), and what the Java side does with it. The fake speaker is on
+# the runner and cannot reach the emulator's network, so it never fetches the file: the run ends with "the speaker never asked for it", which is
+# the failure way out, and the put-back after it is what is checked. What the fake is sent is read from its log (MediaURI is printed since this
+# step). Without an engine the page says what to install, the button stays dimmed and the fake is sent nothing. With an engine but no voice data
+# the run stops before the speaker is touched. Every branch says which one ran, so the log shows what was and was not covered.
+echo "say something with the phone's voice"
+last_of() { grep -- "fake speaker: $1=" "$FAKE_LOG" | tail -1 | sed "s/^fake speaker: $1=//"; }
+open_page "say something" say "say it"
+shot say-start
+say_writes=$(writes)
+volume_asks() { grep -c -E -- 'fake speaker: asked (SetVolume|SetRelativeVolume)$' "$FAKE_LOG" 2>/dev/null; }
+volume_before=$(volume_asks)
+media_before=$(last_of MediaURI)
+temp_is_empty() { adb shell "run-as $PKG sh -c 'ls files/tmp 2>/dev/null | grep -c ^sonostune-'" | tr -d '\r' | grep -qx 0; }
+if has_control "This phone has no voice*"; then
+  echo "NOTE: this emulator image has no text to speech engine: only the page without a voice is tested here. The rest is covered by the unit tests with a stand-in engine, and by a real phone."
+  wait_for 30 "the page says what to install" has_control "This phone has no voice*"
+  shot say-no-voice
+  # the button is dimmed: a tap does nothing
+  tap_scrolled "say it" || true
+  sleep 3
+  [ "$(writes)" = "$say_writes" ] || fail "the dimmed say button sent the fake a change"
+  echo "PASSED: no text to speech engine here: the page says what to do and nothing was changed"
+else
+  wait_for 60 "the message box is tapped" seek_far "@edittext"
+  sleep 2
+  adb shell input text "Dinner%sis%sready"
+  sleep 2
+  if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+  wait_for 60 "say it is tapped" tap_scrolled "say it"
+  shot say-running
+  url_sent() { grep -- 'fake speaker: MediaURI=' "$FAKE_LOG" | grep -qE 'MediaURI=http://10\.0\.2\.[0-9]+:[0-9]+/[0-9a-f]+/speech\.wav$'; }
+  # the page's own words when the engine could not make the file: both start with "The phone's voice"
+  refused() { has_control "The phone's voice*"; }
+  url_or_refused() { url_sent || refused; }
+  wait_for 150 "the speaker was sent the file's address, or the page said the phone's voice could not make it" url_or_refused
+  if url_sent; then
+    echo "NOTE: the engine wrote the file and the fake was sent its address on the phone. The fake cannot reach the emulator's network, so it never fetched it."
+    media_is_back() { [ "$(last_of MediaURI)" = "$media_before" ]; }
+    playing_again() { [ "$(last_of TransportState)" = PLAYING ]; }
+    wait_for 120 "the music is back in the fake (the queue it played before)" media_is_back
+    wait_for 60 "the fake plays again" playing_again
+    adb logcat -d -s sonostune | grep -q 'text to speech: the message is written' || fail "the app did not log that the engine wrote the file"
+    echo "PASSED: the phone's voice wrote a wave file, the fake was sent its address, and the fake is back as it was"
+  else
+    echo "NOTE: this emulator's engine made no file (no voice data, most likely). Only the page's message and the untouched fake are checked here."
+    shot say-refused
+    [ "$(last_of MediaURI)" = "$media_before" ] || fail "the fake was changed although the phone's voice made no file"
+    [ "$(writes)" = "$say_writes" ] || fail "the fake was sent a change although the phone's voice made no file"
+    echo "PASSED: the phone's voice made no file: the page says so and the fake was not touched"
+  fi
+  [ "$(volume_asks)" = "$volume_before" ] || fail "the fake's volume was changed although no volume of its own was asked"
+  wait_for 30 "no sound file is left in the app's folder" temp_is_empty
+fi
+crashed_now && fail "the app crashed on the say page"
+back_to_room
+
 # 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
 # folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the
 # window writes when a room is picked: address, id and room name, tab separated. Then press the widget's buttons the way

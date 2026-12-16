@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::app::phone_voice::{is_wave, PhoneVoice, Progress};
 use crate::app::ports::Voice;
 use crate::i18n::msg;
 use crate::R;
@@ -149,9 +150,67 @@ impl Voice for SystemVoice {
     }
 }
 
+/// The phone's voice: Android's text to speech writes the message into a sound file in `folder`. The phone is asked for
+/// the language of the app first, then its own and its engine's default (Java does that part).
+pub struct PhoneSpeech<'a> {
+    pub phone: &'a dyn PhoneVoice,
+    /// The app's language, a tag such as `nl`.
+    pub language: String,
+    /// The longest the engine may take. Starting an engine for the first time can take a few seconds.
+    pub longest: Duration,
+}
+
+impl<'a> PhoneSpeech<'a> {
+    pub fn new(phone: &'a dyn PhoneVoice) -> PhoneSpeech<'a> {
+        PhoneSpeech { phone, language: crate::i18n::current(), longest: LONGEST_VOICE }
+    }
+}
+
+impl Voice for PhoneSpeech<'_> {
+    fn speak(&self, text: &str, folder: &Path, stop: &AtomicBool) -> R<PathBuf> {
+        if !self.phone.engine() {
+            return Err(msg!("voice-phone-missing").into());
+        }
+        let out = folder.join("speech.wav");
+        let _ = std::fs::remove_file(&out);
+        // whatever way this ends, a half written file is not left behind (the folder goes too, but not at once)
+        let cut = |why: Box<dyn std::error::Error + Send + Sync>| {
+            self.phone.cancel();
+            let _ = std::fs::remove_file(&out);
+            why
+        };
+        if !self.phone.begin(text, &self.language, &out) {
+            return Err(cut(msg!("voice-phone-failed").into()));
+        }
+        let end = Instant::now() + self.longest;
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                return Err(cut(msg!("voice-stopped").into()));
+            }
+            match self.phone.progress() {
+                Progress::Ready => {
+                    // let go of the engine, which has done its work
+                    self.phone.cancel();
+                    return if is_wave(&out) {
+                        Ok(out)
+                    } else {
+                        let _ = std::fs::remove_file(&out);
+                        Err(msg!("voice-phone-failed").into())
+                    };
+                }
+                Progress::NoVoiceData => return Err(cut(msg!("voice-phone-no-data", language = crate::i18n::name_of(&self.language)).into())),
+                Progress::Failed => return Err(cut(msg!("voice-phone-failed").into())),
+                Progress::Working if Instant::now() >= end => return Err(cut(msg!("voice-phone-failed").into())),
+                Progress::Working => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::phone_voice::fake::FakePhoneVoice;
 
     fn text() -> PathBuf {
         PathBuf::from("/tmp/x/text.txt")
@@ -236,5 +295,89 @@ mod tests {
             assert!(said.contains("sonostune announce message.mp3"), "{said}");
         }
         assert!(missing_text(Os::Linux).contains("sudo apt install espeak-ng"));
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sonostune-phone-voice-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn speech<'a>(phone: &'a FakePhoneVoice) -> PhoneSpeech<'a> {
+        PhoneSpeech { phone, language: "nl".into(), longest: Duration::from_secs(5) }
+    }
+
+    #[test]
+    fn the_phone_writes_a_wave_file_in_the_folder_and_is_asked_in_the_apps_language() {
+        let phone = FakePhoneVoice::new(&[Progress::Working, Progress::Working, Progress::Ready]);
+        let dir = folder("ok");
+        let out = speech(&phone).speak("dinner is ready", &dir, &AtomicBool::new(false)).unwrap();
+        assert_eq!(out, dir.join("speech.wav"));
+        assert!(is_wave(&out));
+        assert_eq!(*phone.begun.lock().unwrap(), [("dinner is ready".to_string(), "nl".to_string())]);
+        assert_eq!(crate::adapters::fileserver::mime_for("speech.wav"), "audio/wav", "the file server hands it out as a wave file");
+        assert_eq!(*phone.cancelled.lock().unwrap(), 1, "the engine is let go once the file is written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_phone_without_an_engine_says_what_to_install_and_starts_nothing() {
+        let phone = FakePhoneVoice { engine: false, ..FakePhoneVoice::new(&[Progress::Ready]) };
+        let dir = folder("none");
+        let why = speech(&phone).speak("hello", &dir, &AtomicBool::new(false)).unwrap_err().to_string();
+        assert!(why.contains("text to speech") && why.contains("app store"), "{why}");
+        assert!(phone.begun.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_language_the_engine_has_no_data_for_is_named_and_leaves_no_file() {
+        let phone = FakePhoneVoice::new(&[Progress::Working, Progress::NoVoiceData]);
+        let dir = folder("nodata");
+        let why = speech(&phone).speak("hello", &dir, &AtomicBool::new(false)).unwrap_err().to_string();
+        assert!(why.contains("Nederlands") && why.contains("voice data"), "{why}");
+        assert_eq!(*phone.cancelled.lock().unwrap(), 1);
+        assert!(!dir.join("speech.wav").exists(), "the half written file is removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_engine_that_fails_or_cannot_start_or_writes_no_sound_is_a_failed_voice() {
+        for (name, phone) in [
+            ("fails", FakePhoneVoice::new(&[Progress::Failed])),
+            ("cannot", FakePhoneVoice { starts: false, ..FakePhoneVoice::new(&[Progress::Ready]) }),
+            ("silent", FakePhoneVoice { writes: Some(Vec::new()), ..FakePhoneVoice::new(&[Progress::Ready]) }),
+            ("not-wave", FakePhoneVoice { writes: Some(b"ID3 not a wave file at all, but long enough to have some bytes in it".to_vec()), ..FakePhoneVoice::new(&[Progress::Ready]) }),
+        ] {
+            let dir = folder(name);
+            let why = speech(&phone).speak("hello", &dir, &AtomicBool::new(false)).unwrap_err().to_string();
+            assert!(why.contains("couldn't make the message") && why.contains("Nothing was played"), "{name}: {why}");
+            assert!(!dir.join("speech.wav").exists(), "{name}: no file is left");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn an_engine_that_never_answers_is_cut_off_after_the_longest_time() {
+        let phone = FakePhoneVoice::new(&[Progress::Working]);
+        let dir = folder("slow");
+        let t0 = Instant::now();
+        let said = PhoneSpeech { longest: Duration::from_millis(100), ..speech(&phone) }.speak("hello", &dir, &AtomicBool::new(false));
+        assert!(said.is_err() && t0.elapsed() < Duration::from_secs(4), "it is ended, not waited for");
+        assert_eq!(*phone.cancelled.lock().unwrap(), 1, "the engine is told to stop");
+        assert!(!dir.join("speech.wav").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_cuts_the_engine_off_and_removes_what_it_wrote() {
+        let phone = FakePhoneVoice::new(&[Progress::Working]);
+        let dir = folder("stop");
+        let why = speech(&phone).speak("hello", &dir, &AtomicBool::new(true)).unwrap_err().to_string();
+        assert!(why.contains("Stopped before the message was ready"), "{why}");
+        assert_eq!(*phone.cancelled.lock().unwrap(), 1);
+        assert!(!dir.join("speech.wav").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

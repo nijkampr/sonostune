@@ -145,6 +145,33 @@ final class Bridge {
         return MicAccess.input();
     }
 
+    // Say something (#307): the phone's text to speech, called by the Rust side from the thread of the announcement (src/app/phone_voice.rs).
+
+    /** Is a text to speech engine installed? */
+    static boolean speechEngine() {
+        return Speech.engine();
+    }
+
+    /** Start writing the message into the file, in the language (a tag such as nl). False when it could not start. The text is never logged. */
+    static boolean speechBegin(String text, String language, String path) {
+        return Speech.begin(text, language, path);
+    }
+
+    /** A {@link SpeechRules} number: working, ready, no voice data, failed. */
+    static int speechState() {
+        return Speech.state();
+    }
+
+    /** Cut the engine off and let go of it. */
+    static void speechCancel() {
+        Speech.cancel();
+    }
+
+    /** Keep the phone's processor and Wi-Fi awake while a message plays and the music is put back. */
+    static void speechAwake(boolean on) {
+        Speech.awake(on);
+    }
+
     /** The clock rules (#88). The Rust side calls this when the window changed the rules: set the alarm again, and ask for the exact-alarm access the first time. */
     static void clockRulesChanged() {
         ClockAlarm.rulesChanged();

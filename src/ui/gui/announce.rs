@@ -20,15 +20,19 @@ use super::theme::{prose, prose_sized, mono_sized, section, toggle, MUTED, PAPER
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::UpnpSpeaker;
-use crate::adapters::voice::SystemVoice;
+use crate::adapters::voice::{PhoneSpeech, SystemVoice};
 use crate::app::announce::{self, Report, LONGEST_MESSAGE};
 use crate::app::ports::{Device, MediaHost, QueueSpeaker, Store, Voice};
 use crate::i18n::msg;
 
-/// Can this device turn a message into a sound? A phone has no voice for it yet: the page says so, and nothing is played or changed.
+/// Can this device turn a message into a sound? A phone asks its text to speech engine; a computer looks for a voice program. With
+/// none, the page says so and nothing is played or changed.
 fn can_speak() -> bool {
     use crate::adapters::voice::{ways, Os};
-    !ways(Os::here(), std::path::Path::new("message.txt"), std::path::Path::new(".")).is_empty()
+    match crate::app::phone_voice::phone() {
+        Some(phone) => phone.engine(),
+        None => !ways(Os::here(), std::path::Path::new("message.txt"), std::path::Path::new(".")).is_empty(),
+    }
 }
 
 /// The lowest volume the slider starts at, so an announcement can't be silent by accident.
@@ -443,7 +447,14 @@ fn real(sp: &Arc<dyn Device>, req: &Request, stop: &AtomicBool) -> Outcome {
         }
     };
     let rooms: Vec<&dyn QueueSpeaker> = speakers.iter().map(|s| &**s as &dyn QueueSpeaker).collect();
-    perform(&rooms, &LocalServer, &*super::store(), &SystemVoice, req, stop)
+    match crate::app::phone_voice::phone() {
+        // on a phone: the phone's own voice, and the phone kept awake until everything is back (screen off, app in the background)
+        Some(phone) => {
+            let _awake = crate::app::phone_voice::Awake::hold(&**phone);
+            perform(&rooms, &LocalServer, &*super::store(), &PhoneSpeech::new(&**phone), req, stop)
+        }
+        None => perform(&rooms, &LocalServer, &*super::store(), &SystemVoice, req, stop),
+    }
 }
 
 /// Ask about a session from another app first, then say or play it. The same use cases as `sonostune say` and
@@ -488,6 +499,18 @@ impl Scratch {
             }
         }
         Err(msg!("cli-no-temp-folder").into())
+    }
+}
+
+/// On the phone, take away what an earlier run of the window left in `base` (its process was killed in the middle of a spoken message, so the
+/// folder's drop never ran). The window's process is the only one that makes these folders, and this runs before it makes any.
+#[cfg(any(target_os = "android", test))]
+pub fn clear_leftovers(base: &std::path::Path) {
+    let Ok(list) = std::fs::read_dir(base) else { return };
+    for entry in list.flatten() {
+        if entry.file_name().to_string_lossy().starts_with("sonostune-") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -809,6 +832,79 @@ mod tests {
         let Outcome::Failed(why) = perform(&rooms, &FakeHost::default(), &store, &FakeVoice::failing(), &words("hello"), &stop) else { panic!("not failed") };
         assert!(why.contains("No voice here"), "{why}");
         assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0);
+    }
+
+    use crate::adapters::voice::PhoneSpeech;
+    use crate::app::phone_voice::{fake::FakePhoneVoice, Progress};
+
+    /// The phone's voice, in the folder `perform` made: where the file went, and whether that folder is gone after.
+    fn phone_says(phone: &FakePhoneVoice, sp: &Arc<FakeSpeaker>, store: &MemStore, req: &Request, stop: &AtomicBool) -> Outcome {
+        let rooms: [&dyn QueueSpeaker; 1] = [&**sp];
+        perform(&rooms, &FakeHost::default(), store, &PhoneSpeech { phone, language: "en".into(), longest: Duration::from_secs(5) }, req, stop)
+    }
+
+    #[test]
+    fn the_phones_voice_plays_through_the_same_use_case_and_a_stop_puts_the_room_back_and_the_file_goes() {
+        let (sp, store, phone) = (queue_room(), Arc::new(MemStore::default()), Arc::new(FakePhoneVoice::new(&[Progress::Ready])));
+        let before = sp.media().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let (sp, store, stop, phone) = (sp.clone(), store.clone(), stop.clone(), phone.clone());
+            thread::spawn(move || phone_says(&phone, &sp, &store, &Request { volume: Some(60), ..words("dinner is ready") }, &stop))
+        };
+        assert!(until(|| sp.state().volume == 60 && store.note_count() == 1), "the announcement never started");
+        stop.store(true, Ordering::SeqCst);
+        let Outcome::Done(r) = worker.join().unwrap() else { panic!("not done") };
+        assert!(r.stopped && !r.any_failed(), "{}", r.text());
+        assert_eq!((sp.state().volume, sp.media().unwrap(), store.note_count()), (20, before, 0), "volume, music and note are back");
+        let file = phone.file.lock().unwrap().clone().expect("the phone was asked for a file");
+        assert!(file.ends_with("speech.wav") && !file.parent().unwrap().exists(), "the temporary folder is removed: {file:?}");
+        assert_eq!(phone.begun.lock().unwrap()[0].0, "dinner is ready");
+    }
+
+    #[test]
+    fn a_stop_while_the_phones_engine_is_still_working_changes_nothing_and_leaves_no_file() {
+        let (sp, store) = (queue_room(), MemStore::default());
+        let phone = FakePhoneVoice::new(&[Progress::Working]);
+        let Outcome::Done(r) = phone_says(&phone, &sp, &store, &words("hello"), &AtomicBool::new(true)) else { panic!("not done") };
+        assert!(r.stopped && !r.any_failed(), "{}", r.text());
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0, "the speaker was never touched");
+        assert_eq!(*phone.cancelled.lock().unwrap(), 1);
+        assert!(!phone.file.lock().unwrap().clone().unwrap().parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_phone_whose_engine_fails_says_what_to_do_and_changes_nothing() {
+        for script in [vec![Progress::Failed], vec![Progress::NoVoiceData]] {
+            let (sp, store) = (queue_room(), MemStore::default());
+            let phone = FakePhoneVoice::new(&script);
+            let Outcome::Failed(why) = phone_says(&phone, &sp, &store, &words("hello"), &AtomicBool::new(false)) else { panic!("not failed") };
+            assert!(why.contains("text to speech") && why.contains("Nothing was played"), "{why}");
+            assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0);
+            assert!(!phone.file.lock().unwrap().clone().unwrap().parent().unwrap().exists(), "the folder is removed on a failure too");
+        }
+    }
+
+    #[test]
+    fn a_phone_with_no_engine_starts_no_folder_and_changes_nothing() {
+        let (sp, store) = (queue_room(), MemStore::default());
+        let phone = FakePhoneVoice { engine: false, ..FakePhoneVoice::new(&[Progress::Ready]) };
+        let Outcome::Failed(why) = phone_says(&phone, &sp, &store, &words("hello"), &AtomicBool::new(false)) else { panic!("not failed") };
+        assert!(why.contains("app store"), "{why}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0 && phone.file.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn what_a_killed_run_left_in_the_phones_folder_is_cleared_and_nothing_else() {
+        let base = std::env::temp_dir().join(format!("sonostune-leftovers-{}", std::process::id()));
+        let old = base.join("sonostune-1234-abc-0");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("speech.wav"), b"RIFF").unwrap();
+        std::fs::write(base.join("keep.txt"), b"mine").unwrap();
+        clear_leftovers(&base);
+        assert!(!old.exists() && base.join("keep.txt").exists());
+        clear_leftovers(&base.join("not-there"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -4391,6 +4391,14 @@ announce-leader-missing = Kon de kamer die de groep van { $room } leidt niet vin
 
 voice-stopped = Gestopt voordat het bericht klaar was. Er is niets afgespeeld.
 
+# The phone has no text to speech engine, found when a message was to be read out.
+voice-phone-missing = Deze telefoon heeft geen spraakengine om een bericht mee voor te lezen. Installeer er een uit je appwinkel (Spraakservices van Google is een bekende), en probeer het opnieuw.
+
+# { $language } is the name of a language, such as Nederlands.
+voice-phone-no-data = De stem van de telefoon heeft nog geen spraakgegevens voor { $language }. Zoek in Instellingen op "tekst-naar-spraak", open de engine en installeer de spraakgegevens, en probeer het opnieuw. Er is niets afgespeeld.
+
+voice-phone-failed = De stem van de telefoon kon het bericht niet maken. Zoek in Instellingen op "tekst-naar-spraak" en druk op de knop die een voorbeeld afspeelt. Blijft dat stil, los het dan daar op en probeer het opnieuw. Er is niets afgespeeld.
+
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
 ceiling-set-window = Het volume in { $room } blijft niet boven { $level } staan zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
 
@@ -5465,7 +5473,7 @@ window-phone-say-hint = Typ wat de speaker moet zeggen. Er speelt niets totdat j
 window-phone-say-where = waar
 
 # The say something page on a device that has no voice to read a message with.
-window-phone-say-no-voice = Dit apparaat heeft nog geen stem om een bericht voor te lezen. Hier speelt of verandert niets.
+window-phone-say-no-voice = Deze telefoon heeft geen stem om een bericht mee voor te lezen. Installeer een spraakengine uit je appwinkel (Spraakservices van Google is een bekende) en open sonostune daarna opnieuw. Hier speelt of verandert niets.
 
 # The seats page and the blind test page in the demo, which has no measurements and plays no test.
 window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test. Met een echte speaker staan ze hier.

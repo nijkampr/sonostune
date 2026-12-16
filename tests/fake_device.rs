@@ -4592,7 +4592,7 @@ fn serve_for_the_emulator() {
     println!("fake speaker: listening on {bind}, telling callers {advertise}");
     let (mut seen, mut state) = (0, String::new());
     // what the four phone screens change, printed when it changes, so the test script can check what the fake received
-    let mut changed: Vec<(&str, String)> = ["SleepTimer", "QueueUpdateID", "TrackURI", "AlarmsOn"].into_iter().map(|k| (k, String::from("?"))).collect();
+    let mut changed: Vec<(&str, String)> = ["SleepTimer", "QueueUpdateID", "TrackURI", "MediaURI", "AlarmsOn"].into_iter().map(|k| (k, String::from("?"))).collect();
     for _ in 0..seconds * 10 {
         let actions = fake.events.lock().unwrap().actions.clone();
         for a in &actions[seen..] {

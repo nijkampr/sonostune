@@ -1475,3 +1475,20 @@ fn the_tuning_watch_says_everything_in_the_language() {
         assert!(marked(&nobody) && nobody.matches("xx: ").count() >= 3, "{nobody}");
     });
 }
+
+#[test]
+fn the_phones_voice_says_everything_in_the_language() {
+    use crate::adapters::voice::PhoneSpeech;
+    use crate::app::phone_voice::fake::FakePhoneVoice;
+    use crate::app::phone_voice::Progress;
+    use crate::app::ports::Voice;
+    in_language("xx", || {
+        let dir = std::env::temp_dir();
+        let said = |phone: &FakePhoneVoice, stop: bool| PhoneSpeech { phone, language: "nl".into(), longest: std::time::Duration::from_secs(2) }.speak("hi", &dir, &std::sync::atomic::AtomicBool::new(stop)).unwrap_err().to_string();
+        assert!(marked(&said(&FakePhoneVoice { engine: false, ..FakePhoneVoice::new(&[Progress::Ready]) }, false)));
+        assert!(marked(&said(&FakePhoneVoice::new(&[Progress::NoVoiceData]), false)));
+        assert!(marked(&said(&FakePhoneVoice::new(&[Progress::Failed]), false)));
+        assert!(marked(&said(&FakePhoneVoice::new(&[Progress::Working]), true)));
+        assert!(marked(&crate::i18n::msg!("window-phone-say-no-voice")));
+    });
+}
