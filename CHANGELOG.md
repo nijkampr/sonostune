@@ -69,6 +69,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Better
 
+- **The Dutch texts read more naturally.** The volume fades say "langzaam zachter" and "langzaam harder" instead of "uitfaden" and "infaden". Removing something answers "Houden" and "Dit kun je niet terugdraaien.", and the stuck-speaker, rooms, measuring and queue messages are plainer. The touch lock, medium speech level, height sound, announcement and message each have one name everywhere.
 - **The service says why a message could not be kept.** When another sonostune is only using the list for a moment, the message now says so and that nothing is lost, instead of saying the disk may be full. A full disk or a folder sonostune can't write in still says that, with what to do.
 - **Got it tells you when it did not work.** If the window can't take a service message away (the settings folder can't be written), it now says so and what to try, and the message stays. Before, the button did nothing and the message came back.
 - **Sonostune checks which speaker answers before it changes another room.** When you group rooms, change a volume in a group, or put something back from an old note, the address of that room must still answer as that room. After a router restart two speakers can swap addresses; sonostune then looks for where the room is now, and changes nothing when it can't tell. The background service does the same for its own room.

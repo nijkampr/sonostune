@@ -740,7 +740,9 @@ wait_for 60 "the alarm's remove button is there again after Keep" has_control "R
 back_once alarms more
 
 # the pages of More that only look and set nothing: language, check my system, say something (never "say it": that plays out loud) and the
-# measure page with its rows Seats and Blind test (nothing starts on opening a page). Each is opened from More and left with Back.
+# measure page with its rows Seats and Blind test (nothing starts on opening a page). Each is opened from More and left with Back, and the
+# fake is sent no change in all that time.
+only_looked=$(writes)
 for page in "language|language" "check my system|check" "say something|say"; do
   row=${page%%|*}; screen=${page##*|}
   wait_for 60 "the $row row of More is tapped" seek_far "$row"
@@ -761,6 +763,7 @@ wait_for 60 "the Blind test row is tapped" seek_far "blind test"
 wait_for 60 "the blind screen is up (its heading)" on_screen blind
 back_once blind measure
 back_once measure more
+[ "$(writes)" = "$only_looked" ] || fail "a page of More that only looks sent the fake a change ($only_looked before, $(writes) after)"
 back_once more playing
 
 # the queue: opened from Playing. A tap on a song opens its row (Play from here, Remove) and changes nothing; Remove asks, and the answer Remove takes it out
