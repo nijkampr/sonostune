@@ -2,8 +2,8 @@
 //! says, and winit 0.30 shows the keyboard but never reads that buffer. Here the buffer is the keyboard's own copy of the box that has
 //! the focus: the box's text, its selection, behind a guard of spaces. Every look at the buffer is compared with the last one, and what
 //! the keyboard changed (a word it corrected, a suggestion picked, a swiped word, a selection replaced, a paste from its clipboard)
-//! becomes one edit of the box, made by the box itself (`field::Line`) before it reads the keys of that same turn. So text that is
-//! typed and then Enter, or a tap on a button, arrives in that order. Enter and Done are not in the buffer: `MainActivity.onEditorAction`
+//! becomes one edit of the box, made by the box itself (`field::Line`) at the start of its turn. So a word still being composed is in the box in
+//! the turn it is read, and an Enter or a tap on a button in that turn finds it there. Enter and Done are not in the buffer: `MainActivity.onEditorAction`
 //! turns them into the Enter key (#298). When something else changes the box (a tap that moves the cursor, a paste from the menu, the
 //! page clearing it), the box wins and the buffer is set to it again.
 //!

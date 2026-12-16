@@ -1,6 +1,6 @@
 //! The box for one line of text. Every one-line box in the window is made here (see `theme::line_edit`). On a phone the box also
-//! says to the keyboard (`ime`) what it holds while it has the focus, takes what the keyboard changed in it before it reads the keys of
-//! that same turn, and has a menu after a long press: Paste, and Copy, Cut and Select all when they apply (#311).
+//! says to the keyboard (`ime`) what it holds while it has the focus, takes what the keyboard changed in it at the start of its turn,
+//! and has a menu after a long press: Paste, and Copy, Cut and Select all when they apply (#311).
 //! On a computer the box is egui's own, and its right click menu is not there.
 
 use eframe::egui;
@@ -259,7 +259,7 @@ impl egui::Widget for Line<'_> {
             }
         };
         let ctx = ui.ctx().clone();
-        // what the keyboard changed since the last turn, made before the keys of this turn are read: typed text and then Enter arrive in that order
+        // what the keyboard changed since the last turn, made at the start of this one: the page that reads the box after it (Enter, a save) finds it there
         if let Some(edit) = take_edit(&ctx, id) {
             let sel = apply(text, &edit, limit);
             set_selection(&ctx, id, sel);
@@ -410,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_keyboard_changed_is_in_the_box_before_enter_is_read() {
+    fn a_word_the_keyboard_was_composing_is_in_the_box_when_enter_comes_in_the_same_turn() {
         // a word still being composed, then Enter in the same turn: the word is in the box when Enter ends it, once
         let mut page = Page::new("");
         let id = page.id();
