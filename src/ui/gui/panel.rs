@@ -33,6 +33,7 @@ use super::phone::{self, Part, Shell};
 use super::phone_chrome;
 use super::phone_widgets;
 use super::shell;
+use super::transitions;
 use super::strip::{Chip, Strip};
 use super::keys;
 
@@ -1132,6 +1133,8 @@ impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         // the phone may show a media notification for this speaker (no effect on a computer)
         crate::app::find::speaker_chosen(&player);
+        // a new room's first screen is just there
+        transitions::forget(ctx);
         let uuid_now = player.uuid.clone();
         // in the demo the speaker is made up, and nothing listens for its notices
         let (sp, events): (Arc<dyn Device>, Arc<dyn Events>) = if crate::adapters::demo::active() {
@@ -2655,6 +2658,9 @@ impl Session {
             self.pinned(ui, self.state.is_some() && !busy && !self.closing);
         }
         // Playing draws its own loading, and its own line for a speaker that went away
+        // the screen comes in with a small movement: only what is painted from here on is moved, what can be pressed is where the screen put it
+        let (layer, look) = (ui.layer_id(), if shell == Shell::Phone { transitions::step(&ctx, self.nav.screen()) } else { transitions::Look::REST });
+        let moved_from = transitions::mark(&ctx, layer);
         let on_player = shell == Shell::Phone && self.nav.screen() == phone::Screen::Playing && !self.measuring() && !self.closing;
         if shell == Shell::Phone && self.nav.screen() == phone::Screen::Sound && !self.measuring() && self.state.is_some() {
             egui::Panel::top("sound-header").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| self.sound_header(ui));
@@ -2782,6 +2788,10 @@ impl Session {
             show(ui)
         });
 
+        if shell == Shell::Phone {
+            let insets = shell::insets(&ctx);
+            transitions::paint_page(&ctx, layer, moved_from, shell::layout(ctx.content_rect(), insets, shell::chrome_of(&ctx)).content, INK, look);
+        }
         self.sync_auto(&ctx, false);
         self.flush(&ctx);
         leave
@@ -3215,19 +3225,25 @@ impl Session {
             tapped = phone_chrome::bar(ui, ui.max_rect(), from, to, self.nav.screen().tab());
         });
         let mut reply = phone_chrome::MiniReply::Nothing;
+        let look = transitions::step(&ctx, self.nav.screen());
         if let (Some(mini), Some(rect)) = (song, layout.mini) {
+            let rising = transitions::mark(&ctx, ui.layer_id());
             // the speaker is not touched while it is being put back or measured, or while an announcement holds the room
             let enabled = shell::mini_enabled(self.closing, self.measuring(), self.restoring(), self.announcer.holds_room());
             egui::Panel::bottom("phone-mini").exact_size(rect.height()).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
                 let ground = ui.max_rect();
                 reply = phone_chrome::mini_player(ui, ground, egui::Rect::from_min_max(egui::pos2(from, ground.top()), egui::pos2(to, ground.bottom())), &mini, enabled);
             });
+            transitions::paint_rise(&ctx, ui.layer_id(), rising, rect, INK_2, look);
         }
         if let Some(tab) = tapped {
             self.nav.select(tab);
         }
         match reply {
-            phone_chrome::MiniReply::Open => self.nav.select(phone::Tab::Playing),
+            phone_chrome::MiniReply::Open => {
+                transitions::opened_from_mini(&ctx);
+                self.nav.select(phone::Tab::Playing);
+            }
             phone_chrome::MiniReply::Toggle => self.strip.toggle_play(),
             phone_chrome::MiniReply::Nothing => {}
         }

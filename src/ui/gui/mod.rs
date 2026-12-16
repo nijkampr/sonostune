@@ -22,6 +22,7 @@ mod music;
 mod panel;
 mod phone;
 mod motion;
+mod transitions;
 mod phone_chrome;
 mod phone_more;
 mod phone_playing;

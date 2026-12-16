@@ -3018,3 +3018,85 @@ fn last_row_of_more() {
         assert!(ends.is_some_and(|y| y <= page_ends), "{dp:?}, text size {zoom}: the last row ends at {ends:?}, the page at {page_ends}");
     }
 }
+
+/// A frame of the window at a made-up time, as the phone draws it: for the movements between screens.
+fn timed_frame(window: &narrow::Window, app: &mut super::App, size: egui::Vec2, time: f64, events: Vec<egui::Event>) -> (narrow::Frame, bool) {
+    let mut asked = false;
+    let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default() };
+    let mut seen = None;
+    let mut out = window.context().run_ui(input, |ui| {
+        super::phone::touch_spacing(ui.spacing_mut());
+        app.draw(ui);
+        seen = Some(ui.min_rect());
+    });
+    out.textures_delta.clear();
+    asked |= out.viewport_output.values().any(|v| v.repaint_delay < Duration::from_secs(1));
+    let tree: Vec<_> = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.clone()).unwrap_or_default();
+    let nodes = tree.iter().map(|(_, n)| n.clone()).collect();
+    let words: Vec<(egui::Rect, String)> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect();
+    (narrow::Frame { pressable: vec![], used: seen.unwrap_or(egui::Rect::NOTHING), text: words.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n"), texts: vec![], words, width: size.x, reach: 0.0, cut: vec![], drawn: vec![], nodes, tree, rows: vec![], broken: vec![] }, asked)
+}
+
+fn centre_of_named(frame: &narrow::Frame, name: &str) -> Option<egui::Pos2> {
+    let b = frame.nodes.iter().find(|n| n.label() == Some(name) && matches!(n.role(), egui::accesskit::Role::Button | egui::accesskit::Role::Tab)).and_then(|n| n.bounds())?;
+    Some(egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+}
+
+/// A tap at `at`, three frames of 10 ms from `time`. The time after it.
+fn timed_tap(window: &narrow::Window, app: &mut super::App, size: egui::Vec2, time: f64, at: egui::Pos2) -> f64 {
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    timed_frame(window, app, size, time, vec![egui::Event::PointerMoved(at)]);
+    timed_frame(window, app, size, time + 0.01, vec![button(true)]);
+    timed_frame(window, app, size, time + 0.02, vec![button(false)]);
+    time + 0.02
+}
+
+#[test]
+fn a_tap_in_the_middle_of_a_movement_between_screens_works_at_once_and_nothing_asks_for_frames_when_it_is_over() {
+    in_a_copy_of_the_program("a_tap_in_the_middle_of_a_movement_between_screens_works_at_once_and_nothing_asks_for_frames_when_it_is_over", || {
+        use super::shell::Insets;
+        crate::adapters::demo::enter();
+        super::phone::set_plain(true);
+        let ctx = egui::Context::default();
+        let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+        session_of(&mut app).pretend_looks(&["plain"]);
+        session_of(&mut app).open_screen(Screen::More);
+        let window = narrow::Window::new();
+        let portrait = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+        let (_, area, _) = phone_frame(&window, &mut app, (360.0, 780.0), 1.0, portrait);
+        let size = area.size();
+        let mut time = 100.0;
+        for _ in 0..4 {
+            timed_frame(&window, &mut app, size, time, vec![]);
+            time += 0.5;
+        }
+        assert_eq!(session_of(&mut app).screen(), Screen::More);
+        // nothing asks for another frame on a screen that stands still
+        timed_frame(&window, &mut app, size, time, vec![]);
+        assert!(!timed_frame(&window, &mut app, size, time + 1.0, vec![]).1, "a still screen asks for no frames");
+        let rooms = msg!("window-phone-rooms");
+        let (frame, _) = timed_frame(&window, &mut app, size, time + 2.0, vec![]);
+        let row = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.starts_with(&rooms))).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).expect("the row of Rooms");
+        let (_, _) = timed_frame(&window, &mut app, size, time + 2.1, vec![]);
+        // Sound: a tap on the bar, then (in the middle of the movement) a tap on More in the bar again and on the first row of More at once
+        let bar_sound = centre_of_named(&frame, &Screen::Sound.tab().labels().0).expect("Sound in the bar");
+        let mut now = time + 3.0;
+        now = timed_tap(&window, &mut app, size, now, bar_sound);
+        assert_eq!(session_of(&mut app).screen(), Screen::Sound, "the tap counted in its frame");
+        // the movement is on (it lasts 150 ms): a tap on More's place in the bar goes through at once, and More is its own movement
+        let more = centre_of_named(&frame, &Screen::More.tab().labels().0).expect("More in the bar");
+        assert!(timed_frame(&window, &mut app, size, now + 0.005, vec![]).1, "the window asks for the next frame while it moves");
+        now = timed_tap(&window, &mut app, size, now + 0.01, more);
+        assert_eq!(session_of(&mut app).screen(), Screen::More, "a tap in the middle of a movement counts");
+        // and again, in the middle of that one, on a row of the screen that is arriving, at the place it will have
+        timed_frame(&window, &mut app, size, now + 0.01, vec![]);
+        let _ = row;
+        now = timed_tap(&window, &mut app, size, now + 0.02, row);
+        assert_eq!(session_of(&mut app).screen(), Screen::Rooms, "a tap on a row of the arriving screen counts at its final place");
+        // when all is over the window asks for nothing
+        for n in 0..4 {
+            timed_frame(&window, &mut app, size, now + 1.0 + n as f64, vec![]);
+        }
+        assert!(!timed_frame(&window, &mut app, size, now + 10.0, vec![]).1, "a screen at rest asks for no frame");
+    });
+}
