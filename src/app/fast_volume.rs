@@ -87,11 +87,6 @@ impl Request {
     }
 
     /// The same request, and the sound is turned back on after the volume is set.
-    /// Would this change turn the sound back on? Only one that makes it louder, never a step down or to the same level.
-    fn brings_sound_back(&self) -> bool {
-        matches!(self.want, Want::Level(_) | Want::Shift(1..))
-    }
-
     pub fn and_unmute(mut self) -> Request {
         self.unmute = true;
         self
@@ -425,8 +420,9 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
     let mut waiting = Waiting::default();
     // aims whose last request started an undo step but wrote nothing: the next one for that aim starts it instead
     let mut owed: HashSet<String> = HashSet::new();
-    // aims whose sound was to come back and did not: a later step up for that aim brings it back
-    let mut unmute_owed: HashSet<String> = HashSet::new();
+    // aims whose unmute was refused in the run that is going on, only to tell the window the room is still muted. It never
+    // makes a later change unmute: only what the window shows when the person asks decides that.
+    let mut refused: HashSet<String> = HashSet::new();
     loop {
         // sleep until there is something to do; a handle that is dropped ends the thread
         match rx.recv() {
@@ -440,15 +436,12 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
             if owed.remove(&aim.key()) {
                 request.undoable = true;
             }
-            if unmute_owed.contains(&aim.key()) && request.brings_sound_back() {
-                request.unmute = true;
-            }
             let sent = send(sp, store, &aim, &request);
             if request.unmute && sent.wrote {
                 if sent.unmute_failed {
-                    unmute_owed.insert(aim.key());
+                    refused.insert(aim.key());
                 } else {
-                    unmute_owed.remove(&aim.key());
+                    refused.remove(&aim.key());
                 }
             }
             if request.undoable && !sent.wrote {
@@ -459,7 +452,7 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
             gauge.sub(&aim, request.count);
             if !waiting.has(&aim) {
                 let now = read_back(sp, &aim);
-                let still_muted = unmute_owed.contains(&aim.key());
+                let still_muted = refused.remove(&aim.key());
                 tell(Done { aim, now, said: sent.said, still_muted });
             }
         }
@@ -1178,7 +1171,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_unmute_is_told_as_still_muted_and_the_next_step_up_carries_it() {
+    fn a_refused_unmute_is_told_as_still_muted_and_nothing_later_unmutes_by_itself() {
         let sp = Arc::new(FakeSpeaker::new());
         let me = sp.player().clone();
         sp.set_room_mute(&me, true).unwrap();
@@ -1187,34 +1180,31 @@ mod tests {
         actor.set_and_unmute(Aim::Own, 22, true);
         let d = done(&rx);
         assert!(d.said.is_err() && d.still_muted, "{d:?}");
-        // the window showed the room as unmuted, so the next change of the drag does not ask for an unmute itself
+        // the person unmutes in the Sonos app and mutes again on purpose: a later volume change leaves it muted
         sp.fail_mute_writes(false);
         sp.forget_order();
         actor.set(Aim::Own, 24, false);
         let d = done(&rx);
         assert!(d.said.is_ok() && !d.still_muted, "{d:?}");
-        assert!(!sp.muted(&me.uuid), "the later step brought the sound back");
-        assert_eq!(sp.order(), ["volume", "mute"]);
-        // and only once: the next step has nothing owed
-        sp.forget_order();
-        actor.set(Aim::Own, 26, false);
-        done(&rx);
+        assert!(sp.muted(&me.uuid), "only a request that asks for it unmutes");
         assert_eq!(sp.order(), ["volume"]);
+        // asked for again (the window shows muted), it does
+        actor.set_and_unmute(Aim::Own, 26, false);
+        assert!(!done(&rx).still_muted);
+        assert!(!sp.muted(&me.uuid));
     }
 
     #[test]
-    fn a_step_down_never_carries_an_owed_unmute() {
+    fn a_refusal_in_a_run_is_still_told_when_a_later_change_of_the_run_went_through() {
         let sp = Arc::new(FakeSpeaker::new());
         let me = sp.player().clone();
         sp.set_room_mute(&me, true).unwrap();
         sp.fail_mute_writes(true);
         let (actor, rx, _) = started(&sp, 0);
         actor.set_and_unmute(Aim::Own, 22, true);
-        done(&rx);
-        sp.fail_mute_writes(false);
-        actor.step(Aim::Own, -STEP, None, false);
+        actor.set(Aim::Own, 23, false);
         let d = done(&rx);
-        assert!(d.still_muted, "minus does not bring the sound back: {d:?}");
+        assert!(d.still_muted, "the window must show the room muted: {d:?}");
         assert!(sp.muted(&me.uuid));
     }
 

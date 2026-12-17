@@ -1968,6 +1968,12 @@ impl Session {
         }
     }
 
+    /// The computer's word muted was clicked (tests).
+    #[cfg(test)]
+    pub(super) fn click_muted_for_test(&mut self) {
+        self.unmute();
+    }
+
     /// Does the window show the room as muted (tests).
     #[cfg(test)]
     pub(super) fn shows_muted(&self) -> bool {
@@ -2202,9 +2208,9 @@ impl Session {
     }
 
     /// Does a volume change for this aim turn the sound back on too? When this room is muted, as the window last read it, and the change is
-    /// for it or its group. Once the first change of a drag is on its way it is not asked again, so one unmute is sent and not one for every step.
+    /// for it or its group. The window marks the room as unmuted when the change goes out, so the next steps of a drag do not ask again; a minus leaves the room muted, so a plus right after it still does.
     fn unmutes_with(&self, aim: &Aim) -> bool {
-        let muted = self.state.as_ref().is_some_and(|s| s.mute) && !self.volume.gauge().busy();
+        let muted = self.state.as_ref().is_some_and(|s| s.mute);
         muted && match aim {
             Aim::Own | Aim::Group => true,
             Aim::Room(p) => p.uuid == self.sp.player().uuid,
@@ -2228,6 +2234,7 @@ impl Session {
     /// A tap on the word muted: the sound comes back at the volume the speaker has. Not while an announcement runs, which puts the sound back by itself.
     fn unmute(&mut self) {
         if self.announcer.holds_room() {
+            self.status = Some(Status::action(Err(msg!("window-announcing-hold"))));
             return;
         }
         self.mark_unmuted();

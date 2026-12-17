@@ -1146,6 +1146,46 @@ fn muted_room() {
             problems.push(format!("a second {name:?} did not bring the sound back"));
         }
     }
+    // a minus and then a plus at once on a muted room: the plus still brings the sound back
+    speaker.set_room_mute(&me, true).unwrap();
+    session_of(&mut app).pretend_muted(true);
+    settle(&mut app);
+    if !(tap(&mut app, &down) && tap(&mut app, &up)) {
+        problems.push("the minus or the plus is missing".to_string());
+    }
+    settle(&mut app);
+    if speaker.read().unwrap().mute {
+        problems.push("a plus right after a minus left the room muted".to_string());
+    }
+    // muted somewhere else and not read yet: the window shows sound on, so a volume change never unmutes by itself
+    speaker.set_room_mute(&me, true).unwrap();
+    session_of(&mut app).pretend_muted(false);
+    settle(&mut app);
+    if tap(&mut app, &up) {
+        settle(&mut app);
+        if !speaker.read().unwrap().mute {
+            problems.push("a plus unmuted a room that the window showed as not muted".to_string());
+        }
+    }
+    // while an announcement holds the room a tap on muted changes nothing, and says why
+    speaker.set_room_mute(&me, true).unwrap();
+    session_of(&mut app).pretend_muted(true);
+    session_of(&mut app).pretend_announcing(true);
+    settle(&mut app);
+    // (the phone's card is dimmed then, so the tap on the word does nothing; the computer's chip says why)
+    {
+        tap(&mut app, &word);
+        session_of(&mut app).click_muted_for_test();
+        let said = session_of(&mut app).status_for_test().map(|s| s.0);
+        settle(&mut app);
+        if !speaker.read().unwrap().mute || !session_of(&mut app).shows_muted() {
+            problems.push("a tap on muted during an announcement changed something".to_string());
+        }
+        if said != Some(msg!("window-announcing-hold")) {
+            problems.push(format!("a tap on muted during an announcement said {said:?}"));
+        }
+    }
+    session_of(&mut app).pretend_announcing(false);
     // a room that is not muted has no such button, and the plus is only the plus
     speaker.set_room_mute(&me, false).unwrap();
     session_of(&mut app).pretend_muted(false);
