@@ -79,6 +79,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
         Ok(phone) => sonostune::app::phone_voice::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's voice is not available: {e}"),
     }
+    // the text boxes use the phone's clipboard and ask its keyboard to restart (#311)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::phone_text::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's clipboard is not available: {e}"),
+    }
     // a slider that passes zero asks the phone for a tick of vibration (#312)
     match AndroidPhone::new(env, bridge) {
         Ok(phone) => sonostune::app::phone_touch::install(std::sync::Arc::new(phone)),
@@ -232,6 +237,33 @@ impl PhoneVoice for AndroidPhone {
 
     fn awake(&self, on: bool) {
         self.call("keep the phone awake", |env, bridge| env.call_static_method(bridge, jni_str!("speechAwake"), jni_sig!("(Z)V"), &[JValue::Bool(on)]).map(|_| ()));
+    }
+}
+
+impl sonostune::app::phone_text::PhoneText for AndroidPhone {
+    fn copy(&self, text: &str) -> bool {
+        // the text goes to Java and nowhere else: it is never logged. A call that failed is not a copy.
+        self.call("copy text", |env, bridge| {
+            let text = JObject::from(JString::from_str(env, text)?);
+            env.call_static_method(bridge, jni_str!("copyText"), jni_sig!("(Ljava/lang/String;)Z"), &[JValue::Object(&text)])?.z()
+        })
+        .unwrap_or(false)
+    }
+
+    fn paste(&self) -> Option<String> {
+        self.call("paste text", |env, bridge| {
+            let out = env.call_static_method(bridge, jni_str!("pasteText"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+            if out.is_null() {
+                return Ok(None);
+            }
+            let text = env.cast_local::<JString>(out)?;
+            Ok(Some(text.to_string()))
+        })
+        .flatten()
+    }
+
+    fn restart_keyboard(&self) {
+        self.call("restart the keyboard", |env, bridge| env.call_static_method(bridge, jni_str!("restartKeyboard"), jni_sig!("()V"), &[]).map(|_| ()));
     }
 }
 
