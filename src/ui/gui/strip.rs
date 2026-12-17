@@ -153,7 +153,7 @@ pub fn chips(ui: &mut egui::Ui, chips: &[Chip], right_to_left: bool, size: f32) 
             // the word muted is a button: a tap turns the sound back on
             let text = mono_sized(&c.text, size).color(c.colour);
             let r = ui.add(egui::Button::new(text).stroke(egui::Stroke::new(1.0, LINE)).fill(egui::Color32::TRANSPARENT));
-            let spoken = msg!("window-unmute-name");
+            let spoken = if c.grouped { msg!("window-unmute-name-group") } else { msg!("window-unmute-name") };
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &spoken));
             unmute |= r.clicked();
             if let Some(tip) = &c.tip {
@@ -213,6 +213,8 @@ pub struct Chip {
     pub tip: Option<String>,
     /// The label is a button that turns the sound back on (the word muted).
     pub unmute: bool,
+    /// The room plays in a group, so the button turns the sound on in every room of it.
+    pub grouped: bool,
 }
 
 /// The TV input's format, as the one card shows it.

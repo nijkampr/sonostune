@@ -1122,6 +1122,30 @@ fn muted_room() {
             problems.push(format!("after {name:?}: muted {} and volume {}, wanted muted {muted_after} and {}", st.mute, st.volume, before + moved));
         }
     }
+    // a speaker that refuses the unmute: the window shows the room muted again at once, and a later try brings the sound back
+    for name in [&word, &up] {
+        speaker.set_room_mute(&me, true).unwrap();
+        crate::adapters::demo::REFUSE_MUTE.store(true, std::sync::atomic::Ordering::SeqCst);
+        session_of(&mut app).pretend_muted(true);
+        settle(&mut app);
+        if !tap(&mut app, name) {
+            problems.push(format!("{name:?} is not there on a muted room"));
+            continue;
+        }
+        settle(&mut app);
+        if !session_of(&mut app).shows_muted() || !speaker.read().unwrap().mute {
+            problems.push(format!("after a refused {name:?} the window must show the room muted, as it is"));
+        }
+        crate::adapters::demo::REFUSE_MUTE.store(false, std::sync::atomic::Ordering::SeqCst);
+        if !tap(&mut app, name) {
+            problems.push(format!("{name:?} is gone after a refusal"));
+            continue;
+        }
+        settle(&mut app);
+        if speaker.read().unwrap().mute || session_of(&mut app).shows_muted() {
+            problems.push(format!("a second {name:?} did not bring the sound back"));
+        }
+    }
     // a room that is not muted has no such button, and the plus is only the plus
     speaker.set_room_mute(&me, false).unwrap();
     session_of(&mut app).pretend_muted(false);

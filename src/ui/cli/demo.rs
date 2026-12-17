@@ -138,7 +138,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             changed(json, &said);
         }
         Cmd::Sound(SoundCmd::Mute { room_only }) | Cmd::Sound(SoundCmd::Unmute { room_only }) => {
-            let said = crate::app::mute::set(sp, matches!(cmd, Cmd::Sound(SoundCmd::Mute { .. })), if room_only { volume::Way::RoomOnly } else { volume::Way::Group })?;
+            let said = crate::app::mute::set(sp, store, matches!(cmd, Cmd::Sound(SoundCmd::Mute { .. })), if room_only { volume::Way::RoomOnly } else { volume::Way::Group })?;
             changed(json, &said);
         }
         Cmd::Sound(SoundCmd::Tv) => {

@@ -32,7 +32,8 @@ In the window, a line under the room name shows who the room plays together with
 
 - `sonostune volume 20 --room-only` sets just the room you control. The others stay where they are.
 - `sonostune volume 20 --level-all` puts every room of the group at 20, whatever it was. If one room doesn't answer, we name it, and the others are still set.
-- `sonostune mute` and `sonostune unmute` follow the same rule: in a group they go to the room that leads it and reach every room, and `--room-only` changes just the room you control. The volumes are not touched.
+- `sonostune mute` and `sonostune unmute` follow the same rule: in a group they go to the room that leads it and reach every room, and `--room-only` changes just the room you control. The volumes are not touched, except that a room above its volume ceiling is turned down to the ceiling before its sound comes back.
+- In the window and on the phone, a tap on **muted** turns the sound back on in every room of the group, and its hint and spoken name say so. The word **muted** shows the room you are looking at, not the other rooms of the group.
 - `sonostune volume` with no number shows this room's volume, and for a group the group's volume and each room's.
 - `sonostune undo` puts every room of the group back to what it was before the change. A room that left the group since is left alone, and we say so. If this room is no longer in that group, or the speakers can't say who plays with whom, undo changes nothing and says what to do. One change keeps one undo step: a change to the bass afterwards replaces it.
 

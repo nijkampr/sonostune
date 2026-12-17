@@ -820,6 +820,8 @@ pub struct Session {
     volume: Keeper,
     /// What the speaker says after the last change of a run, so a level it did not take is put right.
     volume_rx: Receiver<Done>,
+    /// The sound did not come back after a tap on muted.
+    still_muted_rx: Receiver<()>,
     /// The most the phone's volume keys may reach (None: no limit).
     key_limit: Option<i64>,
     /// The language chosen in this window and kept in the settings (None: follow the computer's language).
@@ -1169,6 +1171,8 @@ impl Session {
         let (cmd_tx, cmd_rx) = channel::<(u64, Cmd)>();
         // volume has its own thread: a slider, plus and minus and the phone's keys never wait behind a song or a queue
         let (volume_tx, volume_rx) = channel::<Done>();
+        // a tap on muted that did not bring the sound back
+        let (still_muted_tx, still_muted_rx) = channel::<()>();
         let volume = {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             Keeper::new(move |gauge| {
@@ -1323,6 +1327,7 @@ impl Session {
                     };
                     let applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
                     let rooms_key = rooms_key_of(&cmd);
+                    let unmuting = matches!(cmd, Cmd::Unmute);
                     // the identity of the undo step a profile made: the notice's Undo is for that step and no other
                     let mut step_made: Option<String> = None;
                     // (the commands of the Rooms page answer for their button, however the work ends)
@@ -1392,7 +1397,7 @@ impl Session {
                             settle.once_settled(VOLUME_WAIT, || volume::set(&*sp, &*store, v, volume::Way::LevelAll, true))
                         }
                         // after a volume change that is still on its way: it carries its own unmute
-                        Cmd::Unmute => settle.once_settled(VOLUME_WAIT, || mute::set(&*sp, false, volume::Way::Group)),
+                        Cmd::Unmute => settle.once_settled(VOLUME_WAIT, || mute::set(&*sp, &*store, false, volume::Way::Group)),
                         Cmd::Profile(n) => {
                             settle.once_settled(VOLUME_WAIT, || {
                                 control::apply_profile_step(&*sp, &*store, &n).map(|(said, step)| {
@@ -1469,6 +1474,9 @@ impl Session {
                             })
                         }),
                     };
+                    if unmuting && res.is_err() {
+                        let _ = still_muted_tx.send(());
+                    }
                     match (res, applied) {
                         // a profile that applied: its name and what was said, for the status line (as always) and the notice on Playing
                         (Ok(said), Some(name)) => {
@@ -1499,6 +1507,7 @@ impl Session {
             room_mirror: BTreeMap::new(),
             volume,
             volume_rx,
+            still_muted_rx,
             key_limit: store().load_key_limit(),
             language_saved: if crate::adapters::demo::active() { None } else { FileStore::open().saved_language() },
             settings: FileStore::open(),
@@ -1959,6 +1968,12 @@ impl Session {
         }
     }
 
+    /// Does the window show the room as muted (tests).
+    #[cfg(test)]
+    pub(super) fn shows_muted(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| s.mute)
+    }
+
     /// What is waiting to be sent for a setting (tests).
     #[cfg(test)]
     pub(super) fn waiting(&self, s: Setting) -> Option<Value> {
@@ -2203,6 +2218,13 @@ impl Session {
         }
     }
 
+    /// Show the room as muted, as it is.
+    fn mark_muted(&mut self) {
+        if let Some(st) = self.state.as_mut() {
+            st.mute = true;
+        }
+    }
+
     /// A tap on the word muted: the sound comes back at the volume the speaker has. Not while an announcement runs, which puts the sound back by itself.
     fn unmute(&mut self) {
         if self.announcer.holds_room() {
@@ -2393,6 +2415,10 @@ impl Session {
     /// change is already on its way (its own answer comes after).
     fn volume_said(&mut self, done: Done) {
         let failed = done.said.is_err();
+        // the sound did not come back: show the room muted again at once, not when the next read says so
+        if done.still_muted {
+            self.mark_muted();
+        }
         self.status = Some(Status::action(done.said));
         // a newer change for the same aim is on its way: its own answer comes after. Another aim's does not matter.
         if self.volume.actor().busy_for(&done.aim) {
@@ -2585,6 +2611,9 @@ impl Session {
         }
         while let Ok(done) = self.volume_rx.try_recv() {
             self.volume_said(done);
+        }
+        while self.still_muted_rx.try_recv().is_ok() {
+            self.mark_muted();
         }
         for m in self.strip.drain(&ctx) {
             self.status = Some(Status::action(m));
@@ -3158,7 +3187,7 @@ impl Session {
         } else if self.levels.as_ref().is_some_and(|l| !l.group_can_change()) {
             Err(msg!("window-volume-fixed-group"))
         } else {
-            Ok(pp::Volume { name: if grouped { msg!("window-section-volume-group") } else { msg!("window-section-volume") }, value: self.shown_volume(), muted })
+            Ok(pp::Volume { name: if grouped { msg!("window-section-volume-group") } else { msg!("window-section-volume") }, value: self.shown_volume(), muted, grouped: !mates.is_empty() })
         };
         let mut profiles: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
         profiles.extend(self.saved.iter().cloned());
@@ -5038,9 +5067,10 @@ fn status_words(st: &State) -> Vec<Chip> {
         Trueplay::Off => (msg!("window-trueplay-off"), MUTED),
         Trueplay::NotTuned => (msg!("window-trueplay-not-tuned"), MUTED),
     };
-    let mut out = vec![Chip { text, colour, tip: None, unmute: false }];
+    let mut out = vec![Chip { text, colour, tip: None, unmute: false, grouped: false }];
     if st.mute {
-        out.push(Chip { text: msg!("window-muted"), colour: PAPER, tip: Some(msg!("window-muted-tip")), unmute: true });
+        let grouped = !st.grouped_with.is_empty();
+        out.push(Chip { text: msg!("window-muted"), colour: PAPER, tip: Some(if grouped { msg!("window-muted-tip-group") } else { msg!("window-muted-tip") }), unmute: true, grouped });
     }
     out
 }
@@ -6038,13 +6068,18 @@ mod tests {
     #[test]
     fn the_card_status_is_trueplay_and_mute_and_nothing_else() {
         let mut st = State { trueplay: Trueplay::On, ..Default::default() };
-        assert_eq!(status_words(&st), vec![Chip { text: "trueplay on".into(), colour: ACCENT, tip: None, unmute: false }]);
+        assert_eq!(status_words(&st), vec![Chip { text: "trueplay on".into(), colour: ACCENT, tip: None, unmute: false, grouped: false }]);
         st.trueplay = Trueplay::NotTuned;
         st.mute = true;
         // Trueplay first, then muted, and only the muted label has a tip
         let words = status_words(&st);
         assert_eq!(words.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["room not tuned", "muted"]);
         assert_eq!((words[0].tip.clone(), words[1].tip.clone()), (None, Some(msg!("window-muted-tip"))));
+        // in a group the tip says that every room comes back
+        st.grouped_with = vec!["Den".into()];
+        let words = status_words(&st);
+        assert_eq!((words[1].tip.clone(), words[1].grouped), (Some(msg!("window-muted-tip-group")), true));
+        st.grouped_with.clear();
         crate::i18n::tests::in_language("xx", || {
             assert!(status_words(&st).iter().all(|c| c.text.starts_with("xx: ")));
         });

@@ -335,6 +335,8 @@ window-trueplay-off = trueplay uit
 window-trueplay-not-tuned = kamer niet afgestemd
 window-muted = gedempt
 window-muted-tip = Tik op gedempt om het geluid weer aan te zetten.
+# The same, for a room that plays in a group: the tap turns the sound on in every room of the group.
+window-muted-tip-group = Tik op gedempt om het geluid weer aan te zetten in alle kamers van de groep.
 
 # --- volume, sound settings and modes
 
@@ -1700,7 +1702,9 @@ measure-cant-read-source = We kunnen niet lezen wat { $room } afspeelt, dus we b
 # { $room } is a room name. { $names } is a list of room names.
 measure-grouped = { $room } is gegroepeerd met { $names }. Voeg --ungroup toe om de kamer voor de meting uit de groep te halen en erna terug te zetten, of voer eerst sonostune ungroup uit. Probeer het daarna opnieuw.
 # { $command } is the command that turns the sound back on.
-measure-muted = De speaker is gedempt. Zet het geluid weer aan met { $command } of door in het venster op gedempt te tikken en probeer het opnieuw.
+measure-muted = De speaker is gedempt. Tik in het venster op gedempt om het geluid weer aan te zetten, of voer { $command } uit, en probeer het opnieuw.
+# Said on the phone, which has no command line.
+measure-muted-phone = De speaker is gedempt. Tik op gedempt om het geluid weer aan te zetten en probeer het opnieuw.
 # { $format } is the name of the sound format the TV sends.
 measure-tv-sending = De tv stuurt geluid ({ $format }). Zet de tv uit of op pauze, zodat we alleen onze testruis meten.
 # { $now } is what plays.
@@ -4630,7 +4634,9 @@ blind-setting-missing = Kan { $name } niet vergelijken: { $why }. Kies een ander
 # { $name } is the name of a setting.
 blind-cant-read = We konden niet lezen wat { $name } nu is, dus we konden het daarna niet terugzetten, en er is niets veranderd. Probeer het zo meteen opnieuw, of controleer de speaker in de Sonos-app.
 # { $command } is the command that turns the sound back on.
-blind-muted = De speaker is gedempt, dus je zou geen verschil horen. Zet het geluid weer aan met { $command } of door in het venster op gedempt te tikken en probeer het opnieuw.
+blind-muted = De speaker is gedempt, dus je zou geen verschil horen. Tik in het venster op gedempt om het geluid weer aan te zetten, of voer { $command } uit, en probeer het opnieuw.
+# Said on the phone, which has no command line.
+blind-muted-phone = De speaker is gedempt, dus je zou geen verschil horen. Tik op gedempt om het geluid weer aan te zetten en probeer het opnieuw.
 # { $room } is a room name.
 blind-nothing-playing = In { $room } speelt niets. Start eerst wat muziek en probeer het opnieuw. sonostune start niets voor deze test, het verandert alleen de instelling terwijl jouw muziek speelt.
 blind-busy-here = Iets anders in sonostune gebruikt deze kamer (een meting, automatische profielen, of het terugzetten van het geluid). Wacht even en probeer het opnieuw.
@@ -5531,6 +5537,8 @@ mute-failed-on = Het geluid uitzetten lukte niet ({ $why }). Controleer of de sp
 mute-failed-off = Het geluid weer aanzetten lukte niet ({ $why }). Controleer of de speaker aan staat en op je netwerk zit en probeer het opnieuw. Lukt het nog steeds niet, gebruik dan de Sonos-app.
 # The name a screen reader says for the muted word, which is a button that turns the sound back on.
 window-unmute-name = Zet het geluid weer aan
+# The same, for a room that plays in a group: the button turns the sound on in every room of the group.
+window-unmute-name-group = Zet het geluid weer aan in alle kamers van de groep
 
 # --- the menu after a long press in a text box on a phone
 window-text-cut = Knippen

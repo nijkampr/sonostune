@@ -336,6 +336,8 @@ window-trueplay-off = xx: trueplay off
 window-trueplay-not-tuned = xx: room not tuned
 window-muted = xx: muted
 window-muted-tip = xx: Tap muted to turn the sound back on.
+# The same, for a room that plays in a group: the tap turns the sound on in every room of the group.
+window-muted-tip-group = xx: Tap muted to turn the sound back on in every room of the group.
 
 # --- volume, sound settings and modes
 
@@ -1701,7 +1703,9 @@ measure-cant-read-source = xx: We can't read what { $room } is playing, so we do
 # { $room } is a room name. { $names } is a list of room names.
 measure-grouped = xx: { $room } is grouped with { $names }. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.
 # { $command } is the command that turns the sound back on.
-measure-muted = xx: The speaker is muted. Turn the sound back on with { $command } or by tapping muted in the window, then try again.
+measure-muted = xx: The speaker is muted. Tap muted in the window to turn the sound back on, or run { $command }, then try again.
+# Said on the phone, which has no command line.
+measure-muted-phone = xx: The speaker is muted. Tap muted to turn the sound back on, then try again.
 # { $format } is the name of the sound format the TV sends.
 measure-tv-sending = xx: The TV is sending sound ({ $format }). Turn the TV off or pause it, so we only measure our test noise.
 # { $now } is what plays.
@@ -4619,7 +4623,9 @@ blind-setting-missing = xx: Can't compare { $name }: { $why }. Pick another sett
 # { $name } is the name of a setting.
 blind-cant-read = xx: We couldn't read what { $name } is now, so we couldn't put it back afterwards, and nothing was changed. Try again in a moment, or check the speaker in the Sonos app.
 # { $command } is the command that turns the sound back on.
-blind-muted = xx: The speaker is muted, so you couldn't hear a difference. Turn the sound back on with { $command } or by tapping muted in the window, then try again.
+blind-muted = xx: The speaker is muted, so you couldn't hear a difference. Tap muted in the window to turn the sound back on, or run { $command }, then try again.
+# Said on the phone, which has no command line.
+blind-muted-phone = xx: The speaker is muted, so you couldn't hear a difference. Tap muted to turn the sound back on, then try again.
 # { $room } is a room name.
 blind-nothing-playing = xx: Nothing is playing in { $room }. Start some music first, then try again. sonostune starts nothing for this test, it only changes the setting while your music plays.
 blind-busy-here = xx: Something else in sonostune is using this room (a measurement, automatic profiles, or putting the sound back). Wait a moment, then try again.
@@ -5450,6 +5456,8 @@ mute-failed-on = xx: Couldn't turn the sound off ({ $why }). Check that the spea
 mute-failed-off = xx: Couldn't turn the sound back on ({ $why }). Check that the speaker is on and on your network, then try again. If it keeps failing, use the Sonos app.
 # The name a screen reader says for the muted word, which is a button that turns the sound back on.
 window-unmute-name = xx: Turn the sound back on
+# The same, for a room that plays in a group: the button turns the sound on in every room of the group.
+window-unmute-name-group = xx: Turn the sound back on in every room of the group
 
 # --- the menu after a long press in a text box on a phone
 window-text-cut = xx: Cut

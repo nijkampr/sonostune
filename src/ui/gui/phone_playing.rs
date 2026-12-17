@@ -193,6 +193,8 @@ pub struct Volume {
     pub name: String,
     pub value: i64,
     pub muted: bool,
+    /// The room plays in a group: turning the sound back on does it in every room of the group.
+    pub grouped: bool,
 }
 
 /// All of what the screen shows.
@@ -782,7 +784,7 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
                     let show = move |x: i64| if gone || m.look == Look::Loading { "...".to_string() } else if muted { msg!("window-muted") } else { x.to_string() };
                     // the minus and the plus are steps for the window to take by its own rules; the rest is a new level
                     let shown_muted = muted && !gone;
-                    let spoken = msg!("window-unmute-name");
+                    let spoken = if v.grouped { msg!("window-unmute-name-group") } else { msg!("window-unmute-name") };
                     let mut unmute = false;
                     let (changed, step) = if shown_muted {
                         phone_widgets::slider_stepping_with_value_button(ui, &v.name, &mut value, 0, 100, &show, (&spoken, &mut unmute))
@@ -795,7 +797,7 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
                     }
                     r.step = step;
                     if muted && !gone {
-                        sentence(ui, &msg!("window-muted-tip"), false);
+                        sentence(ui, &if v.grouped { msg!("window-muted-tip-group") } else { msg!("window-muted-tip") }, false);
                     }
                 }
                 Err(fixed) => sentence(ui, fixed, false),
@@ -972,7 +974,7 @@ mod tests {
             cover: None,
             progress: Some(Progress { fraction: 0.3, position: "1:04".into(), length: "3:12".into(), seek: true }),
             transport: Some(Transport { previous: true, next: true, playing: true }),
-            volume: Ok(Volume { name: "Volume".into(), value: 22, muted: false }),
+            volume: Ok(Volume { name: "Volume".into(), value: 22, muted: false, grouped: false }),
             profiles: ["Film", "Music", "Late", "Party"].map(String::from).to_vec(),
             moving: true,
             stale: false,
@@ -1632,6 +1634,26 @@ mod tests {
         assert!(!said(&m));
         look_for_picture(&mut m, &["muted".to_string()]);
         assert!(said(&m));
+    }
+
+    #[test]
+    fn in_a_group_the_tip_and_the_spoken_name_say_every_room_of_the_group() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let mut m = song();
+        look_for_picture(&mut m, &["muted".to_string()]);
+        if let Ok(v) = &mut m.volume {
+            v.grouped = true;
+        }
+        let (out, _) = settled(&window, 400.0, 900.0, &m);
+        assert!(texts(&out).iter().any(|(t, _)| *t == msg!("window-muted-tip-group")));
+        assert!(!texts(&out).iter().any(|(t, _)| *t == msg!("window-muted-tip")));
+        let tree = tree_of(&out);
+        let name = msg!("window-unmute-name-group");
+        assert!(msg!("window-muted-tip-group").contains("every room of the group") && name.contains("every room of the group"));
+        assert!(tree.iter().any(|(_, n)| n.label() == Some(name.as_str())), "the spoken name says every room");
+        assert!(!tree.iter().any(|(_, n)| n.label() == Some(msg!("window-unmute-name").as_str())));
+        assert!(tap_in(&window, &m, centre_of(&tree, &name)).unmute);
     }
 
     #[test]

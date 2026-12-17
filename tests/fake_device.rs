@@ -4906,18 +4906,20 @@ fn a_mute_goes_to_the_room_and_a_group_mute_to_the_lead_only() {
     }
     let sp = room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen");
     // asked of Kitchen, which is not the lead: the lead gets the one call and every room follows
-    mute::set(&sp, false, Way::Group).unwrap();
+    let store = store("mute");
+    let store = &store.0;
+    mute::set(&sp, store, false, Way::Group).unwrap();
     assert_eq!(actions_of(&rooms[1]).iter().filter(|a| *a == "SetGroupMute").count(), 1);
     assert!(rooms.iter().all(|f| f.get("Mute") == "0"), "every room is back on");
     assert!(rooms.iter().all(|f| !actions_of(f).iter().any(|a| a == "SetMute")));
     assert_eq!(volumes(&rooms), ["10", "20", "30"], "the levels stay");
     // one room only: a plain SetMute on that room
     rooms[2].set("Mute", "1");
-    mute::set_room(&sp, &Player::new(&rooms[2].addr, "RINCON_LIVING", "Living"), false).unwrap();
+    mute::set_room(&sp, store, &Player::new(&rooms[2].addr, "RINCON_LIVING", "Living"), false).unwrap();
     assert_eq!(rooms[2].get("Mute"), "0");
     assert_eq!(actions_of(&rooms[2]).iter().filter(|a| *a == "SetMute").count(), 1);
     // and muting is the same call the other way
-    mute::set(&sp, true, Way::RoomOnly).unwrap();
+    mute::set(&sp, store, true, Way::RoomOnly).unwrap();
     assert_eq!((rooms[0].get("Mute"), rooms[1].get("Mute")), ("1".to_string(), "0".to_string()));
 }
 

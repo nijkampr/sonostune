@@ -81,8 +81,8 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Room(RoomCmd::Events { initial }) => events_cmd(room, false, initial)?,
 
         Cmd::Sound(SoundCmd::Volume { value, room_only, level_all }) => volume_cmd(room, &store, value, volume_way(room_only, level_all))?,
-        Cmd::Sound(SoundCmd::Mute { room_only }) => println!("{}", mute_cmd(room, true, room_only)?),
-        Cmd::Sound(SoundCmd::Unmute { room_only }) => println!("{}", mute_cmd(room, false, room_only)?),
+        Cmd::Sound(SoundCmd::Mute { room_only }) => println!("{}", mute_cmd(room, &store, true, room_only)?),
+        Cmd::Sound(SoundCmd::Unmute { room_only }) => println!("{}", mute_cmd(room, &store, false, room_only)?),
         Cmd::Sound(SoundCmd::Bass { value }) => setting(room, &store, Setting::Bass, value)?,
         Cmd::Sound(SoundCmd::Treble { value }) => setting(room, &store, Setting::Treble, value)?,
         Cmd::Sound(SoundCmd::Sub { value }) => setting(room, &store, Setting::Sub, value)?,
