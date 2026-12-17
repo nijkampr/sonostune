@@ -420,7 +420,7 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
     let mut waiting = Waiting::default();
     // aims whose last request started an undo step but wrote nothing: the next one for that aim starts it instead
     let mut owed: HashSet<String> = HashSet::new();
-    // aims whose unmute was refused in the run that is going on, only to tell the window the room is still muted. It never
+    // aims whose unmute did not happen in the run that is going on, only to tell the window the room is still muted. It never
     // makes a later change unmute: only what the window shows when the person asks decides that.
     let mut refused: HashSet<String> = HashSet::new();
     loop {
@@ -437,8 +437,9 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
                 request.undoable = true;
             }
             let sent = send(sp, store, &aim, &request);
-            if request.unmute && sent.wrote {
-                if sent.unmute_failed {
+            // also when the volume itself failed or was at the limit: the unmute was never sent then
+            if request.unmute {
+                if sent.said.is_err() {
                     refused.insert(aim.key());
                 } else {
                     refused.remove(&aim.key());
@@ -472,8 +473,6 @@ fn gather(rx: &Receiver<(Aim, Request)>, waiting: &mut Waiting) {
 struct Sent {
     said: Result<String, String>,
     wrote: bool,
-    /// The volume went in and the unmute that went with it did not.
-    unmute_failed: bool,
 }
 
 /// How loud the speaker says the aim is right now, and how loud its loudest room is (the same for one room).
@@ -497,13 +496,13 @@ fn send(sp: &dyn Speaker, store: &dyn Store, aim: &Aim, request: &Request) -> Se
         if d > 0 {
             let (now, loudest) = match real_levels(sp, aim) {
                 Ok(l) => l,
-                Err(e) => return Sent { said: Err(e.to_string()), wrote: false, unmute_failed: false },
+                Err(e) => return Sent { said: Err(e.to_string()), wrote: false },
             };
             let room = if loudest > 0 { now * max / loudest } else { max };
             let target = (now + d).min(max).min(room);
             if loudest >= max || target <= now {
                 // a note, not a success: nothing was changed
-                return Sent { said: Err(msg!("volume-at-key-limit", limit = max)), wrote: false, unmute_failed: false };
+                return Sent { said: Err(msg!("volume-at-key-limit", limit = max)), wrote: false };
             }
             return send(sp, store, aim, &Request { want: Want::Level(target), limit: None, ..*request });
         }
@@ -520,13 +519,8 @@ fn send(sp: &dyn Speaker, store: &dyn Store, aim: &Aim, request: &Request) -> Se
     };
     // The sound comes back after the volume is in: the room is silent while the level changes, so there is never a burst
     // louder than the level asked for. A volume that was refused leaves the room muted.
-    let (mut unmute_failed, mut said) = (false, said);
-    if said.is_ok() && request.unmute {
-        if let Err(e) = unmute(sp, store, aim) {
-            (unmute_failed, said) = (true, Err(e));
-        }
-    }
-    Sent { said: said.map_err(|e| e.to_string()), wrote: true, unmute_failed }
+    let said = said.and_then(|text| if request.unmute { unmute(sp, store, aim).map(|_| text) } else { Ok(text) });
+    Sent { said: said.map_err(|e| e.to_string()), wrote: true }
 }
 
 /// Turn the sound of what the aim is about back on.
@@ -1092,7 +1086,7 @@ mod tests {
         sp.set_room_mute(&me, true).unwrap();
         actor.step_and_unmute(Aim::Own, 1, Some(40), false);
         let d = done(&rx);
-        assert!(d.said.is_err());
+        assert!(d.said.is_err() && d.still_muted, "the window must show the room muted: {d:?}");
         assert!(sp.muted(&me.uuid), "nothing was written, so nothing was unmuted");
         assert_eq!(sp.volume_of(&me.uuid), 40);
     }
@@ -1217,8 +1211,10 @@ mod tests {
         sp.forget_order();
         let (actor, rx, _) = started(&sp, 0);
         actor.set_and_unmute(Aim::Own, 22, false);
-        assert!(done(&rx).said.is_err());
+        let d = done(&rx);
+        assert!(d.said.is_err() && d.still_muted, "the window must show the room muted: {d:?}");
         assert!(sp.muted(&me.uuid));
+        assert!(!sp.order().contains(&"mute"), "{:?}", sp.order());
     }
 
     #[test]
