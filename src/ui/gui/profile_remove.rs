@@ -721,4 +721,32 @@ mod tests {
         assert!(shave.more());
         assert_eq!(shave.for_room(400.0, 301.0), 0, "a room that is one point lower is another room");
     }
+
+    #[test]
+    fn the_lines_a_question_took_off_its_name_are_used_while_its_room_stays_and_dropped_when_it_changes() {
+        let long_words = "word ".repeat(60);
+        let window = narrow::Window::sized(1.0);
+        let mut r = Remove::default();
+        r.ask(long_words.trim(), egui::Id::NULL.with("p"));
+        let lines = |r: &Remove| r.asking.as_ref().map(|a| (a.shave.lines, a.shave.room)).expect("the question is open");
+        assert_eq!(lines(&r), (0, None), "nothing is taken off before it is drawn");
+        let draw = |r: &mut Remove, height: f32| {
+            let mut frame = None;
+            for _ in 0..3 {
+                frame = Some(window.frame_in(360.0, height, vec![], &mut |ui| {
+                    r.dialog(ui.ctx());
+                }));
+            }
+            frame.unwrap().rows.iter().filter(|row| row.contains("word")).count()
+        };
+        let whole = draw(&mut r, 780.0);
+        assert_eq!((whole, lines(&r).0), (NAME_ROWS, 0), "a name with room is cut at its most, and nothing is taken off");
+        // the words did not fit once (the font is taller than measured): a line of the name goes, and it stays gone while the room is the same
+        assert!(r.asking.as_mut().unwrap().shave.more());
+        assert_eq!(draw(&mut r, 780.0), NAME_ROWS - 1);
+        assert_eq!(draw(&mut r, 780.0), NAME_ROWS - 1);
+        // the window changed under the open question: the old count does not cut the name in the new room
+        let new_room = draw(&mut r, 760.0);
+        assert_eq!((new_room, lines(&r).0), (NAME_ROWS, 0));
+    }
 }

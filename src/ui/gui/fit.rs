@@ -3257,6 +3257,7 @@ fn a_tap_in_the_middle_of_a_movement_between_screens_works_at_once_and_nothing_a
         session_of(&mut app).pretend_looks(&["plain"]);
         session_of(&mut app).open_screen(Screen::More);
         let window = narrow::Window::new();
+        super::motion::pretend_phone(window.context());
         let portrait = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
         let (_, area, _) = phone_frame(&window, &mut app, (360.0, 780.0), 1.0, portrait);
         let size = area.size();
@@ -3301,7 +3302,7 @@ fn another_room_opens_with_its_first_screen_just_there() {
         crate::adapters::demo::enter();
         super::phone::set_plain(true);
         let window = narrow::Window::new();
-        super::motion::set_on(window.context(), true);
+        super::motion::pretend_phone(window.context());
         let size = egui::vec2(360.0, 780.0);
         let room = |screen: Screen| {
             let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(window.context(), crate::adapters::demo::player()))));
@@ -3342,6 +3343,7 @@ fn movement_bench(screen: Screen) -> (narrow::Window, super::App, egui::Vec2) {
     session_of(&mut app).pretend_looks(&["plain"]);
     session_of(&mut app).open_screen(screen);
     let window = narrow::Window::new();
+    super::motion::pretend_phone(window.context());
     let portrait = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
     let (_, area, _) = phone_frame(&window, &mut app, (360.0, 780.0), 1.0, portrait);
     let size = area.size();

@@ -14,6 +14,9 @@ What it assumes, from 2017 firmware:
  - a1 and a2 are read with their usual sign. This is likely, not proven: the
    one default value we have is consistent with it, but cannot rule out a
    sign flip inside the firmware.
+ - the sample rate is 44100 Hz. This is a guess: it is the figure community
+   sources give for Sonos DSP, and it is not confirmed. It only affects the
+   magnitude check and the example encoder, not the text form.
 """
 import struct, math
 
@@ -45,6 +48,7 @@ else:
     r1 = (-a1+math.sqrt(disc))/2; r2 = (-a1-math.sqrt(disc))/2
     print(f"-> real {r1:.4f}, {r2:.4f} ({'stable' if max(abs(r1),abs(r2))<1 else 'UNSTABLE'})")
 
+# NOTE: 44100 Hz is a guess. It is the figure community sources give for Sonos DSP; the real sample rate is not confirmed.
 def Hmag_db(b0,b1,b2,a1,a2,f,fs=44100):
     import cmath
     w = 2*math.pi*f/fs; z = cmath.exp(-1j*w)
