@@ -39,7 +39,22 @@ pub fn set_on(ctx: &egui::Context, on: bool) {
 /// so the picture is the same every time. A window on a computer never moves, however narrow it is: it gets the phone's layout but not
 /// its movement.
 pub fn follow(ctx: &egui::Context) {
+    #[cfg(test)]
+    if ctx.data(|d| d.get_temp::<bool>(pretend_id())).unwrap_or(false) {
+        return follow_for(ctx, true);
+    }
     follow_for(ctx, cfg!(target_os = "android"));
+}
+
+#[cfg(test)]
+fn pretend_id() -> egui::Id {
+    egui::Id::NULL.with("motion-pretend-phone")
+}
+
+/// This window is a phone's, for a test that draws the whole program on a computer and looks at its movement.
+#[cfg(test)]
+pub fn pretend_phone(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(pretend_id(), true));
 }
 
 fn follow_for(ctx: &egui::Context, on_a_phone: bool) {
@@ -134,6 +149,21 @@ pub fn jump(ctx: &egui::Context, id: egui::Id, value: f32) {
     let now = ctx.input(|i| i.time);
     let (frame, scene) = (ctx.cumulative_frame_nr(), scene(ctx));
     ctx.data_mut(|d| d.insert_temp(tween_id(id), Tween { from: value, to: value, start: now, seconds: QUICK, frame, scene, clash: false }));
+}
+
+/// Start a movement for `id` at `from` towards `to`, whatever it was doing, and give the value to paint now. For something that begins on
+/// purpose (a new screen, a new cover), where [glide] with the same `to` carries it on, in this frame and the next ones. With motion off it
+/// is at `to` at once.
+pub fn start(ctx: &egui::Context, id: egui::Id, from: f32, to: f32, seconds: f32) -> f32 {
+    if !on(ctx) {
+        ctx.data_mut(|d| d.remove::<Tween>(tween_id(id)));
+        return to;
+    }
+    let now = ctx.input(|i| i.time);
+    let (frame, scene) = (ctx.cumulative_frame_nr(), scene(ctx));
+    ctx.data_mut(|d| d.insert_temp(tween_id(id), Tween { from, to, start: now, seconds: seconds.clamp(0.01, LONGEST), frame, scene, clash: false }));
+    ctx.request_repaint();
+    from
 }
 
 /// Mix two numbers by how far along a movement is.
@@ -363,6 +393,32 @@ mod tests {
         }
         assert!(!last.1, "no frame is asked for, however many frames come");
         assert_eq!(last.0, (3.0, 9.0), "each is at its own target");
+    }
+
+    #[test]
+    fn a_movement_started_on_purpose_is_carried_on_by_glide_in_the_same_frame_and_the_next_ones() {
+        let ctx = moving_window();
+        let id = egui::Id::NULL.with("started");
+        let run = |ctx: &egui::Context, time: f64, begin: bool| {
+            let mut got = 0.0;
+            let again = clock::step(ctx, time, egui::vec2(100.0, 100.0), vec![], &mut |ui| {
+                glide(ui.ctx(), id, 1.0, QUICK);
+                if begin {
+                    start(ui.ctx(), id, 0.0, 1.0, QUICK);
+                }
+                got = glide(ui.ctx(), id, 1.0, QUICK);
+            });
+            (got, again)
+        };
+        assert_eq!(run(&ctx, 0.0, false), (1.0, false));
+        assert_eq!(run(&ctx, 1.0, true), (0.0, true), "it begins at the start and asks for the next frame");
+        let (half, again) = run(&ctx, 1.0 + QUICK as f64 / 2.0, false);
+        assert!(half > 0.0 && half < 1.0 && again, "{half}");
+        assert_eq!(run(&ctx, 1.0 + QUICK as f64 + 0.01, false).0, 1.0, "it ends");
+        // egui itself draws one frame more after the last one that was asked for
+        assert_eq!(run(&ctx, 1.0 + QUICK as f64 + 0.03, false), (1.0, false), "and asks for nothing more");
+        set_on(&ctx, false);
+        assert_eq!(run(&ctx, 2.0, true), (1.0, false), "with motion off it is at its end at once");
     }
 
     #[test]
