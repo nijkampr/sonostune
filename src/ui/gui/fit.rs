@@ -3192,3 +3192,239 @@ fn last_row_of_more() {
         assert!(ends.is_some_and(|y| y <= page_ends), "{dp:?}, text size {zoom}: the last row ends at {ends:?}, the page at {page_ends}");
     }
 }
+
+/// A frame of the window at a made-up time, as the phone draws it: for the movements between screens.
+fn timed_frame(window: &narrow::Window, app: &mut super::App, size: egui::Vec2, time: f64, events: Vec<egui::Event>) -> (narrow::Frame, bool) {
+    let (frame, asked, _) = timed_run(window, app, size, time, events);
+    (frame, asked)
+}
+
+/// What was painted, shape by shape, with the clip it was painted in: the place and the colour of each, to compare one moment with another.
+type Painted = Vec<(egui::Rect, egui::Rect, String)>;
+
+fn timed_run(window: &narrow::Window, app: &mut super::App, size: egui::Vec2, time: f64, events: Vec<egui::Event>) -> (narrow::Frame, bool, Painted) {
+    let mut asked = false;
+    let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default() };
+    let mut seen = None;
+    let mut out = window.context().run_ui(input, |ui| {
+        super::phone::touch_spacing(ui.spacing_mut());
+        app.draw(ui);
+        seen = Some(ui.min_rect());
+    });
+    out.textures_delta.clear();
+    asked |= out.viewport_output.values().any(|v| v.repaint_delay < Duration::from_secs(1));
+    let tree: Vec<_> = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.clone()).unwrap_or_default();
+    let nodes = tree.iter().map(|(_, n)| n.clone()).collect();
+    let words: Vec<(egui::Rect, String)> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect();
+    let painted: Painted = out
+        .shapes
+        .iter()
+        .map(|c| {
+            let how = match &c.shape {
+                egui::epaint::Shape::Rect(r) => format!("rect {:?}", r.fill),
+                egui::epaint::Shape::Path(p) => format!("path {:?} {:?}", p.fill, p.points),
+                egui::epaint::Shape::Text(t) => format!("text {} {:?}", t.galley.text(), t.pos),
+                _ => "other".to_string(),
+            };
+            (c.clip_rect, c.shape.visual_bounding_rect(), how)
+        })
+        .collect();
+    (narrow::Frame { pressable: vec![], used: seen.unwrap_or(egui::Rect::NOTHING), text: words.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n"), texts: vec![], words, width: size.x, reach: 0.0, cut: vec![], drawn: vec![], nodes, tree, rows: vec![], broken: vec![] }, asked, painted)
+}
+
+fn centre_of_named(frame: &narrow::Frame, name: &str) -> Option<egui::Pos2> {
+    let b = frame.nodes.iter().find(|n| n.label() == Some(name) && matches!(n.role(), egui::accesskit::Role::Button | egui::accesskit::Role::Tab)).and_then(|n| n.bounds())?;
+    Some(egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+}
+
+/// A tap at `at`, three frames of 10 ms from `time`. The time after it.
+fn timed_tap(window: &narrow::Window, app: &mut super::App, size: egui::Vec2, time: f64, at: egui::Pos2) -> f64 {
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    timed_frame(window, app, size, time, vec![egui::Event::PointerMoved(at)]);
+    timed_frame(window, app, size, time + 0.01, vec![button(true)]);
+    timed_frame(window, app, size, time + 0.02, vec![button(false)]);
+    time + 0.02
+}
+
+#[test]
+fn a_tap_in_the_middle_of_a_movement_between_screens_works_at_once_and_nothing_asks_for_frames_when_it_is_over() {
+    in_a_copy_of_the_program("a_tap_in_the_middle_of_a_movement_between_screens_works_at_once_and_nothing_asks_for_frames_when_it_is_over", || {
+        use super::shell::Insets;
+        crate::adapters::demo::enter();
+        super::phone::set_plain(true);
+        let ctx = egui::Context::default();
+        let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+        session_of(&mut app).pretend_looks(&["plain"]);
+        session_of(&mut app).open_screen(Screen::More);
+        let window = narrow::Window::new();
+        let portrait = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+        let (_, area, _) = phone_frame(&window, &mut app, (360.0, 780.0), 1.0, portrait);
+        let size = area.size();
+        let mut time = 100.0;
+        for _ in 0..4 {
+            timed_frame(&window, &mut app, size, time, vec![]);
+            time += 0.5;
+        }
+        assert_eq!(session_of(&mut app).screen(), Screen::More);
+        // nothing asks for another frame on a screen that stands still
+        timed_frame(&window, &mut app, size, time, vec![]);
+        assert!(!timed_frame(&window, &mut app, size, time + 1.0, vec![]).1, "a still screen asks for no frames");
+        let rooms = msg!("window-phone-rooms");
+        let (frame, _) = timed_frame(&window, &mut app, size, time + 2.0, vec![]);
+        let row = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.starts_with(&rooms))).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).expect("the row of Rooms");
+        timed_frame(&window, &mut app, size, time + 2.1, vec![]);
+        // Sound: a tap on the bar, then (in the middle of the movement) a tap on More in the bar again and on the first row of More at once
+        let bar_sound = centre_of_named(&frame, &Screen::Sound.tab().labels().0).expect("Sound in the bar");
+        let mut now = time + 3.0;
+        now = timed_tap(&window, &mut app, size, now, bar_sound);
+        assert_eq!(session_of(&mut app).screen(), Screen::Sound, "the tap counted in its frame");
+        // the movement is on (it lasts 150 ms): a tap on More's place in the bar goes through at once, and More is its own movement
+        let more = centre_of_named(&frame, &Screen::More.tab().labels().0).expect("More in the bar");
+        assert!(timed_frame(&window, &mut app, size, now + 0.005, vec![]).1, "the window asks for the next frame while it moves");
+        now = timed_tap(&window, &mut app, size, now + 0.01, more);
+        assert_eq!(session_of(&mut app).screen(), Screen::More, "a tap in the middle of a movement counts");
+        // and again, in the middle of that one, on a row of the screen that is arriving, at the place it will have
+        timed_frame(&window, &mut app, size, now + 0.01, vec![]);
+        now = timed_tap(&window, &mut app, size, now + 0.02, row);
+        assert_eq!(session_of(&mut app).screen(), Screen::Rooms, "a tap on a row of the arriving screen counts at its final place");
+        // when all is over the window asks for nothing
+        for n in 0..4 {
+            timed_frame(&window, &mut app, size, now + 1.0 + n as f64, vec![]);
+        }
+        assert!(!timed_frame(&window, &mut app, size, now + 10.0, vec![]).1, "a screen at rest asks for no frame");
+    });
+}
+
+#[test]
+fn another_room_opens_with_its_first_screen_just_there() {
+    in_a_copy_of_the_program("another_room_opens_with_its_first_screen_just_there", || {
+        crate::adapters::demo::enter();
+        super::phone::set_plain(true);
+        let window = narrow::Window::new();
+        super::motion::set_on(window.context(), true);
+        let size = egui::vec2(360.0, 780.0);
+        let room = |screen: Screen| {
+            let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(window.context(), crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_looks(&["plain"]);
+            session_of(&mut app).open_screen(screen);
+            app
+        };
+        let mut first = room(Screen::Sound);
+        for n in 0..4 {
+            timed_frame(&window, &mut first, size, 100.0 + n as f64, vec![]);
+        }
+        // in the same room another screen moves in
+        session_of(&mut first).open_screen(Screen::More);
+        timed_frame(&window, &mut first, size, 104.0, vec![]);
+        assert!(!super::transitions::step(window.context(), Screen::More).at_rest(), "another screen of the same room moves in");
+        for n in 0..4 {
+            timed_frame(&window, &mut first, size, 105.0 + n as f64, vec![]);
+        }
+        let mut second = room(Screen::Playing);
+        timed_frame(&window, &mut second, size, 109.0, vec![]);
+        assert!(super::transitions::step(window.context(), Screen::Playing).at_rest(), "the first screen of another room is just there");
+    });
+}
+
+/// The place of the first button or tab of the window with one of these names.
+fn rect_of_named(frame: &narrow::Frame, names: &[String]) -> Option<egui::Rect> {
+    let b = frame.nodes.iter().find(|n| n.label().is_some_and(|l| names.iter().any(|x| x == l)) && matches!(n.role(), egui::accesskit::Role::Button | egui::accesskit::Role::Tab)).and_then(|n| n.bounds())?;
+    Some(egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+}
+
+/// The demo's room on a phone's screen, opened at `screen`, drawn until it stands still: the window, the room and the size of its screen.
+fn movement_bench(screen: Screen) -> (narrow::Window, super::App, egui::Vec2) {
+    use super::shell::Insets;
+    crate::adapters::demo::enter();
+    super::phone::set_plain(true);
+    let ctx = egui::Context::default();
+    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+    session_of(&mut app).pretend_looks(&["plain"]);
+    session_of(&mut app).open_screen(screen);
+    let window = narrow::Window::new();
+    let portrait = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+    let (_, area, _) = phone_frame(&window, &mut app, (360.0, 780.0), 1.0, portrait);
+    let size = area.size();
+    session_of(&mut app).pretend_play(crate::domain::Play::Playing);
+    for n in 0..4 {
+        timed_frame(&window, &mut app, size, 100.0 + n as f64 * 0.5, vec![]);
+    }
+    (window, app, size)
+}
+
+/// Four moments of a movement that starts at `start` (the first frame after `change` is made): at its start, a little way in, at its end and long
+/// after. Each is what was painted and what the frame says about itself; `change` is made before every frame, so a read of the speaker cannot undo it.
+fn four_moments(window: &narrow::Window, app: &mut super::App, size: egui::Vec2, start: f64, change: &dyn Fn(&mut Session)) -> Vec<(narrow::Frame, Painted)> {
+    [0.0, 0.075, 0.3, 0.8]
+        .into_iter()
+        .map(|dt| {
+            change(session_of(app));
+            let (frame, _, painted) = timed_run(window, app, size, start + dt, vec![]);
+            (frame, painted)
+        })
+        .collect()
+}
+
+/// What was painted inside `region` (the shapes that show there).
+fn painted_in(painted: &Painted, region: egui::Rect) -> Vec<(egui::Rect, String)> {
+    painted.iter().filter(|(clip, bounds, _)| region.intersects(clip.intersect(*bounds))).map(|(_, b, how)| (*b, how.clone())).collect()
+}
+
+/// At the middle of a movement what is painted is neither what it was at the start nor what it is at the end, and at the end it is what it
+/// stays. Mutations of the screens' wiring (a movement not drawn, a value not glided) end in one of these.
+fn assert_moves_between(what: &str, moments: &[Vec<(egui::Rect, String)>]) {
+    assert_ne!(moments[1], moments[0], "{what}: a little way in it is still as at the start");
+    assert_ne!(moments[1], moments[2], "{what}: a little way in it is already as at the end");
+    assert_eq!(moments[2], moments[3], "{what}: at the end it stands still");
+}
+
+#[test]
+fn the_real_screens_are_painted_between_their_start_and_their_end_in_the_middle_of_every_movement() {
+    in_a_copy_of_the_program("the_real_screens_are_painted_between_their_start_and_their_end_in_the_middle_of_every_movement", || {
+        let (play, pause) = (msg!("window-strip-play"), msg!("window-strip-pause"));
+        let button = [play, pause];
+        // a screen slides in: all of what is painted
+        let (window, mut app, size) = movement_bench(Screen::More);
+        let m = four_moments(&window, &mut app, size, 200.0, &|s| s.open_screen(Screen::Sound));
+        // (the page: not the small player and the bar, where other things move; they have their own checks below)
+        let at = rect_of_named(&m[3].0, &button).expect("the small player's button");
+        let page = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(size.x, at.top() - 12.0));
+        assert_moves_between("a screen between the places of the bar", &m.iter().map(|(_, p)| painted_in(p, page)).collect::<Vec<_>>());
+        // the small player's button turns from the bars into the triangle (Sound shows the small player)
+        let m = four_moments(&window, &mut app, size, 300.0, &|s| s.pretend_play(crate::domain::Play::Paused));
+        let at = rect_of_named(&m[3].0, &button).expect("the small player's button");
+        assert_moves_between("the small player's play button", &m.iter().map(|(_, p)| painted_in(p, at)).collect::<Vec<_>>());
+        // and back
+        let m = four_moments(&window, &mut app, size, 400.0, &|s| s.pretend_play(crate::domain::Play::Playing));
+        assert_moves_between("the small player's pause button", &m.iter().map(|(_, p)| painted_in(p, at)).collect::<Vec<_>>());
+        // Playing: the big button, and the playing bars that sink when the music pauses
+        let (window, mut app, size) = movement_bench(Screen::Playing);
+        let m = four_moments(&window, &mut app, size, 200.0, &|s| s.pretend_play(crate::domain::Play::Paused));
+        let at = rect_of_named(&m[3].0, &button).expect("the big button");
+        assert_moves_between("the big play button", &m.iter().map(|(_, p)| painted_in(p, at)).collect::<Vec<_>>());
+        let room = m[3].1.iter().find(|(_, _, how)| how.to_lowercase().contains("demo room")).map(|(_, b, _)| *b).expect("the name of the room");
+        let bars = egui::Rect::from_min_max(egui::pos2(0.0, room.top() - 12.0), egui::pos2(room.left(), room.bottom() + 12.0));
+        assert!(!painted_in(&m[3].1, bars).is_empty(), "the bars are painted before the name");
+        assert_moves_between("the playing bars", &m.iter().map(|(_, p)| painted_in(p, bars)).collect::<Vec<_>>());
+        // the small player rises into place when Playing is left, and only its words and buttons move: its ground and its line, and the line over
+        // the open place in the bar below it, stay
+        let (window, mut app, size) = movement_bench(Screen::Playing);
+        let m = four_moments(&window, &mut app, size, 200.0, &|s| s.open_screen(Screen::Sound));
+        let at = rect_of_named(&m[3].0, &button).expect("the small player's button");
+        // what is painted in the small player's own band, in its own clip (the page above it, and the bar below it, are others)
+        let small = |p: &Painted| -> Vec<(egui::Rect, String)> { p.iter().filter(|(clip, b, _)| clip.contains(at.center()) && b.is_finite() && b.top() > at.top() - 12.0).map(|(_, b, how)| (*b, how.clone())).collect() };
+        assert_moves_between("the small player rising", &m.iter().map(|(_, p)| small(p)).collect::<Vec<_>>());
+        let bar_line = |p: &Painted| p.iter().rposition(|(_, b, how)| how.starts_with("rect") && how.contains(&format!("{:?}", super::theme::PAPER)) && (b.height() - 2.0).abs() < 0.01 && b.width() > 20.0 && b.width() < 200.0 && b.top() > at.bottom());
+        let (window, mut app, size) = movement_bench(Screen::Playing);
+        for (n, dt) in [0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.15, 0.3].into_iter().enumerate() {
+            session_of(&mut app).open_screen(Screen::Sound);
+            let (_, _, painted) = timed_run(&window, &mut app, size, 200.0 + dt, vec![]);
+            let i = bar_line(&painted).unwrap_or_else(|| panic!("moment {n}: the line over the open place was painted"));
+            let line = painted[i].1;
+            for (clip, bounds, how) in &painted[i + 1..] {
+                let shown = clip.intersect(*bounds).intersect(line);
+                assert!(!(shown.width() > 0.0 && shown.height() > 0.0) || how.contains("Color32(0, 0, 0, 0)"), "moment {n} ({dt} s): something painted over the line of the bar: {how} at {bounds:?}");
+            }
+        }
+    });
+}

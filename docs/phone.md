@@ -36,7 +36,13 @@ The controls of the phone move a little, so it feels good to touch. Nothing make
 - **Switch:** the knob slides and the colour fades along (the knob fades from grey to dark with no step). **Choices:** the mark glides to the new choice.
 - **Buttons** (minus, plus and the profiles) give a little when you press them.
 - **A tick** of vibration when you drag a slider that has a middle (sub, bass, treble) over zero: once for each time you pass it, not when your finger trembles around it. It comes from the phone's own touch feedback, so the phone's setting for touch feedback decides. A tap on minus or plus makes no tick.
-- Each movement takes 100 to 150 ms, never more than 250. The text and the places you tap stay where they are. A screen reader hears the real value at once.
+- **Cover:** a new cover fades in over the old one. The first cover after you open the app, and the first one of another room, just appears. There is never an empty cover while the next one loads.
+- **Play and pause:** the triangle turns into the two bars and back. The playing bars on the Playing page sink when the music pauses and rise when it plays.
+- **Between screens:** the new screen slides in a short way and fades in. Between the places of the bottom bar it comes from the side you are going to (Playing, Sound, Sleep, More in that order). A deeper page comes from the right, and Back comes from the left. The line over the open place glides along. The old screen is not drawn while it leaves: only the new one moves.
+- **Mini player and Playing:** the Playing page grows out of the mini player when you tap it. When you leave Playing, the mini player's words and buttons rise into place.
+- A screen takes taps from its first frame, at the place where it ends up. Only the painting moves, not the places you tap. A tap in the middle of a movement works at once and the movement turns without a jump. A screen that left is not drawn, reads nothing, sends nothing and is not read by a screen reader.
+- Each movement takes 100 to 250 ms, mostly 150.
+- The text and the places you tap stay where they are. A screen reader hears the real value at once.
 - **Switched off:** when the phone's animations are off (Settings, Developer options, or Remove animations; the animator duration scale is 0), nothing moves and everything is at its end at once. The app reads the setting when the window opens and each time it comes back to the front. Pictures made with `SONOSTUNE_SHOT` stand still too.
 - A control that was not on the screen, or that is in another room, is simply there with its value: it never glides from an old value.
 - When nothing moves, the window does not redraw for it.

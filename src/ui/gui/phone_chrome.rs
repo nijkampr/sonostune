@@ -54,9 +54,6 @@ pub fn bar(ui: &mut egui::Ui, area: Rect, from: f32, to: f32, open: Tab) -> Opti
         let on = *tab == open;
         let colour = if on { PAPER } else { LABEL_OFF };
         let galley = ui.painter().layout_no_wrap(label.to_uppercase(), egui::FontId::monospace(size), colour);
-        if on {
-            ui.painter().rect_filled(Rect::from_min_size(item.min, egui::vec2(item.width(), MARK)), 0, PAPER);
-        }
         ui.painter().galley(egui::pos2(item.center().x - galley.size().x / 2.0, item.center().y - galley.size().y / 2.0 + MARK / 2.0), galley, colour);
         focus_ring(ui, &r, item);
         r.widget_info(|| WidgetInfo::labeled(Role::Tab, true, &label));
@@ -66,6 +63,10 @@ pub fn bar(ui: &mut egui::Ui, area: Rect, from: f32, to: f32, open: Tab) -> Opti
             tapped = Some(*tab);
         }
     }
+    // the line over the open place glides to the next one
+    let at = from + Tab::ALL.iter().position(|t| *t == open).unwrap_or(0) as f32 * each;
+    let x = super::motion::glide(ui.ctx(), ui.scope_id().with("phone-bar-mark"), at, super::motion::QUICK);
+    ui.painter().rect_filled(Rect::from_min_size(egui::pos2(x, area.top()), egui::vec2(each, MARK)), 0, PAPER);
     tapped
 }
 
@@ -123,6 +124,8 @@ pub fn mini_button(inner: Rect) -> Rect {
 pub fn mini_player(ui: &mut egui::Ui, ground: Rect, inner: Rect, mini: &Mini, enabled: bool) -> MiniReply {
     ui.painter().rect_filled(ground, 0, INK_2);
     ui.painter().hline(ground.x_range(), ground.top() + 0.5, Stroke::new(1.0, LINE));
+    // what comes next may rise into place; the ground and the line do not
+    super::transitions::content_starts(ui.ctx(), ui.layer_id());
     let rect = inner;
     let button = mini_button(inner);
     // the whole of it that is not the button opens Playing, to the edges of the screen
@@ -137,7 +140,7 @@ pub fn mini_player(ui: &mut egui::Ui, ground: Rect, inner: Rect, mini: &Mini, en
     let cover = Rect::from_min_size(egui::pos2(rect.left() + SIDE, rect.center().y - cover_side / 2.0), egui::vec2(cover_side, cover_side));
     match mini.cover {
         Some(id) => {
-            egui::Image::new((id, cover.size())).corner_radius(2).paint_at(ui, cover);
+            super::transitions::paint_cover(ui, cover, id, 2);
         }
         None => {
             ui.painter().rect_filled(cover, 2, DIM);
@@ -163,13 +166,9 @@ pub fn mini_player(ui: &mut egui::Ui, ground: Rect, inner: Rect, mini: &Mini, en
     painter.rect(button.shrink(4.0), 2, super::theme::INK, Stroke::new(if mini.playing { 2.0 } else { 1.0 }, outline), StrokeKind::Inside);
     let ink = if enabled && mini.can_toggle { PAPER } else { MUTED };
     let c = button.center();
-    if mini.playing {
-        for dx in [-5.0, 5.0] {
-            painter.rect_filled(Rect::from_center_size(egui::pos2(c.x + dx, c.y), egui::vec2(4.0, 16.0)), 0, ink);
-        }
-    } else {
-        painter.add(egui::Shape::convex_polygon(vec![egui::pos2(c.x - 5.0, c.y - 9.0), egui::pos2(c.x - 5.0, c.y + 9.0), egui::pos2(c.x + 8.0, c.y)], ink, Stroke::NONE));
-    }
+    // play and pause turn into each other
+    let t = super::transitions::play_pause(ui.ctx(), ui.scope_id().with("phone-mini-glyph"), mini.playing);
+    super::transitions::MINI_MARK.paint(painter, c, t, ink);
     focus_ring(ui, &pause, button);
     let label = if mini.playing { msg!("window-strip-pause") } else { msg!("window-strip-play") };
     let usable = enabled && mini.can_toggle;
@@ -405,6 +404,35 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn the_line_over_the_open_place_glides_to_the_next_one_and_then_asks_for_nothing() {
+        let window = narrow::Window::new();
+        let ctx = window.context().clone();
+        super::super::motion::set_on(&ctx, true);
+        let area = Rect::from_min_size(egui::pos2(0.0, 100.0), egui::vec2(360.0, BAR + 24.0));
+        let line_at = |time: f64, open: Tab| {
+            let input = egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 400.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                bar(ui, area, 0.0, 360.0, open);
+            });
+            out.textures_delta.clear();
+            let line = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Rect(r) = &c.shape { Some(r.rect) } else { None }).find(|r| r.height() == MARK && r.width() == 90.0).expect("the line");
+            (line.left(), out.viewport_output.values().any(|v| v.repaint_delay < std::time::Duration::from_secs(1)))
+        };
+        for t in [0.0, 1.0, 2.0] {
+            line_at(t, Tab::Playing);
+        }
+        assert_eq!(line_at(3.0, Tab::Playing), (0.0, false));
+        assert_eq!(line_at(4.0, Tab::Sleep), (0.0, true), "it starts where it was");
+        let (half, asked) = line_at(4.075, Tab::Sleep);
+        assert!(half > 0.0 && half < 180.0 && asked, "{half}");
+        assert_eq!(line_at(4.2, Tab::Sleep).0, 180.0, "arrived on time");
+        line_at(5.0, Tab::Sleep);
+        assert_eq!(line_at(6.0, Tab::Sleep), (180.0, false), "and then nothing is asked for");
+        super::super::motion::set_on(&ctx, false);
+        assert_eq!(line_at(7.0, Tab::Sound).0, 90.0, "with animations off it is at the next place at once");
     }
 
     #[test]

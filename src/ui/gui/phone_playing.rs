@@ -115,14 +115,20 @@ pub fn bars_repaint(playing: bool, on_screen: bool, animations: bool) -> Option<
 
 /// The heights of the five bars of the mark, as a share of its height. Standing still they are the mark of the app icon.
 pub fn bar_heights(t: f64, moving: bool) -> [f32; 5] {
+    bar_heights_alive(t, if moving { 1.0 } else { 0.0 })
+}
+
+/// The same with the bars part way between standing still (0) and moving (1): they sink to the mark when the music pauses.
+pub fn bar_heights_alive(t: f64, alive: f32) -> [f32; 5] {
     const STILL: [f32; 5] = [0.29, 0.64, 1.0, 0.46, 0.18];
-    if !moving {
+    if alive <= 0.0 {
         return STILL;
     }
     let mut h = STILL;
     for (i, v) in h.iter_mut().enumerate() {
         let wave = ((t * (2.0 + i as f64 * 0.9) + i as f64 * 1.7).sin() as f32 + 1.0) / 2.0;
-        *v = (0.2 + 0.8 * wave).clamp(0.15, 1.0);
+        let moving = (0.2 + 0.8 * wave).clamp(0.15, 1.0);
+        *v = if alive >= 1.0 { moving } else { super::motion::mix(*v, moving, alive) };
     }
     h
 }
@@ -328,7 +334,8 @@ fn header(ui: &mut egui::Ui, m: &Model, compact: bool, env: Env, r: &mut Reply) 
     let t = ui.ctx().input(|i| i.time);
     let moving = bars_move(m, env);
     if mark > 0.0 {
-        paint_bars(ui.painter(), Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(24.0, 24.0)), bar_heights(t, moving), PAPER);
+        let alive = super::transitions::bars_alive(ui.ctx(), ui.make_persistent_id("player-bars-alive"), moving);
+        paint_bars(ui.painter(), Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(24.0, 24.0)), bar_heights_alive(t, alive), PAPER);
     }
     let text_at = pos2(rect.left() + mark, rect.center().y - g.size().y / 2.0);
     let text_w = g.size().x;
@@ -460,7 +467,7 @@ fn plate_has_title(m: &Model, side: f32) -> bool {
 
 fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
     if let (Look::Song | Look::Gone, Some(id)) = (m.look, m.cover) {
-        egui::Image::new((id, rect.size())).corner_radius(2).paint_at(ui, rect);
+        super::transitions::paint_cover(ui, rect, id, 2);
         return;
     }
     if plate_has_title(m, rect.width()) {
@@ -643,13 +650,10 @@ fn icon_button(ui: &mut egui::Ui, centre: egui::Pos2, side: f32, name: &str, kin
     let c = rect.center();
     let tri = |x0: f32, x1: f32| p.add(egui::Shape::convex_polygon(vec![pos2(x0, c.y - 8.0), pos2(x0, c.y + 8.0), pos2(x1, c.y)], ink, Stroke::NONE));
     match kind {
-        Icon::Pause => {
-            for dx in [-5.0, 5.0] {
-                p.rect_filled(Rect::from_center_size(pos2(c.x + dx, c.y), vec2(5.0, 20.0)), 0, ink);
-            }
-        }
-        Icon::Play => {
-            p.add(egui::Shape::convex_polygon(vec![pos2(c.x - 7.0, c.y - 11.0), pos2(c.x - 7.0, c.y + 11.0), pos2(c.x + 10.0, c.y)], ink, Stroke::NONE));
+        Icon::Pause | Icon::Play => {
+            // play and pause turn into each other
+            let t = super::transitions::play_pause(ui.ctx(), ui.make_persistent_id("player-main-glyph"), matches!(kind, Icon::Pause));
+            super::transitions::PLAYER_MARK.paint(p, c, t, ink);
         }
         Icon::Next => {
             tri(c.x - 9.0, c.x + 5.0);
