@@ -5,7 +5,8 @@
 //! (`mask_address`), names and versions are cleaned of anything that looks like an address or a hardware
 //! id (`scrub`), and what a speaker answered is kept as a fact (a flag or a kind), never as the answer's own
 //! text. So the text, the JSON and a debug print are all safe by the way they are built. The speaker's unit id is
-//! never kept at all: it contains the speaker's hardware address.
+//! never kept at all: it contains the speaker's hardware address. Only a fingerprint of it (`unit_key`) is held, to tell
+//! rooms apart in the setup note, and it is not shown.
 
 use std::net::Ipv4Addr;
 
@@ -29,6 +30,16 @@ pub fn mask_address(address: &str) -> String {
         }
         Err(_) => msg!("check-address-hidden"),
     }
+}
+
+/// The last number of a plain IPv4 address (`192.168.1.49:1400` gives `49`), or nothing for any other address.
+fn last_number(address: &str) -> String {
+    let host = address.trim();
+    let host = match host.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') && !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host,
+    };
+    host.parse::<Ipv4Addr>().map(|ip| ip.octets()[3].to_string()).unwrap_or_default()
 }
 
 /// Text from a speaker, with control characters taken out and anything that looks like an address or a hardware id
@@ -265,6 +276,12 @@ pub struct SpeakerLine {
     pub signal: Option<Signal>,
     /// The other half of its stereo pair, when that half is connected in another way than this one.
     pub pair_link: Option<Link>,
+    /// A fingerprint of the unit id (`setup::unit_key`), to tell two rooms with one name apart in the setup note. Never
+    /// shown, not in the debug print either, and the unit id itself is not kept.
+    pub unit_key: super::setup::UnitKey,
+    /// The last number of the address, kept for the setup note to tell two rooms with one name apart. With the masked address it
+    /// is the whole local address, so it is never shown in the report and is left out of the debug print.
+    pub address_end: super::setup::AddressEnd,
 }
 
 impl SpeakerLine {
@@ -280,6 +297,8 @@ impl SpeakerLine {
             link: Link::Unknown,
             signal: None,
             pair_link: None,
+            unit_key: Default::default(),
+            address_end: super::setup::AddressEnd(last_number(address)),
         }
     }
 }

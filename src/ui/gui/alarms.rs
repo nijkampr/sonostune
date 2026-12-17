@@ -620,6 +620,52 @@ mod tests {
         frame.words.iter().find(|(_, t)| t.to_lowercase().starts_with(&word)).unwrap_or_else(|| panic!("no {word:?} in {:?}", frame.words)).0.center()
     }
 
+    /// The x of the knob in each switch row (the small squares of 20 by 20), top to bottom, the first two (the alarms' own; the soft start's comes after them), for one frame of the phone page at `time`.
+    fn knob_xs(ctx: &egui::Context, a: &mut Alarms, time: f64) -> Vec<f32> {
+        fn collect(shape: &egui::epaint::Shape, into: &mut Vec<(f32, f32)>) {
+            match shape {
+                egui::epaint::Shape::Rect(r) if r.rect.size() == egui::vec2(20.0, 20.0) => into.push((r.rect.top(), r.rect.center().x)),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| collect(s, into)),
+                _ => {}
+            }
+        }
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 900.0))), time: Some(time), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            crate::ui::gui::phone::touch_spacing(ui.spacing_mut());
+            a.phone_ui(ui);
+        });
+        out.textures_delta.clear();
+        let mut found = Vec::new();
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut found));
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().take(2).map(|(_, x)| x).collect()
+    }
+
+    #[test]
+    fn two_alarms_that_read_the_same_have_a_switch_each_and_turning_one_moves_only_its_knob() {
+        // the same time and days, in the same room: only the alarm's id tells them apart
+        let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 7)]);
+        let ctx = egui::Context::default();
+        crate::ui::gui::theme::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        for n in 0..4 {
+            knob_xs(&ctx, &mut a, 1.0 + n as f64);
+        }
+        crate::ui::gui::motion::set_on(&ctx, true);
+        let rest = knob_xs(&ctx, &mut a, 6.0);
+        assert_eq!(rest.len(), 2, "a switch for each alarm: {rest:?}");
+        assert_eq!(rest[0], rest[1], "both are on");
+        // the first one is turned off
+        a.listing.as_mut().unwrap().rows[0].alarm.enabled = false;
+        let start = knob_xs(&ctx, &mut a, 6.01);
+        assert_eq!(start, rest, "a movement starts where the knob was");
+        let mid = knob_xs(&ctx, &mut a, 6.01 + crate::ui::gui::motion::QUICK as f64 / 2.0);
+        assert!(mid[0] < rest[0] - 1.0, "the first knob is on its way left: {mid:?} from {rest:?}");
+        assert_eq!(mid[1], rest[1], "the second did not move");
+        let end = knob_xs(&ctx, &mut a, 7.0);
+        assert!(end[0] < mid[0] && end[1] == rest[1], "{end:?}");
+    }
+
     #[test]
     fn the_alarm_screen_with_rooms_to_ring_in_stays_inside_the_window() {
         let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);

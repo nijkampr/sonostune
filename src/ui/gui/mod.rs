@@ -640,7 +640,7 @@ impl App {
         shell::set_chrome(&ctx, shell::Chrome { bar: false, mini: false });
         if phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone {
             phone::touch_spacing(ui.spacing_mut());
-            // the phone's controls move only when the phone allows it
+            // the controls move only on the phone and only when it allows it: a narrow window on a computer gets the layout, not the movement
             motion::follow(&ctx);
         }
         // a tapped kept room has been checked: start with it, or drop it and carry on with the search
