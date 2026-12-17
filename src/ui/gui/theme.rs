@@ -301,13 +301,13 @@ pub fn button_room(ui: &egui::Ui, label: &str) -> f32 {
 pub fn time_box(ui: &mut egui::Ui, time: &mut String, hint: &str) -> egui::Response {
     // the widest digits, since the digits of a font are not all as wide as each other
     let width = ["00:00", "08:08", "23:59"].iter().map(|t| width_of(ui, RichText::new(*t))).fold(0.0, f32::max) + 2.0 * ui.spacing().button_padding.x + 8.0;
-    ui.add(line_edit(time).hint_text(hint).desired_width(width))
+    ui.add(line_edit(time).kind(super::field::Kind::Time).hint_text(hint).desired_width(width))
 }
 
 /// A box for one line of text. The text sits in the middle of the box, whatever its height: on a phone every box is as tall as a finger,
 /// and without this the text sticks to the top of it. Every one-line box in the window is made here.
-pub fn line_edit(text: &mut String) -> egui::TextEdit<'_> {
-    egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER)
+pub fn line_edit(text: &mut String) -> super::field::Line<'_> {
+    super::field::Line::new(text)
 }
 
 /// How wide a one-line box has to be to show its hint whole.
@@ -502,7 +502,7 @@ mod tests {
         let mut found = Vec::new();
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.extension().is_none_or(|e| e != "rs") || path.file_name().is_some_and(|n| n == "theme.rs") {
+            if path.extension().is_none_or(|e| e != "rs") || path.file_name().is_some_and(|n| n == "theme.rs" || n == "field.rs") {
                 continue;
             }
             let source = std::fs::read_to_string(&path).unwrap();

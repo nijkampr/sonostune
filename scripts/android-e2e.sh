@@ -508,6 +508,28 @@ tap_box() {
   [ -n "${1:-}" ] || return 1
   adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
 }
+# long_press_box: press the text box and hold it, as a finger does (the box's menu opens after about a second)
+long_press_box() {
+  ui_dump "$OUT/ui.xml" || return 1
+  b=$(grep -o '<node [^>]*class="android.widget.EditText"[^>]*>' "$OUT/ui.xml" | head -n 1 | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | grep -o '[0-9][0-9]*' | tr '\n' ' ')
+  set -- $b
+  [ -n "${1:-}" ] || return 1
+  x=$(( ($1 + $3) / 2 )); y=$(( ($2 + $4) / 2 ))
+  adb shell input swipe "$x" "$y" "$x" "$y" 1500
+}
+# mark_now: remember the phone's clock before a tap, so that a line the keyboard logs for an earlier box is not mistaken for the box that was tapped
+mark_now() { MARK=$(adb shell date '+%m-%d %H:%M:%S.000' | tr -d '\r'); }
+# ime_input_type: the type of the box the keyboard was last started for after the mark, as the keyboard logs it (the number after "inputType=0x"),
+# or nothing when it logged none since the mark (or words its log differently). The dumpsys report also lists older boxes, so it is not read.
+ime_input_type() { adb logcat -d -T "${MARK:-01-01 00:00:00.000}" 2>/dev/null | tr -d '\r' | grep 'onStartInputView(EditorInfo{inputType=0x' | tail -n 1 | grep -o 'inputType=0x[0-9a-fA-F]*' | sed 's/inputType=0x//'; }
+# menu_has <word>: a long press on the box, then the menu shows that word
+menu_has() { long_press_box && sleep 1 && has_control "$1"; }
+# input_type_has <mask-in-hex> <value-in-hex>: the keyboard's box type has exactly these bits under the mask. Says so (and passes) when the system does not report one.
+input_type_has() {
+  got=$(ime_input_type)
+  if [ -z "$got" ]; then echo "NOTE: the keyboard logged no box type after the tap; the type is covered by the unit tests only"; return 0; fi
+  [ $(( 0x$got & 0x$1 )) -eq $(( 0x$2 )) ]
+}
 # upright, and the phone does not turn by itself while the test runs
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 0
@@ -522,9 +544,12 @@ adb exec-out screencap -p > "$OUT/address-screen.png" 2>/dev/null || true
 cp "$OUT/ui.xml" "$OUT/ui-address-screen.xml"
 
 # Keyboard: tap the box, the keyboard comes up, digits, a dot and a colon arrive, backspace takes one away
+mark_now
 wait_for 30 "the address box is tapped" tap_box
 wait_for 30 "the keyboard came up after tapping the address box" ime_shown
 adb exec-out screencap -p > "$OUT/keyboard.png" 2>/dev/null || true
+# the address box asks for the keyboard for addresses, with no corrections and no capital (#311): text class, URI variation, no suggestions
+wait_for 30 "the address box has the keyboard for addresses (text, URI, no suggestions, no corrections, no capital)" input_type_has 8cfff 80011
 # the box a person types in must sit above the keyboard (the window is padded by the keyboard's height). Exit 2: not ready yet.
 box_above_keyboard() {
   ui_dump "$OUT/ui-keyboard.xml" || return 1
@@ -736,6 +761,44 @@ own_profile() {
 }
 own_profile Quiet enter
 own_profile Calm tap
+# Copy, cut and paste (#311): the name is typed once, selected with the box's menu (a long press, then Select all), cut to the phone's clipboard,
+# and pasted back from the same menu (the clipboard is read only then). Enter saves it. The remove row is named for the text in the box, so a
+# word that arrived twice or not at all shows as the wrong name. The keyboard's own clipboard key and a swiped word are not shown by this
+# (an emulator's keyboard has none); the unit tests cover them with what the keyboard's buffer would say.
+# box_is <text>: the name box holds exactly that text (the tree gives the box's text; the guard spaces are not in it)
+box_is() { [ "$(box_text)" = "$1" ]; }
+own_profile_by_menu() {
+  name=$1
+  wait_for 90 "there is no $name on Sound before it is saved (the list is in view, with no Remove $name)" quiet_absent "$name"
+  mark_now
+  wait_for 90 "the name box is tapped" seek_far "@edittext"
+  sleep 2
+  # the name box asks for a message keyboard: text class, a capital at the start of a sentence, corrections on (#311)
+  wait_for 30 "the name box has the keyboard for text (text class, capital at the start of a sentence, corrections)" input_type_has 8cfff c001
+  adb shell input text "$name"
+  sleep 2
+  wait_for 30 "the name arrived once, as typed" box_is "$name"
+  wait_for 60 "the long press opened the box's menu with Select all" menu_has "Select all"
+  shot sound-menu
+  wait_for 30 "Select all is tapped" tap_control "Select all"
+  wait_for 30 "the menu stays open after Select all and offers Cut" has_control "Cut"
+  wait_for 30 "Cut is tapped" tap_control "Cut"
+  sleep 2
+  wait_for 30 "the box is empty after Cut" box_is ""
+  wait_for 60 "a long press opened the menu again, with Paste" menu_has "Paste"
+  wait_for 30 "Paste is tapped" tap_control "Paste"
+  sleep 2
+  wait_for 30 "the pasted text is in the box once, as it was cut" box_is "$name"
+  adb shell input keyevent KEYCODE_ENTER || fail "could not press Enter"
+  wait_for 90 "the profile $name, typed once, cut and pasted back, has its remove row (so it holds exactly the text that was typed)" quiet_there "$name"
+  if ime_shown; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+  shot sound-own-menu
+  wait_for 90 "the remove button of $name is tapped" seek_far "Remove $name"
+  wait_for 60 "the screen asks first" has_control "keep"
+  wait_for 60 "the question's Remove is tapped" tap_scrolled remove
+  wait_for 90 "the profile $name is gone: the list is in view and has no Remove $name" quiet_absent "$name"
+}
+own_profile_by_menu Pasted
 [ "$(sets)" -eq "$sets_before" ] || fail "the swipes or the steps on Sound wrote to the fake speaker ($(sets) Set calls, $sets_before before)"
 back_to_room
 
