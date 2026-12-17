@@ -3138,7 +3138,7 @@ fn a_tap_in_the_middle_of_a_movement_between_screens_works_at_once_and_nothing_a
         let rooms = msg!("window-phone-rooms");
         let (frame, _) = timed_frame(&window, &mut app, size, time + 2.0, vec![]);
         let row = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.starts_with(&rooms))).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).expect("the row of Rooms");
-        let (_, _) = timed_frame(&window, &mut app, size, time + 2.1, vec![]);
+        timed_frame(&window, &mut app, size, time + 2.1, vec![]);
         // Sound: a tap on the bar, then (in the middle of the movement) a tap on More in the bar again and on the first row of More at once
         let bar_sound = centre_of_named(&frame, &Screen::Sound.tab().labels().0).expect("Sound in the bar");
         let mut now = time + 3.0;
@@ -3151,7 +3151,6 @@ fn a_tap_in_the_middle_of_a_movement_between_screens_works_at_once_and_nothing_a
         assert_eq!(session_of(&mut app).screen(), Screen::More, "a tap in the middle of a movement counts");
         // and again, in the middle of that one, on a row of the screen that is arriving, at the place it will have
         timed_frame(&window, &mut app, size, now + 0.01, vec![]);
-        let _ = row;
         now = timed_tap(&window, &mut app, size, now + 0.02, row);
         assert_eq!(session_of(&mut app).screen(), Screen::Rooms, "a tap on a row of the arriving screen counts at its final place");
         // when all is over the window asks for nothing
@@ -3159,6 +3158,37 @@ fn a_tap_in_the_middle_of_a_movement_between_screens_works_at_once_and_nothing_a
             timed_frame(&window, &mut app, size, now + 1.0 + n as f64, vec![]);
         }
         assert!(!timed_frame(&window, &mut app, size, now + 10.0, vec![]).1, "a screen at rest asks for no frame");
+    });
+}
+
+#[test]
+fn another_room_opens_with_its_first_screen_just_there() {
+    in_a_copy_of_the_program("another_room_opens_with_its_first_screen_just_there", || {
+        crate::adapters::demo::enter();
+        super::phone::set_plain(true);
+        let window = narrow::Window::new();
+        super::motion::set_on(window.context(), true);
+        let size = egui::vec2(360.0, 780.0);
+        let room = |screen: Screen| {
+            let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(window.context(), crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_looks(&["plain"]);
+            session_of(&mut app).open_screen(screen);
+            app
+        };
+        let mut first = room(Screen::Sound);
+        for n in 0..4 {
+            timed_frame(&window, &mut first, size, 100.0 + n as f64, vec![]);
+        }
+        // in the same room another screen moves in
+        session_of(&mut first).open_screen(Screen::More);
+        timed_frame(&window, &mut first, size, 104.0, vec![]);
+        assert!(!super::transitions::step(window.context(), Screen::More).at_rest(), "another screen of the same room moves in");
+        for n in 0..4 {
+            timed_frame(&window, &mut first, size, 105.0 + n as f64, vec![]);
+        }
+        let mut second = room(Screen::Playing);
+        timed_frame(&window, &mut second, size, 109.0, vec![]);
+        assert!(super::transitions::step(window.context(), Screen::Playing).at_rest(), "the first screen of another room is just there");
     });
 }
 

@@ -1258,6 +1258,20 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_becomes_wide_during_a_fade_lets_the_old_cover_go_at_once() {
+        let (ctx, mut cache, tx) = cover_bench();
+        cover_delay(&ctx, &mut cache, 0.0, Some(track(1)), 100.0);
+        tx.send((track(1), picture())).unwrap();
+        cover_delay(&ctx, &mut cache, 1.0, Some(track(1)), 100.0);
+        cover_delay(&ctx, &mut cache, 2.0, Some(track(2)), 100.0);
+        tx.send((track(2), picture())).unwrap();
+        cover_delay(&ctx, &mut cache, 2.2, Some(track(2)), 100.0);
+        assert!(cache.was.is_some(), "it fades");
+        cover_delay(&ctx, &mut cache, 2.21, Some(track(2)), 900.0);
+        assert!(cache.was.is_none(), "nothing draws the fade in the wide window");
+    }
+
+    #[test]
     fn only_one_old_cover_is_kept_however_fast_the_tracks_change() {
         let (ctx, mut cache, tx) = cover_bench();
         cover_frame(&ctx, &mut cache, 0.0, Some(track(1)));
