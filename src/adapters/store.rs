@@ -2095,17 +2095,17 @@ mod tests {
         use crate::domain::setup::{Room, Saved, Setup};
         let store = temp_store("setup");
         assert_eq!(store.load_setup(), None);
-        let room = |name: &str| Room { name: name.to_string(), address: "192.168.1.x".to_string(), end: "60".to_string() };
-        let saved = Saved { setup: Setup { rooms: [("u1".to_string(), room("Den")), ("u2".to_string(), room("Kitchen"))].into(), subs: ["u1".to_string()].into(), ..Setup::default() }, seen: 1_700_000_000, missing: [("u2".to_string(), 1)].into() };
+        let room = |name: &str| Room { name: name.to_string(), address: "192.168.1.x".to_string(), end: "60".into() };
+        let saved = Saved { setup: Setup { rooms: [("u1".into(), room("Den")), ("u2".into(), room("Kitchen"))].into(), subs: ["u1".into()].into(), ..Setup::default() }, seen: 1_700_000_000, missing: [("u2".into(), 1)].into() };
         store.save_setup(&saved).unwrap();
         assert_eq!(store.load_setup(), Some(saved));
         assert_eq!(
             fs::read_to_string(store.dir().unwrap().join("setup.txt")).unwrap(),
-            "seen\t1700000000\nmissing\t1\tKitchen\nroom\tDen\nroom\tKitchen\nsub\tDen\nunit\tu1\t0\tu\t192.168.1.x\t60\tDen\nunit\tu2\t1\t-\t192.168.1.x\t60\tKitchen\n"
+            "seen\t1700000000\nunits\t2\nmissing\t1\tKitchen\nroom\tDen\nroom\tKitchen\nsub\tDen\nunit\tu1\t0\tu\t192.168.1.x\t60\tDen\nunit\tu2\t1\t-\t192.168.1.x\t60\tKitchen\n"
         );
         // a note written by 0.5.0 (names only) is still read
         fs::write(store.dir().unwrap().join("setup.txt"), "seen\t5\nroom\tDen\nsub\tDen\n").unwrap();
-        assert_eq!(store.load_setup().unwrap().setup.rooms.keys().collect::<Vec<_>>(), vec!["n:Den"]);
+        assert_eq!(store.load_setup().unwrap().setup.rooms.keys().map(|k| k.0.as_str()).collect::<Vec<_>>(), vec!["n:Den"]);
         fs::write(store.dir().unwrap().join("setup.txt"), "not a note").unwrap();
         assert_eq!(store.load_setup(), None);
         sparse(&store.dir().unwrap().join("setup.txt"), MAX_SMALL_FILE + 1);

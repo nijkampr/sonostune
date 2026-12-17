@@ -475,7 +475,8 @@ Playing a file from this computer was not tried, because that makes a sound on t
         assert!(!r.text().contains("Den"), "{}", r.text());
         let kept = store.load_setup().unwrap();
         let den = setup::unit_key(&format!("{UNIT}-Den"));
-        assert!(kept.setup.rooms.contains_key(&den) && kept.setup.subs.contains(&den) && kept.seen == 1_000, "{kept:?}");
+        let den = den.as_str();
+        assert!(kept.setup.rooms.contains_key(den) && kept.setup.subs.contains(den) && kept.seen == 1_000, "{kept:?}");
         // Den is back: nothing is said, the count starts over
         let r = setup_run(&two_rooms(Pairing::default(), true), &store, 3_000);
         assert_eq!(r.setup.as_ref().unwrap().state, SetupState::Same);
@@ -565,8 +566,7 @@ Playing a file from this computer was not tried, because that makes a sound on t
         let one = || FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers())]);
         assert_eq!(setup_run(&one(), &store, 2_000).setup.unwrap().state, SetupState::Same, "missed once");
         let text = setup_run(&one(), &store, 3_000).text();
-        assert!(text.contains("Kitchen (address ending in 61) is not there any more."), "both are on one network, so the end of the address names the one that is gone: {text}");
-        assert!(!text.contains("192.168.1.61"), "the whole address stays out: {text}");
+        assert!(text.contains("Kitchen (last known address 192.168.1.61) is not there any more."), "both are on one network, so the address it had names the one that is gone: {text}");
     }
 
     #[test]

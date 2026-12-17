@@ -279,8 +279,9 @@ pub struct SpeakerLine {
     /// A fingerprint of the unit id (`setup::unit_key`), to tell two rooms with one name apart in the setup note. Never
     /// shown, not in the debug print either, and the unit id itself is not kept.
     pub unit_key: super::setup::UnitKey,
-    /// The last number of the address, kept for the setup note (it says nothing about a home by itself). Never shown in the report.
-    pub address_end: String,
+    /// The last number of the address, kept for the setup note to tell two rooms with one name apart. With the masked address it
+    /// is the whole local address, so it is never shown in the report and is left out of the debug print.
+    pub address_end: super::setup::AddressEnd,
 }
 
 impl SpeakerLine {
@@ -297,7 +298,7 @@ impl SpeakerLine {
             signal: None,
             pair_link: None,
             unit_key: Default::default(),
-            address_end: last_number(address),
+            address_end: super::setup::AddressEnd(last_number(address)),
         }
     }
 }

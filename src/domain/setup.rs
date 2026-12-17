@@ -39,20 +39,39 @@ pub fn unit_key(unit: &str) -> String {
     format!("u{hash:016x}")
 }
 
-/// A `unit_key` as held in a speaker line. It is left out of the debug print, so a print that is pasted into a question for help
-/// does not carry it.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct UnitKey(pub String);
+/// A piece of text that is kept in the note and left out of every debug print, so a print that is pasted into a question for help
+/// does not carry it. `UnitKey` is a `unit_key` (or a room's name, for a note from before 0.5.1); `AddressEnd` is the last number of an
+/// address (with the masked address it is the whole local address).
+macro_rules! hidden {
+    ($name:ident) => {
+        #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+        pub struct $name(pub String);
 
-impl std::fmt::Debug for UnitKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("UnitKey(..)")
-    }
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(concat!(stringify!($name), "(..)"))
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(s: &str) -> Self {
+                $name(s.to_string())
+            }
+        }
+
+        impl std::borrow::Borrow<str> for $name {
+            fn borrow(&self) -> &str {
+                &self.0
+            }
+        }
+    };
 }
+hidden!(UnitKey);
+hidden!(AddressEnd);
 
 /// The key of a room whose unit id is not known: its name. Notes from before 0.5.1 only have these.
-fn name_key(name: &str) -> String {
-    format!("n:{name}")
+fn name_key(name: &str) -> UnitKey {
+    UnitKey(format!("n:{name}"))
 }
 
 /// A room as the person sees it.
@@ -62,17 +81,17 @@ pub struct Room {
     /// Masked, as in the report. Empty when not known (a note from before 0.5.1).
     pub address: String,
     /// The last number of the address, to tell apart two rooms on one network that share a name. Empty when not known.
-    pub end: String,
+    pub end: AddressEnd,
 }
 
 /// What the person made: which rooms there are and which of them have a pair, surrounds or a sub. Everything is by
 /// the room's key (`unit_key`, or the name when the id is not known).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setup {
-    pub rooms: BTreeMap<String, Room>,
-    pub pairs: BTreeSet<String>,
-    pub surrounds: BTreeSet<String>,
-    pub subs: BTreeSet<String>,
+    pub rooms: BTreeMap<UnitKey, Room>,
+    pub pairs: BTreeSet<UnitKey>,
+    pub surrounds: BTreeSet<UnitKey>,
+    pub subs: BTreeSet<UnitKey>,
 }
 
 impl Setup {
@@ -80,7 +99,7 @@ impl Setup {
     pub fn of(speakers: &[SpeakerLine]) -> Setup {
         let mut setup = Setup::default();
         for s in speakers.iter().filter(|s| !s.room.is_empty()) {
-            let key = if s.unit_key.0.is_empty() { name_key(&s.room) } else { s.unit_key.0.clone() };
+            let key = if s.unit_key.0.is_empty() { name_key(&s.room) } else { s.unit_key.clone() };
             setup.rooms.insert(key.clone(), Room { name: s.room.clone(), address: s.address.clone(), end: s.address_end.clone() });
             if s.pairing.stereo_pair {
                 setup.pairs.insert(key.clone());
@@ -111,7 +130,7 @@ pub struct Saved {
     pub setup: Setup,
     pub seen: u64,
     /// Keys of rooms of `setup` that the last checks did not find, and in how many checks in a row.
-    pub missing: BTreeMap<String, u32>,
+    pub missing: BTreeMap<UnitKey, u32>,
 }
 
 fn one_line(name: &str) -> String {
@@ -123,6 +142,10 @@ impl Saved {
     /// line for each room.
     pub fn to_text(&self) -> String {
         let mut out = format!("seen\t{}\n", self.seen);
+        // how many `unit` lines follow, so a note that was cut short is not taken for a whole one (0.5.0 skips this line)
+        if !self.setup.rooms.is_empty() {
+            out.push_str(&format!("units\t{}\n", self.setup.rooms.len()));
+        }
         let mut by_name: BTreeMap<String, u32> = BTreeMap::new();
         for (key, n) in &self.missing {
             if let Some(room) = self.setup.rooms.get(key) {
@@ -133,7 +156,7 @@ impl Saved {
         for (name, n) in &by_name {
             out.push_str(&format!("missing\t{n}\t{name}\n"));
         }
-        let named = |keys: &BTreeSet<String>| -> BTreeSet<String> { keys.iter().filter_map(|k| self.setup.rooms.get(k)).map(|r| one_line(&r.name)).collect() };
+        let named = |keys: &BTreeSet<UnitKey>| -> BTreeSet<String> { keys.iter().filter_map(|k| self.setup.rooms.get(k)).map(|r| one_line(&r.name)).collect() };
         let all: BTreeSet<String> = self.setup.rooms.values().map(|r| one_line(&r.name)).collect();
         for (word, names) in [("room", all), ("pair", named(&self.setup.pairs)), ("surrounds", named(&self.setup.surrounds)), ("sub", named(&self.setup.subs))] {
             for name in names {
@@ -142,7 +165,7 @@ impl Saved {
         }
         for (key, room) in &self.setup.rooms {
             let n = self.missing.get(key).copied().unwrap_or(0);
-            out.push_str(&format!("unit\t{}\t{n}\t{}\t{}\t{}\t{}\n", one_line(key), self.setup.flags(key), one_line(&room.address), one_line(&room.end), one_line(&room.name)));
+            out.push_str(&format!("unit\t{}\t{n}\t{}\t{}\t{}\t{}\n", one_line(&key.0), self.setup.flags(&key.0), one_line(&room.address), one_line(&room.end.0), one_line(&room.name)));
         }
         out
     }
@@ -151,7 +174,8 @@ impl Saved {
     pub fn from_text(text: &str) -> Option<Saved> {
         let mut named = Setup::default();
         let mut seen = None;
-        let mut named_missing: BTreeMap<String, u32> = BTreeMap::new();
+        let mut named_missing: BTreeMap<UnitKey, u32> = BTreeMap::new();
+        let (mut announced, mut unit_lines) = (0usize, 0usize);
         let mut by_id = Setup::default();
         let mut id_missing = BTreeMap::new();
         let (mut names, mut pairs, mut surrounds, mut subs) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
@@ -167,18 +191,23 @@ impl Saved {
                     named_missing.insert(name_key(room), n.parse().ok()?);
                     continue;
                 }
+                "units" => {
+                    announced = rest.trim().parse().ok()?;
+                    continue;
+                }
                 "unit" => {
+                    unit_lines += 1;
                     let mut f = rest.splitn(6, '\t');
                     let (key, n, flags, address, end, name) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
-                    by_id.rooms.insert(key.to_string(), Room { name: name.to_string(), address: address.to_string(), end: end.to_string() });
+                    by_id.rooms.insert(UnitKey::from(key), Room { name: name.to_string(), address: address.to_string(), end: AddressEnd::from(end) });
                     for (c, set) in [('p', &mut by_id.pairs), ('s', &mut by_id.surrounds), ('u', &mut by_id.subs)] {
                         if flags.contains(c) {
-                            set.insert(key.to_string());
+                            set.insert(UnitKey::from(key));
                         }
                     }
                     let n: u32 = n.parse().ok()?;
                     if n > 0 {
-                        id_missing.insert(key.to_string(), n);
+                        id_missing.insert(UnitKey::from(key), n);
                     }
                     continue;
                 }
@@ -190,10 +219,14 @@ impl Saved {
             };
             set.insert(rest.to_string());
         }
+        // a note cut short, or with lines of its own that it did not announce, is not ours to read
+        if unit_lines != announced {
+            return None;
+        }
         // a note with `unit` lines has everything in them; one without is from before 0.5.1 and is read by name
         if by_id.rooms.is_empty() {
             for name in names {
-                named.rooms.insert(name_key(&name), Room { name, address: String::new(), end: String::new() });
+                named.rooms.insert(name_key(&name), Room { name, address: String::new(), end: AddressEnd::default() });
             }
             named.pairs = pairs.iter().map(|n| name_key(n)).collect();
             named.surrounds = surrounds.iter().map(|n| name_key(n)).collect();
@@ -211,10 +244,10 @@ impl Saved {
     fn upgraded(&self, now: &Setup) -> Saved {
         let mut out = self.clone();
         for (old, room) in &self.setup.rooms {
-            if !old.starts_with("n:") || now.rooms.contains_key(old) {
+            if !old.0.starts_with("n:") || now.rooms.contains_key(old) {
                 continue;
             }
-            let found: Vec<&String> = now.rooms.iter().filter(|(k, r)| r.name == room.name && !self.setup.rooms.contains_key(*k)).map(|(k, _)| k).collect();
+            let found: Vec<&UnitKey> = now.rooms.iter().filter(|(k, r)| r.name == room.name && !self.setup.rooms.contains_key(*k)).map(|(k, _)| k).collect();
             if found.is_empty() {
                 continue;
             }
@@ -227,7 +260,7 @@ impl Saved {
                 if !to.remove(old) || !from.contains(old) {
                     continue;
                 }
-                let holders: Vec<&&String> = found.iter().filter(|k| have.contains(**k)).collect();
+                let holders: Vec<&&UnitKey> = found.iter().filter(|k| have.contains(**k)).collect();
                 if holders.is_empty() {
                     to.insert(found[0].clone());
                 } else {
@@ -287,36 +320,45 @@ impl Change {
 /// What is different between the setup before and the one now. A room that is gone (or new) is one change: its
 /// pair, surrounds and sub are not listed again. A room that has a new name is the same room.
 pub fn compare(before: &Setup, now: &Setup) -> Vec<Change> {
-    let mut names: BTreeMap<&str, &str> = BTreeMap::new();
-    for (key, room) in before.rooms.iter().chain(now.rooms.iter()) {
-        names.insert(key, &room.name);
-    }
-    // two rooms with one name are told apart by the smallest thing that differs: the address with its last part hidden, as in the
-    // lists of rooms, or, when they are on one network and so read the same, the last number of it
-    let rooms: BTreeMap<&str, &Room> = before.rooms.iter().chain(now.rooms.iter()).map(|(k, r)| (k.as_str(), r)).collect();
-    let label = |room: &Room| {
-        let twins: Vec<&Room> = rooms.values().filter(|r| r.name == room.name).copied().collect();
-        let differ = |of: fn(&Room) -> &str| !of(room).is_empty() && twins.iter().filter(|t| of(t) == of(room)).count() == 1;
-        if twins.len() < 2 {
-            room.name.clone()
-        } else if differ(|r| &r.address) {
+    // Whether rooms are twins is decided by the name, over every room of the old and the new setup, each by its unit (a room that is
+    // in both is as it is now). A room that is there now is named by its address now, and one that is gone by its last known address,
+    // so a label never points at the room that took over an address.
+    let rooms: BTreeMap<&UnitKey, &Room> = before.rooms.iter().chain(now.rooms.iter()).collect();
+    let label = |key: &UnitKey| {
+        let room = rooms[key];
+        let here = now.rooms.contains_key(key);
+        let twins = rooms.iter().filter(|(_, r)| r.name == room.name).count();
+        if twins < 2 {
+            return room.name.clone();
+        }
+        if !here {
+            // the masked address with its last part given back: the person sees which address it had, and that it is not the room's now
+            return match room.address.strip_suffix('x') {
+                Some(net) if room.address.ends_with(".x") && !room.end.0.is_empty() => msg!("check-setup-room-last-known", room = room.name.as_str(), address = format!("{net}{}", room.end.0)),
+                _ => room.name.clone(),
+            };
+        }
+        // among the rooms that are there now, the smallest thing that differs
+        let others: Vec<&Room> = rooms.iter().filter(|(k, r)| now.rooms.contains_key(**k) && r.name == room.name).map(|(_, r)| *r).collect();
+        let differ = |of: fn(&Room) -> &str| !of(room).is_empty() && others.iter().filter(|t| of(t) == of(room)).count() == 1;
+        if differ(|r| &r.address) {
             msg!("rooms-listed-with-address", room = room.name.as_str(), address = room.address.as_str())
-        } else if differ(|r| &r.end) {
-            msg!("check-setup-room-ending", room = room.name.as_str(), last = room.end.as_str())
+        } else if differ(|r| &r.end.0) {
+            msg!("check-setup-room-ending", room = room.name.as_str(), last = room.end.0.as_str())
         } else {
             room.name.clone()
         }
     };
     let mut out = Vec::new();
     for (gone, from, to) in [(true, before, now), (false, now, before)] {
-        for (key, room) in &from.rooms {
+        for key in from.rooms.keys() {
             if !to.rooms.contains_key(key) {
-                out.push(Change { part: Part::Room, room: label(room), gone });
+                out.push(Change { part: Part::Room, room: label(key), gone });
             }
         }
         for (part, a, b) in [(Part::Pair, &from.pairs, &to.pairs), (Part::Surrounds, &from.surrounds, &to.surrounds), (Part::Sub, &from.subs, &to.subs)] {
             for key in a.difference(b).filter(|k| to.rooms.contains_key(*k) && from.rooms.contains_key(*k)) {
-                out.push(Change { part, room: label(&from.rooms[key]), gone });
+                out.push(Change { part, room: label(key), gone });
             }
         }
     }
@@ -423,12 +465,12 @@ mod tests {
     use super::*;
 
     /// A room with its key, name and address.
-    fn room(key: &str, name: &str) -> (String, Room) {
-        (key.to_string(), Room { name: name.to_string(), address: "192.168.1.x".to_string(), end: key.to_string() })
+    fn room(key: &str, name: &str) -> (UnitKey, Room) {
+        (key.into(), Room { name: name.to_string(), address: "192.168.1.x".to_string(), end: key.into() })
     }
 
-    fn keys(names: &[&str]) -> BTreeSet<String> {
-        names.iter().map(|n| n.to_string()).collect()
+    fn keys(names: &[&str]) -> BTreeSet<UnitKey> {
+        names.iter().map(|n| UnitKey::from(*n)).collect()
     }
 
     /// Den (a1) with surrounds and a sub, Kitchen (b2) as a pair.
@@ -456,7 +498,7 @@ mod tests {
 
     #[test]
     fn the_note_is_read_back_as_it_was_written() {
-        let s = Saved { setup: den(), seen: 1_700_000_000, missing: [("b2".to_string(), 1)].into() };
+        let s = Saved { setup: den(), seen: 1_700_000_000, missing: [("b2".into(), 1)].into() };
         assert_eq!(Saved::from_text(&s.to_text()), Some(s));
         let twin = saved(twins());
         assert_eq!(Saved::from_text(&twin.to_text()), Some(twin));
@@ -494,13 +536,13 @@ mod tests {
     fn a_note_from_an_older_version_reads_by_name_and_says_nothing_is_gone_or_new_after_the_update() {
         let old = "seen\t100\nmissing\t1\tAttic\nroom\tAttic\nroom\tDen\nroom\tKitchen\npair\tKitchen\nsurrounds\tDen\nsub\tDen\n";
         let note = Saved::from_text(old).unwrap();
-        assert_eq!(note.setup.rooms.keys().collect::<Vec<_>>(), vec!["n:Attic", "n:Den", "n:Kitchen"]);
-        assert_eq!(note.missing, [("n:Attic".to_string(), 1)].into(), "the count of a room that was held is kept");
+        assert_eq!(note.setup.rooms.keys().map(|k| k.0.as_str()).collect::<Vec<_>>(), vec!["n:Attic", "n:Den", "n:Kitchen"]);
+        assert_eq!(note.missing, [("n:Attic".into(), 1)].into(), "the count of a room that was held is kept");
         // the check now sees the same rooms, with their ids
         let (state, kept) = track(Some(&note), &den(), 200, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("Attic is still missing, so it is gone now") };
         assert_eq!(changes, vec![Change { part: Part::Room, room: "Attic".into(), gone: true }], "only the room that was already missing");
-        assert_eq!(kept.setup.rooms.keys().collect::<Vec<_>>(), vec!["a1", "b2"], "the rooms have their ids now");
+        assert_eq!(kept.setup.rooms.keys().map(|k| k.0.as_str()).collect::<Vec<_>>(), vec!["a1", "b2"], "the rooms have their ids now");
         assert_eq!((kept.setup.pairs, kept.setup.surrounds, kept.setup.subs), (keys(&["b2"]), keys(&["a1"]), keys(&["a1"])), "and what they had");
         // without that room it is plainly the same
         let plain = Saved::from_text("seen\t100\nroom\tDen\nroom\tKitchen\npair\tKitchen\nsurrounds\tDen\nsub\tDen\n").unwrap();
@@ -529,9 +571,9 @@ mod tests {
 
     #[test]
     fn a_version_before_this_one_reads_the_new_note_without_trouble() {
-        let text = Saved { setup: twins(), seen: 7, missing: [("k1".to_string(), 1)].into() }.to_text();
+        let text = Saved { setup: twins(), seen: 7, missing: [("k1".into(), 1)].into() }.to_text();
         // what 0.5.0 keeps of it: the lines it knows, by name; the `unit` lines it skips
-        let old_lines: String = text.lines().filter(|l| !l.starts_with("unit\t")).map(|l| format!("{l}\n")).collect();
+        let old_lines: String = text.lines().filter(|l| !l.starts_with("unit\t") && !l.starts_with("units\t")).map(|l| format!("{l}\n")).collect();
         assert_eq!(old_lines, "seen\t7\nmissing\t1\tKitchen\nroom\tDen\nroom\tKitchen\nsub\tKitchen\n");
         // and the unknown word is one that every version since the note began skips
         assert!(text.lines().any(|l| l.starts_with("unit\t")));
@@ -579,7 +621,7 @@ mod tests {
         assert_eq!(held.missing.get("k1"), Some(&1), "held, as any room that is missing once");
         let (state, kept) = track(Some(&held), &lost, 300, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (address ending in k1)".into(), gone: true }], "named by the end of its address, because two had the name and the masked address is the same");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (last known address 192.168.1.k1)".into(), gone: true }], "a room that is gone is named by its last known address");
         assert_eq!(kept.setup, lost);
         // the sub of one of them is lost
         let (state, _) = track(Some(&before), &Setup { subs: BTreeSet::new(), ..one.clone() }, 200, 0);
@@ -592,11 +634,13 @@ mod tests {
         // on two networks the masked address is enough
         let mut apart = one.clone();
         apart.rooms.get_mut("k2").unwrap().address = "192.168.2.x".into();
-        assert_eq!(compare(&apart, &without(&apart, "k2"))[0].room, "Kitchen (192.168.2.x)");
+        let mut apart_pair = apart.clone();
+        apart_pair.pairs.insert("k2".into());
+        assert_eq!(compare(&apart, &apart_pair)[0].room, "Kitchen (192.168.2.x)");
         // and when nothing tells them apart the name is all there is
         let mut same = one.clone();
-        same.rooms.get_mut("k1").unwrap().end = String::new();
-        same.rooms.get_mut("k2").unwrap().end = String::new();
+        same.rooms.get_mut("k1").unwrap().end = AddressEnd::default();
+        same.rooms.get_mut("k2").unwrap().end = AddressEnd::default();
         assert_eq!(compare(&same, &without(&same, "k2"))[0].room, "Kitchen");
         // a room alone with its name is named plainly
         assert_eq!(compare(&twins(), &without(&twins(), "d1")), vec![Change { part: Part::Room, room: "Den".into(), gone: true }]);
@@ -619,7 +663,7 @@ mod tests {
         assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (address ending in a9)".into(), gone: false }], "the new one is said at once");
         let (state, _) = track(Some(&held), &replaced, 300, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (address ending in a1)".into(), gone: true }], "the old one after two checks");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (last known address 192.168.1.a1)".into(), gone: true }], "the old one after two checks, by the address it had");
     }
 
     #[test]
@@ -661,5 +705,88 @@ mod tests {
         let (state, _) = track(Some(&saved), &other, 300, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
         assert_eq!(changes, vec![Change { part: Part::Pair, room: "Kitchen".into(), gone: true }]);
+    }
+
+    /// Two Kitchens on one network, k1 and k2, at the given last numbers (k2 has a sub).
+    fn kitchens(k1: &str, k2: &str) -> Setup {
+        let mut s = twins();
+        s.rooms.remove("d1");
+        s.rooms.get_mut("k1").unwrap().end = k1.into();
+        s.rooms.get_mut("k2").unwrap().end = k2.into();
+        s
+    }
+
+    #[test]
+    fn a_room_is_named_by_its_address_now_even_when_the_router_swapped_the_addresses() {
+        let before = kitchens("5", "7");
+        // the addresses are swapped, and k2 loses its sub
+        let mut now = kitchens("7", "5");
+        now.subs.clear();
+        let changes = compare(&before, &now);
+        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Kitchen (address ending in 5)".into(), gone: true }], "k2 is at 5 now");
+    }
+
+    #[test]
+    fn a_room_that_moved_alone_is_still_named_by_its_address_now_and_not_by_the_plain_name() {
+        let before = kitchens("5", "7");
+        let mut now = kitchens("5", "9");
+        now.subs.clear();
+        assert_eq!(compare(&before, &now), vec![Change { part: Part::Sub, room: "Kitchen (address ending in 9)".into(), gone: true }]);
+        // a pair that is new in the one that stayed
+        let mut pair = kitchens("5", "9");
+        pair.pairs.insert("k1".into());
+        assert_eq!(compare(&kitchens("5", "9"), &pair), vec![Change { part: Part::Pair, room: "Kitchen (address ending in 5)".into(), gone: false }]);
+    }
+
+    #[test]
+    fn a_room_that_is_gone_is_named_by_its_last_known_address_even_when_its_twin_has_that_number_now() {
+        let before = kitchens("5", "7");
+        // k2 is gone, and k1 took over its number
+        let now = without(&kitchens("7", "7"), "k2");
+        let changes = compare(&before, &now);
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (last known address 192.168.1.7)".into(), gone: true }]);
+        // a room that is new is named by its address now, and the one it shares a name with by its own
+        let mut with_new = kitchens("5", "7");
+        with_new.rooms.get_mut("k2").unwrap().end = "8".into();
+        let seen = compare(&without(&kitchens("5", "7"), "k2"), &with_new);
+        assert_eq!(seen, vec![Change { part: Part::Room, room: "Kitchen (address ending in 8)".into(), gone: false }]);
+        // with no number to give, the name is all there is
+        let mut unknown = before.clone();
+        unknown.rooms.get_mut("k2").unwrap().end = AddressEnd::default();
+        assert_eq!(compare(&unknown, &without(&unknown, "k2"))[0].room, "Kitchen");
+    }
+
+    #[test]
+    fn no_debug_print_shows_a_key_or_the_end_of_an_address() {
+        let s = Saved { setup: kitchens("55", "77"), seen: 1, missing: [("k1".into(), 1)].into() };
+        let shown = format!("{s:?}");
+        assert!(!shown.contains("k1") && !shown.contains("k2") && !shown.contains("55") && !shown.contains("77"), "{shown}");
+        assert!(shown.contains("UnitKey(..)") && shown.contains("AddressEnd(..)"), "{shown}");
+        let key = unit_key("RINCON_5CAAFD1A2B3C01400");
+        let real = Setup { rooms: [(UnitKey(key.clone()), Room { name: "Den".into(), address: "192.168.1.x".into(), end: AddressEnd("49".into()) })].into(), ..Setup::default() };
+        assert!(!format!("{real:?}").contains(&key));
+    }
+
+    #[test]
+    fn a_note_that_was_cut_short_is_no_note_and_one_without_unit_lines_is_the_old_format() {
+        let text = saved(twins()).to_text();
+        assert!(text.contains("units\t3\n"));
+        assert_eq!(Saved::from_text(&text), Some(saved(twins())));
+        // cut after the first unit line, at a line boundary
+        let first = text.lines().position(|l| l.starts_with("unit\t")).unwrap();
+        let cut: String = text.lines().take(first + 1).map(|l| format!("{l}\n")).collect();
+        assert_eq!(Saved::from_text(&cut), None, "two of three rooms are not the note");
+        // more lines than announced, or lines with no count
+        let more = format!("{text}unit\tu9\t0\t-\t192.168.1.x\t1\tExtra\n");
+        assert_eq!(Saved::from_text(&more), None);
+        let no_count: String = text.lines().filter(|l| !l.starts_with("units\t")).map(|l| format!("{l}\n")).collect();
+        assert_eq!(Saved::from_text(&no_count), None);
+        assert_eq!(Saved::from_text(&text.replace("units\t3", "units\tmany")), None);
+        // a note with no unit lines is by name, as 0.5.0 wrote it, and needs no count
+        assert!(Saved::from_text("seen\t5\nroom\tDen\n").is_some());
+        // and an empty setup has no count and no unit lines
+        let empty = Saved { setup: Setup::default(), seen: 3, missing: BTreeMap::new() };
+        assert_eq!(empty.to_text(), "seen\t3\n");
+        assert_eq!(Saved::from_text(&empty.to_text()), Some(empty));
     }
 }
