@@ -124,6 +124,8 @@ pub fn mini_button(inner: Rect) -> Rect {
 pub fn mini_player(ui: &mut egui::Ui, ground: Rect, inner: Rect, mini: &Mini, enabled: bool) -> MiniReply {
     ui.painter().rect_filled(ground, 0, INK_2);
     ui.painter().hline(ground.x_range(), ground.top() + 0.5, Stroke::new(1.0, LINE));
+    // what comes next may rise into place; the ground and the line do not
+    super::transitions::content_starts(ui.ctx(), ui.layer_id());
     let rect = inner;
     let button = mini_button(inner);
     // the whole of it that is not the button opens Playing, to the edges of the screen

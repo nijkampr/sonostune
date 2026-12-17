@@ -98,7 +98,8 @@ fn grow_id() -> Id {
 
 /// The small player was tapped: the screen that opens next is the full player growing out of it, not a slide.
 pub fn opened_from_mini(ctx: &Context) {
-    ctx.data_mut(|d| d.insert_temp(grow_id(), true));
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(grow_id(), frame));
 }
 
 /// A new room: the first screen of it is just there.
@@ -115,7 +116,7 @@ pub fn step(ctx: &Context, screen: Screen) -> Look {
         return Look::REST;
     };
     if stage.screen != screen {
-        let grow = ctx.data_mut(|d| d.remove_temp::<bool>(grow_id())).unwrap_or(false) && screen == Screen::Playing;
+        let grow = tapped_on_mini(ctx, true) && screen == Screen::Playing;
         let before = stage.at(p);
         let moving = !before.at_rest();
         // a change in the middle of a movement goes on from where the paint is
@@ -130,7 +131,23 @@ pub fn step(ctx: &Context, screen: Screen) -> Look {
         ctx.data_mut(|d| d.insert_temp(stage_id(), stage));
         p = motion::start(ctx, progress_id(), 0.0, 1.0, motion::QUICK);
     }
+    // a tap on the small player that changed no screen leaves nothing behind for a later change
+    if stage.screen == screen {
+        tapped_on_mini(ctx, false);
+    }
     stage.at(p)
+}
+
+/// Was the small player tapped in this frame or the one before (the screen it opens is drawn in one of them)? An older tap is let go, so it
+/// cannot turn a later slide into a grow. `take` uses the tap up.
+fn tapped_on_mini(ctx: &Context, take: bool) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    let Some(at) = ctx.data(|d| d.get_temp::<u64>(grow_id())) else { return false };
+    let fresh = frame <= at + 1;
+    if take || !fresh {
+        ctx.data_mut(|d| d.remove_temp::<u64>(grow_id()));
+    }
+    fresh
 }
 
 /// Where the next shape painted into `layer` will go: the start of what [paint_page] and [paint_rise] move.
@@ -156,17 +173,35 @@ pub fn paint_page(ctx: &Context, layer: LayerId, from: ShapeIdx, area: Rect, gro
     });
 }
 
-/// The small player's words and buttons rise into place while the full player is left, and fade in.
-pub fn paint_rise(ctx: &Context, layer: LayerId, from: ShapeIdx, area: Rect, ground: Color32, look: Look) {
+fn content_id() -> Id {
+    Id::NULL.with("mini-content")
+}
+
+/// The small player says where its words and buttons start in `layer`, after its ground and its line: those stay where they are, and
+/// [paint_rise] moves what comes after them.
+pub fn content_starts(ctx: &Context, layer: LayerId) {
+    let at = mark(ctx, layer);
+    ctx.data_mut(|d| d.insert_temp(content_id(), at.0));
+}
+
+/// The small player's words and buttons rise into place while the full player is left, and fade in. The ground and the line stay, and what
+/// rises is cut to the small player, so nothing of it lies over the bar below it.
+pub fn paint_rise(ctx: &Context, layer: LayerId, area: Rect, ground: Color32, look: Look) {
     if !look.rising {
         return;
     }
+    let Some(from) = ctx.data(|d| d.get_temp::<usize>(content_id())) else { return };
     let up = RISE * (1.0 - look.progress);
     ctx.graphics_mut(|g| {
         let list = g.entry(layer);
         let end = list.next_idx();
-        list.transform_range(from, end, TSTransform::from_translation(Vec2::new(0.0, up)));
-        list.add(area, Shape::rect_filled(area, 0, ground.gamma_multiply((1.0 - look.progress).clamp(0.0, 1.0))));
+        list.transform_range(ShapeIdx(from), end, TSTransform::from_translation(Vec2::new(0.0, up)));
+        for i in from..end.0 {
+            list.mutate_shape(ShapeIdx(i), |c| c.clip_rect = c.clip_rect.intersect(area));
+        }
+        // the fade, below the line at the top of the small player
+        let below = Rect::from_min_max(area.min + Vec2::new(0.0, 1.0), area.max);
+        list.add(area, Shape::rect_filled(below, 0, ground.gamma_multiply((1.0 - look.progress).clamp(0.0, 1.0))));
     });
 }
 
@@ -493,6 +528,23 @@ mod tests {
         opened_from_mini(&ctx);
         frame(&ctx, 3.0, S::Sound, vec![]);
         assert_eq!(frame(&ctx, 3.001, S::Sound, vec![]).look.scale, 1.0, "a flag for another screen does not grow it");
+    }
+
+    #[test]
+    fn a_tap_on_the_small_player_that_changed_no_screen_does_not_turn_a_later_slide_into_a_grow() {
+        let ctx = settled(S::More);
+        opened_from_mini(&ctx);
+        // the screen did not change (the tap had no effect); the frames go by
+        for t in [2.0, 2.5, 3.0, 3.5] {
+            assert_eq!(frame(&ctx, t, S::More, vec![]).look, Look::REST);
+        }
+        // much later Playing is opened by the bar: it slides in from the left, it does not grow
+        let later = frame(&ctx, 5.0, S::Playing, vec![]);
+        assert_eq!((later.look.scale, later.look.x), (1.0, -SLIDE), "{:?}", later.look);
+        // the next frame after a real tap still grows
+        let ctx = settled(S::More);
+        opened_from_mini(&ctx);
+        assert!(frame(&ctx, 2.0, S::Playing, vec![]).look.scale < 1.0, "the screen drawn in the frame of the tap, or the next, grows");
     }
 
     #[test]

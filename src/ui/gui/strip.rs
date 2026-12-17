@@ -379,6 +379,14 @@ impl Strip {
         }
     }
 
+    /// The speaker plays, or does not (tests): what the strip shows follows, until the next read.
+    #[cfg(test)]
+    pub(super) fn pretend_play(&mut self, play: crate::domain::Play) {
+        if let Some(n) = &mut self.now {
+            n.state = play;
+        }
+    }
+
     /// Take what the workers found. Returns what a button press said, for the status line.
     pub fn drain(&mut self, ctx: &egui::Context) -> Vec<Result<String, String>> {
         // back on the screen after a stop: read now, the timed reads were paused
@@ -959,6 +967,11 @@ self.sleep_chosen(ui.ctx(), after);
     }
 }
 
+/// The window is laid out as a phone's: only there are the covers faded.
+fn phone_layout(ctx: &egui::Context) -> bool {
+    super::phone::shell_for(ctx.content_rect().width()) == super::phone::Shell::Phone
+}
+
 impl ArtCache {
     /// `speaker`: the speaker's IP number and port. Pictures come from there, and for Spotify from Spotify's own picture server.
     fn start(ctx: &egui::Context, speaker: Option<std::net::SocketAddr>) -> ArtCache {
@@ -990,9 +1003,24 @@ impl ArtCache {
         self.texture.as_ref().or(self.was.as_ref()).map(|t| t.id())
     }
 
+    fn waiting_id() -> egui::Id {
+        egui::Id::NULL.with("cover-waiting-since")
+    }
+
+    /// How long the cover of the track before may stay while the picture of the new one is on its way: a slow answer would otherwise show
+    /// the wrong cover for seconds. After this the empty cover shows.
+    const OLD_STAYS: f64 = 1.0;
+
     /// Once a frame: how far the new picture has faded in over the old one. When it is whole the old one is let go (never more than one is
-    /// kept), and while it fades the window asks for the next frame.
+    /// kept), and while it fades the window asks for the next frame. Only the phone layout shows a fade: the computer's window does not, and
+    /// does not ask for frames for it. While the new picture is on its way the old one goes after [Self::OLD_STAYS], with one frame asked for
+    /// then.
     fn fade(&mut self, ctx: &egui::Context) {
+        if !phone_layout(ctx) {
+            self.was = None;
+            super::transitions::set_cover_under(ctx, None);
+            return;
+        }
         let under = match (&self.texture, &self.was) {
             (Some(_), Some(was)) => {
                 let how_far = super::motion::glide(ctx, Self::fade_id(), 1.0, super::motion::QUICK);
@@ -1002,6 +1030,16 @@ impl ArtCache {
         };
         if under.is_none() && self.texture.is_some() {
             self.was = None;
+        }
+        if self.texture.is_none() && self.was.is_some() {
+            let now = ctx.input(|i| i.time);
+            let since = ctx.data(|d| d.get_temp::<f64>(Self::waiting_id())).unwrap_or(now);
+            let left = Self::OLD_STAYS - (now - since);
+            if left <= 0.0 {
+                self.was = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(left));
+            }
         }
         super::transitions::set_cover_under(ctx, under);
     }
@@ -1014,6 +1052,10 @@ impl ArtCache {
             // the picture before stays until the next one is there; a track with no picture at all has none to show
             self.was = if want.is_some() { self.texture.take().or(self.was.take()) } else { None };
             self.texture = None;
+            if self.was.is_some() {
+                let now = ctx.input(|i| i.time);
+                ctx.data_mut(|d| d.insert_temp(Self::waiting_id(), now));
+            }
             if let Some(url) = want {
                 let _ = self.ask.send(url);
             }
@@ -1032,7 +1074,9 @@ impl ArtCache {
                 });
                 if self.texture.is_some() {
                     // the new one fades in over the old one (the very first picture just appears: there is no old one)
-                    super::motion::start(ctx, Self::fade_id(), 0.0, 1.0, super::motion::QUICK);
+                    if phone_layout(ctx) {
+                        super::motion::start(ctx, Self::fade_id(), 0.0, 1.0, super::motion::QUICK);
+                    }
                 } else {
                     self.was = None;
                 }
@@ -1137,20 +1181,80 @@ mod tests {
         cover_frame(&ctx, &mut cache, 2.0, Some(track(2)));
         assert_eq!(cache.shown(), first, "no flash of an empty cover");
         assert!(cache.texture.is_none() && cache.was.is_some());
-        assert_eq!(cover_frame(&ctx, &mut cache, 3.0, Some(track(2))).1, None, "nothing fades while the new one is not there");
+        assert_eq!(cover_frame(&ctx, &mut cache, 2.5, Some(track(2))).1, None, "nothing fades while the new one is not there");
         // it arrives: it starts faint, over the old one
         tx.send((track(2), picture())).unwrap();
-        let (asked, start) = cover_frame(&ctx, &mut cache, 4.0, Some(track(2)));
+        let (asked, start) = cover_frame(&ctx, &mut cache, 2.8, Some(track(2)));
         assert_eq!(start, Some(0.0));
         assert!(asked);
-        let (_, half) = cover_frame(&ctx, &mut cache, 4.0 + crate::ui::gui::motion::QUICK as f64 / 2.0, Some(track(2)));
+        let (_, half) = cover_frame(&ctx, &mut cache, 2.8 + crate::ui::gui::motion::QUICK as f64 / 2.0, Some(track(2)));
         assert!(half.is_some_and(|f| f > 0.0 && f < 1.0), "{half:?}");
         // whole: the old one is let go, and the window asks for nothing more
-        let (_, end) = cover_frame(&ctx, &mut cache, 4.0 + crate::ui::gui::motion::QUICK as f64 + 0.01, Some(track(2)));
+        let (_, end) = cover_frame(&ctx, &mut cache, 2.8 + crate::ui::gui::motion::QUICK as f64 + 0.01, Some(track(2)));
         assert_eq!(end, None);
         assert!(cache.was.is_none(), "no old cover is kept once the new one is whole");
         cover_frame(&ctx, &mut cache, 5.0, Some(track(2)));
         assert!(!cover_frame(&ctx, &mut cache, 6.0, Some(track(2))).0);
+    }
+
+    /// The delay until the window's next frame that it asked for, as the frame at `time` says it (a long one when it asked for none).
+    fn cover_delay(ctx: &egui::Context, cache: &mut ArtCache, time: f64, want: Option<Vec<ArtAddress>>, width: f32) -> Duration {
+        let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 100.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            cache.follow(ui.ctx(), want.clone());
+            cache.fade(ui.ctx());
+        });
+        out.textures_delta.clear();
+        out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(Duration::MAX)
+    }
+
+    #[test]
+    fn the_old_cover_goes_after_a_second_when_the_new_picture_is_slow_and_one_frame_is_asked_for_that() {
+        let (ctx, mut cache, tx) = cover_bench();
+        cover_frame(&ctx, &mut cache, 0.0, Some(track(1)));
+        tx.send((track(1), picture())).unwrap();
+        cover_frame(&ctx, &mut cache, 1.0, Some(track(1)));
+        cover_frame(&ctx, &mut cache, 2.0, Some(track(2)));
+        assert!(cache.shown().is_some(), "it stays at first, so there is no empty cover");
+        // not a loop of frames: one frame is asked for, for the moment it goes
+        let delay = cover_delay(&ctx, &mut cache, 2.3, Some(track(2)), 100.0);
+        assert!(delay > Duration::from_millis(600) && delay <= Duration::from_millis(700), "{delay:?}");
+        assert!(cache.shown().is_some());
+        cover_frame(&ctx, &mut cache, 2.99, Some(track(2)));
+        assert!(cache.shown().is_some(), "not yet");
+        cover_frame(&ctx, &mut cache, 3.01, Some(track(2)));
+        assert!(cache.shown().is_none() && cache.was.is_none(), "after a second the wrong cover is gone: the empty cover shows");
+        assert!(cover_delay(&ctx, &mut cache, 4.0, Some(track(2)), 100.0) > Duration::from_secs(1), "and nothing more is asked");
+        // the picture comes at last: it just appears, there is nothing to fade from
+        tx.send((track(2), picture())).unwrap();
+        assert_eq!(cover_frame(&ctx, &mut cache, 5.0, Some(track(2))).1, None);
+        assert!(cache.shown().is_some());
+    }
+
+    #[test]
+    fn the_computers_window_does_not_ask_for_frames_for_a_fade_it_does_not_draw() {
+        let (ctx, mut cache, tx) = cover_bench();
+        let wide = 900.0;
+        cover_delay(&ctx, &mut cache, 0.0, Some(track(1)), wide);
+        tx.send((track(1), picture())).unwrap();
+        cover_delay(&ctx, &mut cache, 1.0, Some(track(1)), wide);
+        cover_delay(&ctx, &mut cache, 1.5, Some(track(1)), wide);
+        cover_delay(&ctx, &mut cache, 2.0, Some(track(2)), wide);
+        tx.send((track(2), picture())).unwrap();
+        for (i, t) in [3.0, 3.05, 3.1, 3.2].into_iter().enumerate() {
+            let delay = cover_delay(&ctx, &mut cache, t, Some(track(2)), wide);
+            assert!(delay > Duration::from_secs(1), "frame {i}: the computer's window asked for a frame after {delay:?}");
+        }
+        assert!(cache.was.is_none(), "no old cover is kept where none is drawn");
+        // the same on the phone does ask
+        let (ctx, mut cache, tx) = cover_bench();
+        cover_delay(&ctx, &mut cache, 0.0, Some(track(1)), 100.0);
+        tx.send((track(1), picture())).unwrap();
+        cover_delay(&ctx, &mut cache, 1.0, Some(track(1)), 100.0);
+        cover_delay(&ctx, &mut cache, 1.5, Some(track(1)), 100.0);
+        cover_delay(&ctx, &mut cache, 2.0, Some(track(2)), 100.0);
+        tx.send((track(2), picture())).unwrap();
+        assert!(cover_delay(&ctx, &mut cache, 2.2, Some(track(2)), 100.0) < Duration::from_secs(1), "the phone fades, so it asks");
     }
 
     #[test]

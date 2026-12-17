@@ -1725,6 +1725,13 @@ impl Session {
         }
     }
 
+    /// The speaker plays, or does not, as far as the window shows (tests). Later reads are dropped.
+    #[cfg(test)]
+    pub(super) fn pretend_play(&mut self, play: crate::domain::Play) {
+        self.hold_reads = true;
+        self.strip.pretend_play(play);
+    }
+
     /// The other rooms of the house, and the rooms this one plays together with (tests): the demo has one room.
     #[cfg(test)]
     pub(super) fn pretend_rooms(&mut self, others: &[&str], together: &[&str]) {
@@ -3229,14 +3236,13 @@ impl Session {
         let mut reply = phone_chrome::MiniReply::Nothing;
         let look = transitions::step(&ctx, self.nav.screen());
         if let (Some(mini), Some(rect)) = (song, layout.mini) {
-            let rising = transitions::mark(&ctx, ui.layer_id());
             // the speaker is not touched while it is being put back or measured, or while an announcement holds the room
             let enabled = shell::mini_enabled(self.closing, self.measuring(), self.restoring(), self.announcer.holds_room());
             egui::Panel::bottom("phone-mini").exact_size(rect.height()).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
                 let ground = ui.max_rect();
                 reply = phone_chrome::mini_player(ui, ground, egui::Rect::from_min_max(egui::pos2(from, ground.top()), egui::pos2(to, ground.bottom())), &mini, enabled);
             });
-            transitions::paint_rise(&ctx, ui.layer_id(), rising, rect, INK_2, look);
+            transitions::paint_rise(&ctx, ui.layer_id(), rect, INK_2, look);
         }
         if let Some(tab) = tapped {
             self.nav.select(tab);
