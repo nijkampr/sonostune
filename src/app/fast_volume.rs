@@ -16,6 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::control;
+use super::mute;
 use super::ports::{Speaker, Store};
 use super::volume::{self, Levels, Way};
 use crate::domain::{Player, Setting, Value};
@@ -67,18 +68,27 @@ pub struct Request {
     /// The most a step up may take the volume to (the limit for the phone's keys, None: no limit). Only a step
     /// that goes up looks at it, and the speaker is asked how loud it is first, so what the window showed does not matter.
     pub limit: Option<i64>,
+    /// Turn the sound back on once the volume is set (the room was muted). Folded requests keep it, so a drag
+    /// that starts on a muted room sends one unmute and not one for every step.
+    pub unmute: bool,
     /// How many requests this stands for.
     count: usize,
 }
 
 impl Request {
     pub fn new(want: Want, undoable: bool) -> Request {
-        Request { want, undoable, limit: None, count: 1 }
+        Request { want, undoable, limit: None, unmute: false, count: 1 }
     }
 
     /// The same request, held to a limit when it goes up.
     pub fn up_to(mut self, limit: Option<i64>) -> Request {
         self.limit = limit;
+        self
+    }
+
+    /// The same request, and the sound is turned back on after the volume is set.
+    pub fn and_unmute(mut self) -> Request {
+        self.unmute = true;
         self
     }
 
@@ -97,7 +107,7 @@ impl Request {
             }
             (Want::Shift(a), Want::Shift(b)) => (Want::Shift((a + b).clamp(-100, 100)), tightest(self.limit, later.limit)),
         };
-        Request { want, undoable: self.undoable || later.undoable, limit, count: self.count + later.count }
+        Request { want, undoable: self.undoable || later.undoable, limit, unmute: self.unmute || later.unmute, count: self.count + later.count }
     }
 }
 
@@ -199,6 +209,8 @@ pub struct Done {
     /// None when the speaker could not be asked.
     pub now: Option<Reading>,
     pub said: Result<String, String>,
+    /// The sound of this aim was to come back and did not: the room is still muted, whatever the window showed.
+    pub still_muted: bool,
 }
 
 /// Counts the requests that are not done yet, for each aim, so others can wait for the speaker to be quiet.
@@ -294,7 +306,7 @@ impl VolumeActor {
                 a.store(false, Ordering::SeqCst);
                 drop(rx);
                 g.clear();
-                tell(Done { aim: Aim::Own, now: None, said: Err(msg!("volume-stopped")) });
+                tell(Done { aim: Aim::Own, now: None, said: Err(msg!("volume-stopped")), still_muted: false });
             }
         });
         VolumeActor { tx, gauge, alive }
@@ -314,6 +326,18 @@ impl VolumeActor {
     /// the speaker really is.
     pub fn step(&self, aim: Aim, delta: i64, limit: Option<i64>, undoable: bool) {
         self.send(aim, Request::new(Want::Shift(delta), undoable).up_to(limit));
+    }
+
+    /// Go to this level on a muted room: the volume is set first, while it is still silent, and the sound comes back
+    /// after it, so it is never louder than `level`. Send this only for the first change of a run: the rest of a
+    /// drag is `set`, and the window shows the room as unmuted from then on.
+    pub fn set_and_unmute(&self, aim: Aim, level: i64, undoable: bool) {
+        self.send(aim, Request::new(Want::Level(level), undoable).and_unmute());
+    }
+
+    /// The same for a step up or down, as `step`.
+    pub fn step_and_unmute(&self, aim: Aim, delta: i64, limit: Option<i64>, undoable: bool) {
+        self.send(aim, Request::new(Want::Shift(delta), undoable).up_to(limit).and_unmute());
     }
 
     fn send(&self, aim: Aim, request: Request) {
@@ -396,6 +420,9 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
     let mut waiting = Waiting::default();
     // aims whose last request started an undo step but wrote nothing: the next one for that aim starts it instead
     let mut owed: HashSet<String> = HashSet::new();
+    // aims whose unmute did not happen in the run that is going on, only to tell the window the room is still muted. It never
+    // makes a later change unmute: only what the window shows when the person asks decides that.
+    let mut refused: HashSet<String> = HashSet::new();
     loop {
         // sleep until there is something to do; a handle that is dropped ends the thread
         match rx.recv() {
@@ -410,6 +437,14 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
                 request.undoable = true;
             }
             let sent = send(sp, store, &aim, &request);
+            // also when the volume itself failed or was at the limit: the unmute was never sent then
+            if request.unmute {
+                if sent.said.is_err() {
+                    refused.insert(aim.key());
+                } else {
+                    refused.remove(&aim.key());
+                }
+            }
             if request.undoable && !sent.wrote {
                 owed.insert(aim.key());
             }
@@ -418,7 +453,8 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
             gauge.sub(&aim, request.count);
             if !waiting.has(&aim) {
                 let now = read_back(sp, &aim);
-                tell(Done { aim, now, said: sent.said });
+                let still_muted = refused.remove(&aim.key());
+                tell(Done { aim, now, said: sent.said, still_muted });
             }
         }
     }
@@ -481,7 +517,19 @@ fn send(sp: &dyn Speaker, store: &dyn Store, aim: &Aim, request: &Request) -> Se
         // nothing asks one room of a group to step: it is the group's and the main slider's job
         (Aim::Room(p), Want::Shift(d)) => sp.room_volume(p).and_then(|now| volume::set_room(sp, store, p, (now + d).clamp(0, 100), undoable)),
     };
+    // The sound comes back after the volume is in: the room is silent while the level changes, so there is never a burst
+    // louder than the level asked for. A volume that was refused leaves the room muted.
+    let said = said.and_then(|text| if request.unmute { unmute(sp, store, aim).map(|_| text) } else { Ok(text) });
     Sent { said: said.map_err(|e| e.to_string()), wrote: true }
+}
+
+/// Turn the sound of what the aim is about back on.
+fn unmute(sp: &dyn Speaker, store: &dyn Store, aim: &Aim) -> R<String> {
+    match aim {
+        Aim::Own => mute::set(sp, store, false, Way::RoomOnly),
+        Aim::Group => mute::set(sp, store, false, Way::Group),
+        Aim::Room(p) => mute::set_room(sp, store, p, false),
+    }
 }
 
 fn read_back(sp: &dyn Speaker, aim: &Aim) -> Option<Reading> {
@@ -975,6 +1023,198 @@ mod tests {
         assert_eq!(sp.group_log(), [format!("snapshot {}", me.uuid), format!("step {} +{STEP}", me.uuid)]);
         assert!(sp.volume_of(&me.uuid) > 20 && sp.volume_of(&den.uuid) > 40);
         assert_eq!(store.load_undo(&me.uuid).unwrap(), None, "the window's undo step is not touched from here");
+    }
+
+    #[test]
+    fn a_level_on_a_muted_room_sets_the_volume_first_and_then_turns_the_sound_on() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 0);
+        actor.set_and_unmute(Aim::Own, 25, true);
+        let d = done(&rx);
+        assert!(d.said.is_ok(), "{d:?}");
+        assert_eq!(sp.volume_of(&me.uuid), 25);
+        assert!(!sp.muted(&me.uuid));
+        assert_eq!(&sp.order()[..], ["volume", "mute"], "silent while the level moves, then the sound");
+    }
+
+    #[test]
+    fn a_plain_level_or_a_step_down_leaves_the_room_muted() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 0);
+        actor.step(Aim::Own, -3, None, false);
+        done(&rx);
+        actor.set(Aim::Own, 5, false);
+        done(&rx);
+        assert!(sp.muted(&me.uuid), "minus and a plain level never unmute");
+        assert!(!sp.order().contains(&"mute"), "no unmute was sent");
+    }
+
+    #[test]
+    fn a_step_up_on_a_muted_room_moves_the_volume_then_unmutes() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        let before = sp.volume_of(&me.uuid);
+        sp.set_room_mute(&me, true).unwrap();
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 0);
+        actor.step_and_unmute(Aim::Own, STEP, None, true);
+        assert!(done(&rx).said.is_ok());
+        assert_eq!(sp.volume_of(&me.uuid), before + STEP);
+        assert!(!sp.muted(&me.uuid));
+        assert_eq!(&sp.order()[..], ["volume", "mute"]);
+    }
+
+    #[test]
+    fn a_step_up_under_the_limit_never_unmutes_to_a_level_above_it() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        sp.write(Setting::Volume, Value::Level(38)).unwrap();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 0);
+        actor.step_and_unmute(Aim::Own, 5, Some(40), false);
+        done(&rx);
+        assert_eq!(sp.volume_of(&me.uuid), 40, "held to the limit");
+        assert!(!sp.muted(&me.uuid));
+        // at the limit the press does nothing at all: still muted, and the message says why
+        sp.set_room_mute(&me, true).unwrap();
+        actor.step_and_unmute(Aim::Own, 1, Some(40), false);
+        let d = done(&rx);
+        assert!(d.said.is_err() && d.still_muted, "the window must show the room muted: {d:?}");
+        assert!(sp.muted(&me.uuid), "nothing was written, so nothing was unmuted");
+        assert_eq!(sp.volume_of(&me.uuid), 40);
+    }
+
+    #[test]
+    fn a_drag_that_starts_on_a_muted_room_unmutes_once() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 40);
+        actor.set_and_unmute(Aim::Own, 31, true);
+        for level in 32..=60 {
+            actor.set(Aim::Own, level, false);
+        }
+        done(&rx);
+        assert_eq!(sp.volume_of(&me.uuid), 60);
+        assert!(!sp.muted(&me.uuid));
+        let unmutes = sp.order().iter().filter(|c| **c == "mute").count();
+        assert_eq!(unmutes, 1, "one unmute for the whole drag, not one for each step");
+    }
+
+    #[test]
+    fn folded_requests_keep_the_unmute() {
+        let r = Request::new(Want::Level(30), true).and_unmute().then(Request::new(Want::Level(40), false));
+        assert!(r.unmute && r.want == Want::Level(40));
+        let r = Request::new(Want::Shift(1), false).then(Request::new(Want::Shift(1), false).and_unmute());
+        assert!(r.unmute);
+        assert!(!Request::new(Want::Shift(1), false).then(Request::new(Want::Shift(1), false)).unmute);
+    }
+
+    #[test]
+    fn a_group_is_unmuted_through_its_lead_after_the_group_volume() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let (me, den) = a_group(&sp);
+        sp.set_group_mute(&me, true).unwrap();
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 0);
+        actor.set_and_unmute(Aim::Group, 36, true);
+        assert!(done(&rx).said.is_ok());
+        assert!(!sp.muted(&me.uuid) && !sp.muted(&den.uuid));
+        let order = sp.order();
+        let first_mute = order.iter().position(|c| *c == "mute").unwrap();
+        assert!(first_mute > 0 && order[..first_mute].iter().all(|c| *c == "volume") && order[first_mute..].iter().all(|c| *c == "mute"), "the group's volume, then the sound in every room: {order:?}");
+    }
+
+    #[test]
+    fn one_room_of_a_group_is_unmuted_by_itself() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let (me, den) = a_group(&sp);
+        sp.set_room_mute(&den, true).unwrap();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 0);
+        actor.set_and_unmute(Aim::Room(den.clone()), 33, false);
+        assert!(done(&rx).said.is_ok());
+        assert!(!sp.muted(&den.uuid));
+        assert!(sp.muted(&me.uuid), "the other room is left as it was");
+        assert_eq!(sp.order(), ["volume", "mute"], "the room's volume, then its sound");
+    }
+
+    #[test]
+    fn a_refused_unmute_says_what_to_do_and_the_volume_stays_set() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.fail_mute_writes(true);
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 0);
+        actor.set_and_unmute(Aim::Own, 22, false);
+        let d = done(&rx);
+        let said = d.said.unwrap_err();
+        assert!(said.contains("Couldn't turn the sound back on") && said.contains("try again"), "{said}");
+        assert_eq!(sp.volume_of(&me.uuid), 22);
+        assert!(sp.muted(&me.uuid));
+    }
+
+    #[test]
+    fn a_refused_unmute_is_told_as_still_muted_and_nothing_later_unmutes_by_itself() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.fail_mute_writes(true);
+        let (actor, rx, _) = started(&sp, 0);
+        actor.set_and_unmute(Aim::Own, 22, true);
+        let d = done(&rx);
+        assert!(d.said.is_err() && d.still_muted, "{d:?}");
+        // the person unmutes in the Sonos app and mutes again on purpose: a later volume change leaves it muted
+        sp.fail_mute_writes(false);
+        sp.forget_order();
+        actor.set(Aim::Own, 24, false);
+        let d = done(&rx);
+        assert!(d.said.is_ok() && !d.still_muted, "{d:?}");
+        assert!(sp.muted(&me.uuid), "only a request that asks for it unmutes");
+        assert_eq!(sp.order(), ["volume"]);
+        // asked for again (the window shows muted), it does
+        actor.set_and_unmute(Aim::Own, 26, false);
+        assert!(!done(&rx).still_muted);
+        assert!(!sp.muted(&me.uuid));
+    }
+
+    #[test]
+    fn a_refusal_in_a_run_is_still_told_when_a_later_change_of_the_run_went_through() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.fail_mute_writes(true);
+        let (actor, rx, _) = started(&sp, 0);
+        actor.set_and_unmute(Aim::Own, 22, true);
+        actor.set(Aim::Own, 23, false);
+        let d = done(&rx);
+        assert!(d.still_muted, "the window must show the room muted: {d:?}");
+        assert!(sp.muted(&me.uuid));
+    }
+
+    #[test]
+    fn a_refused_volume_leaves_the_room_muted_and_sends_no_unmute() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().clone();
+        sp.set_room_mute(&me, true).unwrap();
+        sp.fail_writes_of(Setting::Volume);
+        sp.forget_order();
+        let (actor, rx, _) = started(&sp, 0);
+        actor.set_and_unmute(Aim::Own, 22, false);
+        let d = done(&rx);
+        assert!(d.said.is_err() && d.still_muted, "the window must show the room muted: {d:?}");
+        assert!(sp.muted(&me.uuid));
+        assert!(!sp.order().contains(&"mute"), "{:?}", sp.order());
     }
 
     #[test]

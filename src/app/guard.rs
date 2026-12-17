@@ -181,6 +181,8 @@ impl Speaker for Guarded {
     fn set_group_volume(&self, l: &Player, v: i64) -> R<()> { self.inner.set_group_volume(&self.room(l)?, v) }
     fn step_room_volume(&self, r: &Player, d: i64) -> R<i64> { self.inner.step_room_volume(&self.room(r)?, d) }
     fn step_group_volume(&self, l: &Player, d: i64) -> R<i64> { self.inner.step_group_volume(&self.room(l)?, d) }
+    fn set_room_mute(&self, r: &Player, m: bool) -> R<()> { self.inner.set_room_mute(&self.room(r)?, m) }
+    fn set_group_mute(&self, l: &Player, m: bool) -> R<()> { self.inner.set_group_mute(&self.room(l)?, m) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { self.inner.join_room(&self.room(r)?, c) }
     fn leave_room(&self, r: &Player) -> R<()> { self.inner.leave_room(&self.room(r)?) }
     fn hand_over(&self, l: &Player, n: &str) -> R<()> { self.inner.hand_over(&self.room(l)?, n) }
@@ -220,9 +222,9 @@ mod tests {
 
     /// Every method of `Speaker` that changes something, by name, with a call of it. A new method of the trait that is not in
     /// one of the two lists makes `every_method_of_the_speaker_is_decided_here` fail, so it can't be forgotten.
-    const WRITES: [&str; 27] = [
+    const WRITES: [&str; 29] = [
         "write", "set_media", "play_url", "play_web", "play", "resume", "stop", "pause", "next", "previous", "seek", "seek_track", "join", "leave", "set_room_volume",
-        "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media",
+        "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "set_room_mute", "set_group_mute", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media",
         "create", "update", "destroy",
     ];
     const READS: [&str; 21] = [
@@ -258,6 +260,8 @@ mod tests {
             "set_group_volume" => g.set_group_volume(&me, 10),
             "step_room_volume" => g.step_room_volume(&me, 1).map(|_| ()),
             "step_group_volume" => g.step_group_volume(&me, 1).map(|_| ()),
+            "set_room_mute" => g.set_room_mute(&me, false),
+            "set_group_mute" => g.set_group_mute(&me, false),
             "join_room" => g.join_room(&me, "RINCON_OFFICE"),
             "leave_room" => g.leave_room(&me),
             "hand_over" => g.hand_over(&me, "RINCON_OFFICE"),
@@ -327,7 +331,7 @@ mod tests {
         let (sp, g) = den();
         sp.set_layout_rooms(vec![sp.player().clone(), kitchen.clone(), office.clone()]);
         sp.knows(&office.address, &kitchen.uuid);
-        for name in ["set_room_volume", "join_room", "leave_room", "hand_over", "set_group_volume", "snapshot_group_volume", "step_room_volume", "step_group_volume"] {
+        for name in ["set_room_volume", "join_room", "leave_room", "hand_over", "set_group_volume", "snapshot_group_volume", "step_room_volume", "step_group_volume", "set_room_mute", "set_group_mute"] {
             let r = match name {
                 "set_room_volume" => g.set_room_volume(&office, 10),
                 "join_room" => g.join_room(&office, "RINCON_DEN"),
@@ -336,6 +340,8 @@ mod tests {
                 "set_group_volume" => g.set_group_volume(&office, 10),
                 "snapshot_group_volume" => g.snapshot_group_volume(&office),
                 "step_room_volume" => g.step_room_volume(&office, 1).map(|_| ()),
+                "set_room_mute" => g.set_room_mute(&office, false),
+                "set_group_mute" => g.set_group_mute(&office, false),
                 _ => g.step_group_volume(&office, 1).map(|_| ()),
             };
             assert!(r.unwrap_err().to_string().contains("could not check which speaker Office is"), "{name}");

@@ -147,6 +147,14 @@ pub trait Speaker: Send + Sync {
     fn step_group_volume(&self, _lead: &Player, _delta: i64) -> R<i64> {
         Err(msg!("speaker-cant-change-rooms").into())
     }
+    /// Turn the sound of one room (any speaker answers for it) off or on, on that room alone. The volume is left as it is.
+    fn set_room_mute(&self, _room: &Player, _muted: bool) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// The same for the whole group led by `lead`: every room of it.
+    fn set_group_mute(&self, _lead: &Player, _muted: bool) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
     /// Make another room (any speaker answers for it) play together with the group led by
     /// `coordinator_uuid`. Used to put a group back together after this room led it.
     fn join_room(&self, _room: &Player, _coordinator_uuid: &str) -> R<()> {

@@ -73,6 +73,11 @@ pub(super) fn volume_cmd(room: Option<&str>, store: &FileStore, value: Option<St
     Ok(())
 }
 
+/// Turn the sound off or on. A room in a group does the whole group unless it was told otherwise. Nothing else about the speaker changes.
+pub(super) fn mute_cmd(room: Option<&str>, store: &FileStore, muted: bool, room_only: bool) -> R<String> {
+    crate::app::mute::set(&speaker(room)?, store, muted, if room_only { volume::Way::RoomOnly } else { volume::Way::Group })
+}
+
 /// The same as `volume_cmd`, answered as JSON. A room in a group also lists how loud the group and each room are.
 pub(super) fn json_volume(room: Option<&str>, store: &FileStore, value: Option<String>, way: volume::Way) -> R<String> {
     let sp = speaker(room)?;

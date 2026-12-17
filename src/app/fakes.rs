@@ -152,6 +152,11 @@ pub struct FakeSpeaker {
     reached: Mutex<Vec<String>>,
     /// The volume of the other rooms of the house, by unit id (this room's own is in `state`).
     room_volumes: Mutex<BTreeMap<String, i64>>,
+    /// The rooms other than this one that are muted (this room's own mute is in `state`).
+    muted_rooms: Mutex<std::collections::BTreeSet<String>>,
+    /// What changed the volume or the mute, in order: "volume" or "mute" (for the order of a volume and an unmute).
+    order: Mutex<Vec<&'static str>>,
+    fail_mute_writes: AtomicBool,
     /// The volume of each room when the group last made a snapshot, by unit id.
     snapshot: Mutex<Option<BTreeMap<String, i64>>>,
     /// The group volume calls, in order ("snapshot RINCON_X", "set RINCON_X 20").
@@ -351,6 +356,9 @@ impl FakeSpeaker {
             silent: AtomicBool::new(false),
             reached: Mutex::new(Vec::new()),
             room_volumes: Mutex::new(BTreeMap::new()),
+            muted_rooms: Mutex::new(Default::default()),
+            order: Mutex::new(Vec::new()),
+            fail_mute_writes: AtomicBool::new(false),
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
             fail_room_volume: Mutex::new(Vec::new()),
@@ -548,7 +556,38 @@ impl FakeSpeaker {
         std::thread::sleep(*self.volume_delay.lock().unwrap());
         guard
     }
+    fn put_mute(&self, uuid: &str, muted: bool) {
+        self.order.lock().unwrap().push("mute");
+        if uuid == self.player.uuid {
+            self.state.lock().unwrap().mute = muted;
+        } else if muted {
+            self.muted_rooms.lock().unwrap().insert(uuid.into());
+        } else {
+            self.muted_rooms.lock().unwrap().remove(uuid);
+        }
+    }
+    /// What changed the volume or the mute so far, in order.
+    pub fn order(&self) -> Vec<&'static str> {
+        self.order.lock().unwrap().clone()
+    }
+    /// Forget what changed so far, so a test looks only at what comes after its setup.
+    pub fn forget_order(&self) {
+        self.order.lock().unwrap().clear();
+    }
+    /// Turning the sound on or off fails.
+    pub fn fail_mute_writes(&self, on: bool) {
+        self.fail_mute_writes.store(on, Ordering::SeqCst)
+    }
+    /// Is this room muted?
+    pub fn muted(&self, uuid: &str) -> bool {
+        if uuid == self.player.uuid {
+            self.state.lock().unwrap().mute
+        } else {
+            self.muted_rooms.lock().unwrap().contains(uuid)
+        }
+    }
     fn put_volume(&self, uuid: &str, v: i64) {
+        self.order.lock().unwrap().push("volume");
         let v = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max));
         self.volume_history.lock().unwrap().push((uuid.into(), v));
         if uuid == self.player.uuid {
@@ -959,7 +998,10 @@ impl Speaker for FakeSpeaker {
         match (setting, value) {
             // a fixed volume takes the command and stays where it is
             (Setting::Volume, Value::Level(_)) if st.caps.fixed_volume => {}
-            (Setting::Volume, Value::Level(v)) => st.volume = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max)),
+            (Setting::Volume, Value::Level(v)) => {
+                self.order.lock().unwrap().push("volume");
+                st.volume = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max))
+            }
             (Setting::Bass, Value::Level(v)) => st.bass = v,
             (Setting::Treble, Value::Level(v)) => st.treble = v,
             (Setting::Sub, Value::Level(v)) => st.sub = v,
@@ -1339,6 +1381,28 @@ impl Speaker for FakeSpeaker {
         for (uuid, old) in snap {
             let now = if was == 0.0 { volume } else { ((old as f64) * (volume as f64) / was).round() as i64 };
             self.put_volume(&uuid, now.clamp(0, 100));
+        }
+        Ok(())
+    }
+    fn set_room_mute(&self, room: &Player, muted: bool) -> R<()> {
+        self.reached.lock().unwrap().push(format!("set_room_mute {} {muted}", room.address));
+        let _running = self.running();
+        self.check_upnp()?;
+        if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_mute_writes.load(Ordering::SeqCst) {
+            return Err("SetMute failed (HTTP 500)".into());
+        }
+        self.put_mute(&room.uuid, muted);
+        Ok(())
+    }
+    fn set_group_mute(&self, lead: &Player, muted: bool) -> R<()> {
+        self.reached.lock().unwrap().push(format!("set_group_mute {} {muted}", lead.address));
+        let _running = self.running();
+        self.lead_only(lead)?;
+        if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_mute_writes.load(Ordering::SeqCst) {
+            return Err("SetGroupMute failed (HTTP 500)".into());
+        }
+        for uuid in self.members_of(&lead.uuid) {
+            self.put_mute(&uuid, muted);
         }
         Ok(())
     }
@@ -2557,6 +2621,8 @@ impl Speaker for Arc<FakeSpeaker> {
     fn set_group_volume(&self, l: &Player, v: i64) -> R<()> { (**self).set_group_volume(l, v) }
     fn step_room_volume(&self, r: &Player, d: i64) -> R<i64> { (**self).step_room_volume(r, d) }
     fn step_group_volume(&self, l: &Player, d: i64) -> R<i64> { (**self).step_group_volume(l, d) }
+    fn set_room_mute(&self, r: &Player, m: bool) -> R<()> { (**self).set_room_mute(r, m) }
+    fn set_group_mute(&self, l: &Player, m: bool) -> R<()> { (**self).set_group_mute(l, m) }
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }

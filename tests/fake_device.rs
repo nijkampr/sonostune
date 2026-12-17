@@ -753,6 +753,21 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             put(s, "Alarms", list)
         }
         "GetGroupVolume" | "SnapshotGroupVolume" | "SetGroupVolume" | "SetRelativeGroupVolume" => group_volume(action, body, s)?,
+        "SetMute" => put(s, "Mute", arg("DesiredMute")?),
+        // like the speaker: only the room that leads has a group mute, and it sets every room of the group
+        "SetGroupMute" => {
+            let members: Vec<String> = s.get("group").ok_or(701u16)?.split(',').map(str::to_string).collect();
+            let me = s.get("self").cloned().unwrap_or_default();
+            let on = arg("DesiredMute")?;
+            for addr in members {
+                if addr == me {
+                    s.insert("Mute".into(), on.clone());
+                } else {
+                    HOUSE.lock().unwrap()[&addr].lock().unwrap().insert("Mute".into(), on.clone());
+                }
+            }
+            String::new()
+        }
         "Stop" => put(s, "TransportState", "STOPPED".into()),
         // a fixed volume takes the command, says yes and stays where it is
         "SetVolume" | "SetRelativeVolume" if s.get("OutputFixed").is_some_and(|v| v == "1") => String::new(),
@@ -4908,6 +4923,33 @@ fn a_group_volume_goes_to_the_lead_only_and_keeps_the_balance() {
     assert_eq!(group_calls(&rooms[1]), ["SnapshotGroupVolume", "SetGroupVolume"], "the snapshot comes first, on the lead");
     assert!(group_calls(&rooms[0]).is_empty() && group_calls(&rooms[2]).is_empty(), "no one but the lead hears of the group");
     assert_eq!(volumes(&rooms), ["20", "40", "60"], "10, 20 and 30 doubled");
+}
+
+#[test]
+fn a_mute_goes_to_the_room_and_a_group_mute_to_the_lead_only() {
+    use sonostune::app::mute;
+    use sonostune::app::volume::Way;
+    let rooms = trio([10, 20, 30]);
+    for f in &rooms {
+        f.set("Mute", "1");
+    }
+    let sp = room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen");
+    // asked of Kitchen, which is not the lead: the lead gets the one call and every room follows
+    let store = store("mute");
+    let store = &store.0;
+    mute::set(&sp, store, false, Way::Group).unwrap();
+    assert_eq!(actions_of(&rooms[1]).iter().filter(|a| *a == "SetGroupMute").count(), 1);
+    assert!(rooms.iter().all(|f| f.get("Mute") == "0"), "every room is back on");
+    assert!(rooms.iter().all(|f| !actions_of(f).iter().any(|a| a == "SetMute")));
+    assert_eq!(volumes(&rooms), ["10", "20", "30"], "the levels stay");
+    // one room only: a plain SetMute on that room
+    rooms[2].set("Mute", "1");
+    mute::set_room(&sp, store, &Player::new(&rooms[2].addr, "RINCON_LIVING", "Living"), false).unwrap();
+    assert_eq!(rooms[2].get("Mute"), "0");
+    assert_eq!(actions_of(&rooms[2]).iter().filter(|a| *a == "SetMute").count(), 1);
+    // and muting is the same call the other way
+    mute::set(&sp, store, true, Way::RoomOnly).unwrap();
+    assert_eq!((rooms[0].get("Mute"), rooms[1].get("Mute")), ("1".to_string(), "0".to_string()));
 }
 
 #[test]

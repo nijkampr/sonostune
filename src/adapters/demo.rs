@@ -26,6 +26,10 @@ use crate::R;
 
 static DEMO: AtomicBool = AtomicBool::new(false);
 
+/// A test can make the demo room refuse to be muted or unmuted, the way a speaker that is busy does.
+#[cfg(test)]
+pub static REFUSE_MUTE: AtomicBool = AtomicBool::new(false);
+
 /// Switch demo mode on for the rest of this run. It can't be switched off again.
 pub fn enter() {
     DEMO.store(true, Ordering::SeqCst);
@@ -370,6 +374,21 @@ impl Speaker for DemoSpeaker {
         let mut st = self.state();
         st.volume = (st.volume + delta).clamp(0, 100);
         Ok(st.volume)
+    }
+    // the demo room can be muted and unmuted, as the window's MUTED text asks
+    fn set_room_mute(&self, room: &Player, muted: bool) -> R<()> {
+        if room.uuid != self.player.uuid {
+            return Err(msg!("speaker-cant-change-rooms").into());
+        }
+        #[cfg(test)]
+        if REFUSE_MUTE.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the speaker said no".into());
+        }
+        self.state().mute = muted;
+        Ok(())
+    }
+    fn set_group_mute(&self, lead: &Player, muted: bool) -> R<()> {
+        self.set_room_mute(lead, muted)
     }
     fn input_format(&self) -> R<AudioFormat> {
         Ok(self.state().format)

@@ -299,6 +299,9 @@ fn with_the_network_off_a_command_that_needs_a_speaker_fails_at_once() {
     let cmds: Vec<Vec<&str>> = vec![
         vec!["--json", "status"],
         vec!["--json", "volume", "20"],
+        vec!["--json", "mute"],
+        vec!["--json", "unmute"],
+        vec!["--json", "unmute", "--room-only"],
         vec!["--json", "--room", "192.0.2.1", "now"],
         vec!["--json", "say", "hello"],
         vec!["--json", "say", "hello", "--all"],

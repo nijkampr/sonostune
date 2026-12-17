@@ -94,6 +94,20 @@ fn a_change_is_said_and_kept_in_memory_only() {
 }
 
 #[test]
+fn mute_and_unmute_say_what_they_did_and_change_nothing_on_disk() {
+    let home = Home::new("mute");
+    for (args, said) in [(&["mute"][..], "The sound is off."), (&["unmute"], "The sound is back on."), (&["unmute", "--room-only"], "The sound is back on.")] {
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", err(&o));
+        assert!(out(&o).contains(said), "{args:?}: {}", out(&o));
+    }
+    let o = home.run(&["--json", "unmute"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("\"demo\":true") && out(&o).contains("The sound is back on."), "{}", out(&o));
+    assert!(home.untouched());
+}
+
+#[test]
 fn a_setting_the_demo_speaker_does_not_have_says_so() {
     let home = Home::new("missing");
     let o = home.run(&["surrounds", "off"]);

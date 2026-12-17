@@ -125,7 +125,7 @@ pub fn preflight(st: &State, room: &str, change: &Change) -> Result<(), Box<dyn 
         return Err(msg!("blind-cant-read", name = name).into());
     }
     if st.mute {
-        return Err(msg!("blind-muted").into());
+        return Err(if cfg!(target_os = "android") { msg!("blind-muted-phone") } else { msg!("blind-muted", command = "sonostune unmute") }.into());
     }
     if !is_playing(st) {
         return Err(Coded::boxed(Code::NothingPlaying, msg!("blind-nothing-playing", room = clean_text(room))));

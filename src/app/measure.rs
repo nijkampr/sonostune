@@ -134,7 +134,7 @@ fn preflight_with(st: &State, room: &str, force: bool, ungroup: bool, refused: O
         return hard(&why);
     }
     if st.mute {
-        return hard(&msg!("measure-muted"));
+        return hard(&if cfg!(target_os = "android") { msg!("measure-muted-phone") } else { msg!("measure-muted", command = "sonostune unmute") });
     }
     if force {
         return Ok(());
@@ -1075,6 +1075,11 @@ mod tests {
         assert!(!preflight(&untuned, room, true, false, &Change::trueplay()).unwrap_err().can_force, "--force can't measure what isn't there");
         let muted = State { mute: true, ..ok.clone() };
         assert!(preflight(&muted, room, true, false, &Change::trueplay()).unwrap_err().why.contains("muted"));
+        let why = preflight(&muted, room, true, false, &Change::trueplay()).unwrap_err().why;
+        assert!(why.contains("sonostune unmute") && why.contains("Tap muted in the window"), "{why}");
+        // the phone has neither a window nor a command line
+        let phone = msg!("measure-muted-phone");
+        assert!(phone.contains("Tap muted") && !phone.contains("sonostune") && !phone.contains("window") && !msg!("blind-muted-phone").contains("window"));
         let tv_on = State { format: AudioFormat(59), ..ok.clone() };
         assert!(preflight(&tv_on, room, false, false, &Change::trueplay()).unwrap_err().can_force);
         assert!(preflight(&tv_on, room, true, false, &Change::trueplay()).is_ok());
