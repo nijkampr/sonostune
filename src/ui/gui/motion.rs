@@ -36,11 +36,31 @@ pub fn set_on(ctx: &egui::Context, on: bool) {
 }
 
 /// Once a frame on the phone: follow the phone's setting for animations. A window that makes a picture (`SONOSTUNE_SHOT`) stands still,
-/// so the picture is the same every time.
+/// so the picture is the same every time. A window on a computer never moves, however narrow it is: it gets the phone's layout but not
+/// its movement.
 pub fn follow(ctx: &egui::Context) {
+    #[cfg(test)]
+    if ctx.data(|d| d.get_temp::<bool>(pretend_id())).unwrap_or(false) {
+        return follow_for(ctx, true);
+    }
+    follow_for(ctx, cfg!(target_os = "android"));
+}
+
+#[cfg(test)]
+fn pretend_id() -> egui::Id {
+    egui::Id::NULL.with("motion-pretend-phone")
+}
+
+/// This window is a phone's, for a test that draws the whole program on a computer and looks at its movement.
+#[cfg(test)]
+pub fn pretend_phone(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(pretend_id(), true));
+}
+
+fn follow_for(ctx: &egui::Context, on_a_phone: bool) {
     static PICTURE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let picture = *PICTURE.get_or_init(|| std::env::var_os("SONOSTUNE_SHOT").is_some());
-    set_on(ctx, super::phone::animations_on() && !picture);
+    set_on(ctx, on_a_phone && super::phone::animations_on() && !picture);
 }
 
 /// A value on its way: where it was when the movement began, where it goes, and when that started. `frame` is the last frame the control was
@@ -233,6 +253,21 @@ mod tests {
         }
         set_on(&ctx, true);
         ctx
+    }
+
+    #[test]
+    fn only_a_phone_moves_a_narrow_window_on_a_computer_stands_still() {
+        let ctx = egui::Context::default();
+        assert!(crate::ui::gui::phone::animations_on(), "the phone's setting is on unless the phone says otherwise");
+        follow_for(&ctx, false);
+        assert!(!on(&ctx), "a computer's window, narrow or not");
+        follow_for(&ctx, true);
+        assert!(on(&ctx) || std::env::var_os("SONOSTUNE_SHOT").is_some(), "a phone with animations on");
+        follow_for(&ctx, false);
+        assert!(!on(&ctx), "and it is switched off again when the window is not a phone's");
+        // this build is not a phone's
+        follow(&ctx);
+        assert_eq!(on(&ctx), cfg!(target_os = "android") && std::env::var_os("SONOSTUNE_SHOT").is_none());
     }
 
     #[test]

@@ -2,12 +2,12 @@
 
 These are notes, not a spec. Nothing here is something sonostune does.
 
-**Status.** The storage format below comes from 2017 firmware (version 7.1). It is not confirmed on current firmware, and the first measurements on current firmware point the other way. Between 13 and 15 December 2026 we read an Arc Ultra, a Sub 4 and two Era 300 speakers, all on firmware 98.1. This is one Quick Tune, one run, on this one set of speakers, so it shows what happened there and not what happens everywhere:
+**Status.** The storage format below comes from 2017 firmware (version 7.1). It is not confirmed on current firmware, and the first measurements on current firmware point the other way. Between 13 and 15 December 2026 we read an Arc Ultra, a Sub 4 and two Era 300 speakers, all on firmware 98.1. This is one Quick Tune (Trueplay measured with the speaker's own microphones, started from the Sonos app), one run, on this one set of speakers, so it shows what happened there and not what happens everywhere:
 
 - None of the four lists `SetRoomCalibrationX` in its RenderingControl description. Only `GetRoomCalibrationStatus` and `SetRoomCalibrationStatus` are there.
 - During one real Quick Tune (14 December), the notices from the speaker held only "available" and "on". No calibration ID, no coefficients, no mode.
 - `GET /getDSP` answered HTTP 500 on many tries on 15 December, always 500. We do not know why. A made-up page answers 404, so the page seems to exist.
-- A run with an iPhone (Advanced Tuning) has not been recorded yet.
+- A run with an iPhone (Advanced Tuning: you walk around the room waving the phone, which records) has not been recorded yet.
 
 So treat everything under "Seen in 2017 firmware" as history. Follow-up work, including the iPhone run, is tracked in issue #271. The names found in the iPhone app are in `docs/trueplay-phone-app.md`, and the plan for finding out where data goes during a tune is in `docs/trueplay-capture-plan.md`.
 
@@ -34,19 +34,19 @@ Source: the plain (unencrypted) 2017 v7.1 firmware, and the device's own DSP web
 - **Mode.** The handler accepts `spectral` and `spatial` and rejects anything else. Spectral is the frequency correction. Spatial is timing correction, for soundbars and home theatre only.
 - **The Coefficients text.** Not base64 and not a bare list of numbers. It is a small XML document passed to the same parser as the `/putDSP` debug endpoint, under 10000 bytes. The layout, from the device's DSP page script:
 
-```xml
-<block>
-  <id>BlockId</id>
-  <mode>Active</mode>
-  <parameter>
-    <chan_0_set>
-      <section>
-        <param name="filter_0_0" value="custom,3f800000,bfe66666,3f4f5c29,bfe66666,3f4f5c29"/>
-      </section>
-    </chan_0_set>
-  </parameter>
-</block>
-```
+  ```xml
+  <block>
+    <id>BlockId</id>
+    <mode>Active</mode>
+    <parameter>
+      <chan_0_set>
+        <section>
+          <param name="filter_0_0" value="custom,3f800000,bfe66666,3f4f5c29,bfe66666,3f4f5c29"/>
+        </section>
+      </chan_0_set>
+    </parameter>
+  </block>
+  ```
 
   A `custom` filter is one biquad: five float32 values as 8 hex digits each, big-endian, in the order b0, b1, b2, a1, a2. The firmware has other filter types too (high pass, low pass, shelves and so on); Trueplay is only known to use `custom`. Sonos's blog describes about sixteen filters; whether that is per channel is not known.
 - **Reading the default.** The default value above decodes to b = 1, -1.8, 0.81 and a = 1, -1.8, 0.81. Numerator and denominator are equal, so it is a flat filter that changes nothing. That fits reading a1 and a2 with their usual sign, and `docs/sonar_codec.py` does. It is **likely, not proven**: one default value cannot rule out that the firmware flips the sign internally.
@@ -59,7 +59,7 @@ Read only, on 13, 14 and 15 December 2026. Arc Ultra, Sub 4 and two Era 300 spea
 - **`SetRoomCalibrationX` is not listed** in `/xml/RenderingControl1.xml` on any of the four. The variables `RoomCalibrationID`, `RoomCalibrationCoefficients` and `RoomCalibrationCalibrationMode` are still listed. The call may be gone or only hidden. This was not tried, because it would change the speaker. It contradicts the idea that the 2017 write path still works.
 - **Notices carry no coefficients.** The first notice from the Arc Ultra has only `SonarEnabled` and `SonarCalibrationAvailable`. During a real Quick Tune the notices held only "available" and "on". A tuning saved with `sonostune tuning save` therefore holds no ID, no coefficients and no mode.
 - **`GET /getDSP` answered 500 every time** on many read tries on 15 December: different methods, empty and filled bodies, a few made-up query parameters. The 2017 way to read the filter tree did not work here. We do not know the reason, and we do not know whether anything would make it answer. A made-up page answers 404, so the page seems to exist.
-- **Do not try these pages on a speaker.** `/putDSP` can change it.
+- **Do not try the pages `/getDSP` and `/putDSP` on a speaker.** `/putDSP` can change it.
 - **Bonded speakers refuse a notice subscription** with HTTP 503 but still answer `GetRoomCalibrationStatus`.
 - **The four on and available values.** Of the four seen flipping during the one Quick Tune on 14 December (`SonarEnabled`, `SonarCalibrationAvailable`, `RoomCalibrationEnabled`, `RoomCalibrationAvailable`), two came from status answers and not from notices. It is a small check, so we say only that no coefficients showed up in either way.
 

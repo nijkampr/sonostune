@@ -72,7 +72,7 @@ pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Re
 }
 
 /// The same check, and then a look at whether the setup is still what it was at the last check (#209). The setup is
-/// the rooms, the stereo pairs, the surrounds and the subs: only their room names are kept, in `store`. Nothing is
+/// the rooms, the stereo pairs, the surrounds and the subs: only their room names, masked addresses and a fingerprint of each unit id are kept (never the id), in `store`. Nothing is
 /// compared (and nothing kept) when a speaker did not answer, because its part of the setup is not known.
 /// `now` is seconds since 1970 and `offset` the offset of local time from UTC.
 pub fn check_setup(survey: &dyn Survey, events: EventsFor, reach_wait: Duration, store: &dyn Store, now: u64, offset: i64) -> Report {
@@ -109,6 +109,7 @@ fn look(survey: &dyn Survey, events: EventsFor, address: &str, reach_wait: Durat
     };
     let reach = if control == Control::Answers { reach_us(&*events(address), reach_wait) } else { Reach::NotChecked };
     let mut line = SpeakerLine::new(&about.room, &about.model, &about.software, address, control, reach, &pairing);
+    line.unit_key = setup::UnitKey(setup::unit_key(&about.unit));
     // how it is connected comes from the room layout, so it is only asked of a speaker that takes commands
     if control == Control::Answers {
         line.link = survey.link(address);
@@ -473,7 +474,9 @@ Playing a file from this computer was not tried, because that makes a sound on t
         assert_eq!(r.setup.as_ref().unwrap().state, SetupState::Same);
         assert!(!r.text().contains("Den"), "{}", r.text());
         let kept = store.load_setup().unwrap();
-        assert!(kept.setup.rooms.contains("Den") && kept.setup.subs.contains("Den") && kept.seen == 1_000, "{kept:?}");
+        let den = setup::unit_key(&format!("{UNIT}-Den"));
+        let den = den.as_str();
+        assert!(kept.setup.rooms.contains_key(den) && kept.setup.subs.contains(den) && kept.seen == 1_000, "{kept:?}");
         // Den is back: nothing is said, the count starts over
         let r = setup_run(&two_rooms(Pairing::default(), true), &store, 3_000);
         assert_eq!(r.setup.as_ref().unwrap().state, SetupState::Same);
@@ -542,10 +545,28 @@ Playing a file from this computer was not tried, because that makes a sound on t
         survey.links.insert("192.168.1.49".into(), Link::Wifi);
         setup_run(&survey, &store, 1_000);
         let kept = store.load_setup().unwrap().to_text();
-        for secret in [UNIT, "192.168.1.49", "192.168.1.77", "wifi", "Wifi", "98.1", "Sonos Beam", "1400"] {
+        for secret in [UNIT, "5CAAFD", "5caafd", "192.168.1.49", "192.168.1.77", "wifi", "Wifi", "98.1", "Sonos Beam", "1400"] {
             assert!(!kept.contains(secret), "{secret} in the note:\n{kept}");
         }
         assert!(kept.contains("room\tDen 192.168.1.x"), "{kept}");
+        assert!(kept.contains(&setup::unit_key(&format!("{UNIT}-Den 192.168.1.77"))), "the fingerprint of the unit id is how the room is told apart: {kept}");
+    }
+
+    #[test]
+    fn two_rooms_with_one_name_are_told_apart_and_losing_one_is_said() {
+        let store = MemStore::default();
+        let second = || {
+            let mut u = unit("192.168.1.61", "Kitchen", "Sonos One", answers());
+            u.described.as_mut().unwrap().unit = "RINCON_OTHER01400".into();
+            u
+        };
+        let both = || FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers()), second()]);
+        setup_run(&both(), &store, 1_000);
+        assert_eq!(store.load_setup().unwrap().setup.rooms.len(), 2, "two rooms, not one");
+        let one = || FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers())]);
+        assert_eq!(setup_run(&one(), &store, 2_000).setup.unwrap().state, SetupState::Same, "missed once");
+        let text = setup_run(&one(), &store, 3_000).text();
+        assert!(text.contains("Kitchen (last known address 192.168.1.61) is not there any more."), "both are on one network, so the address it had names the one that is gone: {text}");
     }
 
     #[test]

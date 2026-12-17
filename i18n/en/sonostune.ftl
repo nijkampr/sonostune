@@ -3410,6 +3410,10 @@ check-setup-changed = Your setup has changed. It was last as before on { $when }
 # { $room } is a room name. Each of the next messages is one list item.
 check-setup-room-gone = { $room } is not there any more. Check that it is on and on the same network as this computer.
 check-setup-room-new = { $room } is new.
+# Names a room when two rooms have the same name and sit on one network. { $room } is the room's name, { $last } the last number of its address.
+check-setup-room-ending = { $room } (address ending in { $last })
+# Names a room that is gone when another room has the same name. { $room } is the room's name, { $address } the address it had when it was last seen.
+check-setup-room-last-known = { $room } (last known address { $address })
 check-setup-pair-gone = The stereo pair in { $room } has come apart. Check both speakers, and put them together again in the Sonos app.
 check-setup-pair-new = { $room } is now a stereo pair.
 check-setup-surrounds-gone = The surround speakers of { $room } are gone. Check that they are plugged in and on.
