@@ -32,6 +32,16 @@ pub fn mask_address(address: &str) -> String {
     }
 }
 
+/// The last number of a plain IPv4 address (`192.168.1.49:1400` gives `49`), or nothing for any other address.
+fn last_number(address: &str) -> String {
+    let host = address.trim();
+    let host = match host.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') && !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host,
+    };
+    host.parse::<Ipv4Addr>().map(|ip| ip.octets()[3].to_string()).unwrap_or_default()
+}
+
 /// Text from a speaker, with control characters taken out and anything that looks like an address or a hardware id
 /// hidden wherever it sits in the text, also when it is joined to other characters (`Den-192.168.1.77`, `ip=10.0.0.2`,
 /// `a,b`): a network address (IPv4 masked as above, IPv6 hidden whole), a unit id such as `RINCON_...` and a hardware
@@ -267,8 +277,10 @@ pub struct SpeakerLine {
     /// The other half of its stereo pair, when that half is connected in another way than this one.
     pub pair_link: Option<Link>,
     /// A fingerprint of the unit id (`setup::unit_key`), to tell two rooms with one name apart in the setup note. Never
-    /// shown, and the unit id itself is not kept.
-    pub unit_key: String,
+    /// shown, not in the debug print either, and the unit id itself is not kept.
+    pub unit_key: super::setup::UnitKey,
+    /// The last number of the address, kept for the setup note (it says nothing about a home by itself). Never shown in the report.
+    pub address_end: String,
 }
 
 impl SpeakerLine {
@@ -284,7 +296,8 @@ impl SpeakerLine {
             link: Link::Unknown,
             signal: None,
             pair_link: None,
-            unit_key: String::new(),
+            unit_key: Default::default(),
+            address_end: last_number(address),
         }
     }
 }

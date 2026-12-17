@@ -109,7 +109,7 @@ fn look(survey: &dyn Survey, events: EventsFor, address: &str, reach_wait: Durat
     };
     let reach = if control == Control::Answers { reach_us(&*events(address), reach_wait) } else { Reach::NotChecked };
     let mut line = SpeakerLine::new(&about.room, &about.model, &about.software, address, control, reach, &pairing);
-    line.unit_key = setup::unit_key(&about.unit);
+    line.unit_key = setup::UnitKey(setup::unit_key(&about.unit));
     // how it is connected comes from the room layout, so it is only asked of a speaker that takes commands
     if control == Control::Answers {
         line.link = survey.link(address);
@@ -565,7 +565,8 @@ Playing a file from this computer was not tried, because that makes a sound on t
         let one = || FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers())]);
         assert_eq!(setup_run(&one(), &store, 2_000).setup.unwrap().state, SetupState::Same, "missed once");
         let text = setup_run(&one(), &store, 3_000).text();
-        assert!(text.contains("Kitchen (192.168.1.x) is not there any more."), "{text}");
+        assert!(text.contains("Kitchen (address ending in 61) is not there any more."), "both are on one network, so the end of the address names the one that is gone: {text}");
+        assert!(!text.contains("192.168.1.61"), "the whole address stays out: {text}");
     }
 
     #[test]

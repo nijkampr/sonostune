@@ -39,6 +39,17 @@ pub fn unit_key(unit: &str) -> String {
     format!("u{hash:016x}")
 }
 
+/// A `unit_key` as held in a speaker line. It is left out of the debug print, so a print that is pasted into a question for help
+/// does not carry it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct UnitKey(pub String);
+
+impl std::fmt::Debug for UnitKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnitKey(..)")
+    }
+}
+
 /// The key of a room whose unit id is not known: its name. Notes from before 0.5.1 only have these.
 fn name_key(name: &str) -> String {
     format!("n:{name}")
@@ -50,6 +61,8 @@ pub struct Room {
     pub name: String,
     /// Masked, as in the report. Empty when not known (a note from before 0.5.1).
     pub address: String,
+    /// The last number of the address, to tell apart two rooms on one network that share a name. Empty when not known.
+    pub end: String,
 }
 
 /// What the person made: which rooms there are and which of them have a pair, surrounds or a sub. Everything is by
@@ -67,8 +80,8 @@ impl Setup {
     pub fn of(speakers: &[SpeakerLine]) -> Setup {
         let mut setup = Setup::default();
         for s in speakers.iter().filter(|s| !s.room.is_empty()) {
-            let key = if s.unit_key.is_empty() { name_key(&s.room) } else { s.unit_key.clone() };
-            setup.rooms.insert(key.clone(), Room { name: s.room.clone(), address: s.address.clone() });
+            let key = if s.unit_key.0.is_empty() { name_key(&s.room) } else { s.unit_key.0.clone() };
+            setup.rooms.insert(key.clone(), Room { name: s.room.clone(), address: s.address.clone(), end: s.address_end.clone() });
             if s.pairing.stereo_pair {
                 setup.pairs.insert(key.clone());
             }
@@ -129,7 +142,7 @@ impl Saved {
         }
         for (key, room) in &self.setup.rooms {
             let n = self.missing.get(key).copied().unwrap_or(0);
-            out.push_str(&format!("unit\t{}\t{n}\t{}\t{}\t{}\n", one_line(key), self.setup.flags(key), one_line(&room.address), one_line(&room.name)));
+            out.push_str(&format!("unit\t{}\t{n}\t{}\t{}\t{}\t{}\n", one_line(key), self.setup.flags(key), one_line(&room.address), one_line(&room.end), one_line(&room.name)));
         }
         out
     }
@@ -155,9 +168,9 @@ impl Saved {
                     continue;
                 }
                 "unit" => {
-                    let mut f = rest.splitn(5, '\t');
-                    let (key, n, flags, address, name) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
-                    by_id.rooms.insert(key.to_string(), Room { name: name.to_string(), address: address.to_string() });
+                    let mut f = rest.splitn(6, '\t');
+                    let (key, n, flags, address, end, name) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+                    by_id.rooms.insert(key.to_string(), Room { name: name.to_string(), address: address.to_string(), end: end.to_string() });
                     for (c, set) in [('p', &mut by_id.pairs), ('s', &mut by_id.surrounds), ('u', &mut by_id.subs)] {
                         if flags.contains(c) {
                             set.insert(key.to_string());
@@ -180,7 +193,7 @@ impl Saved {
         // a note with `unit` lines has everything in them; one without is from before 0.5.1 and is read by name
         if by_id.rooms.is_empty() {
             for name in names {
-                named.rooms.insert(name_key(&name), Room { name, address: String::new() });
+                named.rooms.insert(name_key(&name), Room { name, address: String::new(), end: String::new() });
             }
             named.pairs = pairs.iter().map(|n| name_key(n)).collect();
             named.surrounds = surrounds.iter().map(|n| name_key(n)).collect();
@@ -278,10 +291,21 @@ pub fn compare(before: &Setup, now: &Setup) -> Vec<Change> {
     for (key, room) in before.rooms.iter().chain(now.rooms.iter()) {
         names.insert(key, &room.name);
     }
-    // two rooms with one name are told apart by their address, as in the lists of rooms
+    // two rooms with one name are told apart by the smallest thing that differs: the address with its last part hidden, as in the
+    // lists of rooms, or, when they are on one network and so read the same, the last number of it
+    let rooms: BTreeMap<&str, &Room> = before.rooms.iter().chain(now.rooms.iter()).map(|(k, r)| (k.as_str(), r)).collect();
     let label = |room: &Room| {
-        let twin = names.values().filter(|n| **n == room.name).count() > 1;
-        if twin && !room.address.is_empty() { msg!("rooms-listed-with-address", room = room.name.as_str(), address = room.address.as_str()) } else { room.name.clone() }
+        let twins: Vec<&Room> = rooms.values().filter(|r| r.name == room.name).copied().collect();
+        let differ = |of: fn(&Room) -> &str| !of(room).is_empty() && twins.iter().filter(|t| of(t) == of(room)).count() == 1;
+        if twins.len() < 2 {
+            room.name.clone()
+        } else if differ(|r| &r.address) {
+            msg!("rooms-listed-with-address", room = room.name.as_str(), address = room.address.as_str())
+        } else if differ(|r| &r.end) {
+            msg!("check-setup-room-ending", room = room.name.as_str(), last = room.end.as_str())
+        } else {
+            room.name.clone()
+        }
     };
     let mut out = Vec::new();
     for (gone, from, to) in [(true, before, now), (false, now, before)] {
@@ -400,7 +424,7 @@ mod tests {
 
     /// A room with its key, name and address.
     fn room(key: &str, name: &str) -> (String, Room) {
-        (key.to_string(), Room { name: name.to_string(), address: "192.168.1.x".to_string() })
+        (key.to_string(), Room { name: name.to_string(), address: "192.168.1.x".to_string(), end: key.to_string() })
     }
 
     fn keys(names: &[&str]) -> BTreeSet<String> {
@@ -546,9 +570,8 @@ mod tests {
 
     #[test]
     fn two_rooms_with_one_name_are_two_rooms() {
-        let mut one = twins();
-        one.rooms.get_mut("k1").unwrap().address = "192.168.1.x".into();
-        one.rooms.get_mut("k2").unwrap().address = "192.168.2.x".into();
+        let one = twins();
+        // both are at home, on one network: the masked address reads the same, so the last number tells them apart
         let before = saved(one.clone());
         // one Kitchen is lost: it was one room by name before, and went unnoticed
         let lost = without(&one, "k1");
@@ -556,16 +579,25 @@ mod tests {
         assert_eq!(held.missing.get("k1"), Some(&1), "held, as any room that is missing once");
         let (state, kept) = track(Some(&held), &lost, 300, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (192.168.1.x)".into(), gone: true }], "named by its address, because two had the name");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (address ending in k1)".into(), gone: true }], "named by the end of its address, because two had the name and the masked address is the same");
         assert_eq!(kept.setup, lost);
         // the sub of one of them is lost
         let (state, _) = track(Some(&before), &Setup { subs: BTreeSet::new(), ..one.clone() }, 200, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Kitchen (192.168.2.x)".into(), gone: true }]);
+        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Kitchen (address ending in k2)".into(), gone: true }]);
         // a pair or surrounds of one of them is new
         let mut more = one.clone();
         more.pairs.insert("k1".into());
-        assert_eq!(compare(&one, &more), vec![Change { part: Part::Pair, room: "Kitchen (192.168.1.x)".into(), gone: false }]);
+        assert_eq!(compare(&one, &more), vec![Change { part: Part::Pair, room: "Kitchen (address ending in k1)".into(), gone: false }]);
+        // on two networks the masked address is enough
+        let mut apart = one.clone();
+        apart.rooms.get_mut("k2").unwrap().address = "192.168.2.x".into();
+        assert_eq!(compare(&apart, &without(&apart, "k2"))[0].room, "Kitchen (192.168.2.x)");
+        // and when nothing tells them apart the name is all there is
+        let mut same = one.clone();
+        same.rooms.get_mut("k1").unwrap().end = String::new();
+        same.rooms.get_mut("k2").unwrap().end = String::new();
+        assert_eq!(compare(&same, &without(&same, "k2"))[0].room, "Kitchen");
         // a room alone with its name is named plainly
         assert_eq!(compare(&twins(), &without(&twins(), "d1")), vec![Change { part: Part::Room, room: "Den".into(), gone: true }]);
     }
@@ -581,13 +613,13 @@ mod tests {
         // a new speaker (a new id) in the same room: the old one is held, the new one is new
         let mut replaced = den();
         replaced.rooms.remove("a1");
-        replaced.rooms.insert("a9".into(), Room { name: "Den".into(), address: "192.168.1.x".into() });
+        replaced.rooms.insert("a9".into(), Room { name: "Den".into(), address: "192.168.1.x".into(), end: "a9".into() });
         let (state, held) = track(Some(&note), &replaced, 200, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (192.168.1.x)".into(), gone: false }], "the new one is said at once");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (address ending in a9)".into(), gone: false }], "the new one is said at once");
         let (state, _) = track(Some(&held), &replaced, 300, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (192.168.1.x)".into(), gone: true }], "the old one after two checks");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (address ending in a1)".into(), gone: true }], "the old one after two checks");
     }
 
     #[test]

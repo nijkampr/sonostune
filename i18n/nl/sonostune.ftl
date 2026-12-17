@@ -3406,6 +3406,8 @@ check-setup-changed = Je opstelling is veranderd. Op { $when } was hij voor het 
 # { $room } is a room name. Each of the next messages is one list item.
 check-setup-room-gone = { $room } is er niet meer. Controleer of hij aanstaat en op hetzelfde netwerk zit als deze computer.
 check-setup-room-new = { $room } is nieuw.
+# Names a room when two rooms have the same name and sit on one network. { $room } is the room's name, { $last } the last number of its address.
+check-setup-room-ending = { $room } (adres eindigt op { $last })
 check-setup-pair-gone = Het stereopaar in { $room } is uit elkaar gegaan. Controleer beide speakers en zet ze in de Sonos-app weer bij elkaar.
 check-setup-pair-new = { $room } is nu een stereopaar.
 check-setup-surrounds-gone = De surroundspeakers van { $room } zijn weg. Controleer of ze in het stopcontact zitten en aanstaan.
