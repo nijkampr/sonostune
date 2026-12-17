@@ -22,6 +22,8 @@ pub(super) struct Page {
     failed: bool,
     /// The person copied it.
     copied: bool,
+    /// The person asked to copy it and the clipboard did not take it.
+    copy_failed: bool,
 }
 
 impl Page {
@@ -46,7 +48,7 @@ impl Page {
             let _ = tx.send(make().text());
             ctx.request_repaint();
         });
-        Page { rx, text: None, failed: false, copied: false }
+        Page { rx, text: None, failed: false, copied: false, copy_failed: false }
     }
 
     /// Pick up the report when it has arrived.
@@ -60,11 +62,12 @@ impl Page {
         }
     }
 
-    /// The text to put on the clipboard. Called only when the person clicks, and only once there is a report.
-    fn copy(&mut self) -> Option<String> {
-        let text = self.text.clone()?;
-        self.copied = true;
-        Some(text)
+    /// Put the report on the clipboard and note whether it got there. Called only when the person clicks, and only once there is a report.
+    /// "Copied" is said only when the clipboard took it.
+    fn copy(&mut self, ctx: &egui::Context) {
+        let Some(text) = self.text.clone() else { return };
+        self.copied = super::field::copy(ctx, &text);
+        self.copy_failed = !self.copied;
     }
 
     /// True once there is something to see (for the screenshot helper).
@@ -95,12 +98,13 @@ impl Page {
         });
         ui.add_space(8.0);
         if w::button(ui, &msg!("window-check-copy")).clicked() {
-            if let Some(t) = self.copy() {
-                ui.ctx().copy_text(t);
-            }
+            self.copy(ui.ctx());
         }
         if self.copied {
             ui.label(super::theme::prose_sized(msg!("window-check-copied"), 12.0).color(PAPER));
+        }
+        if self.copy_failed {
+            ui.add(egui::Label::new(super::theme::prose_sized(msg!("window-check-not-copied"), 12.0).color(PAPER)).wrap());
         }
     }
 
@@ -131,12 +135,13 @@ impl Page {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if primary(ui, &msg!("window-check-copy"), true).clicked() {
-                    if let Some(t) = self.copy() {
-                        ui.ctx().copy_text(t);
-                    }
+                    self.copy(ui.ctx());
                 }
                 if self.copied {
                     ui.label(RichText::new(msg!("window-check-copied")).color(PAPER));
+                }
+                if self.copy_failed {
+                    ui.label(RichText::new(msg!("window-check-not-copied")).color(PAPER));
                 }
             });
         }
@@ -172,15 +177,38 @@ mod tests {
     #[test]
     fn the_report_is_there_to_see_before_anything_is_copied() {
         let mut p = Page::start_with(&egui::Context::default(), report);
-        assert_eq!(p.copy(), None, "nothing to copy before the report is ready");
-        assert!(!p.copied);
+        let ctx = egui::Context::default();
+        p.copy(&ctx);
+        assert!(!p.copied && !p.copy_failed, "nothing to copy before the report is ready");
         wait_for(&mut p);
         let shown = p.text.clone().expect("a report");
         assert!(shown.contains("Den") && shown.contains("192.168.1.x") && !shown.contains("RINCON") && !shown.contains("1400"), "{shown}");
         assert!(!p.copied, "seen, not copied");
         // only the click copies, and it copies exactly what is shown
-        assert_eq!(p.copy(), Some(shown));
-        assert!(p.copied);
+        p.copy(&ctx);
+        assert!(p.copied && !p.copy_failed);
+        let copied: Vec<String> = ctx.output(|o| o.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect());
+        assert_eq!(copied, vec![shown]);
+    }
+
+    #[test]
+    fn a_clipboard_that_refuses_is_not_called_copied() {
+        struct Refuses;
+        impl crate::app::phone_text::PhoneText for Refuses {
+            fn copy(&self, _: &str) -> bool {
+                false
+            }
+            fn paste(&self) -> Option<String> {
+                None
+            }
+            fn restart_keyboard(&self) {}
+        }
+        let mut p = Page::start_with(&egui::Context::default(), report);
+        wait_for(&mut p);
+        super::super::field::TEST_PHONE.with(|t| *t.borrow_mut() = Some(std::sync::Arc::new(Refuses)));
+        p.copy(&egui::Context::default());
+        super::super::field::TEST_PHONE.with(|t| *t.borrow_mut() = None);
+        assert!(!p.copied && p.copy_failed);
     }
 
     #[test]
@@ -188,7 +216,7 @@ mod tests {
         let mut p = Page::start_with(&egui::Context::default(), || panic!("the check crashed"));
         wait_for(&mut p);
         assert!(p.failed && p.text.is_none());
-        assert_eq!(p.copy(), None);
-        assert!(!p.copied);
+        p.copy(&egui::Context::default());
+        assert!(!p.copied && !p.copy_failed);
     }
 }
