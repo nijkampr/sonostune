@@ -25,6 +25,8 @@ pub const CONTENT_SIDE: f32 = 24.0;
 pub const TAB_ROW: f32 = 48.0;
 /// The least the page of a tab gets, the row of tabs counted in: when the player's strip is longer than the rest allows, the strip scrolls.
 pub const MIN_PAGE: f32 = 170.0;
+/// More room for the page while a measurement, a blind test or an announcement runs: its text, its answers and its Stop come first.
+pub const RUNNING_EXTRA: f32 = 100.0;
 /// The least the strip gets: its cover, title, progress, the transport and the volume, in view at the top.
 pub const STRIP_LEAST: f32 = 150.0;
 /// Under this the strip takes the sideways phone's tight layout.

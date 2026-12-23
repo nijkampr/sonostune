@@ -1865,7 +1865,8 @@ impl Session {
     /// The line under every tab says this (tests).
     #[cfg(test)]
     pub(super) fn pretend_status(&mut self, text: &str) {
-        self.status = Some(Status::action(Ok(text.to_string())));
+        // (no text: no line)
+        self.status = (!text.is_empty()).then(|| Status::action(Ok(text.to_string())));
     }
 
     /// The room's name as the page shows it (tests).
@@ -3003,7 +3004,9 @@ impl Session {
                 // under the player (what is above them, the demo's line and a line about a restore, and below, the status line, is counted out first). It
                 // never gets less than STRIP_LEAST, which has the transport and the volume in view at the top
                 let over = if self.closing || restoring || self.broken || self.quit_asked { 30.0 } else { 0.0 };
-                let cap = (ui.available_height() - dk::MIN_PAGE - over).max(dk::STRIP_LEAST);
+                // (what runs has its progress, its answers and its Stop at the top of the page: a little more room for it)
+                let running = if self.measuring() || self.announcer.holds_room() { dk::RUNNING_EXTRA } else { 0.0 };
+                let cap = (ui.available_height() - dk::MIN_PAGE - running - over).max(dk::STRIP_LEAST);
                 // too little for the strip as it stands: the transport goes beside the title and the volume under it, as on a short phone
                 let geo = if cap < dk::STRIP_TALL { pp::Geo { tight: true, strip_cover: (72.0, 64.0), ..pp::Geo::desk() } } else { pp::Geo::desk() };
                 let panel = egui::Panel::top("desk-player").frame(frame).show_separator_line(false).show(ui, |ui| {
@@ -4530,9 +4533,17 @@ impl Session {
     #[cfg(feature = "measure")]
     fn measure_parts(&mut self, ui: &mut egui::Ui, titled: bool) {
         if let Some(st) = &self.state {
+            // a blind test that runs has changed the speaker: on the computer's page its round, its answers and its Stop come first
+            let first = titled && self.blind.running();
+            if first {
+                self.blind.running_ui(ui, &self.sp, st);
+                ui.add_space(8.0);
+            }
             self.room.ui(ui, &self.sp, st, self.blind.running(), titled);
             self.seats.ui(ui);
-            self.blind.ui(ui, &self.sp, st, self.room.running() || self.room.setting_sub());
+            if !first {
+                self.blind.ui(ui, &self.sp, st, self.room.running() || self.room.setting_sub());
+            }
         }
         if let Some(s) = self.room.take_try() {
             self.send(Cmd::TrySuggestion(s));
