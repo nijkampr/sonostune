@@ -3836,21 +3836,24 @@ mod desk {
             let frame = draw(&window, &mut app, points, vec![]);
             assert!(plays(&frame), "the demo plays");
             session_of(&mut app).pretend_announcing(true);
-            let frame = key(&window, &mut app, points, egui::Key::Space);
-            let frame = wait(&window, &mut app, points, 600).text.len().max(frame.text.len());
-            let _ = frame;
+            key(&window, &mut app, points, egui::Key::Space);
+            wait(&window, &mut app, points, 600);
             session_of(&mut app).pretend_announcing(false);
             let frame = wait(&window, &mut app, points, 100);
             assert!(plays(&frame), "Space while an announcement runs paused nothing: {}", frame.text);
-            session_of(&mut app).pretend_measuring(true);
-            key(&window, &mut app, points, egui::Key::Space);
-            wait(&window, &mut app, points, 600);
-            session_of(&mut app).pretend_measuring(false);
-            let frame = wait(&window, &mut app, points, 100);
-            assert!(plays(&frame), "Space while measuring paused nothing: {}", frame.text);
+            #[cfg(feature = "measure")]
+            {
+                session_of(&mut app).pretend_measuring(true);
+                key(&window, &mut app, points, egui::Key::Space);
+                wait(&window, &mut app, points, 600);
+                session_of(&mut app).pretend_measuring(false);
+                let frame = wait(&window, &mut app, points, 100);
+                assert!(plays(&frame), "Space while measuring paused nothing: {}", frame.text);
+            }
         });
     }
 
+    #[cfg(feature = "measure")]
     #[test]
     fn a_click_on_a_tab_while_measuring_leaves_the_open_tab() {
         in_a_copy_of_the_program("desk::a_click_on_a_tab_while_measuring_leaves_the_open_tab", || {
