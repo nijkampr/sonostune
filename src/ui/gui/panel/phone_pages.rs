@@ -29,7 +29,7 @@ impl Session {
         // Favourites is left out only in the demo, which has none; Automatic profiles is always there, its page says what they are for
         // (a picture of a real phone, `phone`, shows them too)
         let demo = crate::adapters::demo::active() && !self.looks.iter().any(|l| l == "phone");
-        let offer = phone::Offer { favourites: !demo, automatic: true, measure: cfg!(feature = "measure"), language: !demo };
+        let offer = phone::Offer { favourites: !demo, automatic: true, measure: cfg!(feature = "measure"), language: !demo, backup: !demo && (crate::app::phone_backup::phone().is_some() || crate::adapters::demo::active()) };
         let facts = self.more_facts();
         // the speaker is gone: the line above the page says so (`window-lost`); this one says that the dimmed rows come back with it
         if self.lost.is_some() {

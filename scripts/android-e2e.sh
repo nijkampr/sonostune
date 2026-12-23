@@ -978,6 +978,28 @@ fi
 crashed_now && fail "the app crashed on the say page"
 back_to_room
 
+# 6f. Backup and restore on the phone (#280). The page opens from the "This app" group of More. A tap on "put a backup back" opens the system's
+# own file picker (another app's window: nothing of ours is on top), and Back out of it changes nothing: the page is as it was, says so, and
+# the fake is sent no change. The picker is not driven further: its look differs from image to image, so a save and a restore of a real file are
+# for a real phone. The save needs the speaker's rooms read first, and is covered by the unit tests with a stand-in picker.
+echo "backup and restore on the phone"
+open_page "backup" backup "put a backup back"
+backup_writes=$(writes)
+picker_up() { adb shell dumpsys window | tr -d '\r' | grep 'mCurrentFocus' | grep -qi 'documentsui'; }
+wait_for 60 "put a backup back is tapped" tap_scrolled "put a backup back"
+wait_for 60 "the system's file picker is in front" picker_up
+shot backup-picker
+adb shell input keyevent KEYCODE_BACK || fail "could not press Back in the file picker"
+wait_for 60 "our backup page is in front again" on_screen backup
+wait_for 60 "the page says nothing was changed" has_control "Nothing was changed*"
+wait_for 60 "put a backup back is in view again" has_control "put a backup back"
+shot backup-after-back
+[ "$(writes)" = "$backup_writes" ] || fail "leaving the file picker sent the fake a change"
+crashed_now && fail "the app crashed on the backup page"
+echo "PASSED: the backup page opened the system's file picker, and Back out of it changed nothing"
+back_once backup more
+back_to_room
+
 # 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
 # folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the
 # window writes when a room is picked: address, id and room name, tab separated. Then press the widget's buttons the way

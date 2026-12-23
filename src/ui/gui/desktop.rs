@@ -85,7 +85,7 @@ impl Tab {
             Screen::Sleep => Tab::Sleep,
             Screen::Automatic => Tab::Automatic,
             Screen::Rooms => Tab::Rooms,
-            Screen::More | Screen::Measure | Screen::Language | Screen::Check | Screen::Say | Screen::Seats | Screen::Blind => Tab::More,
+            Screen::More | Screen::Measure | Screen::Language | Screen::Check | Screen::Backup | Screen::Say | Screen::Seats | Screen::Blind => Tab::More,
         }
     }
 }
@@ -392,6 +392,7 @@ mod tests {
         assert_eq!(Tab::for_screen(Screen::Sleep), Tab::Sleep);
         assert_eq!(Tab::for_screen(Screen::Measure), Tab::More);
         assert_eq!(Tab::for_screen(Screen::Blind), Tab::More);
+        assert_eq!(Tab::for_screen(Screen::Backup), Tab::More);
         assert_eq!(Tab::for_screen(Screen::Rooms), Tab::Rooms);
         assert_eq!(Tab::for_screen(Screen::Queue), Tab::Queue);
     }
