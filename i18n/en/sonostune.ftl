@@ -5316,6 +5316,9 @@ window-phone-alarm-new = new alarm
 
 window-phone-alarm-time = time
 
+# What a screen reader says for the box where the time of a new alarm is typed (on the computer, where the box has no label beside it).
+window-alarm-time-name = Time of the new alarm
+
 window-phone-alarm-days = days
 
 window-phone-alarm-plays = what plays

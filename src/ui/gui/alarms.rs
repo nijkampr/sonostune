@@ -453,7 +453,10 @@ impl Alarms {
         use super::phone_widgets as w;
         let touch = w::Size::here(ui).touch;
         ui.horizontal_wrapped(|ui| {
-            ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(90.0).min_size(egui::vec2(90.0, touch))).on_hover_text(msg!("window-phone-alarm-time"));
+            // (the hint is the example, "07:30": a screen reader hears what the box is for)
+            let time = ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(90.0).min_size(egui::vec2(90.0, touch))).on_hover_text(msg!("window-phone-alarm-time"));
+            let (name, enabled) = (msg!("window-alarm-time-name"), ui.is_enabled());
+            time.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::TextInput, enabled, &name));
             let days: Vec<String> = presets.iter().map(|p| p.words()).collect();
             if let Some(i) = w::choices_inline(ui, &msg!("window-phone-alarm-days"), &days, self.days) {
                 self.days = i;
@@ -733,6 +736,98 @@ mod tests {
         settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
         assert_eq!(sp.stored_alarms().len(), 1);
         assert_eq!(sp.stored_alarms()[0].id, "2");
+    }
+
+    /// The computer's list draws the same page at its own size.
+    fn on_desk(a: &mut Alarms, ui: &mut egui::Ui) {
+        crate::ui::gui::phone_widgets::Size::DESK.draw_with(ui, |ui| {
+            a.phone_ui(ui);
+        });
+    }
+
+    #[test]
+    fn on_the_computer_remove_asks_first_and_only_the_answer_remove_removes() {
+        let (sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| on_desk(&mut a, ui));
+        assert!(frame.text.contains("07:30") && frame.text.contains("08:30"), "{}", frame.text);
+        // the first alarm's Remove asks, and the alarm is still there when the speaker had time to be told
+        window.tap(at(&frame, "remove"), &mut |ui| on_desk(&mut a, ui));
+        assert!(a.question_open(), "the question is up");
+        thread::sleep(Duration::from_millis(300));
+        a.drain();
+        assert_eq!(sp.stored_alarms().len(), 2, "nothing was removed before the answer");
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| on_desk(&mut a, ui));
+        assert!(asked.text.to_lowercase().contains("remove the alarm of 07:30"), "the question names the alarm: {}", asked.text);
+        // Keep closes it and changes nothing
+        window.tap(at(&asked, "keep"), &mut |ui| on_desk(&mut a, ui));
+        assert!(!a.question_open());
+        thread::sleep(Duration::from_millis(300));
+        a.drain();
+        assert_eq!(sp.stored_alarms().len(), 2, "keeping removes nothing");
+        // ask again and answer Remove: the answer is the last Remove drawn
+        window.tap(at(&frame, "remove"), &mut |ui| on_desk(&mut a, ui));
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| on_desk(&mut a, ui));
+        let yes = asked.words.iter().rfind(|(_, t)| t.eq_ignore_ascii_case("remove")).unwrap().0.center();
+        window.tap(yes, &mut |ui| on_desk(&mut a, ui));
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
+        assert_eq!(sp.stored_alarms().len(), 1);
+        assert_eq!(sp.stored_alarms()[0].id, "2");
+    }
+
+    #[test]
+    fn on_the_computer_the_keyboard_reaches_the_switch_of_an_alarm_before_its_remove() {
+        use egui::accesskit::Role;
+        let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let tab = || ["pressed", "released"].map(|s| egui::Event::Key { key: egui::Key::Tab, physical_key: Some(egui::Key::Tab), pressed: s == "pressed", repeat: false, modifiers: egui::Modifiers::NONE }).to_vec();
+        let mut focused = Vec::new();
+        window.frame(vec![], &mut |ui| on_desk(&mut a, ui));
+        for _ in 0..4 {
+            window.frame(tab(), &mut |ui| on_desk(&mut a, ui));
+            let frame = window.frame(vec![], &mut |ui| on_desk(&mut a, ui));
+            focused.push(frame.tree.iter().find(|(i, _)| Some(*i) == window.focus()).map(|(_, n)| n.role()));
+        }
+        assert_eq!(focused, [Some(Role::Switch), Some(Role::Button), Some(Role::Switch), Some(Role::Button)], "Tab goes along the row from the left: the switch, then Remove, then the next alarm's");
+    }
+
+    #[test]
+    fn on_the_computer_a_soft_start_and_other_rooms_shut_each_other_out() {
+        let (_sp, mut a) = read(vec![]);
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()] });
+        // (daily: "once" has no other rooms)
+        a.days = 1;
+        let window = narrow::Window::new();
+        let soft = msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH));
+        window.context().enable_accesskit();
+        let tap = |a: &mut Alarms, name: &str| {
+            let frame = window.frame(vec![], &mut |ui| on_desk(a, ui));
+            let b = frame.nodes.iter().find(|n| n.label() == Some(name)).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("no switch {name:?} in {:?}", frame.nodes.iter().map(|n| n.label()).collect::<Vec<_>>()));
+            window.tap(egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32), &mut |ui| on_desk(a, ui));
+            window.frame(vec![], &mut |ui| on_desk(a, ui));
+        };
+        tap(&mut a, "Kitchen");
+        assert_eq!(a.with, ["Kitchen"], "the room is picked");
+        tap(&mut a, &soft);
+        assert!(!a.soft, "with another room asked for, the soft start stays off");
+        tap(&mut a, "Kitchen");
+        assert!(a.with.is_empty(), "the room is taken out again");
+        tap(&mut a, &soft);
+        assert!(a.soft, "the soft start is on");
+        tap(&mut a, "Kitchen");
+        assert!(a.with.is_empty(), "with a soft start, no other room can be asked for");
+    }
+
+    #[test]
+    fn on_the_computer_the_time_box_has_a_spoken_name() {
+        let (_sp, mut a) = read(vec![]);
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let frame = window.frame(vec![], &mut |ui| on_desk(&mut a, ui));
+        let name = msg!("window-alarm-time-name");
+        let boxes: Vec<_> = frame.nodes.iter().filter(|n| n.label() == Some(name.as_str())).map(|n| n.role()).collect();
+        assert_eq!(boxes, [egui::accesskit::Role::TextInput], "one box is named {name:?}: {:?}", frame.nodes.iter().map(|n| (n.role(), n.label())).collect::<Vec<_>>());
     }
 
     #[test]

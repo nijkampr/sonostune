@@ -180,6 +180,11 @@ const TOTAL: Duration = Duration::from_secs(10);
 /// answer is not waited on. Without either, the end of the answer is the device closing the connection.
 fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration) -> R<Vec<u8>> {
     crate::adapters::demo::refuse()?;
+    // a test talks to a fake speaker on this computer and to nothing else, with or without SONOSTUNE_NO_NETWORK
+    #[cfg(test)]
+    if !host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback()) && host != "localhost" {
+        return Err(format!("a test never connects to {host}: use a fake speaker on 127.0.0.1").into());
+    }
     let started = Instant::now();
     let slow = || msg!("http-slow", host = host);
     let sa = (host, port).to_socket_addrs()?.next().ok_or_else(|| msg!("net-cant-find", host = host))?;
@@ -544,6 +549,18 @@ mod tests {
         assert!(complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"), "a size we can't read doesn't hang");
         assert!(!complete(b"HTTP/1.1 200 OK\r\n\r\nno length: the end is the close"));
         assert!(!complete(b"HTTP/1.1 200 OK\r\nContent-Le"));
+    }
+
+    /// The made-up speaker's address (from the range set aside for examples) and any other device: a test that gets this far is refused at once,
+    /// whether or not `SONOSTUNE_NO_NETWORK` is set (the window's tests start sessions that look for rooms).
+    #[test]
+    fn a_test_is_refused_a_connection_to_any_device_but_this_computer() {
+        for address in ["192.0.2.10", "192.168.1.20:1400", "10.0.0.5"] {
+            let started = Instant::now();
+            let e = soap_within(address, ("/ZoneGroupTopology/Control", "ZoneGroupTopology"), "GetZoneGroupState", "", Duration::from_secs(30)).unwrap_err().to_string();
+            assert!(started.elapsed() < Duration::from_secs(1), "{address} was tried: {e}");
+            assert!(e.contains("never connects") || crate::adapters::demo::network_off(), "{address}: {e}");
+        }
     }
 
     #[test]

@@ -5393,6 +5393,9 @@ window-phone-alarm-new = nieuwe wekker
 
 window-phone-alarm-time = tijd
 
+# What a screen reader says for the box where the time of a new alarm is typed (on the computer, where the box has no label beside it).
+window-alarm-time-name = Tijd van de nieuwe wekker
+
 window-phone-alarm-days = dagen
 
 window-phone-alarm-plays = wat er speelt
