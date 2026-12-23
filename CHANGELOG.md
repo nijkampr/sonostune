@@ -10,7 +10,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## 0.5.1 (2026-12-23)
 
-Mostly fixes. You can turn the sound of a muted speaker back on from sonostune, and rooms that share a name are told apart. The Android test build got a keyboard with corrections, copy and paste, a voice for **Say something** and small movements. There is still no phone app to download: see [The phone](https://github.com/nijkampr/sonostune/blob/v0.5.1/docs/phone.md).
+You can turn the sound of a muted speaker back on from sonostune, and rooms that share a name are told apart. The Android test build got a keyboard with corrections, copy and paste, a voice for **Say something** and small movements. There is still no phone app to download: see [The phone](https://github.com/nijkampr/sonostune/blob/v0.5.1/docs/phone.md).
 
 ### On the computer and the command line
 
@@ -31,14 +31,14 @@ Mostly fixes. You can turn the sound of a muted speaker back on from sonostune, 
 - **Copy report and the other copy buttons** now put their text on the phone's clipboard.
 - **Enter on the keyboard works.** It saves a profile name and connects to an address.
 - **Say something works,** with the phone's own voice, in the language of the app. If the phone has no voice for that language, the page says what to install.
-- **Small movements.** Sliders and switches glide, a new screen slides in a short way, and a new cover fades in over the old one. A tap works at once, also in the middle of a movement. Nothing moves when animations are switched off on the phone.
+- **Small movements.** Sliders and switches glide, a new screen slides in a short way, and a new cover fades in over the old one. A slider with its zero in the middle gives a short vibration when you pass zero. A tap works at once, also in the middle of a movement. Nothing moves when animations are switched off on the phone.
 - **A muted room can be turned back on,** the same way as in the window.
 - **No scroll bar on the pages.** It lay so close to the plus buttons on Sound that a tap could land on it. You scroll by dragging the page.
 - **The words in the bottom bar** are all one size with more space between them, also with the largest text and in Dutch.
 
 ### What was tested
 
-The Android test build was used on one real phone with real speakers, and also runs in an emulator with a made-up speaker. Not checked separately on a real phone: turning a muted room back on, the keyboard's Done key, the short vibration of a slider at zero, animations switched off, a screen reader, NFC tags, the microphone, the player on the lock screen and battery use. Mute and unmute on the command line, and the check for rooms with the same name, were tested with made-up speakers only.
+The Android test build was used on one real phone with real speakers, and also runs in an emulator with a made-up speaker. Not checked separately on a real phone: turning a muted room back on, swiping on the keyboard and its Done key, each of the small movements, the short vibration of a slider at zero, animations switched off, a screen reader, NFC tags, the microphone, the player on the lock screen and battery use. The **muted** button in the window, `mute` and `unmute` on the command line, and the check for rooms with the same name, were tested with made-up speakers only.
 
 ## 0.5.0 (2026-12-16)
 

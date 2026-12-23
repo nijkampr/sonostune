@@ -2,7 +2,7 @@
 
 There is no phone app to install from a store or from a release yet. There is a test build: the same program as on a computer, with a layout made for a phone screen. It is for trying things out. The technical notes are in [android/README.md](../android/README.md).
 
-**The new screens have been used on one real phone,** with real speakers, in December 2026. That is one phone and one person, so yours may differ. The test build also runs in an Android emulator on GitHub (Android 14 and Android 16, API 34 and 36) after every push to main, against a made-up speaker. Not checked on their own on a real phone: turning a muted room back on, the keyboard's Done key, the short vibration of a slider at zero, animations switched off, a screen reader, NFC tags (stickers you tap with the phone), the microphone, the player on the lock screen and battery use. If you try it and something is off, tell us in an [issue](https://github.com/nijkampr/sonostune/issues).
+**The new screens have been used on one real phone,** with real speakers, in December 2026. That is one phone and one person, so yours may differ. The test build also runs in an Android emulator on GitHub (Android 14 and Android 16, API 34 and 36) after every push to main, against a made-up speaker. Not checked on their own on a real phone: turning a muted room back on, swiping on the keyboard and its Done key, each of the small movements, the short vibration of a slider at zero, animations switched off, a screen reader, NFC tags (stickers you tap with the phone), the microphone, the player on the lock screen and battery use. If you try it and something is off, tell us in an [issue](https://github.com/nijkampr/sonostune/issues).
 
 ## Getting the test build
 
