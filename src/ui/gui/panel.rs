@@ -2778,6 +2778,9 @@ impl Session {
         if shell == Shell::Phone {
             // a small window with a tall heading (the largest text) must not push the page past the bar: the scroll takes what is left
             area = area.min_scrolled_height(0.0);
+            // no scroll bar: a finger drags the page itself, and the bar's strip at the edge lay so close to the plus of a slider that a tap
+            // could land on it. The fade at the foot says that there is more
+            area = area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
         }
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);

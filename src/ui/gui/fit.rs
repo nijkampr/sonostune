@@ -3430,3 +3430,35 @@ fn the_real_screens_are_painted_between_their_start_and_their_end_in_the_middle_
         }
     });
 }
+
+/// The page's scroll bar lay beside the plus buttons of Sound, and its strip took taps meant for them. The phone's pages have none, and a
+/// finger still scrolls them.
+#[test]
+fn the_pages_of_the_phone_have_no_scroll_bar_and_still_scroll() {
+    in_a_copy_of_the_program("the_pages_of_the_phone_have_no_scroll_bar_and_still_scroll", || {
+        use super::shell::Insets;
+        let portrait = Insets { left: 0.0, top: 49.0, right: 0.0, bottom: 24.0, keyboard: 0.0 };
+        for screen in [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Rooms] {
+            let (window, mut app, _) = movement_bench(screen);
+            // a low window with large text, so that the pages are longer than what is in view
+            let (frame, area, _) = phone_frame(&window, &mut app, (360.0, 480.0), 1.3, portrait);
+            assert!(!frame.nodes.iter().any(|n| n.role() == egui::accesskit::Role::ScrollBar), "{screen:?} has a scroll bar");
+            if screen == Screen::Sound {
+                // a finger that starts near the foot of the page and goes up in small steps
+                let page = frame.nodes.iter().find(|n| n.role() == egui::accesskit::Role::ScrollView).and_then(|n| n.bounds()).expect("the page");
+                let at = |i: usize| egui::pos2(page.x0 as f32 + 2.0, page.y1 as f32 - 10.0 - 12.0 * i as f32);
+                let touch = |phase, pos| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos, force: None };
+                let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                // the page listens to a finger from the first touch the window has seen, so one comes before
+                timed_frame(&window, &mut app, area.size(), 198.0, vec![touch(egui::TouchPhase::Start, at(0))]);
+                timed_frame(&window, &mut app, area.size(), 199.0, vec![touch(egui::TouchPhase::End, at(0))]);
+                timed_frame(&window, &mut app, area.size(), 200.0, vec![touch(egui::TouchPhase::Start, at(0)), egui::Event::PointerMoved(at(0)), press(at(0), true)]);
+                for i in 1..8 {
+                    timed_frame(&window, &mut app, area.size(), 200.0 + i as f64 * 0.03, vec![touch(egui::TouchPhase::Move, at(i)), egui::Event::PointerMoved(at(i))]);
+                }
+                timed_frame(&window, &mut app, area.size(), 200.3, vec![]);
+                assert!(session_of(&mut app).scrolled_to() > 20.0, "a finger scrolls the page: {}", session_of(&mut app).scrolled_to());
+            }
+        }
+    });
+}
