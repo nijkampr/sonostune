@@ -5163,7 +5163,9 @@ mod desk {
                     frame = draw(&window, &mut app, points, vec![]);
                 }
                 // (the line takes this much of the bottom of the window)
-                let taken = window.context().data(|d| d.get_temp::<[f32; 7]>(egui::Id::NULL.with(("desk-page-seen", tab as u8)))).unwrap()[3];
+                // (a page under More keeps its own values: the key has the page in it)
+                let page_of = if tab == Tab::More { session_of(&mut app).screen() as u8 } else { 0 };
+                let taken = window.context().data(|d| d.get_temp::<[f32; 7]>(egui::Id::NULL.with(("desk-page-seen", tab as u8, page_of)))).unwrap()[3];
                 let needed = (lowest - (points.1 - taken) + 8.0).max(0.0);
                 let _ = &frame;
                 let moved = session_of(&mut app).scrolled_to();
