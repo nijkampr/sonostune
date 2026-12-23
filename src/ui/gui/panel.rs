@@ -1745,6 +1745,12 @@ impl Session {
         self.scroll = y;
     }
 
+    /// Leave the navigation at a screen without moving the tab, as a window that was a phone a moment ago does (tests).
+    #[cfg(test)]
+    pub(super) fn leave_navigation_at(&mut self, screen: phone::Screen) {
+        self.nav.start_at(screen);
+    }
+
     /// The screen the phone shows (tests).
     #[cfg(test)]
     pub(super) fn screen(&self) -> phone::Screen {
@@ -5000,10 +5006,8 @@ impl Session {
                     }
                 });
             }
-            if !cfg!(target_os = "android") {
-                group_label(ui, &msg!("window-more-version"));
-                self.version.ui(ui);
-            }
+            group_label(ui, &msg!("window-more-version"));
+            self.version.ui(ui);
         });
     }
 }

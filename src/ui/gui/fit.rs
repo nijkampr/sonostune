@@ -4337,7 +4337,8 @@ mod desk {
     /// What each tab has, as the demo shows it: every control of today's window is on one of these. (The words are the headings and buttons the
     /// window had on its one page.)
     fn capabilities() -> Vec<(Tab, Vec<String>)> {
-        vec![
+        #[allow(unused_mut)]
+        let mut all = vec![
             (Tab::Sound, vec![msg!("window-undo"), msg!("window-ceiling"), msg!("window-section-eq"), msg!("window-section-modes"), msg!("window-section-profiles"), msg!("window-profiles-save"), msg!("window-hold-title")]),
             (Tab::Queue, vec![msg!("window-queue-empty-it-ask"), msg!("window-reload")]),
             (Tab::Favourites, vec![msg!("window-demo-no-music")]),
@@ -4345,8 +4346,54 @@ mod desk {
             (Tab::Sleep, vec!["15 min".into(), msg!("window-phone-sleep-fade")]),
             (Tab::Automatic, vec![msg!("window-section-auto")]),
             (Tab::Rooms, vec![msg!("window-rooms-alone"), msg!("window-look-again")]),
-            (Tab::More, vec![Screen::Say.title(), Screen::Check.title(), Screen::Measure.title(), msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")]),
-        ]
+            (Tab::More, vec![Screen::Say.title(), Screen::Check.title(), msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")]),
+        ];
+        #[cfg(feature = "measure")]
+        all.iter_mut().find(|(tab, _)| *tab == Tab::More).unwrap().1.push(Screen::Measure.title());
+        all
+    }
+
+    /// The row of a page in the list of More: not the tab of the same name.
+    fn has_a_row(frame: &narrow::Frame, screen: Screen) -> bool {
+        let title = screen.title();
+        frame.nodes.iter().any(|n| n.role() != Role::Tab && n.label().is_some_and(|l| l.starts_with(&title)))
+    }
+
+    /// More lists what has no tab of its own, and what the demo has: no row for a page that is a tab, and no Language or Backup (the demo keeps
+    /// nothing).
+    #[test]
+    fn the_list_of_more_has_no_row_for_a_tab_and_none_for_what_the_demo_does_not_have() {
+        in_a_copy_of_the_program("desk::the_list_of_more_has_no_row_for_a_tab_and_none_for_what_the_demo_does_not_have", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::More);
+            let (window, points) = window_for((1000.0, 1800.0, 1.0));
+            let frame = draw(&window, &mut app, points, vec![]);
+            for gone in [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Automatic, Screen::Language, Screen::Backup] {
+                assert!(!has_a_row(&frame, gone), "More has a row for {gone:?}: {}", frame.text.replace('\n', " | "));
+            }
+            for there in [Screen::Say, Screen::Check] {
+                assert!(has_a_row(&frame, there), "More has no row for {there:?}: {}", frame.text.replace('\n', " | "));
+            }
+        });
+    }
+
+    /// A window that was a phone a moment ago can leave the navigation on another page than the tab's; the next frame puts it back.
+    #[test]
+    fn the_navigation_starts_at_the_screen_of_the_tab() {
+        in_a_copy_of_the_program("desk::the_navigation_starts_at_the_screen_of_the_tab", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sleep);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).leave_navigation_at(Screen::Say);
+            draw(&window, &mut app, points, vec![]);
+            assert_eq!(session_of(&mut app).screen(), Tab::Sleep.screen(), "the navigation follows the tab");
+            session_of(&mut app).open_tab(Tab::More);
+            session_of(&mut app).leave_navigation_at(Screen::Check);
+            draw(&window, &mut app, points, vec![]);
+            assert_eq!(session_of(&mut app).screen(), Screen::Check, "a page under More is kept");
+        });
     }
 
     #[test]
