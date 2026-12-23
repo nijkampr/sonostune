@@ -20,6 +20,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **A narrow window on a computer talks about a computer.** Under 600 points wide the Language page no longer talks about a phone and about swiping the app away, and Automatic with no rules yet says to make the window wider to add a rule, not to find a computer.
 
+- **The history no longer loses entries or brings old ones back.** When the window and the background service both write to a history that is full, one could write over the newest entries of the other, and emptying the history at that moment could bring old entries back. They now take turns. If the history stays in use for three seconds, the add or the emptying says so, and you can try again.
+
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
 
 ### Android test build

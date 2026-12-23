@@ -1073,6 +1073,9 @@ impl Store for FileStore {
         }
     }
 
+    // the add, the cut back and the emptying are read, change and write steps on one file, and the window and the background service are
+    // separate programs: each takes the history's lock for its whole step (as the list of what was left does), so a cut back never
+    // writes over an entry added meanwhile, and an emptying is not undone by a cut back that read the file before it
     fn append_history(&self, entry: &Played) -> R<()> {
         let path = self.file("history.txt")?;
         self.mark_root();
@@ -1086,28 +1089,32 @@ impl Store for FileStore {
             std::io::Write::write_all(&mut f, line.as_bytes())?;
             Ok(f.metadata()?.len())
         };
-        let size = add().map_err(|e| cant(e.to_string()))?;
-        if size > history::MAX_FILE {
-            // cut it back to the newest; a file that can't be read is left as it is, not overwritten
-            let all = self.load_history()?;
-            self.write(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
-        }
-        Ok(())
+        crate::app::ports::locked_change(self, "history", || {
+            let size = add().map_err(|e| cant(e.to_string()))?;
+            if size > history::MAX_FILE {
+                // cut it back to the newest; a file that can't be read is left as it is, not overwritten
+                let all = self.load_history()?;
+                self.write(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
+            }
+            Ok(())
+        })
     }
 
     fn clear_history(&self) -> R<usize> {
         let Ok(path) = self.file("history.txt") else { return Ok(0) };
-        // a file too big or unreadable still goes: that is the way out
-        let count = match read_capped_bytes(&path, history::MAX_READ) {
-            Ok(b) => b.map_or(0, |b| history::from_text(&String::from_utf8_lossy(&b)).len()),
-            // too big to hold (or unreadable): it goes without a count
-            Err(_) => 0,
-        };
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(count),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
-            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
-        }
+        crate::app::ports::locked_change(self, "history", || {
+            // a file too big or unreadable still goes: that is the way out
+            let count = match read_capped_bytes(&path, history::MAX_READ) {
+                Ok(b) => b.map_or(0, |b| history::from_text(&String::from_utf8_lossy(&b)).len()),
+                // too big to hold (or unreadable): it goes without a count
+                Err(_) => 0,
+            };
+            match fs::remove_file(&path) {
+                Ok(()) => Ok(count),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            }
+        })
     }
 
     fn load_ceilings(&self) -> R<Vec<Ceiling>> {
@@ -2016,6 +2023,133 @@ mod tests {
         assert_eq!(list.last().unwrap().at, n - 1, "the newest is kept");
         assert!(list.first().unwrap().at > 0, "the oldest went");
         assert!(tmp_files(store.dir().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    /// What another program does in the middle of its read, change and write: it holds the history's lock for a while, and lets go.
+    fn another_program_holds_the_history(store: &FileStore) -> Box<dyn Send> {
+        match store.lock_raw("history").unwrap() {
+            LockOutcome::Got(g) => g,
+            _ => panic!("the lock is free"),
+        }
+    }
+
+    /// Runs `job` on another thread and says whether it was still waiting after a moment, with the lock held.
+    fn waits_while_held(job: impl FnOnce() + Send + 'static, held: Box<dyn Send>) -> bool {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        let worker = std::thread::spawn(move || {
+            job();
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let waited = !done.load(std::sync::atomic::Ordering::SeqCst);
+        drop(held);
+        worker.join().unwrap();
+        waited
+    }
+
+    #[test]
+    fn adding_to_the_history_waits_while_another_program_changes_it() {
+        let store = temp_store("history-wait-append");
+        let held = another_program_holds_the_history(&store);
+        let again = FileStore::at(store.dir().unwrap());
+        assert!(waits_while_held(move || again.append_history(&played(1, "One")).unwrap(), held), "an add went through while another program held the history");
+        assert_eq!(store.load_history().unwrap(), vec![played(1, "One")], "and it was made once the other let go");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn cutting_the_history_back_waits_while_another_program_changes_it() {
+        let store = temp_store("history-wait-cut");
+        let big = "x".repeat(history::MAX_FIELD);
+        let per = history::to_text(&[played(0, &big)]).len() as u64 + 4;
+        // a little under the limit (and under the most entries); the job adds enough to go over it
+        let n = history::MAX_FILE / per - 20;
+        for i in 0..n {
+            store.append_history(&played(i, &big)).unwrap();
+        }
+        let size = || fs::metadata(store.dir().unwrap().join("history.txt")).unwrap().len();
+        let before = size();
+        assert!(before <= history::MAX_FILE, "not cut back yet");
+        let held = another_program_holds_the_history(&store);
+        let again = FileStore::at(store.dir().unwrap());
+        let more = big.clone();
+        assert!(
+            waits_while_held(
+                move || {
+                    for i in n..n + 80 {
+                        again.append_history(&played(i, &more)).unwrap();
+                    }
+                },
+                held
+            ),
+            "the adds went through while another program held the history"
+        );
+        assert!(size() <= history::MAX_FILE && size() < before, "the file was cut back once the other let go: {} from {before}", size());
+        assert_eq!(store.load_history().unwrap().last().unwrap().at, n + 79, "the newest is kept");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn emptying_the_history_waits_while_another_program_changes_it() {
+        let store = temp_store("history-wait-clear");
+        store.append_history(&played(1, "One")).unwrap();
+        let held = another_program_holds_the_history(&store);
+        let again = FileStore::at(store.dir().unwrap());
+        assert!(waits_while_held(move || assert_eq!(again.clear_history().unwrap(), 1), held), "emptying went through while another program held the history");
+        assert!(store.load_history().unwrap().is_empty());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn a_history_that_stays_in_use_is_busy_and_nothing_is_changed() {
+        let store = temp_store("history-busy");
+        store.append_history(&played(1, "One")).unwrap();
+        let held = another_program_holds_the_history(&store);
+        let e = store.append_history(&played(2, "Two")).unwrap_err();
+        assert!(e.downcast_ref::<crate::app::ports::ListBusy>().is_some(), "told apart by type: {e}");
+        let e = store.clear_history().unwrap_err();
+        assert!(e.downcast_ref::<crate::app::ports::ListBusy>().is_some(), "{e}");
+        drop(held);
+        assert_eq!(store.load_history().unwrap(), vec![played(1, "One")], "nothing was added or emptied while it was in use");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    /// Two programs (the window and the background service) add to the same file: an entry is never lost to the other's cut back, and what is
+    /// emptied does not come back.
+    #[test]
+    fn two_programs_adding_to_a_history_that_is_cut_back_lose_nothing_that_is_newest() {
+        let store = temp_store("history-two");
+        let big = "x".repeat(history::MAX_FIELD);
+        let per = history::to_text(&[played(0, &big)]).len() as u64;
+        // each starts a little under the limit, so the cut backs come often
+        let start = history::MAX_FILE / per - 3;
+        for i in 0..start {
+            store.append_history(&played(i, &big)).unwrap();
+        }
+        let dir = store.dir().unwrap().to_path_buf();
+        let workers: Vec<_> = (0..2u64)
+            .map(|w| {
+                let (dir, big) = (dir.clone(), big.clone());
+                std::thread::spawn(move || {
+                    let mine = FileStore::at(&dir);
+                    for i in 0..3000 {
+                        mine.append_history(&Played { room: format!("Room {w}"), ..played(1_000_000 + i, &big) }).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for w in workers {
+            w.join().unwrap();
+        }
+        let list = store.load_history().unwrap();
+        for w in 0..2u64 {
+            let room = format!("Room {w}");
+            let mine: Vec<u64> = list.iter().filter(|e| e.room == room).map(|e| e.at).collect();
+            assert_eq!(mine.last(), Some(&(1_000_000 + 2999)), "{room}: the newest entry was lost");
+            assert!(mine.windows(2).all(|p| p[1] == p[0] + 1), "{room}: an entry in the middle was lost, {} are kept of the last {}", mine.len(), mine.last().unwrap() - mine.first().unwrap() + 1);
+        }
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
