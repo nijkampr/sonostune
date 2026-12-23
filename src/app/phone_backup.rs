@@ -45,10 +45,42 @@ pub enum State {
     TooBig,
     /// The chosen file could not be read, or is not text.
     Unreadable,
-    /// The file could not be written or did not read back whole. What was made of it is gone.
-    SaveFailed,
+    /// The backup was not saved, and what the person finds at the place they picked is told by the kind.
+    Unsaved(Unsaved),
     /// An answer came from a picker that this run of the app did not open (the app was ended while it was open).
     Lost,
+    /// The phone could not open its file picker. Nothing was saved or changed.
+    NoPicker,
+}
+
+/// Why a backup was not saved, and what is left at the place the person picked. The phone never says "saved" for any of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsaved {
+    /// The file could not be written whole, and nothing is left: a file the picker made for it is deleted again.
+    Nothing,
+    /// The file the person picked held something before, and it is as it was: it was not touched, or it was written back and read again.
+    Kept,
+    /// The file held something before and could not be put back whole: it may be damaged.
+    Damaged,
+    /// The file held something that could not be kept safe (too big, or it could not be read), so nothing was written to it.
+    Refused,
+    /// A new file the picker made may be left there, empty or half written, and could not be deleted.
+    LeftOver,
+    /// The place took too long to answer: a file there may be empty or damaged.
+    TimedOut,
+}
+
+impl Unsaved {
+    fn message(self) -> String {
+        match self {
+            Unsaved::Nothing => msg!("phone-backup-save-failed"),
+            Unsaved::Kept => msg!("phone-backup-save-kept"),
+            Unsaved::Damaged => msg!("phone-backup-save-damaged"),
+            Unsaved::Refused => msg!("phone-backup-save-refused"),
+            Unsaved::LeftOver => msg!("phone-backup-save-left-over"),
+            Unsaved::TimedOut => msg!("phone-backup-save-timed-out"),
+        }
+    }
 }
 
 impl State {
@@ -61,8 +93,14 @@ impl State {
             4 => State::Cancelled,
             5 => State::TooBig,
             6 => State::Unreadable,
-            7 => State::SaveFailed,
+            7 => State::Unsaved(Unsaved::Nothing),
             8 => State::Lost,
+            9 => State::Unsaved(Unsaved::Kept),
+            10 => State::Unsaved(Unsaved::Damaged),
+            11 => State::Unsaved(Unsaved::Refused),
+            12 => State::Unsaved(Unsaved::LeftOver),
+            13 => State::Unsaved(Unsaved::TimedOut),
+            14 => State::NoPicker,
             _ => State::Idle,
         }
     }
@@ -162,8 +200,9 @@ pub enum Answer {
     Cancelled,
     TooBig,
     Unreadable,
-    SaveFailed,
+    Unsaved(Unsaved),
     Lost,
+    NoPicker,
 }
 
 /// Ask the phone where the request is. A read that gave no text, or too much, is an answer of its own.
@@ -180,8 +219,9 @@ pub fn poll(files: &dyn PhoneFiles) -> Answer {
         State::Cancelled => Answer::Cancelled,
         State::TooBig => Answer::TooBig,
         State::Unreadable => Answer::Unreadable,
-        State::SaveFailed => Answer::SaveFailed,
+        State::Unsaved(kind) => Answer::Unsaved(kind),
         State::Lost => Answer::Lost,
+        State::NoPicker => Answer::NoPicker,
     }
 }
 
@@ -204,13 +244,14 @@ pub fn next(waiting: Option<&Waiting>, answer: Answer) -> Next {
     let lost = || Next::Said(Err(msg!("phone-backup-lost")));
     match (waiting, answer) {
         (_, Answer::Waiting) => Next::Keep,
+        (Some(_), Answer::NoPicker) => Next::Said(Err(msg!("phone-backup-no-picker"))),
         (None, Answer::Lost) => lost(),
         (None, _) => Next::Keep,
         // the phone has forgotten the request: nothing was done
         (Some(_), Answer::Idle | Answer::Lost) => lost(),
         (Some(Waiting::Save(note)), Answer::Saved) => Next::Said(note.clone()),
         (Some(Waiting::Save(_)), Answer::Cancelled) => Next::Said(Ok(msg!("phone-backup-not-saved"))),
-        (Some(Waiting::Save(_)), Answer::SaveFailed) => Next::Said(Err(msg!("phone-backup-save-failed"))),
+        (Some(Waiting::Save(_)), Answer::Unsaved(kind)) => Next::Said(Err(kind.message())),
         (Some(Waiting::Open), Answer::Read(text)) => Next::Plan(text),
         (Some(Waiting::Open), Answer::Cancelled) => Next::Said(Ok(msg!("phone-backup-not-changed"))),
         (Some(Waiting::Open), Answer::TooBig) => Next::Said(Err(msg!("backup-too-big"))),
@@ -332,7 +373,7 @@ mod tests {
         assert_eq!(poll(&files), Answer::Unreadable);
         files.answer_read(&"x".repeat(MAX_BYTES + 1));
         assert_eq!(poll(&files), Answer::TooBig);
-        for (code, state) in [(0, State::Idle), (1, State::Waiting), (2, State::Saved), (3, State::Read), (4, State::Cancelled), (5, State::TooBig), (6, State::Unreadable), (7, State::SaveFailed), (8, State::Lost), (9, State::Idle), (-1, State::Idle), (i32::MAX, State::Idle)] {
+        for (code, state) in [(0, State::Idle), (1, State::Waiting), (2, State::Saved), (3, State::Read), (4, State::Cancelled), (5, State::TooBig), (6, State::Unreadable), (7, State::Unsaved(Unsaved::Nothing)), (8, State::Lost), (9, State::Unsaved(Unsaved::Kept)), (10, State::Unsaved(Unsaved::Damaged)), (11, State::Unsaved(Unsaved::Refused)), (12, State::Unsaved(Unsaved::LeftOver)), (13, State::Unsaved(Unsaved::TimedOut)), (14, State::NoPicker), (15, State::Idle), (-1, State::Idle), (i32::MAX, State::Idle)] {
             assert_eq!(State::from_code(code), state, "{code}");
         }
     }
@@ -347,11 +388,24 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert!(said(Answer::Cancelled).unwrap().contains("Nothing was saved"));
-        for a in [Answer::SaveFailed, Answer::Idle, Answer::Lost, Answer::TooBig, Answer::Unreadable, Answer::Read("x".into())] {
+        assert!(said(Answer::NoPicker).unwrap_err().contains("no file picker"), "a picker that did not open says so for a save");
+        for a in [Answer::Unsaved(Unsaved::Nothing), Answer::Idle, Answer::Lost, Answer::TooBig, Answer::Unreadable, Answer::Read("x".into())] {
             let e = said(a).unwrap_err();
             assert!(!e.contains("Saved it"), "{e}");
         }
-        assert!(said(Answer::SaveFailed).unwrap_err().contains("was not saved"));
+        // each way a save can fail has its own words, and each says it was not saved
+        let kinds = [Unsaved::Nothing, Unsaved::Kept, Unsaved::Damaged, Unsaved::Refused, Unsaved::LeftOver, Unsaved::TimedOut];
+        let texts: Vec<String> = kinds.iter().map(|k| said(Answer::Unsaved(*k)).unwrap_err()).collect();
+        for (i, t) in texts.iter().enumerate() {
+            assert!(t.contains("not saved") || t.contains("Nothing was saved"), "{t}");
+            assert!(texts.iter().enumerate().all(|(j, o)| i == j || o != t), "each kind has its own message: {t}");
+        }
+        assert!(texts[0].contains("nothing was left behind"), "{}", texts[0]);
+        assert!(texts[1].contains("as it was"), "{}", texts[1]);
+        assert!(texts[2].contains("may be damaged"), "{}", texts[2]);
+        assert!(texts[3].contains("another name"), "{}", texts[3]);
+        assert!(texts[4].contains("may be left"), "{}", texts[4]);
+        assert!(texts[5].contains("took too long"), "{}", texts[5]);
         // a save whose parts could not all be read says that, as an error
         let partly = Waiting::Save(Err("Saved it, but not all.".into()));
         assert_eq!(next(Some(&partly), Answer::Saved), Next::Said(Err("Saved it, but not all.".into())));
@@ -368,15 +422,16 @@ mod tests {
         };
         assert!(said(Answer::Cancelled).unwrap().contains("Nothing was changed"));
         assert!(said(Answer::TooBig).unwrap_err().contains("too big"));
+        assert!(said(Answer::NoPicker).unwrap_err().contains("no file picker"), "a picker that did not open says so for an open");
         assert!(said(Answer::Unreadable).unwrap_err().contains("could not read"));
-        for a in [Answer::Idle, Answer::Lost, Answer::Saved, Answer::SaveFailed] {
+        for a in [Answer::Idle, Answer::Lost, Answer::Saved, Answer::Unsaved(Unsaved::Nothing)] {
             assert!(said(a).unwrap_err().contains("nothing was changed"), "an answer that is not ours changes nothing");
         }
     }
 
     #[test]
     fn an_answer_nobody_asked_for_does_nothing_except_one_from_a_picker_that_was_lost() {
-        for a in [Answer::Idle, Answer::Saved, Answer::Cancelled, Answer::SaveFailed, Answer::TooBig, Answer::Unreadable, Answer::Read("sonostune-backup 1\nend\n".into())] {
+        for a in [Answer::Idle, Answer::Saved, Answer::Cancelled, Answer::Unsaved(Unsaved::Nothing), Answer::TooBig, Answer::Unreadable, Answer::Read("sonostune-backup 1\nend\n".into())] {
             assert_eq!(next(None, a), Next::Keep, "nothing is planned from a file nobody asked for");
         }
         assert_eq!(next(None, Answer::Waiting), Next::Keep);

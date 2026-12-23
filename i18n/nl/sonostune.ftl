@@ -5629,8 +5629,23 @@ phone-backup-not-saved = Er is niets bewaard. Kies "bewaar een back-up" om het o
 # Said when the person left the file picker to choose a backup without choosing.
 phone-backup-not-changed = Er is niets veranderd.
 
-# Said when the file could not be written whole. The phone says nothing was saved, so we do too.
-phone-backup-save-failed = De back-up is niet bewaard: het bestand kon niet helemaal worden geschreven. Verwijder het bestand als je er een ziet, kies een andere plek of maak ruimte vrij op de telefoon en probeer het opnieuw.
+# Said when a backup could not be written whole and nothing is left: a new file made for it was deleted again.
+phone-backup-save-failed = De back-up is niet bewaard en er is niets achtergebleven. Kies een andere plek of maak ruimte vrij op de telefoon en probeer het opnieuw.
+
+# Said when a backup could not be written into a file that already held something, and that file is as it was.
+phone-backup-save-kept = De back-up is niet bewaard. Het bestand dat je koos is zoals het was. Kies een andere naam of maak ruimte vrij op de telefoon en probeer het opnieuw.
+
+# Said when a backup could not be written into a file that already held something, and that file could not be put back whole.
+phone-backup-save-damaged = De back-up is niet bewaard en het bestand dat je koos is misschien beschadigd. Er stond eerder iets in: controleer het voor je het gebruikt en bewaar onder een andere naam.
+
+# Said when the file the person picked already holds something that is too big, or could not be read, so nothing was written to it.
+phone-backup-save-refused = Er is niets bewaard en er is niets veranderd. Je kunt de plek of het bestand dat je koos niet veilig gebruiken, bijvoorbeeld omdat er al iets in staat dat te groot is of niet gelezen kon worden. Kies een andere naam of een andere plek.
+
+# Said when a backup could not be written and a new, empty or half written file could not be deleted.
+phone-backup-save-left-over = De back-up is niet bewaard. Er staat misschien een leeg of half geschreven bestand op de plek die je koos. Verwijder het als je het ziet en probeer het opnieuw.
+
+# Said when the place the person picked took too long to answer while the backup was written.
+phone-backup-save-timed-out = De plek die je koos antwoordde te traag, dus de back-up is niet bewaard. Een bestand daar kan leeg of beschadigd zijn. Controleer het voor je het gebruikt of kies een andere plek.
 
 # Said when the chosen file could not be read.
 phone-backup-unreadable = De telefoon kon dat bestand niet lezen. Kies het opnieuw of kies een ander bestand.

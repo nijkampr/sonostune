@@ -2,19 +2,18 @@ package nl.itsrene.tune;
 
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.util.Log;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -24,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>The window's process asks (from Rust, through {@link Bridge}) and polls. The answer of the picker comes to
  * {@link MainActivity#onActivityResult}. If the app was ended while the picker was open, the answer lands in a new process that has no
- * request: it is {@link BackupRules#LOST}, and a document the picker created for it is deleted again (it is empty).
+ * request: it is {@link BackupRules#LOST}, and a document the picker created for it is deleted again only when it is certainly empty (its size is known and 0).
  *
  * <p>Nothing is logged but fixed lines: no address, no name, no text of a backup, and nothing a speaker said.
  */
@@ -33,12 +32,11 @@ final class BackupPicker {
     static final int REQUEST_OPEN = 5;
 
     private static final BackupSlot SLOT = new BackupSlot();
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private BackupPicker() {}
 
-    /** Open "save as" with this suggested name, to write {@code text} into the place the person picks. False when it could not open. */
+    /** Start "save as" with this suggested name, to write {@code text} into the place the person picks. False when it cannot start. */
     static boolean beginSave(String name, String text) {
         if (BackupRules.encode(text) == null || name == null || name.isEmpty()) {
             return false;
@@ -59,32 +57,16 @@ final class BackupPicker {
             return false;
         }
         long mine = SLOT.number();
-        // the picker starts on the window's own thread; this is called from the Rust worker, which waits a moment to hear whether it did
-        CountDownLatch done = new CountDownLatch(1);
-        AtomicBoolean started = new AtomicBoolean();
-        AtomicBoolean giveUp = new AtomicBoolean();
+        // the picker starts on the window's own thread. Nothing waits for it here: this may be called from the window's frame, and a
+        // picker that does not open is an answer like any other, which the page hears when it asks
         window.runOnUiThread(() -> {
             try {
-                if (!giveUp.get()) {
-                    window.startActivityForResult(intent, request);
-                    started.set(true);
-                }
+                window.startActivityForResult(intent, request);
             } catch (RuntimeException e) {
                 Log.w("sonostune", "the file picker did not open");
+                SLOT.finish(mine, BackupRules.NO_PICKER, null);
             }
-            done.countDown();
         });
-        boolean answered = false;
-        try {
-            answered = done.await(3, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        if (!answered || !started.get()) {
-            giveUp.set(true);
-            SLOT.finish(mine, BackupRules.IDLE, null);
-            return false;
-        }
         return true;
     }
 
@@ -106,12 +88,13 @@ final class BackupPicker {
         boolean forSave = request == REQUEST_SAVE;
         Uri uri = data == null ? null : data.getData();
         boolean picked = result == MainActivity.RESULT_OK && uri != null;
+        ContentResolver resolver = window.getContentResolver();
         int kind = SLOT.kind();
         if (kind != (forSave ? BackupSlot.SAVE : BackupSlot.OPEN)) {
             // nobody in this run of the app asked: the app was ended and started again while the picker was open
             Log.i("sonostune", "a file picker answered a request this run did not make");
             if (forSave && picked) {
-                removeEmpty(window.getContentResolver(), uri);
+                removeIfCertainlyEmpty(resolver, uri);
             }
             SLOT.lost(SystemClock.elapsedRealtime());
             return;
@@ -120,25 +103,47 @@ final class BackupPicker {
         boolean ok = picked && BackupRules.addressAllowed(uri.toString(), window.getPackageName());
         int next = BackupRules.afterPicker(forSave, picked, ok);
         if (next != BackupRules.WAITING) {
+            // nothing is written to a place that is refused. What the picker made for it goes only when it is certainly empty
             if (picked && forSave) {
-                removeEmpty(window.getContentResolver(), uri);
+                removeIfCertainlyEmpty(resolver, uri);
             }
             SLOT.finish(mine, next, null);
             return;
         }
-        ContentResolver resolver = window.getContentResolver();
         String held = SLOT.held();
-        int failed = forSave ? BackupRules.SAVE_FAILED : BackupRules.UNREADABLE;
-        // a read or a write that hangs (a provider that never answers) must not keep the page waiting for ever
-        MAIN.postDelayed(() -> SLOT.finish(mine, failed, null), BackupRules.WORK_LIMIT_MILLIS);
-        IO.execute(() -> {
+        int timedOut = forSave ? BackupRules.SAVE_TIMED_OUT : BackupRules.UNREADABLE;
+        // a read or a write that hangs (a provider that never answers) must not keep the page waiting for ever. A late run gives up before it
+        // touches the file, or undoes what it did (BackupWrite), and has a thread of its own, so the next pick is not held up by it
+        AtomicBoolean late = new AtomicBoolean();
+        Runnable watchdog = () -> {
+            late.set(true);
+            SLOT.finish(mine, timedOut, null);
+        };
+        MAIN.postDelayed(watchdog, BackupRules.WORK_LIMIT_MILLIS);
+        String key = uri.toString();
+        Thread job = new Thread(() -> {
             if (forSave) {
-                SLOT.finish(mine, write(resolver, uri, held) ? BackupRules.SAVED : BackupRules.SAVE_FAILED, null);
+                int state;
+                if (!BackupWrite.claim(key)) {
+                    // an earlier job on this very file has not come back
+                    state = BackupRules.SAVE_TIMED_OUT;
+                } else {
+                    try {
+                        state = BackupWrite.run(new ResolverDocument(resolver, uri), BackupRules.encode(held), late::get);
+                    } finally {
+                        BackupWrite.release(key);
+                    }
+                }
+                MAIN.removeCallbacks(watchdog);
+                SLOT.finish(mine, state, null);
             } else {
                 BackupRules.Read read = read(resolver, uri);
+                MAIN.removeCallbacks(watchdog);
                 SLOT.finish(mine, read.state, read.text);
             }
-        });
+        }, "backup-file");
+        job.setDaemon(true);
+        job.start();
     }
 
     private static BackupRules.Read read(ContentResolver resolver, Uri uri) {
@@ -149,43 +154,67 @@ final class BackupPicker {
         }
     }
 
-    /**
-     * Write the text, read it back and compare. A file that did not come out whole is deleted again, so nothing that looks like a
-     * backup but is not stays behind. True only when the bytes read back are the bytes written.
-     */
-    private static boolean write(ContentResolver resolver, Uri uri, String text) {
-        byte[] bytes = BackupRules.encode(text);
-        boolean whole = false;
-        if (bytes != null) {
-            try {
-                try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
-                    if (out == null) {
-                        throw new java.io.IOException("no stream");
-                    }
-                    out.write(bytes);
-                    out.flush();
-                }
-                try (InputStream in = resolver.openInputStream(uri)) {
-                    whole = in != null && BackupRules.wroteWhole(bytes, BackupRules.readCapped(in, BackupRules.MAX_BYTES));
-                }
-            } catch (Exception e) {
-                whole = false;
+    /** Delete a document nobody has a request for, on a thread of its own, and only when it is certainly empty. */
+    private static void removeIfCertainlyEmpty(ContentResolver resolver, Uri uri) {
+        Thread t = new Thread(() -> {
+            if (!BackupWrite.removeIfCertainlyEmpty(new ResolverDocument(resolver, uri))) {
+                Log.i("sonostune", "a file the picker made was left as it is");
             }
-        }
-        if (!whole) {
-            removeEmpty(resolver, uri);
-        }
-        return whole;
+        }, "backup-file");
+        t.setDaemon(true);
+        t.start();
     }
 
-    /** Delete a document that is empty or not whole. A provider that cannot delete it leaves it: nothing more can be done. */
-    private static void removeEmpty(ContentResolver resolver, Uri uri) {
-        IO.execute(() -> {
-            try {
-                DocumentsContract.deleteDocument(resolver, uri);
-            } catch (Exception e) {
-                Log.w("sonostune", "a backup file that was not whole could not be deleted");
+    /** The picker's document, through the content resolver. */
+    private static final class ResolverDocument implements BackupWrite.Document {
+        private final ContentResolver resolver;
+        private final Uri uri;
+
+        ResolverDocument(ContentResolver resolver, Uri uri) {
+            this.resolver = resolver;
+            this.uri = uri;
+        }
+
+        @Override
+        public long size() throws IOException {
+            try (Cursor cursor = resolver.query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
+                if (cursor == null || !cursor.moveToFirst() || cursor.isNull(0)) {
+                    return -1;
+                }
+                return cursor.getLong(0);
+            } catch (RuntimeException e) {
+                throw new IOException("size");
             }
-        });
+        }
+
+        @Override
+        public byte[] read(int max) throws IOException {
+            try (InputStream in = resolver.openInputStream(uri)) {
+                if (in == null) {
+                    throw new IOException("no stream");
+                }
+                return BackupRules.readCapped(in, max);
+            }
+        }
+
+        @Override
+        public void write(byte[] bytes) throws IOException {
+            try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
+                if (out == null) {
+                    throw new IOException("no stream");
+                }
+                out.write(bytes);
+                out.flush();
+            }
+        }
+
+        @Override
+        public boolean delete() {
+            try {
+                return DocumentsContract.deleteDocument(resolver, uri);
+            } catch (Exception e) {
+                return false;
+            }
+        }
     }
 }

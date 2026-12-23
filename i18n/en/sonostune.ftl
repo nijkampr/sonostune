@@ -5551,8 +5551,23 @@ phone-backup-not-saved = Nothing was saved. Tap "save a backup" to try again.
 # Said when the person left the file picker to choose a backup without choosing.
 phone-backup-not-changed = Nothing was changed.
 
-# Said when the file could not be written whole. The phone says nothing was saved, so we do too.
-phone-backup-save-failed = The backup was not saved: the file could not be written whole. Delete the file if you see one there, pick another place or free some space on the phone, then try again.
+# Said when a backup could not be written whole and nothing is left: a new file made for it was deleted again.
+phone-backup-save-failed = The backup was not saved, and nothing was left behind. Pick another place or free some space on the phone, then try again.
+
+# Said when a backup could not be written into a file that already held something, and that file is as it was.
+phone-backup-save-kept = The backup was not saved. The file you picked is as it was. Pick another name or free some space on the phone, then try again.
+
+# Said when a backup could not be written into a file that already held something, and that file could not be put back whole.
+phone-backup-save-damaged = The backup was not saved, and the file you picked may be damaged. It held something before: check it before you use it, and save under another name.
+
+# Said when the file the person picked already holds something that is too big, or could not be read, so nothing was written to it.
+phone-backup-save-refused = Nothing was saved and nothing was changed. The place or file you picked cannot be used safely, for example because the file already holds something that is too big or could not be read. Pick another name or another place.
+
+# Said when a backup could not be written and a new, empty or half written file could not be deleted.
+phone-backup-save-left-over = The backup was not saved. An empty or half written file may be left at the place you picked. Delete it if you see it, then try again.
+
+# Said when the place the person picked took too long to answer while the backup was written.
+phone-backup-save-timed-out = The place you picked took too long to answer, so the backup was not saved. A file there may be empty or damaged. Check it before you use it, or pick another place.
 
 # Said when the chosen file could not be read.
 phone-backup-unreadable = The phone could not read that file. Pick it again, or pick another file.

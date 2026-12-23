@@ -26,9 +26,30 @@ final class BackupRules {
     static final int CANCELLED = 4;
     static final int TOO_BIG = 5;
     static final int UNREADABLE = 6;
+    /** Not saved, and nothing is left behind: a file the picker made for it was deleted again. */
     static final int SAVE_FAILED = 7;
     /** An answer came from a picker that this run of the app did not open. */
     static final int LOST = 8;
+    /** Not saved. The file the picker gave held something before, and it is as it was (not touched, or written back and read again). */
+    static final int SAVE_OLD_KEPT = 9;
+    /** Not saved. The file held something before and could not be put back whole: it may be damaged. */
+    static final int SAVE_OLD_DAMAGED = 10;
+    /** Not saved, nothing written: the file holds something that cannot be kept safe (too big, unreadable), or the place cannot be used. */
+    static final int SAVE_REFUSED = 11;
+    /** Not saved. A new file the picker made may be left there, empty or half written, and could not be deleted. */
+    static final int SAVE_LEFT_OVER = 12;
+    /** Not saved. The place took too long to answer: a file there may be empty or damaged. */
+    static final int SAVE_TIMED_OUT = 13;
+
+    /** The system could not open its file picker (no Files app, or it is switched off). Nothing was saved or changed. */
+    static final int NO_PICKER = 14;
+
+    /** What a document held before we wrote to it: nothing for certain. */
+    static final int OLD_EMPTY = 0;
+    /** What a document held before: bytes that are kept in memory, to put back. */
+    static final int OLD_HELD = 1;
+    /** What a document held before: something that is not known, or cannot be kept. Nothing is written to it. */
+    static final int OLD_UNKNOWN = 2;
 
     /** The most a backup file may hold: the same as {@code domain::backup::MAX_BYTES} (1 MiB). */
     static final int MAX_BYTES = 1048576;
@@ -121,13 +142,50 @@ final class BackupRules {
         return uri != null && uri.regionMatches(true, 0, "content://", 0, 10) && !ShareIntent.isOwn(uri, ShareIntent.OWN_PACKAGE) && !ShareIntent.isOwn(uri, packageName);
     }
 
+    /**
+     * What the document held before: {@code size} is what the provider says (-1 when it does not say) and {@code read} the bytes of a
+     * capped read, or null when the read failed or the file is bigger than {@link #MAX_BYTES}. Empty only when that is certain (the size
+     * is 0, or it is not said and the read found nothing); held when there are bytes to keep; anything else is not written over.
+     */
+    static int oldContent(long size, byte[] read) {
+        if (size > MAX_BYTES) {
+            return OLD_UNKNOWN;
+        }
+        if (read != null && read.length > 0) {
+            return OLD_HELD;
+        }
+        if (read != null) {
+            return size > 0 ? OLD_UNKNOWN : OLD_EMPTY;
+        }
+        return size == 0 ? OLD_EMPTY : OLD_UNKNOWN;
+    }
+
+    /** May this document be deleted when nothing was written (a lost or refused answer)? Only when it is certainly empty: its size is known and 0. */
+    static boolean mayDelete(long size) {
+        return size == 0;
+    }
+
+    /**
+     * How a failed write ended. {@code cleaned} is true when what was there before is back: a document that was empty is gone, or the old
+     * bytes were written again and read back whole. A document that held something is never deleted.
+     */
+    static int afterFailedWrite(int old, boolean cleaned) {
+        if (old == OLD_EMPTY) {
+            return cleaned ? SAVE_FAILED : SAVE_LEFT_OVER;
+        }
+        if (old == OLD_HELD) {
+            return cleaned ? SAVE_OLD_KEPT : SAVE_OLD_DAMAGED;
+        }
+        return SAVE_REFUSED;
+    }
+
     /** What an answer from the picker means for a request of this kind: gives the state to finish with, or {@link #WAITING} to go on and read or write. */
     static int afterPicker(boolean forSave, boolean pickedSomething, boolean addressOk) {
         if (!pickedSomething) {
             return CANCELLED;
         }
         if (!addressOk) {
-            return forSave ? SAVE_FAILED : UNREADABLE;
+            return forSave ? SAVE_REFUSED : UNREADABLE;
         }
         return WAITING;
     }

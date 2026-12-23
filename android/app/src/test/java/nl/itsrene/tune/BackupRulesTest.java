@@ -37,6 +37,12 @@ public class BackupRulesTest {
         assertEquals(6, BackupRules.UNREADABLE);
         assertEquals(7, BackupRules.SAVE_FAILED);
         assertEquals(8, BackupRules.LOST);
+        assertEquals(9, BackupRules.SAVE_OLD_KEPT);
+        assertEquals(10, BackupRules.SAVE_OLD_DAMAGED);
+        assertEquals(11, BackupRules.SAVE_REFUSED);
+        assertEquals(12, BackupRules.SAVE_LEFT_OVER);
+        assertEquals(13, BackupRules.SAVE_TIMED_OUT);
+        assertEquals(14, BackupRules.NO_PICKER);
         assertEquals(1048576, BackupRules.MAX_BYTES);
     }
 
@@ -152,11 +158,49 @@ public class BackupRulesTest {
         // left the picker: nothing was chosen, for both kinds
         assertEquals(BackupRules.CANCELLED, BackupRules.afterPicker(true, false, false));
         assertEquals(BackupRules.CANCELLED, BackupRules.afterPicker(false, false, true));
-        // a place that is not allowed fails the request in its own way
-        assertEquals(BackupRules.SAVE_FAILED, BackupRules.afterPicker(true, true, false));
+        // a place that is not allowed is refused, and nothing is written to it
+        assertEquals(BackupRules.SAVE_REFUSED, BackupRules.afterPicker(true, true, false));
         assertEquals(BackupRules.UNREADABLE, BackupRules.afterPicker(false, true, false));
         // a good place: go on and read or write
         assertEquals(BackupRules.WAITING, BackupRules.afterPicker(true, true, true));
         assertEquals(BackupRules.WAITING, BackupRules.afterPicker(false, true, true));
+    }
+
+    @Test
+    public void whatADocumentHeldBeforeIsKnownOnlyWhenItIsCertain() {
+        byte[] data = {1, 2, 3};
+        // bytes that were read are kept, whatever the size says
+        assertEquals(BackupRules.OLD_HELD, BackupRules.oldContent(3, data));
+        assertEquals(BackupRules.OLD_HELD, BackupRules.oldContent(-1, data));
+        assertEquals(BackupRules.OLD_HELD, BackupRules.oldContent(0, data));
+        // empty: the size says 0, or it says nothing and the read found nothing
+        assertEquals(BackupRules.OLD_EMPTY, BackupRules.oldContent(0, null));
+        assertEquals(BackupRules.OLD_EMPTY, BackupRules.oldContent(0, new byte[0]));
+        assertEquals(BackupRules.OLD_EMPTY, BackupRules.oldContent(-1, new byte[0]));
+        // a size above zero and nothing read, or a read that failed with no size: not known, so not written over
+        assertEquals(BackupRules.OLD_UNKNOWN, BackupRules.oldContent(5, new byte[0]));
+        assertEquals(BackupRules.OLD_UNKNOWN, BackupRules.oldContent(5, null));
+        assertEquals(BackupRules.OLD_UNKNOWN, BackupRules.oldContent(-1, null));
+        // too big to keep in memory
+        assertEquals(BackupRules.OLD_UNKNOWN, BackupRules.oldContent(BackupRules.MAX_BYTES + 1L, null));
+        assertEquals(BackupRules.OLD_UNKNOWN, BackupRules.oldContent(BackupRules.MAX_BYTES + 1L, data));
+        assertEquals(BackupRules.OLD_HELD, BackupRules.oldContent(BackupRules.MAX_BYTES, data));
+    }
+
+    @Test
+    public void onlyADocumentThatIsCertainlyEmptyMayBeDeleted() {
+        assertTrue(BackupRules.mayDelete(0));
+        assertFalse(BackupRules.mayDelete(1));
+        assertFalse(BackupRules.mayDelete(-1));
+        assertFalse(BackupRules.mayDelete(BackupRules.MAX_BYTES + 1L));
+    }
+
+    @Test
+    public void aFailedWriteSaysWhatIsLeftAndADocumentThatHeldSomethingIsNeverCalledGone() {
+        assertEquals(BackupRules.SAVE_FAILED, BackupRules.afterFailedWrite(BackupRules.OLD_EMPTY, true));
+        assertEquals(BackupRules.SAVE_LEFT_OVER, BackupRules.afterFailedWrite(BackupRules.OLD_EMPTY, false));
+        assertEquals(BackupRules.SAVE_OLD_KEPT, BackupRules.afterFailedWrite(BackupRules.OLD_HELD, true));
+        assertEquals(BackupRules.SAVE_OLD_DAMAGED, BackupRules.afterFailedWrite(BackupRules.OLD_HELD, false));
+        assertEquals(BackupRules.SAVE_REFUSED, BackupRules.afterFailedWrite(BackupRules.OLD_UNKNOWN, true));
     }
 }
