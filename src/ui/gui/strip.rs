@@ -225,6 +225,9 @@ pub struct Strip {
     sleep_fade: bool,
     /// An announcement plays and puts the volume back when it ends: no new fade starts meanwhile (#223).
     announcing: bool,
+    /// Tests: what the strip was told to show is kept; the reader's later answers are dropped.
+    #[cfg(test)]
+    pretended: bool,
     /// Things to say that did not come from a worker (a fade the demo cannot run).
     notices: Vec<Result<String, String>>,
     art: ArtCache,
@@ -354,14 +357,17 @@ impl Strip {
             fade: None,
             sleep_fade: false,
             announcing: false,
+            #[cfg(test)]
+            pretended: false,
             notices: Vec::new(),
             art,
         }
     }
 
-    /// The speaker plays, or does not (tests): what the strip shows follows, until the next read.
+    /// The speaker plays, or does not (tests): what the strip shows follows, and the reader's later answers are dropped.
     #[cfg(test)]
     pub(super) fn pretend_play(&mut self, play: crate::domain::Play) {
+        self.pretended = true;
         if let Some(n) = &mut self.now {
             n.state = play;
         }
@@ -374,6 +380,8 @@ impl Strip {
             let _ = self.wake.send(());
         }
         let (reads, gone) = super::take_all(&self.now_rx);
+        #[cfg(test)]
+        let reads: Vec<_> = reads.into_iter().filter(|r| !self.pretended || r.is_err()).collect();
         let crashed = gone && !std::mem::replace(&mut self.ended, true);
         for r in reads {
             match r {

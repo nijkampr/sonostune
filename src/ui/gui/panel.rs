@@ -1130,6 +1130,25 @@ fn keys_ours(has_speaker: bool, closing: bool, measuring: bool, announcing: bool
     has_speaker && !closing && !measuring && !announcing
 }
 
+/// What the desk page keeps of its last frame (for the line under the tabs), one per page.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PageSeen {
+    /// The height of the page's view.
+    pub high: f32,
+    /// Where the page was scrolled to.
+    pub offset: f32,
+    /// How far above the bottom of the view the lowest control wholly in view ended.
+    pub slack: f32,
+    /// How much of the window the line took.
+    pub line: f32,
+    /// The place before the first line came, while a line is up (-1 when there is none).
+    pub base: f32,
+    /// Where the page is being moved to, until it is there (-1 when it is not moving).
+    pub aim: f32,
+    /// The height of the page's content.
+    pub content: f32,
+}
+
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         // in the demo the speaker is made up, and nothing listens for its notices
@@ -3095,13 +3114,13 @@ impl Session {
         // unless the person scrolled meanwhile. A window made smaller, or a player that grows, moves nothing.
         let seen_key = egui::Id::NULL.with(("desk-page-seen", tab as u8, page_of));
         let room = ui.available_height();
-        let seen = ctx.data(|d| d.get_temp::<[f32; 7]>(seen_key));
+        let seen = ctx.data(|d| d.get_temp::<PageSeen>(seen_key));
         // (the wheel, the trackpad or a drag on the page: the place is the person's from then on)
         let by_hand = ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.pointer.is_decidedly_dragging());
         // base: the place before the first line came. aim: where the page is being moved to, until it is there (the page can only
         // be moved as far as it was long a frame ago, so a larger move takes a second frame).
         let (mut base, mut aim) = (-1.0f32, -1.0f32);
-        if let Some([high, offset, slack, line, was_base, was_aim, content]) = seen {
+        if let Some(PageSeen { high, offset, slack, line, base: was_base, aim: was_aim, content }) = seen {
             base = if by_hand { -1.0 } else { was_base };
             aim = if by_hand { -1.0 } else { was_aim };
             if status_height > 0.5 && line <= 0.5 {
@@ -3120,7 +3139,8 @@ impl Session {
             }
             if aim >= 0.0 {
                 let to = aim.min((content - room).max(0.0));
-                if (offset - to).abs() < 0.5 && (aim - to).abs() < 0.5 {
+                // (there when it is at the place and the page was known to be that long: a page shorter than its view has no more to go)
+                if (offset - to).abs() < 0.5 && (content - high).max(0.0) >= to - 0.5 {
                     aim = -1.0;
                 } else {
                     area = area.vertical_scroll_offset(to);
@@ -3147,7 +3167,7 @@ impl Session {
                 slack.set(if lowest == f32::MIN { 0.0 } else { (view.bottom() - lowest).max(0.0) });
             });
         });
-        ctx.data_mut(|d| d.insert_temp(seen_key, [out.inner_rect.height(), out.state.clamped_offset().y, slack.get(), status_height, base, aim, out.content_size.y]));
+        ctx.data_mut(|d| d.insert_temp(seen_key, PageSeen { high: out.inner_rect.height(), offset: out.state.clamped_offset().y, slack: slack.get(), line: status_height, base, aim, content: out.content_size.y }));
         #[cfg(test)]
         {
             self.scrolled_to = out.state.clamped_offset().y;

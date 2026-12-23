@@ -4353,6 +4353,12 @@ mod desk {
         all
     }
 
+    /// Where the page of a tab keeps what it knows for the status line (a page under More has its own).
+    fn page_seen(window: &narrow::Window, app: &mut super::super::App, tab: Tab) -> super::super::panel::PageSeen {
+        let page_of = if tab == Tab::More { session_of(app).screen() as u8 } else { 0 };
+        window.context().data(|d| d.get_temp::<super::super::panel::PageSeen>(egui::Id::NULL.with(("desk-page-seen", tab as u8, page_of)))).unwrap()
+    }
+
     /// The row of a page in the list of More: not the tab of the same name.
     fn has_a_row(frame: &narrow::Frame, screen: Screen) -> bool {
         let title = screen.title();
@@ -5195,7 +5201,6 @@ mod desk {
         frame.pressable.iter().filter(|r| r.top() >= top - 0.5 && r.left() >= left - 0.5 && r.width() > 14.0 && r.bottom() <= points.1 + 0.5).max_by(|a, b| a.bottom().total_cmp(&b.bottom())).copied()
     }
 
-    /// The page scrolled as far as it goes, with the wheel.
     /// A second of frames, for what eases in.
     fn settle(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32)) {
         for _ in 0..30 {
@@ -5203,6 +5208,7 @@ mod desk {
         }
     }
 
+    /// The page scrolled as far as it goes, with the wheel.
     fn to_the_end(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32)) {
         let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
         // over the page itself: right of the column, between the tabs and the bottom
@@ -5336,14 +5342,192 @@ mod desk {
                     frame = draw(&window, &mut app, points, vec![]);
                 }
                 // (the line takes this much of the bottom of the window)
-                // (a page under More keeps its own values: the key has the page in it)
-                let page_of = if tab == Tab::More { session_of(&mut app).screen() as u8 } else { 0 };
-                let taken = window.context().data(|d| d.get_temp::<[f32; 7]>(egui::Id::NULL.with(("desk-page-seen", tab as u8, page_of)))).unwrap()[3];
+                let taken = page_seen(&window, &mut app, tab).line;
                 let needed = (lowest - (points.1 - taken) + 8.0).max(0.0);
                 let _ = &frame;
                 let moved = session_of(&mut app).scrolled_to();
                 assert!(moved <= needed + 1.0, "{tab:?}: the page moved {moved}, its own lowest control ({lowest}) needed {needed} (the player has one at {beside})");
             }
+        });
+    }
+
+    /// The line is sized from where its top is, not from the guess it is first drawn with: a long line is a few frames in the window, and
+    /// after them the lowest control that was in view is above it, on every tab and at three window sizes.
+    #[test]
+    fn a_long_line_that_grows_after_its_first_frame_leaves_nothing_under_it() {
+        in_a_copy_of_the_program("desk::a_long_line_that_grows_after_its_first_frame_leaves_nothing_under_it", || {
+            let mut problems = Vec::new();
+            for size in [(1000.0, 720.0), (640.0, 560.0), (800.0, 1280.0)] {
+                for tab in Tab::ALL {
+                    let ctx = egui::Context::default();
+                    let mut app = demo_app(&ctx);
+                    session_of(&mut app).open_tab(tab);
+                    let (window, points) = window_for((size.0, size.1, 1.0));
+                    let mut first = draw(&window, &mut app, points, vec![]);
+                    for _ in 0..4 {
+                        first = draw(&window, &mut app, points, vec![]);
+                    }
+                    let Some(was) = lowest_control(&first, points) else { continue };
+                    session_of(&mut app).pretend_status(LONG_LINE);
+                    let mut frame = draw(&window, &mut app, points, vec![]);
+                    for _ in 0..4 {
+                        frame = draw(&window, &mut app, points, vec![]);
+                    }
+                    let Some(line) = line_top(&frame, LONG_LINE) else { continue };
+                    let still = frame.pressable.iter().any(|r| (r.left() - was.left()).abs() < 0.5 && (r.width() - was.width()).abs() < 0.5 && (r.height() - was.height()).abs() < 0.5 && r.bottom() <= line + 0.5 && r.top() >= page_top(&frame) - 0.5);
+                    if !still {
+                        problems.push(format!("{size:?} {tab:?}: the lowest control ({was:?}) is not in view above the line ({line})"));
+                    }
+                }
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// What the page takes the line to be is what is drawn in that frame: the first frame of a long line is drawn from a guess at its height, and the
+    /// page counts that, so the next frame (with the line grown) is seen as growth.
+    #[test]
+    fn the_page_counts_the_line_as_it_is_drawn_in_each_frame() {
+        in_a_copy_of_the_program("desk::the_page_counts_the_line_as_it_is_drawn_in_each_frame", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            for _ in 0..4 {
+                draw(&window, &mut app, points, vec![]);
+            }
+            session_of(&mut app).pretend_status(LONG_LINE);
+            let mut heights = Vec::new();
+            for _ in 0..3 {
+                let frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+                let Some(top) = line_top(&frame, LONG_LINE) else { continue };
+                let seen = page_seen(&window, &mut app, Tab::Sound);
+                heights.push((seen.line, points.1 - top));
+            }
+            assert!(!heights.is_empty(), "the line was drawn");
+            for (counted, drawn) in &heights {
+                // (the line's words start 30 below the top of what it takes: a rule, some room above the words, and the room under them)
+                assert!((counted - drawn - 30.0).abs() < 8.0, "the page counted a line of {counted}, the words of the line drawn are {drawn} from the bottom: {heights:?}");
+            }
+        });
+    }
+
+    /// A drag on the page is the person's own scroll: when the line goes the page stays where the hand left it.
+    #[test]
+    fn a_drag_on_the_page_is_the_persons_own_scroll() {
+        in_a_copy_of_the_program("desk::a_drag_on_the_page_is_the_persons_own_scroll", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).pretend_status(LONG_LINE);
+            for _ in 0..4 {
+                draw(&window, &mut app, points, vec![]);
+            }
+            let moved = session_of(&mut app).scrolled_to();
+            assert!(moved > 20.0, "the line moved the page: {moved}");
+            // the hand takes the page and pulls it down, and the line goes while the hand is on it
+            let at = egui::pos2(982.0, 400.0);
+            let frame = |app: &mut super::super::App, events: Vec<egui::Event>| {
+                window.frame_in(points.0, points.1, events, &mut |ui| app.draw(ui));
+            };
+            frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            frame(&mut app, vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+            for step in 1..=4 {
+                frame(&mut app, vec![egui::Event::PointerMoved(egui::pos2(982.0, 400.0 + 12.0 * step as f32))]);
+            }
+            let on_the_hand = session_of(&mut app).scrolled_to();
+            session_of(&mut app).pretend_status("");
+            for step in 0..8 {
+                frame(&mut app, vec![egui::Event::PointerMoved(egui::pos2(982.0, 460.0 + step as f32))]);
+            }
+            let after = session_of(&mut app).scrolled_to();
+            assert!(on_the_hand > 20.0 && (after - on_the_hand).abs() < 1.0, "the page is where it was when the hand was on it ({on_the_hand}), not back where it was before the line: {after}");
+        });
+    }
+
+    /// The page is not made to go on to a place it cannot reach: on a page shorter than its view nothing is being moved a few frames after the line comes.
+    #[test]
+    fn a_page_shorter_than_its_view_is_not_held_in_place_by_the_line() {
+        in_a_copy_of_the_program("desk::a_page_shorter_than_its_view_is_not_held_in_place_by_the_line", || {
+            let mut held = Vec::new();
+            for tab in Tab::ALL {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(tab);
+                let (window, points) = window_for((1000.0, 720.0, 1.0));
+                for _ in 0..4 {
+                    draw(&window, &mut app, points, vec![]);
+                }
+                session_of(&mut app).pretend_status(LONG_LINE);
+                for _ in 0..8 {
+                    draw(&window, &mut app, points, vec![]);
+                }
+                let seen = page_seen(&window, &mut app, tab);
+                if seen.aim >= 0.0 {
+                    held.push(format!("{tab:?}: {seen:?}"));
+                }
+            }
+            assert!(held.is_empty(), "the page is still being moved to a place: {}", held.join("; "));
+        });
+    }
+
+    /// The alarms on the Alarms tab: a few alarms, in English and Dutch, in the least window and a wide one, with larger text: the rows do not overlap, nothing
+    /// is past the edge, and the time is drawn at 28 points.
+    #[test]
+    fn alarm_rows_fit_with_the_time_at_28_in_english_and_dutch() {
+        in_a_copy_of_the_program("desk::alarm_rows_fit_with_the_time_at_28_in_english_and_dutch", || {
+            use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    // (640x560 with text 1.3 is 492 points wide: the phone's layout, which has no Alarms tab; 800x600 with 1.3 is the least window that has it)
+                    for size in [(640.0, 560.0, 1.0), (800.0, 600.0, 1.3), (1000.0, 720.0, 1.0), (1000.0, 720.0, 1.3)] {
+                        let ctx = egui::Context::default();
+                        let mut app = demo_app(&ctx);
+                        let sp = session_of(&mut app).sp.clone();
+                        for (hour, minute, recurrence) in [(7, 0, Recurrence::Daily), (12, 30, Recurrence::Weekdays), (21, 45, Recurrence::Days(0b0100_0001))] {
+                            sp.create(&Alarm::new(TimeOfDay { hour, minute }, &recurrence, &sp.player().uuid, 20)).unwrap();
+                        }
+                        session_of(&mut app).open_tab(Tab::Alarms);
+                        let (window, points) = window_for(size);
+                        let mut frame = draw(&window, &mut app, points, vec![]);
+                        let until = Instant::now() + Duration::from_secs(10);
+                        while !frame.text.contains("07:00") && Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(25));
+                            frame = draw(&window, &mut app, points, vec![]);
+                        }
+                        let what = format!("{language} {size:?}");
+                        let times: Vec<_> = frame.words.iter().filter(|(_, t)| ["07:00", "12:30", "21:45"].contains(&t.as_str())).collect();
+                        if times.is_empty() {
+                            problems.push(format!("{what}: no alarm time is drawn: {}", frame.text));
+                            continue;
+                        }
+                        for (r, t) in &times {
+                            // (the digits of a font of 28 points are 21 high, those of 24 are 18)
+                            if r.height() < 20.0 || r.height() > 22.0 {
+                                problems.push(format!("{what}: the time {t} is {} high: not drawn at 28", r.height()));
+                            }
+                        }
+                        for (r, t) in &frame.words {
+                            if r.right() > points.0 + 0.5 || r.left() < -0.5 {
+                                problems.push(format!("{what}: {t:?} is past the edge: {r:?}"));
+                            }
+                        }
+                        let page: Vec<_> = frame.words.iter().filter(|(r, _)| r.top() >= page_top(&frame)).collect();
+                        for (i, (a, ta)) in page.iter().enumerate() {
+                            for (b, tb) in &page[i + 1..] {
+                                let both = a.intersect(*b);
+                                if both.width() > 1.0 && both.height() > 1.0 {
+                                    problems.push(format!("{what}: {ta:?} and {tb:?} overlap"));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
         });
     }
 
