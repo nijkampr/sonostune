@@ -5364,10 +5364,10 @@ enum AutoWhat {
     Nothing,
 }
 
-/// What an automatic profile rule listens to.
 /// The key of the fold "More options" in the form for a new rule.
 const AUTO_MORE: &str = "automatic-more";
 
+/// What an automatic profile rule listens to.
 fn trigger_label(t: Trigger) -> String {
     match t {
         Trigger::Tv => msg!("window-trigger-tv"),
