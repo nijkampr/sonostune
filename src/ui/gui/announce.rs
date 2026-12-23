@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use super::panel::direct;
-use super::theme::{prose, prose_sized, mono_sized, section, toggle, MUTED, PAPER};
+use super::theme::{prose, prose_sized, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -207,6 +207,12 @@ impl Announcer {
         self.text = text.to_string();
     }
 
+    /// The device has a voice, or has none, for a frame (tests of the page).
+    #[cfg(test)]
+    pub(super) fn pretend_voice(&mut self, on: bool) {
+        self.voice = if on { || true } else { || false };
+    }
+
     /// Make the announcement hold the room, as one that is running does, without starting one (tests of the window around it). The channel
     /// is left open on purpose: a worker that has ended would end the hold at the next draw.
     pub(super) fn pretend_running(&mut self, on: bool) {
@@ -291,68 +297,6 @@ impl Announcer {
         std::mem::take(&mut self.said)
     }
 
-    /// Draw the section. `wait` says why the buttons are grey while something else owns the speaker's volume.
-    /// `room_volume` and `ceiling` of the shown room decide where the own-volume slider starts.
-    pub(super) fn ui(&mut self, ui: &mut egui::Ui, wait: Option<Wait>, room_volume: i64, ceiling: Option<i64>) {
-        let can = wait.is_none();
-        if cfg!(target_os = "android") {
-            return;
-        }
-        section(ui, &msg!("window-section-announce"), None);
-        match self.state() {
-            State::Running | State::Stopping => {
-                let stopping = self.state() == State::Stopping;
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(prose(if stopping { msg!("window-announce-stopping") } else { msg!("window-announce-working") }).color(PAPER));
-                    if ui.add_enabled(!stopping, egui::Button::new(mono_sized(msg!("window-announce-stop"), 11.5).color(PAPER))).clicked() {
-                        self.stop();
-                    }
-                });
-                return;
-            }
-            State::Idle => {}
-        }
-        ui.label(prose_sized(msg!("window-announce-hint"), 12.0).color(MUTED));
-        ui.add(super::theme::line_edit(&mut self.text).hint_text(msg!("window-announce-text-hint")).char_limit(LONGEST_MESSAGE).desired_width(f32::INFINITY));
-        ui.horizontal(|ui| {
-            if toggle(ui, &msg!("window-announce-here"), !self.everywhere).clicked() {
-                self.everywhere = false;
-            }
-            if toggle(ui, &msg!("window-announce-everywhere"), self.everywhere).clicked() {
-                self.everywhere = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            let own = self.volume.is_some();
-            if toggle(ui, &msg!("window-announce-own-volume"), own).on_hover_text(msg!("window-announce-volume-tip")).clicked() {
-                self.volume = if own { None } else { Some(own_volume_start(room_volume, ceiling)) };
-            }
-            if let Some(v) = &mut self.volume {
-                ui.add(egui::Slider::new(v, 0..=100));
-            } else {
-                ui.label(mono_sized(msg!("window-announce-room-volume"), 10.0).color(MUTED));
-            }
-        });
-        ui.horizontal(|ui| {
-            let words = self.text.trim().to_string();
-            let say = ui.add_enabled(can && !words.is_empty(), egui::Button::new(mono_sized(msg!("window-announce-say"), 11.5)));
-            let say = if can && words.is_empty() { say.on_disabled_hover_text(msg!("window-announce-say-tip")) } else { say };
-            if say.clicked() {
-                self.begin(self.request(What::Words(words)));
-            }
-            #[cfg(not(target_os = "android"))]
-            if ui.add_enabled(can, egui::Button::new(mono_sized(msg!("window-announce-sound"), 11.5))).on_hover_text(msg!("window-announce-sound-tip")).clicked() {
-                if let Some(path) = rfd::FileDialog::new().add_filter(msg!("window-audio-files"), crate::domain::tracklist::AUDIO_EXTENSIONS).pick_file() {
-                    self.begin(self.request(What::File(path)));
-                }
-            }
-        });
-        if let Some(hint) = wait.and_then(Wait::hint) {
-            ui.label(prose_sized(hint, 12.0).color(MUTED));
-        }
-    }
-
     /// The page on the phone, under the heading the window keeps at the top. It says first that this plays out loud and where, and nothing
     /// starts until "say it" is pressed. A phone has no sound file to pick, and a device with no voice says so up front.
     pub(super) fn phone_ui(&mut self, ui: &mut egui::Ui, wait: Option<Wait>, held_back: bool, room: &str, room_volume: i64, ceiling: Option<i64>) {
@@ -408,9 +352,20 @@ impl Announcer {
         if say.clicked() {
             self.begin(self.request(What::Words(words)));
         }
+        // the computer can also play a sound file as the message
+        #[cfg(not(target_os = "android"))]
+        if w::Size::on_desk(ui) {
+            ui.add_space(8.0);
+            let sound = ui.add_enabled_ui(wait.is_none() && !held_back, |ui| w::button(ui, &msg!("window-announce-sound"))).inner.on_hover_text(msg!("window-announce-sound-tip"));
+            if sound.clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter(msg!("window-audio-files"), crate::domain::tracklist::AUDIO_EXTENSIONS).pick_file() {
+                    self.begin(self.request(What::File(path)));
+                }
+            }
+        }
         if !speaks {
             ui.add_space(6.0);
-            ui.label(prose_sized(msg!("window-phone-say-no-voice"), 12.0).color(MUTED));
+            ui.label(prose_sized(msg!("window-phone-say-no-voice", device = w::Size::device_key(ui)), 12.0).color(MUTED));
         } else if let Some(hint) = wait.and_then(Wait::hint) {
             ui.add_space(6.0);
             ui.label(prose_sized(hint, 12.0).color(MUTED));

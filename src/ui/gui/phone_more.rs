@@ -9,8 +9,17 @@ use super::phone_widgets;
 /// The list: a name over each group, then its rows. The rows that need the speaker are dimmed (and answer no press) while `speaker` is false.
 /// The page that was pressed, if any.
 pub fn list(ui: &mut egui::Ui, offer: Offer, facts: &Facts, speaker: bool) -> Option<Screen> {
+    list_without(ui, offer, facts, speaker, &[])
+}
+
+/// The same without the pages in `left_out` (the computer's window has some of them as tabs). A group with no row left has no name either.
+pub fn list_without(ui: &mut egui::Ui, offer: Offer, facts: &Facts, speaker: bool, left_out: &[Screen]) -> Option<Screen> {
     let mut opened = None;
     for (group, rows) in phone::more_groups(offer) {
+        let rows: Vec<Screen> = rows.into_iter().filter(|s| !left_out.contains(s)).collect();
+        if rows.is_empty() {
+            continue;
+        }
         phone_widgets::group_label(ui, &group.name());
         for screen in rows {
             let working = speaker || !phone::needs_speaker(screen);
@@ -64,6 +73,27 @@ mod tests {
             // every row is as tall as a finger needs and as wide as the page
             assert_eq!(frame.pressable.len(), 9);
             assert!(frame.pressable.iter().all(|r| r.height() >= 48.0 && r.width() >= 399.0), "{:?}", frame.pressable);
+        });
+    }
+
+    #[test]
+    fn the_computers_list_leaves_out_the_pages_that_are_tabs_and_a_group_with_no_row_has_no_name() {
+        in_language("en", || {
+            let window = narrow::Window::new();
+            let tabs = [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Automatic];
+            let frame = narrow::settled(&window, 400.0, &mut |ui| {
+                list_without(ui, ALL, &facts(), true, &tabs);
+            });
+            assert_eq!(frame.pressable.len(), 5, "Say something, Language, Backup, Check my system and Measure the room");
+            for gone in ["Rooms", "Alarms", "Favourites", "Automatic profiles"] {
+                assert!(!frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(gone)), "{gone} is a tab: {:?}", frame.words);
+            }
+            // nothing left in a group: no name over it
+            let every = [Screen::Say, Screen::Language, Screen::Backup, Screen::Check, Screen::Measure];
+            let frame = narrow::settled(&window, 400.0, &mut |ui| {
+                list_without(ui, ALL, &facts(), true, &[tabs.as_slice(), every.as_slice()].concat());
+            });
+            assert!(frame.pressable.is_empty() && !frame.text.to_lowercase().contains("speaker"), "{:?}", frame.words);
         });
     }
 

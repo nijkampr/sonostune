@@ -25,6 +25,9 @@ pub const CONTENT_SIDE: f32 = 24.0;
 pub const TAB_ROW: f32 = 48.0;
 /// The least the page of a tab gets, the row of tabs counted in: when the player's strip is longer than the rest allows, the strip scrolls.
 pub const MIN_PAGE: f32 = 170.0;
+/// What the strip takes besides its own height: the room over it, and the divider and the room under it, before the row of tabs. The page's
+/// least ([MIN_PAGE]) is what is left after these.
+pub const STRIP_FRAME: f32 = 26.0;
 /// More room for the page while a measurement, a blind test or an announcement runs: its text, its answers and its Stop come first.
 pub const RUNNING_EXTRA: f32 = 100.0;
 /// The least the strip gets: its cover, title, progress, the transport and the volume, in view at the top.
@@ -80,6 +83,21 @@ impl Tab {
             Tab::Automatic => msg!("window-tab-automatic"),
             Tab::Rooms => msg!("window-tab-rooms"),
             Tab::More => msg!("window-tab-more"),
+        }
+    }
+
+    /// The first page of this tab, as the phone's navigation knows it: the pages under More (and the page that is open there) are what `nav`
+    /// says while this tab is open, so the checks that ask which page is showing (the Backup page's question) are right on a tablet too.
+    pub fn screen(self) -> Screen {
+        match self {
+            Tab::Sound => Screen::Sound,
+            Tab::Queue => Screen::Queue,
+            Tab::Favourites => Screen::Favourites,
+            Tab::Alarms => Screen::Alarms,
+            Tab::Sleep => Screen::Sleep,
+            Tab::Automatic => Screen::Automatic,
+            Tab::Rooms => Screen::Rooms,
+            Tab::More => Screen::More,
         }
     }
 
@@ -219,9 +237,6 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
         ui.spacing_mut().item_spacing.y = 0.0;
         let compact = pp::compact(ctx.zoom_factor(), ctx.content_rect().width());
         let width = ui.available_width();
-        if let Some(g) = &m.group_line {
-            pp::sentence(ui, g, true);
-        }
         if let Some(lost) = &m.lost {
             pp::sentence(ui, lost, true);
             if pp::wrapped_action(ui, &msg!("window-lost-choose")) {
@@ -245,6 +260,10 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
             text.set_opacity(0.45);
         }
         pp::header(&mut text, m, compact, env, geo.queue_icon, &mut r);
+        // (under the room's name, as in the column)
+        if let Some(g) = &m.group_line {
+            pp::sentence(&mut text, g, true);
+        }
         let notice_at = pos2(text_left, text.cursor().top());
         let mut band_bottom = 0.0f32;
         if tight {

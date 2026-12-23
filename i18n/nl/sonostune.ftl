@@ -228,20 +228,8 @@ window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
 # { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = speelt samen met { $rooms }
-window-leave-group = groep verlaten
 window-leave-group-tip = Weer apart spelen in deze kamer.
-window-join = erbij...
-window-join-tip = Samen spelen met een andere kamer.
-window-join-note = speelt af wat die kamer afspeelt. Een soundbar bij de tv verliest het tv-geluid tot hij de groep verlaat en je op TV drukt.
-window-move = muziek verplaatsen...
-window-move-tip = Verplaats wat hier speelt naar een andere kamer. Het gaat daar verder en stopt hier.
-window-move-note = de muziek, de plek daarin en het volume gaan mee. Een kamer die iets afspeelt of in een andere groep zit, kan het niet overnemen.
-window-line-in = line-in...
 window-line-in-tip = Speel een line-in hier af (een kabel die in een speaker zit).
-# { $room } is the name of a room with a line-in.
-window-line-in-other = de line-in van { $room }
-window-line-in-own = de line-in van deze kamer
-window-line-in-note = de hele groep speelt het af als deze kamer een groep leidt. Een line-in kan niet op pauze.
 
 # --- the phone's Rooms page
 # The label over the rooms that play together with the room you control.
@@ -477,26 +465,30 @@ window-replace-it = vervangen
 window-cancel = annuleren
 window-undo = ongedaan maken
 window-undo-tip = Zet het geluid van vóór de laatste wijziging terug.
-window-play-file = bestand afspelen
+window-play-file = Bestand afspelen
 window-play-file-tip = Speel een audiobestand van deze computer af.
 # The name of the filter in the box that picks a file: it lists audio files.
 window-audio-files = audio
-window-play-folder = map afspelen
+window-play-folder = Map afspelen
 window-play-folder-tip = Speel alle nummers in een map af, na elkaar.
 window-drop-hint = of zet een bestand, map of afspeellijst hierheen
+# Window, More tab: the name over the buttons that play a file, a folder or a link from this computer.
+window-more-play = Afspelen vanaf deze computer
+# Window, More tab: the name over the button that checks for a new version of sonostune.
+window-more-version = Nieuwe versie
 window-link-hint = plak een radiostream of audiolink (http:// of https://)
-window-play-link = link afspelen
+window-play-link = Link afspelen
 window-play-link-tip = Speel een webradiostream of een audiolink af op deze speaker. De speaker speelt het af vanaf internet.
-window-queue-folder = map in de wachtrij zetten
+window-queue-folder = Map in de wachtrij zetten
 window-queue-folder-tip = Zet alle nummers in een map in de eigen wachtrij van de speaker, zodat de Sonos-app ze toont. Vervangt de wachtrij.
-window-queue-add-folder = map aan wachtrij toevoegen
+window-queue-add-folder = Map aan wachtrij toevoegen
 window-queue-add-folder-tip = Zet alle nummers in een map achteraan in de wachtrij van de speaker. Wat nu speelt, gaat door.
 window-sharing-label = je nummers delen voor de wachtrij: laat dit venster open
-window-stop-sharing = stop met delen
+window-stop-sharing = Stop met delen
 window-stop-sharing-tip = Stop met het delen van je nummers met de speaker. Wat speelt, gaat door, maar de nummers in de wachtrij worden niet afgespeeld.
-window-previous-track = vorig nummer
+window-previous-track = Vorig nummer
 window-previous-track-tip = Een nummer terug, of naar het begin van dit nummer.
-window-next-track = volgend nummer
+window-next-track = Volgend nummer
 
 # --- the strip with what plays now
 
@@ -3734,9 +3726,7 @@ everywhere-some-failed = Niet elke kamer is op pauze gezet. Controleer de kamers
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-paused-cant-read = kan { $file } niet lezen ({ $why }). Hervatten weet niet welke kamers op pauze stonden. Verwijder dat bestand en start die kamers vanuit de Sonos-app of het venster.
 
-window-pause-everywhere = overal pauzeren
 window-pause-everywhere-tip = Zet elke kamer die speelt op pauze. Kamers die de tv afspelen, blijven met rust.
-window-resume-everywhere = hervat wat ik op pauze zette
 window-resume-everywhere-tip = Start de kamers weer die "overal pauzeren" op pauze zette. Een kamer die je sindsdien startte of veranderde, blijft met rust.
 
 everywhere-some-failed-resume = Niet elke kamer is weer gestart. Controleer de kamers die hierboven staan en voer het opnieuw uit.
@@ -4118,14 +4108,16 @@ window-put-back = back-up terugzetten
 window-put-back-tip = Zet een back-upbestand terug. Je ziet eerst wat er zou veranderen en er verandert niets totdat je ja zegt.
 window-backup-title = Kies de map voor de back-up
 window-put-back-title = Kies een back-upbestand
+# The first lines of the backup page on the computer: what a backup is.
+window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Je kiest zelf de map. Een back-up van een ander apparaat werkt hier ook, en andersom.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
-window-language = taal
 window-language-auto = taal van deze computer
-window-language-auto-tip = Gebruik de taal waarop deze computer is ingesteld. Heb je eerder een taal gekozen, dan volgt sonostune hiermee weer de computer.
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = Bewaard. Sluit sonostune en open het opnieuw om het in het { $language } te lezen.
 window-language-restart-auto = Bewaard. Sluit sonostune en open het opnieuw om de taal van deze computer te gebruiken.
+# The line on the language page of the computer's window.
+window-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start.
 window-restore-title = Dit terugzetten?
 window-restore-yes = terugzetten
 window-restore-no = annuleren
@@ -4831,10 +4823,6 @@ sleep-fade-computer-slept = Deze computer ging slapen terwijl sonostune wachtte,
 # { $room } is a room name. Said when an alarm started over music that was already playing.
 soft-log-interrupted = In { $room } begon een wekker terwijl er muziek speelde op het eigen volume van de wekker, dus sonostune kon niet zien dat hij afging en liet het volume met rust.
 
-window-section-announce = zeg iets
-
-window-announce-hint = Typ wat de speaker moet zeggen, of speel een geluidsbestand af. Daarna komt de muziek terug.
-
 window-announce-text-hint = Je bericht
 
 window-announce-say = zeg het
@@ -5183,14 +5171,14 @@ version-line = sonostune { $version }
 version-check-hint = Wil je weten of er een nieuwere versie is? Voer { $command } uit.
 
 # The window's footer: the button that asks GitHub for the newest version, and its hover text.
-window-check-version = zoek een nieuwe versie
+window-check-version = Zoek een nieuwe versie
 
 window-check-version-tip = Vraagt GitHub één keer, alleen als je erop drukt. Er wordt niets gedownload of geïnstalleerd.
 
 window-version-asking = GitHub wordt gevraagd, een ogenblik.
 
 # Opens the web page where the newest version is downloaded.
-window-version-open = open de downloadpagina
+window-version-open = Open de downloadpagina
 
 # Said in the window when the question could not be finished, so the button works again.
 window-version-failed = Er ging iets mis bij het vragen aan GitHub. Druk nog een keer op de knop om het opnieuw te proberen.
@@ -5463,8 +5451,13 @@ window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende
 # The check page on the phone when the check did not finish.
 window-phone-check-failed = De controle is niet afgerond. Ga terug en open Controleer mijn systeem opnieuw.
 
-# The line over the report on the check page of the phone.
-window-phone-check-hint = Dit is wat er gekopieerd zou worden. Er verlaat niets deze telefoon totdat je "verslag kopiëren" kiest.
+# The line over the report on the check page.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-check-hint = { $device ->
+    [computer] Dit is wat er gekopieerd zou worden. Er verlaat niets deze computer totdat je "verslag kopiëren" kiest.
+    [tablet] Dit is wat er gekopieerd zou worden. Er verlaat niets deze tablet totdat je "verslag kopiëren" kiest.
+   *[phone] Dit is wat er gekopieerd zou worden. Er verlaat niets deze telefoon totdat je "verslag kopiëren" kiest.
+  }
 
 # The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
 window-phone-say-loud-here = Dit speelt hardop in { $room }.
@@ -5479,7 +5472,12 @@ window-phone-say-hint = Typ wat de speaker moet zeggen. Er speelt niets totdat j
 window-phone-say-where = waar
 
 # The say something page on a device that has no voice to read a message with.
-window-phone-say-no-voice = Deze telefoon heeft geen stem om een bericht mee voor te lezen. Installeer een tekst-naar-spraak-app uit je appwinkel (Spraakservices van Google is een bekende), dan werkt deze pagina. Hier speelt of verandert niets.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-say-no-voice = { $device ->
+    [computer] Deze computer heeft geen stemprogramma dat sonostune kan gebruiken, dus "zeg het" blijft uit. Neem je bericht op als geluidsbestand en kies "speel een geluid af" om het af te spelen. Er wordt niets afgespeeld of veranderd totdat je dat doet.
+    [tablet] Deze tablet heeft geen stem om een bericht mee voor te lezen. Installeer een tekst-naar-spraak-app uit je appwinkel (Spraakservices van Google is een bekende), dan werkt deze pagina. Hier speelt of verandert niets.
+   *[phone] Deze telefoon heeft geen stem om een bericht mee voor te lezen. Installeer een tekst-naar-spraak-app uit je appwinkel (Spraakservices van Google is een bekende), dan werkt deze pagina. Hier speelt of verandert niets.
+  }
 
 # The seats page and the blind test page in the demo, which has no measurements and plays no test.
 window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test. Met een echte speaker staan ze hier.
@@ -5567,8 +5565,6 @@ window-room-menu-switch = Andere kamer kiezen
 window-room-menu-rooms = Kamers en groepen
 window-room-menu-pause = Overal pauzeren
 window-room-menu-resume = Hervat wat ik op pauze zette
-# Staat op het tabblad Kamers van het computervenster als er geen andere kamer is om mee te groeperen of heen te verplaatsen.
-window-rooms-tab-alone = Er is geen andere kamer om mee te groeperen. Kamers waarmee je kunt groeperen of waarheen je kunt verplaatsen, staan hier.
 # Het kleine label boven de profielknoppen in de speler van het computervenster. Wordt in hoofdletters getoond.
 window-profile-label = profiel
 

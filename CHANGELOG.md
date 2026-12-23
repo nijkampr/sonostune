@@ -9,9 +9,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view (in a short window the cover shrinks and goes, and then the column scrolls): a column on the left in a wide window, a strip on top in a narrower one. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Each tab keeps its own place when you scroll.
   - Nothing was taken away. Pause everywhere is now in the menu under the room's name, and the volume limits are on the Sound tab under the profiles.
   - Tab and the arrow keys move through the tabs, and Space plays and pauses.
+  - Escape on a page under More goes back to its list, unless a question, a menu or a text box has it.
+  - In a small window with larger text the player gives way, so the page under the tabs keeps room to work in.
   - An Android tablet gets this window too. A phone held sideways keeps the phone's screens, and Playing there has the buttons and the volume in view above the system's bars.
   - The tabs look like the phone's screens: Sound, Queue, Favourites, Alarms, Sleep and Automatic use the same switches, sliders and buttons, a little smaller. Removing an alarm, a rule or a profile, and emptying the queue, ask first. A new rule is made on the Automatic tab, and the Sleep buttons wrap in a narrow window. An alarm and a rule are one line each, with the switch and Remove at the right, and the forms for a new alarm and a new rule are short. The Sleep fade by hand has two rows, fade out and fade in, with four times each. Reload and Empty the queue stand on one line, and the empty queue says you can queue a folder under More.
   - On Sound, the box for a profile's name, **Save this sound**, **Switch for a while** and **Undo** sit on one line when the window is wide enough. On Queue, the playlist name and **Save as playlist** share a line. The hover tips for Music and Speech are back.
+
+- **Rooms and More have the phone's look.** Rooms shows the rooms playing together and the other rooms, and a tap on a room controls it. A tap on this room's own row opens what you can do with it: play together with another room, leave the group, move the music here or to another room, and play a line-in. Pause everywhere is on that tab. More has a list with a page behind each row (Say something, Language, Backup, Check my system and Measure the room), and the buttons to play from this computer and the check for a new version under it.
+- **Backup on an Android tablet.** More has the phone's Backup page there, with the phone's own file picker, and a question before a restore goes away when you leave the page or the app.
 
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
 

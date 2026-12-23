@@ -229,20 +229,8 @@ window-phone-auto-off = xx: switch automatic profiles off
 window-phone-auto-on = xx: switch automatic profiles on
 # { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = xx: plays together with { $rooms }
-window-leave-group = xx: leave group
 window-leave-group-tip = xx: Play on this room's own again.
-window-join = xx: join...
-window-join-tip = xx: Play together with another room.
-window-join-note = xx: plays what that room plays. If this room is the TV's soundbar, the TV goes silent while it plays with another room. To get it back, leave the group and choose TV in the Sonos app.
-window-move = xx: move music...
-window-move-tip = xx: Move what plays here to another room. It goes on there and stops here.
-window-move-note = xx: the music, the place in it and the volume go along. A room that plays something or is in another group can't take it.
-window-line-in = xx: line-in...
 window-line-in-tip = xx: Play a line-in here (a cable plugged into a speaker).
-# { $room } is the name of a room with a line-in.
-window-line-in-other = xx: the line-in of { $room }
-window-line-in-own = xx: this room's line-in
-window-line-in-note = xx: the whole group plays it when this room leads one. A line-in can't be paused.
 
 # --- the phone's Rooms page
 # The label over the rooms that play together with the room you control.
@@ -485,6 +473,8 @@ window-audio-files = xx: audio
 window-play-folder = xx: play a folder
 window-play-folder-tip = xx: Play every song in a folder, one after another.
 window-drop-hint = xx: or drop a file, folder or playlist
+window-more-play = xx: play from this computer
+window-more-version = xx: new version
 window-link-hint = xx: paste a radio stream or audio link (http:// or https://)
 window-play-link = xx: play link
 window-play-link-tip = xx: Play a web radio stream or an audio link on this speaker. The speaker plays it from the internet.
@@ -3731,9 +3721,7 @@ everywhere-some-failed = xx: Not every room was paused. Check the rooms named ab
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-paused-cant-read = xx: can't read { $file } ({ $why }). Resume can't tell which rooms were paused. Delete that file, then start those rooms from the Sonos app or the window.
 
-window-pause-everywhere = xx: pause everywhere
 window-pause-everywhere-tip = xx: Pauses every room that is playing. Rooms that play the TV are left alone.
-window-resume-everywhere = xx: resume what I paused
 window-resume-everywhere-tip = xx: Starts again the rooms that "pause everywhere" paused. A room you started or changed since is left alone.
 
 everywhere-some-failed-resume = xx: Not every room was started again. Check the rooms named above, then run it again.
@@ -4113,14 +4101,15 @@ window-put-back = xx: restore a backup
 window-put-back-tip = xx: Put a backup file back. You see what would change first, and nothing changes until you say yes.
 window-backup-title = xx: Pick the folder for the backup
 window-put-back-title = xx: Pick a backup file
+# The first lines of the backup page on the computer: what a backup is.
+window-backup-computer-intro = xx: A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You pick the folder. A backup made on another device works here too, and the other way round.
 
-# Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
-window-language = xx: language
 window-language-auto = xx: this computer's language
-window-language-auto-tip = xx: Use the language this computer is set to. If you picked a language before, this goes back to following the computer.
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = xx: Saved. Close sonostune and open it again to read it in { $language }.
 window-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this computer.
+# The line on the language page of the computer's window.
+window-language-hint = xx: Pick the language. It takes effect the next time sonostune starts.
 window-restore-title = xx: Put this back?
 window-restore-yes = xx: put back
 window-restore-no = xx: cancel
@@ -4822,8 +4811,6 @@ soft-log-interrupted = xx: An alarm started in { $room } while music was playing
 
 # --- say something or play a sound in the rooms
 
-window-section-announce = xx: say something
-window-announce-hint = xx: Type what the speaker should say, or play a sound file. The music comes back afterwards.
 window-announce-text-hint = xx: Your message
 window-announce-say = xx: say it
 # Shown on the greyed out say button when no words are typed yet.
@@ -5382,8 +5369,13 @@ window-phone-language-hint = xx: Pick the language. It takes effect the next tim
 # The check page on the phone when the check did not finish.
 window-phone-check-failed = xx: The check did not finish. Go back, then open Check my system again.
 
-# The line over the report on the check page of the phone.
-window-phone-check-hint = xx: This is what would be copied. Nothing leaves this phone until you choose "copy report".
+# The line over the report on the check page.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-check-hint = { $device ->
+    [computer] xx: This is what would be copied. Nothing leaves this computer until you choose "copy report".
+    [tablet] xx: This is what would be copied. Nothing leaves this tablet until you choose "copy report".
+   *[phone] xx: This is what would be copied. Nothing leaves this phone until you choose "copy report".
+  }
 
 # The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
 window-phone-say-loud-here = xx: This plays out loud in { $room }.
@@ -5398,7 +5390,12 @@ window-phone-say-hint = xx: Type what the speaker should say. Nothing plays unti
 window-phone-say-where = xx: where
 
 # The say something page on a device that has no voice to read a message with.
-window-phone-say-no-voice = xx: This phone has no voice to read a message with. Install a text to speech app from your app store (Speech Services by Google is a common one) and this page works. Nothing here plays or changes.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-say-no-voice = { $device ->
+    [computer] xx: This computer has no voice program sonostune can use, so "say it" stays off. Record your message as an audio file and choose "play a sound" to play it. Nothing is played or changed until you do.
+    [tablet] xx: This tablet has no voice to read a message with. Install a text to speech app from your app store (Speech Services by Google is a common one) and this page works. Nothing here plays or changes.
+   *[phone] xx: This phone has no voice to read a message with. Install a text to speech app from your app store (Speech Services by Google is a common one) and this page works. Nothing here plays or changes.
+  }
 
 # The seats page and the blind test page in the demo, which has no measurements and plays no test.
 window-phone-demo-no-measuring = xx: The demo has no measurements and no blind test. With a real speaker, they are here.
@@ -5486,8 +5483,6 @@ window-room-menu-switch = xx: Switch room
 window-room-menu-rooms = xx: Rooms and groups
 window-room-menu-pause = xx: Pause everywhere
 window-room-menu-resume = xx: Resume what I paused
-# Shown on the Rooms tab of the computer's window when there is no other room to group with or move to.
-window-rooms-tab-alone = xx: There is no other room to group with. Rooms you can group with or move to show up here.
 # The small label above the profile buttons in the computer's player. Shown in capitals.
 window-profile-label = xx: profile
 

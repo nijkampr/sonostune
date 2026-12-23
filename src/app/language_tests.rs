@@ -1489,6 +1489,6 @@ fn the_phones_voice_says_everything_in_the_language() {
         assert!(marked(&said(&FakePhoneVoice::new(&[Progress::NoVoiceData]), false)));
         assert!(marked(&said(&FakePhoneVoice::new(&[Progress::Failed]), false)));
         assert!(marked(&said(&FakePhoneVoice::new(&[Progress::Working]), true)));
-        assert!(marked(&crate::i18n::msg!("window-phone-say-no-voice")));
+        assert!(marked(&crate::i18n::msg!("window-phone-say-no-voice", device = "phone")));
     });
 }
