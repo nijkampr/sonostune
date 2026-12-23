@@ -66,6 +66,11 @@ impl House {
         Err(Coded::boxed(Code::PartlyDone, format!("{said}\n{}\n{}", taken.problems.join("\n"), msg!("backup-some-missing"))))
     }
 
+    /// Read every room and make the text of a backup file for the phone's picker. Nothing is written.
+    pub fn make_for_phone(&self) -> R<crate::app::phone_backup::Made> {
+        crate::app::phone_backup::make(&self.rooms(), self.clock()?, &FileStore::open(), unix_now())
+    }
+
     /// Say what putting a backup back would change. Nothing is written.
     pub fn plan(&self, b: &Backup) -> R<Plan> {
         Ok(backup::plan(b, &self.rooms(), self.clock()?, &FileStore::open()))

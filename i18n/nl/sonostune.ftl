@@ -5644,5 +5644,5 @@ phone-backup-empty = Dat bestand is leeg, dus het is geen back-up. Kies de back-
 # Said when the chosen file is not a backup of ours.
 phone-backup-not-ours = Dat bestand is geen sonostune-back-up. Kies het bestand dat je met "bewaar een back-up" hebt bewaard, of bewaar een nieuwe.
 
-# Said when the person left the app while the question was open or the file was being read, so the question went away.
-window-phone-backup-left = Je hebt de app verlaten voordat je ja zei, dus er is niets veranderd. Kies het bestand opnieuw.
+# Said when the person left the page or the app while the question was open, so the question went away.
+window-phone-backup-left = Je bent weggegaan voordat je ja zei, dus er is niets veranderd. Kies het bestand opnieuw.

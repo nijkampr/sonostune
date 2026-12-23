@@ -5566,5 +5566,5 @@ phone-backup-empty = That file is empty, so it is not a backup. Pick the backup 
 # Said when the chosen file is not a backup of ours.
 phone-backup-not-ours = That file isn't a sonostune backup. Pick the file you saved with "save a backup", or save a new one.
 
-# Said when the person left the app while the question was open or the file was being read, so the question went away.
-window-phone-backup-left = You left the app before you said yes, so nothing was changed. Pick the file again.
+# Said when the person left the page or the app while the question was open, so the question went away.
+window-phone-backup-left = You left before you said yes, so nothing was changed. Pick the file again.

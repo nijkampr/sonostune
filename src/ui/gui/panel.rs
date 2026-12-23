@@ -37,6 +37,7 @@ use super::transitions;
 use super::strip::{Chip, Strip};
 use super::keys;
 
+mod backup_flow;
 mod phone_pages;
 use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
@@ -142,6 +143,10 @@ enum Cmd {
     BackUp(PathBuf),
     /// Read this backup file and show what putting it back would change. Nothing is written.
     PlanRestore(PathBuf),
+    /// The text of a backup the phone's file picker gave: make the list of what it would change. Nothing is written.
+    PlanRestoreText(String),
+    /// Read every room and open the phone's picker to save the backup. Nothing is written by us.
+    PhoneBackUp,
     /// Write a plan the person agreed to, for the rooms it was made with.
     PutBack(Vec<Player>, Plan, Arc<crate::app::backup::Stopper>),
     /// The change, and whether to keep an undo step first.
@@ -221,7 +226,11 @@ struct RestoreAsk {
 
 /// Read a backup file and the rooms, and give the preview to the window to ask about. Nothing is written.
 fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk>) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let saved = read_backup(path)?;
+    plan_restore_from(sp, read_backup(path)?, ask)
+}
+
+/// The same for a backup that was read already (the phone reads its own files).
+fn plan_restore_from(sp: &dyn Device, saved: crate::domain::backup::Backup, ask: &Sender<RestoreAsk>) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let players = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
     let plan = House::new(players.clone()).plan(&saved)?;
     if let Some(why) = plan.refused() {
@@ -907,6 +916,8 @@ pub struct Session {
     session_asking: Option<SessionAsk>,
     /// The worker shows what a restore would change here; the dialog answers with a command.
     restore_rx: Receiver<RestoreAsk>,
+    /// The backup page of the phone: the picker, what waits for it, and what the worker handed over.
+    backup: backup_flow::Flow,
     restoring: Option<RestoreAsk>,
     status: Option<Status>,
     strip: Strip,
@@ -1172,6 +1183,8 @@ impl Session {
         let (ask_tx, ask_rx) = channel::<QueueAsk>();
         let (session_tx, session_rx) = channel::<SessionAsk>();
         let (restore_tx, restore_rx) = channel::<RestoreAsk>();
+        let backup = backup_flow::Flow::new();
+        let backup_tx = backup.sender();
         let (state_tx, state_rx) = channel();
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
@@ -1426,6 +1439,8 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
                         Cmd::PlanRestore(path) => plan_restore(&*sp, &path, &restore_tx),
+                        Cmd::PhoneBackUp => backup_flow::make_and_pick(&*sp, &backup_tx),
+                        Cmd::PlanRestoreText(text) => backup_flow::plan_picked(&*sp, &text, &restore_tx, &backup_tx),
                         Cmd::PutBack(players, plan, stop) => {
                             // a measurement may have started since the dialog came up: it owns the room. The stopper
                             // checks again before every step, and closing the window presses it.
@@ -1560,6 +1575,7 @@ impl Session {
             session_rx,
             session_asking: None,
             restore_rx,
+            backup,
             restoring: None,
             status: None,
             strip,
@@ -2343,6 +2359,7 @@ impl Session {
         if self.looks.iter().any(|l| l == "lost") && self.state.is_some() {
             self.lost.get_or_insert(super::Trouble { why: "the speaker is not there".into(), upnp_off: false, not_found: false, details: None });
         }
+        self.for_a_picture_backup();
         self.strip.for_a_picture(&self.looks);
         self.queue_panel.for_a_picture(&self.looks);
         self.alarms.for_a_picture(&self.looks);
@@ -3020,6 +3037,10 @@ impl Session {
                 }
                 Part::CheckReport => {
                     self.phone_check(ui);
+                    ui.response()
+                }
+                Part::BackupPage => {
+                    self.phone_backup(ui);
                     ui.response()
                 }
                 // the form may be dimmed, but a running announcement can always be stopped: only the button that starts one is held back
@@ -4796,6 +4817,11 @@ impl Session {
 
     /// What a restore would change, and the question. Nothing is written until the answer is yes.
     fn restore_dialog(&mut self, ctx: &egui::Context, busy: bool) {
+        self.backup_frame(ctx);
+        // on the phone the question is on the Backup page, not in a window over it
+        if phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone {
+            return;
+        }
         let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
         let reason = restore_disabled_reason(refusal, self.restoring());
         let Some(ask) = &self.restoring else { return };
@@ -4820,6 +4846,12 @@ impl Session {
                 ui.add(egui::Label::new(RichText::new(why.as_str()).color(ACCENT)).wrap());
             }
         });
+        self.answer_restore(answer);
+    }
+
+    /// The answer to the question about a restore: no drops it, yes starts the restore when nothing forbids it. The window's dialog and the phone's
+    /// Backup page both come here.
+    fn answer_restore(&mut self, answer: Option<bool>) {
         // checked again at the click: the rules may have started while the preview was open. The preview stays.
         let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
         match (answer, refusal) {

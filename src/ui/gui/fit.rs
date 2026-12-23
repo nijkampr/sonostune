@@ -19,7 +19,7 @@ use crate::i18n::{msg, tests::in_language};
 
 const CHILD: &str = "SONOSTUNE_FIT_CHILD";
 
-const SCREENS: [Screen; 15] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure, Screen::Language, Screen::Check, Screen::Say, Screen::Seats, Screen::Blind];
+const SCREENS: [Screen; 16] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure, Screen::Language, Screen::Check, Screen::Say, Screen::Seats, Screen::Blind, Screen::Backup];
 
 const LONG: &str = "A name that goes on and on and on and then some more, much longer than any screen";
 
@@ -453,7 +453,7 @@ fn anchor(screen: Screen) -> String {
         Screen::Sound => msg!("window-section-eq").to_uppercase(),
         Screen::Sleep => "15 MIN".into(),
         Screen::More => msg!("window-phone-group-speaker").to_uppercase(),
-        Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Say | Screen::Seats | Screen::Blind => screen.title().to_uppercase(),
+        Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Say | Screen::Seats | Screen::Blind | Screen::Backup => screen.title().to_uppercase(),
         Screen::Queue => "The Lantern Club".into(),
     }
 }
