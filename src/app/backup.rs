@@ -650,6 +650,8 @@ fn room_at<'a>(rooms: &[&'a dyn Speaker], index: usize) -> R<&'a dyn Speaker> {
 pub struct Stopper {
     /// Set while something else owns the rooms (a measurement): nothing is written then, and what was is put back.
     block: Option<std::sync::Arc<AtomicBool>>,
+    /// Set when the person leaves the app (the phone): the same as a stop, with its own words.
+    left: Option<std::sync::Arc<AtomicBool>>,
     stop: AtomicBool,
     presses: AtomicU8,
     wrote: AtomicBool,
@@ -685,6 +687,17 @@ impl Stopper {
     /// A stopper that also holds still while `flag` is set, checked before every step.
     pub fn blocked_by(flag: std::sync::Arc<AtomicBool>) -> Stopper {
         Stopper { block: Some(flag), ..Stopper::default() }
+    }
+
+    /// The same stopper, which also stops when `flag` is set (the person left the app, see `leave.rs`): nothing more is written, and what was
+    /// is put back.
+    pub fn left_by(mut self, flag: std::sync::Arc<AtomicBool>) -> Stopper {
+        self.left = Some(flag);
+        self
+    }
+
+    pub(crate) fn left(&self) -> bool {
+        self.left.as_ref().is_some_and(|f| f.load(Ordering::SeqCst))
     }
 
     pub(crate) fn blocked(&self) -> bool {
@@ -804,6 +817,8 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         stop.note_write();
         let outcome: R<Option<Undo>> = if stop.stopped() {
             Err(msg!("backup-stopped").into())
+        } else if stop.left() {
+            Err(msg!("backup-left").into())
         } else if stop.blocked() {
             Err(msg!("backup-blocked").into())
         } else {
@@ -1477,6 +1492,34 @@ mod tests {
         // not blocked: it goes through
         flag.store(false, std::sync::atomic::Ordering::SeqCst);
         assert!(apply(&p, &rooms, &l, &store, &Stopper::blocked_by(flag)).is_ok());
+    }
+
+    #[test]
+    fn a_restore_whose_person_left_the_app_writes_nothing_more_and_puts_back_what_it_wrote() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let was = (l.state().sound(), k.state().sound());
+        let p = plan(&b, &rooms, &l, &store);
+        // left before the first write
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let report = apply(&p, &rooms, &l, &store, &Stopper::blocked_by(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))).left_by(flag.clone()));
+        assert!(!report.is_ok() && report.text().contains("You left the app"), "{}", report.text());
+        assert_eq!((l.state().sound(), k.state().sound()), was);
+        assert!(l.writes().is_empty() && store.saved_profiles().is_empty() && store.load_pins().unwrap().is_empty());
+        // left after the first write: what was written is put back
+        let after = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let set = after.clone();
+        l.on_write(move || set.store(true, std::sync::atomic::Ordering::SeqCst));
+        let report = apply(&p, &rooms, &l, &store, &Stopper::default().left_by(after));
+        assert!(!report.is_ok() && report.text().contains("You left the app"), "{}", report.text());
+        assert!(!l.writes().is_empty(), "something was written before the person left");
+        assert_eq!((l.state().sound(), k.state().sound()), was, "everything written was put back");
+        assert!(store.saved_profiles().is_empty() && store.load_pins().unwrap().is_empty() && store.load_auto().unwrap().rules.is_empty());
+        // not left: it goes through
+        flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        l.on_write(|| {});
+        assert!(apply(&p, &rooms, &l, &store, &Stopper::default().left_by(flag)).is_ok());
     }
 
     #[test]

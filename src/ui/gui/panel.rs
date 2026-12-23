@@ -498,14 +498,19 @@ struct QueueAsk {
 struct Busy {
     measuring: Arc<AtomicBool>,
     restoring: Arc<AtomicBool>,
+    /// Set when the person leaves the app (the phone's stop callback, see `app/leave.rs`) while a restore runs: it stops and puts back.
+    left: Arc<AtomicBool>,
+    /// A restore that runs is told to the registry of `leave.rs`, so `Bridge.windowStopped` reaches it even while the loop is not turning.
+    registered: Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>,
 }
 
-/// Clears the restoring flag when dropped, so a worker that panics can't leave it set.
-struct RestoreDone(Arc<AtomicBool>);
+/// Clears the restoring flag when dropped, so a worker that panics can't leave it set. A restore that is over is no longer for `leave` to wait for.
+struct RestoreDone(Arc<AtomicBool>, Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>);
 
 impl Drop for RestoreDone {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 }
 
@@ -526,15 +531,19 @@ impl Busy {
     /// A restore is sent to the worker: its stopper holds still while a measurement runs.
     fn begin_restore(&self) -> Arc<crate::app::backup::Stopper> {
         self.restoring.store(true, Ordering::SeqCst);
-        Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring.clone()))
+        self.left.store(false, Ordering::SeqCst);
+        // before the worker starts: a leave that comes straight after the press still finds it
+        *self.registered.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::app::leave::global().register(&self.left));
+        Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring.clone()).left_by(self.left.clone()))
     }
 
     fn restore_ended(&self) {
         self.restoring.store(false, Ordering::SeqCst);
+        self.registered.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 
     fn restore_done(&self) -> RestoreDone {
-        RestoreDone(self.restoring.clone())
+        RestoreDone(self.restoring.clone(), self.registered.clone())
     }
 }
 
@@ -5886,6 +5895,30 @@ mod tests {
             panic!("the worker died");
         }));
         assert!(caught.is_err() && !busy.restoring());
+    }
+
+    #[test]
+    fn a_restore_that_runs_is_told_to_leave_and_stops_when_the_person_leaves_the_app() {
+        let busy = Busy::default();
+        let stop = busy.begin_restore();
+        assert!(busy.registered.lock().unwrap().is_some(), "leaving the app finds it");
+        assert!(!stop.left() && !stop.blocked());
+        // what the phone's stop callback does to every registered flag
+        busy.left.store(true, Ordering::SeqCst);
+        assert!(stop.left(), "the restore stops and puts back");
+        assert!(!stop.blocked(), "it is not a measurement");
+        // the worker is done: it is no longer waited for, also after a panic
+        let b = busy.clone();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _done = b.restore_done();
+            panic!("the worker died");
+        }));
+        assert!(busy.registered.lock().unwrap().is_none() && !busy.restoring());
+        // the next restore starts clean
+        let next = busy.begin_restore();
+        assert!(!next.left());
+        busy.restore_ended();
+        assert!(busy.registered.lock().unwrap().is_none());
     }
 
     #[test]

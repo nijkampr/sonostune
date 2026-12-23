@@ -95,6 +95,8 @@ pub struct FakeSpeaker {
     software: Mutex<Option<String>>,
     fail_all_writes: AtomicBool,
     fail_writes_of: Mutex<Vec<Setting>>,
+    /// Called at the start of every write: a test uses it to do something while a restore is in the middle.
+    on_write: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// The next write of this setting takes effect and then answers with an error (once).
     fail_after_write: Mutex<Option<Setting>>,
     /// The next write of this setting takes effect and then panics (once).
@@ -317,6 +319,7 @@ impl FakeSpeaker {
             software: Mutex::new(None),
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
+            on_write: Mutex::new(None),
             fail_after_write: Mutex::new(None),
             panic_after_write: Mutex::new(None),
             queue: Mutex::new(Vec::new()),
@@ -746,6 +749,11 @@ impl FakeSpeaker {
     pub fn fail_after_writing(&self, setting: Setting) {
         *self.fail_after_write.lock().unwrap() = Some(setting);
     }
+    /// Run this at the start of every write from now on.
+    pub fn on_write(&self, f: impl Fn() + Send + 'static) {
+        *self.on_write.lock().unwrap() = Some(Box::new(f));
+    }
+
     pub fn fail_writes_of(&self, setting: Setting) {
         self.fail_writes_of.lock().unwrap().push(setting);
     }
@@ -989,6 +997,9 @@ impl Speaker for FakeSpeaker {
         Ok(st)
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        if let Some(f) = self.on_write.lock().unwrap().as_ref() {
+            f();
+        }
         let _running = (setting == Setting::Volume).then(|| self.running());
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_writes_of.lock().unwrap().contains(&setting) {

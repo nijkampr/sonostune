@@ -4105,6 +4105,8 @@ backup-nothing-restorable = Geen enkele kamer in deze back-up is bruikbaar, dus 
 backup-stopped = Je hebt het terugzetten gestopt.
 # Said when a measurement started while a restore was running. The speakers belong to the measurement then.
 backup-blocked = Er begon een meting, dus het terugzetten stopte. Wat geschreven was, wordt teruggezet.
+# Said when the person left the app (the phone) while a restore ran. Like backup-blocked, for another reason.
+backup-left = Je hebt de app verlaten, dus het terugzetten is gestopt. Wat al was geschreven, wordt teruggezet.
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = Automatische profielen hebben het geluid van { $room } veranderd en nog niet teruggezet. Zet de automatische profielen uit, wacht tot het geluid terug is en zet dan de back-up terug.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.

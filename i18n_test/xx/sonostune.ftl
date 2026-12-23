@@ -4100,6 +4100,8 @@ backup-nothing-restorable = xx: None of the rooms in this backup can be used, so
 backup-stopped = xx: You stopped the restore.
 # Said when a measurement started while a restore was running. The speakers belong to the measurement then.
 backup-blocked = xx: A measurement started, so the restore stopped. What was written is put back.
+# Said when the person left the app (the phone) while a restore ran. Like backup-blocked, for another reason.
+backup-left = xx: You left the app, so the restore stopped. What was written is put back.
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = xx: Automatic profiles have changed the sound of { $room } and have not put it back yet. Turn automatic profiles off, wait until the sound is back, then put the backup back.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
