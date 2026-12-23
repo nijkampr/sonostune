@@ -403,6 +403,22 @@ fn go_on_with(then: Then) -> Option<Cmd> {
     }
 }
 
+/// The room menu's "Pause everywhere" and, while some rooms wait for it, "Resume what I paused". Which was pressed, if any. The demo has one
+/// room: it has neither.
+fn room_menu_everywhere(ui: &mut egui::Ui, blocked: bool, demo: bool, paused_any: bool) -> Option<Cmd> {
+    if demo {
+        return None;
+    }
+    let mut cmd = None;
+    if ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-pause"))).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
+        cmd = Some(Cmd::PauseAll);
+    }
+    if paused_any && ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-resume"))).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
+        cmd = Some(Cmd::ResumeAll);
+    }
+    cmd
+}
+
 /// What a press on the Rooms page sets going, in the order it is sent.
 struct RoomsDo {
     cmds: Vec<Cmd>,
@@ -2943,15 +2959,7 @@ impl Session {
                 if ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-rooms"))).clicked() {
                     self.desk_pick(dk::Tab::Rooms);
                 }
-                // the demo has one room: no pause everywhere
-                if !crate::adapters::demo::active() {
-                    if ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-pause"))).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
-                        cmd = Some(Cmd::PauseAll);
-                    }
-                    if self.paused_any.load(Ordering::SeqCst) && ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-resume"))).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
-                        cmd = Some(Cmd::ResumeAll);
-                    }
-                }
+                cmd = room_menu_everywhere(ui, blocked, crate::adapters::demo::active(), self.paused_any.load(Ordering::SeqCst));
             });
             if let Some(cmd) = cmd {
                 self.send(cmd);
@@ -3016,8 +3024,11 @@ impl Session {
 
     /// Open a tab. The parts that fold away start open the first time the tab is drawn after this (see `desk_page`): the tab is their page.
     fn desk_pick(&mut self, tab: super::desktop::Tab) {
-        self.desk_tab = tab;
-        self.desk_opened = None;
+        // (the tab that is open already keeps the parts the person folded)
+        if tab != self.desk_tab {
+            self.desk_tab = tab;
+            self.desk_opened = None;
+        }
     }
 
     /// What one tab shows, from what the window showed on its single page before.
@@ -5753,6 +5764,37 @@ mod tests {
         assert!(!keys_ours(false, false, false, false), "no speaker shown");
         assert!(!keys_ours(true, true, false, false), "the window closes");
         assert!(!keys_ours(true, false, true, false), "a measurement plays");
+    }
+
+    /// The room menu's two entries each send their own command, and the demo and a busy speaker have none.
+    #[test]
+    fn the_room_menu_sends_pause_everywhere_and_resume_each_as_its_own_command() {
+        use super::super::phone::narrow;
+        // (demo, paused_any, busy): what a tap on each button that is there sends
+        let taps = |demo: bool, paused: bool, blocked: bool| -> Vec<Option<&'static str>> {
+            let window = narrow::Window::new();
+            let shown = window.frame(vec![], &mut |ui| {
+                room_menu_everywhere(ui, blocked, demo, paused);
+            });
+            shown.pressable.iter().map(|r| {
+                let mut sent = None;
+                let mut draw = |ui: &mut egui::Ui| {
+                    if let Some(cmd) = room_menu_everywhere(ui, blocked, demo, paused) {
+                        sent = Some(match cmd {
+                            Cmd::PauseAll => "pause",
+                            Cmd::ResumeAll => "resume",
+                            _ => "other",
+                        });
+                    }
+                };
+                window.tap(r.center(), &mut draw);
+                sent
+            }).collect()
+        };
+        assert_eq!(taps(false, false, false), vec![Some("pause")], "Pause everywhere is there, and Resume only when some rooms wait");
+        assert_eq!(taps(false, true, false), vec![Some("pause"), Some("resume")], "each sends its own command");
+        assert_eq!(taps(true, true, false), Vec::<Option<&str>>::new(), "the demo has one room");
+        assert!(taps(false, true, true).iter().all(|s| s.is_none()), "nothing is sent while the speaker is busy");
     }
 
     /// A slider, two step buttons and a profile button, as the volume and profile sections draw them: what a tap

@@ -31,12 +31,24 @@ fn nothing_is_drawn_past_the_right_edge_of_any_screen_in_any_language_or_size() 
     in_a_copy_of_the_program("nothing_is_drawn_past_the_right_edge_of_any_screen_in_any_language_or_size", every_screen);
 }
 
+/// A test's name as a word a folder can have on every system: only letters, digits, "-" and "_", the rest "-".
+fn folder_word(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect()
+}
+
+#[test]
+fn a_folder_word_has_only_letters_digits_dashes_and_underscores() {
+    assert_eq!(folder_word("desk::a_b-c"), "desk--a_b-c");
+    assert_eq!(folder_word("x:y*z?\\/ é"), "x-y-z-----");
+}
+
 /// Run `body` in a copy of the test program of its own (the demo is a switch for the whole process), or, in that copy, run it here.
 fn in_a_copy_of_the_program(test: &str, body: fn()) {
     if std::env::var_os(CHILD).is_some() {
         return body();
     }
-    let dir = std::env::temp_dir().join(format!("sonostune-fit-{}-{test}", std::process::id()));
+    // Windows does not allow a ":" (from "desk::...") or most other marks in a folder name.
+    let dir = std::env::temp_dir().join(format!("sonostune-fit-{}-{}", std::process::id(), folder_word(test)));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let name = module_path!().split_once("::").map(|(_, rest)| rest).unwrap();
@@ -3768,6 +3780,151 @@ mod desk {
                 frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
             }
             assert!(has(&frame, &play), "Space paused: {}", frame.text);
+        });
+    }
+
+    /// The pause button's label shows what the speaker does: "pause" while it plays.
+    fn plays(frame: &narrow::Frame) -> bool {
+        let pause = msg!("window-strip-pause");
+        frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&pause)))
+    }
+
+    /// Frames for `ms` milliseconds, so what a press set going has time to show.
+    fn wait(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), ms: u64) -> narrow::Frame {
+        let until = Instant::now() + Duration::from_millis(ms);
+        let mut frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+        while Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+        }
+        frame
+    }
+
+    fn space_with_a_letter_typed(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32)) -> narrow::Frame {
+        let space = |pressed| egui::Event::Key { key: egui::Key::Space, physical_key: Some(egui::Key::Space), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        window.frame_in(points.0, points.1, vec![space(true), egui::Event::Text(" ".into()), space(false)], &mut |ui| app.draw(ui));
+        wait(window, app, points, 600)
+    }
+
+    #[test]
+    fn space_is_a_space_in_a_text_box_and_does_not_pause() {
+        in_a_copy_of_the_program("desk::space_is_a_space_in_a_text_box_and_does_not_pause", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 1000.0, 1.0));
+            session_of(&mut app).open_tab(Tab::More);
+            let frame = draw(&window, &mut app, points, vec![]);
+            assert!(plays(&frame), "the demo plays: {}", frame.text);
+            let boxes: Vec<_> = frame.nodes.iter().filter(|n| n.role() == Role::TextInput).collect();
+            assert!(!boxes.is_empty(), "More has a text box: {}", frame.text);
+            let at = centre(boxes[0]);
+            tap_at(&window, &mut app, points, at);
+            window.frame_in(points.0, points.1, vec![egui::Event::Text("a".into())], &mut |ui| app.draw(ui));
+            let frame = space_with_a_letter_typed(&window, &mut app, points);
+            assert!(plays(&frame), "Space in a text box does not pause: {}", frame.text);
+            let typed = frame.nodes.iter().filter(|n| n.role() == Role::TextInput).filter_map(|n| n.value()).any(|v| v == "a ");
+            assert!(typed, "the space was typed: {:?}", frame.nodes.iter().filter(|n| n.role() == Role::TextInput).map(|n| n.value()).collect::<Vec<_>>());
+        });
+    }
+
+    #[test]
+    fn space_does_nothing_while_measuring_or_announcing() {
+        in_a_copy_of_the_program("desk::space_does_nothing_while_measuring_or_announcing", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let frame = draw(&window, &mut app, points, vec![]);
+            assert!(plays(&frame), "the demo plays");
+            session_of(&mut app).pretend_announcing(true);
+            let frame = key(&window, &mut app, points, egui::Key::Space);
+            let frame = wait(&window, &mut app, points, 600).text.len().max(frame.text.len());
+            let _ = frame;
+            session_of(&mut app).pretend_announcing(false);
+            let frame = wait(&window, &mut app, points, 100);
+            assert!(plays(&frame), "Space while an announcement runs paused nothing: {}", frame.text);
+            session_of(&mut app).pretend_measuring(true);
+            key(&window, &mut app, points, egui::Key::Space);
+            wait(&window, &mut app, points, 600);
+            session_of(&mut app).pretend_measuring(false);
+            let frame = wait(&window, &mut app, points, 100);
+            assert!(plays(&frame), "Space while measuring paused nothing: {}", frame.text);
+        });
+    }
+
+    #[test]
+    fn a_click_on_a_tab_while_measuring_leaves_the_open_tab() {
+        in_a_copy_of_the_program("desk::a_click_on_a_tab_while_measuring_leaves_the_open_tab", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            session_of(&mut app).pretend_measuring(true);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let queue = tabs(&frame).into_iter().find(|n| n.label() == Some(Tab::Queue.name().as_str())).map(centre).expect("the Queue tab");
+            tap_at(&window, &mut app, points, queue);
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::Sound, "the tabs wait while the speaker is busy");
+            session_of(&mut app).pretend_measuring(false);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let queue = tabs(&frame).into_iter().find(|n| n.label() == Some(Tab::Queue.name().as_str())).map(centre).expect("the Queue tab");
+            tap_at(&window, &mut app, points, queue);
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::Queue, "and work again after");
+        });
+    }
+
+    #[test]
+    fn a_click_on_the_open_tab_keeps_the_parts_that_were_folded() {
+        in_a_copy_of_the_program("desk::a_click_on_the_open_tab_keeps_the_parts_that_were_folded", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Queue);
+            let frame = draw(&window, &mut app, points, vec![]);
+            assert!(super::super::theme::is_open(window.context(), "history"), "the tab opens its parts the first time");
+            super::super::theme::set_open(window.context(), "history", false);
+            let queue = tabs(&frame).into_iter().find(|n| n.label() == Some(Tab::Queue.name().as_str())).map(centre).unwrap();
+            tap_at(&window, &mut app, points, queue);
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::Queue);
+            assert!(!super::super::theme::is_open(window.context(), "history"), "a click on the tab that is open does not open what was closed");
+            // another tab and back opens them again
+            session_of(&mut app).open_tab(Tab::Sound);
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).open_tab(Tab::Queue);
+            draw(&window, &mut app, points, vec![]);
+            assert!(super::super::theme::is_open(window.context(), "history"), "coming back to the tab opens its parts");
+        });
+    }
+
+    #[test]
+    fn an_arrow_key_from_outside_the_row_does_not_open_a_tab() {
+        in_a_copy_of_the_program("desk::an_arrow_key_from_outside_the_row_does_not_open_a_tab", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let names: Vec<String> = Tab::ALL.iter().map(|t| t.name()).collect();
+            let mut landed_on_another = 0;
+            for size in [(1000.0, 720.0, 1.0), (640.0, 860.0, 1.0)] {
+                let (window, points) = window_for(size);
+                for open in [Tab::Sound, Tab::Automatic, Tab::More] {
+                    session_of(&mut app).open_tab(open);
+                    draw(&window, &mut app, points, vec![]);
+                    for _ in 0..40 {
+                        let frame = key(&window, &mut app, points, egui::Key::Tab);
+                        if label_of(&frame, window.focus()).is_some_and(|l| names.iter().any(|n| n == l)) {
+                            continue;
+                        }
+                        for arrow in [egui::Key::ArrowRight, egui::Key::ArrowDown, egui::Key::ArrowLeft, egui::Key::ArrowUp] {
+                            let frame = key(&window, &mut app, points, arrow);
+                            let on = label_of(&frame, window.focus());
+                            landed_on_another += on.is_some_and(|l| names.iter().any(|n| n == l) && l != open.name()) as usize;
+                            assert_eq!(session_of(&mut app).desk_tab(), open, "{arrow:?} moved the focus to {on:?} and opened it at {size:?}");
+                            // (from a tab, the next arrow is in the row)
+                            if on.is_some_and(|l| names.iter().any(|n| n == l)) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(landed_on_another > 0, "an arrow key moved the focus onto a tab that is not open, so the test tests something");
         });
     }
 
