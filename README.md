@@ -126,7 +126,7 @@ All of it is in [Troubleshooting](docs/troubleshooting.md).
 - [Safety, backups and your files](docs/safety.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Scripts and home automation](docs/scripts.md) (`--json` and the stream of changes)
-- [The phone (Android test build)](docs/phone.md). There is no phone app to install yet. The test build has been used on one real phone so far, and runs in an Android emulator after every change.
+- [The phone (Android test build)](docs/phone.md). There is no phone app to install yet. The test build has been used on one real phone so far, and runs in an Android emulator after every push to main.
 - [Roadmap and known limitations](docs/roadmap.md)
 - Research notes: [how Trueplay stores a tuning](docs/trueplay-reverse-engineering.md)
 - [For developers](docs/developers.md), and `AGENTS.md` for working on the code

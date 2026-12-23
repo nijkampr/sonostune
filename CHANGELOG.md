@@ -4,25 +4,26 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## 0.5.1 (2026-12-23)
 
-A fix release. You can turn the sound of a muted speaker back on from sonostune, and rooms that share a name are told apart. The Android test build got a proper keyboard, a voice for **Say something** and small movements. There is still no phone app to download: see [The phone](docs/phone.md).
+Mostly fixes. You can turn the sound of a muted speaker back on from sonostune, and rooms that share a name are told apart. The Android test build got a keyboard with corrections, copy and paste, a voice for **Say something** and small movements. There is still no phone app to download: see [The phone](https://github.com/nijkampr/sonostune/blob/v0.5.1/docs/phone.md).
 
 ### On the computer and the command line
 
 - **Turn the sound back on.** When the speaker is muted, the word **muted** in the window is a button. A tap turns the sound back on at the volume the speaker has, and in a group it does that for every room.
   - Plus, or moving the volume slider, on a muted speaker sets the volume first and then turns the sound back on. Minus leaves it muted.
-  - The limit for the volume keys and a room's volume ceiling still hold. A room above its ceiling is turned down first.
+  - The limit for the volume keys and a room's volume ceiling still hold. A room above its ceiling is turned down first, and if that fails, the sound stays off.
   - Nothing unmutes by itself. Profiles, rules, `say` and measuring leave the mute as it is.
+  - While an announcement plays, a tap on **muted** says the volume is locked.
   - If the speaker refuses, the window shows muted again and says what to do.
 - **`sonostune mute` and `sonostune unmute`** are new, with `--room-only` for one room of a group and `--json` for scripts. The window has no button to mute.
-- **The setup check tells two rooms with the same name apart.** Before, it counted them as one room, so it did not notice when one of them, or its sub or surround speakers, was gone. When two rooms share a name, the message adds the address. That can be an address on your own network, so look at the report before you share it.
+- **The setup check tells two rooms with the same name apart.** Before, it counted them as one room, so it did not notice when one of them, or its sub or surround speakers, was gone. When two rooms share a name, the message adds the address. That can be an address on your own network, so look at the report before you share it. The update itself does not make the check report a room as gone or new. A speaker you rename stays the same room. A speaker you replace shows as one room gone and one new.
 - **Join, Line-in and Move in the window list both rooms when two share a name,** with the address behind the name.
 - **The demo no longer tells you to check the firewall.** `--demo` has no speaker, so there was nothing to check.
 
 ### Android test build
 
-- **The keyboard works like in other apps.** You get suggestions, corrections and swiping, and a long press on a box opens a menu with Paste, Copy, Cut and Select all. An address gets the keyboard for addresses, and a time or a number gets a number pad. The app reads the clipboard only when you tap Paste.
+- **The keyboard has suggestions and corrections, and you can copy and paste.** A long press on a box opens a menu with Paste, Copy, Cut and Select all. An address gets the keyboard for addresses, and a time or a number gets a number pad. The app reads the clipboard only when you tap Paste.
 - **Copy report and the other copy buttons** now put their text on the phone's clipboard.
-- **Enter and Done on the keyboard work.** They save a profile name and connect to an address.
+- **Enter on the keyboard works.** It saves a profile name and connects to an address.
 - **Say something works,** with the phone's own voice, in the language of the app. If the phone has no voice for that language, the page says what to install.
 - **Small movements.** Sliders and switches glide, a new screen slides in a short way, and a new cover fades in over the old one. A tap works at once, also in the middle of a movement. Nothing moves when animations are switched off on the phone.
 - **A muted room can be turned back on,** the same way as in the window.
@@ -31,7 +32,7 @@ A fix release. You can turn the sound of a muted speaker back on from sonostune,
 
 ### What was tested
 
-The Android test build was used on one real phone with real speakers, and also runs in an emulator with a made-up speaker. Mute and unmute on the command line, and the check for rooms with the same name, were tested with made-up speakers only.
+The Android test build was used on one real phone with real speakers, and also runs in an emulator with a made-up speaker. Not checked separately on a real phone: turning a muted room back on, the keyboard's Done key, the short vibration of a slider at zero, animations switched off, a screen reader, NFC tags, the microphone, the player on the lock screen and battery use. Mute and unmute on the command line, and the check for rooms with the same name, were tested with made-up speakers only.
 
 ## 0.5.0 (2026-12-16)
 
