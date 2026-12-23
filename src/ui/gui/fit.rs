@@ -5309,12 +5309,15 @@ mod desk {
                         }
                         let (window, points) = window_for((size.0, size.1, 1.0));
                         let mut first = draw(&window, &mut app, points, vec![]);
-                        // (a page that makes a report is looked at when the report is there)
-                        for _ in 0..8 {
-                            std::thread::sleep(Duration::from_millis(25));
-                            first = draw(&window, &mut app, points, vec![]);
+                        // (the Check page is looked at when its report is there; the report is made on a thread of its own)
+                        if page == Some(Screen::Check) {
+                            first = until_drawn(&window, &mut app, points, |f, _| f.text.contains(&msg!("window-phone-check-hint")));
+                        } else {
+                            for _ in 0..1 {
+                                first = draw(&window, &mut app, points, vec![]);
+                            }
                         }
-                        let page_top = first.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max);
+                                                let page_top = first.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max);
                         let page_left = if points.0 >= super::super::desktop::COLUMN_FROM { super::super::desktop::COLUMN } else { 0.0 };
                         let in_page_from = |page_top: f32, r: &egui::Rect| r.top() >= page_top - 0.5 && r.left() >= page_left - 0.5 && r.width() > 14.0;
                         let was = first.pressable.iter().filter(|r| in_page_from(page_top, r) && r.bottom() <= points.1 + 0.5).max_by(|a, b| a.bottom().total_cmp(&b.bottom())).copied();
@@ -5328,7 +5331,7 @@ mod desk {
                         // (the player above may have given room, or taken it, for the line: the page starts where the tabs end now)
                         let page_top = frame.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max);
                         let in_page = |r: &egui::Rect| in_page_from(page_top, r);
-                        let name = format!("{size:?} {tab:?} {page:?} {} {}", if offline { "offline" } else { "demo" }, if said == long { "long line" } else { "short line" });
+                                                let name = format!("{size:?} {tab:?} {page:?} {} {}", if offline { "offline" } else { "demo" }, if said == long { "long line" } else { "short line" });
                         if let Some(was) = was {
                             let still = frame.pressable.iter().any(|r| in_page(r) && (r.left() - was.left()).abs() < 0.5 && (r.width() - was.width()).abs() < 0.5 && (r.height() - was.height()).abs() < 0.5 && r.bottom() <= line_top + 0.5);
                             if !still {
