@@ -208,6 +208,7 @@ impl Announcer {
     }
 
     /// The device has a voice, or has none, for a frame (tests of the page).
+    #[cfg(test)]
     pub(super) fn pretend_voice(&mut self, on: bool) {
         self.voice = if on { || true } else { || false };
     }
