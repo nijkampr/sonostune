@@ -3655,7 +3655,7 @@ fn the_pages_of_the_phone_have_no_scroll_bar_and_still_scroll() {
 
 mod desk {
     use super::*;
-    use crate::ui::gui::desktop::Tab;
+    use crate::ui::gui::desktop::{Place, Tab};
     use egui::accesskit::Role;
 
     /// The window sizes the computer's layout is checked at: `(width, height, text size)`. 640 wide has the player as a strip, 1000 as a column; the
@@ -6290,8 +6290,10 @@ mod desk {
             let mut problems = Vec::new();
             for language in ["en", "nl"] {
                 in_language(language, || {
-                    for (size, scrolls) in [((640.0, 560.0, 1.5), true), ((640.0, 560.0, 2.0), true), ((640.0, 480.0, 1.0), true), ((640.0, 560.0, 1.0), false), ((640.0, 860.0, 1.0), false), ((1000.0, 720.0, 1.0), false)] {
+                    // (a text of 1.5 or 2 grows the layout by 1.5: 1000 wide is 667 points, still a strip, where 640 wide would be the phone's layout)
+                    for (size, place, scrolls) in [((1000.0, 560.0, 1.5), Place::Strip, true), ((1000.0, 600.0, 2.0), Place::Strip, true), ((640.0, 480.0, 1.0), Place::Strip, true), ((640.0, 560.0, 1.0), Place::Strip, false), ((640.0, 860.0, 1.0), Place::Strip, false), ((1000.0, 720.0, 1.0), Place::Column, false)] {
                         let (window, points) = window_for(size);
+                        assert_eq!((super::super::phone::shell_for(points.0), super::super::desktop::place_for(points.0)), (super::super::phone::Shell::Wide, place), "{size:?} is {} points wide: the computer's layout, with its player as asked", points.0);
                         session_of(&mut app).open_tab(Tab::Sound);
                         let frame = draw(&window, &mut app, points, vec![]);
                         let row = tabs(&frame).first().and_then(|t| t.bounds()).map(|b| b.y0 as f32);
