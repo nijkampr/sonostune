@@ -229,20 +229,8 @@ window-phone-auto-off = xx: switch automatic profiles off
 window-phone-auto-on = xx: switch automatic profiles on
 # { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = xx: plays together with { $rooms }
-window-leave-group = xx: leave group
 window-leave-group-tip = xx: Play on this room's own again.
-window-join = xx: join...
-window-join-tip = xx: Play together with another room.
-window-join-note = xx: plays what that room plays. If this room is the TV's soundbar, the TV goes silent while it plays with another room. To get it back, leave the group and choose TV in the Sonos app.
-window-move = xx: move music...
-window-move-tip = xx: Move what plays here to another room. It goes on there and stops here.
-window-move-note = xx: the music, the place in it and the volume go along. A room that plays something or is in another group can't take it.
-window-line-in = xx: line-in...
 window-line-in-tip = xx: Play a line-in here (a cable plugged into a speaker).
-# { $room } is the name of a room with a line-in.
-window-line-in-other = xx: the line-in of { $room }
-window-line-in-own = xx: this room's line-in
-window-line-in-note = xx: the whole group plays it when this room leads one. A line-in can't be paused.
 
 # --- the phone's Rooms page
 # The label over the rooms that play together with the room you control.
@@ -3731,9 +3719,7 @@ everywhere-some-failed = xx: Not every room was paused. Check the rooms named ab
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-paused-cant-read = xx: can't read { $file } ({ $why }). Resume can't tell which rooms were paused. Delete that file, then start those rooms from the Sonos app or the window.
 
-window-pause-everywhere = xx: pause everywhere
 window-pause-everywhere-tip = xx: Pauses every room that is playing. Rooms that play the TV are left alone.
-window-resume-everywhere = xx: resume what I paused
 window-resume-everywhere-tip = xx: Starts again the rooms that "pause everywhere" paused. A room you started or changed since is left alone.
 
 everywhere-some-failed-resume = xx: Not every room was started again. Check the rooms named above, then run it again.
@@ -4116,10 +4102,7 @@ window-put-back-title = xx: Pick a backup file
 # The first lines of the backup page on the computer: what a backup is.
 window-backup-computer-intro = xx: A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You pick the folder. A backup made on a phone works here, and the other way round.
 
-# Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
-window-language = xx: language
 window-language-auto = xx: this computer's language
-window-language-auto-tip = xx: Use the language this computer is set to. If you picked a language before, this goes back to following the computer.
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = xx: Saved. Close sonostune and open it again to read it in { $language }.
 window-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this computer.
@@ -4826,8 +4809,6 @@ soft-log-interrupted = xx: An alarm started in { $room } while music was playing
 
 # --- say something or play a sound in the rooms
 
-window-section-announce = xx: say something
-window-announce-hint = xx: Type what the speaker should say, or play a sound file. The music comes back afterwards.
 window-announce-text-hint = xx: Your message
 window-announce-say = xx: say it
 # Shown on the greyed out say button when no words are typed yet.
@@ -5487,8 +5468,6 @@ window-room-menu-switch = xx: Switch room
 window-room-menu-rooms = xx: Rooms and groups
 window-room-menu-pause = xx: Pause everywhere
 window-room-menu-resume = xx: Resume what I paused
-# Shown on the Rooms tab of the computer's window when there is no other room to group with or move to.
-window-rooms-tab-alone = xx: There is no other room to group with. Rooms you can group with or move to show up here.
 # The small label above the profile buttons in the computer's player. Shown in capitals.
 window-profile-label = xx: profile
 

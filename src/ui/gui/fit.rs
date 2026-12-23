@@ -4514,6 +4514,60 @@ mod desk {
         });
     }
 
+    /// The Rooms tab and every page under More, in the least windows (and a tablet's), with own profiles and long room names,
+    /// in both languages: nothing is cut, past the edge, broken in the middle of a word or on top of anything else, and the way back is in view.
+    #[test]
+    fn the_rooms_tab_and_the_pages_under_more_fit_the_least_windows_in_both_languages() {
+        in_a_copy_of_the_program("desk::the_rooms_tab_and_the_pages_under_more_fit_the_least_windows_in_both_languages", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            let own: Vec<String> = (1..=12).map(|i| format!("Own profile with a long name number {i}")).collect();
+            let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
+            let mut pages = vec![Screen::Rooms, Screen::More, Screen::Say, Screen::Language, Screen::Backup, Screen::Check];
+            if cfg!(feature = "measure") {
+                pages.extend([Screen::Measure, Screen::Seats, Screen::Blind]);
+            }
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for size in [(1000.0, 560.0, 1.0), (640.0, 560.0, 1.0), (800.0, 1280.0, 1.0), (1000.0, 560.0, 2.0)] {
+                        let (window, points) = window_for(size);
+                        for page in &pages {
+                            {
+                                let s = session_of(&mut app);
+                                s.pretend_saved(&own_refs);
+                                s.pretend_looks(&["longplayer"]);
+                                s.pretend_rooms(&["The kitchen at the back of the house with the garden doors", "Den"], &["Den"]);
+                                s.open_screen(*page);
+                                s.clear_pending();
+                            }
+                            let mut frame = draw(&window, &mut app, points, vec![]);
+                            for _ in 0..2 {
+                                session_of(&mut app).pretend_status("");
+                                session_of(&mut app).pretend_rooms(&["The kitchen at the back of the house with the garden doors", "Den"], &["Den"]);
+                                frame = draw(&window, &mut app, points, vec![]);
+                            }
+                            let what = format!("{language} {}x{} text {} page {page:?}", size.0, size.1, size.2);
+                            let strip_scrolls = points.0 < 900.0 && points.1 <= 560.0;
+                            if let Some(p) = narrow::off_the_edge(&frame)
+                                .or_else(|| narrow::cut_label(&frame, points.0).filter(|p| !p.contains("A very long title") && !p.contains("An artist with a long name") && !p.contains("Own profile")))
+                                // (the player's buttons for your own profiles are a fixed width and end a long name with "...", on every tab)
+                                .or_else(|| narrow::broken_line(&frame).filter(|p| !p.contains("REMASTER"))).or_else(|| narrow::overlap(&frame).filter(|_| !strip_scrolls)) {
+                                problems.push(format!("{what}: {p}"));
+                            }
+                            // a page under More has its way back in view
+                            if !matches!(page, Screen::Rooms | Screen::More) && named_at(&frame, &page.back_to().and_then(|b| b.back_name()).unwrap_or_else(|| msg!("window-phone-back-to-more"))).is_none() {
+                                problems.push(format!("{what}: no way back in view"));
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
     /// An Android tablet has the computer's window and the phone's file picker: More offers the phone's Backup page, with its question; the
     /// question is dropped when the person goes to another tab or leaves the app, and cannot be answered in the first frame back.
     #[test]

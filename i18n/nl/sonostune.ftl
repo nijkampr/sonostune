@@ -228,20 +228,8 @@ window-phone-auto-off = automatische profielen uitzetten
 window-phone-auto-on = automatische profielen aanzetten
 # { $rooms } is the names of the other rooms as a list, for example "Kitchen and Den" or "Kitchen, Den and Hall".
 window-plays-together = speelt samen met { $rooms }
-window-leave-group = groep verlaten
 window-leave-group-tip = Weer apart spelen in deze kamer.
-window-join = erbij...
-window-join-tip = Samen spelen met een andere kamer.
-window-join-note = speelt af wat die kamer afspeelt. Een soundbar bij de tv verliest het tv-geluid tot hij de groep verlaat en je op TV drukt.
-window-move = muziek verplaatsen...
-window-move-tip = Verplaats wat hier speelt naar een andere kamer. Het gaat daar verder en stopt hier.
-window-move-note = de muziek, de plek daarin en het volume gaan mee. Een kamer die iets afspeelt of in een andere groep zit, kan het niet overnemen.
-window-line-in = line-in...
 window-line-in-tip = Speel een line-in hier af (een kabel die in een speaker zit).
-# { $room } is the name of a room with a line-in.
-window-line-in-other = de line-in van { $room }
-window-line-in-own = de line-in van deze kamer
-window-line-in-note = de hele groep speelt het af als deze kamer een groep leidt. Een line-in kan niet op pauze.
 
 # --- the phone's Rooms page
 # The label over the rooms that play together with the room you control.
@@ -3734,9 +3722,7 @@ everywhere-some-failed = Niet elke kamer is op pauze gezet. Controleer de kamers
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-paused-cant-read = kan { $file } niet lezen ({ $why }). Hervatten weet niet welke kamers op pauze stonden. Verwijder dat bestand en start die kamers vanuit de Sonos-app of het venster.
 
-window-pause-everywhere = overal pauzeren
 window-pause-everywhere-tip = Zet elke kamer die speelt op pauze. Kamers die de tv afspelen, blijven met rust.
-window-resume-everywhere = hervat wat ik op pauze zette
 window-resume-everywhere-tip = Start de kamers weer die "overal pauzeren" op pauze zette. Een kamer die je sindsdien startte of veranderde, blijft met rust.
 
 everywhere-some-failed-resume = Niet elke kamer is weer gestart. Controleer de kamers die hierboven staan en voer het opnieuw uit.
@@ -4122,9 +4108,7 @@ window-put-back-title = Kies een back-upbestand
 window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Je kiest zelf de map. Een back-up van een telefoon werkt hier, en andersom.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
-window-language = taal
 window-language-auto = taal van deze computer
-window-language-auto-tip = Gebruik de taal waarop deze computer is ingesteld. Heb je eerder een taal gekozen, dan volgt sonostune hiermee weer de computer.
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = Bewaard. Sluit sonostune en open het opnieuw om het in het { $language } te lezen.
 window-language-restart-auto = Bewaard. Sluit sonostune en open het opnieuw om de taal van deze computer te gebruiken.
@@ -4834,10 +4818,6 @@ soft-log-no-clock = De speaker zei niet hoe laat het is, dus sonostune kan niet 
 sleep-fade-computer-slept = Deze computer ging slapen terwijl sonostune wachtte, dus de fade begon niet op tijd en er komt geen fade. Het volume van { $room } is niet veranderd. De slaaptimer op de speaker wordt hierdoor niet beïnvloed.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
 soft-log-interrupted = In { $room } begon een wekker terwijl er muziek speelde op het eigen volume van de wekker, dus sonostune kon niet zien dat hij afging en liet het volume met rust.
-
-window-section-announce = zeg iets
-
-window-announce-hint = Typ wat de speaker moet zeggen, of speel een geluidsbestand af. Daarna komt de muziek terug.
 
 window-announce-text-hint = Je bericht
 
@@ -5568,8 +5548,6 @@ window-room-menu-switch = Andere kamer kiezen
 window-room-menu-rooms = Kamers en groepen
 window-room-menu-pause = Overal pauzeren
 window-room-menu-resume = Hervat wat ik op pauze zette
-# Staat op het tabblad Kamers van het computervenster als er geen andere kamer is om mee te groeperen of heen te verplaatsen.
-window-rooms-tab-alone = Er is geen andere kamer om mee te groeperen. Kamers waarmee je kunt groeperen of waarheen je kunt verplaatsen, staan hier.
 # Het kleine label boven de profielknoppen in de speler van het computervenster. Wordt in hoofdletters getoond.
 window-profile-label = profiel
 
