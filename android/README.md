@@ -423,6 +423,31 @@ Check on a phone (write pass or fail on [#307]). This plays out loud: say before
 7. Change the app's language to Dutch (More, Language) and say again: the voice speaks Dutch if the phone has it. With a voice that has no Dutch, or no data for it: the page says so, nothing plays, and the music is untouched.
 8. `adb shell run-as nl.itsrene.tune.debug ls files/tmp` lists nothing after each run.
 
+## Backup and restore on the phone ([#280])
+
+More, under This app, has a Backup page: **Save a backup** and **Put a backup back**. The backup is the computer's (`domain/backup.rs`, `app/backup.rs`, `ui/backup.rs`); only the file picker is the phone's.
+
+- **The port.** `PhoneFiles` (`src/app/phone_backup.rs`): begin a save (a suggested name and the text), begin an open, the state, and the text that was read. `AndroidPhone` (`android/src/phone.rs`) implements it over four static methods of `Bridge` (`backupBeginSave`, `backupBeginOpen`, `backupState`, `backupText`). Java is polled with a number, like Say: the numbers are `BackupRules` and `State::from_code`, and a test on each side holds them.
+- **The picker.** `BackupPicker` starts `ACTION_CREATE_DOCUMENT` (request code 4) and `ACTION_OPEN_DOCUMENT` (5) from the window and gets the answer in `MainActivity.onActivityResult`. The system's picker needs no storage permission: the person picks the place and we get an address for that one file. Only `content://` addresses of other apps are used (`BackupRules.addressAllowed`; our own provider is refused, as for a shared file).
+- **The file.** A read takes at most 1 MiB (`BackupRules.readCapped` never takes in more than one byte past it) and decodes strict UTF-8. Rust checks the size again and parses the text with the computer's parser (`read_picked`: empty, not a backup and too big each have a message). A save makes the whole text first (reading every room, nothing written), then Java writes it, reads it back and compares. A file that did not come out whole is deleted with `DocumentsContract.deleteDocument` and the page says nothing was saved. Rust says "Saved" only when Java says it is.
+- **One request.** `BackupSlot` holds it: one at a time, numbered, a final answer is given once, and a late answer (the watchdog of 30 seconds, or a read that comes back after it) of an old request changes nothing.
+- **The app is ended while the picker is open.** The activity is not recreated (`configChanges`), but Android may end the process. An answer then lands in a new process with no request: it is `LOST`, a created document is deleted (it is empty) and the page says nothing was saved or changed. A lost answer nobody asks for within two minutes is dropped. Rust treats "idle" while it waits the same way.
+- **Restore and the background.** The question is only good for that stay on the Backup page (`question_is_good`: it compares `screen::returns()`). The restore registers with `app::leave` like a measurement: `MainActivity.onStop` calls `windowStopped`, the restore stops between rooms and puts back what it wrote (`Stopper::left`), and a restore that is killed leaves the per-room notes that the next start puts back. The `:player` process (the clock rules, the widget, the tile) reads settings from disk when it is called and takes the same per-room locks as the restore, so a rule that fires in a room the restore is writing is refused or waits. When the restore ends, the window calls `clock::rules_changed()`, so the next alarm is scheduled for the rules that were put back.
+- **The emulator test** (step 6f of `scripts/android-e2e.sh`): opens the page, taps **put a backup back**, checks the system's picker is in front, presses Back and checks the page says nothing was changed and the fake was sent nothing. A full save and restore of a file is not driven: the picker's layout differs per image.
+
+Check on a phone (write pass or fail on [#280]):
+
+1. More, Backup, Save a backup: pick a folder, keep the name. The page says "Saved" with how many rooms, profiles and alarms. Open the file in a text editor: the first line is `sonostune-backup 1`. Copy it to a computer and run `sonostune restore <file>`: it shows the same list.
+2. Save again to the same name: the phone asks whether to replace it or makes `sonostune-backup (1).txt`. Either way the page says "Saved".
+3. Put a backup back: pick the file. The list shows what would change. Cancel: nothing changed. Back from the page: nothing changed.
+4. Change the volume of a room, put the backup back, tap Put it back: the volume is back, and the page says what was done. The Sonos app agrees.
+5. Make a backup on the computer (`sonostune backup`), move it to the phone, pick it: it works. A photo, an empty file and a file over 1 MiB each give their own message and change nothing.
+6. Open the picker, then leave: press Home, wait, come back. Then swipe the app away while the picker is open and open it again: nothing happens and nothing was changed.
+7. Open the list, press Home and come back: the list is gone and the page says so. Tap Put it back and press Home straight away: the restore stops and puts back what it wrote.
+8. A measurement running (or an announcement, or automatic profiles on): Put a backup back is dimmed and says why.
+
+[#280]: https://github.com/nijkampr/sonostune/issues/280
+
 [#307]: https://github.com/nijkampr/sonostune/issues/307
 [#311]: https://github.com/nijkampr/sonostune/issues/311
 

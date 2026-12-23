@@ -89,6 +89,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
         Ok(phone) => sonostune::app::phone_touch::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's touch feedback is not available: {e}"),
     }
+    // the backup page uses the phone's file picker (#280)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::phone_backup::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's file picker is not available: {e}"),
+    }
     // the clock rules ask the phone for alarms (#88)
     match AndroidPhone::new(env, bridge) {
         Ok(phone) => sonostune::app::clock::install(std::sync::Arc::new(phone)),
@@ -264,6 +269,38 @@ impl sonostune::app::phone_text::PhoneText for AndroidPhone {
 
     fn restart_keyboard(&self) {
         self.call("restart the keyboard", |env, bridge| env.call_static_method(bridge, jni_str!("restartKeyboard"), jni_sig!("()V"), &[]).map(|_| ()));
+    }
+}
+
+impl sonostune::app::phone_backup::PhoneFiles for AndroidPhone {
+    fn begin_save(&self, name: &str, text: &str) -> bool {
+        // the text of a backup goes to Java and nowhere else: it is never logged
+        self.call("open the save picker", |env, bridge| {
+            let (name, text) = (JObject::from(JString::from_str(env, name)?), JObject::from(JString::from_str(env, text)?));
+            env.call_static_method(bridge, jni_str!("backupBeginSave"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"), &[JValue::Object(&name), JValue::Object(&text)])?.z()
+        })
+        .unwrap_or(false)
+    }
+
+    fn begin_open(&self) -> bool {
+        self.call("open the file picker", |env, bridge| env.call_static_method(bridge, jni_str!("backupBeginOpen"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
+    }
+
+    fn state(&self) -> sonostune::app::phone_backup::State {
+        // a phone that can't answer has no request: the window hears "lost" if it was waiting
+        self.call("file picker state", |env, bridge| env.call_static_method(bridge, jni_str!("backupState"), jni_sig!("()I"), &[])?.i()).map_or(sonostune::app::phone_backup::State::Idle, sonostune::app::phone_backup::State::from_code)
+    }
+
+    fn take_text(&self) -> Option<String> {
+        self.call("read the picked file", |env, bridge| {
+            let out = env.call_static_method(bridge, jni_str!("backupText"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+            if out.is_null() {
+                return Ok(None);
+            }
+            let text = env.cast_local::<JString>(out)?;
+            Ok(Some(text.to_string()))
+        })
+        .flatten()
     }
 }
 

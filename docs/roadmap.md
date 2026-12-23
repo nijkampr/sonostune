@@ -39,7 +39,7 @@
 - **A seat map.** Measure more than one seat and compare them ([#128](https://github.com/nijkampr/sonostune/issues/128)).
 - **A measurement as a picture.** Save the chart to share ([#131](https://github.com/nijkampr/sonostune/issues/131)).
 - **Tell me when an update changed the sound.** The speaker's software version is kept with each measurement ([#125](https://github.com/nijkampr/sonostune/issues/125)).
-- **Back up the whole system and put it back.** `backup` and `restore` ([#122](https://github.com/nijkampr/sonostune/issues/122)).
+- **Back up the whole system and put it back.** `backup` and `restore` ([#122](https://github.com/nijkampr/sonostune/issues/122)), also on the phone's Backup page with its own file picker ([#280](https://github.com/nijkampr/sonostune/issues/280)).
 - **Share a profile.** `export` and `import` turn a profile into a short text ([#146](https://github.com/nijkampr/sonostune/issues/146)).
 - **Rules.** Rules can group rooms ([#91](https://github.com/nijkampr/sonostune/issues/91)), follow the sound format of the TV ([#123](https://github.com/nijkampr/sonostune/issues/123)) and switch the status light and the button lock ([#137](https://github.com/nijkampr/sonostune/issues/137)).
 - **Move the music to another room.** `move Kitchen` ([#135](https://github.com/nijkampr/sonostune/issues/135)).

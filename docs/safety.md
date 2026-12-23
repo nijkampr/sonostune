@@ -46,6 +46,13 @@ sonostune restore house.txt --yes   for scripts: no question
 
 **Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **back up** asks for a folder and **restore a backup** asks for the file, then shows the same list with **put back** and **cancel**.
 
+**On the phone** (Android test build) **Backup** under More does the same with the phone's own file picker: **Save a backup** and **Put a backup back**. The file is the same as the computer's and the plan, the list and the restore are the same code, so everything below holds there too. What the phone adds:
+
+- **The picked file is not trusted.** It is read up to 1 MiB (more is refused, and the rest is never read), has to be text, and goes through the same strict parser. The app never learns a path or a file name from the picker, and the text of a backup is never logged.
+- **"Saved" means saved.** The phone writes the file, reads it back and compares it. A file that did not come out whole is deleted again and the page says nothing was saved.
+- **Leaving the app.** The list is only good for that stay in the app and on that page: leave the page, or leave the app and come back, and it is dropped without changing anything. A restore that is writing stops when the app leaves the screen, puts back what it wrote (the same way as Cancel while writing on the computer) and says so. If Android ends the app, the notes a restore keeps per room are used at the next start, as on the computer. An answer from a picker that was open when the app was ended has no request to belong to: it does nothing, and a document it created is deleted again.
+- **Restore never runs with a measurement, an announcement or automatic profiles.** Same refusals as the computer, with the reason under the button.
+
 - **A room that is gone** (not on the network now) is skipped and named. So are its alarms.
 - **A room that is another model now**, or a different speaker with the same name, is skipped and named. Rooms are matched by the id the speaker keeps through a factory reset, never by name.
 - **A room that lost its sub** (or its surrounds) gets everything it has. The settings it doesn't have are named as left out.

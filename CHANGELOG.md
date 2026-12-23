@@ -2,6 +2,12 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### Android test build
+
+- **Back up and restore on the phone.** More has a new **Backup** page under This app. **Save a backup** opens the phone's own file picker, where you choose the place (no storage permission is asked), and says "Saved" only when the file was written and read back whole. **Put a backup back** opens the picker to choose a file, shows what would change room by room, and changes nothing until you say yes. It is the same file as the computer's: a backup made on the phone works with `sonostune restore`, and the other way round. A file that is empty, too big (over 1 MiB), not text or not a sonostune backup is refused with a message that says what to do. A restore is refused while a measurement runs, while an announcement plays or while automatic profiles are on, as on the computer. If you leave the app while the question is open, it goes away and nothing is changed; if you leave while a restore writes, it stops and puts back what it wrote.
+
 ## 0.5.1 (2026-12-23)
 
 Mostly fixes. You can turn the sound of a muted speaker back on from sonostune, and rooms that share a name are told apart. The Android test build got a keyboard with corrections, copy and paste, a voice for **Say something** and small movements. There is still no phone app to download: see [The phone](https://github.com/nijkampr/sonostune/blob/v0.5.1/docs/phone.md).
