@@ -2796,11 +2796,11 @@ fn language_page() {
         problems.push(format!("the choice was not kept: {:?}", std::fs::read_to_string(&kept)));
     }
     // following the phone again forgets the choice, and says the app starts again to follow it
-    let _ = finger(&window, &mut app, TALL, &frame, &msg!("window-phone-language-auto"));
+    let _ = finger(&window, &mut app, TALL, &frame, &msg!("window-language-auto", device = "phone"));
     if kept.exists() {
         problems.push("the choice of following the phone did not forget the saved language".into());
     }
-    if session_of(&mut app).status_for_test().is_none_or(|(m, bad)| bad || m != msg!("window-phone-language-restart-auto")) {
+    if session_of(&mut app).status_for_test().is_none_or(|(m, bad)| bad || m != msg!("window-language-restart-auto", device = "phone")) {
         problems.push(format!("the phone's own answer was not said: {:?}", session_of(&mut app).status_for_test()));
     }
     // Check my system is the report, not the language choice
@@ -4510,6 +4510,27 @@ mod desk {
         });
     }
 
+    /// Escape on a tab other than More does not touch the navigation or what a tab opened: looked at in the frame of the Escape itself, since the
+    /// frames after it put the navigation back to the tab's own page whatever happened.
+    #[test]
+    fn escape_on_another_tab_does_not_touch_the_navigation_in_its_own_frame() {
+        in_a_copy_of_the_program("desk::escape_on_another_tab_does_not_touch_the_navigation_in_its_own_frame", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            for tab in [Tab::Sleep, Tab::Sound, Tab::Queue] {
+                session_of(&mut app).open_tab(tab);
+                draw(&window, &mut app, points, vec![]);
+                let (screen, opened) = (session_of(&mut app).screen(), session_of(&mut app).desk_opened());
+                assert_eq!(opened, Some(tab), "the tab was opened");
+                let event = |pressed| egui::Event::Key { key: egui::Key::Escape, physical_key: Some(egui::Key::Escape), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+                window.frame_in(points.0, points.1, vec![event(true), event(false)], &mut |ui| app.draw(ui));
+                assert_eq!(session_of(&mut app).screen(), screen, "{tab:?}: Escape left the navigation alone in its own frame");
+                assert_eq!(session_of(&mut app).desk_opened(), opened, "{tab:?}: and what the tab opened");
+            }
+        });
+    }
+
     /// On the computer's window, Rooms and More and the pages under it do not talk about a phone or an app store: a computer has neither. (A tap
     /// is how the window already speaks on a touch screen and with a mouse, so "tap" stays.) With a voice and without one, in both languages.
     #[test]
@@ -4524,7 +4545,7 @@ mod desk {
             for language in ["en", "nl"] {
                 in_language(language, || {
                     for (tab, page) in &entries {
-                        for voice in [true, false] {
+                        for (voice, width) in [(true, 1000.0), (false, 1000.0), (true, 560.0), (false, 560.0)] {
                             let ctx = egui::Context::default();
                             let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
                             session_of(&mut app).pretend_read(crate::domain::State::default());
@@ -4534,7 +4555,7 @@ mod desk {
                             if let Some(page) = page {
                                 session_of(&mut app).open_screen(*page);
                             }
-                            let (window, points) = window_for((1000.0, 1800.0, 1.0));
+                            let (window, points) = window_for((width, 1800.0, 1.0));
                             let working = msg!("window-check-working");
                             let frame = until_drawn(&window, &mut app, points, |f, _| !f.text.contains(&working));
                             // the Say page says what is missing, in the computer's words, exactly when there is no voice
@@ -4552,7 +4573,7 @@ mod desk {
                                     let at = text.find(word).unwrap();
                                     let from = text[..at].char_indices().rev().nth(60).map_or(0, |(i, _)| i);
                                     let to = text[at..].char_indices().nth(80).map_or(text.len(), |(i, _)| at + i);
-                                    problems.push(format!("{language} {tab:?} {page:?} voice {voice}: has {word:?}: ...{}...", text[from..to].replace('\n', " | ")));
+                                    problems.push(format!("{language} {tab:?} {page:?} voice {voice} width {width}: has {word:?}: ...{}...", text[from..to].replace('\n', " | ")));
                                 }
                             }
                         }
@@ -4570,13 +4591,18 @@ mod desk {
             let ctx = egui::Context::default();
             let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
-            let (window, points) = window_for((1000.0, 720.0, 1.0));
-            session_of(&mut app).open_screen(Screen::Language);
-            let frame = draw(&window, &mut app, points, vec![]);
-            let name = msg!("window-phone-language");
-            let seen = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case(&name)).count();
-            assert_eq!(seen, 1, "the page names the language once: {}", frame.text);
-            assert!(frame.text.to_lowercase().contains(&msg!("window-language-auto").to_lowercase()), "and still has the choices: {}", frame.text);
+            // the computer's window, and a tablet's (touch, wide enough for the tabs): the title is above the page
+            for (size, touch) in [((1000.0, 720.0, 1.0), false), ((800.0, 1280.0, 1.0), true)] {
+                super::super::phone::set_touch_picture(touch);
+                let (window, points) = window_for(size);
+                session_of(&mut app).open_screen(Screen::Language);
+                let frame = draw(&window, &mut app, points, vec![]);
+                let name = msg!("window-phone-language");
+                let seen = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case(&name)).count();
+                assert_eq!(seen, 1, "the page names the language once at {size:?} touch {touch}: {}", frame.text);
+                assert!(frame.text.to_lowercase().contains(&msg!("window-language-auto", device = "computer").to_lowercase()), "and still has the choices: {}", frame.text);
+            }
+            super::super::phone::set_touch_picture(false);
         });
     }
 
@@ -4800,7 +4826,7 @@ mod desk {
                         // what only the computer's page has: the sound file for a message, the language in the computer's words, the two buttons of a backup
                         let only_here = match page {
                             Screen::Say => vec![msg!("window-announce-sound")],
-                            Screen::Language => vec![msg!("window-language-hint"), msg!("window-language-auto")],
+                            Screen::Language => vec![msg!("window-language-hint"), msg!("window-language-auto", device = "computer")],
                             Screen::Backup => vec![msg!("window-backup-computer-intro"), msg!("window-backup"), msg!("window-put-back")],
                             _ => vec![],
                         };

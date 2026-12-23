@@ -4108,10 +4108,20 @@ window-put-back-title = xx: Pick a backup file
 # The first lines of the backup page on the computer: what a backup is.
 window-backup-computer-intro = xx: A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You pick the folder. A backup made on another device works here too, and the other way round.
 
-window-language-auto = xx: this computer's language
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-language-auto = { $device ->
+    [computer] xx: this computer's language
+    [tablet] xx: same as the tablet
+   *[phone] xx: same as the phone
+  }
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = xx: Saved. Close sonostune and open it again to read it in { $language }.
-window-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this computer.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-language-restart-auto = { $device ->
+    [computer] xx: Saved. Close sonostune and open it again to use the language of this computer.
+    [tablet] xx: Saved. Close sonostune and open it again to use the language of this tablet.
+   *[phone] xx: Saved. Close sonostune and open it again to use the language of this phone.
+  }
 # The line on the language page of the computer's window.
 window-language-hint = xx: Pick the language. It takes effect the next time sonostune starts.
 window-restore-title = xx: Put this back?
@@ -5366,9 +5376,6 @@ window-phone-clock-from = xx: from
 
 window-phone-clock-to = xx: to
 
-# The first choice on the language page of the phone: follow the phone's own language.
-window-phone-language-auto = xx: same as the phone
-
 # The line on the language page of the phone.
 window-phone-language-hint = xx: Pick the language. It takes effect the next time sonostune starts. To start it again, close the app (swipe it away in your recent apps) and open it again.
 
@@ -5408,9 +5415,6 @@ window-phone-demo-no-measuring = xx: The demo has no measurements and no blind t
 
 # The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
 window-phone-replace-question = xx: { $notice } Play { $title } now?
-
-# Said after the phone's language page is set back to following the phone.
-window-phone-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this phone.
 
 # Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
 auto-rule-changed = xx: That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.

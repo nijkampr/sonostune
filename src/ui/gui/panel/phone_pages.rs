@@ -220,20 +220,20 @@ impl Session {
         let shown = crate::i18n::shipped();
         // a saved choice we don't have a file for counts as none: that is what the start does with it
         let kept = self.language_saved.clone().filter(|l| shown.contains(l));
-        // the computer's window speaks of the computer, a phone and a tablet of the phone
-        let computer = !cfg!(target_os = "android") && phone::shell_in(ui.ctx()) != Shell::Phone;
-        let mut options = vec![if computer { msg!("window-language-auto") } else { msg!("window-phone-language-auto") }];
+        // the words follow the device (computer, tablet or phone), not the width of the window; the layout follows the width
+        let device = phone_widgets::Size::device_key(ui);
+        let mut options = vec![msg!("window-language-auto", device = device)];
         options.extend(shown.iter().map(|code| crate::i18n::name_of(code).to_string()));
         let at = kept.as_ref().and_then(|k| shown.iter().position(|c| c == k)).map_or(0, |i| i + 1);
-        ui.label(prose_sized(if computer { msg!("window-language-hint") } else { msg!("window-phone-language-hint") }, 12.0).color(MUTED));
+        ui.label(prose_sized(if device == "computer" { msg!("window-language-hint") } else { msg!("window-phone-language-hint") }, 12.0).color(MUTED));
         ui.add_space(8.0);
-        // the computer's page has the title already: the choices are not named a second time (a screen reader still hears the name)
-        let picked = if computer { phone_widgets::choices_inline(ui, &msg!("window-phone-language"), &options, at) } else { phone_widgets::choices(ui, &msg!("window-phone-language"), &options, at) };
+        // a page with its title above it (the computer's window, a tablet) does not name the choices a second time (a screen reader still hears the name)
+        let picked = if phone_widgets::Size::on_desk(ui) { phone_widgets::choices_inline(ui, &msg!("window-phone-language"), &options, at) } else { phone_widgets::choices(ui, &msg!("window-phone-language"), &options, at) };
         if let Some(i) = picked {
             let choice = i.checked_sub(1).map(|k| shown[k].clone());
             if i != at {
                 // on the phone, following the language means the phone's own
-                let said = change_language(&self.settings, choice.as_deref()).map(|m| if choice.is_none() { if computer { msg!("window-language-restart-auto") } else { msg!("window-phone-language-restart-auto") } } else { m });
+                let said = change_language(&self.settings, choice.as_deref(), device);
                 if said.is_ok() {
                     self.language_saved = choice;
                 }

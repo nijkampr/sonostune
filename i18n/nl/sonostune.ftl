@@ -4116,10 +4116,20 @@ window-put-back-title = Kies een back-upbestand
 window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Je kiest zelf de map. Een back-up van een ander apparaat werkt hier ook, en andersom.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
-window-language-auto = taal van deze computer
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-language-auto = { $device ->
+    [computer] taal van deze computer
+    [tablet] zoals de tablet
+   *[phone] zoals de telefoon
+  }
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = Bewaard. Sluit sonostune en open het opnieuw om het in het { $language } te lezen.
-window-language-restart-auto = Bewaard. Sluit sonostune en open het opnieuw om de taal van deze computer te gebruiken.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-language-restart-auto = { $device ->
+    [computer] Bewaard. Sluit sonostune en open het opnieuw om de taal van deze computer te gebruiken.
+    [tablet] Bewaard. Sluit sonostune en open het opnieuw om de taal van deze tablet te gebruiken.
+   *[phone] Opgeslagen. Sluit sonostune en open het opnieuw om de taal van deze telefoon te gebruiken.
+  }
 # The line on the language page of the computer's window.
 window-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start.
 window-restore-title = Dit terugzetten?
@@ -5448,9 +5458,6 @@ window-phone-clock-from = van
 
 window-phone-clock-to = tot
 
-# The first choice on the language page of the phone: follow the phone's own language.
-window-phone-language-auto = zoals de telefoon
-
 # The line on the language page of the phone.
 window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start. Om het opnieuw te starten sluit je de app (veeg hem weg bij je recente apps) en open je hem weer.
 
@@ -5490,9 +5497,6 @@ window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test
 
 # The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
 window-phone-replace-question = { $notice } { $title } nu afspelen?
-
-# Said after the phone's language page is set back to following the phone.
-window-phone-language-restart-auto = Opgeslagen. Sluit sonostune en open het opnieuw om de taal van deze telefoon te gebruiken.
 
 # Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
 auto-rule-changed = Die regel staat niet meer in de lijst, of hij is veranderd, dus er is niets verwijderd. Kijk in de lijst en probeer het opnieuw.

@@ -1779,6 +1779,12 @@ impl Session {
         self.announcer.pretend_voice(on);
     }
 
+    /// The tab whose first-time work was done last (tests).
+    #[cfg(test)]
+    pub(super) fn desk_opened(&self) -> Option<super::desktop::Tab> {
+        self.desk_opened
+    }
+
     /// The screen the phone shows (tests).
     #[cfg(test)]
     pub(super) fn screen(&self) -> phone::Screen {
@@ -4985,10 +4991,10 @@ impl Session {
         }
     }
 
-    /// The Backup page: the phone's (its file picker) on a phone and on a tablet, the computer's two buttons in the computer's window.
+    /// The Backup page: the phone's (its file picker) where there is one (a phone, a tablet), the computer's two buttons on a computer, in a window of any width.
     fn backup_page(&mut self, ui: &mut egui::Ui) {
         #[cfg(not(target_os = "android"))]
-        if phone::shell_in(ui.ctx()) != Shell::Phone && crate::app::phone_backup::phone().is_none() {
+        if crate::app::phone_backup::phone().is_none() {
             self.computer_backup(ui);
             return;
         }
@@ -5113,11 +5119,11 @@ impl Session {
 
 /// Keep the language the person picked (`None`: follow the computer) and say when it starts to apply: the language is
 /// chosen once when sonostune starts, so the window in front of them stays as it is until then.
-fn change_language(store: &FileStore, choice: Option<&str>) -> Result<String, String> {
+fn change_language(store: &FileStore, choice: Option<&str>, device: &str) -> Result<String, String> {
     store.save_language(choice).map_err(|e| e.to_string())?;
     Ok(match choice {
         Some(code) => msg!("window-language-restart", language = crate::i18n::name_of(code)),
-        None => msg!("window-language-restart-auto"),
+        None => msg!("window-language-restart-auto", device = device),
     })
 }
 
@@ -5859,22 +5865,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store = FileStore::at(&dir);
         assert_eq!(store.saved_language(), None, "nothing picked yet");
-        let said = change_language(&store, Some("nl")).unwrap();
+        let said = change_language(&store, Some("nl"), "computer").unwrap();
         assert!(said.contains("Nederlands") && said.contains("open it again"), "{said}");
         assert_eq!(store.saved_language().as_deref(), Some("nl"));
         // a new store over the same folder (the next start) finds it, and the start turns it into Dutch
         assert_eq!(FileStore::at(&dir).saved_language().as_deref(), Some("nl"));
         assert_eq!(crate::i18n::pick(None, store.saved_language().as_deref(), Some("en-US"), &crate::i18n::shipped()), "nl");
         // back to following the computer: the file goes, and letting go twice is no error
-        assert!(change_language(&store, None).unwrap().contains("language of this computer"));
+        assert!(change_language(&store, None, "computer").unwrap().contains("language of this computer"));
         assert_eq!(store.saved_language(), None);
-        change_language(&store, None).unwrap();
+        change_language(&store, None, "computer").unwrap();
         // an empty or blank file is no choice
         std::fs::write(dir.join("language.txt"), "  \n").unwrap();
         assert_eq!(store.saved_language(), None);
         // without a settings folder the choice can't be kept, and the person is told
         let none = FileStore::at(dir.join("x"));
-        assert!(change_language(&none, Some("nl")).is_ok(), "the folder is made when it is not there yet");
+        assert!(change_language(&none, Some("nl"), "computer").is_ok(), "the folder is made when it is not there yet");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
