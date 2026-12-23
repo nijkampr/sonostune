@@ -287,8 +287,8 @@ impl sonostune::app::phone_backup::PhoneFiles for AndroidPhone {
     }
 
     fn state(&self) -> sonostune::app::phone_backup::State {
-        // a phone that can't answer has no request: the window hears "lost" if it was waiting
-        self.call("file picker state", |env, bridge| env.call_static_method(bridge, jni_str!("backupState"), jni_sig!("()I"), &[])?.i()).map_or(sonostune::app::phone_backup::State::Idle, sonostune::app::phone_backup::State::from_code)
+        // a phone that can't answer says so: the window tells the person it does not know how it went (not that the app was closed)
+        self.call("file picker state", |env, bridge| env.call_static_method(bridge, jni_str!("backupState"), jni_sig!("()I"), &[])?.i()).map_or(sonostune::app::phone_backup::State::Unavailable, sonostune::app::phone_backup::State::from_code)
     }
 
     fn take_text(&self) -> Option<String> {

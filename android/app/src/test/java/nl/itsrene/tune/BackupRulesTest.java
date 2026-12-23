@@ -173,8 +173,8 @@ public class BackupRulesTest {
         assertEquals(BackupRules.OLD_HELD, BackupRules.oldContent(3, data));
         assertEquals(BackupRules.OLD_HELD, BackupRules.oldContent(-1, data));
         assertEquals(BackupRules.OLD_HELD, BackupRules.oldContent(0, data));
-        // empty: the size says 0, or it says nothing and the read found nothing
-        assertEquals(BackupRules.OLD_EMPTY, BackupRules.oldContent(0, null));
+        // empty: the read found nothing and the size does not say otherwise. A size of 0 without a read is not enough
+        assertEquals(BackupRules.OLD_UNKNOWN, BackupRules.oldContent(0, null));
         assertEquals(BackupRules.OLD_EMPTY, BackupRules.oldContent(0, new byte[0]));
         assertEquals(BackupRules.OLD_EMPTY, BackupRules.oldContent(-1, new byte[0]));
         // a size above zero and nothing read, or a read that failed with no size: not known, so not written over
@@ -189,10 +189,15 @@ public class BackupRulesTest {
 
     @Test
     public void onlyADocumentThatIsCertainlyEmptyMayBeDeleted() {
-        assertTrue(BackupRules.mayDelete(0));
-        assertFalse(BackupRules.mayDelete(1));
-        assertFalse(BackupRules.mayDelete(-1));
-        assertFalse(BackupRules.mayDelete(BackupRules.MAX_BYTES + 1L));
+        assertTrue(BackupRules.mayDelete(0, new byte[0]));
+        assertTrue(BackupRules.mayDelete(-1, new byte[0]));
+        // the provider says 0 and the read found data: not empty
+        assertFalse(BackupRules.mayDelete(0, new byte[] {1}));
+        // the size alone is never enough
+        assertFalse(BackupRules.mayDelete(0, null));
+        assertFalse(BackupRules.mayDelete(1, new byte[0]));
+        assertFalse(BackupRules.mayDelete(-1, null));
+        assertFalse(BackupRules.mayDelete(BackupRules.MAX_BYTES + 1L, new byte[0]));
     }
 
     @Test

@@ -51,6 +51,8 @@ pub enum State {
     Lost,
     /// The phone could not open its file picker. Nothing was saved or changed.
     NoPicker,
+    /// The phone could not be asked where the request stands (the call failed). Never a number from Java.
+    Unavailable,
 }
 
 /// Why a backup was not saved, and what is left at the place the person picked. The phone never says "saved" for any of these.
@@ -203,6 +205,8 @@ pub enum Answer {
     Unsaved(Unsaved),
     Lost,
     NoPicker,
+    /// The phone could not say where the request stands: a save may or may not have happened.
+    Unavailable,
 }
 
 /// Ask the phone where the request is. A read that gave no text, or too much, is an answer of its own.
@@ -222,6 +226,7 @@ pub fn poll(files: &dyn PhoneFiles) -> Answer {
         State::Unsaved(kind) => Answer::Unsaved(kind),
         State::Lost => Answer::Lost,
         State::NoPicker => Answer::NoPicker,
+        State::Unavailable => Answer::Unavailable,
     }
 }
 
@@ -245,6 +250,8 @@ pub fn next(waiting: Option<&Waiting>, answer: Answer) -> Next {
     match (waiting, answer) {
         (_, Answer::Waiting) => Next::Keep,
         (Some(_), Answer::NoPicker) => Next::Said(Err(msg!("phone-backup-no-picker"))),
+        // the phone could not be asked: that is not "the app was closed"
+        (Some(_), Answer::Unavailable) => Next::Said(Err(msg!("phone-backup-no-answer"))),
         (None, Answer::Lost) => lost(),
         (None, _) => Next::Keep,
         // the phone has forgotten the request: nothing was done
@@ -404,6 +411,7 @@ mod tests {
         assert!(texts[1].contains("as it was"), "{}", texts[1]);
         assert!(texts[2].contains("may be damaged"), "{}", texts[2]);
         assert!(texts[3].contains("another name"), "{}", texts[3]);
+        assert!(texts[3].contains("empty file may have been made"), "an empty file the picker made may be there: {}", texts[3]);
         assert!(texts[4].contains("may be left"), "{}", texts[4]);
         assert!(texts[5].contains("took too long"), "{}", texts[5]);
         // a save whose parts could not all be read says that, as an error
@@ -427,6 +435,15 @@ mod tests {
         for a in [Answer::Idle, Answer::Lost, Answer::Saved, Answer::Unsaved(Unsaved::Nothing)] {
             assert!(said(a).unwrap_err().contains("nothing was changed"), "an answer that is not ours changes nothing");
         }
+        // a phone that could not be asked is not a closed app: it says so, and tells the person to look at the place they picked
+        for waiting in [Waiting::Open, Waiting::Save(Ok("x".into()))] {
+            let e = match next(Some(&waiting), Answer::Unavailable) {
+                Next::Said(Err(e)) => e,
+                other => panic!("{other:?}"),
+            };
+            assert!(e.contains("did not say how it went") && !e.contains("closed"), "{e}");
+        }
+        assert_eq!(next(None, Answer::Unavailable), Next::Keep);
     }
 
     #[test]

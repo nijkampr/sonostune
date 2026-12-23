@@ -682,14 +682,17 @@ impl Stops for Presses<'_> {
 }
 
 /// The worker's put back: the flag is cleared when this ends, also by a panic. Nothing is written in the demo, and
-/// not while a measurement owns the rooms.
-fn run_put_back(busy: &Busy, demo: bool, put: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
+/// not while a measurement owns the rooms. On a phone the processor and Wi-Fi stay awake until it is all written and put back, and
+/// are let go on every way out (done, failed or panicked): it goes on after the window leaves the screen (`Stopper::left` makes it
+/// stop and undo what it wrote).
+fn run_put_back(busy: &Busy, demo: bool, phone: Option<&dyn crate::app::phone_voice::PhoneVoice>, put: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
     let _done = busy.restore_done();
     if demo {
         Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into())
     } else if busy.measuring() {
         Err(msg!("window-restore-measuring").into())
     } else {
+        let _awake = phone.map(crate::app::phone_voice::Awake::hold);
         put()
     }
 }
@@ -1444,12 +1447,7 @@ impl Session {
                         Cmd::PutBack(players, plan, stop) => {
                             // a measurement may have started since the dialog came up: it owns the room. The stopper
                             // checks again before every step, and closing the window presses it.
-                            // on a phone the processor and Wi-Fi stay awake until it is all written and put back: it goes on after the
-                            // window leaves the screen (`Stopper::left` makes it stop and undo what it wrote)
-                            run_put_back(&busy, crate::adapters::demo::active(), || {
-                                let _awake = crate::app::phone_voice::phone().map(|p| crate::app::phone_voice::Awake::hold(&**p));
-                                House::new(players).put_back(&plan, &stop)
-                            })
+                            run_put_back(&busy, crate::adapters::demo::active(), crate::app::phone_voice::phone().map(|p| &**p), || House::new(players).put_back(&plan, &stop))
                         },
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
@@ -5861,7 +5859,7 @@ mod tests {
             busy.begin_restore();
             busy.frame(measuring);
             let called = std::cell::Cell::new(false);
-            let said = run_put_back(&busy, demo, || {
+            let said = run_put_back(&busy, demo, None, || {
                 called.set(true);
                 Ok(String::new())
             });
@@ -5870,8 +5868,43 @@ mod tests {
         }
         busy.frame(false);
         busy.begin_restore();
-        assert_eq!(run_put_back(&busy, false, || Ok("done".into())).unwrap(), "done");
+        assert_eq!(run_put_back(&busy, false, None, || Ok("done".into())).unwrap(), "done");
         assert!(!busy.restoring());
+    }
+
+    #[test]
+    fn the_phone_stays_awake_while_a_restore_is_put_back_and_is_let_go_after_ok_after_an_error_and_after_a_panic() {
+        use crate::app::phone_voice::fake::FakePhoneVoice;
+        use crate::app::phone_voice::Progress;
+        let busy = Busy::default();
+        let calls = |phone: &FakePhoneVoice| phone.awake_calls.lock().unwrap().clone();
+        // done: held while the put back runs, let go after
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        busy.begin_restore();
+        let said = run_put_back(&busy, false, Some(&phone), || {
+            assert_eq!(calls(&phone), [true], "held while the put back runs");
+            Ok("done".into())
+        });
+        assert!(said.is_ok());
+        assert_eq!(calls(&phone), [true, false]);
+        // failed
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        busy.begin_restore();
+        let said = run_put_back(&busy, false, Some(&phone), || Err(msg!("window-restore-measuring").into()));
+        assert!(said.is_err());
+        assert_eq!(calls(&phone), [true, false]);
+        // panicked: the flag is cleared and the phone is let go too
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        busy.begin_restore();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_put_back(&busy, false, Some(&phone), || panic!("a bug"))));
+        assert!(r.is_err());
+        assert_eq!(calls(&phone), [true, false]);
+        assert!(!busy.restoring());
+        // refused (the demo, a measurement): nothing runs, so the phone is not held
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        busy.begin_restore();
+        assert!(run_put_back(&busy, true, Some(&phone), || Ok(String::new())).is_err());
+        assert!(calls(&phone).is_empty());
     }
 
     #[test]

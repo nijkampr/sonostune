@@ -14,7 +14,6 @@ import android.util.Log;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The phone's own file picker for a backup (#280): "save as" (ACTION_CREATE_DOCUMENT) and "open" (ACTION_OPEN_DOCUMENT). The system's
@@ -114,10 +113,12 @@ final class BackupPicker {
         int timedOut = forSave ? BackupRules.SAVE_TIMED_OUT : BackupRules.UNREADABLE;
         // a read or a write that hangs (a provider that never answers) must not keep the page waiting for ever. A late run gives up before it
         // touches the file, or undoes what it did (BackupWrite), and has a thread of its own, so the next pick is not held up by it
-        AtomicBoolean late = new AtomicBoolean();
+        BackupWrite.Deadline deadline = new BackupWrite.Deadline();
         Runnable watchdog = () -> {
-            late.set(true);
-            SLOT.finish(mine, timedOut, null);
+            // when the job has already settled as saved, it gives the answer itself
+            if (deadline.expire()) {
+                SLOT.finish(mine, timedOut, null);
+            }
         };
         MAIN.postDelayed(watchdog, BackupRules.WORK_LIMIT_MILLIS);
         String key = uri.toString();
@@ -129,7 +130,7 @@ final class BackupPicker {
                     state = BackupRules.SAVE_TIMED_OUT;
                 } else {
                     try {
-                        state = BackupWrite.run(new ResolverDocument(resolver, uri), BackupRules.encode(held), late::get);
+                        state = BackupWrite.run(new ResolverDocument(resolver, uri), BackupRules.encode(held), deadline);
                     } finally {
                         BackupWrite.release(key);
                     }

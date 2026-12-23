@@ -34,7 +34,10 @@ final class BackupRules {
     static final int SAVE_OLD_KEPT = 9;
     /** Not saved. The file held something before and could not be put back whole: it may be damaged. */
     static final int SAVE_OLD_DAMAGED = 10;
-    /** Not saved, nothing written: the file holds something that cannot be kept safe (too big, unreadable), or the place cannot be used. */
+    /**
+     * Not saved, nothing written: the file holds something that cannot be kept safe (too big, unreadable), or the place cannot be used.
+     * A new empty file that the picker made may still be there.
+     */
     static final int SAVE_REFUSED = 11;
     /** Not saved. A new file the picker made may be left there, empty or half written, and could not be deleted. */
     static final int SAVE_LEFT_OVER = 12;
@@ -144,25 +147,23 @@ final class BackupRules {
 
     /**
      * What the document held before: {@code size} is what the provider says (-1 when it does not say) and {@code read} the bytes of a
-     * capped read, or null when the read failed or the file is bigger than {@link #MAX_BYTES}. Empty only when that is certain (the size
-     * is 0, or it is not said and the read found nothing); held when there are bytes to keep; anything else is not written over.
+     * capped read (always done, also when the size is 0 or not said: a provider may say 0 for a file with data), or null when the read
+     * failed or the file is bigger than {@link #MAX_BYTES}. Empty only when the read came back empty and the size does not say otherwise;
+     * held when there are bytes to keep; anything else is not written over.
      */
     static int oldContent(long size, byte[] read) {
-        if (size > MAX_BYTES) {
+        if (size > MAX_BYTES || read == null) {
             return OLD_UNKNOWN;
         }
-        if (read != null && read.length > 0) {
+        if (read.length > 0) {
             return OLD_HELD;
         }
-        if (read != null) {
-            return size > 0 ? OLD_UNKNOWN : OLD_EMPTY;
-        }
-        return size == 0 ? OLD_EMPTY : OLD_UNKNOWN;
+        return size > 0 ? OLD_UNKNOWN : OLD_EMPTY;
     }
 
-    /** May this document be deleted when nothing was written (a lost or refused answer)? Only when it is certainly empty: its size is known and 0. */
-    static boolean mayDelete(long size) {
-        return size == 0;
+    /** May this document be deleted when nothing was written (a lost or refused answer)? Only when it is certainly empty: the read came back empty. */
+    static boolean mayDelete(long size, byte[] read) {
+        return oldContent(size, read) == OLD_EMPTY;
     }
 
     /**

@@ -3,7 +3,7 @@ package nl.itsrene.tune;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.function.BooleanSupplier;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Writing a backup into the document the picker gave (#280), with no Android classes in it, so a plain JVM runs the whole flow against a
@@ -36,7 +36,36 @@ final class BackupWrite {
         boolean delete();
     }
 
-    /** The documents a job is busy with. A job that hung holds its document, so a second pick of it does not start under the first. */
+    /**
+     * The one decision between "saved" and "too late". The watchdog calls {@link #expire}, the job calls {@link #settle} when the bytes
+     * read back whole. Whichever comes first wins and the other one finds out: so the page is never told "took too long" about a file
+     * that is kept as saved, and a file is never kept as saved when the page was told it is not.
+     */
+    static final class Deadline {
+        private static final int OPEN = 0;
+        private static final int SETTLED = 1;
+        private static final int LATE = 2;
+        private final AtomicInteger state = new AtomicInteger(OPEN);
+
+        /** The time is up. True when this call made it so (the job had not settled): the page is told. */
+        boolean expire() {
+            return state.compareAndSet(OPEN, LATE);
+        }
+
+        /** The job is done and whole. True when it is on time and may be called saved; false when the time was up first. */
+        boolean settle() {
+            return state.compareAndSet(OPEN, SETTLED);
+        }
+
+        boolean isLate() {
+            return state.get() == LATE;
+        }
+    }
+
+    /**
+     * The documents a job is busy with. A job that hung holds its document, so a second pick of it does not start under the first. The key
+     * is the address: one file that is given under two different addresses is not covered.
+     */
     private static final Set<String> BUSY = new HashSet<>();
 
     private BackupWrite() {}
@@ -57,23 +86,16 @@ final class BackupWrite {
     /**
      * Write {@code bytes} into the document. Gives the {@link BackupRules} state to finish the request with: {@link BackupRules#SAVED}
      * only when the bytes read back are the bytes written, and otherwise one of the "not saved" states, which say what is left there.
-     * {@code late} says the time is up: the page was told already, so the answer of a late run is not used.
+     * {@code deadline} says the time is up: the page was told already, so the answer of a late run is not used.
      */
-    static int run(Document doc, byte[] bytes, BooleanSupplier late) {
+    static int run(Document doc, byte[] bytes, Deadline deadline) {
         long size = sizeOf(doc);
-        byte[] held = null;
-        if (size != 0 && size <= BackupRules.MAX_BYTES) {
-            try {
-                held = doc.read(BackupRules.MAX_BYTES);
-            } catch (IOException | RuntimeException e) {
-                held = null;
-            }
-        }
+        byte[] held = capped(doc, size);
         int old = BackupRules.oldContent(size, held);
         if (old == BackupRules.OLD_UNKNOWN) {
             return BackupRules.SAVE_REFUSED;
         }
-        if (late.getAsBoolean()) {
+        if (deadline.isLate()) {
             return BackupRules.SAVE_TIMED_OUT;
         }
         boolean whole;
@@ -83,16 +105,32 @@ final class BackupWrite {
         } catch (IOException | RuntimeException e) {
             whole = false;
         }
-        if (whole && !late.getAsBoolean()) {
+        if (whole && deadline.settle()) {
             return BackupRules.SAVED;
         }
         boolean cleaned = old == BackupRules.OLD_EMPTY ? deleteQuietly(doc) : putBack(doc, held);
-        return late.getAsBoolean() ? BackupRules.SAVE_TIMED_OUT : BackupRules.afterFailedWrite(old, cleaned);
+        return deadline.isLate() ? BackupRules.SAVE_TIMED_OUT : BackupRules.afterFailedWrite(old, cleaned);
     }
 
-    /** A document nobody has a request for (a lost or refused answer): deleted only when it is certainly empty. True when it was deleted. */
+    /**
+     * A document nobody has a request for (a lost or refused answer): deleted only when it is certainly empty, which is when a capped read
+     * came back empty (what the provider says about the size is not taken for it). True when it was deleted.
+     */
     static boolean removeIfCertainlyEmpty(Document doc) {
-        return BackupRules.mayDelete(sizeOf(doc)) && deleteQuietly(doc);
+        long size = sizeOf(doc);
+        return BackupRules.mayDelete(size, capped(doc, size)) && deleteQuietly(doc);
+    }
+
+    /** What is there, read up to the cap whatever the provider says the size is (it may say 0 for a file with data). Null: too big or not readable. */
+    private static byte[] capped(Document doc, long size) {
+        if (size > BackupRules.MAX_BYTES) {
+            return null;
+        }
+        try {
+            return doc.read(BackupRules.MAX_BYTES);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     private static long sizeOf(Document doc) {

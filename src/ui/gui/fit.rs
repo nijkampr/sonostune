@@ -2628,8 +2628,10 @@ fn the_backup_question_goes() {
     crate::app::screen::set_on_screen(false);
     crate::app::screen::set_on_screen(true);
     let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-    // the first frame back: the question is already gone, before any button is drawn, and says why
-    frame_with(&mut app, vec![egui::Event::PointerMoved(at)]);
+    // the first frame back holds the whole tap: the pointer moves, presses and lets go on the yes. The question has to be gone before
+    // its buttons are drawn, or this very frame answers yes
+    frame_with(&mut app, vec![egui::Event::PointerMoved(at), button(true), button(false)]);
+    assert_eq!(session_of(&mut app).restore_stopper_for_test(), stopper, "a tap in the first frame after the app was left answered yes");
     assert!(!session_of(&mut app).question_up_for_test(), "the question is dropped in the first frame after the app was left");
     assert_eq!(session_of(&mut app).status_for_test(), Some((left, true)));
     // then a tap on the place where yes was lands on whatever is there now (the page's own buttons), and starts no restore

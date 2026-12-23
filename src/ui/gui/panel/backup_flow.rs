@@ -153,7 +153,9 @@ impl Session {
     fn backup_save(&mut self) {
         if crate::adapters::demo::active() {
             self.status = Some(Status::action(Err(msg!("demo-no-backup"))));
-        } else if let Some(why) = restore_refusal(self.measuring(), self.closing, false).or(self.restoring().then_some(Refusal::Measuring)) {
+        } else if self.restoring() {
+            self.status = Some(Status::action(Err(msg!("window-restore-working"))));
+        } else if let Some(why) = restore_refusal(self.measuring(), self.closing, false) {
             self.status = Some(Status::action(Err(why.message())));
         } else {
             self.status = None;

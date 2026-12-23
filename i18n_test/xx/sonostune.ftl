@@ -4143,7 +4143,7 @@ window-restore-yes = xx: put back
 window-restore-no = xx: cancel
 window-restore-measuring = xx: A measurement is running, so nothing was put back. Wait until it ends, then try again.
 window-restore-closing = xx: The window is closing, so nothing was put back. Wait for the window to close, then open it again and try then.
-window-restore-working = xx: Putting the backup back. Please wait and keep the app open.
+window-restore-working = xx: Putting the backup back. Please wait.
 window-restore-blocks-measuring = xx: A restore is running, so the measurement did not start. Wait until it ends, then try again.
 # { $off } is the words the automatic profiles section shows when it is off (window-auto-not-switching).
 window-restore-rules-on = xx: Nothing was put back. Automatic profiles are on, or still putting the sound back. Switch them off in the automatic profiles section until it says "{ $off }", wait a few seconds for the sound to come back, then try again.
@@ -5496,7 +5496,7 @@ window-phone-backup-intro = xx: A backup is one file with the settings of every 
 window-phone-backup-save = xx: save a backup
 
 # Under that button.
-window-phone-backup-save-note = xx: Opens your phone's own file picker, where you choose the folder. Nothing on a speaker changes.
+window-phone-backup-save-note = xx: Opens your phone's own file picker, where you choose the folder. Nothing on a speaker changes. Use a new name for each backup: saving over an older file can lose it if the phone stops in the middle.
 
 # The button that puts a backup back. Short: it is a label.
 window-phone-backup-open = xx: put a backup back
@@ -5559,7 +5559,7 @@ phone-backup-save-kept = xx: The backup was not saved. The file you picked is as
 phone-backup-save-damaged = xx: The backup was not saved, and the file you picked may be damaged. It held something before: check it before you use it, and save under another name.
 
 # Said when the file the person picked already holds something that is too big, or could not be read, so nothing was written to it.
-phone-backup-save-refused = xx: Nothing was saved and nothing was changed. The place or file you picked cannot be used safely, for example because the file already holds something that is too big or could not be read. Pick another name or another place.
+phone-backup-save-refused = xx: Nothing was saved and no speaker was changed. The place or file you picked cannot be used safely, for example because the file already holds something that is too big or could not be read. A new, empty file may have been made there: delete it if you see it. Pick another name or another place.
 
 # Said when a backup could not be written and a new, empty or half written file could not be deleted.
 phone-backup-save-left-over = xx: The backup was not saved. An empty or half written file may be left at the place you picked. Delete it if you see it, then try again.
@@ -5569,6 +5569,9 @@ phone-backup-save-timed-out = xx: The place you picked took too long to answer, 
 
 # Said when the chosen file could not be read.
 phone-backup-unreadable = xx: The phone could not read that file. Pick it again, or pick another file.
+
+# Said when the phone could not say where the file picker request stands. Nothing is known about a save, so the person is told to look.
+phone-backup-no-answer = xx: The phone did not say how it went. No speaker was changed. If you were saving, look at the place you picked: a file there may be missing or empty. Then try again.
 
 # Said when the file picker answered after the app had been ended and started again: the phone's answer has nothing to go with.
 phone-backup-lost = xx: The app was closed while the file picker was open, so nothing was saved and nothing was changed. Start again.
