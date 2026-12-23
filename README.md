@@ -63,9 +63,9 @@ If nothing is found, check these:
 
 ## The window
 
-<p align="center"><img src="docs/images/window-top.png" alt="The sonostune window on a demo speaker: the card for what plays, volume and sound sliders" width="360"> <img src="docs/images/window-phone.png" alt="The phone layout, Playing: a large cover, previous, pause and next, a volume slider and four profile buttons, with a bar for Playing, Sound, Sleep and More at the bottom" width="190"> <img src="docs/images/window-phone-sound.png" alt="The phone layout, Sound: the four profiles and sliders for sub, bass, treble and height, each with a minus and a plus" width="190"></p>
+<p align="center"><img src="docs/images/window-sound.png" alt="The sonostune window on a demo speaker: the player in a column on the left, and the Sound tab with sliders for sub, bass, treble, height and the TV delay, and the modes" width="400"> <img src="docs/images/window-phone.png" alt="The phone layout, Playing: a large cover, previous, pause and next, a volume slider and four profile buttons, with a bar for Playing, Sound, Sleep and More at the bottom" width="190"> <img src="docs/images/window-phone-sound.png" alt="The phone layout, Sound: the four profiles and sliders for sub, bass, treble and height, each with a minus and a plus" width="190"></p>
 
-The pictures are from the demo, a made-up speaker. The first one shows the window as it was before the tabs.
+The pictures are from the demo, a made-up speaker. The first one is the computer's window, on the Sound tab, and the other two are the phone's screens.
 
 The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. On a computer the player stays in view (a column on the left, or a strip on top in a narrower window) with a row of tabs for the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. A window narrower than 600 points shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More. That is the phone layout, and [The phone](docs/phone.md) has pictures of the main screens. [The window](docs/window.md) goes through each part. sonostune speaks English and Dutch and starts in your computer's language: [Language](docs/window.md#language).
 
