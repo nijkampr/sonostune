@@ -49,6 +49,7 @@ fn agent() -> Agent {
 impl Releases for GithubReleases {
     fn latest(&self) -> R<Release> {
         crate::adapters::demo::refuse()?;
+        crate::adapters::demo::refuse_off_computer("api.github.com")?;
         let mut answer = agent()
             .get(ADDRESS)
             .header("Accept", "application/vnd.github+json")
