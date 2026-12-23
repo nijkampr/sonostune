@@ -3689,8 +3689,8 @@ mod desk {
                             }
                             let frame = draw(&window, &mut app, points, vec![]);
                             let what = format!("{language} {}x{} text {} tab {tab:?}", size.0, size.1, size.2);
-                            // (the strip at the largest text in a short window scrolls: what it hides is still in the list of texts)
-                            let strip_scrolls = points.0 < 900.0 && points.1 <= 560.0;
+                            // (the strip of a narrow window with a running announcement is capped to leave the page its room, and scrolls: what it hides is still in the list of texts)
+                            let strip_scrolls = points.0 < 900.0;
                             if let Some(p) = narrow::off_the_edge(&frame)
                                 // (the player ends a title or an artist of 300 letters with "...", on purpose: any other cut text is a problem)
                                 .or_else(|| narrow::cut_label(&frame, points.0).filter(|p| !p.contains("A very long title") && !p.contains("An artist with a long name")))

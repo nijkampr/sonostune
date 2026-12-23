@@ -4128,6 +4128,8 @@ impl Session {
             let word = |ui: &egui::Ui, t: &str| super::theme::width_of(ui, super::theme::prose_sized(t, 16.0)).max(phone::TOUCH);
             let gap = ui.spacing().item_spacing.x;
             let others = if self.held.is_some() { word(ui, &undo_label) } else { word(ui, &hold_label) + word(ui, &undo_label) + gap };
+            // one line only when the name box keeps a usable width at this text size, otherwise the link and Undo go under it
+            let wide = wide && ui.available_width() >= word(ui, &save_label) + gap + others + gap + 140.0;
             let tail = word(ui, &save_label) + gap + if wide { others + gap } else { 0.0 };
             ui.horizontal(|ui| {
                 let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width((ui.available_width() - tail).max(80.0)));
