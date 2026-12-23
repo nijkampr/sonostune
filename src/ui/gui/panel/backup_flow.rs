@@ -309,6 +309,16 @@ mod tests {
     }
 
     #[test]
+    fn saving_while_a_restore_runs_says_the_restore_is_running_and_reads_nothing() {
+        let ctx = egui::Context::default();
+        let mut s = Session::start(&ctx, crate::adapters::demo::player());
+        let _stopper = s.busy.begin_restore();
+        s.backup_save();
+        assert_eq!(s.status_for_test(), Some((msg!("window-restore-working"), true)), "not the words for a measurement");
+        assert!(!s.backup.making, "no rooms are read for a backup while a restore writes");
+    }
+
+    #[test]
     fn a_picture_look_shows_the_question_or_the_reading_and_nothing_else() {
         let ctx = egui::Context::default();
         let mut s = Session::start(&ctx, crate::adapters::demo::player());

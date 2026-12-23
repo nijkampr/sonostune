@@ -447,6 +447,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_not_a_backup_gets_the_not_ours_message_and_nothing_else() {
+        let ours = msg!("phone-backup-not-ours");
+        let png = "\u{89}PNG\r\n\u{1a}\n\0\0\0\rIHDR";
+        for text in ["just some words in a text file\n", "shopping list\nmilk\neggs\n", png] {
+            match read_picked(text) {
+                Err(e) => assert_eq!(e.to_string(), ours, "{text:?}"),
+                Ok(_) => panic!("{text:?} is not a backup"),
+            }
+        }
+    }
+
+    #[test]
     fn an_answer_nobody_asked_for_does_nothing_except_one_from_a_picker_that_was_lost() {
         for a in [Answer::Idle, Answer::Saved, Answer::Cancelled, Answer::Unsaved(Unsaved::Nothing), Answer::TooBig, Answer::Unreadable, Answer::Read("sonostune-backup 1\nend\n".into())] {
             assert_eq!(next(None, a), Next::Keep, "nothing is planned from a file nobody asked for");
