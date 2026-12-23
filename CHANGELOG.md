@@ -11,6 +11,7 @@ What changed in each version of sonostune, in plain words. The newest version is
   - Tab and the arrow keys move through the tabs, and Space plays and pauses.
   - An Android tablet gets this window too. A phone held sideways keeps the phone's screens, and Playing there has the buttons and the volume in view above the system's bars.
   - The tabs look like the phone's screens: Sound, Queue, Favourites, Alarms, Sleep and Automatic use the same switches, sliders and buttons, a little smaller. Removing an alarm, a rule or a profile, and emptying the queue, ask first. A new rule is made on the Automatic tab, and the Sleep buttons wrap in a narrow window. An alarm and a rule are one line each, with the switch and Remove at the right, and the forms for a new alarm and a new rule are short. The Sleep fade by hand has two rows, fade out and fade in, with four times each. Reload and Empty the queue stand on one line, and the empty queue says you can queue a folder under More.
+  - On Sound, the box for a profile's name, **Save this sound**, **Switch for a while** and **Undo** sit on one line when the window is wide enough. On Queue, the playlist name and **Save as playlist** share a line. The hover tips for Music and Speech are back.
 
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
 
