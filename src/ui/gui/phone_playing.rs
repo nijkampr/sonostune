@@ -766,9 +766,10 @@ pub(super) fn progress_tall(ui: &mut egui::Ui, p: &Progress, compact: bool, heig
     painter.galley(pos2(rect.left(), cy - left.size().y / 2.0), left, PAPER);
     painter.galley(pos2(rect.right() - right.size().x, cy - right.size().y / 2.0), right, MUTED);
     let x = track.left() + thumb.x / 2.0 + (track.width() - thumb.x) * f;
-    painter.rect_filled(Rect::from_min_max(pos2(track.left(), cy - 2.0), pos2(track.right(), cy + 2.0)), 2, EDGE);
-    // (only what shows beside the thumb: under it the fill would peep out as a sliver at 0:00)
-    if f > 0.0 && x - thumb.x / 2.0 > track.left() {
+    let (from, to) = phone_widgets::rail_ends(track.left(), track.right(), x, thumb.x);
+    painter.rect_filled(Rect::from_min_max(pos2(from, cy - 2.0), pos2(to, cy + 2.0)), 2, EDGE);
+    // (only what shows beside the thumb: the thumb's edge is 2 wide, and a fill narrower than 2 more is a sliver, not a fill)
+    if x - thumb.x / 2.0 - track.left() > 4.0 {
         painter.rect_filled(Rect::from_min_max(pos2(track.left(), cy - 2.0), pos2(x - thumb.x / 2.0, cy + 2.0)), 0, PAPER);
     }
     painter.rect(Rect::from_center_size(pos2(x, cy), thumb), 2, PAPER, Stroke::new(2.0, INK), StrokeKind::Outside);

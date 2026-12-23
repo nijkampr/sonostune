@@ -165,6 +165,13 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
     slider_core(ui, name, value, min, max, show, Extras::default())
 }
 
+/// Where the rail of a slider is drawn, from and to. With the thumb at one end (its centre `x`, `thumb` wide, the edge 2 wide) the rail would peep out
+/// as a 1 or 2 pixel sliver beside the edge of the thumb, so it is drawn only from (or to) the thumb there.
+pub fn rail_ends(left: f32, right: f32, x: f32, thumb: f32) -> (f32, f32) {
+    let sliver = thumb / 2.0 + 4.0;
+    (if x - left <= sliver { x } else { left }, if right - x <= sliver { x } else { right })
+}
+
 /// A slider whose minus and plus do not move the value: a tap is handed back (-1 or 1) for the caller to take as a step by its own rules (the
 /// volume's key limit), and the value follows when the caller has moved it. `size` is the look. `button` makes the value a button, for a value that is a word and not a number (a muted volume says "muted"): a tap on it
 /// sets the flag, and the text is the name a screen reader gives the button. The header row is as tall as a touch target while it shows.
@@ -354,12 +361,13 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     }
 
     // the line, what is filled, and the mark at zero
-    painter.rect_filled(Rect::from_min_max(egui::pos2(lay.track.left(), cy - RAIL / 2.0), egui::pos2(lay.track.right(), cy + RAIL / 2.0)), 2, EDGE);
+    let (from, to) = rail_ends(lay.track.left(), lay.track.right(), x, size.thumb.x);
+    painter.rect_filled(Rect::from_min_max(egui::pos2(from, cy - RAIL / 2.0), egui::pos2(to, cy + RAIL / 2.0)), 2, EDGE);
     let zero = zero_in_the_middle(min, max);
     let origin = if zero { x_of(0, min, max, lay.left, lay.right) } else { lay.track.left() };
-    // (only what shows beside the thumb: under it the fill would peep out as a sliver at the lowest value)
+    // (only what shows beside the thumb: the thumb's edge is 2 wide, and a fill narrower than 2 more is a sliver, not a fill)
     let beside = (x - origin).abs() - size.thumb.x / 2.0;
-    if beside > 0.0 {
+    if beside > 4.0 {
         let to = x - (x - origin).signum() * size.thumb.x / 2.0;
         painter.rect_filled(Rect::from_min_max(egui::pos2(origin.min(to), cy - RAIL / 2.0), egui::pos2(origin.max(to), cy + RAIL / 2.0)), 0, PAPER);
     }
@@ -824,6 +832,17 @@ pub fn scroll_fade(ui: &egui::Ui, view: Rect, offset: f32, content: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_rail_does_not_peep_out_beside_a_thumb_at_either_end() {
+        use super::rail_ends;
+        // the thumb is 12 wide: within 10 of an end the rail starts (or stops) at the thumb
+        assert_eq!(rail_ends(0.0, 200.0, 6.0, 12.0), (6.0, 200.0), "lowest value");
+        assert_eq!(rail_ends(0.0, 200.0, 10.0, 12.0), (10.0, 200.0), "a sliver of 4 is still one");
+        assert_eq!(rail_ends(0.0, 200.0, 194.0, 12.0), (0.0, 194.0), "highest value");
+        assert_eq!(rail_ends(0.0, 200.0, 11.0, 12.0), (0.0, 200.0), "from 5 beside the edge the rail is a rail");
+        assert_eq!(rail_ends(0.0, 200.0, 100.0, 12.0), (0.0, 200.0));
+    }
+
     #[test]
     fn a_queue_row_with_little_room_puts_the_length_under_the_title() {
         use crate::ui::gui::phone::narrow;
