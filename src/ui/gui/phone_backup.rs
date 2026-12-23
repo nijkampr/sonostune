@@ -54,7 +54,7 @@ pub fn page(ui: &mut egui::Ui, view: &View) -> Option<Press> {
         View::Working(words) => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.add(egui::Label::new(prose(words.to_string()).color(PAPER)).wrap());
+                ui.add(egui::Label::new(prose(words).color(PAPER)).wrap());
             });
         }
         View::Ask { text, can_apply, why } => {
@@ -85,7 +85,7 @@ pub fn page(ui: &mut egui::Ui, view: &View) -> Option<Press> {
 /// Why a button is dimmed, in words, under the buttons.
 fn reason(ui: &mut egui::Ui, why: &str) {
     ui.add_space(8.0);
-    ui.add(egui::Label::new(prose_sized(why.to_string(), 12.0).color(ACCENT)).wrap());
+    ui.add(egui::Label::new(prose_sized(why, 12.0).color(ACCENT)).wrap());
 }
 
 #[cfg(test)]

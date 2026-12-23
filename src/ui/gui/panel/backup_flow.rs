@@ -169,10 +169,14 @@ impl Session {
         } else if let Some(why) = restore_refusal(self.measuring(), self.closing, self.rules_busy()) {
             self.status = Some(Status::action(Err(why.message())));
         } else {
-            let opened = files::phone().ok_or_else(|| msg!("phone-backup-no-picker").into()).and_then(|phone| files::start_open(&**phone));
-            self.status = opened.as_ref().err().map(|e: &Box<dyn std::error::Error + Send + Sync>| Status::action(Err(e.to_string())));
-            if opened.is_ok() {
-                self.backup.waiting = Some(Waiting::Open);
+            let opened: crate::R<()> = match files::phone() {
+                Some(phone) => files::start_open(&**phone),
+                None => Err(msg!("phone-backup-no-picker").into()),
+            };
+            self.status = None;
+            match opened {
+                Ok(()) => self.backup.waiting = Some(Waiting::Open),
+                Err(e) => self.status = Some(Status::action(Err(e.to_string()))),
             }
         }
     }
