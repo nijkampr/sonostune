@@ -4698,6 +4698,53 @@ mod desk {
         });
     }
 
+    /// The page moves for the line under every tab only when that line takes room: a window made shorter step by step, or a player that grows,
+    /// leaves the page at its top. When the line comes, the page moves up for it; when the line goes, the page goes back to where it was, unless
+    /// the person scrolled in between.
+    #[test]
+    fn the_page_moves_for_the_status_line_and_only_for_it_and_goes_back() {
+        in_a_copy_of_the_program("desk::the_page_moves_for_the_status_line_and_only_for_it_and_goes_back", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let window = narrow::Window::sized(1.0);
+            window.context().set_zoom_factor(super::super::phone::layout_zoom_for(1.0));
+            let mut high = 1100.0;
+            draw(&window, &mut app, (1000.0, high), vec![]);
+            while high > 700.0 {
+                high -= 20.0;
+                draw(&window, &mut app, (1000.0, high), vec![]);
+                assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "no line: the page stays at its top at {high} high");
+            }
+            for up in [900.0, 1100.0] {
+                draw(&window, &mut app, (1000.0, up), vec![]);
+                assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "and at {up} high again");
+            }
+            // the line comes in a short window: the page moves up, and goes back when the line goes
+            let points = (1000.0, 720.0);
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).pretend_status("Saved the sound.");
+            draw(&window, &mut app, points, vec![]);
+            let moved = session_of(&mut app).scrolled_to();
+            assert!(moved > 0.0, "the page moved up for the line: {moved}");
+            session_of(&mut app).pretend_status("");
+            draw(&window, &mut app, points, vec![]);
+            assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "the line went and the page is where it was");
+            // the person scrolled while the line was there: the page stays where they left it
+            session_of(&mut app).pretend_status("Saved the sound.");
+            draw(&window, &mut app, points, vec![]);
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -20.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+            window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(egui::pos2(600.0, 400.0))], &mut |ui| app.draw(ui));
+            window.frame_in(points.0, points.1, vec![wheel], &mut |ui| app.draw(ui));
+            let left = draw(&window, &mut app, points, vec![]);
+            let _ = left;
+            let by_hand = session_of(&mut app).scrolled_to();
+            session_of(&mut app).pretend_status("");
+            draw(&window, &mut app, points, vec![]);
+            assert_eq!(session_of(&mut app).scrolled_to(), by_hand, "the person's own scroll is left alone when the line goes");
+        });
+    }
+
     /// What a person could press is never left under the line that every tab shows below it (what the last action did). When the line comes, the
     /// lowest control that was in view stays in view; and with the page scrolled to its end, nothing is under the line. A short and a long line,
     /// every tab, a short window, a narrow one and a tablet.

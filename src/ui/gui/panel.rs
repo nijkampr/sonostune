@@ -3005,8 +3005,9 @@ impl Session {
         let held = self.announcer.holds_room();
         let mut reply = pp::Reply::default();
         // what the last action did, under every tab (drawn first: what is left for the player and the page is what is left of the window)
+        let mut status_height = 0.0;
         if self.status.is_some() {
-            egui::Panel::bottom("desk-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
+            let panel = egui::Panel::bottom("desk-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
                 hairline(ui);
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
@@ -3015,6 +3016,7 @@ impl Session {
                 });
                 ui.add_space(6.0);
             });
+            status_height = panel.response.rect.height();
         }
 
         let width = ctx.content_rect().width();
@@ -3113,14 +3115,28 @@ impl Session {
         }
         let tab = self.desk_tab;
         let mut area = egui::ScrollArea::vertical().id_salt(("desk-tab", tab as u8)).auto_shrink([false, false]);
-        // the page ends where the line under every tab starts. When that line comes (or grows) the page gets shorter; the lowest control that
-        // was in view then scrolls up just far enough to stay in view, so nothing a person could press is left under the line
+        // the page ends where the line under every tab starts. When that line comes or grows (and only then: not when the window or the player
+        // changes size) the page gets shorter; the lowest control that was in view scrolls up just far enough to stay in view, so nothing a
+        // person could press is left under the line. When the line goes, the page goes back by as much, if the person has not scrolled since.
         let seen_key = egui::Id::NULL.with(("desk-page-seen", tab as u8));
         let room = ui.available_height();
-        if let Some((high, offset, slack)) = ctx.data(|d| d.get_temp::<(f32, f32, f32)>(seen_key)) {
-            let hidden = (high - room) - slack + 8.0;
-            if high - room > 0.5 && hidden > 0.0 {
-                area = area.vertical_scroll_offset(offset + hidden);
+        let seen = ctx.data(|d| d.get_temp::<[f32; 6]>(seen_key));
+        let mut shift = 0.0;
+        let mut expected = 0.0;
+        if let Some([high, offset, slack, line, moved, was]) = seen {
+            let moved = if (offset - was).abs() < 1.0 { moved } else { 0.0 };
+            (shift, expected) = (moved, was);
+            if status_height > line + 0.5 {
+                let hidden = (high - room) - slack + 8.0;
+                if high - room > 0.5 && hidden > 0.0 {
+                    area = area.vertical_scroll_offset(offset + hidden);
+                    shift = moved + hidden;
+                    expected = offset + hidden;
+                }
+            } else if status_height < line - 0.5 && moved > 0.0 {
+                // (the offset it had when it was moved is the one the person left it at, if the person did nothing since)
+                area = area.vertical_scroll_offset((offset - moved).max(0.0));
+                (shift, expected) = (0.0, 0.0);
             }
         }
         if let Some(y) = self.scroll {
@@ -3140,7 +3156,7 @@ impl Session {
                 slack.set(if lowest == f32::MIN { 0.0 } else { (view.bottom() - lowest).max(0.0) });
             });
         });
-        ctx.data_mut(|d| d.insert_temp(seen_key, (out.inner_rect.height(), out.state.clamped_offset().y, slack.get())));
+        ctx.data_mut(|d| d.insert_temp(seen_key, [out.inner_rect.height(), out.state.clamped_offset().y, slack.get(), status_height, shift, expected]));
         #[cfg(test)]
         {
             self.scrolled_to = out.state.clamped_offset().y;
