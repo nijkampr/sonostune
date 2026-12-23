@@ -234,9 +234,6 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
         ui.spacing_mut().item_spacing.y = 0.0;
         let compact = pp::compact(ctx.zoom_factor(), ctx.content_rect().width());
         let width = ui.available_width();
-        if let Some(g) = &m.group_line {
-            pp::sentence(ui, g, true);
-        }
         if let Some(lost) = &m.lost {
             pp::sentence(ui, lost, true);
             if pp::wrapped_action(ui, &msg!("window-lost-choose")) {
@@ -260,6 +257,10 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
             text.set_opacity(0.45);
         }
         pp::header(&mut text, m, compact, env, geo.queue_icon, &mut r);
+        // (under the room's name, as in the column)
+        if let Some(g) = &m.group_line {
+            pp::sentence(&mut text, g, true);
+        }
         let notice_at = pos2(text_left, text.cursor().top());
         let mut band_bottom = 0.0f32;
         if tight {

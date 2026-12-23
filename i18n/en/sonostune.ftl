@@ -466,26 +466,30 @@ window-replace-it = replace it
 window-cancel = cancel
 window-undo = undo
 window-undo-tip = Put back the sound from before the last change.
-window-play-file = play a file
+window-play-file = Play a file
 window-play-file-tip = Play an audio file from this computer.
 # The name of the filter in the box that picks a file: it lists audio files.
 window-audio-files = audio
-window-play-folder = play a folder
+window-play-folder = Play a folder
 window-play-folder-tip = Play every song in a folder, one after another.
 window-drop-hint = or drop a file, folder or playlist
+# Window, More tab: the name over the buttons that play a file, a folder or a link from this computer.
+window-more-play = Play from this computer
+# Window, More tab: the name over the button that checks for a new version of sonostune.
+window-more-version = New version
 window-link-hint = paste a radio stream or audio link (http:// or https://)
-window-play-link = play link
+window-play-link = Play link
 window-play-link-tip = Play a web radio stream or an audio link on this speaker. The speaker plays it from the internet.
-window-queue-folder = queue a folder
+window-queue-folder = Queue a folder
 window-queue-folder-tip = Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.
-window-queue-add-folder = add a folder to the queue
+window-queue-add-folder = Add a folder to the queue
 window-queue-add-folder-tip = Put every song in a folder at the end of the speaker's queue. What plays now carries on.
 window-sharing-label = sharing your songs for the queue: keep this window open
-window-stop-sharing = stop sharing
+window-stop-sharing = Stop sharing
 window-stop-sharing-tip = Stop sharing your songs with the speaker. What plays carries on, but the songs in the queue won't play.
-window-previous-track = previous track
+window-previous-track = Previous track
 window-previous-track-tip = Back one song, or the start of this one.
-window-next-track = next track
+window-next-track = Next track
 
 # --- the strip with what plays now
 
@@ -5106,11 +5110,11 @@ version-line = sonostune { $version }
 # A hint under the version. { $command } is the command to type, kept as it is.
 version-check-hint = To see if a newer version is out, run { $command }.
 # The window's footer: the button that asks GitHub for the newest version, and its hover text.
-window-check-version = check for a new version
+window-check-version = Check for a new version
 window-check-version-tip = Asks GitHub once, only when you press it. Nothing is downloaded or installed.
 window-version-asking = Asking GitHub, one moment.
 # Opens the web page where the newest version is downloaded.
-window-version-open = open the download page
+window-version-open = Open the download page
 # Said in the window when the question could not be finished, so the button works again.
 window-version-failed = Something went wrong while asking GitHub. Press the button to try again.
 # Said when GitHub has no release to show (answer 404). { $url } is the page to look at.

@@ -4531,7 +4531,9 @@ mod desk {
             let mut problems = Vec::new();
             for language in ["en", "nl"] {
                 in_language(language, || {
-                    for size in [(1000.0, 560.0, 1.0), (640.0, 560.0, 1.0), (800.0, 1280.0, 1.0), (1000.0, 560.0, 2.0)] {
+                    // (the last three are a tablet, with the touch switch on: controls 48 high)
+                    for (size, touch) in [((1000.0, 560.0, 1.0), false), ((640.0, 560.0, 1.0), false), ((800.0, 1280.0, 1.0), false), ((1000.0, 560.0, 2.0), false), ((800.0, 1280.0, 1.0), true), ((1280.0, 800.0, 1.0), true), ((800.0, 1280.0, 2.0), true)] {
+                        super::super::phone::set_touch_picture(touch);
                         let (window, points) = window_for(size);
                         for page in &pages {
                             {
@@ -4544,11 +4546,11 @@ mod desk {
                             }
                             let mut frame = draw(&window, &mut app, points, vec![]);
                             for _ in 0..2 {
-                                session_of(&mut app).pretend_status("");
+                                session_of(&mut app).pretend_status("Saved the sound as a profile of your own, so you can find it again with a long name that wraps onto a second line in a window as narrow as this one.");
                                 session_of(&mut app).pretend_rooms(&["The kitchen at the back of the house with the garden doors", "Den"], &["Den"]);
                                 frame = draw(&window, &mut app, points, vec![]);
                             }
-                            let what = format!("{language} {}x{} text {} page {page:?}", size.0, size.1, size.2);
+                            let what = format!("{language} {}x{} text {} touch {touch} page {page:?}", size.0, size.1, size.2);
                             let strip_scrolls = points.0 < 900.0 && points.1 <= 560.0;
                             if let Some(p) = narrow::off_the_edge(&frame)
                                 .or_else(|| narrow::cut_label(&frame, points.0).filter(|p| !p.contains("A very long title") && !p.contains("An artist with a long name") && !p.contains("Own profile")))
@@ -4560,6 +4562,47 @@ mod desk {
                             if !matches!(page, Screen::Rooms | Screen::More) && named_at(&frame, &page.back_to().and_then(|b| b.back_name()).unwrap_or_else(|| msg!("window-phone-back-to-more"))).is_none() {
                                 problems.push(format!("{what}: no way back in view"));
                             }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The line "Plays together with ..." stands under the room's name it is about, in the column and in the strip, with a long list of rooms with
+    /// long names, in both languages, and nothing is cut or on top of anything.
+    #[test]
+    fn the_line_about_the_group_stands_under_the_rooms_name_in_the_column_and_in_the_strip() {
+        in_a_copy_of_the_program("desk::the_line_about_the_group_stands_under_the_rooms_name_in_the_column_and_in_the_strip", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            let rooms: Vec<String> = (1..=8).map(|i| format!("Room number {i} with a long name")).collect();
+            let refs: Vec<&str> = rooms.iter().map(|s| s.as_str()).collect();
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let prefix = msg!("window-plays-together", rooms = "").trim().to_lowercase();
+                    for (size, touch) in [((1000.0, 560.0, 1.0), false), ((640.0, 560.0, 1.0), false), ((800.0, 1280.0, 1.0), true)] {
+                        super::super::phone::set_touch_picture(touch);
+                        let (window, points) = window_for(size);
+                        session_of(&mut app).open_tab(Tab::Sound);
+                        // (the room's own state is put back by a read, so each frame says it again)
+                        let mut frame = draw(&window, &mut app, points, vec![]);
+                        for _ in 0..3 {
+                            session_of(&mut app).pretend_rooms(&refs, &refs);
+                            frame = draw(&window, &mut app, points, vec![]);
+                        }
+                        let what = format!("{language} {}x{} touch {touch}", size.0, size.1);
+                        let name = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("Demo room")).map(|(r, _)| *r);
+                        let line = frame.words.iter().find(|(_, t)| t.to_lowercase().starts_with(&prefix)).map(|(r, _)| *r);
+                        match (name, line) {
+                            (Some(n), Some(l)) if l.top() >= n.bottom() - 1.0 && l.left() >= n.left() - 40.0 && l.left() <= n.left() => {}
+                            other => problems.push(format!("{what}: the line is not under the room's name: {other:?}")),
+                        }
+                        if let Some(p) = narrow::off_the_edge(&frame).or_else(|| narrow::cut_label(&frame, points.0).filter(|p| !p.contains("A very long title") && !p.contains("An artist with a long name"))).or_else(|| narrow::overlap(&frame)) {
+                            problems.push(format!("{what}: {p}"));
                         }
                     }
                 });

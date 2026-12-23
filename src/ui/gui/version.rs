@@ -6,7 +6,7 @@ use std::thread;
 
 use eframe::egui;
 
-use super::theme::{prose, toggle};
+use super::theme::prose;
 use crate::app::ports::Releases;
 use crate::app::version::{self, Found};
 use crate::i18n::msg;
@@ -76,7 +76,7 @@ impl VersionCheck {
         let asking = matches!(*self.lock(), State::Asking);
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!asking, |ui| {
-                if toggle(ui, &msg!("window-check-version"), false).on_hover_text(msg!("window-check-version-tip")).clicked() {
+                if super::phone_widgets::text_action(ui, &msg!("window-check-version")).on_hover_text(msg!("window-check-version-tip")).clicked() {
                     self.ask(Arc::new(crate::adapters::releases::GithubReleases), ui.ctx());
                 }
             });
@@ -103,7 +103,7 @@ impl VersionCheck {
                     ui.label(prose(found.download_text()));
                     // a phone has no way to open a page from here: the address above is there to copy
                     #[cfg(not(target_os = "android"))]
-                    if toggle(ui, &msg!("window-version-open"), false).clicked() {
+                    if super::phone_widgets::text_action(ui, &msg!("window-version-open")).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(found.page.as_str()));
                     }
                 }

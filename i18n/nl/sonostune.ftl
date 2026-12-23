@@ -465,26 +465,30 @@ window-replace-it = vervangen
 window-cancel = annuleren
 window-undo = ongedaan maken
 window-undo-tip = Zet het geluid van vóór de laatste wijziging terug.
-window-play-file = bestand afspelen
+window-play-file = Bestand afspelen
 window-play-file-tip = Speel een audiobestand van deze computer af.
 # The name of the filter in the box that picks a file: it lists audio files.
 window-audio-files = audio
-window-play-folder = map afspelen
+window-play-folder = Map afspelen
 window-play-folder-tip = Speel alle nummers in een map af, na elkaar.
 window-drop-hint = of zet een bestand, map of afspeellijst hierheen
+# Window, More tab: the name over the buttons that play a file, a folder or a link from this computer.
+window-more-play = Afspelen vanaf deze computer
+# Window, More tab: the name over the button that checks for a new version of sonostune.
+window-more-version = Nieuwe versie
 window-link-hint = plak een radiostream of audiolink (http:// of https://)
-window-play-link = link afspelen
+window-play-link = Link afspelen
 window-play-link-tip = Speel een webradiostream of een audiolink af op deze speaker. De speaker speelt het af vanaf internet.
-window-queue-folder = map in de wachtrij zetten
+window-queue-folder = Map in de wachtrij zetten
 window-queue-folder-tip = Zet alle nummers in een map in de eigen wachtrij van de speaker, zodat de Sonos-app ze toont. Vervangt de wachtrij.
-window-queue-add-folder = map aan wachtrij toevoegen
+window-queue-add-folder = Map aan wachtrij toevoegen
 window-queue-add-folder-tip = Zet alle nummers in een map achteraan in de wachtrij van de speaker. Wat nu speelt, gaat door.
 window-sharing-label = je nummers delen voor de wachtrij: laat dit venster open
-window-stop-sharing = stop met delen
+window-stop-sharing = Stop met delen
 window-stop-sharing-tip = Stop met het delen van je nummers met de speaker. Wat speelt, gaat door, maar de nummers in de wachtrij worden niet afgespeeld.
-window-previous-track = vorig nummer
+window-previous-track = Vorig nummer
 window-previous-track-tip = Een nummer terug, of naar het begin van dit nummer.
-window-next-track = volgend nummer
+window-next-track = Volgend nummer
 
 # --- the strip with what plays now
 
@@ -5167,14 +5171,14 @@ version-line = sonostune { $version }
 version-check-hint = Wil je weten of er een nieuwere versie is? Voer { $command } uit.
 
 # The window's footer: the button that asks GitHub for the newest version, and its hover text.
-window-check-version = zoek een nieuwe versie
+window-check-version = Zoek een nieuwe versie
 
 window-check-version-tip = Vraagt GitHub één keer, alleen als je erop drukt. Er wordt niets gedownload of geïnstalleerd.
 
 window-version-asking = GitHub wordt gevraagd, een ogenblik.
 
 # Opens the web page where the newest version is downloaded.
-window-version-open = open de downloadpagina
+window-version-open = Open de downloadpagina
 
 # Said in the window when the question could not be finished, so the button works again.
 window-version-failed = Er ging iets mis bij het vragen aan GitHub. Druk nog een keer op de knop om het opnieuw te proberen.

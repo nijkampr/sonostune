@@ -39,7 +39,7 @@ use super::keys;
 
 mod backup_flow;
 mod phone_pages;
-use super::theme::{prose, prose_sized, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, MUTED, PAPER};
+use super::theme::{prose, prose_sized, folded_line, hairline, mono, mono_sized, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
@@ -4827,89 +4827,95 @@ impl Session {
         });
     }
 
+    /// What More has under its list, in the phone's look (text actions 36 high, a heading over each group): playing from this computer
+    /// (a file, a folder, a link, a folder for the queue), what is being shared or listed, and under "this app" the check for a new version.
     fn footer(&mut self, ui: &mut egui::Ui) {
+        use super::phone_widgets::{group_label, note, text_action};
+        let size = super::phone_playing::Geo::desk().size;
         ui.add_space(14.0);
         hairline(ui);
-        ui.add_space(10.0);
-        #[cfg_attr(target_os = "android", allow(unused_variables))]
-        ui.horizontal_wrapped(|ui| {
+        size.draw_with(ui, |ui| {
+            group_label(ui, &msg!("window-more-play"));
             // no file picker on a phone (picking files comes later)
             #[cfg(not(target_os = "android"))]
             {
-                if toggle(ui, &msg!("window-play-file"), false).on_hover_text(msg!("window-play-file-tip")).clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter(msg!("window-audio-files"), crate::domain::tracklist::AUDIO_EXTENSIONS)
-                        .pick_file()
-                    {
-                        self.send(Cmd::Play(path));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    if text_action(ui, &msg!("window-play-file")).on_hover_text(msg!("window-play-file-tip")).clicked() {
+                        if let Some(path) = rfd::FileDialog::new().add_filter(msg!("window-audio-files"), crate::domain::tracklist::AUDIO_EXTENSIONS).pick_file() {
+                            self.send(Cmd::Play(path));
+                        }
                     }
-                }
-                if toggle(ui, &msg!("window-play-folder"), false).on_hover_text(msg!("window-play-folder-tip")).clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.send(Cmd::PlayList(path));
+                    if text_action(ui, &msg!("window-play-folder")).on_hover_text(msg!("window-play-folder-tip")).clicked() {
+                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                            self.send(Cmd::PlayList(path));
+                        }
                     }
-                }
+                });
+                note(ui, &msg!("window-drop-hint"));
+                ui.add_space(8.0);
             }
-        });
-        #[cfg(not(target_os = "android"))]
-        ui.label(prose(msg!("window-drop-hint")));
-        ui.horizontal_wrapped(|ui| {
-            // the hint is read whole: the button goes under the box when the box beside it would cut the hint short
-            let hint_width = super::theme::width_of(ui, prose(msg!("window-link-hint"))) * 1.3 + 24.0;
-            let beside = ui.available_width() - button_room(ui, &msg!("window-play-link"));
-            let field = ui.add(
-                super::theme::line_edit(&mut self.link)
-                    .kind(super::field::Kind::Address)
-                    .hint_text(msg!("window-link-hint"))
-                    .desired_width(if beside >= hint_width { beside } else { ui.available_width() }.max(120.0)),
-            );
-            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if toggle(ui, &msg!("window-play-link"), false).on_hover_text(msg!("window-play-link-tip")).clicked() || entered {
-                // an empty box is answered by the same sentence the command line gives
-                let text = self.link.trim().to_string();
-                if self.measuring() {
-                    self.status = Some(Status::action(Err(msg!("window-measuring-link"))));
-                } else {
-                    self.send(Cmd::PlayLink(text));
-                }
-            }
-        });
-        // folders are picked with the file picker, which a phone does not have yet
-        #[cfg(not(target_os = "android"))]
-        ui.horizontal_wrapped(|ui| {
-            if toggle(ui, &msg!("window-queue-folder"), false).on_hover_text(msg!("window-queue-folder-tip")).clicked() {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    self.send(Cmd::Queue(path, Mode::Replace, false));
-                }
-            }
-            if toggle(ui, &msg!("window-queue-add-folder"), false).on_hover_text(msg!("window-queue-add-folder-tip")).clicked() {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    self.send(Cmd::Queue(path, Mode::Add, false));
-                }
-            }
-        });
-        ui.add_space(6.0);
-        self.version.ui(ui);
-        if self.sharing.load(Ordering::SeqCst) > 0 {
-            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
+                // the hint is read whole: the button goes under the box when the box beside it would cut the hint short
+                let hint_width = super::theme::width_of(ui, prose(msg!("window-link-hint"))) * 1.3 + 24.0;
+                let action = super::phone_widgets::galley(ui, prose_sized(msg!("window-play-link"), 16.0), None).size().x.max(size.touch) + ui.spacing().item_spacing.x;
+                let beside = ui.available_width() - action;
+                let field = ui.add(
+                    super::theme::line_edit(&mut self.link)
+                        .kind(super::field::Kind::Address)
+                        .hint_text(msg!("window-link-hint"))
+                        .desired_width(if beside >= hint_width { beside } else { ui.available_width() }.max(120.0)),
+                );
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if text_action(ui, &msg!("window-play-link")).on_hover_text(msg!("window-play-link-tip")).clicked() || entered {
+                    // an empty box is answered by the same sentence the command line gives
+                    let text = self.link.trim().to_string();
+                    if self.measuring() {
+                        self.status = Some(Status::action(Err(msg!("window-measuring-link"))));
+                    } else {
+                        self.send(Cmd::PlayLink(text));
+                    }
+                }
+            });
+            // folders are picked with the file picker, which a phone does not have yet
+            #[cfg(not(target_os = "android"))]
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 20.0;
+                if text_action(ui, &msg!("window-queue-folder")).on_hover_text(msg!("window-queue-folder-tip")).clicked() {
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.send(Cmd::Queue(path, Mode::Replace, false));
+                    }
+                }
+                if text_action(ui, &msg!("window-queue-add-folder")).on_hover_text(msg!("window-queue-add-folder-tip")).clicked() {
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.send(Cmd::Queue(path, Mode::Add, false));
+                    }
+                }
+            });
+            if self.sharing.load(Ordering::SeqCst) > 0 {
+                ui.add_space(6.0);
                 ui.label(prose(msg!("window-sharing-label")));
-                if toggle(ui, &msg!("window-stop-sharing"), false).on_hover_text(msg!("window-stop-sharing-tip")).clicked() {
+                if text_action(ui, &msg!("window-stop-sharing")).on_hover_text(msg!("window-stop-sharing-tip")).clicked() {
                     self.send(Cmd::StopSharing);
                 }
-            });
-        }
-        if self.listing.load(Ordering::SeqCst) {
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                if toggle(ui, &msg!("window-previous-track"), false).on_hover_text(msg!("window-previous-track-tip")).clicked() {
-                    self.send(Cmd::PreviousTrack);
-                }
-                if toggle(ui, &msg!("window-next-track"), false).clicked() {
-                    self.send(Cmd::NextTrack);
-                }
-            });
-        }
+            }
+            if self.listing.load(Ordering::SeqCst) {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    if text_action(ui, &msg!("window-previous-track")).on_hover_text(msg!("window-previous-track-tip")).clicked() {
+                        self.send(Cmd::PreviousTrack);
+                    }
+                    if text_action(ui, &msg!("window-next-track")).clicked() {
+                        self.send(Cmd::NextTrack);
+                    }
+                });
+            }
+            if !cfg!(target_os = "android") {
+                group_label(ui, &msg!("window-more-version"));
+                self.version.ui(ui);
+            }
+        });
     }
 }
 
