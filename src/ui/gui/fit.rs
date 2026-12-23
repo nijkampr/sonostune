@@ -3720,6 +3720,31 @@ mod desk {
 
     /// A phone held sideways keeps the phone's screens, and Playing is the strip: the transport (and the volume, where the text is not large) are in
     /// the first screenful, above the bar at the foot.
+    /// The Sound tab has the phone's sliders and switches at the computer's size (36 high), the equaliser and the modes side by side when the page
+    /// is wide enough (every window the tabs have: at least 552 points of page), the phone's one column is the fallback.
+    #[test]
+    fn the_sound_tab_has_the_phones_sliders_and_switches_at_36_and_two_columns_when_wide() {
+        in_a_copy_of_the_program("desk::the_sound_tab_has_the_phones_sliders_and_switches_at_36_and_two_columns_when_wide", || {
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (size, two) in [((1000.0, 720.0, 1.0), true), ((640.0, 860.0, 1.0), true), ((1000.0, 720.0, 2.0), true)] {
+                        let ctx = egui::Context::default();
+                        let mut app = demo_app(&ctx);
+                        let (window, points) = window_for(size);
+                        session_of(&mut app).open_tab(Tab::Sound);
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let lower = msg!("window-slider-lower", name = msg!("window-setting-sub"));
+                        let minus = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&lower))).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{lower} at {size:?} {language}: {}", frame.text));
+                        assert!((minus.y1 - minus.y0 - 36.0).abs() < 0.6, "36 high at {size:?}: {minus:?}");
+                        let loud = msg!("window-mode-loudness");
+                        let switch = frame.nodes.iter().find(|n| n.role() == Role::Switch && n.label().is_some_and(|l| l.eq_ignore_ascii_case(&loud))).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{loud} at {size:?}: {}", frame.text));
+                        assert_eq!(switch.x0 > minus.x1, two, "side by side is {two} at {size:?} {language}: {minus:?} {switch:?}");
+                    }
+                });
+            }
+        });
+    }
+
     #[test]
     fn a_phone_held_sideways_has_the_transport_and_the_volume_in_the_first_screenful_of_playing() {
         in_a_copy_of_the_program("desk::a_phone_held_sideways_has_the_transport_and_the_volume_in_the_first_screenful_of_playing", || {

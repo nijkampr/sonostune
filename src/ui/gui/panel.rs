@@ -38,7 +38,7 @@ use super::strip::{Chip, Strip};
 use super::keys;
 
 mod phone_pages;
-use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
@@ -1028,7 +1028,9 @@ pub struct Session {
 /// Below this width the minus and plus buttons go on a row of their own, under the slider, so nothing clips on a narrow screen.
 const BUTTONS_BESIDE: f32 = 300.0;
 /// The least a sound slider is worth next to its word and its number. With less room the word goes above its slider.
-const MIN_EQ_SLIDER: f32 = 110.0;
+/// The least width of one of the Sound tab's two columns, and the space between them.
+const DESK_COLUMN_LEAST: f32 = 240.0;
+const DESK_COLUMN_GAP: f32 = 32.0;
 /// How wide and tall the minus and plus buttons are beside the slider, on a screen that does not ask for more.
 const STEP_BUTTON: f32 = 32.0;
 /// The least a slider shrinks to. Below this a row would be useless, and the screen is too small for it anyway.
@@ -3056,8 +3058,7 @@ impl Session {
         let demo = crate::adapters::demo::active();
         ui.add_enabled_ui(!busy && !self.closing, |ui| match tab {
             Tab::Sound => {
-                self.eq(ui);
-                self.modes(ui);
+                self.desk_sound(ui);
                 self.held_while_announcing(ui, |p, ui| p.profiles(ui));
                 self.held_while_announcing(ui, |p, ui| p.desk_limits(ui));
             }
@@ -3119,6 +3120,31 @@ impl Session {
             ui.add_enabled_ui(!busy && !self.closing, |ui| self.footer(ui));
         }
         leave
+    }
+
+    /// The equaliser and the modes, side by side when the page is wide enough for both (the equaliser first), else one under the other: the
+    /// phone's rows and sliders at the computer's size (36 high).
+    fn desk_sound(&mut self, ui: &mut egui::Ui) {
+        use super::phone_playing as pp;
+        let size = pp::Geo::desk().size;
+        let width = ui.available_width();
+        if width >= 2.0 * DESK_COLUMN_LEAST + DESK_COLUMN_GAP {
+            let each = (width - DESK_COLUMN_GAP) / 2.0;
+            let top = ui.cursor().top();
+            let left = ui.max_rect().left();
+            let mut bottom = top;
+            for (n, at) in [left, left + each + DESK_COLUMN_GAP].into_iter().enumerate() {
+                let mut column = ui.new_child(egui::UiBuilder::new().id_salt(("sound-column", n)).max_rect(egui::Rect::from_min_size(egui::pos2(at, top), egui::vec2(each, f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                size.draw_with(&mut column, |ui| if n == 0 { self.phone_eq(ui) } else { self.phone_modes(ui) });
+                bottom = bottom.max(column.min_rect().bottom());
+            }
+            ui.advance_cursor_after_rect(egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(left + width, bottom)));
+        } else {
+            size.draw_with(ui, |ui| {
+                self.phone_eq(ui);
+                self.phone_modes(ui);
+            });
+        }
     }
 
     /// The volume's limits, on the Sound tab: the highest volume of this room, and how far the keys go (on a phone).
@@ -3885,129 +3911,6 @@ impl Session {
             }
         }
         rows
-    }
-
-    fn eq(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
-        let mut rows = self.eq_rows();
-        let shown = |val: i64, min: i64| if min < 0 { signed(val) } else { val.to_string() };
-        let full = ui.available_width();
-        let gap = 12.0;
-        // what the words and the numbers need, measured: a longer word (in Dutch, say) leaves less for the slider, and when too little
-        // is left the word goes on a line of its own above its slider
-        let label_w = rows.iter().map(|(s, ..)| width_of(ui, mono_sized(setting_label(*s), 11.5))).fold(0.0, f32::max);
-        let value_w = rows.iter().map(|(_, v, min, _)| width_of(ui, mono_sized(shown(*v, *min), 13.0))).chain([width_of(ui, mono_sized("+10", 13.0))]).fold(0.0, f32::max);
-        let beside = full - label_w - value_w - 2.0 * gap;
-        let side_by_side = beside >= MIN_EQ_SLIDER;        let mut changed = None;
-        let mut one = |ui: &mut egui::Ui, s: Setting, val: &mut i64, min: i64, max: i64, below: bool| {
-            let label = |ui: &mut egui::Ui| {
-                // beside its slider the word is never wrapped (its column is as wide as the widest word, which was measured); above it, it wraps
-                let text = egui::Label::new(mono_sized(setting_label(s), 11.5).color(PAPER));
-                let label = ui.add(if below { text.wrap() } else { text.extend() });
-                if let Some(tip) = setting_tip(s) {
-                    label.on_hover_text(tip);
-                }
-            };
-            if below {
-                label(ui);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().slider_width = (full - value_w - ui.spacing().item_spacing.x).max(40.0);
-                    let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
-                    ui.label(mono_sized(shown(*val, min), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
-                    if r.changed() {
-                        changed = Some((s, *val));
-                    }
-                });
-            } else {
-                label(ui);
-                ui.spacing_mut().slider_width = beside;
-                let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
-                ui.label(mono_sized(shown(*val, min), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
-                if r.changed() {
-                    changed = Some((s, *val));
-                }
-                ui.end_row();
-            }
-        };
-        if side_by_side {
-            // columns as wide as what is in them, and not at least a finger wide: the number's column is narrower than that
-            egui::Grid::new("eq").num_columns(3).min_col_width(0.0).spacing([gap, 8.0]).show(ui, |ui| {
-                for (s, val, min, max) in rows.iter_mut() {
-                    one(ui, *s, val, *min, *max, false);
-                }
-            });
-        } else {
-            for (s, val, min, max) in rows.iter_mut() {
-                one(ui, *s, val, *min, *max, true);
-            }
-        }
-        for (s, val, ..) in rows {
-            self.mirror.set_level(s, val);
-        }
-        if let Some((s, v)) = changed {
-            self.edit(s, Value::Level(v));
-        }
-    }
-
-    fn modes(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-modes"), None);
-        let tv = self.mirror.caps.tv;
-        ui.horizontal_wrapped(|ui| {
-            if toggle(ui, &msg!("window-mode-loudness"), self.mirror.loudness).on_hover_text(msg!("window-mode-loudness-tip")).clicked() {
-                self.mirror.loudness = !self.mirror.loudness;
-                self.edit(Setting::Loudness, Value::On(self.mirror.loudness));
-            }
-            if tv
-                && toggle(ui, &msg!("window-mode-night"), self.mirror.night)
-                    .on_hover_text(msg!("window-mode-night-tip"))
-                    .clicked()
-            {
-                self.mirror.night = !self.mirror.night;
-                self.edit(Setting::Night, Value::On(self.mirror.night));
-            }
-            let tuned = self.mirror.trueplay != Trueplay::NotTuned;
-            let on = self.mirror.trueplay == Trueplay::On;
-            let r = ui.add_enabled_ui(tuned, |ui| toggle(ui, &msg!("window-mode-trueplay"), on)).inner;
-            let r = r.on_hover_text(if tuned { msg!("window-mode-trueplay-tip") } else { crate::domain::setting::not_tuned() });
-            if r.clicked() {
-                self.mirror.trueplay = if on { Trueplay::Off } else { Trueplay::On };
-                self.edit(Setting::Trueplay, Value::On(!on));
-            }
-        });
-        if self.mirror.supports(Setting::SurroundsOn) || self.mirror.supports(Setting::MusicMode) {
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                if let Some(on) = self.mirror.surrounds_on.filter(|_| self.mirror.supports(Setting::SurroundsOn)) {
-                    if toggle(ui, &msg!("window-mode-surrounds"), on).on_hover_text(msg!("window-mode-surrounds-tip")).clicked() {
-                        self.mirror.surrounds_on = Some(!on);
-                        self.edit(Setting::SurroundsOn, Value::On(!on));
-                    }
-                }
-                if let Some(now) = self.mirror.music_mode.filter(|_| self.mirror.supports(Setting::MusicMode)) {
-                    ui.label(mono(msg!("window-mode-music"))).on_hover_text(msg!("window-mode-music-tip"));
-                    ui.add_space(4.0);
-                    for opt in MusicMode::ALL {
-                        if toggle(ui, &music_mode_label(opt), now == opt).clicked() && now != opt {
-                            self.mirror.music_mode = Some(opt);
-                            self.edit(Setting::MusicMode, Value::MusicMode(opt));
-                        }
-                    }
-                }
-            });
-        }
-        if tv {
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(mono(msg!("window-mode-speech"))).on_hover_text(msg!("window-mode-speech-tip"));
-                ui.add_space(4.0);
-                for opt in Speech::ALL {
-                    if toggle(ui, &speech_label(opt), self.mirror.speech == opt).clicked() && self.mirror.speech != opt {
-                        self.mirror.speech = opt;
-                        self.edit(Setting::Speech, Value::Speech(opt));
-                    }
-                }
-            });
-        }
     }
 
     /// The sound sliders as the phone draws them: one row each, with a minus and a plus. The values go to the speaker the way the

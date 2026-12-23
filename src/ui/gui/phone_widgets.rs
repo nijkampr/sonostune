@@ -32,6 +32,28 @@ pub struct Size {
 impl Size {
     pub const PHONE: Size = Size { touch: TOUCH, thumb: THUMB, big_value: None };
     pub const DESK: Size = Size { touch: 36.0, thumb: egui::vec2(10.0, 20.0), big_value: Some(20.0) };
+
+    /// The size of the widgets drawn now: the phone's, unless the computer's tab has said it draws with its own (see [Size::draw_with]).
+    pub fn here(ui: &egui::Ui) -> Size {
+        ui.data(|d| d.get_temp(egui::Id::NULL.with("widget-size"))).unwrap_or(Size::PHONE)
+    }
+
+    /// Draw `add` with the widgets of this size (the computer's tabs use the phone's widgets at 36 and not 48).
+    pub fn draw_with<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let key = egui::Id::NULL.with("widget-size");
+        let before: Option<Size> = ui.data(|d| d.get_temp(key));
+        ui.data_mut(|d| d.insert_temp(key, self));
+        let out = add(ui);
+        ui.data_mut(|d| {
+            match before {
+                Some(b) => {
+                    d.insert_temp(key, b);
+                }
+                None => d.remove::<Size>(key),
+            }
+        });
+        out
+    }
 }
 /// Between the minus (or the plus) and the end of the line. The thumb at the lowest value stands this far from the minus, plus
 /// the dark edge it is drawn with, which is 2 points: never under 8 of white to the button.
@@ -162,7 +184,7 @@ pub fn keep_flinging(ui: &mut egui::Ui) {
 /// A finger that goes down on the line (not on the thumb) only counts when it goes up again without moving, so a page that is swiped
 /// from there scrolls. A finger on the thumb that moves up or down (more than sideways) scrolls the page too and changes nothing.
 pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> Response {
-    slider_core(ui, name, value, min, max, show, Extras::default())
+    slider_core(ui, name, value, min, max, show, Extras { size: Size::here(ui), ..Extras::default() })
 }
 
 /// Where the rail of a slider is drawn, from and to. With the thumb at one end (its centre `x`, `thumb` wide, the edge 2 wide) the rail would peep out
@@ -464,7 +486,7 @@ fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Respon
     // (a label that would need more than two short lines beside them has the line of its own too)
     let stacked = widest > beside || galley(ui, prose_sized(name, 16.0), Some(beside)).rows.len() > 2;
     let label = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(if stacked { width.max(24.0) } else { beside }));
-    let height = if stacked { label.size().y + 8.0 + SWITCH.y + 12.0 } else { (label.size().y + 16.0).max(TOUCH) };
+    let height = if stacked { label.size().y + 8.0 + SWITCH.y + 12.0 } else { (label.size().y + 16.0).max(Size::here(ui).touch.max(SWITCH.y + 8.0)) };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
     let (label_y, line_y) = if stacked { (rect.top() + 4.0, rect.bottom() - 6.0 - SWITCH.y / 2.0) } else { (rect.center().y - label.size().y / 2.0, rect.center().y) };
@@ -513,7 +535,8 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
     ui.painter().galley(at.min, label, MUTED);
     let word = |o: &str, colour: Color32| prose_sized(o, 14.0).color(colour);
     let longest = options.iter().map(|o| width_of(ui, word(o, PAPER))).fold(0.0, f32::max);
-    let per_row = ((width / (longest + 16.0).max(TOUCH)).floor() as usize).clamp(1, options.len().max(1));
+    let touch = Size::here(ui).touch;
+    let per_row = ((width / (longest + 16.0).max(touch)).floor() as usize).clamp(1, options.len().max(1));
     let rows = options.len().div_ceil(per_row);
     let per_row = options.len().div_ceil(rows.max(1)).max(1);
     let id = ui.make_persistent_id(("phone-choices", name));
@@ -521,9 +544,9 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
     let mark = motion::glide(ui.ctx(), id.with("mark"), selected as f32, motion::QUICK);
     let mut tapped = None;
     for (n, chunk) in options.chunks(per_row).enumerate() {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, touch), Sense::hover());
         let each = width / chunk.len() as f32;
-        let seg_at = |k: usize| Rect::from_min_size(egui::pos2(rect.left() + k as f32 * each, rect.top()), egui::vec2(each, TOUCH));
+        let seg_at = |k: usize| Rect::from_min_size(egui::pos2(rect.left() + k as f32 * each, rect.top()), egui::vec2(each, touch));
         let first = n * per_row;
         // the choices first, then the mark over them (a choice's width is one step of the mark), then the words
         for k in 0..chunk.len() {
@@ -681,7 +704,8 @@ pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
 pub fn text_action_about(ui: &mut egui::Ui, label: &str, about: &str) -> Response {
     // wraps when the words are wider than the page (the largest text, a long translation)
     let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some(ui.available_width()));
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(TOUCH), g.size().y.max(TOUCH)), Sense::click());
+    let touch = Size::here(ui).touch;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(touch), g.size().y.max(touch)), Sense::click());
     let painter = ui.painter();
     let at = egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0);
     let line = at.y + g.size().y + 3.0;
@@ -742,18 +766,19 @@ pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str
 /// The same row with a line of `detail` under the name, in the small muted words (what kind of thing it is). Empty: no line.
 pub fn name_detail_action(ui: &mut egui::Ui, name: &str, detail: &str, action: &str, about: &str) -> Response {
     let width = ui.available_width();
+    let touch = Size::here(ui).touch;
     let ag = galley(ui, prose_sized(action, 16.0).color(PAPER), Some(width.max(24.0)));
-    let room = ag.size().x.max(TOUCH);
+    let room = ag.size().x.max(touch);
     // the name keeps at least this share of the width: with less, the action goes under the name and the name has the whole width
     let stacked = width - room - 16.0 < width * NAME_SHARE;
     let text_width = if stacked { width.max(24.0) } else { (width - room - 16.0).max(24.0) };
     let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(text_width));
     let dg = (!detail.is_empty()).then(|| galley(ui, mono_sized(detail, 11.0).color(MUTED), Some(text_width)));
     let text_height = ng.size().y + dg.as_ref().map_or(0.0, |d| d.size().y + 2.0);
-    let height = if stacked { text_height + 8.0 + TOUCH.max(ag.size().y) } else { (text_height + 16.0).max(TOUCH) };
+    let height = if stacked { text_height + 8.0 + touch.max(ag.size().y) } else { (text_height + 16.0).max(touch) };
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
     let hit = if stacked {
-        Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - TOUCH.max(ag.size().y)), egui::vec2(room, TOUCH.max(ag.size().y)))
+        Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - touch.max(ag.size().y)), egui::vec2(room, touch.max(ag.size().y)))
     } else {
         Rect::from_min_size(egui::pos2(rect.right() - room, rect.top()), egui::vec2(room, height))
     };
