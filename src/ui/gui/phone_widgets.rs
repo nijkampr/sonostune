@@ -381,8 +381,10 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     let painter = ui.painter();
     painter.galley(egui::pos2(header.left(), header.center().y - name_galley.size().y / 2.0), name_galley, MUTED);
     let value_galley = galley(ui, text(*value), None);
-    let value_box = Rect::from_center_size(egui::pos2(header.right() - value_galley.size().x / 2.0, header.center().y), value_galley.size());
-    painter.galley(egui::pos2(header.right() - value_galley.size().x, header.center().y - value_galley.size().y / 2.0), value_galley, PAPER);
+    // the computer's column has the outline round the word inside its sides (the phone's stands 8 out, as it always did)
+    let inset = if value_button.is_some() && size.big_value.is_some() { 8.0 } else { 0.0 };
+    let value_box = Rect::from_center_size(egui::pos2(header.right() - inset - value_galley.size().x / 2.0, header.center().y), value_galley.size());
+    painter.galley(egui::pos2(header.right() - inset - value_galley.size().x, header.center().y - value_galley.size().y / 2.0), value_galley, PAPER);
     if let Some((spoken, tapped)) = value_button {
         // the outline round the word says it can be tapped; the place that senses a tap reaches the sides and the whole row's height
         let hit = Rect::from_min_max(egui::pos2(value_box.left() - SIDE, header.top()), egui::pos2(header.right(), header.bottom()));

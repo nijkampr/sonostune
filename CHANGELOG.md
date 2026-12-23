@@ -10,8 +10,9 @@ What changed in each version of sonostune, in plain words. The newest version is
   - Nothing was taken away. Pause everywhere is now in the menu under the room's name, and the volume limits are on the Sound tab under the profiles.
   - Tab and the arrow keys move through the tabs, and Space plays and pauses.
   - An Android tablet gets this window too. A phone held sideways keeps the phone's screens, and Playing there has the buttons and the volume in view above the system's bars.
-  - A slider at its lowest value no longer shows a small white mark.
   - The tabs look like the phone's screens: Sound, Queue, Favourites, Alarms, Sleep and Automatic use the same switches, sliders and buttons, a little smaller. Removing an alarm, a rule or a profile, and emptying the queue, ask first. A new rule is made on the Automatic tab, and the Sleep buttons wrap in a narrow window.
+
+- **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
 
 ### Android test build
 

@@ -914,6 +914,9 @@ pub struct Session {
     /// Reads of the speaker are thrown away, so a state a test made stays (tests).
     #[cfg(test)]
     hold_reads: bool,
+    /// What the Rooms page would wait for, for every command sent to the worker (tests): which button of the room menu sent what.
+    #[cfg(test)]
+    sent_keys: Vec<Option<super::phone_rooms::Key>>,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
     /// Whether a measurement or a restore runs, shared with the worker.
@@ -1587,6 +1590,8 @@ impl Session {
             changes: 0,
             #[cfg(test)]
             hold_reads: false,
+            #[cfg(test)]
+            sent_keys: Vec::new(),
             paused_any,
             busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
@@ -1859,6 +1864,12 @@ impl Session {
         self.room.pretend_running(on);
     }
 
+    /// The line under every tab says this (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_status(&mut self, text: &str) {
+        self.status = Some(Status::action(Ok(text.to_string())));
+    }
+
     /// The room's name as the page shows it (tests).
     #[cfg(test)]
     pub(super) fn room_name(&self) -> String {
@@ -1990,6 +2001,18 @@ impl Session {
         }
         self.hold_reads = false;
         self.lost = None;
+    }
+
+    /// The Rooms keys of the commands sent so far (tests).
+    #[cfg(test)]
+    pub(super) fn sent_keys(&self) -> &[Option<super::phone_rooms::Key>] {
+        &self.sent_keys
+    }
+
+    /// Some rooms wait to be started again, or none (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_paused_any(&mut self, on: bool) {
+        self.paused_any.store(on, Ordering::SeqCst);
     }
 
     /// Throw the speaker's reads away, or take them again (tests): a level the test made stays what the window shows.
@@ -2590,6 +2613,8 @@ impl Session {
 
     /// The one place every command goes through to the worker, with the number of the change it is.
     fn dispatch(&mut self, cmd: Cmd) -> Option<Cmd> {
+        #[cfg(test)]
+        self.sent_keys.push(rooms_key_of(&cmd));
         let made = self.stamp();
         match self.cmd_tx.send((made, cmd)) {
             Ok(()) => None,
@@ -2944,6 +2969,19 @@ impl Session {
         let env = pp::Env::now();
         let held = self.announcer.holds_room();
         let mut reply = pp::Reply::default();
+        // what the last action did, under every tab (drawn first: what is left for the player and the page is what is left of the window)
+        if self.status.is_some() {
+            egui::Panel::bottom("desk-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
+                hairline(ui);
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(dk::CONTENT_SIDE);
+                    super::status_line(ui, &self.status);
+                });
+                ui.add_space(6.0);
+            });
+        }
+
         let width = ctx.content_rect().width();
         let side = dk::SIDE as i8;
         match dk::place_for(width) {
@@ -2963,15 +3001,19 @@ impl Session {
             dk::Place::Strip => {
                 let side = dk::CONTENT_SIDE as i8;
                 let frame = egui::Frame::new().fill(INK).inner_margin(egui::Margin { left: side, right: side, top: 16, bottom: 0 });
-                // at the largest text in the least window the strip is more than the window can spare: then it, and only it, scrolls, so the tabs stay
-                // and 100 points of the page under them (the strip is whole in the least window at the usual text size, 640 by 560)
-                let cap = (ctx.content_rect().height() - dk::TAB_ROW - 150.0).max(ctx.content_rect().height() * 0.4).max(120.0);
+                // when the strip is more than the window can spare, it, and only it, scrolls, so the tabs stay and MIN_PAGE points (the tab row in them) of the page
+                // under the player (what is above them, the demo's line and a line about a restore, and below, the status line, is counted out first). It
+                // never gets less than STRIP_LEAST, which has the transport and the volume in view at the top
+                let over = if self.closing || restoring || self.broken || self.quit_asked { 30.0 } else { 0.0 };
+                let cap = (ui.available_height() - dk::MIN_PAGE - over).max(dk::STRIP_LEAST);
+                // too little for the strip as it stands: the transport goes beside the title and the volume under it, as on a short phone
+                let geo = if cap < dk::STRIP_TALL { pp::Geo { tight: true, strip_cover: (72.0, 64.0), ..pp::Geo::desk() } } else { pp::Geo::desk() };
                 let panel = egui::Panel::top("desk-player").frame(frame).show_separator_line(false).show(ui, |ui| {
                     // (its height is what the strip was the last time: a scroll area in a panel that sizes itself would only ever shrink)
                     let key = egui::Id::NULL.with("desk-strip-height");
                     let h = ctx.data(|d| d.get_temp::<f32>(key)).unwrap_or(cap).min(cap);
                     let out = egui::ScrollArea::vertical().id_salt("desk-strip-scroll").min_scrolled_height(h).max_height(h).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
-                        reply = dk::strip(ui, &model, env, pp::Geo::desk());
+                        reply = dk::strip(ui, &model, env, geo);
                     });
                     if (out.content_size.y - h).abs() > 0.5 && out.content_size.y.min(cap) != h {
                         ctx.data_mut(|d| d.insert_temp(key, out.content_size.y.min(cap)));
@@ -3008,19 +3050,6 @@ impl Session {
             if let Some(cmd) = cmd {
                 self.send(cmd);
             }
-        }
-
-        // what the last action did, under every tab
-        if self.status.is_some() {
-            egui::Panel::bottom("desk-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
-                hairline(ui);
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(dk::CONTENT_SIDE);
-                    super::status_line(ui, &self.status);
-                });
-                ui.add_space(6.0);
-            });
         }
 
         // what has to be seen over any tab
@@ -3156,9 +3185,15 @@ impl Session {
                     ui.add_space(8.0);
                     ui.label(prose(msg!("window-demo-no-music")));
                 } else {
-                    self.music.ui(ui);
                     let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
-                    self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
+                    // an announcement that runs comes first, so its Stop is in view
+                    if self.announcer.holds_room() {
+                        self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
+                        self.music.ui(ui);
+                    } else {
+                        self.music.ui(ui);
+                        self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
+                    }
                 }
             }
         });

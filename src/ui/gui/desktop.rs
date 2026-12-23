@@ -23,6 +23,12 @@ pub const SIDE: f32 = 20.0;
 pub const CONTENT_SIDE: f32 = 24.0;
 /// The height of the row of tabs.
 pub const TAB_ROW: f32 = 48.0;
+/// The least the page of a tab gets, the row of tabs counted in: when the player's strip is longer than the rest allows, the strip scrolls.
+pub const MIN_PAGE: f32 = 170.0;
+/// The least the strip gets: its cover, title, progress, the transport and the volume, in view at the top.
+pub const STRIP_LEAST: f32 = 150.0;
+/// Under this the strip takes the sideways phone's tight layout.
+pub const STRIP_TALL: f32 = 330.0;
 /// The room round a tab's name, at each side: 12 (24 between two names), and 7 (14 between them) when that is what lets all the tabs stand
 /// in the row. The underline of the open tab is as wide as the name.
 const TAB_PADS: [f32; 2] = [12.0, 7.0];

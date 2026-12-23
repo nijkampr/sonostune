@@ -12,7 +12,7 @@ From 900 points wide the player is a column on the left, 304 points wide. In a n
 - **The four built-in profiles and your own,** one tap each. A profile that was switched on says what it changed, with **Undo**.
 - **The line for what the last action did** is at the bottom of the window, under every tab.
 
-Space plays and pauses when no button or text box has the keyboard.
+After a click on a button or a tab, Space presses that one. Space plays and pauses when nothing has the keyboard.
 
 ## The tabs
 
@@ -24,7 +24,7 @@ Space plays and pauses when no button or text box has the keyboard.
 - **Automatic.** The switch for automatic profiles, whether the background service keeps them going, the rules (each with **Remove**, which asks first) and a form for a new rule: what to listen to, the hours, and the profile. See [rules and timers](rules-and-timers.md).
 - **Rooms.** Join a room, leave a group, move the music to another room, play a line-in, and the volume of the group and of each room. The tab says so when there is no other room.
 - **More.** The music server (a real speaker only), **Measure** ([Measuring](measuring.md)), play a file, a folder or a link (or drop one on the window), queue a folder, the language row, back up and put back, and the check for a new version.
-- **Say something.** A text box with **say it** speaks the message through this computer's voice. **play a sound** plays a file from this computer, like a doorbell. Pick **this room** or **every room**, and switch on **own volume** to give the announcement its own volume. A room with a volume limit stays under it, and the window says when it did. While it plays there is a **stop** button, and stopping puts the music and the volume back. So does closing the window in the middle of one. If a room plays music you started in another app, like Spotify, the window asks first, because that music can't be put back. On Android the phone's own text to speech reads the message (see [the phone](phone.md)); with no engine installed the **say it** button is dimmed and the page says what to install. The same thing works from a terminal with `say` and `announce`.
+- **Say something** (on the More tab). A text box with **say it** speaks the message through this computer's voice. **play a sound** plays a file from this computer, like a doorbell. Pick **this room** or **every room**, and switch on **own volume** to give the announcement its own volume. A room with a volume limit stays under it, and the window says when it did. While it plays there is a **stop** button, and stopping puts the music and the volume back. So does closing the window in the middle of one. If a room plays music you started in another app, like Spotify, the window asks first, because that music can't be put back. On Android the phone's own text to speech reads the message (see [the phone](phone.md)); with no engine installed the **say it** button is dimmed and the page says what to install. The same thing works from a terminal with `say` and `announce`.
 
 If the names of the tabs do not fit the width (Dutch, or large text), the last ones go into a menu at the end of the row. The row never scrolls sideways. Tab and Shift+Tab move through the player and the tabs, the arrow keys move between tabs and open the one they land on, and Enter opens the tab that has the focus. A running measurement takes the page over until it ends, the tabs wait, and the player stays.
 
@@ -46,7 +46,7 @@ A window narrower than 600 points, and a phone, shows one screen at a time, with
 
 ## Screenshots
 
-The pictures below are from the demo (`sonostune --demo`), a made-up speaker.
+The pictures below are from the demo (`sonostune --demo`), a made-up speaker. They show the window as it was before the tabs, in one column; new pictures come with a later release.
 
 ![The top of the window: one card for what plays, with Trueplay and the sound quality, then volume, sound sliders and profiles](images/window-top.png)
 
