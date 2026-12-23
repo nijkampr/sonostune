@@ -2737,7 +2737,7 @@ fn a_narrow_computer_window_with_no_rules_says_to_make_it_wider_and_a_wider_one_
         let (_ctx, mut app) = more_app(Screen::Automatic);
         let window = seen_window();
         let until = Instant::now() + Duration::from_secs(30);
-        let mut frame_at = |app: &mut super::App, width: f32| window.frame_in(width, 900.0, vec![], &mut |ui| app.draw(ui));
+        let frame_at = |app: &mut super::App, width: f32| window.frame_in(width, 900.0, vec![], &mut |ui| app.draw(ui));
         while !session_of(&mut app).has_read() {
             assert!(Instant::now() < until, "the demo's room was not read within 30 seconds");
             frame_at(&mut app, 500.0);
@@ -6260,7 +6260,8 @@ mod desk {
             };
             // (what the speaker lacks, the rule that comes out: light, lock, ceiling)
             type Lacks = fn(&mut crate::domain::State);
-            let cases: [(&str, Lacks, (Option<bool>, Option<bool>, Option<i64>)); 3] = [
+            type Made = (Option<bool>, Option<bool>, Option<i64>);
+            let cases: [(&str, Lacks, Made); 3] = [
                 ("no status light", |s| s.light = None, (None, Some(false), Some(30))),
                 ("no button lock", |s| s.lock = None, (Some(true), None, Some(30))),
                 ("a fixed volume", |s| s.caps.fixed_volume = true, (Some(true), Some(false), None)),
