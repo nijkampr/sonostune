@@ -371,9 +371,11 @@ window-mode-night-tip = xx: Quiet sounds louder and loud ones softer, for late e
 window-mode-trueplay = xx: trueplay
 window-mode-trueplay-tip = xx: Sonos room tuning. Switch it off and on to hear what it does.
 window-mode-speech = xx: speech
+window-mode-speech-tip = xx: Makes voices easier to follow.
 window-mode-surrounds = xx: surrounds
 window-mode-surrounds-tip = xx: Switch the surround speakers on or off.
 window-mode-music = xx: music at the back
+window-mode-music-tip = xx: Ambient keeps the surround speakers quiet and at the back while music plays. Full plays music from them as loudly as from the front.
 # The two ways the surround speakers play music.
 window-music-ambient = xx: ambient
 window-music-full = xx: full
@@ -4579,6 +4581,8 @@ cli-hold-stopping = xx: ending now and putting the sound back, one moment
 cli-hold-waiting = xx: still putting the sound back. Press Ctrl-C once more to quit without that.
 cli-hold-quitting = xx: quitting without putting the sound back
 window-hold-title = xx: for a while
+# xx: The link beside Save on the computer's Sound tab: it opens the length and the profile for a hold.
+window-hold-switch = xx: Switch for a while
 window-hold-needs-open = xx: sonostune has to stay open for the sound to come back
 window-hold-start = xx: which profile
 window-hold-length = xx: how long

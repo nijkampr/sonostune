@@ -4388,6 +4388,64 @@ mod desk {
         });
     }
 
+    /// On the Sound tab, at 1000 wide, the name box, Save this sound, Switch for a while and Undo stand on one line; the link opens the length
+    /// and the profile, and a profile picked there is sent.
+    #[test]
+    fn the_sound_tab_has_name_save_switch_and_undo_on_one_line() {
+        in_a_copy_of_the_program("desk::the_sound_tab_has_name_save_switch_and_undo_on_one_line", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let (window, points) = window_for((1000.0, 720.0, 1.0));
+                    session_of(&mut app).open_tab(Tab::Sound);
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    let ys: Vec<(String, f32)> = [msg!("window-phone-save-sound"), msg!("window-hold-switch"), msg!("window-undo")]
+                        .into_iter()
+                        .map(|w| (w.clone(), frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&w)).map(|(r, _)| r.center().y).unwrap_or(-1.0)))
+                        .collect();
+                    let hint = msg!("window-phone-profile-name-hint");
+                    let box_y = frame.words.iter().find(|(_, t)| *t == hint).map(|(r, _)| r.center().y).unwrap_or(-1.0);
+                    if ys.iter().any(|(_, y)| (y - box_y).abs() > 6.0 || *y < 0.0) {
+                        problems.push(format!("{language}: not on one line: box {box_y}, {ys:?}"));
+                    }
+                    let link = frame.words.iter().find(|(_, t)| *t == msg!("window-hold-switch")).map(|(r, _)| r.center()).expect("the link");
+                    let frame = tap_at(&window, &mut app, points, link);
+                    for w in [msg!("window-hold-length"), msg!("window-hold-start"), msg!("window-hold-needs-open")] {
+                        if !frame.text.to_lowercase().contains(&w.to_lowercase()) {
+                            problems.push(format!("{language}: the link does not open {w:?}: {}", frame.text));
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The playlist name box and Save as playlist stand on one line on the Queue tab.
+    #[test]
+    fn the_queue_tab_has_the_playlist_name_and_save_on_one_line() {
+        in_a_copy_of_the_program("desk::the_queue_tab_has_the_playlist_name_and_save_on_one_line", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let (window, points) = window_for((1000.0, 720.0, 1.0));
+                    session_of(&mut app).open_tab(Tab::Queue);
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    let y = |w: String| frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&w)).map(|(r, _)| r.center().y).unwrap_or(-1.0);
+                    let (name, save) = (y(msg!("window-queue-name-hint")), y(msg!("window-queue-save")));
+                    if name < 0.0 || (name - save).abs() > 6.0 {
+                        problems.push(format!("{language}: the name box is at {name}, Save at {save}"));
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
     #[test]
     fn what_must_be_seen_stays_over_every_tab() {
         in_a_copy_of_the_program("desk::what_must_be_seen_stays_over_every_tab", || {

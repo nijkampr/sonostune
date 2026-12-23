@@ -648,16 +648,21 @@ fn switch_room(ui: &egui::Ui, name: &str, width: f32) -> (f32, f32) {
 /// A joined row of choices, one of them selected (white, with dark text). Returns the one that was tapped. When the words do not fit
 /// side by side the row breaks into rows of choices that are as wide as the screen, never narrower than their longest word.
 pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize) -> Option<usize> {
-    choices_looking(ui, name, options, selected, false)
+    choices_looking(ui, name, options, selected, false, None)
+}
+
+/// The same, and on the computer the name has a hover text that says what the setting does (the phone has no hover).
+pub fn choices_tip(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize, tip: &str) -> Option<usize> {
+    choices_looking(ui, name, options, selected, false, Size::on_desk(ui).then_some(tip))
 }
 
 /// The same row as wide as its words need, with no name drawn over it (a screen reader still hears the name): for the computer's forms, where it
 /// stands beside other fields. It is one row; when it does not fit in what is left of the line it is as wide as the line and may break, as above.
 pub fn choices_inline(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize) -> Option<usize> {
-    choices_looking(ui, name, options, selected, true)
+    choices_looking(ui, name, options, selected, true, None)
 }
 
-fn choices_looking(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize, inline: bool) -> Option<usize> {
+fn choices_looking(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize, inline: bool, tip: Option<&str>) -> Option<usize> {
     let word = |o: &str, colour: Color32| prose_sized(o, 14.0).color(colour);
     let longest = options.iter().map(|o| width_of(ui, word(o, PAPER))).fold(0.0, f32::max);
     let mut width = ui.available_width();
@@ -665,8 +670,11 @@ fn choices_looking(ui: &mut egui::Ui, name: &str, options: &[String], selected: 
         width = width.min(options.len() as f32 * (longest + 24.0).max(Size::here(ui).touch));
     } else {
         let label = galley(ui, mono_sized(name, 12.0), Some(width));
-        let (at, _) = ui.allocate_exact_size(label.size(), Sense::hover());
+        let (at, r) = ui.allocate_exact_size(label.size(), Sense::hover());
         ui.painter().galley(at.min, label, MUTED);
+        if let Some(tip) = tip {
+            r.on_hover_text(tip);
+        }
     }
     let touch = Size::here(ui).touch;
     let per_row = ((width / (longest + 16.0).max(touch)).floor() as usize).clamp(1, options.len().max(1));

@@ -370,9 +370,11 @@ window-mode-night-tip = Zachte geluiden harder en harde geluiden zachter, voor l
 window-mode-trueplay = trueplay
 window-mode-trueplay-tip = De kamerafstemming van Sonos. Zet het uit en aan om te horen wat het doet.
 window-mode-speech = spraak
+window-mode-speech-tip = Maakt stemmen beter te volgen.
 window-mode-surrounds = surrounds
 window-mode-surrounds-tip = Zet de surroundspeakers aan of uit.
 window-mode-music = muziek achter
+window-mode-music-tip = Ambient houdt de surroundspeakers zacht en op de achtergrond als er muziek speelt. Full speelt de muziek achter even hard als voor.
 # The two ways the surround speakers play music.
 window-music-ambient = ambient
 window-music-full = full
@@ -4590,6 +4592,8 @@ cli-hold-stopping = nu beëindigen en het geluid terugzetten, een moment
 cli-hold-waiting = het geluid wordt nog teruggezet. Druk nog een keer op Ctrl-C om te stoppen zonder terugzetten.
 cli-hold-quitting = gestopt zonder het geluid terug te zetten
 window-hold-title = voor een tijdje
+# De link naast Bewaren op het tabblad Geluid van de computer: hij opent de lengte en het profiel voor een tijdje.
+window-hold-switch = Schakel voor een tijdje
 window-hold-needs-open = sonostune moet open blijven om het geluid terug te laten komen
 window-hold-start = welk profiel
 window-hold-length = hoe lang

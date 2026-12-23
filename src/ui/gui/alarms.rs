@@ -173,7 +173,7 @@ fn make(sp: &dyn Device, store: &dyn Store, me: &Player, time: TimeOfDay, days: 
 }
 
 impl Alarms {
-    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `alarms` gives the page two alarms of its own (the demo has none), and with
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `alarms` gives the page three alarms of its own (the demo has none), and with
     /// `ask` the question about removing the first.
     pub fn for_a_picture(&mut self, looks: &[String]) {
         if !looks.iter().any(|l| l == "alarms") {
@@ -186,7 +186,11 @@ impl Alarms {
         let first = alarm("1", 6, 45, &Recurrence::Daily);
         // the name the page gives the alarm, in the language of the picture
         let name = format!("{}, {}", first.time_words(), first.days().words());
-        self.listing = Some(Listing { rows: vec![row(first), row(second)], unreadable: 0, rooms: vec!["Kitchen".into(), "Bedroom".into()] });
+        // a third: a long favourite on weekdays, with two more rooms that ring with it
+        let program = Program::from_entry(&Entry { title: "Sunday morning, the long mix of slow songs for a rainy day".into(), uri: "x-rincon-cpcontainer:2".into(), meta: "<DIDL-Lite><item><dc:title>Sunday morning, the long mix of slow songs for a rainy day</dc:title></item></DIDL-Lite>".into(), ..Default::default() });
+        let third = crate::domain::alarm::Alarm { id: "3".into(), ..crate::domain::alarm::Alarm::new(TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, "RINCON_DEMO", 25).with_program(&program) };
+        let with_rooms = alarms::Row { alarm: third, room: None, with: vec!["Kitchen".into(), "Bedroom".into()] };
+        self.listing = Some(Listing { rows: vec![row(first), with_rooms, row(second)], unreadable: 0, rooms: vec!["Kitchen".into(), "Bedroom".into()] });
         self.problem = None;
         if looks.iter().any(|l| l == "ask") && !self.removing.is_open() && !self.picture_asked {
             self.picture_asked = true;

@@ -4062,7 +4062,7 @@ impl Session {
             ui.add_space(6.0);
             let labels: Vec<String> = MusicMode::ALL.iter().map(|o| music_mode_label(*o)).collect();
             let at = MusicMode::ALL.iter().position(|o| *o == now).unwrap_or(0);
-            if let Some(i) = phone_widgets::choices(ui, &msg!("window-mode-music"), &labels, at) {
+            if let Some(i) = phone_widgets::choices_tip(ui, &msg!("window-mode-music"), &labels, at, &msg!("window-mode-music-tip")) {
                 if MusicMode::ALL[i] != now {
                     self.mirror.music_mode = Some(MusicMode::ALL[i]);
                     self.edit(Setting::MusicMode, Value::MusicMode(MusicMode::ALL[i]));
@@ -4073,7 +4073,7 @@ impl Session {
             ui.add_space(6.0);
             let labels: Vec<String> = Speech::ALL.iter().map(|o| speech_label(*o)).collect();
             let at = Speech::ALL.iter().position(|o| *o == self.mirror.speech).unwrap_or(0);
-            if let Some(i) = phone_widgets::choices(ui, &msg!("window-mode-speech"), &labels, at) {
+            if let Some(i) = phone_widgets::choices_tip(ui, &msg!("window-mode-speech"), &labels, at, &msg!("window-mode-speech-tip")) {
                 if self.mirror.speech != Speech::ALL[i] {
                     self.mirror.speech = Speech::ALL[i];
                     self.edit(Setting::Speech, Value::Speech(Speech::ALL[i]));
@@ -4103,27 +4103,116 @@ impl Session {
     /// Under the sound on the phone's Sound: save this sound, remove a profile of your own (after a question), for a while, share and the tag.
     fn phone_profiles(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-phone-your-profiles"), None);
-        self.profiles_body(ui);
+        self.profiles_body(ui, None);
     }
 
     /// Save this sound, your profiles with Remove, for a while, share and the tag: what the phone and the computer both show under the sound.
-    fn profiles_body(&mut self, ui: &mut egui::Ui) {
+    /// `desk`: on the computer, the name box, Save, Switch for a while and Undo stand on one line when `Some(true)` (there is room), else
+    /// the name box and Save on one line and the other two under them.
+    fn profiles_body(&mut self, ui: &mut egui::Ui, desk: Option<bool>) {
         // its own id and its own block: profiles that come and go around it must not close the keyboard
         let mut save = false;
+        let mut undo = false;
+        let mut start = None;
         ui.push_id("sound-save", |ui| {
-            let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width()));
-            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            save = phone_widgets::text_action(ui, &msg!("window-phone-save-sound")).clicked() || entered;
+            let Some(wide) = desk else {
+                let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width()));
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                save = phone_widgets::text_action(ui, &msg!("window-phone-save-sound")).clicked() || entered;
+                return;
+            };
+            let (save_label, hold_label, undo_label) = (msg!("window-phone-save-sound"), msg!("window-hold-switch"), msg!("window-undo"));
+            let word = |ui: &egui::Ui, t: &str| super::theme::width_of(ui, super::theme::prose_sized(t, 16.0)).max(phone::TOUCH);
+            let gap = ui.spacing().item_spacing.x;
+            let others = if self.held.is_some() { word(ui, &undo_label) } else { word(ui, &hold_label) + word(ui, &undo_label) + gap };
+            let tail = word(ui, &save_label) + gap + if wide { others + gap } else { 0.0 };
+            ui.horizontal(|ui| {
+                let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width((ui.available_width() - tail).max(80.0)));
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                save = phone_widgets::text_action(ui, &save_label).clicked() || entered;
+                if wide {
+                    start = self.hold_link(ui, &hold_label);
+                    undo = phone_widgets::text_action(ui, &undo_label).on_hover_text(msg!("window-undo-tip")).clicked();
+                }
+            });
+            if !wide {
+                ui.horizontal(|ui| {
+                    start = self.hold_link(ui, &hold_label);
+                    undo = phone_widgets::text_action(ui, &undo_label).on_hover_text(msg!("window-undo-tip")).clicked();
+                });
+            }
         });
+        if undo {
+            self.send(Cmd::Undo);
+        }
+        if let Some(n) = start {
+            self.start_hold(&ui.ctx().clone(), n);
+        }
         if save && !self.new_name.trim().is_empty() {
             let name = self.new_name.trim().to_string();
             self.new_name.clear();
             self.send(Cmd::Save(name));
         }
         self.phone_remove_rows(ui);
-        self.hold(ui);
+        if desk.is_none() {
+            self.hold(ui);
+        } else {
+            self.hold_running(ui);
+        }
         self.share(ui);
         self.tag(ui);
+    }
+
+    /// The computer's "Switch for a while": a link that opens the length and the profile. While a hold runs there is no link (the line under
+    /// the profiles says how long is left, with its end). The profile that was picked, if any.
+    fn hold_link(&mut self, ui: &mut egui::Ui, label: &str) -> Option<String> {
+        if self.held.is_some() {
+            return None;
+        }
+        let link = phone_widgets::text_action(ui, label);
+        let mut pick = None;
+        egui::Popup::menu(&link).show(|ui| {
+            ui.set_min_width(240.0);
+            ui.label(mono(msg!("window-hold-length")));
+            ui.horizontal_wrapped(|ui| {
+                for m in crate::domain::hold::MENU_MINUTES {
+                    if toggle(ui, &crate::domain::sleep::menu_label(m), self.hold_minutes == m).clicked() {
+                        self.hold_minutes = m;
+                    }
+                }
+            });
+            ui.label(mono(msg!("window-hold-start")));
+            ui.horizontal_wrapped(|ui| {
+                for name in self.pickable() {
+                    if toggle(ui, &name, false).on_hover_text(msg!("window-hold-tip")).clicked() {
+                        pick = Some(name);
+                    }
+                }
+            });
+            ui.add(egui::Label::new(prose(msg!("window-hold-needs-open"))).wrap());
+        });
+        pick
+    }
+
+    /// A hold that runs: how long is left, with its end. Nothing when there is none.
+    fn hold_running(&mut self, ui: &mut egui::Ui) {
+        if !hold_alive(self.held.is_some(), self.autopilot.as_ref().map(|h| h.is_done())) {
+            self.held = None;
+        }
+        let Some(h) = &self.held else { return };
+        let left = h.ends.saturating_duration_since(Instant::now());
+        let text = msg!("window-hold-running", profile = h.profile.as_str(), left = crate::domain::sleep::left(left));
+        let mut end = false;
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text);
+            end = toggle(ui, &msg!("window-hold-end"), false).clicked();
+        });
+        ui.label(prose(msg!("window-hold-needs-open")));
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        if end {
+            self.end_hold(&ui.ctx().clone());
+        }
     }
 
     /// A row for each profile you saved, with Remove. Remove asks first (the same question as on the computer); a profile an automatic rule
@@ -4170,16 +4259,10 @@ impl Session {
         ui.add_space(14.0);
         super::theme::hairline(ui);
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(mono(msg!("window-section-profiles")));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if phone_widgets::text_action(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip")).clicked() {
-                    self.send(Cmd::Undo);
-                }
-            });
-        });
+        ui.label(mono(msg!("window-section-profiles")));
         ui.add_space(6.0);
-        super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.profiles_body(ui));
+        let wide = ui.available_width() >= 600.0;
+        super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.profiles_body(ui, Some(wide)));
     }
 
     /// Write a profile to an NFC tag (#145), only on a phone that has NFC. The tag holds this room's name and the profile's name; the phone's

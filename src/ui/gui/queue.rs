@@ -350,8 +350,15 @@ impl QueuePanel {
                     }
                 }
                 ui.add_space(12.0);
-                ui.add(super::theme::line_edit(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width(ui.available_width()));
-                if super::phone_widgets::text_action(ui, &msg!("window-queue-save")).on_hover_text(msg!("window-queue-save-tip")).clicked() && !self.name.trim().is_empty() {
+                // the name box and Save on one line (the box takes what Save leaves)
+                let save = msg!("window-queue-save");
+                let tail = super::theme::width_of(ui, super::theme::prose_sized(&save, 16.0)).max(super::phone::TOUCH) + ui.spacing().item_spacing.x;
+                let mut saved = false;
+                ui.horizontal(|ui| {
+                    ui.add(super::theme::line_edit(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width((ui.available_width() - tail).max(80.0)));
+                    saved = super::phone_widgets::text_action(ui, &save).on_hover_text(msg!("window-queue-save-tip")).clicked();
+                });
+                if saved && !self.name.trim().is_empty() {
                     job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), false));
                 }
                 if let Some(ask) = &self.taken {
