@@ -5331,6 +5331,9 @@ window-phone-favourite-play-about = Play { $title }
 # The name over the list of automatic rules on the phone. Short: it is a label.
 window-phone-auto-rules = rules
 
+# The automatic profiles tab of the computer's window when there are no rules yet. The form for a new rule is under the list.
+window-auto-no-rules-yet = No rules yet. Pick what to listen to and a profile under new rule, and press add rule.
+
 # The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
 window-phone-auto-none = No rules yet. Rules for the TV and for music are made in the window on a computer.
 

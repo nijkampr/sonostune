@@ -3710,6 +3710,21 @@ mod desk {
         });
     }
 
+    /// The computer's Automatic tab, with no rules, does not send the person to a computer: it is one, and the form is under the list.
+    #[test]
+    fn the_automatic_tab_without_rules_does_not_send_you_to_a_computer() {
+        in_a_copy_of_the_program("desk::the_automatic_tab_without_rules_does_not_send_you_to_a_computer", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Automatic);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let text = frame.text.to_lowercase();
+            assert!(text.contains(&msg!("window-auto-no-rules-yet").to_lowercase()), "{}", frame.text);
+            assert!(!text.contains(&msg!("window-phone-auto-none").to_lowercase()), "{}", frame.text);
+        });
+    }
+
     #[test]
     fn the_tabs_that_do_not_fit_are_in_a_menu_at_the_end() {
         in_a_copy_of_the_program("desk::the_tabs_that_do_not_fit_are_in_a_menu_at_the_end", || {
