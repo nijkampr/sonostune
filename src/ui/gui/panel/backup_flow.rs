@@ -190,6 +190,28 @@ impl Session {
         self.backup.reading = self.looks.iter().any(|l| l == "backupworking");
     }
 
+    /// A question that can be answered yes, as if a file was read just now (tests).
+    #[cfg(test)]
+    pub(in crate::ui::gui) fn pretend_question(&mut self) {
+        let plan = crate::app::backup::plan_to_write_for_a_test();
+        let text = plan.text();
+        self.restoring = Some(RestoreAsk { players: Vec::new(), plan, text });
+        self.backup.asked_at = screen::returns();
+        self.backup.seen_at = None;
+    }
+
+    /// Is a question up, and has a restore been started (tests).
+    #[cfg(test)]
+    pub(in crate::ui::gui) fn question_up_for_test(&self) -> bool {
+        self.restoring.is_some()
+    }
+
+    /// Which stopper the window holds: a yes that starts a restore makes a new one (tests).
+    #[cfg(test)]
+    pub(in crate::ui::gui) fn restore_stopper_for_test(&self) -> usize {
+        Arc::as_ptr(&self.restore_stop) as usize
+    }
+
     /// Every frame, on any page: what the worker handed over, the picker's answer, and the question that has to go away.
     pub(super) fn backup_frame(&mut self, ctx: &egui::Context) {
         while let Ok(handoff) = self.backup.rx.try_recv() {

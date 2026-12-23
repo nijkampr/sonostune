@@ -1444,7 +1444,12 @@ impl Session {
                         Cmd::PutBack(players, plan, stop) => {
                             // a measurement may have started since the dialog came up: it owns the room. The stopper
                             // checks again before every step, and closing the window presses it.
-                            run_put_back(&busy, crate::adapters::demo::active(), || House::new(players).put_back(&plan, &stop))
+                            // on a phone the processor and Wi-Fi stay awake until it is all written and put back: it goes on after the
+                            // window leaves the screen (`Stopper::left` makes it stop and undo what it wrote)
+                            run_put_back(&busy, crate::adapters::demo::active(), || {
+                                let _awake = crate::app::phone_voice::phone().map(|p| crate::app::phone_voice::Awake::hold(&**p));
+                                House::new(players).put_back(&plan, &stop)
+                            })
                         },
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {

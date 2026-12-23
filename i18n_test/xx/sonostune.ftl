@@ -4143,7 +4143,7 @@ window-restore-yes = xx: put back
 window-restore-no = xx: cancel
 window-restore-measuring = xx: A measurement is running, so nothing was put back. Wait until it ends, then try again.
 window-restore-closing = xx: The window is closing, so nothing was put back. Wait for the window to close, then open it again and try then.
-window-restore-working = xx: Putting the backup back. Please wait, it takes a few seconds.
+window-restore-working = xx: Putting the backup back. Please wait and keep the app open.
 window-restore-blocks-measuring = xx: A restore is running, so the measurement did not start. Wait until it ends, then try again.
 # { $off } is the words the automatic profiles section shows when it is off (window-auto-not-switching).
 window-restore-rules-on = xx: Nothing was put back. Automatic profiles are on, or still putting the sound back. Switch them off in the automatic profiles section until it says "{ $off }", wait a few seconds for the sound to come back, then try again.
@@ -5529,7 +5529,7 @@ phone-backup-saved = xx: Saved: { $rooms ->
   }. Put it back from this page, or from the computer.
 
 # Said while the backup is being put back.
-window-phone-backup-working = xx: Putting the backup back. Please wait, it takes a few seconds.
+window-phone-backup-working = xx: Putting the backup back. Please wait and keep the app open.
 
 # Over the list of what putting the backup back would change.
 window-phone-backup-ask = xx: This is what putting the backup back would change. Nothing has changed yet.

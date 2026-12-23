@@ -5531,7 +5531,7 @@ phone-backup-saved = Saved: { $rooms ->
   }. Put it back from this page, or from the computer.
 
 # Said while the backup is being put back.
-window-phone-backup-working = Putting the backup back. Please wait, it takes a few seconds.
+window-phone-backup-working = Putting the backup back. Please wait and keep the app open.
 
 # Over the list of what putting the backup back would change.
 window-phone-backup-ask = This is what putting the backup back would change. Nothing has changed yet.

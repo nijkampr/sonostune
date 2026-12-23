@@ -4148,7 +4148,7 @@ window-restore-yes = terugzetten
 window-restore-no = annuleren
 window-restore-measuring = Er loopt een meting, dus er is niets teruggezet. Wacht tot die klaar is en probeer het opnieuw.
 window-restore-closing = Het venster wordt gesloten, dus er is niets teruggezet. Wacht tot het venster dicht is, open het opnieuw en probeer het dan.
-window-restore-working = De back-up wordt teruggezet. Even geduld, het duurt een paar seconden.
+window-restore-working = De back-up wordt teruggezet. Even geduld en laat de app open.
 window-restore-blocks-measuring = Er loopt een terugzetting, dus de meting is niet gestart. Wacht tot die klaar is en probeer het opnieuw.
 # { $off } is the words the automatic profiles section shows when it is off (window-auto-not-switching).
 window-restore-rules-on = Er is niets teruggezet. De automatische profielen staan aan, of zijn nog bezig het geluid terug te zetten. Zet ze uit in het onderdeel automatische profielen totdat er "{ $off }" staat, wacht een paar seconden tot het geluid terug is en probeer het opnieuw.
@@ -5609,7 +5609,7 @@ phone-backup-saved = Bewaard: { $rooms ->
   }. Zet hem terug vanaf deze pagina of vanaf de computer.
 
 # Said while the backup is being put back.
-window-phone-backup-working = De back-up wordt teruggezet. Even geduld, het duurt een paar seconden.
+window-phone-backup-working = De back-up wordt teruggezet. Even geduld en laat de app open.
 
 # Over the list of what putting the backup back would change.
 window-phone-backup-ask = Dit verandert er als je de back-up terugzet. Er is nog niets veranderd.

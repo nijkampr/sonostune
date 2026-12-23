@@ -927,6 +927,17 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
     report.stuck.reverse();
 }
 
+/// A plan with one step to write, for a window test that needs a question that can be answered yes (tests).
+#[cfg(test)]
+pub fn plan_to_write_for_a_test() -> Plan {
+    use crate::app::fakes::{FakeSpeaker, MemStore};
+    let sp = FakeSpeaker::with_player(crate::domain::Player { address: "192.0.2.9".into(), uuid: "RINCON_T".into(), room: "Test room".into() });
+    let store = MemStore::default();
+    let taken = take(&[&sp], &sp, &store, 1).unwrap();
+    sp.edit(|s| s.volume = 10);
+    plan(&taken.backup, &[&sp], &sp, &store)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -976,6 +987,11 @@ mod tests {
         l.edit(|s| (s.volume, s.sub, s.night, s.bass) = (50, -3, false, 4));
         k.edit(|s| (s.volume, s.treble, s.bass) = (5, -2, 3));
         (l, k, MemStore::default())
+    }
+
+    #[test]
+    fn the_plan_for_a_window_test_has_something_to_write() {
+        assert!(plan_to_write_for_a_test().can_apply());
     }
 
     #[test]

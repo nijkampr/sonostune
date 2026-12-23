@@ -528,13 +528,15 @@ fn wide() {
     let frame_of = |app: &mut super::App, insets: Insets, events: Vec<egui::Event>| {
         super::shell::set_insets(insets.left, insets.top, insets.right, insets.bottom, insets.keyboard);
         window.context().enable_accesskit();
-        let waiting = Instant::now() + Duration::from_secs(5);
+        // the room is read on a thread of its own: a slow computer may need a while, so wait for it and say so when it never came
+        let waiting = Instant::now() + Duration::from_secs(30);
         let mut frame;
         loop {
             frame = window.frame_in(dp.0, dp.1, events.clone(), &mut |ui| app.draw(ui));
-            if (session_of(app).has_read() && frame.nodes.iter().any(|n| n.label().is_some_and(|l| play_or_pause.iter().any(|p| p.eq_ignore_ascii_case(l))))) || Instant::now() > waiting {
+            if session_of(app).has_read() && frame.nodes.iter().any(|n| n.label().is_some_and(|l| play_or_pause.iter().any(|p| p.eq_ignore_ascii_case(l)))) {
                 break;
             }
+            assert!(Instant::now() <= waiting, "the demo's room was not read and drawn within 30 seconds (read: {}), so the test cannot tell what the window does", session_of(app).has_read());
             std::thread::sleep(Duration::from_millis(20));
         }
         for _ in 0..4 {
@@ -2582,6 +2584,64 @@ fn more_counts_alarms() {
     session_of(&mut app).open_screen(Screen::More);
     let frame = until_drawn(&window, &mut app, TALL, |f, _| shown(f, &one));
     assert!(shown(&frame, &one), "More should count the new alarm: {:?}", frame.text);
+}
+
+#[test]
+fn a_backup_question_goes_when_the_person_leaves_its_page_or_the_app_and_cannot_be_answered_in_the_first_frame_back() {
+    in_a_copy_of_the_program("a_backup_question_goes_when_the_person_leaves_its_page_or_the_app_and_cannot_be_answered_in_the_first_frame_back", the_backup_question_goes);
+}
+
+fn the_backup_question_goes() {
+    let (_ctx, mut app) = more_app(Screen::Backup);
+    let window = seen_window();
+    let frame_with = |app: &mut super::App, events: Vec<egui::Event>| window.frame_in(400.0, 860.0, events, &mut |ui| app.draw(ui));
+    let until = Instant::now() + Duration::from_secs(30);
+    while !session_of(&mut app).has_read() {
+        assert!(Instant::now() < until, "the demo's room was not read within 30 seconds");
+        frame_with(&mut app, vec![]);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let stopper = session_of(&mut app).restore_stopper_for_test();
+    let yes = msg!("window-phone-backup-yes");
+    let left = msg!("window-phone-backup-left");
+    // the question is up on its page, with a yes that can be pressed
+    let ask = |app: &mut super::App| {
+        session_of(app).pretend_question();
+        let mut frame = frame_with(app, vec![]);
+        for _ in 0..3 {
+            frame = frame_with(app, vec![]);
+        }
+        assert!(session_of(app).question_up_for_test(), "the question is on the page");
+        let at = named_or_case(&frame, &yes).expect("the yes is drawn").bounds().map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).unwrap();
+        at
+    };
+    // the person leaves the page: the question goes, and says so
+    let _ = ask(&mut app);
+    session_of(&mut app).open_screen(Screen::More);
+    frame_with(&mut app, vec![]);
+    assert!(!session_of(&mut app).question_up_for_test(), "the question is dropped when the page is left");
+    assert_eq!(session_of(&mut app).status_for_test(), Some((left.clone(), true)));
+    // the person leaves the app and comes back: the first frame already has no question, so a tap on yes lands on nothing
+    session_of(&mut app).open_screen(Screen::Backup);
+    frame_with(&mut app, vec![]);
+    let at = ask(&mut app);
+    crate::app::screen::set_on_screen(false);
+    crate::app::screen::set_on_screen(true);
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    // the first frame back: the question is already gone, before any button is drawn, and says why
+    frame_with(&mut app, vec![egui::Event::PointerMoved(at)]);
+    assert!(!session_of(&mut app).question_up_for_test(), "the question is dropped in the first frame after the app was left");
+    assert_eq!(session_of(&mut app).status_for_test(), Some((left, true)));
+    // then a tap on the place where yes was lands on whatever is there now (the page's own buttons), and starts no restore
+    for events in [vec![button(true)], vec![button(false)], vec![]] {
+        frame_with(&mut app, events);
+    }
+    assert_eq!(session_of(&mut app).restore_stopper_for_test(), stopper, "no restore was started: a yes was not taken");
+}
+
+/// The control with this name, whatever the case (the page draws its buttons in capitals).
+fn named_or_case<'a>(frame: &'a narrow::Frame, name: &str) -> Option<&'a egui::accesskit::Node> {
+    frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)))
 }
 
 #[test]
