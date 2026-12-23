@@ -21,12 +21,62 @@ pub(super) struct Geo {
     pub cover: (f32, f32),
     /// Previous, play and the gap, as `(side, main, gap)`: for the usual size and for very large text.
     pub transport: [(f32, f32, f32); 2],
+    /// The sizes of the sliders and the progress line.
+    pub size: phone_widgets::Size,
+    /// The height of a profile button, and how big its name is.
+    pub profile: (f32, f32),
+    /// The least width of a profile button for four to a row (a name that does not fit still makes it two).
+    pub profile_least: f32,
+    /// The song's title in Inter at this size under the cover (even when the cover shows it too); `None`: only where the cover has none.
+    pub title: Option<f32>,
+    /// The word PROFILE above the profile buttons.
+    pub profile_label: bool,
 }
 
 impl Geo {
-    pub const PHONE: Geo = Geo { queue_icon: true, cover: (COVER_MIN, COVER_MAX), transport: [(56.0, 64.0, 16.0), (48.0, 56.0, 8.0)] };
-    /// The column on the left of the computer's window: 264 points wide, the sketch's transport (40, 48, 40) and a cover of 264 at most.
-    pub const COLUMN: Geo = Geo { queue_icon: false, cover: (96.0, 264.0), transport: [(40.0, 48.0, 12.0), (40.0, 48.0, 8.0)] };
+    pub const PHONE: Geo = Geo {
+        queue_icon: true,
+        cover: (COVER_MIN, COVER_MAX),
+        transport: [(56.0, 64.0, 16.0), (48.0, 56.0, 8.0)],
+        size: phone_widgets::Size::PHONE,
+        profile: (TOUCH, 16.0),
+        profile_least: 64.0,
+        title: None,
+        profile_label: false,
+    };
+    /// The computer's player, as in the design: controls 36 high, the transport 40 / 48 / 40, a thumb of 10 x 20, profile buttons 36 high, a cover
+    /// as wide as the column (264) at most.
+    pub const DESK: Geo = Geo {
+        queue_icon: false,
+        cover: (96.0, 264.0),
+        transport: [(40.0, 48.0, 12.0), (40.0, 48.0, 8.0)],
+        size: phone_widgets::Size::DESK,
+        profile: (36.0, 14.0),
+        profile_least: 52.0,
+        title: Some(20.0),
+        profile_label: true,
+    };
+    /// The same on a touch screen (an Android tablet): the controls are 48 high and the transport is the phone's.
+    pub const DESK_TOUCH: Geo = Geo {
+        size: phone_widgets::Size::PHONE,
+        profile: (TOUCH, 16.0),
+        profile_least: 64.0,
+        transport: [(48.0, 56.0, 12.0), (48.0, 56.0, 8.0)],
+        ..Geo::DESK
+    };
+
+    /// The player's sizes for the computer's window on this device: a pointer (36) or a finger (48).
+    pub fn desk() -> Geo {
+        Geo::desk_for(super::phone::touch_device())
+    }
+
+    pub fn desk_for(touch: bool) -> Geo {
+        if touch {
+            Geo::DESK_TOUCH
+        } else {
+            Geo::DESK
+        }
+    }
 
     fn cover_side(&self, left: f32, width: f32, below: f32) -> f32 {
         cover_between(self.cover, left, width, below)
@@ -51,6 +101,7 @@ pub fn compact(zoom: f32, window_width: f32) -> bool {
 }
 
 /// Four to a row while each button is wide enough for a short name, else two.
+#[cfg(test)]
 pub fn per_row(compact: bool, width: f32) -> usize {
     if compact || (width - 24.0) / 4.0 < 64.0 {
         2
@@ -61,13 +112,21 @@ pub fn per_row(compact: bool, width: f32) -> usize {
 
 /// [per_row] for these names: four to a row only while every name fits its button whole, else two (the names a person gives are as long as they like).
 pub fn per_row_for(ui: &egui::Ui, names: &[String], compact: bool, width: f32) -> usize {
-    let four = per_row(compact, width);
-    let each = (width - 8.0 * 3.0) / 4.0 - 12.0;
-    let whole = |n: &String| egui::WidgetText::from(prose_sized(n, 16.0)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x <= each;
-    if four == 4 && !names.iter().all(whole) {
-        2
-    } else {
-        four
+    Geo::PHONE.per_row(ui, names, compact, width)
+}
+
+impl Geo {
+    /// [per_row_for] with this player's button sizes.
+    pub(super) fn per_row(&self, ui: &egui::Ui, names: &[String], compact: bool, width: f32) -> usize {
+        let four = if compact || (width - 24.0) / 4.0 < self.profile_least { 2 } else { 4 };
+        let each = (width - 8.0 * 3.0) / 4.0 - 12.0;
+        let text = self.profile.1;
+        let whole = |n: &String| egui::WidgetText::from(prose_sized(n, text)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x <= each;
+        if four == 4 && !names.iter().all(whole) {
+            2
+        } else {
+            four
+        }
     }
 }
 
@@ -330,6 +389,12 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
                 let missing: Vec<String> = OWN_FOR_PICTURE.iter().filter(|n| !m.profiles.iter().any(|p| p == *n)).map(|n| n.to_string()).collect();
                 m.profiles.extend(missing);
             }
+            "longplayer" => {
+                // a long room name, title and artist, for a picture of how they are kept inside the player
+                m.room = "The living room at the back of the house with the garden doors".into();
+                m.title = "A very long title of a song that goes on and on, part two (remastered)".into();
+                m.by = "An artist with a long name and the band she plays with, featuring a guest".into();
+            }
             "notice" => m.notice = Some(msg!("window-profile-changed", name = "Sunday morning")),
             _ => {}
         }
@@ -394,6 +459,14 @@ pub(super) fn header(ui: &mut egui::Ui, m: &Model, compact: bool, env: Env, queu
     if queue_icon && queue.on_hover_text(super::phone::Screen::Queue.tip()).clicked() {
         r.queue = true;
     }
+}
+
+/// The word PROFILE above the profile buttons in the computer's column and strip.
+pub(super) fn profile_label(ui: &mut egui::Ui) {
+    ui.add_space(4.0);
+    let g = galley(ui, mono_sized(msg!("window-profile-label"), 12.0), None);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y + 8.0), Sense::hover());
+    ui.painter().galley(pos2(rect.left(), rect.top()), g, MUTED);
 }
 
 /// The line under a header or above the cover: a sentence of its own, as many lines as it needs.
@@ -586,14 +659,15 @@ pub(super) fn chips(ui: &mut egui::Ui, line: &str, size: f32, width: f32) {
     }
 }
 
-pub(super) fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool, r: &mut Reply) {
+pub(super) fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool, title_size: Option<f32>, r: &mut Reply) {
     // wrapping is for very large text, where every size is a little smaller: the text is made big again by the phone's setting
     let (t, b, c) = if wrap { (18.0, 14.0, 11.0) } else { (22.0, 16.0, 12.0) };
     match m.look {
         Look::Song | Look::Gone | Look::Tv => {
             let title = if m.look == Look::Tv { msg!("window-play-tv") } else { m.title.clone() };
             if !plate_title {
-                line(ui, prose_sized(&title, t).color(PAPER), width, 28.0, wrap);
+                let (t, h) = title_size.map_or((t, 28.0), |s| (s, s + 6.0));
+                line(ui, prose_sized(&title, t).color(PAPER), width, h, wrap);
             }
             if !m.by.is_empty() && m.look != Look::Tv {
                 // at the largest text the page is short: the artist keeps to a line (the full text is in the queue)
@@ -632,11 +706,11 @@ pub(super) fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_t
 }
 
 pub(super) fn progress(ui: &mut egui::Ui, p: &Progress, compact: bool, r: &mut Reply) {
-    progress_tall(ui, p, compact, if compact { 28.0 } else { TOUCH }, r)
+    progress_tall(ui, p, compact, if compact { 28.0 } else { TOUCH }, phone_widgets::Size::PHONE.thumb, r)
 }
 
 /// The progress line in a row `height` tall.
-pub(super) fn progress_tall(ui: &mut egui::Ui, p: &Progress, compact: bool, height: f32, r: &mut Reply) {
+pub(super) fn progress_tall(ui: &mut egui::Ui, p: &Progress, compact: bool, height: f32, thumb: egui::Vec2, r: &mut Reply) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     // very large text: no times, only the line
@@ -667,10 +741,10 @@ pub(super) fn progress_tall(ui: &mut egui::Ui, p: &Progress, compact: bool, heig
     let cy = rect.center().y;
     painter.galley(pos2(rect.left(), cy - left.size().y / 2.0), left, PAPER);
     painter.galley(pos2(rect.right() - right.size().x, cy - right.size().y / 2.0), right, MUTED);
-    let x = track.left() + 6.0 + (track.width() - 12.0) * f;
+    let x = track.left() + thumb.x / 2.0 + (track.width() - thumb.x) * f;
     painter.rect_filled(Rect::from_min_max(pos2(track.left(), cy - 2.0), pos2(track.right(), cy + 2.0)), 2, EDGE);
     painter.rect_filled(Rect::from_min_max(pos2(track.left(), cy - 2.0), pos2(x, cy + 2.0)), 0, PAPER);
-    painter.rect(Rect::from_center_size(pos2(x, cy), vec2(12.0, 28.0)), 2, PAPER, Stroke::new(2.0, INK), StrokeKind::Outside);
+    painter.rect(Rect::from_center_size(pos2(x, cy), thumb), 2, PAPER, Stroke::new(2.0, INK), StrokeKind::Outside);
 }
 
 fn icon_button(ui: &mut egui::Ui, centre: egui::Pos2, side: f32, name: &str, kind: Icon, playing: bool, enabled: bool) -> bool {
@@ -743,7 +817,7 @@ fn below_key(m: &Model, compact: bool, rows: usize) -> egui::Id {
 }
 
 /// The volume: one slider with a minus and a plus (a word that says why when the volume is fixed). What was pressed goes into `r`.
-pub(super) fn volume_block(ui: &mut egui::Ui, m: &Model, r: &mut Reply) {
+pub(super) fn volume_block(ui: &mut egui::Ui, m: &Model, size: phone_widgets::Size, r: &mut Reply) {
     let gone = m.look == Look::Gone;
     match &m.volume {
         Ok(v) => {
@@ -754,11 +828,8 @@ pub(super) fn volume_block(ui: &mut egui::Ui, m: &Model, r: &mut Reply) {
             let shown_muted = muted && !gone;
             let spoken = if v.grouped { msg!("window-unmute-name-group") } else { msg!("window-unmute-name") };
             let mut unmute = false;
-            let (changed, step) = if shown_muted {
-                phone_widgets::slider_stepping_with_value_button(ui, &v.name, &mut value, 0, 100, &show, (&spoken, &mut unmute))
-            } else {
-                phone_widgets::slider_stepping(ui, &v.name, &mut value, 0, 100, &show)
-            };
+            let button = shown_muted.then_some((spoken.as_str(), &mut unmute));
+            let (changed, step) = phone_widgets::slider_stepping_sized(ui, &v.name, &mut value, 0, 100, &show, size, button);
             r.unmute = unmute;
             if changed.changed() {
                 r.volume = Some(value);
@@ -818,7 +889,7 @@ pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply
         let notice_width = ui.available_width();
         let gone = m.look == Look::Gone;
         let width = ui.available_width();
-        let per = per_row_for(ui, &m.profiles, compact, width);
+        let per = geo.per_row(ui, &m.profiles, compact, width);
         let n_rows = rows(m.profiles.len(), per);
         let key = below_key(m, compact, n_rows);
         // what a song has under the cover that this look has not (progress, transport): the cover is as big as the song's
@@ -836,7 +907,7 @@ pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply
                 plate(ui, Rect::from_min_size(cover.min, vec2(side, side)), m);
                 let mut text = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(cover.left() + side + 12.0, cover.top()), pos2(cover.right(), f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
                 text.spacing_mut().item_spacing.y = 0.0;
-                info(&mut text, m, width - side - 12.0, true, false, &mut r);
+                info(&mut text, m, width - side - 12.0, true, false, None, &mut r);
                 let bottom = text.min_rect().bottom().max(cover.bottom());
                 ui.advance_cursor_after_rect(Rect::from_min_max(cover.min, pos2(cover.right(), bottom)));
                 ui.add_space(4.0);
@@ -849,7 +920,7 @@ pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply
                 let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
                 plate(ui, Rect::from_center_size(row.center(), vec2(side, side)), m);
                 ui.add_space(12.0);
-                info(ui, m, width, false, plate_has_title(m, side), &mut r);
+                info(ui, m, width, false, plate_has_title(m, side) && geo.title.is_none(), geo.title, &mut r);
                 ui.add_space(4.0);
             }
         });
@@ -858,14 +929,18 @@ pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply
         let mut controls = (ui.cursor().top(), ui.cursor().top());
         ui.add_enabled_ui(enabled, |ui| {
             if let Some(p) = &m.progress {
-                progress(ui, p, compact, &mut r);
+                if geo.queue_icon {
+                    progress(ui, p, compact, &mut r);
+                } else {
+                    progress_tall(ui, p, compact, geo.size.touch, geo.size.thumb, &mut r);
+                }
             }
             if let Some(t) = &m.transport {
                 ui.add_space(if compact { 2.0 } else { 4.0 });
                 transport_sized(ui, t, geo.transport[compact as usize], &mut r);
                 ui.add_space(if compact { 4.0 } else { 8.0 });
             }
-            volume_block(ui, m, &mut r);
+            volume_block(ui, m, geo.size, &mut r);
             controls.1 = ui.cursor().top();
             // where the page's first screenful ends must not be in the middle of a row: the space above the rows is what puts it between two
             let pad_key = egui::Id::NULL.with("player-fold-pad");
@@ -877,7 +952,10 @@ pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply
                 ctx.request_repaint();
             }
             ui.add_space(12.0 + was);
-            if let Some(i) = phone_widgets::profile_buttons(ui, &m.profiles, per) {
+            if geo.profile_label && !m.profiles.is_empty() {
+                profile_label(ui);
+            }
+            if let Some(i) = phone_widgets::profile_buttons_sized(ui, &m.profiles, per, geo.profile.0, geo.profile.1) {
                 r.profile = Some(m.profiles[i].clone());
             }
         });

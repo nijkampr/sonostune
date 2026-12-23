@@ -3557,7 +3557,8 @@ mod desk {
                             }
                             // the player is whole in the window whatever the tab: its last row of profiles ends inside it
                             match frame.nodes.iter().find(|n| n.label() == Some("film")).and_then(|n| n.bounds()) {
-                                Some(b) if (b.y1 as f32) <= points.1 + 0.5 => {}
+                                // (at the usual text size the strip is whole: its last row ends above the row of tabs, with nothing hidden by a scroll)
+                                Some(b) if (b.y1 as f32) <= points.1 + 0.5 && (points.0 >= 900.0 || size.2 > 1.0 || tabs(&frame).first().and_then(|t| t.bounds()).is_some_and(|t| b.y1 <= t.y0 + 0.5)) => {}
                                 // the strip at the largest text in the least window is more than the window can spare: it scrolls then, and
                                 // the tabs and a page under them are still in view
                                 Some(_) if strip_scrolls => {
@@ -3591,7 +3592,7 @@ mod desk {
         in_a_copy_of_the_program("desk::the_tabs_that_do_not_fit_are_in_a_menu_at_the_end", || {
             let ctx = egui::Context::default();
             let mut app = demo_app(&ctx);
-            // English at 1000 is wide enough for all eight; Dutch at the largest text in the least window is not
+            // English at 1000 is wide enough for all eight; Dutch at the largest text is not, even with the tabs 14 apart
             in_language("en", || {
                 let (window, points) = window_for((1000.0, 720.0, 1.0));
                 let frame = draw(&window, &mut app, points, vec![]);
@@ -3599,11 +3600,11 @@ mod desk {
                 assert!(frame.nodes.iter().all(|n| n.label() != Some(msg!("window-tabs-more").as_str())), "no menu when every tab fits");
             });
             in_language("nl", || {
-                let (window, points) = window_for((640.0, 860.0, 1.0));
+                let (window, points) = window_for((1000.0, 860.0, 2.0));
                 session_of(&mut app).open_tab(Tab::Sound);
                 let frame = draw(&window, &mut app, points, vec![]);
                 let hidden: Vec<Tab> = Tab::ALL.iter().copied().filter(|t| !tabs(&frame).iter().any(|n| n.label() == Some(t.name().as_str()))).collect();
-                assert!(!hidden.is_empty(), "Dutch at 640 does not fit all the tabs: {:?}", tabs(&frame).iter().map(|n| n.label()).collect::<Vec<_>>());
+                assert!(!hidden.is_empty(), "Dutch at the largest text in a 1000 wide window does not fit all the tabs: {:?}", tabs(&frame).iter().map(|n| n.label()).collect::<Vec<_>>());
                 assert!(!hidden.contains(&Tab::Sound), "the first tabs stay in the row");
                 let menu = frame.nodes.iter().find(|n| n.label() == Some(msg!("window-tabs-more").as_str())).expect("the menu button");
                 // the menu lists exactly the tabs that did not fit, and a tab picked there opens

@@ -7,14 +7,19 @@ use eframe::egui;
 
 use super::phone::{self, Shell};
 use super::phone_widgets;
-use super::theme::{button_room, mono_sized, toggle, MUTED};
+use super::theme::toggle;
+#[cfg(test)]
+use super::theme::{button_room, mono_sized, MUTED};
 use crate::i18n::msg;
 
 /// The space between a name and its x, and after the pair: the x must clearly belong to the name, and a press just beside it must
 /// not land on the next name.
+#[cfg(test)]
 const INNER: f32 = 3.0;
+#[cfg(test)]
 const GAP: f32 = 18.0;
 /// The width of the x, so it is easy to hit.
+#[cfg(test)]
 const CROSS: f32 = 22.0;
 
 struct Ask {
@@ -140,10 +145,12 @@ pub struct Remove {
 }
 
 impl Remove {
+    /// (Only the tests draw this now: the computer's Sound tab lists your profiles with Remove, as the phone does, and the player has the buttons.)
     /// A saved profile's name with its x. True when the name was pressed (the profile is to be applied). The x only opens the
     /// question: nothing is removed by pressing it. The pair stays on one line when the row wraps.
+    #[cfg(test)]
     pub fn pair(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
-        if phone::shell_for(ui.ctx().content_rect().width()) == Shell::Phone {
+        if phone::shell_in(ui.ctx()) == Shell::Phone {
             return toggle(ui, name, false).clicked();
         }
         let need = button_room(ui, name) + INNER + CROSS;
@@ -222,7 +229,7 @@ impl Remove {
         let full = (ask.question)(&ask.shown);
         let heard = (ask.question)(&ask.heard);
         let mut answer = None;
-        let phone = phone::shell_for(ctx.content_rect().width()) == Shell::Phone;
+        let phone = phone::shell_in(&ctx) == Shell::Phone;
         let id = egui::Id::unique(egui::IdSalt::new("remove-saved-profile"));
         let mut modal = egui::Modal::new(id);
         if phone {

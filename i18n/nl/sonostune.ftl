@@ -5578,3 +5578,5 @@ window-room-menu-pause = Overal pauzeren
 window-room-menu-resume = Hervat wat ik op pauze zette
 # Staat op het tabblad Kamers van het computervenster als er geen andere kamer is om mee te groeperen of heen te verplaatsen.
 window-rooms-tab-alone = Er is geen andere kamer om mee te groeperen. Kamers waarmee je kunt groeperen of waarheen je kunt verplaatsen, staan hier.
+# Het kleine label boven de profielknoppen in de speler van het computervenster. Wordt in hoofdletters getoond.
+window-profile-label = profiel

@@ -2138,7 +2138,7 @@ impl Session {
         // (a measurement, or the window closing); they move the speaker, and not the phone.
         keys::set_ours(keys_ours(self.state.is_some(), self.closing, self.measuring(), self.announcer.holds_room()), Some(ctx));
         // Back goes one page back, or closes the question or menu that is open
-        let shell = phone::shell_for(ctx.content_rect().width());
+        let shell = phone::shell_in(&ctx);
         let running = self.running();
         let question = self.question_open(ctx);
         if phone::take_back(&mut self.nav, shell, running, question, Some(ctx)) == phone::Back::CloseQuestion {
@@ -2758,7 +2758,7 @@ impl Session {
         }
 
         let mut leave = switch_room.then_some(Leave::SwitchRoom);
-        let shell = phone::shell_for(ctx.content_rect().width());
+        let shell = phone::shell_in(&ctx);
         if shell != Shell::Phone {
             // a screen reader is told that the page is cut off at its edges (see below)
             let to = ui.scope_builder(egui::UiBuilder::new().id_salt("clipped-page"), |ui| {
@@ -2896,7 +2896,7 @@ impl Session {
             dk::Place::Column => {
                 let frame = egui::Frame::new().fill(INK).inner_margin(egui::Margin { left: side, right: side, top: 20, bottom: 12 });
                 let panel = egui::Panel::left("desk-player").exact_size(dk::COLUMN).resizable(false).frame(frame).show_separator_line(false).show(ui, |ui| {
-                    reply = pp::show_in(ui, &model, env, pp::Geo::COLUMN);
+                    reply = pp::show_in(ui, &model, env, pp::Geo::desk());
                 });
                 dk::divider(ui, panel.response.rect, true);
             }
@@ -2904,7 +2904,8 @@ impl Session {
                 let side = dk::CONTENT_SIDE as i8;
                 let frame = egui::Frame::new().fill(INK).inner_margin(egui::Margin { left: side, right: side, top: 16, bottom: 0 });
                 // at the largest text in the least window the strip is more than the window can spare: then it, and only it, scrolls, so the tabs stay
-                let cap = (ctx.content_rect().height() * 0.4).max(120.0);
+                // and 100 points of the page under them (the strip is whole in the least window at the usual text size, 640 by 560)
+                let cap = (ctx.content_rect().height() - dk::TAB_ROW - 150.0).max(ctx.content_rect().height() * 0.4).max(120.0);
                 let panel = egui::Panel::top("desk-player").frame(frame).show_separator_line(false).show(ui, |ui| {
                     // (its height is what the strip was the last time: a scroll area in a panel that sizes itself would only ever shrink)
                     let key = egui::Id::NULL.with("desk-strip-height");
@@ -3055,19 +3056,10 @@ impl Session {
         let demo = crate::adapters::demo::active();
         ui.add_enabled_ui(!busy && !self.closing, |ui| match tab {
             Tab::Sound => {
-                ui.horizontal(|ui| {
-                    let held = self.announcer.holds_room();
-                    ui.add_enabled_ui(!held, |ui| {
-                        let undo = toggle(ui, &msg!("window-undo"), false).on_hover_text(msg!("window-undo-tip"));
-                        if undo.clicked() {
-                            self.send(Cmd::Undo);
-                        }
-                    });
-                });
-                self.held_while_announcing(ui, |p, ui| p.desk_limits(ui));
                 self.eq(ui);
                 self.modes(ui);
                 self.held_while_announcing(ui, |p, ui| p.profiles(ui));
+                self.held_while_announcing(ui, |p, ui| p.desk_limits(ui));
             }
             Tab::Queue => {
                 self.queue_panel.ui(ui);
@@ -3521,7 +3513,7 @@ impl Session {
     /// measurement takes the window over or the keyboard is up (see `shell::chrome`).
     pub fn chrome(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let shell = phone::shell_for(ctx.content_rect().width());
+        let shell = phone::shell_in(&ctx);
         let insets = shell::insets(&ctx);
         let song = self.strip.mini();
         let on = shell::chrome(shell, self.measuring(), insets.keyboard_up(), self.nav.screen() == phone::Screen::Playing, song.is_some());
@@ -4171,31 +4163,21 @@ impl Session {
         }
     }
 
+    /// The computer's profiles: the heading with Undo at its right, then save this sound, remove one of your own, for a while, share and the tag.
+    /// The four fixed profiles and yours are in the player (its buttons), so they are not repeated here.
     fn profiles_block(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-profiles"), Some(prose(msg!("window-profiles-undo"))));
-        let mut apply = None;
-        ui.horizontal_wrapped(|ui| {
-            for name in profile::BUILT_IN {
-                if toggle(ui, name, false).on_hover_text(profile::about(name).unwrap_or_default()).clicked() {
-                    apply = Some(name.to_string());
-                }
-            }
-        });
-        if !self.saved.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(mono(msg!("window-profiles-yours")));
-                ui.add_space(4.0);
-                for name in &self.saved {
-                    if self.removing.pair(ui, name) {
-                        apply = Some(name.clone());
-                    }
+        ui.add_space(14.0);
+        super::theme::hairline(ui);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(mono(msg!("window-section-profiles")));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if toggle(ui, &msg!("window-undo"), false).on_hover_text(msg!("window-undo-tip")).clicked() {
+                    self.send(Cmd::Undo);
                 }
             });
-        }
-        // greyed out while an announcement holds the room, and refused here too (#223)
-        if let Some(n) = apply.filter(|_| !self.announcer.holds_room()) {
-            self.send(Cmd::Profile(n));
-        }
+        });
+        ui.add_space(6.0);
         // wraps, so the button drops under the box when the screen is narrow
         ui.horizontal_wrapped(|ui| {
             // wide enough for its hint, and the button goes under it when the screen has no room for both
@@ -4209,6 +4191,7 @@ impl Session {
                 self.send(Cmd::Save(name));
             }
         });
+        self.phone_remove_rows(ui);
         self.hold(ui);
         self.share(ui);
         self.tag(ui);
@@ -4266,7 +4249,7 @@ impl Session {
     /// Share a profile as a text, and take one in. Importing only saves it: the person applies it with the buttons above.
     fn share(&mut self, ui: &mut egui::Ui) {
         // the phone has a short name: the rest is what the screen under it says
-        let title = if phone::shell_for(ui.ctx().content_rect().width()) == Shell::Phone { msg!("window-phone-share-title") } else { msg!("window-share-title") };
+        let title = if phone::shell_in(ui.ctx()) == Shell::Phone { msg!("window-phone-share-title") } else { msg!("window-share-title") };
         if !folded_line(ui, "share", &title) {
             return;
         }
@@ -4564,7 +4547,7 @@ impl Session {
     fn hold(&mut self, ui: &mut egui::Ui) {
         /// The space between the parts of one block on the phone's page.
         const PHONE_PART_GAP: f32 = 12.0;
-        let phone_shell = phone::shell_for(ui.ctx().content_rect().width()) == phone::Shell::Phone;
+        let phone_shell = phone::shell_in(ui.ctx()) == phone::Shell::Phone;
         if phone_shell {
             // a block of the phone's page like the others: the same space above it and between its parts
             section(ui, &msg!("window-hold-title"), None);

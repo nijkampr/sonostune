@@ -23,8 +23,9 @@ pub const SIDE: f32 = 20.0;
 pub const CONTENT_SIDE: f32 = 24.0;
 /// The height of the row of tabs.
 pub const TAB_ROW: f32 = 48.0;
-/// The room round a tab's name, at each side. The underline of the open tab is as wide as the name.
-const TAB_PAD: f32 = 12.0;
+/// The room round a tab's name, at each side: 12 (24 between two names), and 7 (14 between them) when that is what lets all the tabs stand
+/// in the row. The underline of the open tab is as wide as the name.
+const TAB_PADS: [f32; 2] = [12.0, 7.0];
 /// The button at the end of the row when the last tabs are in a menu.
 const MENU_BUTTON: f32 = 48.0;
 /// The smallest the strip's cover is.
@@ -92,6 +93,12 @@ impl Tab {
     }
 }
 
+/// The room round each tab's name for names `names` wide in a row `width` wide: the first of [TAB_PADS] that lets every tab stand in the row (the
+/// first tab's name starts [CONTENT_SIDE] in from the edge, as the content under it does), else the tightest.
+pub fn tab_pad(names: &[f32], width: f32) -> f32 {
+    TAB_PADS.into_iter().find(|pad| names.iter().map(|w| w + 2.0 * pad).sum::<f32>() <= width - 2.0 * (CONTENT_SIDE - pad)).unwrap_or(TAB_PADS[1])
+}
+
 /// How many of the tabs, from the first, fit in `room` points when they stand one after the other and the rest go into a menu whose button
 /// is `menu` wide. All of them when they all fit (then there is no menu).
 pub fn fitting(widths: &[f32], room: f32, menu: f32) -> usize {
@@ -135,9 +142,11 @@ pub fn tab_row(ui: &mut egui::Ui, open: Tab, enabled: bool) -> Option<Tab> {
         });
         let names: Vec<String> = Tab::ALL.iter().map(|t| t.name()).collect();
         let galleys: Vec<_> = names.iter().map(|n| galley(ui, prose_sized(n, 14.0), None)).collect();
-        let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * TAB_PAD).collect();
-        let shown = fitting(&widths, width - 2.0 * TAB_PAD, MENU_BUTTON);
-        let mut x = row.left() + TAB_PAD;
+        let pad = tab_pad(&galleys.iter().map(|g| g.size().x).collect::<Vec<_>>(), width);
+        let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * pad).collect();
+        let start = CONTENT_SIDE - pad;
+        let shown = fitting(&widths, width - 2.0 * start, MENU_BUTTON);
+        let mut x = row.left() + start;
         for (i, tab) in Tab::ALL.iter().take(shown).enumerate() {
             let rect = Rect::from_min_size(pos2(x, row.top()), vec2(widths[i], TAB_ROW));
             x += widths[i];
@@ -145,7 +154,7 @@ pub fn tab_row(ui: &mut egui::Ui, open: Tab, enabled: bool) -> Option<Tab> {
             let on = *tab == open;
             let ink = if on || (r.hovered() && enabled) { PAPER } else { MUTED };
             let g = galleys[i].clone();
-            ui.painter().galley(pos2(rect.left() + TAB_PAD, rect.center().y - g.size().y / 2.0), g, ink);
+            ui.painter().galley(pos2(rect.left() + pad, rect.center().y - g.size().y / 2.0), g, ink);
             phone_widgets::focus_ring(ui, &r, rect.shrink2(vec2(2.0, 8.0)));
             let name = &names[i];
             r.widget_info(|| WidgetInfo::labeled(Role::Tab, enabled, name));
@@ -159,8 +168,8 @@ pub fn tab_row(ui: &mut egui::Ui, open: Tab, enabled: bool) -> Option<Tab> {
         // the hairline under the row, and the open tab's line over it
         ui.painter().hline(row.x_range(), row.bottom() - 0.5, Stroke::new(1.0, LINE));
         if let Some(on) = Tab::ALL.iter().position(|t| *t == open).filter(|i| *i < shown) {
-            let left = row.left() + TAB_PAD + widths[..on].iter().sum::<f32>();
-            ui.painter().rect_filled(Rect::from_min_max(pos2(left + TAB_PAD, row.bottom() - 2.0), pos2(left + widths[on] - TAB_PAD, row.bottom())), 0, PAPER);
+            let left = row.left() + start + widths[..on].iter().sum::<f32>();
+            ui.painter().rect_filled(Rect::from_min_max(pos2(left + pad, row.bottom() - 2.0), pos2(left + widths[on] - pad, row.bottom())), 0, PAPER);
         }
         if shown < Tab::ALL.len() {
             let rect = Rect::from_min_size(pos2(x, row.top()), vec2(MENU_BUTTON, TAB_ROW));
@@ -197,6 +206,7 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let compact = pp::compact(ctx.zoom_factor(), ctx.content_rect().width());
+        let geo = pp::Geo::desk();
         let width = ui.available_width();
         if let Some(g) = &m.group_line {
             pp::sentence(ui, g, true);
@@ -221,9 +231,9 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
         }
         pp::header(&mut text, m, compact, env, false, &mut r);
         let notice_at = pos2(text_left, text.cursor().top());
-        pp::info(&mut text, m, text_width, compact, pp::plate_has_title(m, 0.0), &mut r);
+        pp::info(&mut text, m, text_width, compact, pp::plate_has_title(m, 0.0), geo.title, &mut r);
         if let Some(p) = &m.progress {
-            text.add_enabled_ui(m.enabled, |ui| pp::progress_tall(ui, p, compact, 36.0, &mut r));
+            text.add_enabled_ui(m.enabled, |ui| pp::progress_tall(ui, p, compact, geo.size.touch, geo.size.thumb, &mut r));
         }
         let bottom = text.min_rect().bottom();
         let cover_side = side;
@@ -236,7 +246,7 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
         });
         ui.add_space(16.0);
         ui.add_enabled_ui(m.enabled, |ui| {
-            let (side_w, main_w, gap) = pp::Geo::COLUMN.transport[compact as usize];
+            let (side_w, main_w, gap) = geo.transport[compact as usize];
             let transport_w = 2.0 * side_w + main_w + 2.0 * gap;
             let beside = m.transport.is_some() && side_by_side(width, transport_w, 260.0);
             let before_volume = ui.cursor().top();
@@ -247,9 +257,9 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
                 let x0 = ui.cursor().left();
                 let mut volume = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(x0 + transport_w + 16.0, before_volume), pos2(x0 + width, f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
                 let mut transport = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(x0, before_volume + ((vh - main_w) / 2.0).max(0.0)), vec2(transport_w, main_w))).layout(egui::Layout::top_down(egui::Align::Min)));
-                pp::transport_sized(&mut transport, t, pp::Geo::COLUMN.transport[compact as usize], &mut r);
+                pp::transport_sized(&mut transport, t, geo.transport[compact as usize], &mut r);
                 volume.spacing_mut().item_spacing.y = 0.0;
-                pp::volume_block(&mut volume, m, &mut r);
+                pp::volume_block(&mut volume, m, geo.size, &mut r);
                 let h = volume.min_rect().height().max(main_w);
                 ui.advance_cursor_after_rect(Rect::from_min_size(pos2(x0, before_volume), vec2(width, h)));
                 if (h - vh).abs() > 0.5 {
@@ -258,14 +268,17 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
                 }
             } else {
                 if let Some(t) = &m.transport {
-                    pp::transport_sized(ui, t, pp::Geo::COLUMN.transport[compact as usize], &mut r);
+                    pp::transport_sized(ui, t, geo.transport[compact as usize], &mut r);
                     ui.add_space(8.0);
                 }
-                pp::volume_block(ui, m, &mut r);
+                pp::volume_block(ui, m, geo.size, &mut r);
             }
             ui.add_space(12.0);
-            let per = pp::per_row_for(ui, &m.profiles, compact, width);
-            if let Some(i) = phone_widgets::profile_buttons(ui, &m.profiles, per) {
+            let per = geo.per_row(ui, &m.profiles, compact, width);
+            if geo.profile_label && !m.profiles.is_empty() {
+                pp::profile_label(ui);
+            }
+            if let Some(i) = phone_widgets::profile_buttons_sized(ui, &m.profiles, per, geo.profile.0, geo.profile.1) {
                 r.profile = Some(m.profiles[i].clone());
             }
         });
@@ -299,6 +312,35 @@ pub fn divider(ui: &egui::Ui, rect: Rect, vertical: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tabs_are_24_apart_and_14_when_that_is_what_lets_them_all_stand() {
+        let names = [40.0; 8];
+        // 24 apart: 8 x (40 + 24) = 512, and the first name stands 24 in from each edge, so the pads at the ends count 12 less each: 536
+        assert_eq!(tab_pad(&names, 640.0), 12.0);
+        assert_eq!(tab_pad(&names, 536.0), 12.0);
+        // 14 apart: 8 x (40 + 14) = 432, and 17 at each end: 466
+        assert_eq!(tab_pad(&names, 535.9), 7.0);
+        assert_eq!(tab_pad(&names, 466.0), 7.0);
+        // not even 14 apart: the tightest, and the last tabs go into the menu
+        assert_eq!(tab_pad(&names, 465.9), 7.0);
+        assert_eq!(fitting(&[54.0; 8], 466.0 - 2.0 * 17.0, 48.0), 8);
+        assert!(fitting(&[54.0; 8], 465.9 - 2.0 * 17.0, 48.0) < 8);
+    }
+
+    #[test]
+    fn the_players_sizes_are_the_designs_for_a_pointer_and_48_for_a_finger() {
+        let d = pp::Geo::desk_for(false);
+        assert_eq!((d.size.touch, d.size.thumb, d.profile.0), (36.0, vec2(10.0, 20.0), 36.0));
+        assert_eq!(d.transport[0], (40.0, 48.0, 12.0));
+        assert_eq!(d.cover.1, 264.0);
+        assert!(d.profile_label && d.title == Some(20.0));
+        let t = pp::Geo::desk_for(true);
+        assert_eq!((t.size.touch, t.profile.0), (48.0, 48.0));
+        assert!(t.profile_label && t.title == Some(20.0) && !t.queue_icon, "the same layout, bigger controls");
+        let p = pp::Geo::PHONE;
+        assert_eq!((p.size.touch, p.size.thumb, p.profile.0), (48.0, vec2(12.0, 28.0), 48.0), "the phone is as it was");
+    }
 
     #[test]
     fn the_player_is_a_column_from_900_points_and_a_strip_under_that() {

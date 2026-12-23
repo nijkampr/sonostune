@@ -286,6 +286,10 @@ impl Room {
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT).
     pub(super) fn for_a_picture(&mut self, looks: &[String]) {
         self.phone_look = looks.iter().any(|l| l == "phone");
+        // `measuring`: the page of a measurement that runs, with no sound (it is for looking at the window around it)
+        if looks.iter().any(|l| l == "measuring") && self.running.is_none() {
+            self.running = Some((Instant::now(), 60.0));
+        }
     }
 
     pub fn load() -> Room {

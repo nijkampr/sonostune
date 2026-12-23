@@ -5499,3 +5499,5 @@ window-room-menu-pause = Pause everywhere
 window-room-menu-resume = Resume what I paused
 # Shown on the Rooms tab of the computer's window when there is no other room to group with or move to.
 window-rooms-tab-alone = There is no other room to group with. Rooms you can group with or move to show up here.
+# The small label above the profile buttons in the computer's player. Shown in capitals.
+window-profile-label = profile
