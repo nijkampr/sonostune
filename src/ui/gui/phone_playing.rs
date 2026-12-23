@@ -35,6 +35,9 @@ pub(super) struct Geo {
     pub strip_cover: (f32, f32),
     /// In the strip: the progress goes under the transport and the volume, when the window is too short for it above them.
     pub progress_last: bool,
+    /// The page is short (a phone held sideways, with its bars): the transport goes at the right of the title, and the volume and the progress
+    /// side by side under them, so the controls stand whole above the bar.
+    pub tight: bool,
 }
 
 impl Geo {
@@ -49,6 +52,7 @@ impl Geo {
         profile_label: false,
         strip_cover: (128.0, 96.0),
         progress_last: false,
+        tight: false,
     };
     /// The computer's player, as in the design: controls 36 high, the transport 40 / 48 / 40, a thumb of 10 x 20, profile buttons 36 high, a cover
     /// as wide as the column (264) at most.
@@ -63,6 +67,7 @@ impl Geo {
         profile_label: true,
         strip_cover: (128.0, 96.0),
         progress_last: false,
+        tight: false,
     };
     /// The same on a touch screen (an Android tablet): the controls are 48 high and the transport is the phone's.
     pub const DESK_TOUCH: Geo = Geo {
@@ -86,7 +91,7 @@ impl Geo {
     /// [Geo::SIDEWAYS] for a page this tall (in points): under 320 the progress is last, so the transport and the volume stay in the first screenful
     /// (the bar at the foot takes 56).
     pub fn sideways(height: f32) -> Geo {
-        Geo { progress_last: height < 320.0, ..Geo::SIDEWAYS }
+        Geo { progress_last: height < 320.0, tight: height < TIGHT_BELOW, ..Geo::SIDEWAYS }
     }
 
     /// The player's sizes for the computer's window on this device: a pointer (36) or a finger (48).
@@ -116,6 +121,8 @@ impl Geo {
     }
 }
 
+/// A page under this tall (the height that is in view above the bar) is laid out tight, see [Geo::tight].
+pub const TIGHT_BELOW: f32 = 330.0;
 /// The cover is about this big at most, and never smaller than this: a page with many own profiles scrolls instead.
 pub const COVER_MAX: f32 = 360.0;
 pub const COVER_MIN: f32 = 160.0;

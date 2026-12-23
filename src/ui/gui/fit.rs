@@ -3792,36 +3792,51 @@ mod desk {
         });
     }
 
-    /// A phone held sideways keeps the phone's screens, and Playing is the strip: the transport (and the volume, where the text is not large) are in
-    /// the first screenful, above the bar at the foot.
+    /// A phone held sideways keeps the phone's screens, and Playing is the strip: the transport and the volume stand whole in view, between the
+    /// system's bar at the top and the page's bar at the foot (and the system's at the very bottom: the gesture bar of 24, or the three buttons of
+    /// 48), without scrolling. (At text 1.3 in a window 360 high there is not the room: the transport is in view, and the volume is under the bar, a scroll away.)
     #[test]
-    fn a_phone_held_sideways_has_the_transport_and_the_volume_in_the_first_screenful_of_playing() {
-        in_a_copy_of_the_program("desk::a_phone_held_sideways_has_the_transport_and_the_volume_in_the_first_screenful_of_playing", || {
+    fn a_phone_held_sideways_has_the_transport_and_the_volume_whole_in_view_with_the_systems_bars() {
+        in_a_copy_of_the_program("desk::a_phone_held_sideways_has_the_transport_and_the_volume_whole_in_view_with_the_systems_bars", || {
             super::super::phone::set_touch_picture(true);
-            for (language, size, volume_whole) in [("en", (800.0, 360.0, 1.0), true), ("nl", (800.0, 360.0, 1.0), true), ("en", (640.0, 360.0, 1.0), true), ("nl", (640.0, 360.0, 1.0), true), ("en", (640.0, 360.0, 1.3), false), ("nl", (640.0, 360.0, 1.3), false)] {
-                in_language(language, || {
-                    let ctx = egui::Context::default();
-                    let mut app = demo_app(&ctx);
-                    // (no demo line: a phone has that room)
-                    super::super::phone::set_plain(true);
-                    let (window, points) = window_for(size);
-                    assert_eq!(super::super::phone::shell_by_size(points.0, points.1, true), super::super::phone::Shell::Phone);
-                    let frame = draw(&window, &mut app, points, vec![]);
-                    let bar = tabs(&frame).iter().filter_map(|n| n.bounds()).map(|b| b.y0).fold(f64::MAX, f64::min);
-                    assert!(bar < points.1 as f64, "the phone's bar is at the foot: {}", frame.text);
-                    let place = |name: String| frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&name))).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{name} at {size:?}: {}", frame.text));
-                    let main = if frame.nodes.iter().any(|n| n.label() == Some(msg!("window-strip-pause").as_str())) { msg!("window-strip-pause") } else { msg!("window-strip-play") };
-                    for name in [msg!("window-strip-previous"), main, msg!("window-strip-next")] {
-                        let b = place(name.clone());
-                        assert!(b.y1 <= bar + 1.0, "{name} is in view at {size:?} {language} (bottom {} of {bar})", b.y1);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                for (size, volume_whole) in [((800.0, 360.0, 1.0), true), ((780.0, 360.0, 1.0), true), ((640.0, 360.0, 1.0), true), ((640.0, 360.0, 1.3), false)] {
+                    for (top, bottom) in [(24.0, 24.0), (24.0, 48.0)] {
+                        in_language(language, || {
+                            let ctx = egui::Context::default();
+                            let mut app = demo_app(&ctx);
+                            // (no demo line: a phone has that room)
+                            super::super::phone::set_plain(true);
+                            let (window, points) = window_for(size);
+                            super::super::shell::set_insets(0.0, top, 0.0, bottom, 0.0);
+                            assert_eq!(super::super::phone::shell_by_size(points.0, points.1, true), super::super::phone::Shell::Phone);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let bar = tabs(&frame).iter().filter_map(|n| n.bounds()).map(|b| b.y0).fold(f64::MAX, f64::min);
+                            let what = format!("{language} {size:?} insets {top},{bottom}");
+                            if bar >= points.1 as f64 {
+                                problems.push(format!("{what}: the phone's bar is not at the foot"));
+                            }
+                            let place = |name: &str| frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name))).and_then(|n| n.bounds());
+                            let main = if frame.nodes.iter().any(|n| n.label() == Some(msg!("window-strip-pause").as_str())) { msg!("window-strip-pause") } else { msg!("window-strip-play") };
+                            for name in [msg!("window-strip-previous"), main, msg!("window-strip-next")] {
+                                match place(&name) {
+                                    Some(b) if b.y0 >= top as f64 - 0.5 && b.y1 <= bar + 1.0 && b.height() >= 47.5 => {}
+                                    other => problems.push(format!("{what}: {name} is not whole in view above the bar at {bar}: {other:?}")),
+                                }
+                            }
+                            for name in [msg!("window-slider-lower", name = "volume"), msg!("window-slider-higher", name = "volume")].into_iter().filter(|_| volume_whole) {
+                                match place(&name) {
+                                    Some(b) if b.y0 >= top as f64 - 0.5 && b.y1 <= bar + 1.0 && b.height() >= 47.5 => {}
+                                    other => problems.push(format!("{what}: {name} is not in view above the bar at {bar}: {other:?}")),
+                                }
+                            }
+                        });
                     }
-                    for name in [msg!("window-slider-lower", name = "volume"), msg!("window-slider-higher", name = "volume")] {
-                        let b = place(name.clone());
-                        assert!(b.y0 < bar, "{name} starts in view at {size:?}");
-                        assert!(!volume_whole || b.y1 <= bar + 1.0, "{name} is whole in view at {size:?} {language} (bottom {} of {bar})", b.y1);
-                    }
-                });
+                }
             }
+            super::super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
         });
     }
 

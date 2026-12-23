@@ -3417,7 +3417,7 @@ impl Session {
         use super::phone_playing as pp;
         let (model, length) = self.player_model(busy);
         let held = self.announcer.holds_room();
-        let reply = if phone::sideways(ui.ctx()) { pp::gate(super::desktop::strip(ui, &model, pp::Env::now(), pp::Geo::sideways(ui.ctx().content_rect().height())), held) } else { pp::gate(pp::show(ui, &model), held) };
+        let reply = if phone::sideways(ui.ctx()) { pp::gate(super::desktop::strip(ui, &model, pp::Env::now(), pp::Geo::sideways(ui.clip_rect().height())), held) } else { pp::gate(pp::show(ui, &model), held) };
         if reply.rooms {
             self.nav.open(phone::Screen::Rooms);
         }
