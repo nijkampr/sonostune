@@ -3661,6 +3661,102 @@ mod desk {
         });
     }
 
+    /// What runs holds the room, and its progress and its Stop are where the person looks: in view, without a scroll, in the least windows, with
+    /// own profiles, a long room name and a line under the tabs. A measurement (the demo can run one) and an announcement (a real speaker's
+    /// More tab, which the demo does not have: the read is made up here, as in the Rooms test).
+    fn stop_in_view(demo: bool, what: &str, tab: Tab, stop: String) {
+        let ctx = egui::Context::default();
+        let mut app = if demo {
+            demo_app(&ctx)
+        } else {
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            app
+        };
+        let own: Vec<String> = (1..=12).map(|i| format!("Own profile with a long name number {i}")).collect();
+        let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
+        let mut problems = Vec::new();
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                for size in [(1000.0, 560.0, 1.0), (640.0, 560.0, 1.0)] {
+                    let (window, points) = window_for(size);
+                    {
+                        let s = session_of(&mut app);
+                        s.pretend_saved(&own_refs);
+                        s.pretend_looks(&["longplayer"]);
+                        s.pretend_status("Saved the sound as a profile of your own, so you can find it again with a long name that wraps");
+                        s.open_tab(tab);
+                        s.pretend_announcing(what == "announcement");
+                        #[cfg(feature = "measure")]
+                        s.pretend_measuring(what == "measurement");
+                    }
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    let label = format!("{language} {size:?} {what}");
+                    let page_top = tabs(&frame).first().and_then(|t| t.bounds()).map_or(0.0, |b| b.y1);
+                    let line_top = frame.nodes.iter().filter(|n| n.label().is_some_and(|l| l.contains("Saved the sound"))).filter_map(|n| n.bounds()).map(|b| b.y0).fold(points.1 as f64, f64::min);
+                    match frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&stop))).and_then(|n| n.bounds()) {
+                        Some(b) if b.y0 >= page_top - 0.5 && b.y1 <= line_top + 0.5 => {}
+                        other => problems.push(format!("{label}: Stop is not in view (page from {page_top}, to {line_top}): {other:?} {}", frame.text.lines().take(40).collect::<Vec<_>>().join(" | "))),
+                    }
+                }
+            });
+        }
+        #[cfg(feature = "measure")]
+        session_of(&mut app).pretend_measuring(false);
+        session_of(&mut app).pretend_announcing(false);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// The page under the tabs has room in the least window, with own profiles, a long room name and a line under it: the strip scrolls sooner,
+    /// with the volume in view at its top.
+    #[test]
+    fn the_page_under_the_tabs_has_room_in_the_least_window_and_the_strip_shows_the_volume() {
+        in_a_copy_of_the_program("desk::the_page_under_the_tabs_has_room_in_the_least_window_and_the_strip_shows_the_volume", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            let own: Vec<String> = (1..=12).map(|i| format!("Own profile with a long name number {i}")).collect();
+            let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let (window, points) = window_for((640.0, 560.0, 1.0));
+                    {
+                        let s = session_of(&mut app);
+                        s.pretend_saved(&own_refs);
+                        s.pretend_looks(&["longplayer"]);
+                        s.pretend_status("Saved the sound.");
+                        s.open_tab(Tab::Sound);
+                    }
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    let tabs_row = tabs(&frame).first().and_then(|t| t.bounds()).expect("the tabs");
+                    let line_top = frame.nodes.iter().filter(|n| n.label().is_some_and(|l| l.contains("Saved the sound"))).filter_map(|n| n.bounds()).map(|b| b.y0).fold(points.1 as f64, f64::min);
+                    let page = line_top - tabs_row.y1;
+                    if page < 140.0 {
+                        problems.push(format!("{language}: the page has {page} points, between {} and {}", tabs_row.y1, line_top));
+                    }
+                    let plus = msg!("window-slider-higher", name = msg!("window-section-volume"));
+                    match frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&plus))).and_then(|n| n.bounds()) {
+                        Some(b) if b.y1 <= tabs_row.y0 + 0.5 => {}
+                        other => problems.push(format!("{language}: the volume is not in view above the tabs ({}): {other:?}", tabs_row.y0)),
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_stop_of_a_measurement_is_in_view_in_the_least_windows() {
+        in_a_copy_of_the_program("desk::the_stop_of_a_measurement_is_in_view_in_the_least_windows", || stop_in_view(true, "measurement", Tab::Sound, msg!("window-measure-stop")));
+    }
+
+    #[test]
+    fn the_stop_of_an_announcement_is_in_view_in_the_least_windows() {
+        in_a_copy_of_the_program("desk::the_stop_of_an_announcement_is_in_view_in_the_least_windows", || stop_in_view(false, "announcement", Tab::More, msg!("window-announce-stop")));
+    }
+
     #[test]
     fn the_tabs_that_do_not_fit_are_in_a_menu_at_the_end() {
         in_a_copy_of_the_program("desk::the_tabs_that_do_not_fit_are_in_a_menu_at_the_end", || {
