@@ -207,7 +207,7 @@ impl UpnpMediaServer {
 /// Whether `name` turns into the address `mine` (one of its answers is enough), in no more than `within`.
 fn resolves_to(name: &str, mine: &str, within: Duration) -> bool {
     // a name lookup goes out to the network: none in the demo
-    if within.is_zero() || crate::adapters::demo::refuse().is_err() {
+    if within.is_zero() || crate::adapters::demo::refuse().is_err() || crate::adapters::demo::refuse_off_computer(name).is_err() {
         return false;
     }
     let Ok(mine) = mine.parse::<IpAddr>() else { return false };
@@ -393,6 +393,14 @@ fn good_url(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name is not looked up in a test (a lookup goes out to the network), with or without SONOSTUNE_NO_NETWORK.
+    #[test]
+    fn a_test_does_not_look_a_name_up() {
+        let started = std::time::Instant::now();
+        assert!(!resolves_to("example.org", "93.184.216.34", Duration::from_secs(5)));
+        assert!(started.elapsed() < Duration::from_millis(200), "a lookup was made: {:?}", started.elapsed());
+    }
     use crate::adapters::upnp::xml::escape;
     use crate::domain::musicserver::Node;
 

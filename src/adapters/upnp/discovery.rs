@@ -131,6 +131,7 @@ pub fn answer(text: &str, from: &str) -> Answer {
 pub fn msearch(st: &str, wait: Duration) -> R<Vec<Answer>> {
     crate::adapters::demo::refuse()?;
     let dest: SocketAddr = SSDP_GROUP.parse()?;
+    crate::adapters::demo::refuse_off_computer(&dest.ip().to_string())?;
     msearch_to(st, wait, &local_ipv4s(), dest)
 }
 
@@ -138,6 +139,7 @@ pub fn msearch(st: &str, wait: Duration) -> R<Vec<Answer>> {
 /// first and all the answers are collected in the one `wait`.
 pub fn msearch_to(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: SocketAddr) -> R<Vec<Answer>> {
     crate::adapters::demo::refuse()?;
+    crate::adapters::demo::refuse_off_computer(&dest.ip().to_string())?;
     let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {st}\r\n\r\n");
     let unbound = [Ipv4Addr::UNSPECIFIED];
     let mut socks = Vec::new();

@@ -756,7 +756,8 @@ pub(super) mod narrow {
             let nodes = tree.iter().map(|(_, n)| n.clone()).collect();
             let rows: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.rows.iter().map(|r| r.text().trim_end().to_string()).collect::<Vec<_>>()) } else { None }).flatten().collect();
             let text: String = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
-            let texts = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.visual_bounding_rect()) } else { None }).collect();
+            // (what a scroll area or a panel clips away is not seen, so it is not on top of anything: only the part in view counts)
+            let texts = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.visual_bounding_rect()).filter(|r| r.is_finite()).map(|r| r.intersect(c.clip_rect)) } else { None }).filter(|r| r.is_positive()).collect();
             let words: Vec<(egui::Rect, String)> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None }).collect();
             // the page's own ground is as wide as what is on it, so what is on it is what to look at
             let drawn: Vec<(egui::Rect, Option<String>)> = out

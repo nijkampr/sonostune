@@ -181,8 +181,6 @@ window-closed-early = xx: sonostune closed before the speaker was back. { $check
 # --- the top of a room
 
 window-reading-speaker = xx: reading the speaker
-window-switch-room = xx: switch room
-window-switch-room-tip = xx: Pick another Sonos room on this network.
 # The phone's button for the list of rooms, next to the name of the room. Short: it is a label.
 window-phone-rooms = xx: rooms
 # The phone's button from now playing to the sound settings (bass, treble and so on). Short: it is a label.
@@ -312,10 +310,6 @@ window-rooms-alone = xx: No other room found.
 # Said over "Look again" when the last look could not read the rooms: the list shown is the one from before.
 window-rooms-stale = xx: Couldn't read the rooms just now. The list may be out of date.
 
-# window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
-window-hud-tv-input = xx: tv input
-window-hud-now = xx: now
-window-hud-playing-label = xx: playing
 window-hud-no-tv-sound = xx: no sound from the tv
 window-hud-atmos = xx: atmos
 window-hud-dolby = xx: dolby
@@ -396,7 +390,6 @@ window-speech-max = xx: max
 
 window-section-profiles = xx: profiles
 window-profiles-undo = xx: undo puts the sound back
-window-profiles-yours = xx: yours
 window-profiles-name-hint = xx: name for the current sound
 window-profiles-save = xx: save
 window-profile-remove-title = xx: Remove profile?
@@ -413,20 +406,19 @@ window-phone-profile-name-hint = xx: Name
 # --- automatic profiles
 
 window-section-auto = xx: automatic profiles
-window-auto-only-open = xx: only while sonostune is open
-# Shown beside the title of the automatic profiles when the background service runs.
-window-auto-by-service = xx: kept going by the background service
 window-switch-on = xx: on
 window-switch-off = xx: off
 window-auto-switch-tip = xx: Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.
 window-auto-following = xx: following the rules
 window-auto-not-switching = xx: not switching
-window-auto-no-rules = xx: No rules yet. Pick what to listen to, a profile, and press add.
 # { $number } is the place of the rule in the list. { $rule } is the rule in words.
 window-auto-rule = xx: { $number }. { $rule }
-window-auto-never = xx: never fires
 window-auto-remove = xx: remove
 window-auto-when = xx: when
+# The heading of the form for a new rule on the computer's Automatic tab.
+window-auto-new-rule = xx: new rule
+# The label of what a rule does, after "when" and the times: use a profile, join a group, or nothing.
+window-auto-then = xx: then
 # What a rule listens to. window-trigger-* are short labels the window shows in capitals, so keep them short.
 window-trigger-tv = xx: tv
 window-trigger-music = xx: music
@@ -514,7 +506,6 @@ window-strip-pause = xx: pause
 window-strip-play = xx: play
 window-strip-next = xx: next
 window-sleep = xx: sleep
-window-sleep-off = xx: Off
 # { $time } is the time left, for example "20 min".
 window-sleep-left = xx: { $time } left
 
@@ -525,8 +516,6 @@ window-favourites-source = xx: from the sonos app
 window-favourites-cant-read = xx: can't read the favourites right now.
 window-try-again = xx: try again
 window-favourites-reading = xx: reading the favourites
-window-favourites-none = xx: no favourites yet
-window-favourites-none-hint = xx: add some in the Sonos app, then press reload.
 window-play = xx: play
 # { $title } is the name of a favourite, a folder, a song or a file.
 window-play-tip = xx: Plays { $title } on this speaker.
@@ -534,7 +523,6 @@ window-play-tip = xx: Plays { $title } on this speaker.
 window-replace-and-play-question = xx: { $notice } playing { $title }.
 window-replace-and-play = xx: replace and play
 window-keep-queue = xx: keep the queue
-window-show-fewer = xx: show fewer
 # { $count } is a whole number.
 window-show-all = xx: show all { $count }
 window-reload = xx: reload
@@ -574,11 +562,8 @@ window-music-left-out = { $count ->
 
 # The queue changed in the Sonos app while the window showed it.
 window-queue-changed = xx: The queue changed in the Sonos app. The list is up to date now. Try again.
-window-section-queue = xx: queue
 window-queue-cant-read = xx: can't read the queue right now.
 window-queue-reading = xx: reading the queue
-window-queue-empty = xx: the queue is empty
-window-queue-empty-hint = xx: put songs in it with "queue a folder", or in the Sonos app.
 window-queue-play-tip = xx: Plays the queue from this track.
 window-queue-up = xx: up
 window-queue-up-tip = xx: Moves this track up one place.
@@ -593,6 +578,8 @@ window-queue-remove-title = xx: Remove this track?
 window-queue-remove-question = xx: Take { $track } out of the queue?
 window-phone-queue-empty = xx: The queue is empty.
 window-phone-queue-empty-hint = xx: Add songs in the Sonos app.
+# The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
+window-queue-empty-hint-desk = xx: Add songs from More: play a folder or queue a folder. Or add them in the Sonos app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = xx: { $place }  { $track }
 window-queue-reload-tip = xx: Reads the queue from the speaker again.
@@ -608,14 +595,11 @@ window-queue-save-another = xx: save another
 
 # --- alarms
 
-window-section-alarms = xx: alarms
 window-alarms-cant-read = xx: can't read the alarms right now. We keep trying.
 window-alarms-reading = xx: reading the alarms
 window-alarms-none = xx: no alarms
 window-alarm-turn-off-tip = xx: Turn this alarm off.
 window-alarm-turn-on-tip = xx: Turn this alarm on.
-window-alarm-keep = xx: keep
-window-alarm-yes-remove = xx: yes, remove
 window-alarm-remove = xx: remove
 window-alarm-remove-tip = xx: Remove this alarm. It asks once more first.
 # { $plays } says what the alarm plays. { $volume } is a number. { $room } is the name of a room.
@@ -3777,7 +3761,6 @@ atmos-why-quiet = xx: The TV is not sending sound right now. Play something on t
 atmos-why-cant-tell = xx: We can't tell whether this speaker plays Atmos. Check the speaker's model name in the Sonos app. Arc, Arc SL, Arc Ultra, Beam (Gen 2) and Era 300 play Atmos.
 atmos-why-not-tv = xx: The speaker is not playing the TV right now, so there is nothing to explain. Switch it to the TV, then try again.
 atmos-why-unknown-format = xx: The TV is sending a format we don't know, so we can't say why there is no Atmos.
-window-hud-why = xx: what to check
 
 # { $room } is a room name. Said when an announcement ended before it finished.
 recover-ended-announce = xx: Last time an announcement in { $room } ended before it finished (sonostune was closed or the computer lost power).
@@ -4361,6 +4344,10 @@ cli-fade-no-ctrlc = xx: Couldn't set up Ctrl-C, so the fade couldn't promise to 
 window-fade-out = xx: fade out over { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
 window-fade-in = xx: fade in to the volume the room has now, over { $time }
+# The name of the row of fade out lengths on the computer's Sleep tab. The lengths (5 min, 15 min) are buttons after it.
+window-fade-out-row = xx: Fade out over
+# The name of the row of fade in lengths on the computer's Sleep tab. The lengths are buttons after it.
+window-fade-in-row = xx: Fade in to the volume the room has now, over
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
 window-fade-in-hover = xx: A fade in starts quietly and fades up to the volume the room has now. Pause the music first, then try again.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
@@ -4375,8 +4362,6 @@ window-fade-left = xx: { $time } left
 window-fade-stop-hover = xx: Closing the window stops the fade and puts the volume back.
 # Said when the window or a command can't run a fade in the demo.
 window-fade-demo = xx: Fades are not in the demo. Start sonostune without --demo to try one.
-# The button under the track that opens the menu of fades. The three dots mean a menu follows: keep them.
-window-fade-menu = xx: fade...
 
 # { $room } is a room name and { $level } a volume from 0 to 100.
 announce-volume-failed = xx: Couldn't set the volume of { $room } to { $level }, and it is louder than that now, so nothing was played. Check the room in the Sonos app, then try again.
@@ -4596,6 +4581,8 @@ cli-hold-stopping = xx: ending now and putting the sound back, one moment
 cli-hold-waiting = xx: still putting the sound back. Press Ctrl-C once more to quit without that.
 cli-hold-quitting = xx: quitting without putting the sound back
 window-hold-title = xx: for a while
+# xx: The link beside the Save this sound button on the computer's Sound tab: it opens the length and the profile for a hold.
+window-hold-switch = xx: Switch for a while
 window-hold-needs-open = xx: sonostune has to stay open for the sound to come back
 window-hold-start = xx: which profile
 window-hold-length = xx: how long
@@ -4953,10 +4940,6 @@ cli-alarm-also-grouped = xx: also in the rooms grouped with it
 window-alarm-also = xx: Also rings in { $rooms }
 # Under an alarm in the window: the speaker's switch is on, so it rings in whichever rooms are grouped with its room.
 window-alarm-also-grouped = xx: Also rings in the rooms grouped with it
-# The menu in the add row, when no other room is picked: the alarm rings in this room only.
-window-alarm-with-none = xx: Only this room
-# { $rooms } is a list of room names. It is the menu in the add row, with the rooms that were picked.
-window-alarm-with-picked = xx: With { $rooms }
 # The hover text of the room menu in the add row.
 window-alarm-with-tip = xx: Pick other rooms that ring with the new alarm. They join this room a few minutes before it and go back to their own groups afterwards. That only happens while sonostune runs the rules.
 # Said in the add row when a soft start and other rooms are both asked for, and as the hover text of the one that is switched off while the other is on.
@@ -5341,6 +5324,9 @@ window-phone-alarm-new = xx: new alarm
 
 window-phone-alarm-time = xx: time
 
+# What a screen reader says for the box where the time of a new alarm is typed (on the computer, where the box has no label beside it).
+window-alarm-time-name = xx: Time of the new alarm
+
 window-phone-alarm-days = xx: days
 
 window-phone-alarm-plays = xx: what plays
@@ -5355,6 +5341,9 @@ window-phone-favourite-play-about = xx: Play { $title }
 
 # The name over the list of automatic rules on the phone. Short: it is a label.
 window-phone-auto-rules = xx: rules
+
+# The automatic profiles tab of the computer's window when there are no rules yet. The form for a new rule is under the list.
+window-auto-no-rules-yet = xx: No rules yet. Pick what to listen to and a profile under new rule, and press add rule.
 
 # The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
 window-phone-auto-none = xx: No rules yet. Rules for the TV and for music are made in the window on a computer.

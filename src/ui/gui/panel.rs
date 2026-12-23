@@ -39,7 +39,7 @@ use super::keys;
 
 mod backup_flow;
 mod phone_pages;
-use super::theme::{width_of, prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, prose_sized, big, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
@@ -919,6 +919,9 @@ pub struct Session {
     sent_keys: Vec<Option<super::phone_rooms::Key>>,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
+    /// What a test says about it, whatever the reader finds in the store at its next round.
+    #[cfg(test)]
+    paused_pretended: Option<bool>,
     /// Whether a measurement or a restore runs, shared with the worker.
     busy: Busy,
     /// Stops that restore (closing the window) and puts back what it wrote.
@@ -1070,7 +1073,9 @@ pub struct Session {
 /// Below this width the minus and plus buttons go on a row of their own, under the slider, so nothing clips on a narrow screen.
 const BUTTONS_BESIDE: f32 = 300.0;
 /// The least a sound slider is worth next to its word and its number. With less room the word goes above its slider.
-const MIN_EQ_SLIDER: f32 = 110.0;
+/// The least width of one of the Sound tab's two columns, and the space between them.
+const DESK_COLUMN_LEAST: f32 = 240.0;
+const DESK_COLUMN_GAP: f32 = 32.0;
 /// How wide and tall the minus and plus buttons are beside the slider, on a screen that does not ask for more.
 const STEP_BUTTON: f32 = 32.0;
 /// The least a slider shrinks to. Below this a row would be useless, and the screen is too small for it anyway.
@@ -1178,8 +1183,48 @@ fn keys_ours(has_speaker: bool, closing: bool, measuring: bool, announcing: bool
     has_speaker && !closing && !measuring && !announcing
 }
 
+/// What the desk page keeps of its last frame (for the line under the tabs), one per page.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PageSeen {
+    /// The height of the page's view.
+    pub high: f32,
+    /// Where the page was scrolled to.
+    pub offset: f32,
+    /// How far above the bottom of the view the lowest control wholly in view ended.
+    pub slack: f32,
+    /// How much of the window the line took.
+    pub line: f32,
+    /// The place before the first line came, while a line is up (-1 when there is none).
+    pub base: f32,
+    /// Where the page is being moved to, until it is there (-1 when it is not moving).
+    pub aim: f32,
+    /// The height of the page's content.
+    pub content: f32,
+}
+
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
+        // in the demo the speaker is made up, and nothing listens for its notices
+        let (sp, events): (Arc<dyn Device>, Arc<dyn Events>) = if crate::adapters::demo::active() {
+            (crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
+        } else {
+            // a test that gets here has no demo and no switch against the network: it would search, connect and listen on a real network
+            #[cfg(test)]
+            assert!(crate::adapters::demo::network_off(), "a test starts a real speaker only with SONOSTUNE_NO_NETWORK set: use Session::start_offline");
+            let events = Arc::new(UpnpEvents::new(&player.address));
+            (Arc::new(UpnpSpeaker::new(player.clone())), events)
+        };
+        Session::start_with(ctx, player, sp, events)
+    }
+
+    /// A session that is not the demo (its rooms menu, its history and its More tab are those of a real speaker) on the made-up speaker:
+    /// nothing in it can search, connect or listen, with or without `SONOSTUNE_NO_NETWORK` (tests).
+    #[cfg(test)]
+    pub(super) fn start_offline(ctx: &egui::Context, player: Player) -> Session {
+        Session::start_with(ctx, player, crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
+    }
+
+    fn start_with(ctx: &egui::Context, player: Player, sp: Arc<dyn Device>, events: Arc<dyn Events>) -> Session {
         // a new room is a new thing on the screen, not a change of the old one: no slider glides from the last room's value
         crate::ui::gui::motion::everything_at_its_end(ctx);
         // the phone may show a media notification for this speaker (no effect on a computer)
@@ -1187,13 +1232,6 @@ impl Session {
         // a new room's first screen is just there
         transitions::forget(ctx);
         let uuid_now = player.uuid.clone();
-        // in the demo the speaker is made up, and nothing listens for its notices
-        let (sp, events): (Arc<dyn Device>, Arc<dyn Events>) = if crate::adapters::demo::active() {
-            (crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
-        } else {
-            let events = Arc::new(UpnpEvents::new(&player.address));
-            (Arc::new(UpnpSpeaker::new(player)), events)
-        };
         let live = Live::start(events);
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
@@ -1590,6 +1628,8 @@ impl Session {
             hold_reads: false,
             #[cfg(test)]
             sent_keys: Vec::new(),
+            #[cfg(test)]
+            paused_pretended: None,
             paused_any,
             busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
@@ -2008,10 +2048,25 @@ impl Session {
         &self.sent_keys
     }
 
+    /// Do some rooms wait to be started again?
+    fn any_paused(&self) -> bool {
+        #[cfg(test)]
+        if let Some(on) = self.paused_pretended {
+            return on;
+        }
+        self.paused_any.load(Ordering::SeqCst)
+    }
+
+    /// The profile that is held for a while and how long is left (tests).
+    #[cfg(test)]
+    pub(super) fn held_for_test(&self) -> Option<(String, Duration)> {
+        self.held.as_ref().map(|h| (h.profile.clone(), h.ends.saturating_duration_since(Instant::now())))
+    }
+
     /// Some rooms wait to be started again, or none (tests).
     #[cfg(test)]
     pub(super) fn pretend_paused_any(&mut self, on: bool) {
-        self.paused_any.store(on, Ordering::SeqCst);
+        self.paused_pretended = Some(on);
     }
 
     /// Throw the speaker's reads away, or take them again (tests): a level the test made stays what the window shows.
@@ -2969,8 +3024,9 @@ impl Session {
         let held = self.announcer.holds_room();
         let mut reply = pp::Reply::default();
         // what the last action did, under every tab (drawn first: what is left for the player and the page is what is left of the window)
+        let mut status_height = 0.0;
         if self.status.is_some() {
-            egui::Panel::bottom("desk-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
+            let panel = egui::Panel::bottom("desk-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
                 hairline(ui);
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
@@ -2979,6 +3035,8 @@ impl Session {
                 });
                 ui.add_space(6.0);
             });
+            // (the bottom panel is placed from a guess in the first frame: what it takes is what is left under its top)
+            status_height = (ctx.content_rect().bottom() - panel.response.rect.top()).max(0.0);
         }
 
         let width = ctx.content_rect().width();
@@ -3046,7 +3104,7 @@ impl Session {
                 if ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-rooms"))).clicked() {
                     self.desk_pick(dk::Tab::Rooms);
                 }
-                cmd = room_menu_everywhere(ui, blocked, crate::adapters::demo::active(), self.paused_any.load(Ordering::SeqCst));
+                cmd = room_menu_everywhere(ui, blocked, crate::adapters::demo::active(), self.any_paused());
             });
             if let Some(cmd) = cmd {
                 self.send(cmd);
@@ -3077,17 +3135,66 @@ impl Session {
         }
         let tab = self.desk_tab;
         let mut area = egui::ScrollArea::vertical().id_salt(("desk-tab", tab as u8)).auto_shrink([false, false]);
+        // The page ends where the line under every tab starts. While the line is up the page moves only when a taller line would cover the lowest
+        // control that was in view: it scrolls up just far enough to keep that control in view. When the line is gone the page goes back to where
+        // it was before the first line came (the person's own place, also when the page was at its end and the offset was cut short for a while),
+        // unless the person scrolled meanwhile. A window made smaller, or a player that grows, moves nothing.
+        let seen_key = egui::Id::NULL.with(("desk-page-seen", tab as u8));
+        let room = ui.available_height();
+        let seen = ctx.data(|d| d.get_temp::<PageSeen>(seen_key));
+        // (the wheel, the trackpad or a drag on the page: the place is the person's from then on)
+        let by_hand = ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.pointer.is_decidedly_dragging());
+        // base: the place before the first line came. aim: where the page is being moved to, until it is there (the page can only
+        // be moved as far as it was long a frame ago, so a larger move takes a second frame).
+        let (mut base, mut aim) = (-1.0f32, -1.0f32);
+        if let Some(PageSeen { high, offset, slack, line, base: was_base, aim: was_aim, content }) = seen {
+            base = if by_hand { -1.0 } else { was_base };
+            aim = if by_hand { -1.0 } else { was_aim };
+            if status_height > 0.5 && line <= 0.5 {
+                base = offset;
+            }
+            if status_height <= 0.5 {
+                if base >= 0.0 {
+                    aim = base;
+                    base = -1.0;
+                }
+            } else if status_height > line + 0.5 {
+                let hidden = (high - room) - slack + 8.0;
+                if high - room > 0.5 && hidden > 0.0 {
+                    aim = offset + hidden;
+                }
+            }
+            if aim >= 0.0 {
+                let to = aim.min((content - room).max(0.0));
+                // (there when it is at the place and the page was known to be that long: a page shorter than its view has no more to go)
+                if (offset - to).abs() < 0.5 && (content - high).max(0.0) >= to - 0.5 {
+                    aim = -1.0;
+                } else {
+                    area = area.vertical_scroll_offset(to);
+                    // (a place past the end of the page the last frame knew would make it bounce)
+                    ui.style_mut().spacing.scroll.kinetic.rubber_band = false;
+                }
+            }
+        }
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
         }
+        let slack = std::cell::Cell::new(0.0f32);
         let out = area.show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin { left: dk::CONTENT_SIDE as i8, right: dk::CONTENT_SIDE as i8, top: 8, bottom: 20 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(to) = self.desk_page(ui, tab, busy, restoring) {
                     leave = Some(to);
                 }
+                // how far above the bottom of the view the lowest control that is wholly in view ends (the page's own width: not the player beside it, nor the scroll bar)
+                let view = ui.clip_rect();
+                let own = ui.max_rect();
+                let layer = ui.layer_id();
+                let lowest = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive() && w.rect.top() >= view.top() - 0.5 && w.rect.bottom() <= view.bottom() + 0.5 && w.rect.left() >= own.left() - 0.5 && w.rect.right() <= own.right() + 0.5).map(|w| w.rect.bottom()).fold(f32::MIN, f32::max));
+                slack.set(if lowest == f32::MIN { 0.0 } else { (view.bottom() - lowest).max(0.0) });
             });
         });
+        ctx.data_mut(|d| d.insert_temp(seen_key, PageSeen { high: out.inner_rect.height(), offset: out.state.clamped_offset().y, slack: slack.get(), line: status_height, base, aim, content: out.content_size.y }));
         #[cfg(test)]
         {
             self.scrolled_to = out.state.clamped_offset().y;
@@ -3121,9 +3228,6 @@ impl Session {
         if self.desk_opened != Some(tab) {
             self.desk_opened = Some(tab);
             let keys: &[&str] = match tab {
-                Tab::Queue => &["queue", "history"],
-                Tab::Alarms => &["alarms"],
-                Tab::Automatic => &["automatic"],
                 Tab::More => &["music", "blind", "seats"],
                 _ => &[],
             };
@@ -3139,37 +3243,43 @@ impl Session {
             return None;
         }
         let demo = crate::adapters::demo::active();
+        // so does an announcement, from its start until everything is put back: its progress and its Stop are the page
+        if !demo && self.announcer.holds_room() {
+            let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
+            ui.add_enabled_ui(!busy && !self.closing, |ui| self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling));
+            return None;
+        }
         ui.add_enabled_ui(!busy && !self.closing, |ui| match tab {
             Tab::Sound => {
-                self.eq(ui);
-                self.modes(ui);
+                self.desk_sound(ui);
                 self.held_while_announcing(ui, |p, ui| p.profiles(ui));
                 self.held_while_announcing(ui, |p, ui| p.desk_limits(ui));
             }
             Tab::Queue => {
-                self.queue_panel.ui(ui);
+                super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.queue_panel.desk_list(ui));
                 if !demo {
-                    self.history.ui(ui);
+                    super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.history.ui(ui));
                 }
             }
             Tab::Favourites => {
-                if demo {
+                if demo && !self.favourites.has_list() {
                     ui.add_space(8.0);
                     ui.label(prose(msg!("window-demo-no-music")));
                 } else {
-                    self.favourites.ui(ui);
+                    let room = clean_text(&self.sp.player().room);
+                    super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.favourites.phone_ui(ui, &room));
                 }
             }
             Tab::Alarms => {
-                if let Some(m) = self.alarms.ui(ui) {
+                if let Some(m) = super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.alarms.phone_ui(ui)) {
                     self.status = Some(Status::action(m));
                 }
             }
-            Tab::Sleep => {
+            Tab::Sleep => super::phone_playing::Geo::desk().size.draw_with(ui, |ui| {
                 self.strip.phone_sleep(ui);
                 self.strip.phone_fade(ui);
-            }
-            Tab::Automatic => self.automatic(ui),
+            }),
+            Tab::Automatic => super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.automatic(ui)),
             Tab::Rooms => {
                 self.grouping(ui);
                 if let Some(rooms) = self.levels.as_ref().map(|l| l.rooms.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
@@ -3189,14 +3299,8 @@ impl Session {
                     ui.label(prose(msg!("window-demo-no-music")));
                 } else {
                     let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
-                    // an announcement that runs comes first, so its Stop is in view
-                    if self.announcer.holds_room() {
-                        self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
-                        self.music.ui(ui);
-                    } else {
-                        self.music.ui(ui);
-                        self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
-                    }
+                    self.music.ui(ui);
+                    self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
                 }
             }
         });
@@ -3209,6 +3313,34 @@ impl Session {
             ui.add_enabled_ui(!busy && !self.closing, |ui| self.footer(ui));
         }
         leave
+    }
+
+    /// The equaliser and the modes, side by side when the page is wide enough for both (the equaliser first), else one under the other: the
+    /// phone's rows and sliders at the computer's size (36 high).
+    fn desk_sound(&mut self, ui: &mut egui::Ui) {
+        use super::phone_playing as pp;
+        let size = pp::Geo::desk().size;
+        let width = ui.available_width();
+        if width >= 2.0 * DESK_COLUMN_LEAST + DESK_COLUMN_GAP {
+            let each = (width - DESK_COLUMN_GAP) / 2.0;
+            let top = ui.cursor().top();
+            let left = ui.max_rect().left();
+            let mut bottom = top;
+            for (n, at) in [left, left + each + DESK_COLUMN_GAP].into_iter().enumerate() {
+                let mut column = ui.new_child(egui::UiBuilder::new().id_salt(("sound-column", n)).max_rect(egui::Rect::from_min_size(egui::pos2(at, top), egui::vec2(each, f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                // (the first thing under the tab row: the design has no hairline over it)
+                super::theme::first_section(&column);
+                size.draw_with(&mut column, |ui| if n == 0 { self.phone_eq(ui) } else { self.phone_modes(ui) });
+                bottom = bottom.max(column.min_rect().bottom());
+            }
+            ui.advance_cursor_after_rect(egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(left + width, bottom)));
+        } else {
+            super::theme::first_section(ui);
+            size.draw_with(ui, |ui| {
+                self.phone_eq(ui);
+                self.phone_modes(ui);
+            });
+        }
     }
 
     /// The volume's limits, on the Sound tab: the highest volume of this room, and how far the keys go (on a phone).
@@ -3239,7 +3371,7 @@ impl Session {
             if toggle(ui, &msg!("window-pause-everywhere"), false).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
                 pressed = Some(Cmd::PauseAll);
             }
-            if self.paused_any.load(Ordering::SeqCst) && toggle(ui, &msg!("window-resume-everywhere"), false).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
+            if self.any_paused() && toggle(ui, &msg!("window-resume-everywhere"), false).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
                 pressed = Some(Cmd::ResumeAll);
             }
         });
@@ -3403,7 +3535,7 @@ impl Session {
         let model = pr::Model {
             here: me.uuid.clone(),
             pause_all: pause_everywhere_shown(crate::adapters::demo::active(), lines.len()),
-            resume_all: self.paused_any.load(Ordering::SeqCst),
+            resume_all: self.any_paused(),
             searching: self.rooms_page.searching(),
             lines,
             actions,
@@ -3981,129 +4113,6 @@ impl Session {
         rows
     }
 
-    fn eq(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
-        let mut rows = self.eq_rows();
-        let shown = |val: i64, min: i64| if min < 0 { signed(val) } else { val.to_string() };
-        let full = ui.available_width();
-        let gap = 12.0;
-        // what the words and the numbers need, measured: a longer word (in Dutch, say) leaves less for the slider, and when too little
-        // is left the word goes on a line of its own above its slider
-        let label_w = rows.iter().map(|(s, ..)| width_of(ui, mono_sized(setting_label(*s), 11.5))).fold(0.0, f32::max);
-        let value_w = rows.iter().map(|(_, v, min, _)| width_of(ui, mono_sized(shown(*v, *min), 13.0))).chain([width_of(ui, mono_sized("+10", 13.0))]).fold(0.0, f32::max);
-        let beside = full - label_w - value_w - 2.0 * gap;
-        let side_by_side = beside >= MIN_EQ_SLIDER;        let mut changed = None;
-        let mut one = |ui: &mut egui::Ui, s: Setting, val: &mut i64, min: i64, max: i64, below: bool| {
-            let label = |ui: &mut egui::Ui| {
-                // beside its slider the word is never wrapped (its column is as wide as the widest word, which was measured); above it, it wraps
-                let text = egui::Label::new(mono_sized(setting_label(s), 11.5).color(PAPER));
-                let label = ui.add(if below { text.wrap() } else { text.extend() });
-                if let Some(tip) = setting_tip(s) {
-                    label.on_hover_text(tip);
-                }
-            };
-            if below {
-                label(ui);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().slider_width = (full - value_w - ui.spacing().item_spacing.x).max(40.0);
-                    let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
-                    ui.label(mono_sized(shown(*val, min), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
-                    if r.changed() {
-                        changed = Some((s, *val));
-                    }
-                });
-            } else {
-                label(ui);
-                ui.spacing_mut().slider_width = beside;
-                let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
-                ui.label(mono_sized(shown(*val, min), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
-                if r.changed() {
-                    changed = Some((s, *val));
-                }
-                ui.end_row();
-            }
-        };
-        if side_by_side {
-            // columns as wide as what is in them, and not at least a finger wide: the number's column is narrower than that
-            egui::Grid::new("eq").num_columns(3).min_col_width(0.0).spacing([gap, 8.0]).show(ui, |ui| {
-                for (s, val, min, max) in rows.iter_mut() {
-                    one(ui, *s, val, *min, *max, false);
-                }
-            });
-        } else {
-            for (s, val, min, max) in rows.iter_mut() {
-                one(ui, *s, val, *min, *max, true);
-            }
-        }
-        for (s, val, ..) in rows {
-            self.mirror.set_level(s, val);
-        }
-        if let Some((s, v)) = changed {
-            self.edit(s, Value::Level(v));
-        }
-    }
-
-    fn modes(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-modes"), None);
-        let tv = self.mirror.caps.tv;
-        ui.horizontal_wrapped(|ui| {
-            if toggle(ui, &msg!("window-mode-loudness"), self.mirror.loudness).on_hover_text(msg!("window-mode-loudness-tip")).clicked() {
-                self.mirror.loudness = !self.mirror.loudness;
-                self.edit(Setting::Loudness, Value::On(self.mirror.loudness));
-            }
-            if tv
-                && toggle(ui, &msg!("window-mode-night"), self.mirror.night)
-                    .on_hover_text(msg!("window-mode-night-tip"))
-                    .clicked()
-            {
-                self.mirror.night = !self.mirror.night;
-                self.edit(Setting::Night, Value::On(self.mirror.night));
-            }
-            let tuned = self.mirror.trueplay != Trueplay::NotTuned;
-            let on = self.mirror.trueplay == Trueplay::On;
-            let r = ui.add_enabled_ui(tuned, |ui| toggle(ui, &msg!("window-mode-trueplay"), on)).inner;
-            let r = r.on_hover_text(if tuned { msg!("window-mode-trueplay-tip") } else { crate::domain::setting::not_tuned() });
-            if r.clicked() {
-                self.mirror.trueplay = if on { Trueplay::Off } else { Trueplay::On };
-                self.edit(Setting::Trueplay, Value::On(!on));
-            }
-        });
-        if self.mirror.supports(Setting::SurroundsOn) || self.mirror.supports(Setting::MusicMode) {
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                if let Some(on) = self.mirror.surrounds_on.filter(|_| self.mirror.supports(Setting::SurroundsOn)) {
-                    if toggle(ui, &msg!("window-mode-surrounds"), on).on_hover_text(msg!("window-mode-surrounds-tip")).clicked() {
-                        self.mirror.surrounds_on = Some(!on);
-                        self.edit(Setting::SurroundsOn, Value::On(!on));
-                    }
-                }
-                if let Some(now) = self.mirror.music_mode.filter(|_| self.mirror.supports(Setting::MusicMode)) {
-                    ui.label(mono(msg!("window-mode-music"))).on_hover_text(msg!("window-mode-music-tip"));
-                    ui.add_space(4.0);
-                    for opt in MusicMode::ALL {
-                        if toggle(ui, &music_mode_label(opt), now == opt).clicked() && now != opt {
-                            self.mirror.music_mode = Some(opt);
-                            self.edit(Setting::MusicMode, Value::MusicMode(opt));
-                        }
-                    }
-                }
-            });
-        }
-        if tv {
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(mono(msg!("window-mode-speech"))).on_hover_text(msg!("window-mode-speech-tip"));
-                ui.add_space(4.0);
-                for opt in Speech::ALL {
-                    if toggle(ui, &speech_label(opt), self.mirror.speech == opt).clicked() && self.mirror.speech != opt {
-                        self.mirror.speech = opt;
-                        self.edit(Setting::Speech, Value::Speech(opt));
-                    }
-                }
-            });
-        }
-    }
-
     /// The sound sliders as the phone draws them: one row each, with a minus and a plus. The values go to the speaker the way the
     /// computer's sliders send them: every change is kept in `pending`, and the speaker is written to when it has settled.
     fn phone_eq(&mut self, ui: &mut egui::Ui) {
@@ -4160,7 +4169,7 @@ impl Session {
             ui.add_space(6.0);
             let labels: Vec<String> = MusicMode::ALL.iter().map(|o| music_mode_label(*o)).collect();
             let at = MusicMode::ALL.iter().position(|o| *o == now).unwrap_or(0);
-            if let Some(i) = phone_widgets::choices(ui, &msg!("window-mode-music"), &labels, at) {
+            if let Some(i) = phone_widgets::choices_tip(ui, &msg!("window-mode-music"), &labels, at, &msg!("window-mode-music-tip")) {
                 if MusicMode::ALL[i] != now {
                     self.mirror.music_mode = Some(MusicMode::ALL[i]);
                     self.edit(Setting::MusicMode, Value::MusicMode(MusicMode::ALL[i]));
@@ -4171,7 +4180,7 @@ impl Session {
             ui.add_space(6.0);
             let labels: Vec<String> = Speech::ALL.iter().map(|o| speech_label(*o)).collect();
             let at = Speech::ALL.iter().position(|o| *o == self.mirror.speech).unwrap_or(0);
-            if let Some(i) = phone_widgets::choices(ui, &msg!("window-mode-speech"), &labels, at) {
+            if let Some(i) = phone_widgets::choices_tip(ui, &msg!("window-mode-speech"), &labels, at, &msg!("window-mode-speech-tip")) {
                 if self.mirror.speech != Speech::ALL[i] {
                     self.mirror.speech = Speech::ALL[i];
                     self.edit(Setting::Speech, Value::Speech(Speech::ALL[i]));
@@ -4201,22 +4210,120 @@ impl Session {
     /// Under the sound on the phone's Sound: save this sound, remove a profile of your own (after a question), for a while, share and the tag.
     fn phone_profiles(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-phone-your-profiles"), None);
+        self.profiles_body(ui, None);
+    }
+
+    /// Save this sound, your profiles with Remove, for a while, share and the tag: what the phone and the computer both show under the sound.
+    /// `desk`: on the computer, the name box, Save, Switch for a while and Undo stand on one line when `Some(true)` (there is room), else
+    /// the name box and Save on one line and the other two under them.
+    fn profiles_body(&mut self, ui: &mut egui::Ui, desk: Option<bool>) {
         // its own id and its own block: profiles that come and go around it must not close the keyboard
         let mut save = false;
+        let mut undo = false;
+        let mut start = None;
         ui.push_id("sound-save", |ui| {
-            let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width()));
-            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            save = phone_widgets::text_action(ui, &msg!("window-phone-save-sound")).clicked() || entered;
+            let Some(wide) = desk else {
+                let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width(ui.available_width()));
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                save = phone_widgets::text_action(ui, &msg!("window-phone-save-sound")).clicked() || entered;
+                return;
+            };
+            let (save_label, hold_label, undo_label) = (msg!("window-phone-save-sound"), msg!("window-hold-switch"), msg!("window-undo"));
+            let word = |ui: &egui::Ui, t: &str| super::theme::width_of(ui, super::theme::prose_sized(t, 16.0)).max(phone::TOUCH);
+            let gap = ui.spacing().item_spacing.x;
+            let others = if self.held.is_some() { word(ui, &undo_label) } else { word(ui, &hold_label) + word(ui, &undo_label) + gap };
+            // one line only when the name box keeps a usable width at this text size, otherwise the link and Undo go under it
+            let wide = wide && ui.available_width() >= word(ui, &save_label) + gap + others + gap + 140.0;
+            let tail = word(ui, &save_label) + gap + if wide { others + gap } else { 0.0 };
+            ui.horizontal(|ui| {
+                let field = ui.add(super::theme::line_edit(&mut self.new_name).id_salt("sound-profile-name").hint_text(msg!("window-phone-profile-name-hint")).desired_width((ui.available_width() - tail).max(80.0)));
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                save = phone_widgets::text_action(ui, &save_label).clicked() || entered;
+                if wide {
+                    start = self.hold_link(ui, &hold_label);
+                    undo = phone_widgets::text_action(ui, &undo_label).on_hover_text(msg!("window-undo-tip")).clicked();
+                }
+            });
+            if !wide {
+                ui.horizontal(|ui| {
+                    start = self.hold_link(ui, &hold_label);
+                    undo = phone_widgets::text_action(ui, &undo_label).on_hover_text(msg!("window-undo-tip")).clicked();
+                });
+            }
         });
+        if undo {
+            self.send(Cmd::Undo);
+        }
+        if let Some(n) = start {
+            self.start_hold(&ui.ctx().clone(), n);
+        }
         if save && !self.new_name.trim().is_empty() {
             let name = self.new_name.trim().to_string();
             self.new_name.clear();
             self.send(Cmd::Save(name));
         }
         self.phone_remove_rows(ui);
-        self.hold(ui);
+        if desk.is_none() {
+            self.hold(ui);
+        } else {
+            self.hold_running(ui);
+        }
         self.share(ui);
         self.tag(ui);
+    }
+
+    /// The computer's "Switch for a while": a link that opens the length and the profile. While a hold runs there is no link (the line under
+    /// the profiles says how long is left, with its end). The profile that was picked, if any.
+    fn hold_link(&mut self, ui: &mut egui::Ui, label: &str) -> Option<String> {
+        if self.held.is_some() {
+            return None;
+        }
+        let link = phone_widgets::text_action(ui, label);
+        let mut pick = None;
+        // a click inside does not close it: the length is picked first, then the profile (that closes it), or a click outside, or Escape
+        egui::Popup::menu(&link).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_min_width(240.0);
+            ui.label(mono(msg!("window-hold-length")));
+            ui.horizontal_wrapped(|ui| {
+                for m in crate::domain::hold::MENU_MINUTES {
+                    if toggle(ui, &crate::domain::sleep::menu_label(m), self.hold_minutes == m).clicked() {
+                        self.hold_minutes = m;
+                    }
+                }
+            });
+            ui.label(mono(msg!("window-hold-start")));
+            ui.horizontal_wrapped(|ui| {
+                for name in self.pickable() {
+                    if toggle(ui, &name, false).on_hover_text(msg!("window-hold-tip")).clicked() {
+                        pick = Some(name);
+                        ui.close();
+                    }
+                }
+            });
+            ui.add(egui::Label::new(prose(msg!("window-hold-needs-open"))).wrap());
+        });
+        pick
+    }
+
+    /// A hold that runs: how long is left, with its end. Nothing when there is none.
+    fn hold_running(&mut self, ui: &mut egui::Ui) {
+        if !hold_alive(self.held.is_some(), self.autopilot.as_ref().map(|h| h.is_done())) {
+            self.held = None;
+        }
+        let Some(h) = &self.held else { return };
+        let left = h.ends.saturating_duration_since(Instant::now());
+        let text = msg!("window-hold-running", profile = h.profile.as_str(), left = crate::domain::sleep::left(left));
+        let mut end = false;
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text);
+            end = toggle(ui, &msg!("window-hold-end"), false).clicked();
+        });
+        ui.label(prose(msg!("window-hold-needs-open")));
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        if end {
+            self.end_hold(&ui.ctx().clone());
+        }
     }
 
     /// A row for each profile you saved, with Remove. Remove asks first (the same question as on the computer); a profile an automatic rule
@@ -4263,32 +4370,10 @@ impl Session {
         ui.add_space(14.0);
         super::theme::hairline(ui);
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(mono(msg!("window-section-profiles")));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if toggle(ui, &msg!("window-undo"), false).on_hover_text(msg!("window-undo-tip")).clicked() {
-                    self.send(Cmd::Undo);
-                }
-            });
-        });
+        ui.label(mono(msg!("window-section-profiles")));
         ui.add_space(6.0);
-        // wraps, so the button drops under the box when the screen is narrow
-        ui.horizontal_wrapped(|ui| {
-            // wide enough for its hint, and the button goes under it when the screen has no room for both
-            let row = ui.available_width();
-            let wanted = phone::field_width(row, button_room(ui, &msg!("window-profiles-save")));
-            let field = super::theme::hinted_edit(ui, &mut self.new_name, &msg!("window-profiles-name-hint"), wanted, row);
-            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (toggle(ui, &msg!("window-profiles-save"), false).clicked() || entered) && !self.new_name.trim().is_empty() {
-                let name = self.new_name.trim().to_string();
-                self.new_name.clear();
-                self.send(Cmd::Save(name));
-            }
-        });
-        self.phone_remove_rows(ui);
-        self.hold(ui);
-        self.share(ui);
-        self.tag(ui);
+        let wide = ui.available_width() >= 600.0;
+        super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.profiles_body(ui, Some(wide)));
     }
 
     /// Write a profile to an NFC tag (#145), only on a phone that has NFC. The tag holds this room's name and the profile's name; the phone's
@@ -4749,53 +4834,18 @@ impl Session {
             self.service_on = crate::app::service::running(&*self.auto_store);
             self.service_room = crate::app::service::rules_room(&*self.auto_store);
         }
-        let kept = if self.service_on { msg!("window-auto-by-service") } else { msg!("window-auto-only-open") };
-        if !folded(ui, "automatic", &msg!("window-section-auto"), Some(mono(kept))) {
-            return;
-        }
         // one line: does the background service run, so the rules, ceilings and soft alarms outlive this window
         ui.label(prose(crate::app::service::window_line(self.service_on, self.service_room.as_deref())));
+        ui.add_space(8.0);
+        // the switch and the rules there are (a rule's Remove asks first), as the phone has them
+        self.phone_automatic(ui);
+        // the phone makes its rules on the clock only: the computer's form also has what plays (the TV, music), the rooms, the light and the lock
         let caps = self.mirror.caps;
         let mut result: Option<crate::R<String>> = None;
         let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
         names.extend(self.saved.iter().cloned());
-        if self.auto_profile.is_empty() {
+        if self.auto_profile.is_empty() || !names.contains(&self.auto_profile) {
             self.auto_profile = names[0].clone();
-        }
-        let on = self.auto_file.on && !self.auto_refused;
-        // the switch stays as it is while a restore preview is open and a restore runs
-        let locked = self.restore_open();
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled_ui(!locked, |ui| toggle(ui, &if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, on).on_hover_text(msg!("window-auto-switch-tip")))
-                .inner
-                .clicked()
-            {
-                // pressing it is a new try, here
-                self.auto_refused = false;
-                result = Some(auto::set_switch(&*self.auto_store, !on));
-            }
-            ui.label(mono(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }));
-        });
-        if self.auto_file.rules.is_empty() {
-            ui.label(RichText::new(msg!("window-auto-no-rules")).color(PAPER));
-        }
-        let mut remove = None;
-        for (i, r) in self.auto_file.rules.iter().enumerate() {
-            let never = r.not_applicable(&caps);
-            ui.horizontal_wrapped(|ui| {
-                let number = (i + 1) as i64;
-                let text = RichText::new(msg!("window-auto-rule", number = number, rule = r.says())).color(if never.is_some() { MUTED } else { PAPER });
-                ui.label(text);
-                if let Some(why) = never {
-                    ui.label(mono(msg!("window-auto-never"))).on_hover_text(why);
-                }
-                if toggle(ui, &msg!("window-auto-remove"), false).clicked() {
-                    remove = Some((i + 1).to_string());
-                }
-            });
-        }
-        if let Some(n) = remove {
-            result = Some(auto::remove(&*self.auto_store, &n));
         }
         // only what this speaker has: no TV choice without a TV input, no line-in without one
         let options: Vec<Trigger> = [Trigger::Tv, Trigger::Atmos, Trigger::Surround, Trigger::Stereo, Trigger::Music, Trigger::LineIn, Trigger::Any]
@@ -4809,48 +4859,50 @@ impl Session {
         if !options.contains(&self.auto_trigger) {
             self.auto_trigger = Trigger::Music;
         }
-        ui.add_space(4.0);
+        // the form is as compact as the alarm's: each line is a name, then the choices or boxes beside it, wrapping only when there is no room
+        let name = |ui: &mut egui::Ui, text: String| ui.label(mono_sized(text, 12.0).color(MUTED));
+        phone_widgets::group_label(ui, &msg!("window-auto-new-rule"));
+        let words: Vec<String> = options.iter().map(|t| trigger_label(*t)).collect();
         ui.horizontal_wrapped(|ui| {
-            ui.label(mono(msg!("window-auto-when")));
-            for t in &options {
-                if toggle(ui, &trigger_label(*t), self.auto_trigger == *t).clicked() {
-                    self.auto_trigger = *t;
-                }
+            name(ui, msg!("window-auto-when"));
+            if let Some(i) = phone_widgets::choices_inline(ui, &msg!("window-auto-when"), &words, options.iter().position(|t| *t == self.auto_trigger).unwrap_or(0)) {
+                self.auto_trigger = options[i];
             }
         });
-        ui.horizontal(|ui| {
-            ui.label(mono(msg!("window-auto-between")));
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            name(ui, msg!("window-auto-between"));
             time_box(ui, &mut self.auto_from, "22:00");
             ui.label(mono(msg!("window-auto-and")));
             time_box(ui, &mut self.auto_to, "07:00");
-            ui.label(mono(msg!("window-auto-both-or-empty")));
+            ui.label(prose_sized(msg!("window-auto-both-or-empty"), 12.0).color(MUTED));
         });
-        ui.horizontal_wrapped(|ui| {
-            for (what, label) in [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead")), (AutoWhat::Nothing, msg!("window-auto-keep"))] {
-                // a TV can't join a group without losing its sound
-                if what == AutoWhat::Join && self.auto_trigger.is_tv() {
-                    continue;
-                }
-                if toggle(ui, &label, self.auto_what == what).clicked() {
-                    self.auto_what = what;
-                    // a TV rule with no profile and no light or lock is for putting the room back
-                    if what == AutoWhat::Nothing && self.auto_trigger == Trigger::Tv && self.auto_light.is_none() && self.auto_lock.is_none() {
-                        self.auto_regroup = true;
-                    }
-                }
-            }
-        });
+        ui.add_space(4.0);
+        // a TV can't join a group without losing its sound
+        let whats: Vec<(AutoWhat, String)> = [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead")), (AutoWhat::Nothing, msg!("window-auto-keep"))]
+            .into_iter()
+            .filter(|(w, _)| !(*w == AutoWhat::Join && self.auto_trigger.is_tv()))
+            .collect();
         if self.auto_what == AutoWhat::Join && self.auto_trigger.is_tv() {
             self.auto_what = AutoWhat::Profile;
         }
-        if self.auto_what == AutoWhat::Profile {
-            ui.horizontal_wrapped(|ui| {
-                for n in &names {
-                    if toggle(ui, n, self.auto_profile == *n).clicked() {
-                        self.auto_profile = n.clone();
-                    }
+        let labels: Vec<String> = whats.iter().map(|(_, l)| l.clone()).collect();
+        ui.horizontal_wrapped(|ui| {
+            name(ui, msg!("window-auto-then"));
+            if let Some(i) = phone_widgets::choices_inline(ui, &msg!("window-auto-then"), &labels, whats.iter().position(|(w, _)| *w == self.auto_what).unwrap_or(0)) {
+                self.auto_what = whats[i].0;
+                // a TV rule with no profile and no light or lock is for putting the room back
+                if self.auto_what == AutoWhat::Nothing && self.auto_trigger == Trigger::Tv && self.auto_light.is_none() && self.auto_lock.is_none() {
+                    self.auto_regroup = true;
                 }
-            });
+            }
+        });
+        ui.add_space(4.0);
+        if self.auto_what == AutoWhat::Profile {
+            let at = names.iter().position(|n| *n == self.auto_profile).unwrap_or(0);
+            if let Some(i) = phone_widgets::choices_inline(ui, &msg!("window-auto-use"), &names, at) {
+                self.auto_profile = names[i].clone();
+            }
         } else if self.auto_what != AutoWhat::Nothing {
             ui.add(super::theme::line_edit(&mut self.auto_rooms).hint_text(msg!("window-auto-room-hint")).desired_width(240.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-room-hint")))));
         }
@@ -4864,12 +4916,13 @@ impl Session {
                 *slot = None;
                 continue;
             }
+            ui.add_space(4.0);
+            let choices = [(None, msg!("window-auto-leave")), (Some(true), on), (Some(false), off)];
+            let words: Vec<String> = choices.iter().map(|(_, t)| t.clone()).collect();
             ui.horizontal_wrapped(|ui| {
-                ui.label(mono(label));
-                for (choice, text) in [(None, msg!("window-auto-leave")), (Some(true), on), (Some(false), off)] {
-                    if toggle(ui, &text, *slot == choice).clicked() {
-                        *slot = choice;
-                    }
+                name(ui, label.clone());
+                if let Some(i) = phone_widgets::choices_inline(ui, &label, &words, choices.iter().position(|(c, _)| c == slot).unwrap_or(0)) {
+                    *slot = choices[i].0;
                 }
             });
         }
@@ -4877,15 +4930,17 @@ impl Session {
         if self.mirror.caps.fixed_volume {
             self.auto_ceiling.clear();
         } else {
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(mono(msg!("window-auto-ceiling")));
+                name(ui, msg!("window-auto-ceiling"));
                 ui.add(super::theme::line_edit(&mut self.auto_ceiling).kind(super::field::Kind::Number).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
             });
         }
         // music for a clock rule: a time and no source, and not in the demo, which has no favourites
         if self.auto_trigger == Trigger::Any && !self.auto_from.trim().is_empty() && self.auto_what != AutoWhat::Join && !crate::adapters::demo::active() {
+            ui.add_space(8.0);
+            phone_widgets::field_label(ui, &msg!("window-auto-play"));
             ui.horizontal_wrapped(|ui| {
-                ui.label(mono(msg!("window-auto-play")));
                 ui.add(super::theme::line_edit(&mut self.auto_play).hint_text(msg!("window-auto-play-hint")).desired_width(180.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-hint")))));
                 ui.add(super::theme::line_edit(&mut self.auto_volume).kind(super::field::Kind::Number).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-play-volume-hint")))));
             });
@@ -4893,10 +4948,19 @@ impl Session {
             self.auto_play.clear();
             self.auto_volume.clear();
         }
-        if self.auto_trigger == Trigger::Tv {
-            ui.checkbox(&mut self.auto_regroup, super::theme::checkbox_text(msg!("window-auto-regroup"))).on_hover_text(msg!("window-auto-regroup-tip"));
-        }
-        if toggle(ui, &msg!("window-auto-add"), false).on_hover_text(msg!("window-auto-add-tip")).clicked() {
+        ui.add_space(4.0);
+        let mut add = false;
+        ui.horizontal_wrapped(|ui| {
+            if self.auto_trigger == Trigger::Tv {
+                let was = self.auto_regroup;
+                if phone_widgets::switch_inline(ui, &msg!("window-auto-regroup"), was).on_hover_text(msg!("window-auto-regroup-tip")).clicked() {
+                    self.auto_regroup = !was;
+                }
+                ui.add_space(16.0);
+            }
+            add = phone_widgets::button(ui, &msg!("window-auto-add")).on_hover_text(msg!("window-auto-add-tip")).clicked();
+        });
+        if add {
             let what = match self.auto_what {
                 AutoWhat::Profile => auto::Choice::Profile(&self.auto_profile),
                 AutoWhat::Join => auto::Choice::Join(&self.auto_rooms),

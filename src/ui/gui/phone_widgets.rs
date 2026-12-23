@@ -32,7 +32,44 @@ pub struct Size {
 impl Size {
     pub const PHONE: Size = Size { touch: TOUCH, thumb: THUMB, big_value: None };
     pub const DESK: Size = Size { touch: 36.0, thumb: egui::vec2(10.0, 20.0), big_value: Some(20.0) };
+
+    /// The size of the widgets drawn now: the phone's, unless the computer's tab has said it draws with its own (see [Size::draw_with]).
+    pub fn here(ui: &egui::Ui) -> Size {
+        ui.data(|d| d.get_temp(egui::Id::NULL.with("widget-size"))).unwrap_or(Size::PHONE)
+    }
+
+    /// Is this drawn on one of the computer's tabs (which draw with a size of their own, see [Size::draw_with])? Then rows go on one line and
+    /// the forms are compact, as in the design for the computer; the phone's screens never are.
+    pub fn on_desk(ui: &egui::Ui) -> bool {
+        ui.data(|d| d.get_temp::<Size>(egui::Id::NULL.with("widget-size"))).is_some()
+    }
+
+    /// Draw `add` with the widgets of this size (the computer's tabs use the phone's widgets at 36 and not 48).
+    pub fn draw_with<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let key = egui::Id::NULL.with("widget-size");
+        let before: Option<Size> = ui.data(|d| d.get_temp(key));
+        ui.data_mut(|d| d.insert_temp(key, self));
+        let out = add(ui);
+        ui.data_mut(|d| {
+            match before {
+                Some(b) => {
+                    d.insert_temp(key, b);
+                }
+                None => d.remove::<Size>(key),
+            }
+        });
+        out
+    }
 }
+/// A run of buttons that are choices: one under the other on the phone, side by side (wrapping) on the computer, where a button is as wide as its words.
+pub fn choice_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if Size::here(ui).touch < TOUCH {
+        ui.horizontal_wrapped(add).inner
+    } else {
+        add(ui)
+    }
+}
+
 /// Between the minus (or the plus) and the end of the line. The thumb at the lowest value stands this far from the minus, plus
 /// the dark edge it is drawn with, which is 2 points: never under 8 of white to the button.
 const GAP: f32 = 10.0;
@@ -162,7 +199,7 @@ pub fn keep_flinging(ui: &mut egui::Ui) {
 /// A finger that goes down on the line (not on the thumb) only counts when it goes up again without moving, so a page that is swiped
 /// from there scrolls. A finger on the thumb that moves up or down (more than sideways) scrolls the page too and changes nothing.
 pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> Response {
-    slider_core(ui, name, value, min, max, show, Extras::default())
+    slider_core(ui, name, value, min, max, show, Extras { size: Size::here(ui), ..Extras::default() })
 }
 
 /// Where the rail of a slider is drawn, from and to. With the thumb at one end (its centre `x`, `thumb` wide, the edge 2 wide) the rail would peep out
@@ -466,7 +503,7 @@ fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Respon
     // (a label that would need more than two short lines beside them has the line of its own too)
     let stacked = widest > beside || galley(ui, prose_sized(name, 16.0), Some(beside)).rows.len() > 2;
     let label = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(if stacked { width.max(24.0) } else { beside }));
-    let height = if stacked { label.size().y + 8.0 + SWITCH.y + 12.0 } else { (label.size().y + 16.0).max(TOUCH) };
+    let height = if stacked { label.size().y + 8.0 + SWITCH.y + 12.0 } else { (label.size().y + 16.0).max(Size::here(ui).touch.max(SWITCH.y + 8.0)) };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter();
     let (label_y, line_y) = if stacked { (rect.top() + 4.0, rect.bottom() - 6.0 - SWITCH.y / 2.0) } else { (rect.center().y - label.size().y / 2.0, rect.center().y) };
@@ -475,18 +512,121 @@ fn switch_looking(ui: &mut egui::Ui, name: &str, on: bool, line: bool) -> Respon
     let word = galley(ui, word(on), None);
     painter.galley(egui::pos2(track.left() - SIDE - word.size().x, line_y - word.size().y / 2.0), word, MUTED);
     // the knob slides and the colour fades along (the word and the state a screen reader hears are the real ones at once)
+    if line {
+        painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    }
+    paint_switch(ui, &r, track, on, name);
+    r
+}
+
+/// The track and the knob of a switch in `track`, with the colour and the knob sliding along, the focus ring and what a screen reader hears.
+fn paint_switch(ui: &egui::Ui, r: &Response, track: Rect, on: bool, name: &str) {
+    let painter = ui.painter();
     let along = motion::glide(ui.ctx(), ui.make_persistent_id(("phone-switch", name)).with("knob"), if on { 1.0 } else { 0.0 }, motion::QUICK);
     painter.rect(track, 2, INK.lerp_to_gamma(PAPER, along), Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let knob = Vec2::splat(SWITCH.y - 8.0);
     let knob_x = motion::mix(track.left() + 4.0 + knob.x / 2.0, track.right() - 4.0 - knob.x / 2.0, along);
     painter.rect_filled(Rect::from_center_size(egui::pos2(knob_x, track.center().y), knob), 1, knob_colour(along));
-    if line {
-        painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
-    }
-    focus_ring(ui, &r, track);
+    focus_ring(ui, r, track);
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, name));
+}
+
+/// The word On or Off and the switch, as wide as they are, at `at` (the right end of the switch, and its middle). Returns the response and the
+/// left end of the word. Part of the computer's rows, where the switch sits beside other things and not at the end of a full-width row.
+fn switch_at(ui: &egui::Ui, id: egui::Id, name: &str, on: bool, right: f32, y: f32) -> (Response, f32) {
+    let track = Rect::from_center_size(egui::pos2(right - SWITCH.x / 2.0, y), SWITCH);
+    let word = galley(ui, mono_sized(if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, 12.0).color(MUTED), None);
+    let word_room = width_of(ui, mono_sized(msg!("window-switch-on"), 12.0)).max(width_of(ui, mono_sized(msg!("window-switch-off"), 12.0)));
+    ui.painter().galley(egui::pos2(track.left() - SIDE - word.size().x, y - word.size().y / 2.0), word, MUTED);
+    let r = ui.interact(track.expand2(egui::vec2(SIDE + word_room, (Size::here(ui).touch - SWITCH.y).max(0.0) / 2.0)), id, Sense::click());
+    paint_switch(ui, &r, track, on, name);
+    (r, track.left() - SIDE - word_room)
+}
+
+/// The width the word On or Off and the switch take together.
+fn switch_width(ui: &egui::Ui) -> f32 {
+    width_of(ui, mono_sized(msg!("window-switch-on"), 12.0)).max(width_of(ui, mono_sized(msg!("window-switch-off"), 12.0))) + SIDE + SWITCH.x
+}
+
+/// A switch with its words beside it on one line, as wide as it needs: the word On or Off, the switch and the name after it. For the computer's
+/// forms (a soft start), where a full-width row would hold five words and a lot of air.
+pub fn switch_inline(ui: &mut egui::Ui, name: &str, on: bool) -> Response {
+    let g = galley(ui, prose_sized(name, 14.0).color(PAPER), Some((ui.available_width() - switch_width(ui) - 2.0 * SIDE).max(60.0)));
+    let width = switch_width(ui) + SIDE + g.size().x;
+    let height = Size::here(ui).touch.max(g.size().y + 8.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let (r, _) = switch_at(ui, ui.make_persistent_id(("phone-switch-inline", name)), name, on, rect.left() + switch_width(ui), rect.center().y);
+    ui.painter().galley(egui::pos2(rect.right() - g.size().x, rect.center().y - g.size().y / 2.0), g, PAPER);
     r
+}
+
+/// What a row of the computer's alarms (or rules) shows: a big `lead` (the time), `main` over `detail` and `extra`, a switch (when `on` is
+/// given) and an action. The words of `main` and `detail` are not cut: they wrap, and when there is too little room the switch and the
+/// action go under them.
+pub struct DeskRow<'a> {
+    pub lead: &'a str,
+    pub main: &'a str,
+    pub detail: &'a str,
+    pub extra: &'a str,
+    pub switch: Option<(&'a str, bool)>,
+    pub action: &'a str,
+    pub about: &'a str,
+    pub dim: bool,
+}
+
+/// One row of a list on the computer: everything on one line with a hairline under it (see [DeskRow]). Returns the switch's response (when
+/// there is one) and the action's.
+pub fn desk_row(ui: &mut egui::Ui, row: &DeskRow) -> (Option<Response>, Response) {
+    let width = ui.available_width();
+    let touch = Size::here(ui).touch;
+    let lead = (!row.lead.is_empty()).then(|| galley(ui, mono_sized(row.lead, 28.0).color(if row.dim { MUTED } else { PAPER }), None));
+    let lead_room = lead.as_ref().map_or(0.0, |g| g.size().x + 24.0);
+    let action_g = galley(ui, prose_sized(row.action, 14.0).color(PAPER), None);
+    let action_room = action_g.size().x.max(touch);
+    let right_room = row.switch.map_or(0.0, |_| switch_width(ui) + 16.0) + action_room;
+    // the words keep at least this much beside the time and the controls: with less, the controls go under them
+    let wanted = 200.0_f32.min(width * 0.4);
+    let stacked = width - lead_room - right_room - 16.0 < wanted;
+    let text_width = if stacked { (width - lead_room).max(60.0) } else { (width - lead_room - right_room - 16.0).max(60.0) };
+    let main = (!row.main.is_empty()).then(|| galley(ui, prose_sized(row.main, 15.0).color(PAPER), Some(text_width)));
+    let detail = (!row.detail.is_empty()).then(|| galley(ui, prose_sized(row.detail, 12.0).color(MUTED), Some(text_width)));
+    let extra = (!row.extra.is_empty()).then(|| galley(ui, prose_sized(row.extra, 12.0).color(MUTED), Some(text_width)));
+    let text_height: f32 = [&main, &detail, &extra].iter().filter_map(|g| g.as_ref()).map(|g| g.size().y + 2.0).sum::<f32>() - 2.0;
+    let lead_height = lead.as_ref().map_or(0.0, |g| g.size().y);
+    let top_height = text_height.max(lead_height).max(0.0);
+    let height = if stacked { top_height + 12.0 + touch + 8.0 } else { (top_height + 24.0).max(touch + 16.0) };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let painter = ui.painter();
+    let top_mid = if stacked { rect.top() + 8.0 + top_height / 2.0 } else { rect.center().y };
+    if let Some(g) = lead {
+        painter.galley(egui::pos2(rect.left(), top_mid - g.size().y / 2.0), g, PAPER);
+    }
+    let mut y = top_mid - text_height / 2.0;
+    for (g, colour) in [(main, PAPER), (detail, MUTED), (extra, MUTED)] {
+        if let Some(g) = g {
+            let h = g.size().y + 2.0;
+            painter.galley(egui::pos2(rect.left() + lead_room, y), g, colour);
+            y += h;
+        }
+    }
+    // the controls: at the right of the line, or under the words (at the right, so the switch and Remove stay where the eye looks for them)
+    let line_y = if stacked { rect.bottom() - 4.0 - touch / 2.0 } else { rect.center().y };
+    let right = rect.right();
+    let hit = Rect::from_center_size(egui::pos2(right - action_room / 2.0, line_y), egui::vec2(action_room, touch));
+    // the switch is made first, so the keyboard reaches it before the action at its right (the order of the eye)
+    let switched = row.switch.map(|(name, on)| switch_at(ui, ui.make_persistent_id(("desk-row-switch", row.lead, row.main, name)), name, on, right - action_room - 16.0, line_y).0);
+    let id = ui.make_persistent_id(("desk-row-action", row.main, row.lead, row.about));
+    let remove = ui.interact(hit, id, Sense::click());
+    let at = egui::pos2(right - action_g.size().x, line_y - action_g.size().y / 2.0);
+    let painter = ui.painter();
+    painter.hline(at.x..=at.x + action_g.size().x, at.y + action_g.size().y + 3.0, Stroke::new(1.0, if remove.is_pointer_button_down_on() { PAPER } else { EDGE }));
+    painter.galley(at, action_g, PAPER);
+    focus_ring(ui, &remove, hit);
+    let enabled = ui.is_enabled();
+    remove.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, row.about));
+    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    (switched, remove)
 }
 
 /// The colour of the switch's knob when the switch is `along` of the way from off (0) to on (1): grey on the dark track, dark on the white
@@ -509,13 +649,36 @@ fn switch_room(ui: &egui::Ui, name: &str, width: f32) -> (f32, f32) {
 /// A joined row of choices, one of them selected (white, with dark text). Returns the one that was tapped. When the words do not fit
 /// side by side the row breaks into rows of choices that are as wide as the screen, never narrower than their longest word.
 pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize) -> Option<usize> {
-    let width = ui.available_width();
-    let label = galley(ui, mono_sized(name, 12.0), Some(width));
-    let (at, _) = ui.allocate_exact_size(label.size(), Sense::hover());
-    ui.painter().galley(at.min, label, MUTED);
+    choices_looking(ui, name, options, selected, false, None)
+}
+
+/// The same, and on the computer the name has a hover text that says what the setting does (the phone has no hover).
+pub fn choices_tip(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize, tip: &str) -> Option<usize> {
+    choices_looking(ui, name, options, selected, false, Size::on_desk(ui).then_some(tip))
+}
+
+/// The same row as wide as its words need, with no name drawn over it (a screen reader still hears the name): for the computer's forms, where it
+/// stands beside other fields. It is one row; when it does not fit in what is left of the line it is as wide as the line and may break, as above.
+pub fn choices_inline(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize) -> Option<usize> {
+    choices_looking(ui, name, options, selected, true, None)
+}
+
+fn choices_looking(ui: &mut egui::Ui, name: &str, options: &[String], selected: usize, inline: bool, tip: Option<&str>) -> Option<usize> {
     let word = |o: &str, colour: Color32| prose_sized(o, 14.0).color(colour);
     let longest = options.iter().map(|o| width_of(ui, word(o, PAPER))).fold(0.0, f32::max);
-    let per_row = ((width / (longest + 16.0).max(TOUCH)).floor() as usize).clamp(1, options.len().max(1));
+    let mut width = ui.available_width();
+    if inline {
+        width = width.min(options.len() as f32 * (longest + 24.0).max(Size::here(ui).touch));
+    } else {
+        let label = galley(ui, mono_sized(name, 12.0), Some(width));
+        let (at, r) = ui.allocate_exact_size(label.size(), Sense::hover());
+        ui.painter().galley(at.min, label, MUTED);
+        if let Some(tip) = tip {
+            r.on_hover_text(tip);
+        }
+    }
+    let touch = Size::here(ui).touch;
+    let per_row = ((width / (longest + 16.0).max(touch)).floor() as usize).clamp(1, options.len().max(1));
     let rows = options.len().div_ceil(per_row);
     let per_row = options.len().div_ceil(rows.max(1)).max(1);
     let id = ui.make_persistent_id(("phone-choices", name));
@@ -523,9 +686,9 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
     let mark = motion::glide(ui.ctx(), id.with("mark"), selected as f32, motion::QUICK);
     let mut tapped = None;
     for (n, chunk) in options.chunks(per_row).enumerate() {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, touch), Sense::hover());
         let each = width / chunk.len() as f32;
-        let seg_at = |k: usize| Rect::from_min_size(egui::pos2(rect.left() + k as f32 * each, rect.top()), egui::vec2(each, TOUCH));
+        let seg_at = |k: usize| Rect::from_min_size(egui::pos2(rect.left() + k as f32 * each, rect.top()), egui::vec2(each, touch));
         let first = n * per_row;
         // the choices first, then the mark over them (a choice's width is one step of the mark), then the words
         for k in 0..chunk.len() {
@@ -683,7 +846,8 @@ pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
 pub fn text_action_about(ui: &mut egui::Ui, label: &str, about: &str) -> Response {
     // wraps when the words are wider than the page (the largest text, a long translation)
     let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some(ui.available_width()));
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(TOUCH), g.size().y.max(TOUCH)), Sense::click());
+    let touch = Size::here(ui).touch;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(touch), g.size().y.max(touch)), Sense::click());
     let painter = ui.painter();
     let at = egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0);
     let line = at.y + g.size().y + 3.0;
@@ -744,18 +908,19 @@ pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str
 /// The same row with a line of `detail` under the name, in the small muted words (what kind of thing it is). Empty: no line.
 pub fn name_detail_action(ui: &mut egui::Ui, name: &str, detail: &str, action: &str, about: &str) -> Response {
     let width = ui.available_width();
+    let touch = Size::here(ui).touch;
     let ag = galley(ui, prose_sized(action, 16.0).color(PAPER), Some(width.max(24.0)));
-    let room = ag.size().x.max(TOUCH);
+    let room = ag.size().x.max(touch);
     // the name keeps at least this share of the width: with less, the action goes under the name and the name has the whole width
     let stacked = width - room - 16.0 < width * NAME_SHARE;
     let text_width = if stacked { width.max(24.0) } else { (width - room - 16.0).max(24.0) };
     let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(text_width));
     let dg = (!detail.is_empty()).then(|| galley(ui, mono_sized(detail, 11.0).color(MUTED), Some(text_width)));
     let text_height = ng.size().y + dg.as_ref().map_or(0.0, |d| d.size().y + 2.0);
-    let height = if stacked { text_height + 8.0 + TOUCH.max(ag.size().y) } else { (text_height + 16.0).max(TOUCH) };
+    let height = if stacked { text_height + 8.0 + touch.max(ag.size().y) } else { (text_height + 16.0).max(touch) };
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
     let hit = if stacked {
-        Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - TOUCH.max(ag.size().y)), egui::vec2(room, TOUCH.max(ag.size().y)))
+        Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - touch.max(ag.size().y)), egui::vec2(room, touch.max(ag.size().y)))
     } else {
         Rect::from_min_size(egui::pos2(rect.right() - room, rect.top()), egui::vec2(room, height))
     };
@@ -782,18 +947,28 @@ const NAME_SHARE: f32 = 0.6;
 
 /// A button as wide as the screen with its words at the left: outlined in EDGE, so the outline is a line a person can see.
 pub fn button(ui: &mut egui::Ui, label: &str) -> Response {
-    button_looking(ui, label, false)
+    button_looking(ui, label, false, label)
+}
+
+/// The same button, and a screen reader hears `about` (a short label like "5 min" that is one of a row with a name of its own).
+pub fn button_about(ui: &mut egui::Ui, label: &str, about: &str) -> Response {
+    button_looking(ui, label, false, about)
 }
 
 /// The same button filled in white with dark words, the look of a picked choice: for the answer that is the safe one of a question.
 pub fn button_filled(ui: &mut egui::Ui, label: &str) -> Response {
-    button_looking(ui, label, true)
+    button_looking(ui, label, true, label)
 }
 
-fn button_looking(ui: &mut egui::Ui, label: &str, filled: bool) -> Response {
-    let width = ui.available_width();
+fn button_looking(ui: &mut egui::Ui, label: &str, filled: bool, about: &str) -> Response {
+    let mut width = ui.available_width();
+    let touch = Size::here(ui).touch;
     let g = galley(ui, mono_sized(label, 13.0).color(if filled { INK } else { PAPER }), Some((width - 28.0).max(24.0)));
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
+    // on the computer a button is as wide as its words need, not as wide as the page
+    if touch < TOUCH {
+        width = width.min(g.size().x + 28.0);
+    }
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(touch)), Sense::click());
     let painter = ui.painter();
     let (fill, stroke) = if filled {
         (if r.is_pointer_button_down_on() { MUTED } else { PAPER }, PAPER)
@@ -804,7 +979,7 @@ fn button_looking(ui: &mut egui::Ui, label: &str, filled: bool) -> Response {
     painter.galley(egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, if filled { INK } else { PAPER });
     focus_ring(ui, &r, rect);
     let enabled = ui.is_enabled();
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, about));
     r
 }
 

@@ -57,12 +57,28 @@ impl Session {
         }
         phone_widgets::group_label(ui, &msg!("window-phone-auto-rules"));
         if self.auto_file.rules.is_empty() {
-            ui.label(prose(if clock::may_be_late().is_some() { msg!("window-clock-none") } else { msg!("window-phone-auto-none") }));
+            // (the computer's window makes its rules under this list, on the same tab)
+            ui.label(prose(if phone::shell_in(ui.ctx()) != Shell::Phone { msg!("window-auto-no-rules-yet") } else if clock::may_be_late().is_some() { msg!("window-clock-none") } else { msg!("window-phone-auto-none") }));
         }
         let caps = self.mirror.caps;
         let rules: Vec<(Rule, String, Option<String>)> = self.auto_file.rules.iter().map(|r| (r.clone(), r.says(), r.not_applicable(&caps))).collect();
         for (rule, says, never) in rules {
             let line = if never.is_some() { msg!("window-phone-auto-rule-never", rule = says.as_str()) } else { says.clone() };
+            if phone_widgets::Size::on_desk(ui) {
+                // the computer's list: the rule's words with Remove at the right, on one line
+                let about = msg!("window-phone-auto-remove-about", rule = says.as_str());
+                let (_, remove) = phone_widgets::desk_row(ui, &phone_widgets::DeskRow { lead: "", main: &line, detail: "", extra: "", switch: None, action: &msg!("window-auto-remove"), about: &about, dim: never.is_some() });
+                let remove_id = remove.id;
+                let remove = match &never {
+                    Some(why) => remove.on_hover_text(why),
+                    None => remove,
+                };
+                if remove.clicked() {
+                    let whole = says.clone();
+                    self.rule_asking.ask_about(&rule.to_line(), msg!("window-phone-auto-remove-title"), "", move |_| msg!("window-phone-auto-remove-question", rule = whole.as_str()), remove_id);
+                }
+                continue;
+            }
             // one rule is one block: its words across the whole width, Remove under them (a clock rule), more air before the next
             let g = ui.add(egui::Label::new(prose(&line).color(if never.is_some() { MUTED } else { PAPER })).wrap());
             if let Some(why) = never {

@@ -52,6 +52,7 @@ pub fn literal_addr(address: &str) -> Option<SocketAddr> {
 /// square whatever went wrong.
 pub fn fetch(url: &str, speaker: SocketAddr, timeout: Duration, max: u64) -> R<Vec<u8>> {
     crate::adapters::demo::refuse()?;
+    crate::adapters::demo::refuse_off_computer(&speaker.ip().to_string())?;
     let (sa, auth, path) = target(url, speaker).ok_or("not an http address on the speaker")?;
     let deadline = Instant::now() + timeout;
     let left = || deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
@@ -123,6 +124,7 @@ fn get_with(agent: &Agent, url: &str, max: u64) -> R<Vec<u8>> {
 impl WebPicture for SpotifyServer {
     fn get(&self, url: &str, within: Duration, max: u64) -> R<Vec<u8>> {
         crate::adapters::demo::refuse()?;
+        crate::adapters::demo::refuse_off_computer("i.scdn.co")?;
         let url = spotify_art_on_web(&Source::Spotify, url).ok_or("not Spotify's picture server")?;
         get_with(&agent(within, true), &url, max)
     }

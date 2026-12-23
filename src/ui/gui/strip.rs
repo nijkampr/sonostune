@@ -225,6 +225,9 @@ pub struct Strip {
     sleep_fade: bool,
     /// An announcement plays and puts the volume back when it ends: no new fade starts meanwhile (#223).
     announcing: bool,
+    /// Tests: what the strip was told to show is kept; the reader's later answers are dropped.
+    #[cfg(test)]
+    pretended: bool,
     /// Things to say that did not come from a worker (a fade the demo cannot run).
     notices: Vec<Result<String, String>>,
     art: ArtCache,
@@ -354,14 +357,17 @@ impl Strip {
             fade: None,
             sleep_fade: false,
             announcing: false,
+            #[cfg(test)]
+            pretended: false,
             notices: Vec::new(),
             art,
         }
     }
 
-    /// The speaker plays, or does not (tests): what the strip shows follows, until the next read.
+    /// The speaker plays, or does not (tests): what the strip shows follows, and the reader's later answers are dropped.
     #[cfg(test)]
     pub(super) fn pretend_play(&mut self, play: crate::domain::Play) {
+        self.pretended = true;
         if let Some(n) = &mut self.now {
             n.state = play;
         }
@@ -374,6 +380,8 @@ impl Strip {
             let _ = self.wake.send(());
         }
         let (reads, gone) = super::take_all(&self.now_rx);
+        #[cfg(test)]
+        let reads: Vec<_> = reads.into_iter().filter(|r| !self.pretended || r.is_err()).collect();
         let crashed = gone && !std::mem::replace(&mut self.ended, true);
         for r in reads {
             match r {
@@ -556,17 +564,19 @@ impl Strip {
         let (fading_by_hand, waiting) = (self.fade.as_ref().is_some_and(|f| !f.sleep), self.fade.as_ref().is_some_and(|f| f.sleep));
         let announcing = self.announcing;
         let mut chosen = None;
-        ui.add_enabled_ui(!waiting, |ui| {
-            for m in when::MENU_MINUTES {
-                if super::phone_widgets::button(ui, &when::menu_label(m)).clicked() {
-                    chosen = Some(Some(Duration::from_secs(m * 60)));
+        super::phone_widgets::choice_row(ui, |ui| {
+            ui.add_enabled_ui(!waiting, |ui| {
+                for m in when::MENU_MINUTES {
+                    if super::phone_widgets::button(ui, &when::menu_label(m)).clicked() {
+                        chosen = Some(Some(Duration::from_secs(m * 60)));
+                    }
                 }
+            });
+            // Off is for a timer that runs, with the lengths it replaces: the speaker only says how long is left, so no length is marked
+            if (self.sleep.is_some() || waiting) && super::phone_widgets::button(ui, &msg!("window-phone-sleep-off")).clicked() {
+                chosen = Some(None);
             }
         });
-        // Off is for a timer that runs, with the lengths it replaces: the speaker only says how long is left, so no length is marked
-        if (self.sleep.is_some() || waiting) && super::phone_widgets::button(ui, &msg!("window-phone-sleep-off")).clicked() {
-            chosen = Some(None);
-        }
         // a switch, like the other switches of the phone (it says On or Off)
         let can_fade = !fading_by_hand && !waiting && !announcing;
         let box_ = ui.add_enabled_ui(can_fade, |ui| super::phone_widgets::switch(ui, &msg!("window-phone-sleep-fade"), self.sleep_fade)).inner;
@@ -611,19 +621,58 @@ impl Strip {
             ui.label(prose(msg!("window-announcing-hold")));
             return chosen;
         }
-        for m in fading::MENU_MINUTES {
-            if super::phone_widgets::button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
-                chosen = Some(Some((fading::Way::Out, m)));
-            }
-        }
         // a fade in on music that plays is always refused: greyed out, with the reason on hover
         let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
-        ui.add_enabled_ui(!playing, |ui| {
+        if super::phone_widgets::Size::on_desk(ui) {
+            // the computer's two rows: what the fade does, then the lengths (a screen reader hears the whole sentence on each button)
+            let rows = [(fading::Way::Out, msg!("window-fade-out-row"), "window-fade-out", true), (fading::Way::In, msg!("window-fade-in-row"), "window-fade-in", !playing)];
+            // (the two names are as wide as the longer one, so the lengths line up)
+            let name_width = rows.iter().map(|r| super::theme::width_of(ui, prose_sized(&r.1, 14.0))).fold(0.0, f32::max).min(ui.available_width() * 0.6);
+            for (way, row, whole, enabled) in rows {
+                ui.add_enabled_ui(enabled, |ui| {
+                    // (when the name and the four lengths do not fit one line, the name stands over them)
+                    let stacked = ui.available_width() < name_width + 4.0 * 84.0;
+                    let mut line = |ui: &mut egui::Ui| {
+                        if !stacked {
+                            ui.allocate_ui_with_layout(egui::vec2(name_width, super::phone_widgets::Size::here(ui).touch), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.set_min_width(name_width);
+                                ui.add(egui::Label::new(prose_sized(row.clone(), 14.0).color(PAPER)).wrap())
+                            });
+                        }
+                        for m in fading::MENU_MINUTES {
+                            let about = if whole == "window-fade-out" { msg!("window-fade-out", time = when::menu_label(m)) } else { msg!("window-fade-in", time = when::menu_label(m)) };
+                            let button = super::phone_widgets::button_about(ui, &when::menu_label(m), &about);
+                            let button = if enabled { button } else { button.on_disabled_hover_text(msg!("window-fade-in-hover")) };
+                            if button.clicked() {
+                                chosen = Some(Some((way, m)));
+                            }
+                        }
+                    };
+                    if stacked {
+                        ui.label(prose_sized(row.clone(), 14.0).color(PAPER));
+                        ui.horizontal(|ui| line(ui));
+                    } else {
+                        ui.horizontal_wrapped(|ui| line(ui));
+                    }
+                });
+            }
+            return chosen;
+        }
+        super::phone_widgets::choice_row(ui, |ui| {
             for m in fading::MENU_MINUTES {
-                if super::phone_widgets::button(ui, &msg!("window-fade-in", time = when::menu_label(m))).on_disabled_hover_text(msg!("window-fade-in-hover")).clicked() {
-                    chosen = Some(Some((fading::Way::In, m)));
+                if super::phone_widgets::button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
+                    chosen = Some(Some((fading::Way::Out, m)));
                 }
             }
+        });
+        ui.add_enabled_ui(!playing, |ui| {
+            super::phone_widgets::choice_row(ui, |ui| {
+                for m in fading::MENU_MINUTES {
+                    if super::phone_widgets::button(ui, &msg!("window-fade-in", time = when::menu_label(m))).on_disabled_hover_text(msg!("window-fade-in-hover")).clicked() {
+                        chosen = Some(Some((fading::Way::In, m)));
+                    }
+                }
+            });
         });
         chosen
     }

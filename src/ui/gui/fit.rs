@@ -426,7 +426,7 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
             }
         });
     }
-    // the window of a computer draws its own controls, and nothing of the phone's
+    // the window of a computer draws the phone's controls at its own size (the Sound tab is open when it starts)
     for language in ["en", "nl"] {
         in_language(language, || {
             session.open_screen(Screen::Playing);
@@ -434,12 +434,12 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
             let frame = settled_with_names(&window, session, 640.0, Screen::Playing);
             let bass = msg!("window-setting-bass");
             for name in [msg!("window-slider-lower", name = bass.clone()), msg!("window-slider-higher", name = bass)] {
-                if named(&frame, &name).is_some() {
-                    problems.push(format!("{language}: the computer's window has {name:?}, a control of the phone's"));
+                if named(&frame, &name).is_none() {
+                    problems.push(format!("{language}: the computer's window does not have {name:?}"));
                 }
             }
-            if frame.nodes.iter().any(|n| n.role() == Role::Switch) {
-                problems.push(format!("{language}: the computer's window has a switch of the phone's"));
+            if !frame.nodes.iter().any(|n| n.role() == Role::Switch) {
+                problems.push(format!("{language}: the computer's window has no switch for the modes"));
             }
         });
     }
@@ -1485,7 +1485,8 @@ fn keyboard_focus() {
             };
             let mut done = Vec::new();
             let (mut seen_here, mut hit_here) = (0usize, 0usize);
-            for scroll in [0.0, 500.0, 1000.0, 1.0e6] {
+            // (the computer's tab is a page of its own that scrolls under the player: a box is reachable at some of these)
+            for scroll in [0.0, 250.0, 500.0, 750.0, 1000.0, 1250.0, 1500.0, 1.0e6] {
                 if let super::Phase::Ready(s) = &mut app.phase {
                     s.scroll_to(Some(scroll));
                 }
@@ -3630,7 +3631,9 @@ mod desk {
                                 problems.push(format!("{what}: {p} {wide:?}"));
                             }
                             // the player is whole in the window whatever the tab: its last row of profiles ends inside it
-                            match frame.nodes.iter().find(|n| n.label() == Some("film")).and_then(|n| n.bounds()) {
+                            // (a page can have a "Film" button of its own, as Automatic does for a rule: the player's is the one in the column, or the top one in the strip)
+                            let player_film = frame.nodes.iter().filter(|n| n.label() == Some("film")).filter_map(|n| n.bounds()).filter(|b| points.0 < 900.0 || b.x1 <= 305.0).min_by(|a, b| a.y0.total_cmp(&b.y0));
+                            match player_film {
                                 // (at the usual text size the strip is whole: its last row ends above the row of tabs, with nothing hidden by a scroll)
                                 Some(b) if (b.y1 as f32) <= points.1 + 0.5 && (points.0 >= 900.0 || size.2 > 1.0 || tabs(&frame).first().and_then(|t| t.bounds()).is_some_and(|t| b.y1 <= t.y0 + 0.5)) => {}
                                 // the strip at the largest text in the least window is more than the window can spare: it scrolls then, and
@@ -3661,6 +3664,67 @@ mod desk {
         });
     }
 
+    /// The least windows, with what makes the page and the player longest: twelve own profiles with long names, a long room name, title and
+    /// artist, and a line for an announcement. Nothing is cut, past the edge or on top of anything else, in either language, on any tab.
+    #[test]
+    fn every_tab_fits_the_least_windows_with_own_profiles_long_names_and_an_announcement() {
+        in_a_copy_of_the_program("desk::every_tab_fits_the_least_windows_with_own_profiles_long_names_and_an_announcement", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let own: Vec<String> = (1..=12).map(|i| format!("Own profile with a long name number {i}")).collect();
+            let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for size in [(1000.0, 560.0, 1.0), (640.0, 560.0, 1.0), (640.0, 860.0, 1.0), (1000.0, 560.0, 2.0)] {
+                        let (window, points) = window_for(size);
+                        for tab in Tab::ALL {
+                            {
+                                let s = session_of(&mut app);
+                                s.pretend_saved(&own_refs);
+                                s.pretend_looks(&["longplayer"]);
+                                s.pretend_announcing(true);
+                                s.open_tab(tab);
+                                s.clear_pending();
+                            }
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let what = format!("{language} {}x{} text {} tab {tab:?}", size.0, size.1, size.2);
+                            // (the strip of a narrow window with a running announcement is capped to leave the page its room, and scrolls: what it hides is still in the list of texts)
+                            let strip_scrolls = points.0 < 900.0;
+                            if let Some(p) = narrow::off_the_edge(&frame)
+                                // (the player ends a title or an artist of 300 letters with "...", on purpose: any other cut text is a problem)
+                                .or_else(|| narrow::cut_label(&frame, points.0).filter(|p| !p.contains("A very long title") && !p.contains("An artist with a long name")))
+                                // (and a song title that wraps after its "(" is the player's, the same on every tab)
+                                .or_else(|| narrow::broken_line(&frame).filter(|p| !p.contains("REMASTER"))).or_else(|| narrow::overlap(&frame).filter(|_| !strip_scrolls)) {
+                                problems.push(format!("{what}: {p}"));
+                            }
+                            // when the strip scrolls, the tabs and a page under them are still in view
+                            if strip_scrolls && !tabs(&frame).first().and_then(|t| t.bounds()).is_some_and(|b| b.y1 as f32 + 48.0 <= points.1) {
+                                problems.push(format!("{what}: the strip leaves no room for the tabs and a page under them"));
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The computer's Automatic tab, with no rules, does not send the person to a computer: it is one, and the form is under the list.
+    #[test]
+    fn the_automatic_tab_without_rules_does_not_send_you_to_a_computer() {
+        in_a_copy_of_the_program("desk::the_automatic_tab_without_rules_does_not_send_you_to_a_computer", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Automatic);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let text = frame.text.to_lowercase();
+            assert!(text.contains(&msg!("window-auto-no-rules-yet").to_lowercase()), "{}", frame.text);
+            assert!(!text.contains(&msg!("window-phone-auto-none").to_lowercase()), "{}", frame.text);
+        });
+    }
+
     /// What runs holds the room, and its progress and its Stop are where the person looks: in view, without a scroll, in the least windows, with
     /// own profiles, a long room name and a line under the tabs. A measurement (the demo can run one) and an announcement (a real speaker's
     /// More tab, which the demo does not have: the read is made up here, as in the Rooms test).
@@ -3669,7 +3733,7 @@ mod desk {
         let mut app = if demo {
             demo_app(&ctx)
         } else {
-            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
             app
         };
@@ -3720,7 +3784,7 @@ mod desk {
     fn the_page_under_the_tabs_has_room_in_the_least_window_and_the_strip_shows_the_volume() {
         in_a_copy_of_the_program("desk::the_page_under_the_tabs_has_room_in_the_least_window_and_the_strip_shows_the_volume", || {
             let ctx = egui::Context::default();
-            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
             let own: Vec<String> = (1..=12).map(|i| format!("Own profile with a long name number {i}")).collect();
             let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
@@ -3805,9 +3869,37 @@ mod desk {
         in_a_copy_of_the_program("desk::the_stop_of_a_blind_test_and_its_answers_are_in_view_in_the_least_windows", || stop_in_view(true, "blind test", Tab::Sound, || vec![msg!("window-blind-stop"), msg!("window-blind-like"), msg!("window-blind-same")]));
     }
 
+    /// An announcement that runs or loads takes the page over, whatever tab was open, as a measurement does: its progress and its Stop are in view.
     #[test]
     fn the_stop_of_an_announcement_is_in_view_in_the_least_windows() {
-        in_a_copy_of_the_program("desk::the_stop_of_an_announcement_is_in_view_in_the_least_windows", || stop_in_view(false, "announcement", Tab::More, || vec![msg!("window-announce-stop")]));
+        in_a_copy_of_the_program("desk::the_stop_of_an_announcement_is_in_view_in_the_least_windows", || {
+            for tab in Tab::ALL {
+                stop_in_view(false, "announcement", tab, || vec![msg!("window-announce-stop")]);
+            }
+        });
+    }
+
+    #[test]
+    fn an_announcement_takes_the_page_over_on_every_tab_and_gives_it_back() {
+        in_a_copy_of_the_program("desk::an_announcement_takes_the_page_over_on_every_tab_and_gives_it_back", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let (stop, working) = (msg!("window-announce-stop"), msg!("window-announce-working"));
+            for tab in Tab::ALL {
+                session_of(&mut app).open_tab(tab);
+                let own_page = draw(&window, &mut app, points, vec![]);
+                assert!(!own_page.text.contains(&working), "nothing runs: {tab:?}");
+                session_of(&mut app).pretend_announcing(true);
+                let frame = draw(&window, &mut app, points, vec![]);
+                assert!(frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&stop)), "the Stop of the announcement is over {tab:?}: {}", frame.text);
+                assert!(frame.text.contains(&working), "its progress is over {tab:?}: {}", frame.text);
+                session_of(&mut app).pretend_announcing(false);
+                let after = draw(&window, &mut app, points, vec![]);
+                assert!(!after.text.contains(&working), "it is gone with the announcement: {tab:?}");
+            }
+        });
     }
 
     #[test]
@@ -3938,6 +4030,31 @@ mod desk {
             assert_eq!(session_of(&mut app).desk_tab(), Tab::Sound, "a Tab alone opens nothing");
             key(&window, &mut app, points, egui::Key::Enter);
             assert_eq!(session_of(&mut app).desk_tab(), Tab::Queue);
+        });
+    }
+
+    /// The Sound tab has the phone's sliders and switches at the computer's size (36 high), the equaliser and the modes side by side when the page
+    /// is wide enough (every window the tabs have: at least 552 points of page), the phone's one column is the fallback.
+    #[test]
+    fn the_sound_tab_has_the_phones_sliders_and_switches_at_36_and_two_columns_when_wide() {
+        in_a_copy_of_the_program("desk::the_sound_tab_has_the_phones_sliders_and_switches_at_36_and_two_columns_when_wide", || {
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (size, two) in [((1000.0, 720.0, 1.0), true), ((640.0, 860.0, 1.0), true), ((1000.0, 720.0, 2.0), true)] {
+                        let ctx = egui::Context::default();
+                        let mut app = demo_app(&ctx);
+                        let (window, points) = window_for(size);
+                        session_of(&mut app).open_tab(Tab::Sound);
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let lower = msg!("window-slider-lower", name = msg!("window-setting-sub"));
+                        let minus = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&lower))).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{lower} at {size:?} {language}: {}", frame.text));
+                        assert!((minus.y1 - minus.y0 - 36.0).abs() < 0.6, "36 high at {size:?}: {minus:?}");
+                        let loud = msg!("window-mode-loudness");
+                        let switch = frame.nodes.iter().find(|n| n.role() == Role::Switch && n.label().is_some_and(|l| l.eq_ignore_ascii_case(&loud))).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{loud} at {size:?}: {}", frame.text));
+                        assert_eq!(switch.x0 > minus.x1, two, "side by side is {two} at {size:?} {language}: {minus:?} {switch:?}");
+                    }
+                });
+            }
         });
     }
 
@@ -4155,20 +4272,20 @@ mod desk {
             let ctx = egui::Context::default();
             let mut app = demo_app(&ctx);
             let (window, points) = window_for((1000.0, 720.0, 1.0));
-            session_of(&mut app).open_tab(Tab::Queue);
+            session_of(&mut app).open_tab(Tab::More);
             let frame = draw(&window, &mut app, points, vec![]);
-            assert!(super::super::theme::is_open(window.context(), "history"), "the tab opens its parts the first time");
-            super::super::theme::set_open(window.context(), "history", false);
-            let queue = tabs(&frame).into_iter().find(|n| n.label() == Some(Tab::Queue.name().as_str())).map(centre).unwrap();
+            assert!(super::super::theme::is_open(window.context(), "music"), "the tab opens its parts the first time");
+            super::super::theme::set_open(window.context(), "music", false);
+            let queue = tabs(&frame).into_iter().find(|n| n.label() == Some(Tab::More.name().as_str())).map(centre).unwrap();
             tap_at(&window, &mut app, points, queue);
-            assert_eq!(session_of(&mut app).desk_tab(), Tab::Queue);
-            assert!(!super::super::theme::is_open(window.context(), "history"), "a click on the tab that is open does not open what was closed");
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::More);
+            assert!(!super::super::theme::is_open(window.context(), "music"), "a click on the tab that is open does not open what was closed");
             // another tab and back opens them again
             session_of(&mut app).open_tab(Tab::Sound);
             draw(&window, &mut app, points, vec![]);
-            session_of(&mut app).open_tab(Tab::Queue);
+            session_of(&mut app).open_tab(Tab::More);
             draw(&window, &mut app, points, vec![]);
-            assert!(super::super::theme::is_open(window.context(), "history"), "coming back to the tab opens its parts");
+            assert!(super::super::theme::is_open(window.context(), "music"), "coming back to the tab opens its parts");
         });
     }
 
@@ -4211,13 +4328,20 @@ mod desk {
     fn capabilities() -> Vec<(Tab, Vec<String>)> {
         vec![
             (Tab::Sound, vec![msg!("window-undo"), msg!("window-ceiling"), msg!("window-section-eq"), msg!("window-section-modes"), msg!("window-section-profiles"), msg!("window-profiles-save"), msg!("window-hold-title")]),
-            (Tab::Queue, vec![msg!("window-section-queue")]),
+            (Tab::Queue, vec![msg!("window-queue-empty-it-ask"), msg!("window-reload")]),
             (Tab::Favourites, vec![msg!("window-demo-no-music")]),
-            (Tab::Alarms, vec![msg!("window-section-alarms")]),
+            (Tab::Alarms, vec![msg!("window-alarm-add")]),
             (Tab::Sleep, vec!["15 min".into(), msg!("window-phone-sleep-fade")]),
             (Tab::Automatic, vec![msg!("window-section-auto")]),
             (Tab::Rooms, vec![msg!("window-rooms-tab-alone")]),
-            (Tab::More, vec![msg!("window-section-measure"), msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")]),
+            (Tab::More, {
+                // (the measure row is there only in a build that can measure)
+                #[cfg_attr(not(feature = "measure"), allow(unused_mut))]
+                let mut more = vec![msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")];
+                #[cfg(feature = "measure")]
+                more.insert(0, msg!("window-section-measure"));
+                more
+            }),
         ]
     }
 
@@ -4268,7 +4392,7 @@ mod desk {
         in_a_copy_of_the_program("desk::the_rooms_tab_with_one_room_says_so_beside_the_pause_everywhere_button", || {
             let ctx = egui::Context::default();
             // (not `demo_app`: the demo has no pause everywhere, and a real read is refused here, so the read is made up)
-            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
             assert!(!crate::adapters::demo::active());
             let (window, points) = window_for((1000.0, 720.0, 1.0));
@@ -4305,8 +4429,9 @@ mod desk {
     fn the_room_menu_pauses_and_resumes_everywhere() {
         use super::super::phone_rooms::Key;
         in_a_copy_of_the_program("desk::the_room_menu_pauses_and_resumes_everywhere", || {
+            // (a session on the made-up speaker that is not the demo: the worker can find no rooms and says so, and nothing opens a connection)
             let ctx = egui::Context::default();
-            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
             let (window, points) = window_for((1000.0, 720.0, 1.0));
             session_of(&mut app).open_tab(Tab::Sound);
@@ -4320,6 +4445,13 @@ mod desk {
                 let before = session_of(&mut app).sent_keys().len();
                 tap_at(&window, &mut app, points, entry);
                 assert_eq!(session_of(&mut app).sent_keys()[before..], [Some(want)], "{label:?} sends its command to the worker");
+                // the worker answers (here: it finds no rooms, and says so in the line under the tabs, which moves the page); the next round
+                // starts when that line is there, and not at a time the machine's speed picks
+                let said = if paused { msg!("window-cant-see-rooms-resume") } else { msg!("window-cant-see-rooms-pause") };
+                let until = Instant::now() + Duration::from_secs(10);
+                while !draw(&window, &mut app, points, vec![]).text.contains(&said) {
+                    assert!(Instant::now() < until, "the worker did not answer {label:?}");
+                }
             }
         });
     }
@@ -4349,6 +4481,759 @@ mod desk {
             }
             session_of(&mut app).pretend_looks(&[]);
             assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// On the Sound tab, at 1000 wide, the name box, Save this sound, Switch for a while and Undo stand on one line; the link opens the length
+    /// and the profile, and a profile picked there is sent.
+    #[test]
+    fn the_sound_tab_has_name_save_switch_and_undo_on_one_line() {
+        in_a_copy_of_the_program("desk::the_sound_tab_has_name_save_switch_and_undo_on_one_line", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let (window, points) = window_for((1000.0, 720.0, 1.0));
+                    session_of(&mut app).open_tab(Tab::Sound);
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    let ys: Vec<(String, f32)> = [msg!("window-phone-save-sound"), msg!("window-hold-switch"), msg!("window-undo")]
+                        .into_iter()
+                        .map(|w| (w.clone(), frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&w)).map(|(r, _)| r.center().y).unwrap_or(-1.0)))
+                        .collect();
+                    let hint = msg!("window-phone-profile-name-hint");
+                    let box_y = frame.words.iter().find(|(_, t)| *t == hint).map(|(r, _)| r.center().y).unwrap_or(-1.0);
+                    if ys.iter().any(|(_, y)| (y - box_y).abs() > 6.0 || *y < 0.0) {
+                        problems.push(format!("{language}: not on one line: box {box_y}, {ys:?}"));
+                    }
+                    let link = frame.words.iter().find(|(_, t)| *t == msg!("window-hold-switch")).map(|(r, _)| r.center()).expect("the link");
+                    let frame = tap_at(&window, &mut app, points, link);
+                    for w in [msg!("window-hold-length"), msg!("window-hold-start"), msg!("window-hold-needs-open")] {
+                        if !frame.text.to_lowercase().contains(&w.to_lowercase()) {
+                            problems.push(format!("{language}: the link does not open {w:?}: {}", frame.text));
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// "Switch for a while": picking a length keeps the menu open, so the profile can be picked after it, and what starts has both. Escape and a
+    /// click outside close it without starting anything.
+    #[test]
+    fn switch_for_a_while_keeps_the_menu_open_until_a_profile_is_picked_and_starts_with_the_length_and_the_profile() {
+        in_a_copy_of_the_program("desk::switch_for_a_while_keeps_the_menu_open_until_a_profile_is_picked_and_starts_with_the_length_and_the_profile", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (link, length, which) = (msg!("window-hold-switch"), msg!("window-hold-length"), msg!("window-hold-start"));
+            // the menu's own profile buttons are right of the player's column (which has the same four)
+            let has = |frame: &narrow::Frame, word: &str| frame.text.to_lowercase().contains(&word.to_lowercase());
+            let in_menu = |frame: &narrow::Frame, word: &str| frame.words.iter().find(|(r, t)| t.eq_ignore_ascii_case(word) && r.left() > 300.0).map(|(r, _)| r.center());
+            let open = |app: &mut super::super::App| {
+                let frame = draw(&window, app, points, vec![]);
+                let at = in_menu(&frame, &link).expect("the link");
+                tap_at(&window, app, points, at)
+            };
+            // Escape closes it, and nothing starts
+            let frame = open(&mut app);
+            assert!(has(&frame, &which), "the link opens the menu: {}", frame.text);
+            let frame = key(&window, &mut app, points, egui::Key::Escape);
+            assert!(!has(&frame, &which), "Escape closes it: {}", frame.text);
+            // a click outside closes it too
+            let opened = open(&mut app);
+            assert!(has(&opened, &which), "it opens again: {}", opened.text);
+            let outside = egui::pos2(points.0 - 20.0, points.1 - 20.0);
+            let frame = tap_at(&window, &mut app, points, outside);
+            assert!(!has(&frame, &which), "a click outside closes it: {}", frame.text);
+            assert!(session_of(&mut app).held_for_test().is_none(), "nothing started");
+            // a length alone starts nothing and leaves the menu open
+            let frame = open(&mut app);
+            let hour = crate::domain::sleep::menu_label(60);
+            let at = in_menu(&frame, &hour).unwrap_or_else(|| panic!("{hour:?} in the menu: {}", frame.text));
+            let frame = tap_at(&window, &mut app, points, at);
+            assert!(has(&frame, &which) && has(&frame, &length), "the menu stays open after the length: {}", frame.text);
+            assert!(session_of(&mut app).held_for_test().is_none(), "a length alone starts nothing");
+            // and the chosen length stays in view, as the picked one
+            assert!(in_menu(&frame, &hour).is_some(), "the length is still there, lit as the chosen one: {}", frame.text);
+            // a profile starts it, with that length, and the menu closes
+            let at = in_menu(&frame, "late").unwrap_or_else(|| panic!("a profile in the menu: {}", frame.text));
+            let frame = tap_at(&window, &mut app, points, at);
+            assert!(!has(&frame, &which), "picking the profile closes it: {}", frame.text);
+            let (profile, left) = session_of(&mut app).held_for_test().expect("the hold started");
+            assert_eq!(profile, "late");
+            assert!(left > Duration::from_secs(59 * 60) && left <= Duration::from_secs(60 * 60), "the length that was picked, an hour, and not the 2 hours it began with: {left:?}");
+            let running = msg!("window-hold-running", profile = "late", left = crate::domain::sleep::left(left));
+            assert!(frame.text.contains(&running[..running.find(" is on").unwrap()]) , "{}", frame.text);
+        });
+    }
+
+    /// The same with the keyboard only: Tab to the link, Enter opens it, Tab to a length and Enter, Tab to a profile and Space. Nothing needs the mouse.
+    #[test]
+    fn switch_for_a_while_can_be_done_with_the_keyboard_alone() {
+        in_a_copy_of_the_program("desk::switch_for_a_while_can_be_done_with_the_keyboard_alone", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            let mut frame = draw(&window, &mut app, points, vec![]);
+            let at_focus = |frame: &narrow::Frame, name: &str| {
+                let id = window.context().memory(|m| m.focused());
+                let rect = id.and_then(|id| window.context().read_response(id)).map(|r| r.rect);
+                rect.is_some_and(|rect| frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)) && n.bounds().is_some_and(|b| (b.x0 as f32 - rect.left()).abs() < 1.5 && (b.y0 as f32 - rect.top()).abs() < 1.5 && rect.left() > 300.0)))
+            };
+            // Tab until the focus is on the named control (the ones in the menu are right of the player's column, which has the same profile names)
+            let reach = |app: &mut super::super::App, mut frame: narrow::Frame, name: &str| {
+                for _ in 0..120 {
+                    if at_focus(&frame, name) {
+                        return frame;
+                    }
+                    frame = key(&window, app, points, egui::Key::Tab);
+                }
+                let id = window.context().memory(|m| m.focused());
+                let rect = id.and_then(|id| window.context().read_response(id)).map(|r| r.rect);
+                panic!("the keyboard does not reach {name:?}; focus is on {rect:?} ({id:?}); menu nodes {:?}: {}", frame.nodes.iter().filter(|n| n.bounds().is_some_and(|b| b.x0 > 300.0 && b.y0 > 400.0)).map(|n| (n.label().map(str::to_string), n.bounds().map(|b| (b.x0, b.y0)))).collect::<Vec<_>>(), frame.text);
+            };
+            let (link, which, hour) = (msg!("window-hold-switch"), msg!("window-hold-start"), crate::domain::sleep::menu_label(60));
+            reach(&mut app, frame, &link);
+            frame = key(&window, &mut app, points, egui::Key::Enter);
+            assert!(frame.text.to_lowercase().contains(&which.to_lowercase()), "Enter on the link opens the menu: {}", frame.text);
+            reach(&mut app, frame, &hour);
+            frame = key(&window, &mut app, points, egui::Key::Enter);
+            assert!(frame.text.to_lowercase().contains(&which.to_lowercase()), "the menu stays open after the length: {}", frame.text);
+            assert!(session_of(&mut app).held_for_test().is_none(), "a length alone starts nothing");
+            reach(&mut app, frame, "late");
+            frame = key(&window, &mut app, points, egui::Key::Space);
+            assert!(!frame.text.to_lowercase().contains(&which.to_lowercase()), "the profile closes the menu: {}", frame.text);
+            let (profile, left) = session_of(&mut app).held_for_test().expect("the hold started");
+            assert_eq!(profile, "late");
+            assert!(left > Duration::from_secs(59 * 60) && left <= Duration::from_secs(60 * 60), "the length that was picked by the keyboard: {left:?}");
+        });
+    }
+
+    /// What a tap on a control of a tab does, found by the control's name: the tap, and the frame that follows.
+    fn press(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), name: &str) -> narrow::Frame {
+        let frame = draw(window, app, points, vec![]);
+        let at = named(&frame, name).map(centre).unwrap_or_else(|| panic!("no {name:?}: {}", frame.text));
+        tap_at(window, app, points, at)
+    }
+
+    /// The tap on a word of the page: the first one with that text, or the last (the answer to a question is drawn after what it asks about).
+    fn press_word(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), word: &str, last: bool) -> narrow::Frame {
+        let frame = draw(window, app, points, vec![]);
+        let mut hits = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case(word));
+        let at = if last { hits.next_back() } else { hits.next() }.unwrap_or_else(|| panic!("no word {word:?}: {}", frame.text)).0.center();
+        tap_at(window, app, points, at)
+    }
+
+    /// A rule's Remove on the Automatic tab asks first: the rule is there until the answer is Remove, and Keep leaves it.
+    #[test]
+    fn a_rule_on_the_automatic_tab_goes_only_when_the_question_is_answered_remove() {
+        in_a_copy_of_the_program("desk::a_rule_on_the_automatic_tab_goes_only_when_the_question_is_answered_remove", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let store = super::super::store();
+            crate::app::auto::add(&*store, &["any", "06:00-07:00", "film"]).unwrap();
+            let rules = || store.load_auto().unwrap().rules.len();
+            session_of(&mut app).read_rules_again();
+            session_of(&mut app).open_tab(Tab::Automatic);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let (keep, remove) = (msg!("window-profile-keep-it"), msg!("window-profile-remove-it"));
+            let frame = press_word(&window, &mut app, points, &remove, false);
+            assert!(session_of(&mut app).question_open(window.context()) && named_or_case(&frame, &keep).is_some(), "Remove asks: {}", frame.text);
+            assert_eq!(rules(), 1, "the rule is there while the question is up");
+            let frame = press_word(&window, &mut app, points, &keep, false);
+            assert!(!session_of(&mut app).question_open(window.context()), "Keep closes the question: {}", frame.text);
+            assert_eq!(rules(), 1, "Keep leaves the rule");
+            press_word(&window, &mut app, points, &remove, false);
+            press_word(&window, &mut app, points, &remove, true);
+            assert_eq!(rules(), 0, "Remove takes the rule out");
+        });
+    }
+
+    /// A profile of your own: Remove on the Sound tab asks first. Nothing is sent to the worker and nothing is taken out until the answer is Remove.
+    #[test]
+    fn a_saved_profile_goes_only_when_the_question_is_answered_remove() {
+        in_a_copy_of_the_program("desk::a_saved_profile_goes_only_when_the_question_is_answered_remove", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let store = super::super::store();
+            store.save_profile("mine", &crate::domain::Sound::default()).unwrap();
+            let kept = || store.load_profile("mine").unwrap().is_some();
+            session_of(&mut app).pretend_saved(&["mine"]);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 1100.0, 1.0));
+            let (keep, remove) = (msg!("window-profile-keep-it"), msg!("window-profile-remove-it"));
+            let sent = session_of(&mut app).sent_keys().len();
+            let frame = press_word(&window, &mut app, points, &remove, false);
+            assert!(session_of(&mut app).removing_asked() && named_or_case(&frame, &keep).is_some(), "Remove asks: {}", frame.text);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(kept() && session_of(&mut app).sent_keys().len() == sent, "nothing is sent and nothing goes before the answer");
+            press_word(&window, &mut app, points, &keep, false);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!session_of(&mut app).removing_asked() && kept() && session_of(&mut app).sent_keys().len() == sent, "Keep leaves it");
+            press_word(&window, &mut app, points, &remove, false);
+            press_word(&window, &mut app, points, &remove, true);
+            let until = Instant::now() + Duration::from_secs(10);
+            while kept() && Instant::now() < until {
+                draw(&window, &mut app, points, vec![]);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!kept(), "Remove takes it out");
+            assert_eq!(session_of(&mut app).sent_keys().len(), sent + 1, "and sends it once");
+        });
+    }
+
+    /// Undo on the Sound tab sends the undo to the worker every time it is tapped, also in a short window, where the answer (a line under every
+    /// tab) takes room from the page: Undo stood at the bottom of the page and the line came to lie over it.
+    #[test]
+    fn undo_on_the_sound_tab_sends_the_undo_every_time_it_is_tapped() {
+        in_a_copy_of_the_program("desk::undo_on_the_sound_tab_sends_the_undo_every_time_it_is_tapped", || {
+            for high in [720.0, 1100.0] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(Tab::Sound);
+                let (window, points) = window_for((1000.0, high, 1.0));
+                let sent = session_of(&mut app).sent_keys().len();
+                for tap in 1..=4 {
+                    let frame = press(&window, &mut app, points, &msg!("window-undo"));
+                    assert_eq!(session_of(&mut app).sent_keys().len() - sent, tap, "tap {tap} at {high} high: {}", frame.text);
+                }
+            }
+        });
+    }
+
+    const SHORT_LINE: &str = "Saved the sound.";
+    const LONG_LINE: &str = "Saved the sound as a profile of your own, so you can find it again with a name that is long enough to wrap onto a second and a third line in a narrow window";
+
+    /// Where the tabs end: the page starts there.
+    fn page_top(frame: &narrow::Frame) -> f32 {
+        frame.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max)
+    }
+
+    /// Where the line under the tabs starts (its words, and a little above them), or None when there is no such line.
+    fn line_top(frame: &narrow::Frame, said: &str) -> Option<f32> {
+        frame.words.iter().filter(|(_, t)| t.starts_with(&said[..16])).map(|(r, _)| r.top() - 6.0).reduce(f32::max)
+    }
+
+    /// The lowest control of the page that is wholly in the window (not under the player, to the right of the column).
+    fn lowest_control(frame: &narrow::Frame, points: (f32, f32)) -> Option<egui::Rect> {
+        let left = if points.0 >= super::super::desktop::COLUMN_FROM { super::super::desktop::COLUMN } else { 0.0 };
+        let top = page_top(frame);
+        frame.pressable.iter().filter(|r| r.top() >= top - 0.5 && r.left() >= left - 0.5 && r.width() > 14.0 && r.bottom() <= points.1 + 0.5).max_by(|a, b| a.bottom().total_cmp(&b.bottom())).copied()
+    }
+
+    /// A second of frames, for what eases in.
+    fn settle(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32)) {
+        for _ in 0..30 {
+            window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+        }
+    }
+
+    /// The page scrolled as far as it goes, with the wheel.
+    fn to_the_end(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32)) {
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+        // over the page itself: right of the column, between the tabs and the bottom
+        let left = if points.0 >= super::super::desktop::COLUMN_FROM { super::super::desktop::COLUMN } else { 0.0 };
+        let over = egui::pos2((points.0 + left) / 2.0, (page_top(&draw(window, app, points, vec![])) + points.1) / 2.0);
+        window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(over)], &mut |ui| app.draw(ui));
+        window.frame_in(points.0, points.1, vec![wheel], &mut |ui| app.draw(ui));
+        // (the wheel drains over a few dozen frames, and the page coasts on after it: wait until it has stopped)
+        let mut still = 0;
+        let mut was = -1.0;
+        for _ in 0..600 {
+            draw(window, app, points, vec![]);
+            let now = session_of(app).scrolled_to();
+            still = if (now - was).abs() < 0.001 && window.context().input(|i| i.smooth_scroll_delta == egui::Vec2::ZERO) { still + 1 } else { 0 };
+            if still >= 3 {
+                break;
+            }
+            was = now;
+        }
+    }
+
+    /// The page moves for the line under every tab only when that line takes room: a window made shorter step by step leaves the page at its top.
+    #[test]
+    fn a_window_made_shorter_leaves_the_page_at_its_top() {
+        in_a_copy_of_the_program("desk::a_window_made_shorter_leaves_the_page_at_its_top", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, _) = window_for((1000.0, 720.0, 1.0));
+            let mut high = 1100.0;
+            draw(&window, &mut app, (1000.0, high), vec![]);
+            while high > 700.0 {
+                high -= 20.0;
+                draw(&window, &mut app, (1000.0, high), vec![]);
+                assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "no line: the page stays at its top at {high} high");
+            }
+            for up in [900.0, 1100.0] {
+                draw(&window, &mut app, (1000.0, up), vec![]);
+                assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "and at {up} high again");
+            }
+        });
+    }
+
+    /// A shorter line after a longer one leaves the page where it is, with the control the person used still in view.
+    #[test]
+    fn a_shorter_line_after_a_longer_one_moves_nothing_and_keeps_the_control_in_view() {
+        in_a_copy_of_the_program("desk::a_shorter_line_after_a_longer_one_moves_nothing_and_keeps_the_control_in_view", || {
+            for size in [(640.0, 560.0), (1000.0, 720.0)] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(Tab::Sound);
+                let (window, points) = window_for((size.0, size.1, 1.0));
+                draw(&window, &mut app, points, vec![]);
+                session_of(&mut app).pretend_status(LONG_LINE);
+                let long = draw(&window, &mut app, points, vec![]);
+                let above = (points.0, line_top(&long, LONG_LINE).unwrap());
+                let (at, used) = (session_of(&mut app).scrolled_to(), lowest_control(&long, above).expect("a control"));
+                session_of(&mut app).pretend_status(SHORT_LINE);
+                let short = draw(&window, &mut app, points, vec![]);
+                assert_eq!(session_of(&mut app).scrolled_to(), at, "{size:?}: a shorter line does not move the page");
+                let top = line_top(&short, SHORT_LINE).unwrap();
+                assert!(short.pressable.iter().any(|r| (r.left() - used.left()).abs() < 0.5 && (r.width() - used.width()).abs() < 0.5 && (r.height() - used.height()).abs() < 0.5 && r.bottom() <= top + 0.5 && r.top() >= page_top(&short) - 0.5), "{size:?}: the control is still in view above the short line");
+            }
+        });
+    }
+
+    /// When the lines are gone the page is where it was before the first one, from its top and from its end, also after a longer and a shorter
+    /// line came in turn; and a tab that was left while a line was up has its place back too.
+    #[test]
+    fn the_page_goes_back_to_where_it_was_when_the_lines_are_gone() {
+        in_a_copy_of_the_program("desk::the_page_goes_back_to_where_it_was_when_the_lines_are_gone", || {
+            for (size, at_end) in [((800.0, 600.0), true), ((800.0, 600.0), false), ((640.0, 560.0), true), ((640.0, 560.0), false)] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(Tab::More);
+                let (window, points) = window_for((size.0, size.1, 1.0));
+                draw(&window, &mut app, points, vec![]);
+                if at_end {
+                    to_the_end(&window, &mut app, points);
+                }
+                let before = session_of(&mut app).scrolled_to();
+                assert!(!at_end || before > 0.0, "{size:?}: the page has an end to go to");
+                for line in [LONG_LINE, SHORT_LINE, LONG_LINE, ""] {
+                    session_of(&mut app).pretend_status(line);
+                    draw(&window, &mut app, points, vec![]);
+                }
+                settle(&window, &mut app, points);
+                assert_eq!(session_of(&mut app).scrolled_to(), before, "{size:?} at end {at_end}: long, short, long, gone ends where it began");
+            }
+            // another tab while the line is up
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::More);
+            let (window, points) = window_for((800.0, 600.0, 1.0));
+            draw(&window, &mut app, points, vec![]);
+            to_the_end(&window, &mut app, points);
+            let before = session_of(&mut app).scrolled_to();
+            session_of(&mut app).pretend_status(LONG_LINE);
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).open_tab(Tab::Sound);
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).pretend_status("");
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).open_tab(Tab::More);
+            settle(&window, &mut app, points);
+            assert_eq!(session_of(&mut app).scrolled_to(), before, "a tab left while the line was up has its place back when the line is gone");
+        });
+    }
+
+    /// The player beside the page has controls low in the window; they are not the page's. When the line comes the page moves by what its own
+    /// lowest control needs to stay above the line, and no more.
+    #[test]
+    fn a_control_of_the_player_beside_the_page_does_not_move_the_page() {
+        in_a_copy_of_the_program("desk::a_control_of_the_player_beside_the_page_does_not_move_the_page", || {
+            for tab in [Tab::Sound, Tab::Alarms, Tab::Sleep, Tab::Rooms, Tab::More] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(tab);
+                let (window, points) = window_for((1000.0, 720.0, 1.0));
+                let mut before = draw(&window, &mut app, points, vec![]);
+                for _ in 0..6 {
+                    before = draw(&window, &mut app, points, vec![]);
+                }
+                let column = super::super::desktop::COLUMN;
+                let top = page_top(&before);
+                let lowest = before.pressable.iter().filter(|r| r.left() >= column - 0.5 && r.top() >= top - 0.5 && r.bottom() <= points.1 + 0.5 && r.width() > 14.0).map(|r| r.bottom()).fold(0.0, f32::max);
+                let beside = before.pressable.iter().filter(|r| r.right() <= column + 0.5 && r.bottom() <= points.1 + 0.5).map(|r| r.bottom()).fold(0.0, f32::max);
+                session_of(&mut app).pretend_status(SHORT_LINE);
+                let mut frame = draw(&window, &mut app, points, vec![]);
+                for _ in 0..4 {
+                    frame = draw(&window, &mut app, points, vec![]);
+                }
+                // (the line takes this much of the bottom of the window)
+                let taken = window.context().data(|d| d.get_temp::<super::super::panel::PageSeen>(egui::Id::NULL.with(("desk-page-seen", tab as u8)))).unwrap().line;
+                let needed = (lowest - (points.1 - taken) + 8.0).max(0.0);
+                let _ = &frame;
+                let moved = session_of(&mut app).scrolled_to();
+                assert!(moved <= needed + 1.0, "{tab:?}: the page moved {moved}, its own lowest control ({lowest}) needed {needed} (the player has one at {beside})");
+            }
+        });
+    }
+
+    /// The line is sized from where its top is, not from the guess it is first drawn with: a long line is a few frames in the window, and
+    /// after them the lowest control that was in view is above it, on every tab and at three window sizes.
+    #[test]
+    fn a_long_line_that_grows_after_its_first_frame_leaves_nothing_under_it() {
+        in_a_copy_of_the_program("desk::a_long_line_that_grows_after_its_first_frame_leaves_nothing_under_it", || {
+            let mut problems = Vec::new();
+            for size in [(1000.0, 720.0), (640.0, 560.0), (800.0, 1280.0)] {
+                for tab in Tab::ALL {
+                    let ctx = egui::Context::default();
+                    let mut app = demo_app(&ctx);
+                    session_of(&mut app).open_tab(tab);
+                    let (window, points) = window_for((size.0, size.1, 1.0));
+                    let mut first = draw(&window, &mut app, points, vec![]);
+                    for _ in 0..4 {
+                        first = draw(&window, &mut app, points, vec![]);
+                    }
+                    let Some(was) = lowest_control(&first, points) else { continue };
+                    session_of(&mut app).pretend_status(LONG_LINE);
+                    let mut frame = draw(&window, &mut app, points, vec![]);
+                    for _ in 0..4 {
+                        frame = draw(&window, &mut app, points, vec![]);
+                    }
+                    let Some(line) = line_top(&frame, LONG_LINE) else { continue };
+                    let still = frame.pressable.iter().any(|r| (r.left() - was.left()).abs() < 0.5 && (r.width() - was.width()).abs() < 0.5 && (r.height() - was.height()).abs() < 0.5 && r.bottom() <= line + 0.5 && r.top() >= page_top(&frame) - 0.5);
+                    if !still {
+                        problems.push(format!("{size:?} {tab:?}: the lowest control ({was:?}) is not in view above the line ({line})"));
+                    }
+                }
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// What the page takes the line to be is what is drawn in that frame: the first frame of a long line is drawn from a guess at its height, and the
+    /// page counts that, so the next frame (with the line grown) is seen as growth.
+    #[test]
+    fn the_page_counts_the_line_as_it_is_drawn_in_each_frame() {
+        in_a_copy_of_the_program("desk::the_page_counts_the_line_as_it_is_drawn_in_each_frame", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            for _ in 0..4 {
+                draw(&window, &mut app, points, vec![]);
+            }
+            session_of(&mut app).pretend_status(LONG_LINE);
+            let mut heights = Vec::new();
+            for _ in 0..3 {
+                let frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+                let Some(top) = line_top(&frame, LONG_LINE) else { continue };
+                let seen = window.context().data(|d| d.get_temp::<super::super::panel::PageSeen>(egui::Id::NULL.with(("desk-page-seen", Tab::Sound as u8)))).unwrap();
+                heights.push((seen.line, points.1 - top));
+            }
+            assert!(!heights.is_empty(), "the line was drawn");
+            for (counted, drawn) in &heights {
+                // (the line's words start 30 below the top of what it takes: a rule, some room above the words, and the room under them)
+                assert!((counted - drawn - 30.0).abs() < 8.0, "the page counted a line of {counted}, the words of the line drawn are {drawn} from the bottom: {heights:?}");
+            }
+        });
+    }
+
+    /// A drag on the page is the person's own scroll: when the line goes the page stays where the hand left it.
+    #[test]
+    fn a_drag_on_the_page_is_the_persons_own_scroll() {
+        in_a_copy_of_the_program("desk::a_drag_on_the_page_is_the_persons_own_scroll", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).pretend_status(LONG_LINE);
+            for _ in 0..4 {
+                draw(&window, &mut app, points, vec![]);
+            }
+            let moved = session_of(&mut app).scrolled_to();
+            assert!(moved > 20.0, "the line moved the page: {moved}");
+            // the hand takes the page and pulls it down, and the line goes while the hand is on it
+            let at = egui::pos2(982.0, 400.0);
+            let frame = |app: &mut super::super::App, events: Vec<egui::Event>| {
+                window.frame_in(points.0, points.1, events, &mut |ui| app.draw(ui));
+            };
+            frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            frame(&mut app, vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+            for step in 1..=4 {
+                frame(&mut app, vec![egui::Event::PointerMoved(egui::pos2(982.0, 400.0 + 12.0 * step as f32))]);
+            }
+            let on_the_hand = session_of(&mut app).scrolled_to();
+            session_of(&mut app).pretend_status("");
+            for step in 0..8 {
+                frame(&mut app, vec![egui::Event::PointerMoved(egui::pos2(982.0, 460.0 + step as f32))]);
+            }
+            let after = session_of(&mut app).scrolled_to();
+            assert!(on_the_hand > 20.0 && (after - on_the_hand).abs() < 1.0, "the page is where it was when the hand was on it ({on_the_hand}), not back where it was before the line: {after}");
+        });
+    }
+
+    /// The page is not made to go on to a place it cannot reach: on a page shorter than its view nothing is being moved a few frames after the line comes.
+    #[test]
+    fn a_page_shorter_than_its_view_is_not_held_in_place_by_the_line() {
+        in_a_copy_of_the_program("desk::a_page_shorter_than_its_view_is_not_held_in_place_by_the_line", || {
+            let mut held = Vec::new();
+            for tab in Tab::ALL {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(tab);
+                let (window, points) = window_for((1000.0, 720.0, 1.0));
+                for _ in 0..4 {
+                    draw(&window, &mut app, points, vec![]);
+                }
+                session_of(&mut app).pretend_status(LONG_LINE);
+                for _ in 0..8 {
+                    draw(&window, &mut app, points, vec![]);
+                }
+                let seen = window.context().data(|d| d.get_temp::<super::super::panel::PageSeen>(egui::Id::NULL.with(("desk-page-seen", tab as u8)))).unwrap();
+                if seen.aim >= 0.0 {
+                    held.push(format!("{tab:?}: {seen:?}"));
+                }
+            }
+            assert!(held.is_empty(), "the page is still being moved to a place: {}", held.join("; "));
+        });
+    }
+
+    /// The alarms on the Alarms tab: a few alarms, in English and Dutch, in the least window and a wide one, with larger text: the rows do not overlap, nothing
+    /// is past the edge, and the time is drawn at 28 points.
+    #[test]
+    fn alarm_rows_fit_with_the_time_at_28_in_english_and_dutch() {
+        in_a_copy_of_the_program("desk::alarm_rows_fit_with_the_time_at_28_in_english_and_dutch", || {
+            use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    // (text 1.3 at 640x560 leaves the page no height: part 3 of the window work fixes that)
+                    for size in [(640.0, 560.0, 1.0), (1000.0, 720.0, 1.0), (1000.0, 720.0, 1.3)] {
+                        let ctx = egui::Context::default();
+                        let mut app = demo_app(&ctx);
+                        let sp = session_of(&mut app).sp.clone();
+                        for (hour, minute, recurrence) in [(7, 0, Recurrence::Daily), (12, 30, Recurrence::Weekdays), (21, 45, Recurrence::Days(0b0100_0001))] {
+                            sp.create(&Alarm::new(TimeOfDay { hour, minute }, &recurrence, &sp.player().uuid, 20)).unwrap();
+                        }
+                        session_of(&mut app).open_tab(Tab::Alarms);
+                        let (window, points) = window_for(size);
+                        let mut frame = draw(&window, &mut app, points, vec![]);
+                        let until = Instant::now() + Duration::from_secs(10);
+                        while !frame.text.contains("07:00") && Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(25));
+                            frame = draw(&window, &mut app, points, vec![]);
+                        }
+                        let what = format!("{language} {size:?}");
+                        let times: Vec<_> = frame.words.iter().filter(|(_, t)| ["07:00", "12:30", "21:45"].contains(&t.as_str())).collect();
+                        if times.is_empty() {
+                            problems.push(format!("{what}: no alarm time is drawn: {}", frame.text));
+                            continue;
+                        }
+                        for (r, t) in &times {
+                            // (the digits of a font of 28 points are 21 high, those of 24 are 18)
+                            if r.height() < 20.0 || r.height() > 22.0 {
+                                problems.push(format!("{what}: the time {t} is {} high: not drawn at 28", r.height()));
+                            }
+                        }
+                        for (r, t) in &frame.words {
+                            if r.right() > points.0 + 0.5 || r.left() < -0.5 {
+                                problems.push(format!("{what}: {t:?} is past the edge: {r:?}"));
+                            }
+                        }
+                        let page: Vec<_> = frame.words.iter().filter(|(r, _)| r.top() >= page_top(&frame)).collect();
+                        for (i, (a, ta)) in page.iter().enumerate() {
+                            for (b, tb) in &page[i + 1..] {
+                                let both = a.intersect(*b);
+                                if both.width() > 1.0 && both.height() > 1.0 {
+                                    problems.push(format!("{what}: {ta:?} and {tb:?} overlap"));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The person scrolled while a line was up: the page stays where they left it when the line goes.
+    #[test]
+    fn a_scroll_by_the_person_is_kept_when_the_line_goes() {
+        in_a_copy_of_the_program("desk::a_scroll_by_the_person_is_kept_when_the_line_goes", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).pretend_status(LONG_LINE);
+            draw(&window, &mut app, points, vec![]);
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 30.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+            window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(egui::pos2(600.0, 400.0))], &mut |ui| app.draw(ui));
+            window.frame_in(points.0, points.1, vec![wheel], &mut |ui| app.draw(ui));
+            draw(&window, &mut app, points, vec![]);
+            let by_hand = session_of(&mut app).scrolled_to();
+            session_of(&mut app).pretend_status("");
+            draw(&window, &mut app, points, vec![]);
+            // (the view grows when the line goes, so the end of the page may cut the place a little; it is not sent back to where the page was before the line)
+            let after = session_of(&mut app).scrolled_to();
+            assert!(after > 0.0 && after <= by_hand + 0.5, "the person's own place is left alone when the line goes: {after} after {by_hand}");
+        });
+    }
+
+    /// What a person could press is never left under the line that every tab shows below it (what the last action did). When the line comes, the
+    /// lowest control that was in view stays in view; and with the page scrolled to its end, nothing is under the line. A short and a long line,
+    /// every tab, a short window, a narrow one and a tablet.
+    #[test]
+    fn nothing_that_can_be_pressed_lies_under_the_status_line_on_any_tab() {
+        in_a_copy_of_the_program("desk::nothing_that_can_be_pressed_lies_under_the_status_line_on_any_tab", || {
+            let long = "Saved the sound as a profile of your own, so you can find it again with a name that is long enough to wrap onto a second and a third line in a narrow window";
+            let mut problems = Vec::new();
+            for size in [(1000.0, 720.0), (640.0, 560.0), (800.0, 1280.0)] {
+                for tab in Tab::ALL {
+                    for said in ["Saved the sound.", long] {
+                        let ctx = egui::Context::default();
+                        let mut app = demo_app(&ctx);
+                        session_of(&mut app).open_tab(tab);
+                        let (window, points) = window_for((size.0, size.1, 1.0));
+                        let first = draw(&window, &mut app, points, vec![]);
+                        let page_top = first.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max);
+                        let page_left = if points.0 >= super::super::desktop::COLUMN_FROM { super::super::desktop::COLUMN } else { 0.0 };
+                        let in_page_from = |page_top: f32, r: &egui::Rect| r.top() >= page_top - 0.5 && r.left() >= page_left - 0.5 && r.width() > 14.0;
+                        let was = first.pressable.iter().filter(|r| in_page_from(page_top, r) && r.bottom() <= points.1 + 0.5).max_by(|a, b| a.bottom().total_cmp(&b.bottom())).copied();
+                        session_of(&mut app).pretend_status(said);
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let head = &said[..16];
+                        let Some(line_top) = frame.words.iter().filter(|(_, t)| t.starts_with(head)).map(|(r, _)| r.top() - 6.0).reduce(f32::max) else {
+                            problems.push(format!("{size:?} {tab:?}: no status line: {}", frame.text));
+                            continue;
+                        };
+                        // (the player above may have given room, or taken it, for the line: the page starts where the tabs end now)
+                        let page_top = frame.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max);
+                        let in_page = |r: &egui::Rect| in_page_from(page_top, r);
+                        let name = format!("{size:?} {tab:?} {}", if said == long { "long line" } else { "short line" });
+                        if let Some(was) = was {
+                            let still = frame.pressable.iter().any(|r| in_page(r) && (r.left() - was.left()).abs() < 0.5 && (r.width() - was.width()).abs() < 0.5 && (r.height() - was.height()).abs() < 0.5 && r.bottom() <= line_top + 0.5);
+                            if !still {
+                                problems.push(format!("{name}: the lowest control that was in view ({was:?}) is not in view above the line ({line_top}) when it comes"));
+                            }
+                        }
+                        // the page scrolled to its end
+                        let over = egui::pos2((points.0 + page_left) / 2.0, (page_top + line_top) / 2.0);
+                        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+                        window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(over)], &mut |ui| app.draw(ui));
+                        window.frame_in(points.0, points.1, vec![wheel], &mut |ui| app.draw(ui));
+                        let end = draw(&window, &mut app, points, vec![]);
+                        if let Some(under) = end.pressable.iter().find(|r| in_page(r) && r.top() < line_top - 0.5 && r.bottom() > line_top + 0.5) {
+                            problems.push(format!("{name}: with the page at its end, {under:?} reaches under the line ({line_top})"));
+                        }
+                    }
+                }
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The fade in starts quietly, so it waits while music plays (the lengths are grey, with the reason on hover) and is there when it does not.
+    /// The fade out is never grey.
+    #[test]
+    fn on_the_sleep_tab_a_fade_in_waits_while_music_plays_and_a_fade_out_does_not() {
+        in_a_copy_of_the_program("desk::on_the_sleep_tab_a_fade_in_waits_while_music_plays_and_a_fade_out_does_not", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sleep);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let minutes = crate::domain::fade::MENU_MINUTES;
+            for (play, fade_in_waits) in [(crate::domain::Play::Playing, true), (crate::domain::Play::Paused, false)] {
+                session_of(&mut app).pretend_play(play);
+                let frame = draw(&window, &mut app, points, vec![]);
+                for m in minutes {
+                    let (fade_in, fade_out) = (msg!("window-fade-in", time = crate::domain::sleep::menu_label(m)), msg!("window-fade-out", time = crate::domain::sleep::menu_label(m)));
+                    assert_eq!(named(&frame, &fade_in).map(|n| n.is_disabled()), Some(fade_in_waits), "{fade_in:?} while {play:?}: {}", frame.text);
+                    assert_eq!(named(&frame, &fade_out).map(|n| n.is_disabled()), Some(false), "{fade_out:?} while {play:?}");
+                }
+            }
+        });
+    }
+
+    /// The playlist name box and Save as playlist stand on one line on the Queue tab.
+    #[test]
+    fn the_queue_tab_has_the_playlist_name_and_save_on_one_line() {
+        in_a_copy_of_the_program("desk::the_queue_tab_has_the_playlist_name_and_save_on_one_line", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let (window, points) = window_for((1000.0, 720.0, 1.0));
+                    session_of(&mut app).open_tab(Tab::Queue);
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    let y = |w: String| frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&w)).map(|(r, _)| r.center().y).unwrap_or(-1.0);
+                    let (name, save) = (y(msg!("window-queue-name-hint")), y(msg!("window-queue-save")));
+                    if name < 0.0 || (name - save).abs() > 6.0 {
+                        problems.push(format!("{language}: the name box is at {name}, Save at {save}"));
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// What played, under the queue: drawn as the rest of the tab is (a heading and text actions, at 36 high), and nothing is emptied before the yes.
+    /// (The demo has no history, so this room is the made-up speaker without the demo, with a history in the test's own folder.)
+    #[test]
+    fn the_history_on_the_queue_tab_is_drawn_like_the_rest_of_it_and_empties_only_after_the_yes() {
+        in_a_copy_of_the_program("desk::the_history_on_the_queue_tab_is_drawn_like_the_rest_of_it_and_empties_only_after_the_yes", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            assert!(!crate::adapters::demo::active());
+            let store = super::super::store();
+            // (the history stays off: the session's own recorder, which keeps the song the made-up room plays when the history is on, would write to
+            // the file at any moment, and the count below would not be ours. Emptying and its question are the same with it off.)
+            assert!(!store.history_enabled());
+            store.append_history(&crate::domain::history::Entry { at: 1_700_000_000, room: "Demo room".into(), source: "queue".into(), title: "A song".into(), artist: "An artist".into(), album: "An album".into() }).unwrap();
+            // (tall: the queue has four songs above the history, and a tap outside the window does nothing)
+            let (window, points) = window_for((1000.0, 1100.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Queue);
+            let (clear, sure, yes, no) = (msg!("window-history-clear"), msg!("window-history-clear-sure"), msg!("window-history-clear-yes"), msg!("window-history-clear-no"));
+            let until = Instant::now() + Duration::from_secs(10);
+            let mut frame = draw(&window, &mut app, points, vec![]);
+            while named(&frame, &clear).is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                frame = draw(&window, &mut app, points, vec![]);
+            }
+            let size = |frame: &narrow::Frame, name: &str| {
+                let b = named(frame, name).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{name:?} on the tab: {}", frame.text));
+                ((b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32)
+            };
+            // the heading is a plain heading (it does not fold), the switch is a row of 36, and Empty is a text action, not a button across the page
+            assert!(frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-history"))), "the heading: {}", frame.text);
+            assert_eq!(size(&frame, &msg!("window-history-on")).1, 36.0, "the switch row is 36 high");
+            let (width, height) = size(&frame, &clear);
+            assert!(height <= 36.5 && width < 250.0, "Empty the history is a text action at 36 high, not a button across the page: {width} by {height}");
+            let kept = || store.load_history().unwrap().len();
+            // the first press only asks
+            let at = centre(named(&frame, &clear).unwrap());
+            let frame = tap_at(&window, &mut app, points, at);
+            // (only a thing that must not happen is waited for here, so the wait can only make this pass wrongly, never fail)
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(frame.text.contains(&sure) && kept() == 1, "the question comes first and nothing is emptied: {}", frame.text);
+            for answer in [&yes, &no] {
+                let (width, height) = size(&frame, answer);
+                assert!(height <= 36.5 && width < 250.0, "{answer:?} is a text action at 36 high: {width} by {height}");
+            }
+            // keeping it leaves the history and closes the question
+            let frame = tap_at(&window, &mut app, points, centre(named(&frame, &no).unwrap()));
+            // (only a thing that must not happen is waited for here, so the wait can only make this pass wrongly, never fail)
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!frame.text.contains(&sure) && kept() == 1, "keep it: {}", frame.text);
+            // the yes empties it
+            let frame = tap_at(&window, &mut app, points, centre(named(&frame, &clear).unwrap()));
+            let frame = tap_at(&window, &mut app, points, centre(named(&frame, &yes).unwrap()));
+            let until = Instant::now() + Duration::from_secs(10);
+            while kept() != 0 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(kept(), 0, "yes empties the history: {}", frame.text);
         });
     }
 
