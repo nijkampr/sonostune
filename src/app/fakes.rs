@@ -1844,6 +1844,73 @@ impl MemFiles {
     }
 }
 
+/// The phone's file picker, in memory: what was asked of it, and the answers it is told to give.
+#[derive(Default)]
+pub struct FakePhoneFiles {
+    saves: Mutex<Vec<(String, String)>>,
+    opens: AtomicUsize,
+    state: Mutex<Option<super::phone_backup::State>>,
+    text: Mutex<Option<String>>,
+    refuse: AtomicBool,
+}
+
+impl FakePhoneFiles {
+    /// Every `begin_save`: the suggested name and the text.
+    pub fn saves(&self) -> Vec<(String, String)> {
+        self.saves.lock().unwrap().clone()
+    }
+    pub fn opens(&self) -> usize {
+        self.opens.load(Ordering::SeqCst)
+    }
+    /// A phone that cannot open its picker.
+    pub fn refuse(&self, on: bool) {
+        self.refuse.store(on, Ordering::SeqCst)
+    }
+    /// What `state` answers next (once, but `Waiting` stays).
+    pub fn answer(&self, state: super::phone_backup::State) {
+        *self.state.lock().unwrap() = Some(state);
+    }
+    /// A file was read: `state` says `Read`, and `take_text` gives this once.
+    pub fn answer_read(&self, text: &str) {
+        *self.text.lock().unwrap() = Some(text.into());
+        self.answer(super::phone_backup::State::Read);
+    }
+}
+
+impl super::phone_backup::PhoneFiles for FakePhoneFiles {
+    fn begin_save(&self, name: &str, text: &str) -> bool {
+        if self.refuse.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.saves.lock().unwrap().push((name.into(), text.into()));
+        self.answer(super::phone_backup::State::Waiting);
+        true
+    }
+    fn begin_open(&self) -> bool {
+        if self.refuse.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.answer(super::phone_backup::State::Waiting);
+        true
+    }
+    fn state(&self) -> super::phone_backup::State {
+        use super::phone_backup::State;
+        let mut now = self.state.lock().unwrap();
+        match *now {
+            Some(State::Waiting) => State::Waiting,
+            Some(s) => {
+                *now = None;
+                s
+            }
+            None => State::Idle,
+        }
+    }
+    fn take_text(&self) -> Option<String> {
+        self.text.lock().unwrap().take()
+    }
+}
+
 impl BackupFiles for MemFiles {
     fn write_new(&self, path: &Path, text: &str) -> R<()> {
         let mut files = self.files.lock().unwrap();

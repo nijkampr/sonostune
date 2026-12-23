@@ -5478,3 +5478,89 @@ window-text-no-paste = xx: There is no text on the clipboard to paste.
 window-check-not-copied = xx: The report could not be copied. Tap "copy report" to try again.
 # { $name } is the name of a profile. Shown when the phone's clipboard would not take the shared profile.
 window-share-not-copied = xx: Could not copy '{ $name }'. Tap its share button to try again.
+
+## Backup and restore on the phone (#280)
+
+# The name of the backup page, and of its row in More. Short: it is a label.
+window-phone-backup = xx: backup
+
+# The hover text of its row in More.
+window-phone-backup-tip = xx: Save a backup of your speakers' settings, or put one back.
+
+# The first lines of the backup page: what a backup is, and that it works on the computer too.
+window-phone-backup-intro = xx: A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You choose where it goes. A backup made here also works on the computer, and the other way round.
+
+# The button that saves a backup. Short: it is a label.
+window-phone-backup-save = xx: save a backup
+
+# Under that button.
+window-phone-backup-save-note = xx: Opens your phone's own file picker, where you choose the folder. Nothing on a speaker changes.
+
+# The button that puts a backup back. Short: it is a label.
+window-phone-backup-open = xx: put a backup back
+
+# Under that button.
+window-phone-backup-open-note = xx: Opens the file picker to choose a backup. You see what would change first, and nothing changes until you say yes.
+
+# Said while the rooms are read for a backup, before the file picker opens.
+window-phone-backup-making = xx: Reading the rooms for the backup. The file picker opens next.
+
+# Said while the file picker to save is open.
+window-phone-backup-waiting-save = xx: Waiting for you to pick a place for the file. Nothing is saved until you do.
+
+# Said while the file picker to choose a backup is open.
+window-phone-backup-waiting-open = xx: Waiting for you to pick a file. Nothing changes until you say yes.
+
+# Said while the chosen file and the rooms are read, before the question.
+window-phone-backup-reading = xx: Reading the file and the rooms. Nothing changes yet.
+
+# Said when a backup was saved. { $rooms }, { $profiles } and { $alarms } are how many of each are in it.
+phone-backup-saved = xx: Saved: { $rooms ->
+    [one] { $rooms } room
+   *[other] { $rooms } rooms
+  }, { $profiles ->
+    [one] { $profiles } profile
+   *[other] { $profiles } profiles
+  } and { $alarms ->
+    [one] { $alarms } alarm
+   *[other] { $alarms } alarms
+  }. Put it back from this page, or from the computer.
+
+# Said while the backup is being put back.
+window-phone-backup-working = xx: Putting the backup back. Please wait, it takes a few seconds.
+
+# Over the list of what putting the backup back would change.
+window-phone-backup-ask = xx: This is what putting the backup back would change. Nothing has changed yet.
+
+# The answer yes under that list. Short: it is a label.
+window-phone-backup-yes = xx: put it back
+
+# The answer no under that list. Short: it is a label.
+window-phone-backup-no = xx: cancel
+
+# Said when the file picker could not be opened. Nothing was saved or changed.
+phone-backup-no-picker = xx: This phone has no file picker that sonostune can open, so nothing was saved or changed. Check that the phone's Files app is switched on, then try again.
+
+# Said when the person left the file picker to save without choosing a place.
+phone-backup-not-saved = xx: Nothing was saved. Tap "save a backup" to try again.
+
+# Said when the person left the file picker to choose a backup without choosing.
+phone-backup-not-changed = xx: Nothing was changed.
+
+# Said when the file could not be written whole. The phone says nothing was saved, so we do too.
+phone-backup-save-failed = xx: The backup was not saved: the file could not be written whole. Delete the file if you see one there, pick another place or free some space on the phone, then try again.
+
+# Said when the chosen file could not be read.
+phone-backup-unreadable = xx: The phone could not read that file. Pick it again, or pick another file.
+
+# Said when the file picker answered after the app had been ended and started again: the phone's answer has nothing to go with.
+phone-backup-lost = xx: The app was closed while the file picker was open, so nothing was saved and nothing was changed. Start again.
+
+# Said when the chosen file is empty.
+phone-backup-empty = xx: That file is empty, so it is not a backup. Pick the backup you saved, or save a new one.
+
+# Said when the chosen file is not a backup of ours.
+phone-backup-not-ours = xx: That file isn't a sonostune backup. Pick the file you saved with "save a backup", or save a new one.
+
+# Said when the person left the app while the question was open or the file was being read, so the question went away.
+window-phone-backup-left = xx: You left the app before you said yes, so nothing was changed. Pick the file again.
