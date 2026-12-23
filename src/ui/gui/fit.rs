@@ -3845,6 +3845,55 @@ mod desk {
         });
     }
 
+    /// The player's column cannot be taller than the window: the cover shrinks and goes first, and then the column scrolls, so every profile can be
+    /// reached in the least window, with many own profiles, a long room name, the demo's line and an announcement on top.
+    #[test]
+    fn the_player_column_scrolls_so_every_profile_is_reachable_in_the_least_window() {
+        in_a_copy_of_the_program("desk::the_player_column_scrolls_so_every_profile_is_reachable_in_the_least_window", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let own: Vec<String> = (1..=12).map(|i| format!("Own {i}")).collect();
+            let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    // (the demo's own line is on top: no plain)
+                    for (size, looks, announcing) in [((1000.0, 560.0, 1.0), vec!["longplayer"], true), ((1000.0, 560.0, 1.0), vec!["longplayer"], false), ((1000.0, 560.0, 1.0), vec![], false), ((900.0, 560.0, 1.0), vec!["longplayer"], true), ((1000.0, 720.0, 1.0), vec!["longplayer"], true)] {
+                        let (window, points) = window_for(size);
+                        {
+                            let mut s = session_of(&mut app);
+                            s.pretend_saved(&own_refs);
+                            s.pretend_looks(&looks);
+                            s.pretend_announcing(announcing);
+                            s.open_tab(Tab::Sound);
+                        }
+                        let what = format!("{language} {size:?} {looks:?} announcing {announcing}");
+                        let mut frame = draw(&window, &mut app, points, vec![]);
+                        let mut names = vec!["Film".to_string(), "Music".to_string(), "Late".to_string(), "Party".to_string()];
+                        names.extend(own.iter().cloned());
+                        let find = |frame: &narrow::Frame, name: &str| frame.nodes.iter().filter(|n| n.bounds().is_some_and(|b| b.x1 <= 304.0 + 1.0)).find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name))).and_then(|n| n.bounds());
+                        let inside = |b: &egui::accesskit::Rect| b.y0 >= 0.0 && b.y1 <= points.1 as f64 + 0.5 && b.x1 <= 304.0 + 1.0;
+                        let first = find(&frame, &names[0]);
+                        if !first.as_ref().is_some_and(inside) {
+                            problems.push(format!("{what}: the first profile is not in view at the top: {first:?}"));
+                        }
+                        // scroll the column to its end with the wheel over it
+                        for _ in 0..12 {
+                            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -300.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+                            window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(egui::pos2(150.0, points.1 / 2.0)), wheel], &mut |ui| app.draw(ui));
+                        }
+                        frame = wait(&window, &mut app, points, 100);
+                        let last = find(&frame, names.last().unwrap());
+                        if !last.as_ref().is_some_and(inside) {
+                            problems.push(format!("{what}: the last profile cannot be scrolled into view: {last:?} of {}", points.1));
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
     /// The pause button's label shows what the speaker does: "pause" while it plays.
     fn plays(frame: &narrow::Frame) -> bool {
         let pause = msg!("window-strip-pause");

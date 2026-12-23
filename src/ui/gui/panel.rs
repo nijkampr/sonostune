@@ -2941,7 +2941,13 @@ impl Session {
             dk::Place::Column => {
                 let frame = egui::Frame::new().fill(INK).inner_margin(egui::Margin { left: side, right: side, top: 20, bottom: 12 });
                 let panel = egui::Panel::left("desk-player").exact_size(dk::COLUMN).resizable(false).frame(frame).show_separator_line(false).show(ui, |ui| {
-                    reply = pp::show_in(ui, &model, env, pp::Geo::desk());
+                    // the cover shrinks and goes first; when the rest still does not fit, the column scrolls, so every profile can be reached
+                    let key = egui::Id::NULL.with("desk-column-height");
+                    let height = ui.available_height();
+                    ctx.data_mut(|d| d.insert_temp(key, height));
+                    egui::ScrollArea::vertical().id_salt("desk-column-scroll").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
+                        reply = pp::show_in(ui, &model, env, pp::Geo::desk());
+                    });
                 });
                 dk::divider(ui, panel.response.rect, true);
             }

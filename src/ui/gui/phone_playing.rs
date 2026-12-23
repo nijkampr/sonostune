@@ -103,7 +103,16 @@ impl Geo {
     }
 
     fn cover_side(&self, left: f32, width: f32, below: f32) -> f32 {
-        cover_between(self.cover, left, width, below)
+        if self.queue_icon {
+            return cover_between(self.cover, left, width, below);
+        }
+        // the computer's column: the cover shrinks when the room is short, and is gone under half the least it has; what is left scrolls
+        let room = (left - below).min(width.max(0.0));
+        match room {
+            r if r >= self.cover.0 => r.min(self.cover.1),
+            r if r >= self.cover.0 / 2.0 => r,
+            _ => 0.0,
+        }
     }
 }
 
@@ -941,13 +950,15 @@ pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply
                 ui.add_space(4.0);
             } else {
                 // the phone's page scrolls, so what is left is what the first screenful has; the computer's column never scrolls: it is the column's height
-                let left = if geo.queue_icon { ui.clip_rect().height() - used(ui) } else { ui.max_rect().bottom() - ui.cursor().top() };
+                let left = if geo.queue_icon { ui.clip_rect().height() - used(ui) } else { ui.data(|d| d.get_temp::<f32>(egui::Id::NULL.with("desk-column-height"))).unwrap_or(f32::MAX / 4.0) - used(ui) };
                 let below: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(guess);
                 let side = geo.cover_side(left, width, below + missing);
                 cover_side_used = side;
                 let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
-                plate(ui, Rect::from_center_size(row.center(), vec2(side, side)), m);
-                ui.add_space(12.0);
+                if side > 0.0 {
+                    plate(ui, Rect::from_center_size(row.center(), vec2(side, side)), m);
+                    ui.add_space(12.0);
+                }
                 info(ui, m, width, false, plate_has_title(m, side) && geo.title.is_none(), geo.title, &mut r);
                 ui.add_space(4.0);
             }
@@ -1022,6 +1033,20 @@ pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply
 mod tests {
     use super::*;
     use crate::ui::gui::phone::narrow;
+
+    #[test]
+    fn the_computers_cover_shrinks_and_goes_when_the_column_is_short() {
+        let side = |left: f32| Geo::DESK.cover_side(left, 264.0, 0.0);
+        assert_eq!(side(900.0), 264.0, "never more than its most");
+        assert_eq!(side(200.0), 200.0);
+        assert_eq!(side(96.0), 96.0);
+        assert_eq!(side(70.0), 70.0, "smaller than its least while there is room for half of it");
+        assert_eq!(side(48.0), 48.0);
+        assert_eq!(side(47.0), 0.0, "and gone when there is not");
+        assert_eq!(side(-300.0), 0.0, "the column scrolls instead");
+        assert_eq!(Geo::DESK.cover_side(500.0, 100.0, 0.0), 100.0, "never wider than the column");
+        assert_eq!(Geo::PHONE.cover_side(100.0, 400.0, 300.0), 160.0, "the phone's cover keeps its least");
+    }
 
     #[test]
     fn the_cover_takes_what_is_left_and_stays_between_160_and_360_and_inside_the_width() {
