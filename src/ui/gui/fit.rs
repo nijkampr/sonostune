@@ -4247,6 +4247,58 @@ mod desk {
         });
     }
 
+    /// The room menu's Pause everywhere and Resume send the worker their command (a speaker that is not the demo).
+    #[test]
+    fn the_room_menu_pauses_and_resumes_everywhere() {
+        use super::super::phone_rooms::Key;
+        in_a_copy_of_the_program("desk::the_room_menu_pauses_and_resumes_everywhere", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            for (paused, want, label) in [(false, Key::PauseAll, msg!("window-room-menu-pause")), (true, Key::ResumeAll, msg!("window-room-menu-resume"))] {
+                session_of(&mut app).pretend_paused_any(paused);
+                let frame = draw(&window, &mut app, points, vec![]);
+                let room = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("demo room")).map(|(r, _)| r.center()).expect("the room's name");
+                let frame = tap_at(&window, &mut app, points, room);
+                assert_eq!(frame.text.contains(&msg!("window-room-menu-resume")), paused, "Resume is only offered when rooms wait: {}", frame.text);
+                let entry = frame.words.iter().find(|(_, t)| *t == label).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("{label:?} in the menu: {}", frame.text));
+                let before = session_of(&mut app).sent_keys().len();
+                tap_at(&window, &mut app, points, entry);
+                assert_eq!(session_of(&mut app).sent_keys()[before..], [Some(want)], "{label:?} sends its command to the worker");
+            }
+        });
+    }
+
+    /// The word that stands for a muted volume ("gedempt" in Dutch) has its outline inside the column's side room, at the right of the slider.
+    #[test]
+    fn the_word_muted_stays_inside_the_player_column() {
+        in_a_copy_of_the_program("desk::the_word_muted_stays_inside_the_player_column", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let (window, points) = window_for((1000.0, 720.0, 1.0));
+                    session_of(&mut app).pretend_looks(&["muted"]);
+                    session_of(&mut app).open_tab(Tab::Sound);
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    let word = msg!("window-muted");
+                    // the outline round the word is the button, and it stands 8 out on each side
+                    let button = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&msg!("window-unmute-name")))).and_then(|n| n.bounds());
+                    let words = frame.words.iter().find(|(r, t)| t.eq_ignore_ascii_case(&word) && r.left() < 300.0).map(|(r, _)| *r).expect("the word");
+                    let limit = (super::super::desktop::COLUMN - super::super::desktop::SIDE) as f64;
+                    if (words.right() + 8.0) as f64 > limit + 0.5 {
+                        problems.push(format!("{language}: the outline of {word:?} reaches {} of the column's {limit}: {button:?}", words.right() + 8.0));
+                    }
+                });
+            }
+            session_of(&mut app).pretend_looks(&[]);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
     #[test]
     fn what_must_be_seen_stays_over_every_tab() {
         in_a_copy_of_the_program("desk::what_must_be_seen_stays_over_every_tab", || {

@@ -914,6 +914,9 @@ pub struct Session {
     /// Reads of the speaker are thrown away, so a state a test made stays (tests).
     #[cfg(test)]
     hold_reads: bool,
+    /// What the Rooms page would wait for, for every command sent to the worker (tests): which button of the room menu sent what.
+    #[cfg(test)]
+    sent_keys: Vec<Option<super::phone_rooms::Key>>,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
     /// Whether a measurement or a restore runs, shared with the worker.
@@ -1585,6 +1588,8 @@ impl Session {
             changes: 0,
             #[cfg(test)]
             hold_reads: false,
+            #[cfg(test)]
+            sent_keys: Vec::new(),
             paused_any,
             busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
@@ -1994,6 +1999,18 @@ impl Session {
         }
         self.hold_reads = false;
         self.lost = None;
+    }
+
+    /// The Rooms keys of the commands sent so far (tests).
+    #[cfg(test)]
+    pub(super) fn sent_keys(&self) -> &[Option<super::phone_rooms::Key>] {
+        &self.sent_keys
+    }
+
+    /// Some rooms wait to be started again, or none (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_paused_any(&mut self, on: bool) {
+        self.paused_any.store(on, Ordering::SeqCst);
     }
 
     /// Throw the speaker's reads away, or take them again (tests): a level the test made stays what the window shows.
@@ -2594,6 +2611,8 @@ impl Session {
 
     /// The one place every command goes through to the worker, with the number of the change it is.
     fn dispatch(&mut self, cmd: Cmd) -> Option<Cmd> {
+        #[cfg(test)]
+        self.sent_keys.push(rooms_key_of(&cmd));
         let made = self.stamp();
         match self.cmd_tx.send((made, cmd)) {
             Ok(()) => None,
