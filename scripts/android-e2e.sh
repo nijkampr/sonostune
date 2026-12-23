@@ -596,17 +596,21 @@ echo "PASSED: the keyboard opened and the address box got what was typed"
 adb exec-out screencap -p > "$OUT/room-screen.png" 2>/dev/null || true
 cp "$OUT/ui.xml" "$OUT/ui-room-screen.xml"
 
-# Screen edges: nothing a person reads or taps lies under the status bar or the navigation bar, upright and sideways.
+# Screen edges: nothing a person reads or taps lies under the status bar or the navigation bar, upright and sideways. (Sideways a phone is
+# under 600 points tall, so it keeps the phone's screens, and the player's buttons are below the first screenful of Playing.)
 # The frames of the bars come from dumpsys window; the controls and their places from the tree.
 density=$(adb shell wm density | tr -d '\r' | grep -o '[0-9][0-9]*' | tail -n 1)
 edges_check() {
   label=$1
   orientation=$2
+  # the controls the page must have in view: upright, the player's own (pause or play, 8 or more); sideways the phone's screens show, 360 points
+  # tall, and the first screenful of Playing ends under the song, so the bar's own place (Playing) and 5 controls stand for "the page is there"
+  if [ "$orientation" = landscape ]; then least=5; needs="playing"; else least=8; needs="pause play"; fi
   for _ in $(seq 1 30); do
     ui_dump "$OUT/ui-edges-$label.xml" || { sleep 2; continue; }
     adb shell dumpsys window > "$OUT/window-$label.txt" 2>&1
     # (not ready until the page is filled in: a pause or play control is there, and at least 8 named controls)
-    $UI edges "$OUT/ui-edges-$label.xml" "$OUT/window-$label.txt" "$PKG" "$orientation" "$density" 8 pause play > "$OUT/edges-$label.txt" 2>&1
+    $UI edges "$OUT/ui-edges-$label.xml" "$OUT/window-$label.txt" "$PKG" "$orientation" "$density" $least $needs > "$OUT/edges-$label.txt" 2>&1
     code=$?
     cat "$OUT/edges-$label.txt"
     if [ "$code" -eq 0 ]; then

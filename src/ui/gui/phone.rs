@@ -36,6 +36,22 @@ pub fn shell_for(width: f32) -> Shell {
     }
 }
 
+/// The shell for a window `width` by `height` points. On a computer only the width counts. On a touch screen (Android) the shorter side counts: a phone
+/// held sideways is wide and short, and the computer's window would give its whole height to the player, so it keeps the phone's screens. A tablet,
+/// 600 points or more on both sides, gets the computer's window (with controls for a finger).
+pub fn shell_by_size(width: f32, height: f32, touch: bool) -> Shell {
+    if touch && height < PHONE_MAX_WIDTH {
+        return Shell::Phone;
+    }
+    shell_for(width)
+}
+
+/// [shell_by_size] for the window `ctx` draws in, on this device.
+pub fn shell_in(ctx: &egui::Context) -> Shell {
+    let r = ctx.content_rect();
+    shell_by_size(r.width(), r.height(), touch_device())
+}
+
 /// The screens of one room on a phone. The list of rooms before a room is chosen is not one of them: it is the same page as on a
 /// computer, and has no bar at the bottom (`Leave::SwitchRoom`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -529,6 +545,18 @@ pub fn set_plain(on: bool) {
     PLAIN.store(on, Ordering::Relaxed);
 }
 
+/// A picture is made as on a touch screen (`SONOSTUNE_TOUCH`).
+static TOUCH_PICTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_touch_picture(on: bool) {
+    TOUCH_PICTURE.store(on, Ordering::Relaxed);
+}
+
+/// Is this a touch screen (Android), where a finger is the pointer and the window can be turned on its side?
+pub fn touch_device() -> bool {
+    cfg!(target_os = "android") || TOUCH_PICTURE.load(Ordering::Relaxed)
+}
+
 pub fn plain() -> bool {
     PLAIN.load(Ordering::Relaxed)
 }
@@ -915,6 +943,22 @@ mod tests {
         assert_eq!(shell_for(600.0), Shell::Wide);
         assert_eq!(shell_for(1200.0), Shell::Wide);
         assert_eq!(shell_for(f32::NAN), Shell::Wide, "an unreadable width keeps the whole column");
+    }
+
+    #[test]
+    fn a_touch_screen_is_a_phone_when_its_shorter_side_is_under_600() {
+        // upright and sideways phones (dp)
+        for (w, h) in [(400.0, 860.0), (860.0, 400.0), (800.0, 360.0), (360.0, 800.0), (599.0, 1200.0), (1200.0, 599.0)] {
+            assert_eq!(shell_by_size(w, h, true), Shell::Phone, "{w} x {h}");
+        }
+        // a tablet, either way up
+        for (w, h) in [(800.0, 1280.0), (1280.0, 800.0), (600.0, 600.0), (601.0, 900.0)] {
+            assert_eq!(shell_by_size(w, h, true), Shell::Wide, "{w} x {h}");
+        }
+        // a computer: the width alone, however short the window is
+        assert_eq!(shell_by_size(900.0, 360.0, false), Shell::Wide);
+        assert_eq!(shell_by_size(599.0, 1200.0, false), Shell::Phone);
+        assert_eq!(shell_by_size(f32::NAN, 800.0, true), Shell::Wide, "an unreadable width keeps the whole column, on a tablet too");
     }
 
     #[test]

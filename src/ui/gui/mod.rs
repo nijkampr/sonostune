@@ -297,8 +297,9 @@ impl eframe::App for Shared {
 /// The window's size and its smallest size, from `SONOSTUNE_SIZE` (like `480x1200`). The window opens 640 by 860 when it is not set: wide enough
 /// for the whole column, since a window narrower than `phone::PHONE_MAX_WIDTH` shows the phone layout. It can't be made narrower than
 /// 400 points, except for a picture (`SONOSTUNE_SHOT`), which may be as narrow as the small phones are, 360.
-fn window_size(asked: Option<&str>, picture: bool) -> ([f32; 2], [f32; 2]) {
-    let smallest = [if picture { 360.0 } else { 400.0 }, 560.0];
+fn window_size(asked: Option<&str>, picture: bool, touch: bool) -> ([f32; 2], [f32; 2]) {
+    // (a picture of a touch screen, `SONOSTUNE_TOUCH`, may be a phone held sideways: short)
+    let smallest = [if picture { 360.0 } else { 400.0 }, if picture && touch { 320.0 } else { 560.0 }];
     let size = asked.and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([640.0, 860.0]);
     // a size that is not a size (not a number, or under the smallest) is the smallest the window may be, which is what it would get anyway
     let fit = |v: f32, least: f32| if v.is_finite() { v.max(least) } else { least };
@@ -319,7 +320,10 @@ fn native_options() -> eframe::NativeOptions {
     if picture && std::env::var("SONOSTUNE_LOOK").is_ok_and(|v| v.split(',').any(|w| w.trim() == "plain")) {
         phone::set_plain(true);
     }
-    let (size, smallest) = window_size(std::env::var("SONOSTUNE_SIZE").ok().as_deref(), picture);
+    // SONOSTUNE_TOUCH=1: the window behaves as on an Android device (the shorter side decides the layout), for a picture of a phone held sideways
+    let touch = picture && std::env::var_os("SONOSTUNE_TOUCH").is_some();
+    phone::set_touch_picture(touch);
+    let (size, smallest) = window_size(std::env::var("SONOSTUNE_SIZE").ok().as_deref(), picture, touch);
     let viewport = egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size(smallest).with_title("sonostune");
     #[cfg(not(target_os = "android"))]
     let viewport = match icon::window_icon() {
@@ -640,7 +644,7 @@ impl App {
         // the phone's bars and keyboard as numbers, and no bar at the bottom until a room says it has one
         shell::follow_insets(&ctx);
         shell::set_chrome(&ctx, shell::Chrome { bar: false, mini: false });
-        if phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone {
+        if phone::shell_in(&ctx) == phone::Shell::Phone {
             phone::touch_spacing(ui.spacing_mut());
             // the controls move only on the phone and only when it allows it: a narrow window on a computer gets the layout, not the movement
             motion::follow(&ctx);
@@ -701,7 +705,7 @@ impl App {
         }
         // the computer's window with a speaker open has no margin of its own: the player and the tabs reach its edges, and the demo's line and
         // what another app shared are a line at the top
-        let bleed = matches!(self.phase, Phase::Ready(_)) && phone::shell_for(ctx.content_rect().width()) != phone::Shell::Phone;
+        let bleed = matches!(self.phase, Phase::Ready(_)) && phone::shell_in(&ctx) != phone::Shell::Phone;
         page_with(ui, bleed, |ui| {
             if bleed {
                 if crate::adapters::demo::active() || self.incoming_notice.is_some() {
@@ -1140,13 +1144,16 @@ mod tests {
 
     #[test]
     fn a_picture_can_be_as_narrow_as_a_small_phone_and_a_window_cannot() {
-        assert_eq!(window_size(Some("360x800"), true), ([360.0, 800.0], [360.0, 560.0]));
-        assert_eq!(window_size(Some("360x800"), false), ([400.0, 800.0], [400.0, 560.0]), "without a picture the window is never under 400");
-        assert_eq!(window_size(Some("300x800"), true).0, [360.0, 800.0], "and not under 360 for a picture either");
-        assert_eq!(window_size(Some("480x1200"), true).0, [480.0, 1200.0]);
-        assert_eq!(window_size(None, false), ([640.0, 860.0], [400.0, 560.0]));
-        assert_eq!(window_size(Some("wide"), true).0, [640.0, 860.0], "something that is not a size is the usual one");
-        assert_eq!(window_size(Some("nanx800"), true).0, [360.0, 800.0]);
+        assert_eq!(window_size(Some("360x800"), true, false), ([360.0, 800.0], [360.0, 560.0]));
+        assert_eq!(window_size(Some("360x800"), false, false), ([400.0, 800.0], [400.0, 560.0]), "without a picture the window is never under 400");
+        assert_eq!(window_size(Some("300x800"), true, false).0, [360.0, 800.0], "and not under 360 for a picture either");
+        assert_eq!(window_size(Some("480x1200"), true, false).0, [480.0, 1200.0]);
+        assert_eq!(window_size(None, false, false), ([640.0, 860.0], [400.0, 560.0]));
+        assert_eq!(window_size(Some("wide"), true, false).0, [640.0, 860.0], "something that is not a size is the usual one");
+        assert_eq!(window_size(Some("nanx800"), true, false).0, [360.0, 800.0]);
+        assert_eq!(window_size(Some("800x360"), true, true), ([800.0, 360.0], [360.0, 320.0]), "a picture of a phone held sideways may be short");
+        assert_eq!(window_size(Some("800x360"), true, false).0, [800.0, 560.0], "but only when it is made as a touch screen");
+        assert_eq!(window_size(Some("800x360"), false, true).0, [800.0, 560.0], "and only for a picture");
     }
 
     #[test]
