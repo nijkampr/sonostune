@@ -16,7 +16,7 @@ Space plays and pauses when no button or text box has the keyboard.
 
 ## The tabs
 
-- **Sound.** **Undo** puts the sound from before the last change back. The volume ceiling switch and slider. EQ: sub, bass, treble, height and the TV delay (a speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting). Modes: loudness, night sound, Trueplay and speech enhancement. Profiles: a small × by each profile you saved (it asks first, and a profile an automatic rule uses can't be removed), a box to save the current sound, **for a while** (a profile that goes back by itself) and **share a profile** (its text, and a QR code for a phone).
+- **Sound.** EQ: sub, bass, treble, height and the TV delay (a speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting). Modes: loudness, night sound, Trueplay and speech enhancement. Profiles: **Undo** at the right of the heading puts the sound from before the last change back; a box to save the current sound, your own profiles with **Remove** (it asks first, and a profile an automatic rule uses can't be removed), **for a while** (a profile that goes back by itself) and **share a profile** (its text, and a QR code for a phone). The profile buttons themselves are in the player. Under the profiles: the volume ceiling switch and slider.
 - **Queue.** The queue and the history (the history is not in the demo).
 - **Favourites.** Your Sonos favourites, on a real speaker.
 - **Alarms.** Alarms and their timers.
