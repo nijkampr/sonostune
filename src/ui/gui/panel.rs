@@ -2976,13 +2976,17 @@ impl Session {
         if dk::Tab::for_screen(self.nav.screen()) != self.desk_tab {
             self.nav.start_at(self.desk_tab.screen());
         }
-        // Escape on a page under More goes back to its list, unless something that uses Escape itself is open (a question, a menu, a text box)
+        // Escape on a page under More goes back to its list, unless something that uses Escape itself is open (a question, a menu, a text box) or
+        // was a moment ago: egui takes the keyboard from a text box in the frame the Escape comes in, so what had it is kept from the frame before
+        // (the first Escape leaves the box, a second one leaves the page)
+        let held_key = egui::Id::NULL.with("desk-escape-held");
+        let held_before = ctx.data(|d| d.get_temp::<bool>(held_key)).unwrap_or(false);
+        let uses_escape = held_before || self.question_open(&ctx) || ctx.egui_wants_keyboard_input();
         if self.desk_tab == dk::Tab::More
             && self.nav.screen() != phone::Screen::More
             && !blocked
-            && !self.measuring()
-            && !self.question_open(&ctx)
-            && !ctx.egui_wants_keyboard_input()
+            && !self.announcer.holds_room()
+            && !uses_escape
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.nav.start_at(self.nav.screen().back_to().unwrap_or(phone::Screen::More));
@@ -3173,6 +3177,8 @@ impl Session {
             self.scrolled_to = out.state.clamped_offset().y;
         }
         let _ = out;
+        let uses_escape_now = self.question_open(&ctx) || ctx.egui_wants_keyboard_input();
+        ctx.data_mut(|d| d.insert_temp(held_key, uses_escape_now));
         leave
     }
 

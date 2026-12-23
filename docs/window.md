@@ -56,6 +56,8 @@ The pictures below are from the demo (`sonostune --demo`), a made-up speaker.
 
 ![A tablet, 800 by 1116 points: the player across the top, the tabs under it, and the Rooms tab with larger buttons](images/window-tablet.png)
 
+The rooms in the Rooms and tablet pictures are made up for the pictures: the demo has one room.
+
 ![The phone layout, Playing: the cover, the buttons, the volume and four profiles, with the bar for Playing, Sound, Sleep and More at the bottom](images/window-phone.png)
 
 ![The phone layout, Sound: the profiles and the sliders for sub, bass, treble and height, each with a minus and a plus](images/window-phone-sound.png)

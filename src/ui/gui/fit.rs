@@ -4510,6 +4510,64 @@ mod desk {
         });
     }
 
+    /// What has the keyboard or a menu has the first Escape: it leaves the text box (keeping what was typed) or closes the menu, and the page stays.
+    /// A second one leaves the page. While an announcement runs or a measurement takes the page over, Escape leaves nothing.
+    #[test]
+    fn the_first_escape_leaves_a_text_box_or_a_menu_and_the_second_leaves_the_page() {
+        in_a_copy_of_the_program("desk::the_first_escape_leaves_a_text_box_or_a_menu_and_the_second_leaves_the_page", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            // a text box: the Say page's
+            session_of(&mut app).open_screen(Screen::Say);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let at = centre(frame.nodes.iter().find(|n| n.role() == Role::TextInput || n.role() == Role::MultilineTextInput).expect("Say has a text box"));
+            tap_at(&window, &mut app, points, at);
+            window.frame_in(points.0, points.1, vec![egui::Event::Text("hello".into())], &mut |ui| app.draw(ui));
+            let frame = key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::Say, "the first Escape only leaves the box: {}", frame.text);
+            assert!(frame.nodes.iter().any(|n| n.value().is_some_and(|v| v.contains("hello"))), "what was typed is kept");
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::More, "the second Escape leaves the page");
+            // the link box on the list of More
+            let frame = draw(&window, &mut app, points, vec![]);
+            let at = centre(frame.nodes.iter().find(|n| n.role() == Role::TextInput).expect("More has the link box"));
+            tap_at(&window, &mut app, points, at);
+            window.frame_in(points.0, points.1, vec![egui::Event::Text("radio".into())], &mut |ui| app.draw(ui));
+            let frame = key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::More);
+            assert!(frame.nodes.iter().any(|n| n.value().is_some_and(|v| v.contains("radio"))), "the link is kept");
+            // a menu: the room's
+            session_of(&mut app).open_screen(Screen::Check);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let name = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("Demo room")).map(|(r, _)| r.center()).expect("the room's name");
+            let frame = tap_at(&window, &mut app, points, name);
+            let switch = msg!("window-room-menu-switch");
+            assert!(frame.text.contains(&switch), "the menu is open: {}", frame.text);
+            let frame = key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::Check, "the first Escape closes the menu only");
+            assert!(!frame.text.contains(&switch), "and the menu is closed");
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::More, "the second leaves the page");
+            // an announcement that runs
+            session_of(&mut app).open_screen(Screen::Say);
+            session_of(&mut app).pretend_announcing(true);
+            draw(&window, &mut app, points, vec![]);
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::Say, "an announcement that runs keeps the page");
+            session_of(&mut app).pretend_announcing(false);
+            // a measurement
+            #[cfg(feature = "measure")]
+            {
+                session_of(&mut app).open_screen(Screen::Measure);
+                session_of(&mut app).pretend_measuring(true);
+                draw(&window, &mut app, points, vec![]);
+                key(&window, &mut app, points, egui::Key::Escape);
+                assert_eq!(session_of(&mut app).screen(), Screen::Measure, "a measurement keeps the page");
+            }
+        });
+    }
+
     /// A window that was a phone a moment ago can leave the navigation on another page than the tab's; the next frame puts it back.
     #[test]
     fn the_navigation_starts_at_the_screen_of_the_tab() {
