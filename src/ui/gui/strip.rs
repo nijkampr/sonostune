@@ -622,8 +622,15 @@ impl Strip {
             let name_width = rows.iter().map(|r| super::theme::width_of(ui, prose_sized(&r.1, 14.0))).fold(0.0, f32::max).min(ui.available_width() * 0.6);
             for (way, row, whole, enabled) in rows {
                 ui.add_enabled_ui(enabled, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add_sized([name_width, super::phone_widgets::Size::here(ui).touch], egui::Label::new(prose_sized(row, 14.0).color(PAPER)).wrap());
+                    // (when the name and the four lengths do not fit one line, the name stands over them)
+                    let stacked = ui.available_width() < name_width + 4.0 * 84.0;
+                    let mut line = |ui: &mut egui::Ui| {
+                        if !stacked {
+                            ui.allocate_ui_with_layout(egui::vec2(name_width, super::phone_widgets::Size::here(ui).touch), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.set_min_width(name_width);
+                                ui.add(egui::Label::new(prose_sized(row.clone(), 14.0).color(PAPER)).wrap())
+                            });
+                        }
                         for m in fading::MENU_MINUTES {
                             let about = if whole == "window-fade-out" { msg!("window-fade-out", time = when::menu_label(m)) } else { msg!("window-fade-in", time = when::menu_label(m)) };
                             let button = super::phone_widgets::button_about(ui, &when::menu_label(m), &about);
@@ -632,7 +639,13 @@ impl Strip {
                                 chosen = Some(Some((way, m)));
                             }
                         }
-                    });
+                    };
+                    if stacked {
+                        ui.label(prose_sized(row.clone(), 14.0).color(PAPER));
+                        ui.horizontal(|ui| line(ui));
+                    } else {
+                        ui.horizontal_wrapped(|ui| line(ui));
+                    }
                 });
             }
             return chosen;

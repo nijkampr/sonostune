@@ -57,11 +57,22 @@ impl Favourites {
         }
         let entry = |n: usize, title: &str, kind: Kind| Entry { id: format!("FV:2/{n}"), title: title.into(), uri: format!("x-rincon-cpcontainer:{n}"), kind, ..Default::default() };
         self.list = Some(vec![entry(1, "Radio 2", Kind::Radio), entry(2, "Sunday morning, the long mix of slow songs for a rainy day", Kind::Playlist), entry(3, "Night Shift", Kind::Album)]);
+        // `many`: twenty, most with long names (for the computer's tab)
+        if looks.iter().any(|l| l == "many") {
+            let kinds = [Kind::Radio, Kind::Playlist, Kind::Album];
+            let list = (1..=20).map(|n| entry(n, &if n % 3 == 0 { format!("Favourite number {n}, a long mix of slow songs for a rainy Sunday morning in the autumn with the window open") } else { format!("Favourite {n}") }, kinds[n % 3])).collect();
+            self.list = Some(list);
+        }
         self.problem = None;
         if looks.iter().any(|l| l == "replace") && self.ask.is_none() && !self.asking.is_open() {
             let entry = entry(2, "Sunday morning, the long mix of slow songs for a rainy day", Kind::Playlist);
             self.ask = Some((Box::new(entry), Replacing { room: "Demo room".into(), tracks: 12 }));
         }
+    }
+
+    /// The list is there (the demo has none, except in a picture).
+    pub fn has_list(&self) -> bool {
+        self.list.is_some()
     }
 
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Favourites {

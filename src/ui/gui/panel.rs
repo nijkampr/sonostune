@@ -3149,7 +3149,7 @@ impl Session {
                 }
             }
             Tab::Favourites => {
-                if demo {
+                if demo && !self.favourites.has_list() {
                     ui.add_space(8.0);
                     ui.label(prose(msg!("window-demo-no-music")));
                 } else {
