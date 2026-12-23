@@ -1940,6 +1940,12 @@ impl Session {
         self.auto_ceiling = ceiling.to_string();
     }
 
+    /// The rooms typed in the form for a new rule (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_rule_rooms(&mut self, rooms: &str) {
+        self.auto_rooms = rooms.to_string();
+    }
+
     /// The form's values as they are now (tests).
     #[cfg(test)]
     pub(super) fn rule_form(&self) -> (Option<bool>, Option<bool>, String) {

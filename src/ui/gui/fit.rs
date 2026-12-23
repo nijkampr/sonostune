@@ -6070,6 +6070,55 @@ mod desk {
         });
     }
 
+    /// A row the form does not offer keeps no value: a speaker with no status light, no button lock or a fixed volume has no such row, and what was
+    /// set before does not end up in the rule that is added. Rooms to bring in take no light or lock, and the value is gone when the person
+    /// goes back to a profile.
+    #[test]
+    fn a_row_of_the_new_rule_that_is_not_offered_leaves_no_value_in_the_rule_that_is_added() {
+        in_a_copy_of_the_program("desk::a_row_of_the_new_rule_that_is_not_offered_leaves_no_value_in_the_rule_that_is_added", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let store = super::super::store();
+            let (window, points) = window_for((1000.0, 1400.0, 1.0));
+            let add = super::super::theme::capitalised(&msg!("window-auto-add"));
+            let added = |app: &mut super::super::App| {
+                store.save_auto(&Default::default()).unwrap();
+                press_word(&window, app, points, &add, false);
+                store.load_auto().unwrap().rules
+            };
+            // (what the speaker lacks, the rule that comes out: light, lock, ceiling)
+            type Lacks = fn(&mut crate::domain::State);
+            let cases: [(&str, Lacks, (Option<bool>, Option<bool>, Option<i64>)); 3] = [
+                ("no status light", |s| s.light = None, (None, Some(false), Some(30))),
+                ("no button lock", |s| s.lock = None, (Some(true), None, Some(30))),
+                ("a fixed volume", |s| s.caps.fixed_volume = true, (Some(true), Some(false), None)),
+            ];
+            for (what, lacks, (light, lock, ceiling)) in cases {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).pretend(lacks);
+                session_of(&mut app).pretend_rule_form(Some(true), Some(false), "30");
+                session_of(&mut app).open_tab(Tab::Automatic);
+                let rules = added(&mut app);
+                let got = rules.first().map(|r| (r.light, r.lock, r.ceiling));
+                assert_eq!(got, Some((light, lock, ceiling)), "{what}: {rules:?}");
+            }
+            // rooms to bring in: the form has no light or lock row, the values that were set are gone, and so is the rule's
+            session_of(&mut app).pretend_rule_form(Some(true), Some(false), "30");
+            session_of(&mut app).pretend_rule_rooms("Kitchen");
+            session_of(&mut app).open_tab(Tab::Automatic);
+            press_word(&window, &mut app, points, &msg!("window-auto-lead"), false);
+            assert_eq!(session_of(&mut app).rule_form(), (None, None, "30".to_string()), "the light and the lock are cleared when the rule brings in rooms");
+            let rules = added(&mut app);
+            assert_eq!(rules.first().map(|r| (r.light, r.lock, r.ceiling)), Some((None, None, Some(30))), "{rules:?}");
+            // and back to a profile, they do not come back
+            session_of(&mut app).pretend_rule_form(Some(true), Some(false), "30");
+            press_word(&window, &mut app, points, &msg!("window-auto-lead"), false);
+            press_word(&window, &mut app, points, &msg!("window-auto-use"), false);
+            assert_eq!(session_of(&mut app).rule_form(), (None, None, "30".to_string()), "back on a profile, nothing was kept");
+        });
+    }
+
     /// The button that finishes a form on the computer is bordered and in the window's reading type, with the first letter raised ("Add alarm"), not
     /// in mono capitals; the phone's form keeps its capitals.
     #[test]
