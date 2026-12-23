@@ -6,10 +6,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### On the computer
 
-- **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view and never scrolls: a column on the left in a wide window, a strip on top in a narrower one. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Each tab keeps its own place when you scroll.
+- **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view (in a short window the cover shrinks and goes, and then the column scrolls): a column on the left in a wide window, a strip on top in a narrower one. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Each tab keeps its own place when you scroll.
   - Nothing was taken away. Pause everywhere is now in the menu under the room's name, and the volume limits are on the Sound tab under the profiles.
   - Tab and the arrow keys move through the tabs, and Space plays and pauses.
-  - An Android tablet gets this window too. A phone held sideways keeps the phone's screens, and Playing there has the buttons and the volume in view.
+  - An Android tablet gets this window too. A phone held sideways keeps the phone's screens, and Playing there has the buttons and the volume in view above the system's bars.
   - A slider at its lowest value no longer shows a small white mark.
 
 ### Android test build

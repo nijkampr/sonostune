@@ -1,6 +1,6 @@
 # The window
 
-Run `sonostune` with no command (or open the app) and the window opens on your speaker. The player is always in view and never scrolls. Under it, or beside it, is a row of tabs, and only the page of the open tab scrolls. Each tab remembers where you scrolled it.
+Run `sonostune` with no command (or open the app) and the window opens on your speaker. The player is always in view. When the window is too short for all of it, the cover shrinks and goes first, and then the player scrolls. Under it, or beside it, is a row of tabs, and only the page of the open tab scrolls. Each tab remembers where you scrolled it.
 
 ## The player
 
@@ -38,11 +38,11 @@ The window changes at once when the track, the volume or a setting changes, also
 
 ## Language
 
-sonostune comes in English and Dutch (Nederlands). It starts in the language your computer is set to, and in English when it has no text for that language. To pick one yourself, use the **language** row at the bottom of the window: **this computer's language**, **English** or **Nederlands**. The choice is kept in the settings folder (`language.txt`) and applies the next time you open sonostune, and the window tells you so. On a command line, `SONOSTUNE_LANGUAGE=nl sonostune status` (or `en`) wins over everything else, for that one run. Everything you read follows the language: the window, the messages and errors, the chart and the picture of a measurement. The commands, the options, the words you type in rules and the `--json` field names and error codes stay the same in every language, and so does the help text of `--help`, which is English.
+sonostune comes in English and Dutch (Nederlands). It starts in the language your computer is set to, and in English when it has no text for that language. To pick one yourself, use the **language** row on the More tab: **this computer's language**, **English** or **Nederlands**. The choice is kept in the settings folder (`language.txt`) and applies the next time you open sonostune, and the window tells you so. On a command line, `SONOSTUNE_LANGUAGE=nl sonostune status` (or `en`) wins over everything else, for that one run. Everything you read follows the language: the window, the messages and errors, the chart and the picture of a measurement. The commands, the options, the words you type in rules and the `--json` field names and error codes stay the same in every language, and so does the help text of `--help`, which is English.
 
 ## A narrow window
 
-A window narrower than 600 points, and a phone, shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More. See [The phone](phone.md).
+A window narrower than 600 points, and a phone, shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More. See [The phone](phone.md). A tablet (an Android device with a shorter side of 600 points or more) gets the computer's window, with controls 48 points high. A phone held sideways keeps the phone's screens, with the transport beside the title and the volume next to the progress, so both are in view above the system's bar.
 
 ## Screenshots
 

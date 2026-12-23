@@ -1794,6 +1794,13 @@ impl Session {
         }
     }
 
+    /// The window has read this much of a speaker that is not the demo (tests). Later reads are dropped.
+    #[cfg(test)]
+    pub(super) fn pretend_read(&mut self, state: crate::domain::State) {
+        self.hold_reads = true;
+        self.state = Some(state);
+    }
+
     /// The speaker plays, or does not, as far as the window shows (tests). Later reads are dropped.
     #[cfg(test)]
     pub(super) fn pretend_play(&mut self, play: crate::domain::Play) {
@@ -3033,7 +3040,7 @@ impl Session {
             }
             self.service_left_ui(ui);
         });
-        if let Some(tab) = dk::tab_row(ui, self.desk_tab, !blocked && self.state.is_some() && !self.measuring()) {
+        if let Some(tab) = dk::tab_row(ui, self.desk_tab, !blocked && self.state.is_some()) {
             self.desk_pick(tab);
         }
         let tab = self.desk_tab;
@@ -3132,17 +3139,16 @@ impl Session {
             }
             Tab::Automatic => self.automatic(ui),
             Tab::Rooms => {
-                let top = ui.cursor().top();
                 self.grouping(ui);
                 if let Some(rooms) = self.levels.as_ref().map(|l| l.rooms.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
                     self.group_volume(ui, &rooms);
                 }
+                // one room, with nobody to group with or move to: the tab says so (a line-in menu or the buttons for every room can still be there)
+                if self.state.as_ref().is_some_and(|st| st.grouped_with.is_empty()) && room_choices(&self.rooms, &self.rooms, self.sp.player(), |_| true).is_empty() {
+                    ui.label(prose(msg!("window-rooms-tab-alone")));
+                }
                 if let Some(cmd) = self.everywhere_buttons(ui, busy) {
                     self.send(cmd);
-                }
-                // one room, and nothing else to say about it: the tab says so instead of staying empty
-                if ui.cursor().top() == top {
-                    ui.label(prose(msg!("window-rooms-tab-alone")));
                 }
             }
             Tab::More => {

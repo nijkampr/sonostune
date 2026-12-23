@@ -4113,6 +4113,25 @@ mod desk {
         });
     }
 
+    /// On a real speaker (not the demo) the Rooms tab has "Pause everywhere" too: with one room it still says there is no other room.
+    #[test]
+    fn the_rooms_tab_with_one_room_says_so_beside_the_pause_everywhere_button() {
+        in_a_copy_of_the_program("desk::the_rooms_tab_with_one_room_says_so_beside_the_pause_everywhere_button", || {
+            let ctx = egui::Context::default();
+            // (not `demo_app`: the demo has no pause everywhere, and a real read is refused here, so the read is made up)
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            assert!(!crate::adapters::demo::active());
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Rooms);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let text = frame.text.to_lowercase();
+            for id in [msg!("window-rooms-tab-alone"), msg!("window-pause-everywhere")] {
+                assert!(text.contains(&id.to_lowercase()), "{id:?} on the Rooms tab: {}", frame.text);
+            }
+        });
+    }
+
     #[test]
     fn the_room_menu_has_switch_room_and_the_rooms_tab() {
         in_a_copy_of_the_program("desk::the_room_menu_has_switch_room_and_the_rooms_tab", || {
