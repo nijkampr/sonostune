@@ -90,7 +90,7 @@ impl Page {
             });
         }
         let Some(text) = self.text.clone() else { return };
-        ui.label(super::theme::prose_sized(msg!("window-phone-check-hint"), 12.0).color(super::theme::MUTED));
+        ui.label(super::theme::prose_sized(msg!("window-phone-check-hint", device = super::phone_widgets::Size::device_key(ui)), 12.0).color(super::theme::MUTED));
         ui.add_space(8.0);
         egui::Frame::new().fill(INK).stroke(egui::Stroke::new(1.0, LINE)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.set_width(ui.available_width());

@@ -4106,7 +4106,7 @@ window-put-back-tip = xx: Put a backup file back. You see what would change firs
 window-backup-title = xx: Pick the folder for the backup
 window-put-back-title = xx: Pick a backup file
 # The first lines of the backup page on the computer: what a backup is.
-window-backup-computer-intro = xx: A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You pick the folder. A backup made on a phone works here, and the other way round.
+window-backup-computer-intro = xx: A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You pick the folder. A backup made on another device works here too, and the other way round.
 
 window-language-auto = xx: this computer's language
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
@@ -5375,8 +5375,13 @@ window-phone-language-hint = xx: Pick the language. It takes effect the next tim
 # The check page on the phone when the check did not finish.
 window-phone-check-failed = xx: The check did not finish. Go back, then open Check my system again.
 
-# The line over the report on the check page of the phone.
-window-phone-check-hint = xx: This is what would be copied. Nothing leaves this phone until you choose "copy report".
+# The line over the report on the check page.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-check-hint = { $device ->
+    [computer] xx: This is what would be copied. Nothing leaves this computer until you choose "copy report".
+    [tablet] xx: This is what would be copied. Nothing leaves this tablet until you choose "copy report".
+   *[phone] xx: This is what would be copied. Nothing leaves this phone until you choose "copy report".
+  }
 
 # The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
 window-phone-say-loud-here = xx: This plays out loud in { $room }.
@@ -5391,7 +5396,12 @@ window-phone-say-hint = xx: Type what the speaker should say. Nothing plays unti
 window-phone-say-where = xx: where
 
 # The say something page on a device that has no voice to read a message with.
-window-phone-say-no-voice = xx: This phone has no voice to read a message with. Install a text to speech app from your app store (Speech Services by Google is a common one) and this page works. Nothing here plays or changes.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-say-no-voice = { $device ->
+    [computer] xx: This computer has no voice program sonostune can use, so "say it" stays off. Record your message as an audio file and choose "play a sound" to play it. Nothing is played or changed until you do.
+    [tablet] xx: This tablet has no voice to read a message with. Install a text to speech app from your app store (Speech Services by Google is a common one) and this page works. Nothing here plays or changes.
+   *[phone] xx: This phone has no voice to read a message with. Install a text to speech app from your app store (Speech Services by Google is a common one) and this page works. Nothing here plays or changes.
+  }
 
 # The seats page and the blind test page in the demo, which has no measurements and plays no test.
 window-phone-demo-no-measuring = xx: The demo has no measurements and no blind test. With a real speaker, they are here.

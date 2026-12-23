@@ -2786,7 +2786,7 @@ fn language_page() {
     let mut problems = Vec::new();
     let dutch = crate::i18n::name_of("nl").to_string();
     let frame = page_of(&window, &mut app);
-    if named(&frame, &dutch).is_none() || frame.text.contains(&msg!("window-phone-check-hint")) || !frame.text.contains("close the app") {
+    if named(&frame, &dutch).is_none() || frame.text.contains(&msg!("window-phone-check-hint", device = "computer")) || !frame.text.contains("close the app") {
         problems.push(format!("the Language page is not the language choice with its how-to: {}", frame.text));
     }
     let kept = settings_here().join("language.txt");
@@ -2806,8 +2806,8 @@ fn language_page() {
     // Check my system is the report, not the language choice
     session_of(&mut app).open_screen(Screen::Check);
     // (the report is made on a thread of its own)
-    let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.contains(&msg!("window-phone-check-hint")));
-    if named(&frame, &dutch).is_some() || !frame.text.contains(&msg!("window-phone-check-hint")) {
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.contains(&msg!("window-phone-check-hint", device = "computer")));
+    if named(&frame, &dutch).is_some() || !frame.text.contains(&msg!("window-phone-check-hint", device = "computer")) {
         problems.push(format!("the Check page is not the report: {}", frame.text));
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -4510,6 +4510,134 @@ mod desk {
         });
     }
 
+    /// On the computer's window, Rooms and More and the pages under it do not talk about a phone or an app store: a computer has neither. (A tap
+    /// is how the window already speaks on a touch screen and with a mouse, so "tap" stays.) With a voice and without one, in both languages.
+    #[test]
+    fn rooms_and_more_have_no_words_for_a_phone_on_the_computer() {
+        in_a_copy_of_the_program("desk::rooms_and_more_have_no_words_for_a_phone_on_the_computer", || {
+            let mut entries: Vec<(Tab, Option<Screen>)> = vec![(Tab::Rooms, None), (Tab::More, None)];
+            entries.extend([Screen::Say, Screen::Language, Screen::Backup, Screen::Check].map(|p| (Tab::More, Some(p))));
+            if cfg!(feature = "measure") {
+                entries.extend([Screen::Measure, Screen::Seats, Screen::Blind].map(|p| (Tab::More, Some(p))));
+            }
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (tab, page) in &entries {
+                        for voice in [true, false] {
+                            let ctx = egui::Context::default();
+                            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+                            session_of(&mut app).pretend_read(crate::domain::State::default());
+                            session_of(&mut app).pretend_rooms(&["Kitchen", "Den", "Bedroom"], &["Den"]);
+                            session_of(&mut app).pretend_voice(voice);
+                            session_of(&mut app).open_tab(*tab);
+                            if let Some(page) = page {
+                                session_of(&mut app).open_screen(*page);
+                            }
+                            let (window, points) = window_for((1000.0, 1800.0, 1.0));
+                            let working = msg!("window-check-working");
+                            let frame = until_drawn(&window, &mut app, points, |f, _| !f.text.contains(&working));
+                            // the Say page says what is missing, in the computer's words, exactly when there is no voice
+                            if *page == Some(Screen::Say) {
+                                let no_voice = msg!("window-phone-say-no-voice", device = "computer");
+                                let said = frame.text.replace('\n', " ").contains(&no_voice);
+                                if said == voice {
+                                    problems.push(format!("{language} Say voice {voice}: the no-voice words are {}", if said { "there" } else { "missing" }));
+                                }
+                            }
+                            // (the microphone is not a phone)
+                            let text = frame.text.to_lowercase().replace("microphone", "").replace("microfoon", "");
+                            for word in ["phone", "telefoon", "app store", "appwinkel", "swipe", "veeg"] {
+                                if text.contains(word) {
+                                    let at = text.find(word).unwrap();
+                                    let from = text[..at].char_indices().rev().nth(60).map_or(0, |(i, _)| i);
+                                    let to = text[at..].char_indices().nth(80).map_or(text.len(), |(i, _)| at + i);
+                                    problems.push(format!("{language} {tab:?} {page:?} voice {voice}: has {word:?}: ...{}...", text[from..to].replace('\n', " | ")));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The Language page on the computer has its title once: the choices below it are not named a second time.
+    #[test]
+    fn the_language_page_on_the_computer_names_the_language_once() {
+        in_a_copy_of_the_program("desk::the_language_page_on_the_computer_names_the_language_once", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_screen(Screen::Language);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let name = msg!("window-phone-language");
+            let seen = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case(&name)).count();
+            assert_eq!(seen, 1, "the page names the language once: {}", frame.text);
+            assert!(frame.text.to_lowercase().contains(&msg!("window-language-auto").to_lowercase()), "and still has the choices: {}", frame.text);
+        });
+    }
+
+    /// What has the keyboard or a menu has the first Escape: it leaves the text box (keeping what was typed) or closes the menu, and the page stays.
+    /// A second one leaves the page. While an announcement runs or a measurement takes the page over, Escape leaves nothing.
+    #[test]
+    fn the_first_escape_leaves_a_text_box_or_a_menu_and_the_second_leaves_the_page() {
+        in_a_copy_of_the_program("desk::the_first_escape_leaves_a_text_box_or_a_menu_and_the_second_leaves_the_page", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            // a text box: the Say page's
+            session_of(&mut app).open_screen(Screen::Say);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let at = centre(frame.nodes.iter().find(|n| n.role() == Role::TextInput || n.role() == Role::MultilineTextInput).expect("Say has a text box"));
+            tap_at(&window, &mut app, points, at);
+            window.frame_in(points.0, points.1, vec![egui::Event::Text("hello".into())], &mut |ui| app.draw(ui));
+            let frame = key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::Say, "the first Escape only leaves the box: {}", frame.text);
+            assert!(frame.nodes.iter().any(|n| n.value().is_some_and(|v| v.contains("hello"))), "what was typed is kept");
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::More, "the second Escape leaves the page");
+            // the link box on the list of More
+            let frame = draw(&window, &mut app, points, vec![]);
+            let at = centre(frame.nodes.iter().find(|n| n.role() == Role::TextInput).expect("More has the link box"));
+            tap_at(&window, &mut app, points, at);
+            window.frame_in(points.0, points.1, vec![egui::Event::Text("radio".into())], &mut |ui| app.draw(ui));
+            let frame = key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::More);
+            assert!(frame.nodes.iter().any(|n| n.value().is_some_and(|v| v.contains("radio"))), "the link is kept");
+            // a menu: the room's
+            session_of(&mut app).open_screen(Screen::Check);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let name = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("Demo room")).map(|(r, _)| r.center()).expect("the room's name");
+            let frame = tap_at(&window, &mut app, points, name);
+            let switch = msg!("window-room-menu-switch");
+            assert!(frame.text.contains(&switch), "the menu is open: {}", frame.text);
+            let frame = key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::Check, "the first Escape closes the menu only");
+            assert!(!frame.text.contains(&switch), "and the menu is closed");
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::More, "the second leaves the page");
+            // an announcement that runs
+            session_of(&mut app).open_screen(Screen::Say);
+            session_of(&mut app).pretend_announcing(true);
+            draw(&window, &mut app, points, vec![]);
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::Say, "an announcement that runs keeps the page");
+            session_of(&mut app).pretend_announcing(false);
+            // a measurement
+            #[cfg(feature = "measure")]
+            {
+                session_of(&mut app).open_screen(Screen::Measure);
+                session_of(&mut app).pretend_measuring(true);
+                draw(&window, &mut app, points, vec![]);
+                key(&window, &mut app, points, egui::Key::Escape);
+                assert_eq!(session_of(&mut app).screen(), Screen::Measure, "a measurement keeps the page");
+            }
+        });
+    }
+
     /// A window that was a phone a moment ago can leave the navigation on another page than the tab's; the next frame puts it back.
     #[test]
     fn the_navigation_starts_at_the_screen_of_the_tab() {
@@ -5590,7 +5718,7 @@ mod desk {
                         let mut first = draw(&window, &mut app, points, vec![]);
                         // (the Check page is looked at when its report is there; the report is made on a thread of its own)
                         if page == Some(Screen::Check) {
-                            first = until_drawn(&window, &mut app, points, |f, _| f.text.contains(&msg!("window-phone-check-hint")));
+                            first = until_drawn(&window, &mut app, points, |f, _| f.text.contains(&msg!("window-phone-check-hint", device = "computer")));
                         } else {
                             for _ in 0..1 {
                                 first = draw(&window, &mut app, points, vec![]);

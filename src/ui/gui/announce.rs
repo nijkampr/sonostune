@@ -207,6 +207,12 @@ impl Announcer {
         self.text = text.to_string();
     }
 
+    /// The device has a voice, or has none, for a frame (tests of the page).
+    #[cfg(test)]
+    pub(super) fn pretend_voice(&mut self, on: bool) {
+        self.voice = if on { || true } else { || false };
+    }
+
     /// Make the announcement hold the room, as one that is running does, without starting one (tests of the window around it). The channel
     /// is left open on purpose: a worker that has ended would end the hold at the next draw.
     pub(super) fn pretend_running(&mut self, on: bool) {
@@ -359,7 +365,7 @@ impl Announcer {
         }
         if !speaks {
             ui.add_space(6.0);
-            ui.label(prose_sized(msg!("window-phone-say-no-voice"), 12.0).color(MUTED));
+            ui.label(prose_sized(msg!("window-phone-say-no-voice", device = w::Size::device_key(ui)), 12.0).color(MUTED));
         } else if let Some(hint) = wait.and_then(Wait::hint) {
             ui.add_space(6.0);
             ui.label(prose_sized(hint, 12.0).color(MUTED));

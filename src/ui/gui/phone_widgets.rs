@@ -44,6 +44,17 @@ impl Size {
         ui.data(|d| d.get_temp::<Size>(egui::Id::NULL.with("widget-size"))).is_some()
     }
 
+    /// The kind of device this is drawn on, as the fixed key the messages choose their words by: `computer`, `tablet` or `phone`.
+    pub fn device_key(ui: &egui::Ui) -> &'static str {
+        if !cfg!(target_os = "android") {
+            "computer"
+        } else if Self::on_desk(ui) {
+            "tablet"
+        } else {
+            "phone"
+        }
+    }
+
     /// Draw `add` with the widgets of this size (the computer's tabs use the phone's widgets at 36 and not 48).
     pub fn draw_with<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         let key = egui::Id::NULL.with("widget-size");
