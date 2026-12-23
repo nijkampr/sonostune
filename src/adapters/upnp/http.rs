@@ -180,11 +180,7 @@ const TOTAL: Duration = Duration::from_secs(10);
 /// answer is not waited on. Without either, the end of the answer is the device closing the connection.
 fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration) -> R<Vec<u8>> {
     crate::adapters::demo::refuse()?;
-    // a test talks to a fake speaker on this computer and to nothing else, with or without SONOSTUNE_NO_NETWORK
-    #[cfg(test)]
-    if !host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback()) && host != "localhost" {
-        return Err(format!("a test never connects to {host}: use a fake speaker on 127.0.0.1").into());
-    }
+    crate::adapters::demo::refuse_off_computer(host)?;
     let started = Instant::now();
     let slow = || msg!("http-slow", host = host);
     let sa = (host, port).to_socket_addrs()?.next().ok_or_else(|| msg!("net-cant-find", host = host))?;

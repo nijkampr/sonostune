@@ -4592,7 +4592,7 @@ cli-hold-stopping = nu beëindigen en het geluid terugzetten, een moment
 cli-hold-waiting = het geluid wordt nog teruggezet. Druk nog een keer op Ctrl-C om te stoppen zonder terugzetten.
 cli-hold-quitting = gestopt zonder het geluid terug te zetten
 window-hold-title = voor een tijdje
-# De link naast Bewaren op het tabblad Geluid van de computer: hij opent de lengte en het profiel voor een tijdje.
+# The link beside the Save this sound button on the computer's Sound tab: it opens the length and the profile for a hold.
 window-hold-switch = Schakel voor een tijdje
 window-hold-needs-open = sonostune moet open blijven om het geluid terug te laten komen
 window-hold-start = welk profiel

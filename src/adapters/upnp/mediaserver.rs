@@ -207,7 +207,7 @@ impl UpnpMediaServer {
 /// Whether `name` turns into the address `mine` (one of its answers is enough), in no more than `within`.
 fn resolves_to(name: &str, mine: &str, within: Duration) -> bool {
     // a name lookup goes out to the network: none in the demo
-    if within.is_zero() || crate::adapters::demo::refuse().is_err() {
+    if within.is_zero() || crate::adapters::demo::refuse().is_err() || crate::adapters::demo::refuse_off_computer(name).is_err() {
         return false;
     }
     let Ok(mine) = mine.parse::<IpAddr>() else { return false };

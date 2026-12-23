@@ -4563,6 +4563,49 @@ mod desk {
         });
     }
 
+    /// The same with the keyboard only: Tab to the link, Enter opens it, Tab to a length and Enter, Tab to a profile and Space. Nothing needs the mouse.
+    #[test]
+    fn switch_for_a_while_can_be_done_with_the_keyboard_alone() {
+        in_a_copy_of_the_program("desk::switch_for_a_while_can_be_done_with_the_keyboard_alone", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            let mut frame = draw(&window, &mut app, points, vec![]);
+            let at_focus = |frame: &narrow::Frame, name: &str| {
+                let id = window.context().memory(|m| m.focused());
+                let rect = id.and_then(|id| window.context().read_response(id)).map(|r| r.rect);
+                rect.is_some_and(|rect| frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)) && n.bounds().is_some_and(|b| (b.x0 as f32 - rect.left()).abs() < 1.5 && (b.y0 as f32 - rect.top()).abs() < 1.5 && rect.left() > 300.0)))
+            };
+            // Tab until the focus is on the named control (the ones in the menu are right of the player's column, which has the same profile names)
+            let reach = |app: &mut super::super::App, mut frame: narrow::Frame, name: &str| {
+                for _ in 0..120 {
+                    if at_focus(&frame, name) {
+                        return frame;
+                    }
+                    frame = key(&window, app, points, egui::Key::Tab);
+                }
+                let id = window.context().memory(|m| m.focused());
+                let rect = id.and_then(|id| window.context().read_response(id)).map(|r| r.rect);
+                panic!("the keyboard does not reach {name:?}; focus is on {rect:?} ({id:?}); menu nodes {:?}: {}", frame.nodes.iter().filter(|n| n.bounds().is_some_and(|b| b.x0 > 300.0 && b.y0 > 400.0)).map(|n| (n.label().map(str::to_string), n.bounds().map(|b| (b.x0, b.y0)))).collect::<Vec<_>>(), frame.text);
+            };
+            let (link, which, hour) = (msg!("window-hold-switch"), msg!("window-hold-start"), crate::domain::sleep::menu_label(60));
+            reach(&mut app, frame, &link);
+            frame = key(&window, &mut app, points, egui::Key::Enter);
+            assert!(frame.text.to_lowercase().contains(&which.to_lowercase()), "Enter on the link opens the menu: {}", frame.text);
+            reach(&mut app, frame, &hour);
+            frame = key(&window, &mut app, points, egui::Key::Enter);
+            assert!(frame.text.to_lowercase().contains(&which.to_lowercase()), "the menu stays open after the length: {}", frame.text);
+            assert!(session_of(&mut app).held_for_test().is_none(), "a length alone starts nothing");
+            reach(&mut app, frame, "late");
+            frame = key(&window, &mut app, points, egui::Key::Space);
+            assert!(!frame.text.to_lowercase().contains(&which.to_lowercase()), "the profile closes the menu: {}", frame.text);
+            let (profile, left) = session_of(&mut app).held_for_test().expect("the hold started");
+            assert_eq!(profile, "late");
+            assert!(left > Duration::from_secs(59 * 60) && left <= Duration::from_secs(60 * 60), "the length that was picked by the keyboard: {left:?}");
+        });
+    }
+
     /// What a tap on a control of a tab does, found by the control's name: the tap, and the frame that follows.
     fn press(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), name: &str) -> narrow::Frame {
         let frame = draw(window, app, points, vec![]);
@@ -4636,17 +4679,75 @@ mod desk {
         });
     }
 
-    /// Undo on the Sound tab sends the undo to the worker.
+    /// Undo on the Sound tab sends the undo to the worker every time it is tapped, also in a short window, where the answer (a line under every
+    /// tab) takes room from the page: Undo stood at the bottom of the page and the line came to lie over it.
     #[test]
-    fn undo_on_the_sound_tab_sends_the_undo() {
-        in_a_copy_of_the_program("desk::undo_on_the_sound_tab_sends_the_undo", || {
-            let ctx = egui::Context::default();
-            let mut app = demo_app(&ctx);
-            session_of(&mut app).open_tab(Tab::Sound);
-            let (window, points) = window_for((1000.0, 720.0, 1.0));
-            let sent = session_of(&mut app).sent_keys().len();
-            press(&window, &mut app, points, &msg!("window-undo"));
-            assert_eq!(session_of(&mut app).sent_keys().len(), sent + 1, "one command went to the worker");
+    fn undo_on_the_sound_tab_sends_the_undo_every_time_it_is_tapped() {
+        in_a_copy_of_the_program("desk::undo_on_the_sound_tab_sends_the_undo_every_time_it_is_tapped", || {
+            for high in [720.0, 1100.0] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(Tab::Sound);
+                let (window, points) = window_for((1000.0, high, 1.0));
+                let sent = session_of(&mut app).sent_keys().len();
+                for tap in 1..=4 {
+                    let frame = press(&window, &mut app, points, &msg!("window-undo"));
+                    assert_eq!(session_of(&mut app).sent_keys().len() - sent, tap, "tap {tap} at {high} high: {}", frame.text);
+                }
+            }
+        });
+    }
+
+    /// What a person could press is never left under the line that every tab shows below it (what the last action did). When the line comes, the
+    /// lowest control that was in view stays in view; and with the page scrolled to its end, nothing is under the line. A short and a long line,
+    /// every tab, a short window, a narrow one and a tablet.
+    #[test]
+    fn nothing_that_can_be_pressed_lies_under_the_status_line_on_any_tab() {
+        in_a_copy_of_the_program("desk::nothing_that_can_be_pressed_lies_under_the_status_line_on_any_tab", || {
+            let long = "Saved the sound as a profile of your own, so you can find it again with a name that is long enough to wrap onto a second and a third line in a narrow window";
+            let mut problems = Vec::new();
+            for size in [(1000.0, 720.0), (640.0, 560.0), (800.0, 1280.0)] {
+                for tab in Tab::ALL {
+                    for said in ["Saved the sound.", long] {
+                        let ctx = egui::Context::default();
+                        let mut app = demo_app(&ctx);
+                        session_of(&mut app).open_tab(tab);
+                        let (window, points) = window_for((size.0, size.1, 1.0));
+                        let first = draw(&window, &mut app, points, vec![]);
+                        let page_top = first.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max);
+                        let page_left = if points.0 >= super::super::desktop::COLUMN_FROM { super::super::desktop::COLUMN } else { 0.0 };
+                        let in_page_from = |page_top: f32, r: &egui::Rect| r.top() >= page_top - 0.5 && r.left() >= page_left - 0.5 && r.width() > 14.0;
+                        let was = first.pressable.iter().filter(|r| in_page_from(page_top, r) && r.bottom() <= points.1 + 0.5).max_by(|a, b| a.bottom().total_cmp(&b.bottom())).copied();
+                        session_of(&mut app).pretend_status(said);
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let head = &said[..16];
+                        let Some(line_top) = frame.words.iter().filter(|(_, t)| t.starts_with(head)).map(|(r, _)| r.top() - 6.0).reduce(f32::max) else {
+                            problems.push(format!("{size:?} {tab:?}: no status line: {}", frame.text));
+                            continue;
+                        };
+                        // (the player above may have given room, or taken it, for the line: the page starts where the tabs end now)
+                        let page_top = frame.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max);
+                        let in_page = |r: &egui::Rect| in_page_from(page_top, r);
+                        let name = format!("{size:?} {tab:?} {}", if said == long { "long line" } else { "short line" });
+                        if let Some(was) = was {
+                            let still = frame.pressable.iter().any(|r| in_page(r) && (r.left() - was.left()).abs() < 0.5 && (r.width() - was.width()).abs() < 0.5 && (r.height() - was.height()).abs() < 0.5 && r.bottom() <= line_top + 0.5);
+                            if !still {
+                                problems.push(format!("{name}: the lowest control that was in view ({was:?}) is not in view above the line ({line_top}) when it comes"));
+                            }
+                        }
+                        // the page scrolled to its end
+                        let over = egui::pos2((points.0 + page_left) / 2.0, (page_top + line_top) / 2.0);
+                        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+                        window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(over)], &mut |ui| app.draw(ui));
+                        window.frame_in(points.0, points.1, vec![wheel], &mut |ui| app.draw(ui));
+                        let end = draw(&window, &mut app, points, vec![]);
+                        if let Some(under) = end.pressable.iter().find(|r| in_page(r) && r.top() < line_top - 0.5 && r.bottom() > line_top + 0.5) {
+                            problems.push(format!("{name}: with the page at its end, {under:?} reaches under the line ({line_top})"));
+                        }
+                    }
+                }
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
         });
     }
 
@@ -4705,7 +4806,9 @@ mod desk {
             session_of(&mut app).pretend_read(crate::domain::State::default());
             assert!(!crate::adapters::demo::active());
             let store = super::super::store();
-            store.set_history_enabled(true).unwrap();
+            // (the history stays off: the session's own recorder, which keeps the song the made-up room plays when the history is on, would write to
+            // the file at any moment, and the count below would not be ours. Emptying and its question are the same with it off.)
+            assert!(!store.history_enabled());
             store.append_history(&crate::domain::history::Entry { at: 1_700_000_000, room: "Demo room".into(), source: "queue".into(), title: "A song".into(), artist: "An artist".into(), album: "An album".into() }).unwrap();
             // (tall: the queue has four songs above the history, and a tap outside the window does nothing)
             let (window, points) = window_for((1000.0, 1100.0, 1.0));
@@ -4730,6 +4833,7 @@ mod desk {
             // the first press only asks
             let at = centre(named(&frame, &clear).unwrap());
             let frame = tap_at(&window, &mut app, points, at);
+            // (only a thing that must not happen is waited for here, so the wait can only make this pass wrongly, never fail)
             std::thread::sleep(Duration::from_millis(300));
             assert!(frame.text.contains(&sure) && kept() == 1, "the question comes first and nothing is emptied: {}", frame.text);
             for answer in [&yes, &no] {
@@ -4738,6 +4842,7 @@ mod desk {
             }
             // keeping it leaves the history and closes the question
             let frame = tap_at(&window, &mut app, points, centre(named(&frame, &no).unwrap()));
+            // (only a thing that must not happen is waited for here, so the wait can only make this pass wrongly, never fail)
             std::thread::sleep(Duration::from_millis(300));
             assert!(!frame.text.contains(&sure) && kept() == 1, "keep it: {}", frame.text);
             // the yes empties it

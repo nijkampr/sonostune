@@ -3113,17 +3113,34 @@ impl Session {
         }
         let tab = self.desk_tab;
         let mut area = egui::ScrollArea::vertical().id_salt(("desk-tab", tab as u8)).auto_shrink([false, false]);
+        // the page ends where the line under every tab starts. When that line comes (or grows) the page gets shorter; the lowest control that
+        // was in view then scrolls up just far enough to stay in view, so nothing a person could press is left under the line
+        let seen_key = egui::Id::NULL.with(("desk-page-seen", tab as u8));
+        let room = ui.available_height();
+        if let Some((high, offset, slack)) = ctx.data(|d| d.get_temp::<(f32, f32, f32)>(seen_key)) {
+            let hidden = (high - room) - slack + 8.0;
+            if high - room > 0.5 && hidden > 0.0 {
+                area = area.vertical_scroll_offset(offset + hidden);
+            }
+        }
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
         }
+        let slack = std::cell::Cell::new(0.0f32);
         let out = area.show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin { left: dk::CONTENT_SIDE as i8, right: dk::CONTENT_SIDE as i8, top: 8, bottom: 20 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(to) = self.desk_page(ui, tab, busy, restoring) {
                     leave = Some(to);
                 }
+                // how far above the bottom of the view the lowest control that is wholly in view ends
+                let view = ui.clip_rect();
+                let layer = ui.layer_id();
+                let lowest = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive() && w.rect.top() >= view.top() - 0.5 && w.rect.bottom() <= view.bottom() + 0.5 && w.rect.left() >= view.left() - 0.5).map(|w| w.rect.bottom()).fold(f32::MIN, f32::max));
+                slack.set(if lowest == f32::MIN { 0.0 } else { (view.bottom() - lowest).max(0.0) });
             });
         });
+        ctx.data_mut(|d| d.insert_temp(seen_key, (out.inner_rect.height(), out.state.clamped_offset().y, slack.get())));
         #[cfg(test)]
         {
             self.scrolled_to = out.state.clamped_offset().y;

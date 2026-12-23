@@ -4583,7 +4583,7 @@ cli-hold-stopping = ending now and putting the sound back, one moment
 cli-hold-waiting = still putting the sound back. Press Ctrl-C once more to quit without that.
 cli-hold-quitting = quitting without putting the sound back
 window-hold-title = for a while
-# The link beside Save on the computer's Sound tab: it opens the length and the profile for a hold.
+# The link beside the Save this sound button on the computer's Sound tab: it opens the length and the profile for a hold.
 window-hold-switch = Switch for a while
 window-hold-needs-open = sonostune has to stay open for the sound to come back
 window-hold-start = which profile

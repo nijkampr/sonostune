@@ -65,6 +65,22 @@ pub fn refuse() -> R<()> {
     Ok(())
 }
 
+/// A test talks to a fake device on this computer (127.0.0.1 or localhost) and to nothing else, with or without `SONOSTUNE_NO_NETWORK`: a
+/// test that was started without it must not search, look a name up or connect to anything. Not part of the program, only of its tests.
+#[cfg(test)]
+pub fn refuse_off_computer(host: &str) -> R<()> {
+    if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback()) {
+        return Ok(());
+    }
+    Err(format!("a test never connects to {host}: use a fake device on 127.0.0.1").into())
+}
+
+#[cfg(not(test))]
+#[inline]
+pub fn refuse_off_computer(_host: &str) -> R<()> {
+    Ok(())
+}
+
 /// The one room of the demo. The address is from the range set aside for examples, so it never reaches a real device.
 pub fn player() -> Player {
     Player::new("192.0.2.10", "RINCON_DEMO000000001400", &msg!("demo-room-name"))
@@ -840,6 +856,28 @@ pub fn shared_store() -> Arc<MemoryStore> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    /// Whether or not `SONOSTUNE_NO_NETWORK` is set, a test of this program does not search, look up or connect to anything but this computer.
+    /// Every way out has the refusal: the search (UDP), the speaker's calls and notices, the web, the pictures, the version check and the lookups.
+    #[test]
+    fn a_test_is_refused_every_way_out_to_a_device_that_is_not_this_computer() {
+        use crate::app::ports::Releases;
+        let started = Instant::now();
+        let said = |e: crate::R<()>, way: &str| {
+            let e = e.expect_err(way).to_string();
+            assert!(e.contains("never connects") || super::network_off(), "{way}: {e}");
+        };
+        said(super::refuse_off_computer("192.0.2.10"), "a device");
+        said(super::refuse_off_computer("example.org"), "a name");
+        assert!(super::refuse_off_computer("127.0.0.1").is_ok() && super::refuse_off_computer("localhost").is_ok() && super::refuse_off_computer("::1").is_ok());
+        said(crate::adapters::upnp::discovery::msearch("ssdp:all", Duration::from_secs(5)).map(|_| ()), "the search");
+        said(crate::adapters::upnp::discovery::msearch_to("ssdp:all", Duration::from_secs(5), &[], "192.0.2.1:1900".parse().unwrap()).map(|_| ()), "a search to one address");
+        said(crate::adapters::art::fetch("http://192.0.2.10:1400/art.jpg", "192.0.2.10:1400".parse().unwrap(), Duration::from_secs(5), 1000).map(|_| ()), "the speaker's picture");
+        said(crate::adapters::releases::GithubReleases.latest().map(|_| ()), "the check for a new version");
+        assert!(started.elapsed() < Duration::from_secs(2), "every one was refused at once: {:?}", started.elapsed());
+    }
+
     #[test]
     fn only_a_real_value_switches_the_network_off() {
         use std::ffi::OsStr;
