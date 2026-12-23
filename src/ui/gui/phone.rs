@@ -36,6 +36,29 @@ pub fn shell_for(width: f32) -> Shell {
     }
 }
 
+/// The shell for a window `width` by `height` points. On a computer only the width counts. On a touch screen (Android) the shorter side counts: a phone
+/// held sideways is wide and short, and the computer's window would give its whole height to the player, so it keeps the phone's screens. A tablet,
+/// 600 points or more on both sides, gets the computer's window (with controls for a finger).
+pub fn shell_by_size(width: f32, height: f32, touch: bool) -> Shell {
+    if touch && height < PHONE_MAX_WIDTH {
+        return Shell::Phone;
+    }
+    shell_for(width)
+}
+
+/// [shell_by_size] for the window `ctx` draws in, on this device.
+pub fn shell_in(ctx: &egui::Context) -> Shell {
+    let r = ctx.content_rect();
+    shell_by_size(r.width(), r.height(), touch_device())
+}
+
+/// Is the phone's page held sideways: wide and not tall (more than 6 to 5)? Then Playing is the strip, not the tall page, so the transport and the
+/// volume are in the first screenful. A portrait page, and a window that is not the phone's, are not.
+pub fn sideways(ctx: &egui::Context) -> bool {
+    let r = ctx.content_rect();
+    shell_in(ctx) == Shell::Phone && r.width() > r.height() * 1.2
+}
+
 /// The screens of one room on a phone. The list of rooms before a room is chosen is not one of them: it is the same page as on a
 /// computer, and has no bar at the bottom (`Leave::SwitchRoom`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -542,6 +565,18 @@ pub fn set_plain(on: bool) {
     PLAIN.store(on, Ordering::Relaxed);
 }
 
+/// A picture is made as on a touch screen (`SONOSTUNE_TOUCH`).
+static TOUCH_PICTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_touch_picture(on: bool) {
+    TOUCH_PICTURE.store(on, Ordering::Relaxed);
+}
+
+/// Is this a touch screen (Android), where a finger is the pointer and the window can be turned on its side?
+pub fn touch_device() -> bool {
+    cfg!(target_os = "android") || TOUCH_PICTURE.load(Ordering::Relaxed)
+}
+
 pub fn plain() -> bool {
     PLAIN.load(Ordering::Relaxed)
 }
@@ -655,6 +690,8 @@ pub(super) mod narrow {
 
     pub struct Window {
         ctx: egui::Context,
+        /// The node that had the keyboard focus in the last frame (a screen reader's tree).
+        focus: std::cell::Cell<Option<egui::accesskit::NodeId>>,
     }
 
     impl Window {
@@ -675,11 +712,16 @@ pub(super) mod narrow {
             super::super::theme::set_text_factor(&ctx, super::text_factor_for(zoom));
             super::super::phone_chrome::set_text_factor(&ctx, super::text_factor_for(zoom));
             ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
-            Window { ctx }
+            Window { ctx, focus: std::cell::Cell::new(None) }
         }
 
         pub fn context(&self) -> &egui::Context {
             &self.ctx
+        }
+
+        /// The node that had the keyboard focus in the last frame.
+        pub fn focus(&self) -> Option<egui::accesskit::NodeId> {
+            self.focus.get()
         }
 
         /// One frame in a window `width` wide and `height` tall: the window of a phone, where a page scrolls and the bar stays at the bottom.
@@ -709,6 +751,7 @@ pub(super) mod narrow {
                 seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new(), tree: Vec::new(), rows: Vec::new(), broken: Vec::new() });
             });
             out.textures_delta.clear();
+            self.focus.set(out.platform_output.accesskit_update.as_ref().map(|u| u.focus));
             let tree: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.clone()).unwrap_or_default();
             let nodes = tree.iter().map(|(_, n)| n.clone()).collect();
             let rows: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.rows.iter().map(|r| r.text().trim_end().to_string()).collect::<Vec<_>>()) } else { None }).flatten().collect();
@@ -860,7 +903,7 @@ pub(super) mod narrow {
     }
 
     /// Say if two texts are printed over each other.
-    fn overlap(f: &Frame) -> Option<String> {
+    pub fn overlap(f: &Frame) -> Option<String> {
         // two texts printed over each other (a sliver of touching edges does not count)
         for (i, a) in f.texts.iter().enumerate() {
             if let Some(b) = f.texts[i + 1..].iter().find(|b| a.shrink(1.5).intersects(b.shrink(1.5))) {
@@ -920,6 +963,22 @@ mod tests {
         assert_eq!(shell_for(600.0), Shell::Wide);
         assert_eq!(shell_for(1200.0), Shell::Wide);
         assert_eq!(shell_for(f32::NAN), Shell::Wide, "an unreadable width keeps the whole column");
+    }
+
+    #[test]
+    fn a_touch_screen_is_a_phone_when_its_shorter_side_is_under_600() {
+        // upright and sideways phones (dp)
+        for (w, h) in [(400.0, 860.0), (860.0, 400.0), (800.0, 360.0), (360.0, 800.0), (599.0, 1200.0), (1200.0, 599.0)] {
+            assert_eq!(shell_by_size(w, h, true), Shell::Phone, "{w} x {h}");
+        }
+        // a tablet, either way up
+        for (w, h) in [(800.0, 1280.0), (1280.0, 800.0), (600.0, 600.0), (601.0, 900.0)] {
+            assert_eq!(shell_by_size(w, h, true), Shell::Wide, "{w} x {h}");
+        }
+        // a computer: the width alone, however short the window is
+        assert_eq!(shell_by_size(900.0, 360.0, false), Shell::Wide);
+        assert_eq!(shell_by_size(599.0, 1200.0, false), Shell::Phone);
+        assert_eq!(shell_by_size(f32::NAN, 800.0, true), Shell::Wide, "an unreadable width keeps the whole column, on a tablet too");
     }
 
     #[test]

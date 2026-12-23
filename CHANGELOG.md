@@ -4,6 +4,15 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### On the computer
+
+- **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view (in a short window the cover shrinks and goes, and then the column scrolls): a column on the left in a wide window, a strip on top in a narrower one. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Each tab keeps its own place when you scroll.
+  - Nothing was taken away. Pause everywhere is now in the menu under the room's name, and the volume limits are on the Sound tab under the profiles.
+  - Tab and the arrow keys move through the tabs, and Space plays and pauses.
+  - An Android tablet gets this window too. A phone held sideways keeps the phone's screens, and Playing there has the buttons and the volume in view above the system's bars.
+
+- **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
+
 ### Android test build
 
 - **Back up and restore on the phone.** More has a new **Backup** page under This app. **Save a backup** opens the phone's own file picker, where you choose the place (no storage permission is asked), and says "Saved" only when the file was written and read back whole. **Put a backup back** opens the picker to choose a file, shows what would change room by room, and changes nothing until you say yes. It is the same file as the computer's: a backup made on the phone works with `sonostune restore`, and the other way round. A file that is empty, too big (over 1 MiB), not text or not a sonostune backup is refused with a message that says what to do. A restore is refused while a measurement runs, while an announcement plays or while automatic profiles are on, as on the computer. If you leave the app while the question is open, it goes away and nothing is changed; if you leave while a restore writes, it stops and puts back what it wrote, and it keeps the phone awake while it does. If you pick a file that already exists to save over, the old contents are kept in memory and put back when the save fails, and the page says whether your earlier file is as it was or may be damaged; a file that holds something is never deleted. That is not a guarantee: if the app is killed or the battery dies in the middle of such a save, the old file can be left empty or half written. Use a new name for each backup. If Android ends the app in the middle of a restore, nothing is put back by itself: open Sound for each room and press Undo, which reverts that room's sound settings only (not alarms, profiles, pinned rooms, rules or groups), and a room that could not be read has no step to go back to.

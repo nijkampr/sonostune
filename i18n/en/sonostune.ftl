@@ -5483,6 +5483,27 @@ window-check-not-copied = The report could not be copied. Tap "copy report" to t
 # { $name } is the name of a profile. Shown when the phone's clipboard would not take the shared profile.
 window-share-not-copied = Could not copy '{ $name }'. Tap its share button to try again.
 
+# The names of the tabs of the computer's window. Short: they sit in one row.
+window-tab-sound = Sound
+window-tab-queue = Queue
+window-tab-favourites = Favourites
+window-tab-alarms = Alarms
+window-tab-sleep = Sleep
+window-tab-automatic = Automatic
+window-tab-rooms = Rooms
+window-tab-more = More
+# The button at the end of the row of tabs when not all tabs fit. It opens a menu with the tabs that did not fit.
+window-tabs-more = More tabs
+# The menu that opens under the room's name in the player of the computer's window.
+window-room-menu-switch = Switch room
+window-room-menu-rooms = Rooms and groups
+window-room-menu-pause = Pause everywhere
+window-room-menu-resume = Resume what I paused
+# Shown on the Rooms tab of the computer's window when there is no other room to group with or move to.
+window-rooms-tab-alone = There is no other room to group with. Rooms you can group with or move to show up here.
+# The small label above the profile buttons in the computer's player. Shown in capitals.
+window-profile-label = profile
+
 ## Backup and restore on the phone (#280)
 
 # The name of the backup page, and of its row in More. Short: it is a label.

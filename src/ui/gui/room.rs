@@ -286,6 +286,10 @@ impl Room {
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT).
     pub(super) fn for_a_picture(&mut self, looks: &[String]) {
         self.phone_look = looks.iter().any(|l| l == "phone");
+        // `measuring`: the page of a measurement that runs, with no sound (it is for looking at the window around it)
+        if looks.iter().any(|l| l == "measuring") && self.running.is_none() {
+            self.running = Some((Instant::now(), 60.0));
+        }
     }
 
     pub fn load() -> Room {
@@ -643,21 +647,8 @@ impl Room {
         });
     }
 
-    /// `blind`: a blind test has the room. Nothing that measures or sets the sub can start then, and each button says why.
-    /// `titled`: the section starts with its heading. The phone's page has that heading already, as its title, so says only what it is for.
-    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool, titled: bool) {
-        let ctx = ui.ctx().clone();
-        if titled {
-            section(ui, &msg!("window-section-measure"), Some(prose(msg!("window-measure-what-changed"))));
-        } else {
-            ui.label(prose(msg!("window-measure-what-changed")));
-        }
-        self.chart(ui);
-        self.suggestion(ui, st, sp.player());
-        ui.add_space(6.0);
-        self.update_line(ui, sp, st);
-        self.fit_panel(ui, sp, st, blind);
-
+    /// The progress of a measurement and its Stop: a line that fills, what is going on, and the button.
+    fn running_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if let Some((t0, total)) = self.running {
             let el = t0.elapsed().as_secs_f64();
             let frac = (el / total).clamp(0.0, 1.0) as f32;
@@ -673,6 +664,33 @@ impl Room {
                 self.stop(false);
             }
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    /// `blind`: a blind test has the room. Nothing that measures or sets the sub can start then, and each button says why.
+    /// `titled`: the section starts with its heading. The phone's page has that heading already, as its title, so says only what it is for.
+    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool, titled: bool) {
+        let ctx = ui.ctx().clone();
+        // on the computer's page (titled) what runs comes first: its progress and its Stop are in view whatever the window's height
+        if titled && self.running.is_some() {
+            self.running_ui(ui, &ctx);
+            ui.add_space(8.0);
+        }
+        if titled {
+            section(ui, &msg!("window-section-measure"), Some(prose(msg!("window-measure-what-changed"))));
+        } else {
+            ui.label(prose(msg!("window-measure-what-changed")));
+        }
+        self.chart(ui);
+        self.suggestion(ui, st, sp.player());
+        ui.add_space(6.0);
+        self.update_line(ui, sp, st);
+        self.fit_panel(ui, sp, st, blind);
+
+        if self.running.is_some() {
+            if !titled {
+                self.running_ui(ui, &ctx);
+            }
             return;
         }
 

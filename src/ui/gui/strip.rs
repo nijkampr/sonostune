@@ -14,11 +14,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 use crate::i18n::msg;
 
-use super::theme::{prose, prose_sized, big, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, DIM, INK_2, LINE, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, mono_sized, section, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::UpnpSpeaker;
@@ -38,8 +38,6 @@ use crate::domain::{NowPlaying, Player, Source};
 const EVERY: Duration = Duration::from_secs(2);
 /// How often the reader looks while the window is off the screen: slow, but a song that plays meanwhile is still kept.
 const HIDDEN_EVERY: Duration = Duration::from_secs(30);
-const ART: f32 = 64.0;
-
 /// What the window asks of the speaker besides reading it.
 enum Job {
     Press(Action),
@@ -144,36 +142,6 @@ impl Strip {
     }
 }
 
-/// Status labels in reading order. In a right-to-left row (a group pushed to the right edge) they are added
-/// backwards, so the order on the screen is the same everywhere.
-pub fn chips(ui: &mut egui::Ui, chips: &[Chip], right_to_left: bool, size: f32) -> bool {
-    let mut unmute = false;
-    let mut one = |ui: &mut egui::Ui, c: &Chip| {
-        if c.unmute {
-            // the word muted is a button: a tap turns the sound back on
-            let text = mono_sized(&c.text, size).color(c.colour);
-            let r = ui.add(egui::Button::new(text).stroke(egui::Stroke::new(1.0, LINE)).fill(egui::Color32::TRANSPARENT));
-            let spoken = if c.grouped { msg!("window-unmute-name-group") } else { msg!("window-unmute-name") };
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &spoken));
-            unmute |= r.clicked();
-            if let Some(tip) = &c.tip {
-                r.on_hover_text(tip);
-            }
-            return;
-        }
-        let r = ui.label(mono_sized(&c.text, size).color(c.colour));
-        if let Some(tip) = &c.tip {
-            r.on_hover_text(tip);
-        }
-    };
-    if right_to_left {
-        chips.iter().rev().for_each(|c| one(ui, c));
-    } else {
-        chips.iter().for_each(|c| one(ui, c));
-    }
-    unmute
-}
-
 impl Drop for Strip {
     fn drop(&mut self) {
         self.end_fade();
@@ -249,8 +217,6 @@ pub struct Strip {
     sleep_asked: Option<Source>,
     /// The source the speaker refused a timer for; the button is hidden while it plays.
     sleep_refused: Option<Source>,
-    /// The word muted on the card was tapped, and the panel has not taken it yet.
-    unmute_tapped: bool,
     msg_rx: Receiver<Result<String, String>>,
     sp: Arc<dyn Device>,
     /// A fade that is running: the way to stop it, and where it says how it ended.
@@ -261,10 +227,6 @@ pub struct Strip {
     announcing: bool,
     /// Things to say that did not come from a worker (a fade the demo cannot run).
     notices: Vec<Result<String, String>>,
-    /// Where the bar is while it is dragged.
-    drag: Option<f32>,
-    /// Which track the drag belongs to.
-    track: (String, String),
     art: ArtCache,
 }
 
@@ -387,15 +349,12 @@ impl Strip {
             sleep_answer_rx,
             sleep_asked: None,
             sleep_refused: None,
-            unmute_tapped: false,
             msg_rx,
             sp: device,
             fade: None,
             sleep_fade: false,
             announcing: false,
             notices: Vec::new(),
-            drag: None,
-            track: Default::default(),
             art,
         }
     }
@@ -474,131 +433,6 @@ impl Strip {
     /// Does this room play something that can move to another room? Not the TV, a line-in, nothing or what another room leads.
     pub fn can_move(&self) -> bool {
         self.now.as_ref().is_some_and(|n| !matches!(n.source, Source::Tv | Source::LineIn | Source::Nothing | Source::Following(_)))
-    }
-
-    /// Does the card show now? When it does, the panel shows nothing of its own about what plays.
-    pub fn shows(&self) -> bool {
-        self.now.as_ref().is_some_and(strip::visible)
-    }
-
-    /// Does the TV input play?
-    pub fn on_tv(&self) -> bool {
-        self.now.as_ref().is_some_and(|n| strip::visible(n) && n.source == Source::Tv)
-    }
-
-    /// Was the word muted on the card tapped since the last time this was asked?
-    pub fn take_unmute(&mut self) -> bool {
-        std::mem::take(&mut self.unmute_tapped)
-    }
-
-    /// The card of what plays. `phone`: the phone has no sleep or fade buttons here, they are on its sleep screen.
-    pub fn ui(&mut self, ui: &mut egui::Ui, card: &Card, phone: bool) {
-        let Some(n) = self.now.clone().filter(strip::visible) else {
-            self.drag = None;
-            return;
-        };
-        // a drag belongs to one track, and to a bar that can be touched
-        let track = strip::track_key(&n);
-        if track != self.track || !ui.is_enabled() {
-            self.drag = None;
-        }
-        self.track = track;
-        let pos = strip::position_now(&n, self.read_at.elapsed());
-        let b = strip::buttons(&n);
-        let mut press = None;
-        let mut sleeping = None;
-        let mut fade_pick = None;
-        self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
-        let sleep_button = self.sleep_refused.is_none();
-        let live = card.tv.as_ref().is_some_and(|t| t.live);
-        egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, if live { ACCENT_DEEP } else { LINE })).corner_radius(2).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if self.stale {
-                ui.set_opacity(0.45);
-            }
-            match &card.tv {
-                Some(tv) => {
-                    ui.horizontal(|ui| {
-                        ui.label(mono(msg!("window-hud-tv-input")));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.unmute_tapped |= chips(ui, &card.status, true, 10.5));
-                    });
-                    ui.add_space(2.0);
-                    ui.label(big(&tv.word, 54.0).color(tv.colour));
-                    if !tv.line.is_empty() {
-                        ui.label(mono(&tv.line));
-                    }
-                    // only on a speaker that plays Atmos, and only while the TV sends something lesser
-                    if let Some((summary, causes)) = &tv.why {
-                        ui.add_space(4.0);
-                        ui.add(egui::Label::new(RichText::new(summary).color(MUTED)).wrap());
-                        egui::CollapsingHeader::new(msg!("window-hud-why")).id_salt("atmos-why").show(ui, |ui| {
-                            for cause in causes {
-                                ui.add(egui::Label::new(RichText::new(format!("- {cause}")).color(MUTED)).wrap());
-                            }
-                        });
-                    }
-                }
-                None => {
-                    ui.horizontal(|ui| {
-                        self.picture(ui);
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(strip::headline(&n)).strong().size(15.0).color(PAPER)).on_hover_text(&n.title);
-                            let by = strip::byline(&n);
-                            if !by.is_empty() {
-                                ui.label(RichText::new(by).size(12.5).color(MUTED));
-                            }
-                            // a row is as tall as a button by default: this one holds only small text, so no blank line under it
-                            ui.scope(|ui| {
-                                ui.spacing_mut().interact_size.y = 0.0;
-                                // wraps: a narrow card has no room for the source and the chips on one line
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(mono_sized(n.source.word(), 10.5));
-                                    self.unmute_tapped |= chips(ui, &card.status, false, 10.5);
-                                });
-                            });
-                            // only what the track's details say: nothing is guessed
-                            if let Some(q) = n.quality.as_ref().and_then(|q| q.text()) {
-                                ui.label(mono_sized(q, 10.5));
-                            }
-                        });
-                    });
-                }
-            }
-            ui.add_space(8.0);
-            match n.duration.filter(|_| pos.is_some()) {
-                Some(len) => press = self.bar(ui, pos, len, b.seek).or(press),
-                None => self.drag = None,
-            }
-            ui.add_space(4.0);
-            // a narrow screen wraps the buttons to a second row
-            ui.horizontal_wrapped(|ui| {
-                    if b.previous && toggle(ui, &msg!("window-strip-previous"), false).clicked() {
-                        press = Some(Action::Previous);
-                    }
-                    if b.play_pause && toggle(ui, &if b.playing { msg!("window-strip-pause") } else { msg!("window-strip-play") }, false).clicked() {
-                        press = Some(if b.playing { Action::Pause } else { Action::Resume });
-                    }
-                    if b.next && toggle(ui, &msg!("window-strip-next"), false).clicked() {
-                        press = Some(Action::Next);
-                    }
-                    if !phone {
-                        sleeping = self.sleep_menu(ui, sleep_button);
-                        fade_pick = self.fade_menu(ui);
-                    }
-                });
-        });
-        ui.add_space(4.0);
-        if let Some(a) = press {
-            self.press(a);
-        }
-        if let Some(after) = sleeping {
-self.sleep_chosen(ui.ctx(), after);
-        }
-        self.fade_picked(ui.ctx(), fade_pick);
-        if n.state == crate::domain::Play::Playing && n.duration.is_some() {
-            // the bar moves between reads
-            ui.ctx().request_repaint_after(Duration::from_millis(500));
-        }
     }
 
     /// A fade length (Some) or stop (None) was picked, in the menu or on the phone's sleep screen.
@@ -803,77 +637,6 @@ self.sleep_chosen(ui.ctx(), after);
         let _ = self.act_tx.send(Job::Press(a));
     }
 
-    /// The sleep button: a menu of lengths and Off, and the time left beside it.
-    /// Returns what was chosen (Some(None) is Off).
-    fn sleep_menu(&mut self, ui: &mut egui::Ui, button: bool) -> Option<Option<Duration>> {
-        let mut chosen = None;
-        // a fade by hand uses the room's volume: no second one next to it. A sleep timer with a fade waits for its
-        // time: only Off changes that
-        let (fading_by_hand, waiting) = (self.fade.as_ref().is_some_and(|f| !f.sleep), self.fade.as_ref().is_some_and(|f| f.sleep));
-        let announcing = self.announcing;
-        if button {
-            let fade_on = &mut self.sleep_fade;
-            ui.menu_button(mono_sized(msg!("window-sleep"), 11.5).color(if self.sleep.is_some() { ACCENT } else { PAPER }), |ui| {
-                for m in when::MENU_MINUTES {
-                    if ui.add_enabled(!waiting, egui::Button::new(when::menu_label(m))).clicked() {
-                        chosen = Some(Some(Duration::from_secs(m * 60)));
-                        ui.close();
-                    }
-                }
-                let box_ = ui.add_enabled(!fading_by_hand && !waiting && !announcing, egui::Checkbox::new(fade_on, super::theme::checkbox_text(msg!("window-sleep-fade", time = when::left(SLEEP_FADE)))));
-                box_.on_hover_text(msg!("window-sleep-fade-tip")).on_disabled_hover_text(if announcing { msg!("window-announcing-hold") } else { msg!("window-sleep-fade-busy") });
-                if ui.button(msg!("window-sleep-off")).clicked() {
-                    chosen = Some(None);
-                    ui.close();
-                }
-            });
-        }
-        if let Some(left) = self.sleep {
-            ui.label(mono_sized(msg!("window-sleep-left", time = when::left(left)), 11.5));
-        }
-        chosen
-    }
-
-    /// The fade button: a menu of lengths to fade the volume out or in over, or the time left and a way to stop the fade
-    /// that runs. Returns what was chosen (Some(None) is stop).
-    fn fade_menu(&self, ui: &mut egui::Ui) -> Option<Option<(fading::Way, u64)>> {
-        let mut chosen = None;
-        if let Some(f) = &self.fade {
-            let left = f.ends.saturating_duration_since(Instant::now());
-            let (note, hover) = if f.sleep { (if sleep_fading_now(f.ends, Instant::now()) { msg!("window-sleep-fade-now") } else { msg!("window-sleep-fade-waiting") }, msg!("window-sleep-fade-stop-hover")) } else { (msg!("window-fade-left", time = when::left(left)), msg!("window-fade-stop-hover")) };
-            ui.label(mono_sized(note, 11.5)).on_hover_text(hover.as_str());
-            if ui.button(mono_sized(msg!("window-fade-stop"), 11.5).color(ACCENT)).on_hover_text(hover.as_str()).clicked() {
-                chosen = Some(None);
-            }
-            // the time left counts down
-            ui.ctx().request_repaint_after(Duration::from_secs(1));
-            return chosen;
-        }
-        if self.announcing {
-            ui.add_enabled(false, egui::Button::new(mono_sized(msg!("window-fade-menu"), 11.5).color(PAPER))).on_disabled_hover_text(msg!("window-announcing-hold"));
-            return chosen;
-        }
-        ui.menu_button(mono_sized(msg!("window-fade-menu"), 11.5).color(PAPER), |ui| {
-            for m in fading::MENU_MINUTES {
-                if ui.button(msg!("window-fade-out", time = when::menu_label(m))).clicked() {
-                    chosen = Some(Some((fading::Way::Out, m)));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            // a fade in on music that plays is always refused: greyed out, with the reason on hover
-            let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
-            for m in fading::MENU_MINUTES {
-                let item = ui.add_enabled(!playing, egui::Button::new(msg!("window-fade-in", time = when::menu_label(m)))).on_disabled_hover_text(msg!("window-fade-in-hover"));
-                if item.clicked() {
-                    chosen = Some(Some((fading::Way::In, m)));
-                    ui.close();
-                }
-            }
-        });
-        chosen
-    }
-
     /// Fade the volume out and pause, or in up to the volume it has now, on a thread of its own: the window stays
     /// usable, and the fade puts the volume back on every way out (the same use case as the command line).
     fn start_fade(&mut self, ctx: &egui::Context, way: fading::Way, length: Duration) {
@@ -940,62 +703,11 @@ self.sleep_chosen(ui.ctx(), after);
         self.fade = Some(RunningFade { stop, rx, ends: Instant::now() + after, sleep: true, quiet, thread: Some(thread) });
     }
 
-    fn picture(&self, ui: &mut egui::Ui) {
-        match &self.art.texture {
-            Some(t) => {
-                ui.add(egui::Image::new((t.id(), egui::vec2(ART, ART))).corner_radius(2));
-            }
-            None => {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(ART, ART), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, DIM);
-            }
-        }
-    }
-
-    /// The progress bar and its times. Returns a seek when it was clicked, or
-    /// when a drag let go; while dragging nothing is sent.
-    fn bar(&mut self, ui: &mut egui::Ui, pos: Option<Duration>, len: Duration, can_seek: bool) -> Option<Action> {
-        let sense = if can_seek { egui::Sense::click_and_drag() } else { egui::Sense::hover() };
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 16.0), sense);
-        let at = |resp: &egui::Response| -> Option<f32> {
-            let x = resp.interact_pointer_pos()?.x;
-            Some(((x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0))
-        };
-        let mut out = None;
-        if resp.dragged() {
-            self.drag = at(&resp);
-        }
-        if resp.drag_stopped() {
-            if let Some(f) = self.drag.take().or_else(|| at(&resp)) {
-                out = Some(Action::Seek(strip::seek_target(f, len)));
-            }
-        } else if resp.clicked() {
-            if let Some(f) = at(&resp) {
-                out = Some(Action::Seek(strip::seek_target(f, len)));
-            }
-        }
-        let shown = match self.drag {
-            Some(f) => Some(strip::seek_target(f, len)),
-            None => pos,
-        };
-        let f = strip::fraction(shown, Some(len)).unwrap_or(0.0);
-        let track = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 4.0));
-        let p = ui.painter();
-        p.rect_filled(track, 2.0, LINE);
-        p.rect_filled(egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * f, track.max.y)), 2.0, ACCENT);
-        if can_seek && (resp.hovered() || self.drag.is_some()) {
-            p.circle_filled(egui::pos2(track.left() + track.width() * f, track.center().y), 5.0, PAPER);
-        }
-        if let Some(s) = shown {
-            ui.label(mono(strip::times(s, len)));
-        }
-        out
-    }
 }
 
 /// The window is laid out as a phone's: only there are the covers faded.
 fn phone_layout(ctx: &egui::Context) -> bool {
-    super::phone::shell_for(ctx.content_rect().width()) == super::phone::Shell::Phone
+    super::phone::shell_in(ctx) == super::phone::Shell::Phone
 }
 
 impl ArtCache {
@@ -1421,20 +1133,6 @@ mod tests {
         s.set_announcing(false);
         window.tap(fade_box.center(), &mut |ui| s.phone_sleep(ui));
         assert!(s.sleep_fade, "and it works again when the announcement ends");
-    }
-
-    #[test]
-    fn while_an_announcement_runs_the_fade_menu_offers_nothing() {
-        let sp = Arc::new(FakeSpeaker::new());
-        let mut s = strip_of(&sp);
-        s.set_announcing(true);
-        assert!(s.announcing);
-        let window = narrow::Window::new();
-        let mut chosen = Some(None);
-        window.frame(vec![], &mut |ui| chosen = s.fade_menu(ui));
-        assert_eq!(chosen, None, "no fade can be chosen");
-        s.set_announcing(false);
-        assert!(!s.announcing);
     }
 
     #[test]

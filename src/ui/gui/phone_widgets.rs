@@ -18,6 +18,21 @@ use crate::i18n::msg;
 const RAIL: f32 = 4.0;
 /// The thumb: narrow and tall, so it is easy to see and does not cover the line.
 const THUMB: Vec2 = egui::vec2(12.0, 28.0);
+
+/// How big a slider's parts are: the phone's (48 high, a thumb of 12 x 28) or the computer's (36 high, 10 x 20, the value in Archivo).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    /// The height of the row, and the side of the minus and the plus.
+    pub touch: f32,
+    pub thumb: Vec2,
+    /// The value in the header in Archivo at this size; `None`: mono 16.
+    pub big_value: Option<f32>,
+}
+
+impl Size {
+    pub const PHONE: Size = Size { touch: TOUCH, thumb: THUMB, big_value: None };
+    pub const DESK: Size = Size { touch: 36.0, thumb: egui::vec2(10.0, 20.0), big_value: Some(20.0) };
+}
 /// Between the minus (or the plus) and the end of the line. The thumb at the lowest value stands this far from the minus, plus
 /// the dark edge it is drawn with, which is 2 points: never under 8 of white to the button.
 const GAP: f32 = 10.0;
@@ -50,14 +65,20 @@ pub struct Row {
 }
 
 /// The row of a slider in a box that is as wide as the screen and [TOUCH] tall.
+#[cfg(test)]
 pub fn row(rect: Rect) -> Row {
-    let side = egui::vec2(TOUCH, TOUCH);
+    row_sized(rect, Size::PHONE)
+}
+
+/// The same row with the sizes of `size`.
+pub fn row_sized(rect: Rect, size: Size) -> Row {
+    let side = egui::vec2(size.touch, size.touch);
     let minus = Rect::from_min_size(rect.min, side);
-    let plus = Rect::from_min_size(egui::pos2(rect.right() - TOUCH, rect.top()), side);
+    let plus = Rect::from_min_size(egui::pos2(rect.right() - size.touch, rect.top()), side);
     // a window too narrow for anything between the buttons still gets a line the thumb fits on
-    let right_end = (plus.left() - GAP).max(minus.right() + GAP + THUMB.x);
+    let right_end = (plus.left() - GAP).max(minus.right() + GAP + size.thumb.x);
     let track = Rect::from_min_max(egui::pos2(minus.right() + GAP, rect.top()), egui::pos2(right_end, rect.bottom()));
-    Row { minus, plus, track, left: track.left() + THUMB.x / 2.0, right: track.right() - THUMB.x / 2.0 }
+    Row { minus, plus, track, left: track.left() + size.thumb.x / 2.0, right: track.right() - size.thumb.x / 2.0 }
 }
 
 /// Where the centre of the thumb is for a value, between its two ends.
@@ -144,34 +165,45 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
     slider_core(ui, name, value, min, max, show, Extras::default())
 }
 
-/// The same slider, but a tap on the minus or the plus does not move the value: it is handed back (-1 or 1) for the caller to take as a
-/// step by its own rules (the volume's key limit), and the value follows when the caller has moved it.
-pub fn slider_stepping(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String) -> (Response, Option<i64>) {
-    let mut step = None;
-    let r = slider_core(ui, name, value, min, max, show, Extras { stepping: Some(&mut step), value_button: None });
-    (r, step)
+/// Where the rail of a slider is drawn, from and to. With the thumb at one end (its centre `x`, `thumb` wide, the edge 2 wide) the rail would peep out
+/// as a 1 or 2 pixel sliver beside the edge of the thumb, so it is drawn only from (or to) the thumb there.
+pub fn rail_ends(left: f32, right: f32, x: f32, thumb: f32) -> (f32, f32) {
+    let sliver = thumb / 2.0 + 4.0;
+    (if x - left <= sliver { x } else { left }, if right - x <= sliver { x } else { right })
 }
 
-/// The stepping slider whose value is also a button, for a value that is a word and not a number (a muted volume says "muted"): a tap on it
-/// sets the flag in `button`, whose text is the name a screen reader gives the button. The header row is as tall as a touch target while it shows.
-pub fn slider_stepping_with_value_button(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, button: (&str, &mut bool)) -> (Response, Option<i64>) {
+/// A slider whose minus and plus do not move the value: a tap is handed back (-1 or 1) for the caller to take as a step by its own rules (the
+/// volume's key limit), and the value follows when the caller has moved it. `size` is the look. `button` makes the value a button, for a value that is a word and not a number (a muted volume says "muted"): a tap on it
+/// sets the flag, and the text is the name a screen reader gives the button. The header row is as tall as a touch target while it shows.
+#[allow(clippy::too_many_arguments)]
+pub fn slider_stepping_sized(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, size: Size, button: Option<(&str, &mut bool)>) -> (Response, Option<i64>) {
     let mut step = None;
-    let r = slider_core(ui, name, value, min, max, show, Extras { stepping: Some(&mut step), value_button: Some(button) });
+    let r = slider_core(ui, name, value, min, max, show, Extras { stepping: Some(&mut step), value_button: button, size });
     (r, step)
 }
 
 /// What only some sliders have: the minus and the plus handed back as steps, and a value that is a button.
-#[derive(Default)]
 struct Extras<'a> {
     stepping: Option<&'a mut Option<i64>>,
     value_button: Option<(&'a str, &'a mut bool)>,
+    size: Size,
+}
+
+impl Default for Extras<'_> {
+    fn default() -> Self {
+        Extras { stepping: None, value_button: None, size: Size::PHONE }
+    }
 }
 
 fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, extras: Extras) -> Response {
-    let Extras { mut stepping, value_button } = extras;
+    let Extras { mut stepping, value_button, size } = extras;
+    let touch = size.touch;
     let id = ui.make_persistent_id(("phone-slider", name));
     let width = ui.available_width();
-    let text = |v: i64| mono_sized(show(v), VALUE_SIZE).color(PAPER);
+    let text = |v: i64| match size.big_value {
+        Some(s) => super::theme::big(show(v), s),
+        None => mono_sized(show(v), VALUE_SIZE).color(PAPER),
+    };
     // the name takes what the widest value leaves, and wraps; the value is at the right end
     let widest = [min, max, *value].into_iter().map(|v| width_of(ui, text(v))).fold(0.0, f32::max);
     let name_galley = galley(ui, mono_sized(name, 12.0), Some((width - widest - 2.0 * SIDE).max(24.0)));
@@ -179,18 +211,18 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     ui.add_space(ABOVE_NAME);
     let value_height = galley(ui, text(*value), None).size().y;
     // a value that is a button has a touch target of the usual size: its row is that tall, up to the row below it
-    let header_height = name_galley.size().y.max(value_height).max(if value_button.is_some() { TOUCH - BELOW_NAME } else { 0.0 });
+    let header_height = name_galley.size().y.max(value_height).max(if value_button.is_some() { touch - BELOW_NAME } else { 0.0 });
     let (header, _) = ui.allocate_exact_size(egui::vec2(width, header_height), Sense::hover());
     ui.add_space(BELOW_NAME - ui.spacing().item_spacing.y);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
-    let lay = row(rect);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, touch), Sense::hover());
+    let lay = row_sized(rect, size);
     let cy = rect.center().y;
     let old = *value;
 
     let minus = ui.interact(lay.minus, id.with("minus"), Sense::click());
     let rail = ui.interact(lay.track, id.with("rail"), Sense::CLICK);
     let x = x_of(*value, min, max, lay.left, lay.right);
-    let thumb_box = Rect::from_center_size(egui::pos2(x, cy), egui::vec2(TOUCH, TOUCH)).intersect(lay.track);
+    let thumb_box = Rect::from_center_size(egui::pos2(x, cy), egui::vec2(touch, touch)).intersect(lay.track);
     let thumb = ui.interact(thumb_box, id.with("thumb"), Sense::drag());
     let plus = ui.interact(lay.plus, id.with("plus"), Sense::click());
 
@@ -312,8 +344,10 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     let painter = ui.painter();
     painter.galley(egui::pos2(header.left(), header.center().y - name_galley.size().y / 2.0), name_galley, MUTED);
     let value_galley = galley(ui, text(*value), None);
-    let value_box = Rect::from_center_size(egui::pos2(header.right() - value_galley.size().x / 2.0, header.center().y), value_galley.size());
-    painter.galley(egui::pos2(header.right() - value_galley.size().x, header.center().y - value_galley.size().y / 2.0), value_galley, PAPER);
+    // the computer's column has the outline round the word inside its sides (the phone's stands 8 out, as it always did)
+    let inset = if value_button.is_some() && size.big_value.is_some() { 8.0 } else { 0.0 };
+    let value_box = Rect::from_center_size(egui::pos2(header.right() - inset - value_galley.size().x / 2.0, header.center().y), value_galley.size());
+    painter.galley(egui::pos2(header.right() - inset - value_galley.size().x, header.center().y - value_galley.size().y / 2.0), value_galley, PAPER);
     if let Some((spoken, tapped)) = value_button {
         // the outline round the word says it can be tapped; the place that senses a tap reaches the sides and the whole row's height
         let hit = Rect::from_min_max(egui::pos2(value_box.left() - SIDE, header.top()), egui::pos2(header.right(), header.bottom()));
@@ -329,17 +363,21 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     }
 
     // the line, what is filled, and the mark at zero
-    painter.rect_filled(Rect::from_min_max(egui::pos2(lay.track.left(), cy - RAIL / 2.0), egui::pos2(lay.track.right(), cy + RAIL / 2.0)), 2, EDGE);
+    let (from, to) = rail_ends(lay.track.left(), lay.track.right(), x, size.thumb.x);
+    painter.rect_filled(Rect::from_min_max(egui::pos2(from, cy - RAIL / 2.0), egui::pos2(to, cy + RAIL / 2.0)), 2, EDGE);
     let zero = zero_in_the_middle(min, max);
     let origin = if zero { x_of(0, min, max, lay.left, lay.right) } else { lay.track.left() };
-    if (x - origin).abs() > 0.0 {
-        painter.rect_filled(Rect::from_min_max(egui::pos2(origin.min(x), cy - RAIL / 2.0), egui::pos2(origin.max(x), cy + RAIL / 2.0)), 0, PAPER);
+    // (only what shows beside the thumb: the thumb's edge is 2 wide, and a fill narrower than 2 more is a sliver, not a fill)
+    let beside = (x - origin).abs() - size.thumb.x / 2.0;
+    if beside > 4.0 {
+        let to = x - (x - origin).signum() * size.thumb.x / 2.0;
+        painter.rect_filled(Rect::from_min_max(egui::pos2(origin.min(to), cy - RAIL / 2.0), egui::pos2(origin.max(to), cy + RAIL / 2.0)), 0, PAPER);
     }
     if zero {
         painter.rect_filled(Rect::from_center_size(egui::pos2(origin, cy), ZERO_MARK), 0, MUTED);
     }
     // the thumb: white with a dark edge, whatever the finger does. Held, a ring stands around it.
-    let thumb_rect = Rect::from_center_size(egui::pos2(x, cy), THUMB + THUMB_GROWS * grow);
+    let thumb_rect = Rect::from_center_size(egui::pos2(x, cy), size.thumb + THUMB_GROWS * grow);
     if grow > 0.0 {
         painter.circle_stroke(thumb_rect.center(), motion::mix(16.0, 26.0, grow), Stroke::new(2.0, EDGE.gamma_multiply(grow)));
     }
@@ -523,6 +561,11 @@ pub fn choices(ui: &mut egui::Ui, name: &str, options: &[String], selected: usiz
 /// The profile buttons: square buttons in rows of `per_row`, 8 apart, each as wide as an equal share of the row. A name that does not fit ends in
 /// "..."; a screen reader hears the whole name. Returns the one that was tapped.
 pub fn profile_buttons(ui: &mut egui::Ui, names: &[String], per_row: usize) -> Option<usize> {
+    profile_buttons_sized(ui, names, per_row, TOUCH, 16.0)
+}
+
+/// The same with buttons `height` tall and the names `text` big.
+pub fn profile_buttons_sized(ui: &mut egui::Ui, names: &[String], per_row: usize, height: f32, text: f32) -> Option<usize> {
     let width = ui.available_width();
     let per_row = per_row.max(1);
     let gap = 8.0;
@@ -532,11 +575,11 @@ pub fn profile_buttons(ui: &mut egui::Ui, names: &[String], per_row: usize) -> O
         if n > 0 {
             ui.add_space(gap);
         }
-        let (row, _) = ui.allocate_exact_size(egui::vec2(width, TOUCH), Sense::hover());
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
         for (k, name) in chunk.iter().enumerate() {
-            let seg = Rect::from_min_size(egui::pos2(row.left() + k as f32 * (each + gap), row.top()), egui::vec2(each, TOUCH));
+            let seg = Rect::from_min_size(egui::pos2(row.left() + k as f32 * (each + gap), row.top()), egui::vec2(each, height));
             let r = ui.interact(seg, ui.make_persistent_id(("phone-profile", name)), Sense::click());
-            let g = egui::WidgetText::from(prose_sized(name, 16.0).color(PAPER)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (each - 12.0).max(8.0), egui::TextStyle::Body);
+            let g = egui::WidgetText::from(prose_sized(name, text).color(PAPER)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (each - 12.0).max(8.0), egui::TextStyle::Body);
             let cut = g.elided;
             let painter = ui.painter();
             let press = motion::glide(ui.ctx(), r.id.with("press"), if r.is_pointer_button_down_on() { 1.0 } else { 0.0 }, motion::BRIEF);
@@ -791,6 +834,17 @@ pub fn scroll_fade(ui: &egui::Ui, view: Rect, offset: f32, content: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_rail_does_not_peep_out_beside_a_thumb_at_either_end() {
+        use super::rail_ends;
+        // the thumb is 12 wide: within 10 of an end the rail starts (or stops) at the thumb
+        assert_eq!(rail_ends(0.0, 200.0, 6.0, 12.0), (6.0, 200.0), "lowest value");
+        assert_eq!(rail_ends(0.0, 200.0, 10.0, 12.0), (10.0, 200.0), "a sliver of 4 is still one");
+        assert_eq!(rail_ends(0.0, 200.0, 194.0, 12.0), (0.0, 194.0), "highest value");
+        assert_eq!(rail_ends(0.0, 200.0, 11.0, 12.0), (0.0, 200.0), "from 5 beside the edge the rail is a rail");
+        assert_eq!(rail_ends(0.0, 200.0, 100.0, 12.0), (0.0, 200.0));
+    }
+
     #[test]
     fn a_queue_row_with_little_room_puts_the_length_under_the_title() {
         use crate::ui::gui::phone::narrow;

@@ -5562,6 +5562,27 @@ window-check-not-copied = Het verslag kon niet worden gekopieerd. Tik op "versla
 # { $name } is the name of a profile. Shown when the phone's clipboard would not take the shared profile.
 window-share-not-copied = '{ $name }' kopiëren is niet gelukt. Tik op de deelknop ervan om het nog eens te proberen.
 
+# De namen van de tabbladen van het computervenster. Kort: ze staan in één rij.
+window-tab-sound = Geluid
+window-tab-queue = Wachtrij
+window-tab-favourites = Favorieten
+window-tab-alarms = Wekkers
+window-tab-sleep = Slaap
+window-tab-automatic = Automatisch
+window-tab-rooms = Kamers
+window-tab-more = Meer
+# De knop aan het eind van de rij tabbladen als ze niet allemaal passen. Hij opent een menu met de tabbladen die niet pasten.
+window-tabs-more = Meer tabbladen
+# Het menu dat opent onder de naam van de kamer in de speler van het computervenster.
+window-room-menu-switch = Andere kamer kiezen
+window-room-menu-rooms = Kamers en groepen
+window-room-menu-pause = Overal pauzeren
+window-room-menu-resume = Hervat wat ik op pauze zette
+# Staat op het tabblad Kamers van het computervenster als er geen andere kamer is om mee te groeperen of heen te verplaatsen.
+window-rooms-tab-alone = Er is geen andere kamer om mee te groeperen. Kamers waarmee je kunt groeperen of waarheen je kunt verplaatsen, staan hier.
+# Het kleine label boven de profielknoppen in de speler van het computervenster. Wordt in hoofdletters getoond.
+window-profile-label = profiel
+
 ## Backup and restore on the phone (#280)
 
 # The name of the backup page, and of its row in More. Short: it is a label.

@@ -361,6 +361,11 @@ impl Blind {
         self.body(ui, sp, st, busy);
     }
 
+    /// The computer's page while a test goes: the test itself (its round, its answers and its Stop), with no heading over it.
+    pub fn running_ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
+        self.body(ui, sp, st, false);
+    }
+
     /// The phone's page under its heading: what the test is for, then the same body as `ui`, always open. The demo says it has none.
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `blind` opens the question before a test, `blindround` is a test in its second
     /// round, with made-up data.
@@ -566,8 +571,9 @@ impl Blind {
                 ui.add_space(4.0);
                 // on a narrow screen each button has its own line: a button that wraps in the room left on a line cuts its word in two
                 let narrow = ui.available_width() < 420.0;
+                // (a wrapped line, not a layout that takes the rest of the page's height and centres the buttons in it: the Stop follows right under)
                 let layout = if narrow { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true) };
-                ui.with_layout(layout, |ui| {
+                let body = |ui: &mut egui::Ui| {
                     for label in [Label::A, Label::B] {
                         let name = if label == Label::A { msg!("window-blind-a") } else { msg!("window-blind-b") };
                         if ui.add_enabled_ui(can.listen && !g.switching, |ui| toggle(ui, &name, *now == Some(label))).inner.clicked() && *now != Some(label) {
@@ -580,7 +586,12 @@ impl Blind {
                     if ui.add_enabled_ui(can.same && !g.switching, |ui| toggle(ui, &msg!("window-blind-same"), false)).inner.clicked() {
                         send = Some(Reply::Answer(Answer::Same));
                     }
-                });
+                };
+                if narrow {
+                    ui.with_layout(layout, body);
+                } else {
+                    ui.horizontal_wrapped(body);
+                }
             }
             Stage::Silent => {
                 ui.add(egui::Label::new(RichText::new(msg!("window-blind-silent")).color(PAPER)).wrap());
