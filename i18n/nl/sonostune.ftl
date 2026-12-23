@@ -4109,7 +4109,7 @@ window-put-back-tip = Zet een back-upbestand terug. Je ziet eerst wat er zou ver
 window-backup-title = Kies de map voor de back-up
 window-put-back-title = Kies een back-upbestand
 # The first lines of the backup page on the computer: what a backup is.
-window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Je kiest zelf de map. Een back-up van een telefoon werkt hier, en andersom.
+window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Je kiest zelf de map. Een back-up van een ander apparaat werkt hier ook, en andersom.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
 window-language-auto = taal van deze computer
@@ -4117,7 +4117,7 @@ window-language-auto = taal van deze computer
 window-language-restart = Bewaard. Sluit sonostune en open het opnieuw om het in het { $language } te lezen.
 window-language-restart-auto = Bewaard. Sluit sonostune en open het opnieuw om de taal van deze computer te gebruiken.
 # The line on the language page of the computer's window.
-window-language-hint = Kies de taal. Die gaat in de volgende keer dat je sonostune start.
+window-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start.
 window-restore-title = Dit terugzetten?
 window-restore-yes = terugzetten
 window-restore-no = annuleren
@@ -5451,8 +5451,13 @@ window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende
 # The check page on the phone when the check did not finish.
 window-phone-check-failed = De controle is niet afgerond. Ga terug en open Controleer mijn systeem opnieuw.
 
-# The line over the report on the check page of the phone.
-window-phone-check-hint = Dit is wat er gekopieerd zou worden. Er verlaat niets deze telefoon totdat je "verslag kopiëren" kiest.
+# The line over the report on the check page.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-check-hint = { $device ->
+    [computer] Dit is wat er gekopieerd zou worden. Er verlaat niets deze computer totdat je "verslag kopiëren" kiest.
+    [tablet] Dit is wat er gekopieerd zou worden. Er verlaat niets deze tablet totdat je "verslag kopiëren" kiest.
+   *[phone] Dit is wat er gekopieerd zou worden. Er verlaat niets deze telefoon totdat je "verslag kopiëren" kiest.
+  }
 
 # The first line of the say something page on the phone: this plays out loud. { $room } is the name of the room.
 window-phone-say-loud-here = Dit speelt hardop in { $room }.
@@ -5467,7 +5472,12 @@ window-phone-say-hint = Typ wat de speaker moet zeggen. Er speelt niets totdat j
 window-phone-say-where = waar
 
 # The say something page on a device that has no voice to read a message with.
-window-phone-say-no-voice = Deze telefoon heeft geen stem om een bericht mee voor te lezen. Installeer een tekst-naar-spraak-app uit je appwinkel (Spraakservices van Google is een bekende), dan werkt deze pagina. Hier speelt of verandert niets.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-say-no-voice = { $device ->
+    [computer] Deze computer heeft geen stemprogramma dat sonostune kan gebruiken, dus "zeg het" blijft uit. Neem je bericht op als geluidsbestand en kies "speel een geluid af" om het af te spelen. Er wordt niets afgespeeld of veranderd totdat je dat doet.
+    [tablet] Deze tablet heeft geen stem om een bericht mee voor te lezen. Installeer een tekst-naar-spraak-app uit je appwinkel (Spraakservices van Google is een bekende), dan werkt deze pagina. Hier speelt of verandert niets.
+   *[phone] Deze telefoon heeft geen stem om een bericht mee voor te lezen. Installeer een tekst-naar-spraak-app uit je appwinkel (Spraakservices van Google is een bekende), dan werkt deze pagina. Hier speelt of verandert niets.
+  }
 
 # The seats page and the blind test page in the demo, which has no measurements and plays no test.
 window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test. Met een echte speaker staan ze hier.

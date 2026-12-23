@@ -224,7 +224,9 @@ impl Session {
         let at = kept.as_ref().and_then(|k| shown.iter().position(|c| c == k)).map_or(0, |i| i + 1);
         ui.label(prose_sized(if computer { msg!("window-language-hint") } else { msg!("window-phone-language-hint") }, 12.0).color(MUTED));
         ui.add_space(8.0);
-        if let Some(i) = phone_widgets::choices(ui, &msg!("window-phone-language"), &options, at) {
+        // the computer's page has the title already: the choices are not named a second time (a screen reader still hears the name)
+        let picked = if computer { phone_widgets::choices_inline(ui, &msg!("window-phone-language"), &options, at) } else { phone_widgets::choices(ui, &msg!("window-phone-language"), &options, at) };
+        if let Some(i) = picked {
             let choice = i.checked_sub(1).map(|k| shown[k].clone());
             if i != at {
                 // on the phone, following the language means the phone's own
