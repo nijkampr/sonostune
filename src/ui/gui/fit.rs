@@ -2669,6 +2669,68 @@ fn the_backup_question_goes() {
     assert_eq!(session_of(&mut app).restore_stopper_for_test(), stopper, "no restore was started: a yes was not taken");
 }
 
+#[test]
+fn a_restore_question_in_a_narrow_computer_window_is_the_windows_own_and_can_be_answered() {
+    in_a_copy_of_the_program("a_restore_question_in_a_narrow_computer_window_is_the_windows_own_and_can_be_answered", || the_restore_question_is_asked_once(false));
+}
+
+#[test]
+fn a_restore_question_on_a_phone_with_a_file_picker_is_on_its_page_and_can_be_answered() {
+    in_a_copy_of_the_program("a_restore_question_on_a_phone_with_a_file_picker_is_on_its_page_and_can_be_answered", || the_restore_question_is_asked_once(true));
+}
+
+/// With the phone's file picker the question is on the Backup page (the phone's words), without it in a window over the computer's, whatever the
+/// width: in both it is there once, and No drops it and Yes starts the restore.
+fn the_restore_question_is_asked_once(picker: bool) {
+    if picker {
+        crate::app::phone_backup::install(std::sync::Arc::new(crate::app::fakes::FakePhoneFiles::default()));
+    }
+    let (_ctx, mut app) = more_app(Screen::Backup);
+    let window = seen_window();
+    // a phone is 400 wide; a computer window under 600 draws the phone's layout too
+    let width = if picker { 400.0 } else { 500.0 };
+    let frame_with = |app: &mut super::App, events: Vec<egui::Event>| window.frame_in(width, 860.0, events, &mut |ui| app.draw(ui));
+    let until = Instant::now() + Duration::from_secs(30);
+    while !session_of(&mut app).has_read() {
+        assert!(Instant::now() < until, "the demo's room was not read within 30 seconds");
+        frame_with(&mut app, vec![]);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (page_yes, page_no, window_yes, window_no) = (msg!("window-phone-backup-yes"), msg!("window-phone-backup-no"), msg!("window-restore-yes"), msg!("window-restore-no"));
+    let (yes, no, other_yes) = if picker { (&page_yes, &page_no, &window_yes) } else { (&window_yes, &window_no, &page_yes) };
+    let count = |frame: &narrow::Frame, name: &str| frame.nodes.iter().filter(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name))).count();
+    let ask = |app: &mut super::App| {
+        session_of(app).pretend_question();
+        let mut frame = frame_with(app, vec![]);
+        for _ in 0..3 {
+            frame = frame_with(app, vec![]);
+        }
+        frame
+    };
+    let press = |app: &mut super::App, frame: &narrow::Frame, name: &str| {
+        let at = named_or_case(frame, name).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).unwrap_or_else(|| panic!("no {name:?}: {}", frame.text));
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            frame_with(app, events);
+        }
+        frame_with(app, vec![])
+    };
+    let stopper = session_of(&mut app).restore_stopper_for_test();
+    let frame = ask(&mut app);
+    assert!(session_of(&mut app).question_up_for_test(), "picker {picker}: the question is up");
+    assert_eq!((count(&frame, yes), count(&frame, no), count(&frame, other_yes)), (1, 1, 0), "picker {picker}: the question is there once, in its own place: {}", frame.text);
+    // No drops it and starts nothing
+    press(&mut app, &frame, no);
+    assert!(!session_of(&mut app).question_up_for_test(), "picker {picker}: No drops the question");
+    assert_eq!(session_of(&mut app).restore_stopper_for_test(), stopper, "picker {picker}: No started a restore");
+    // Yes starts the restore
+    let frame = ask(&mut app);
+    assert_eq!(count(&frame, yes), 1, "picker {picker}: asked again: {}", frame.text);
+    press(&mut app, &frame, yes);
+    assert!(!session_of(&mut app).question_up_for_test(), "picker {picker}: Yes closes the question");
+    assert_ne!(session_of(&mut app).restore_stopper_for_test(), stopper, "picker {picker}: Yes did not start the restore");
+}
+
 /// The control with this name, whatever the case (the page draws its buttons in capitals).
 fn named_or_case<'a>(frame: &'a narrow::Frame, name: &str) -> Option<&'a egui::accesskit::Node> {
     frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)))
