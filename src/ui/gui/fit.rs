@@ -3876,7 +3876,7 @@ mod desk {
                     for (size, looks, announcing) in [((1000.0, 560.0, 1.0), vec!["longplayer"], true), ((1000.0, 560.0, 1.0), vec!["longplayer"], false), ((1000.0, 560.0, 1.0), vec![], false), ((900.0, 560.0, 1.0), vec!["longplayer"], true), ((1000.0, 720.0, 1.0), vec!["longplayer"], true)] {
                         let (window, points) = window_for(size);
                         {
-                            let mut s = session_of(&mut app);
+                            let s = session_of(&mut app);
                             s.pretend_saved(&own_refs);
                             s.pretend_looks(&looks);
                             s.pretend_announcing(announcing);
