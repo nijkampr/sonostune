@@ -379,11 +379,9 @@ impl Strip {
         if self.seen.back() {
             let _ = self.wake.send(());
         }
-        let (mut reads, gone) = super::take_all(&self.now_rx);
+        let (reads, gone) = super::take_all(&self.now_rx);
         #[cfg(test)]
-        if self.pretended {
-            reads.retain(|r| r.is_err());
-        }
+        let reads: Vec<_> = reads.into_iter().filter(|r| !self.pretended || r.is_err()).collect();
         let crashed = gone && !std::mem::replace(&mut self.ended, true);
         for r in reads {
             match r {

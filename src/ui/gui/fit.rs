@@ -4334,7 +4334,14 @@ mod desk {
             (Tab::Sleep, vec!["15 min".into(), msg!("window-phone-sleep-fade")]),
             (Tab::Automatic, vec![msg!("window-section-auto")]),
             (Tab::Rooms, vec![msg!("window-rooms-tab-alone")]),
-            (Tab::More, vec![msg!("window-section-measure"), msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")]),
+            (Tab::More, {
+                // (the measure row is there only in a build that can measure)
+                #[cfg_attr(not(feature = "measure"), allow(unused_mut))]
+                let mut more = vec![msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")];
+                #[cfg(feature = "measure")]
+                more.insert(0, msg!("window-section-measure"));
+                more
+            }),
         ]
     }
 
