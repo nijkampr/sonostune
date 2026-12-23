@@ -393,6 +393,14 @@ fn good_url(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name is not looked up in a test (a lookup goes out to the network), with or without SONOSTUNE_NO_NETWORK.
+    #[test]
+    fn a_test_does_not_look_a_name_up() {
+        let started = std::time::Instant::now();
+        assert!(!resolves_to("example.org", "93.184.216.34", Duration::from_secs(5)));
+        assert!(started.elapsed() < Duration::from_millis(200), "a lookup was made: {:?}", started.elapsed());
+    }
     use crate::adapters::upnp::xml::escape;
     use crate::domain::musicserver::Node;
 

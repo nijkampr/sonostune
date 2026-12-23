@@ -105,10 +105,14 @@ pub fn speaker_ip(speaker: &str) -> R<IpAddr> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     Ok(match host.parse() {
         Ok(ip) => ip,
-        Err(_) => std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
-            .next()
-            .ok_or_else(|| msg!("net-cant-find", host = host))?
-            .ip(),
+        Err(_) => {
+            // (in a test a name is looked up for no one but this computer)
+            crate::adapters::demo::refuse_off_computer(host)?;
+            std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
+                .next()
+                .ok_or_else(|| msg!("net-cant-find", host = host))?
+                .ip()
+        }
     })
 }
 

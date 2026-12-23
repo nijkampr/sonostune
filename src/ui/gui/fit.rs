@@ -4698,17 +4698,63 @@ mod desk {
         });
     }
 
-    /// The page moves for the line under every tab only when that line takes room: a window made shorter step by step, or a player that grows,
-    /// leaves the page at its top. When the line comes, the page moves up for it; when the line goes, the page goes back to where it was, unless
-    /// the person scrolled in between.
+    const SHORT_LINE: &str = "Saved the sound.";
+    const LONG_LINE: &str = "Saved the sound as a profile of your own, so you can find it again with a name that is long enough to wrap onto a second and a third line in a narrow window";
+
+    /// Where the tabs end: the page starts there.
+    fn page_top(frame: &narrow::Frame) -> f32 {
+        frame.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max)
+    }
+
+    /// Where the line under the tabs starts (its words, and a little above them), or None when there is no such line.
+    fn line_top(frame: &narrow::Frame, said: &str) -> Option<f32> {
+        frame.words.iter().filter(|(_, t)| t.starts_with(&said[..16])).map(|(r, _)| r.top() - 6.0).reduce(f32::max)
+    }
+
+    /// The lowest control of the page that is wholly in the window (not under the player, to the right of the column).
+    fn lowest_control(frame: &narrow::Frame, points: (f32, f32)) -> Option<egui::Rect> {
+        let left = if points.0 >= super::super::desktop::COLUMN_FROM { super::super::desktop::COLUMN } else { 0.0 };
+        let top = page_top(frame);
+        frame.pressable.iter().filter(|r| r.top() >= top - 0.5 && r.left() >= left - 0.5 && r.width() > 14.0 && r.bottom() <= points.1 + 0.5).max_by(|a, b| a.bottom().total_cmp(&b.bottom())).copied()
+    }
+
+    /// The page scrolled as far as it goes, with the wheel.
+    /// A second of frames, for what eases in.
+    fn settle(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32)) {
+        for _ in 0..30 {
+            window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+        }
+    }
+
+    fn to_the_end(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32)) {
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+        // over the page itself: right of the column, between the tabs and the bottom
+        let left = if points.0 >= super::super::desktop::COLUMN_FROM { super::super::desktop::COLUMN } else { 0.0 };
+        let over = egui::pos2((points.0 + left) / 2.0, (page_top(&draw(window, app, points, vec![])) + points.1) / 2.0);
+        window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(over)], &mut |ui| app.draw(ui));
+        window.frame_in(points.0, points.1, vec![wheel], &mut |ui| app.draw(ui));
+        // (the wheel drains over a few dozen frames, and the page coasts on after it: wait until it has stopped)
+        let mut still = 0;
+        let mut was = -1.0;
+        for _ in 0..600 {
+            draw(window, app, points, vec![]);
+            let now = session_of(app).scrolled_to();
+            still = if (now - was).abs() < 0.001 && window.context().input(|i| i.smooth_scroll_delta == egui::Vec2::ZERO) { still + 1 } else { 0 };
+            if still >= 3 {
+                break;
+            }
+            was = now;
+        }
+    }
+
+    /// The page moves for the line under every tab only when that line takes room: a window made shorter step by step leaves the page at its top.
     #[test]
-    fn the_page_moves_for_the_status_line_and_only_for_it_and_goes_back() {
-        in_a_copy_of_the_program("desk::the_page_moves_for_the_status_line_and_only_for_it_and_goes_back", || {
+    fn a_window_made_shorter_leaves_the_page_at_its_top() {
+        in_a_copy_of_the_program("desk::a_window_made_shorter_leaves_the_page_at_its_top", || {
             let ctx = egui::Context::default();
             let mut app = demo_app(&ctx);
             session_of(&mut app).open_tab(Tab::Sound);
-            let window = narrow::Window::sized(1.0);
-            window.context().set_zoom_factor(super::super::phone::layout_zoom_for(1.0));
+            let (window, _) = window_for((1000.0, 720.0, 1.0));
             let mut high = 1100.0;
             draw(&window, &mut app, (1000.0, high), vec![]);
             while high > 700.0 {
@@ -4720,28 +4766,129 @@ mod desk {
                 draw(&window, &mut app, (1000.0, up), vec![]);
                 assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "and at {up} high again");
             }
-            // the line comes in a short window: the page moves up, and goes back when the line goes
-            let points = (1000.0, 720.0);
+        });
+    }
+
+    /// A shorter line after a longer one leaves the page where it is, with the control the person used still in view.
+    #[test]
+    fn a_shorter_line_after_a_longer_one_moves_nothing_and_keeps_the_control_in_view() {
+        in_a_copy_of_the_program("desk::a_shorter_line_after_a_longer_one_moves_nothing_and_keeps_the_control_in_view", || {
+            for size in [(640.0, 560.0), (1000.0, 720.0)] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(Tab::Sound);
+                let (window, points) = window_for((size.0, size.1, 1.0));
+                draw(&window, &mut app, points, vec![]);
+                session_of(&mut app).pretend_status(LONG_LINE);
+                let long = draw(&window, &mut app, points, vec![]);
+                let above = (points.0, line_top(&long, LONG_LINE).unwrap());
+                let (at, used) = (session_of(&mut app).scrolled_to(), lowest_control(&long, above).expect("a control"));
+                session_of(&mut app).pretend_status(SHORT_LINE);
+                let short = draw(&window, &mut app, points, vec![]);
+                assert_eq!(session_of(&mut app).scrolled_to(), at, "{size:?}: a shorter line does not move the page");
+                let top = line_top(&short, SHORT_LINE).unwrap();
+                assert!(short.pressable.iter().any(|r| (r.left() - used.left()).abs() < 0.5 && (r.width() - used.width()).abs() < 0.5 && (r.height() - used.height()).abs() < 0.5 && r.bottom() <= top + 0.5 && r.top() >= page_top(&short) - 0.5), "{size:?}: the control is still in view above the short line");
+            }
+        });
+    }
+
+    /// When the lines are gone the page is where it was before the first one, from its top and from its end, also after a longer and a shorter
+    /// line came in turn; and a tab that was left while a line was up has its place back too.
+    #[test]
+    fn the_page_goes_back_to_where_it_was_when_the_lines_are_gone() {
+        in_a_copy_of_the_program("desk::the_page_goes_back_to_where_it_was_when_the_lines_are_gone", || {
+            for (size, at_end) in [((800.0, 600.0), true), ((800.0, 600.0), false), ((640.0, 560.0), true), ((640.0, 560.0), false)] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(Tab::More);
+                let (window, points) = window_for((size.0, size.1, 1.0));
+                draw(&window, &mut app, points, vec![]);
+                if at_end {
+                    to_the_end(&window, &mut app, points);
+                }
+                let before = session_of(&mut app).scrolled_to();
+                assert!(!at_end || before > 0.0, "{size:?}: the page has an end to go to");
+                for line in [LONG_LINE, SHORT_LINE, LONG_LINE, ""] {
+                    session_of(&mut app).pretend_status(line);
+                    draw(&window, &mut app, points, vec![]);
+                }
+                settle(&window, &mut app, points);
+                assert_eq!(session_of(&mut app).scrolled_to(), before, "{size:?} at end {at_end}: long, short, long, gone ends where it began");
+            }
+            // another tab while the line is up
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::More);
+            let (window, points) = window_for((800.0, 600.0, 1.0));
             draw(&window, &mut app, points, vec![]);
-            session_of(&mut app).pretend_status("Saved the sound.");
+            to_the_end(&window, &mut app, points);
+            let before = session_of(&mut app).scrolled_to();
+            session_of(&mut app).pretend_status(LONG_LINE);
             draw(&window, &mut app, points, vec![]);
-            let moved = session_of(&mut app).scrolled_to();
-            assert!(moved > 0.0, "the page moved up for the line: {moved}");
+            session_of(&mut app).open_tab(Tab::Sound);
+            draw(&window, &mut app, points, vec![]);
             session_of(&mut app).pretend_status("");
             draw(&window, &mut app, points, vec![]);
-            assert_eq!(session_of(&mut app).scrolled_to(), 0.0, "the line went and the page is where it was");
-            // the person scrolled while the line was there: the page stays where they left it
-            session_of(&mut app).pretend_status("Saved the sound.");
+            session_of(&mut app).open_tab(Tab::More);
+            settle(&window, &mut app, points);
+            assert_eq!(session_of(&mut app).scrolled_to(), before, "a tab left while the line was up has its place back when the line is gone");
+        });
+    }
+
+    /// The player beside the page has controls low in the window; they are not the page's. When the line comes the page moves by what its own
+    /// lowest control needs to stay above the line, and no more.
+    #[test]
+    fn a_control_of_the_player_beside_the_page_does_not_move_the_page() {
+        in_a_copy_of_the_program("desk::a_control_of_the_player_beside_the_page_does_not_move_the_page", || {
+            for tab in [Tab::Sound, Tab::Alarms, Tab::Sleep, Tab::Rooms, Tab::More] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).open_tab(tab);
+                let (window, points) = window_for((1000.0, 720.0, 1.0));
+                let mut before = draw(&window, &mut app, points, vec![]);
+                for _ in 0..6 {
+                    before = draw(&window, &mut app, points, vec![]);
+                }
+                let column = super::super::desktop::COLUMN;
+                let top = page_top(&before);
+                let lowest = before.pressable.iter().filter(|r| r.left() >= column - 0.5 && r.top() >= top - 0.5 && r.bottom() <= points.1 + 0.5 && r.width() > 14.0).map(|r| r.bottom()).fold(0.0, f32::max);
+                let beside = before.pressable.iter().filter(|r| r.right() <= column + 0.5 && r.bottom() <= points.1 + 0.5).map(|r| r.bottom()).fold(0.0, f32::max);
+                session_of(&mut app).pretend_status(SHORT_LINE);
+                let mut frame = draw(&window, &mut app, points, vec![]);
+                for _ in 0..4 {
+                    frame = draw(&window, &mut app, points, vec![]);
+                }
+                // (the line takes this much of the bottom of the window)
+                let taken = window.context().data(|d| d.get_temp::<[f32; 7]>(egui::Id::NULL.with(("desk-page-seen", tab as u8)))).unwrap()[3];
+                let needed = (lowest - (points.1 - taken) + 8.0).max(0.0);
+                let _ = &frame;
+                let moved = session_of(&mut app).scrolled_to();
+                assert!(moved <= needed + 1.0, "{tab:?}: the page moved {moved}, its own lowest control ({lowest}) needed {needed} (the player has one at {beside})");
+            }
+        });
+    }
+
+    /// The person scrolled while a line was up: the page stays where they left it when the line goes.
+    #[test]
+    fn a_scroll_by_the_person_is_kept_when_the_line_goes() {
+        in_a_copy_of_the_program("desk::a_scroll_by_the_person_is_kept_when_the_line_goes", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
             draw(&window, &mut app, points, vec![]);
-            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -20.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+            session_of(&mut app).pretend_status(LONG_LINE);
+            draw(&window, &mut app, points, vec![]);
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 30.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
             window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(egui::pos2(600.0, 400.0))], &mut |ui| app.draw(ui));
             window.frame_in(points.0, points.1, vec![wheel], &mut |ui| app.draw(ui));
-            let left = draw(&window, &mut app, points, vec![]);
-            let _ = left;
+            draw(&window, &mut app, points, vec![]);
             let by_hand = session_of(&mut app).scrolled_to();
             session_of(&mut app).pretend_status("");
             draw(&window, &mut app, points, vec![]);
-            assert_eq!(session_of(&mut app).scrolled_to(), by_hand, "the person's own scroll is left alone when the line goes");
+            // (the view grows when the line goes, so the end of the page may cut the place a little; it is not sent back to where the page was before the line)
+            let after = session_of(&mut app).scrolled_to();
+            assert!(after > 0.0 && after <= by_hand + 0.5, "the person's own place is left alone when the line goes: {after} after {by_hand}");
         });
     }
 
