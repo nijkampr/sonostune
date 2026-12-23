@@ -3803,7 +3803,7 @@ mod desk {
             (Tab::Sound, vec![msg!("window-undo"), msg!("window-ceiling"), msg!("window-section-eq"), msg!("window-section-modes"), msg!("window-section-profiles"), msg!("window-profiles-save"), msg!("window-hold-title")]),
             (Tab::Queue, vec![msg!("window-queue-empty-it-ask"), msg!("window-reload")]),
             (Tab::Favourites, vec![msg!("window-demo-no-music")]),
-            (Tab::Alarms, vec![msg!("window-section-alarms")]),
+            (Tab::Alarms, vec![msg!("window-alarm-add")]),
             (Tab::Sleep, vec!["15 min".into(), msg!("window-phone-sleep-fade")]),
             (Tab::Automatic, vec![msg!("window-section-auto")]),
             (Tab::Rooms, vec![msg!("window-rooms-tab-alone")]),

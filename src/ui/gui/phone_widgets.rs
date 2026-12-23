@@ -814,9 +814,14 @@ pub fn button_filled(ui: &mut egui::Ui, label: &str) -> Response {
 }
 
 fn button_looking(ui: &mut egui::Ui, label: &str, filled: bool) -> Response {
-    let width = ui.available_width();
+    let mut width = ui.available_width();
+    let touch = Size::here(ui).touch;
     let g = galley(ui, mono_sized(label, 13.0).color(if filled { INK } else { PAPER }), Some((width - 28.0).max(24.0)));
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::click());
+    // on the computer a button is as wide as its words need, not as wide as the page
+    if touch < TOUCH {
+        width = width.min(g.size().x + 28.0);
+    }
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, (g.size().y + 16.0).max(touch)), Sense::click());
     let painter = ui.painter();
     let (fill, stroke) = if filled {
         (if r.is_pointer_button_down_on() { MUTED } else { PAPER }, PAPER)

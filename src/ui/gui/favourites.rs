@@ -14,15 +14,12 @@ use std::thread;
 use eframe::egui;
 
 use super::panel::direct;
-use super::theme::{prose, prose_sized, mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, PAPER};
 use crate::app::favourites::{self, Started};
 use crate::app::queue::Replacing;
 use crate::domain::library::{Entry, Kind};
 use crate::domain::now::clean_text;
 use crate::i18n::msg;
-
-/// How many show before "show all".
-const SHORT: usize = 6;
 
 enum Job {
     Reload,
@@ -47,7 +44,6 @@ pub struct Favourites {
     ask: Option<(Box<Entry>, Replacing)>,
     /// The question about it on the phone.
     asking: super::profile_remove::Remove,
-    all: bool,
     /// The worker crashed and this was said.
     ended: bool,
 }
@@ -106,7 +102,7 @@ impl Favourites {
                 ctx.request_repaint();
             }
         });
-        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), all: false, ended: false }
+        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false }
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
@@ -223,61 +219,6 @@ impl Favourites {
                 }
             }
         }
-    }
-
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-favourites"), Some(mono(msg!("window-favourites-source"))));
-        if let Some(p) = &self.problem {
-            ui.label(prose_sized(msg!("window-favourites-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
-            if toggle(ui, &msg!("window-try-again"), false).clicked() {
-                let _ = self.job_tx.send(Job::Reload);
-            }
-        }
-        let Some(list) = &self.list else {
-            if self.problem.is_none() {
-                ui.label(mono(msg!("window-favourites-reading")));
-            }
-            return;
-        };
-        if list.is_empty() {
-            ui.label(mono(msg!("window-favourites-none")));
-            ui.label(prose_sized(msg!("window-favourites-none-hint"), 12.0).color(MUTED));
-        }
-        let shown = if self.all { list.len() } else { SHORT.min(list.len()) };
-        let mut play = None;
-        for e in &list[..shown] {
-            ui.horizontal(|ui| {
-                if toggle(ui, &msg!("window-play"), false).on_hover_text(msg!("window-play-tip", title = clean_text(&e.title))).clicked() {
-                    play = Some(e.clone());
-                }
-                ui.add(egui::Label::new(mono(clean_text(&e.title)).color(PAPER)).truncate());
-                ui.label(mono_sized(e.kind.label(), 10.0).color(MUTED));
-            });
-        }
-        let mut agreed = None;
-        if let Some((e, r)) = &self.ask {
-            ui.add_space(4.0);
-            ui.label(prose(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(&e.title))).color(ACCENT));
-            ui.horizontal(|ui| {
-                if primary(ui, &msg!("window-replace-and-play"), false).clicked() {
-                    agreed = Some(true);
-                }
-                if toggle(ui, &msg!("window-keep-queue"), false).clicked() {
-                    agreed = Some(false);
-                }
-            });
-        }
-        ui.horizontal(|ui| {
-            let count = list.len() as i64;
-            let more = if self.all { msg!("window-show-fewer") } else { msg!("window-show-all", count = count) };
-            if list.len() > SHORT && toggle(ui, &more, false).clicked() {
-                self.all = !self.all;
-            }
-            if toggle(ui, &msg!("window-reload"), false).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
-                let _ = self.job_tx.send(Job::Reload);
-            }
-        });
-        self.answer(agreed, play);
     }
 }
 

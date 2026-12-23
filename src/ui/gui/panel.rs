@@ -3073,11 +3073,12 @@ impl Session {
                     ui.add_space(8.0);
                     ui.label(prose(msg!("window-demo-no-music")));
                 } else {
-                    self.favourites.ui(ui);
+                    let room = clean_text(&self.sp.player().room);
+                    super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.favourites.phone_ui(ui, &room));
                 }
             }
             Tab::Alarms => {
-                if let Some(m) = self.alarms.ui(ui) {
+                if let Some(m) = super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.alarms.phone_ui(ui)) {
                     self.status = Some(Status::action(m));
                 }
             }

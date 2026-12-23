@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::theme::{prose, prose_sized, mono, mono_sized, primary, folded, toggle, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, MUTED, PAPER};
 use crate::app::alarms::{self, Listing};
 use crate::app::fade::{Pace, Waiting};
 use crate::app::favourites;
@@ -71,8 +71,6 @@ pub struct Alarms {
     days: usize,
     /// The other rooms that ring with the new alarm, by name.
     with: Vec<String>,
-    /// The alarm whose remove button was pressed once.
-    confirm: Option<String>,
     /// A picture asked the question once (see for_a_picture).
     picture_asked: bool,
     /// The add row's choice to start soft.
@@ -254,7 +252,7 @@ impl Alarms {
                 }
             }
         });
-        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), confirm: None, picture_asked: false, soft: false, climb: climbing, removing: Default::default() }
+        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), picture_asked: false, soft: false, climb: climbing, removing: Default::default() }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
@@ -357,7 +355,7 @@ impl Alarms {
         w::group_label(ui, &msg!("window-phone-alarm-new"));
         w::field_label(ui, &msg!("window-phone-alarm-time"));
         let wide = ui.available_width();
-        ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, super::phone::TOUCH)));
+        ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, w::Size::here(ui).touch)));
         ui.add_space(8.0);
         let days: Vec<String> = presets.iter().map(|p| p.words()).collect();
         if let Some(i) = w::choices(ui, &msg!("window-phone-alarm-days"), &days, self.days) {
@@ -438,118 +436,6 @@ impl Alarms {
         self.removing.close();
     }
 
-    /// Draws the section. Returns a sentence for the status line when what was typed can't be used.
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Result<String, String>> {
-        if !folded(ui, "alarms", &msg!("window-section-alarms"), None) {
-            return None;
-        }
-        // only a part that is open is on the screen: the worker reads for it then
-        self.shown.drawn();
-        if let Some(p) = &self.problem {
-            ui.label(prose_sized(msg!("window-alarms-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
-        }
-        let Some(listing) = self.listing.clone() else {
-            if self.problem.is_none() {
-                ui.label(mono(msg!("window-alarms-reading")));
-            }
-            return None;
-        };
-        let mut job = None;
-        if listing.rows.is_empty() {
-            ui.label(mono(msg!("window-alarms-none")));
-        }
-        for r in &listing.rows {
-            let a = &r.alarm;
-            ui.horizontal(|ui| {
-                let on = a.enabled;
-                if toggle(ui, &if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, on).on_hover_text(if on { msg!("window-alarm-turn-off-tip") } else { msg!("window-alarm-turn-on-tip") }).clicked() {
-                    job = Some(Job::Set(a.id.clone(), !on));
-                }
-                ui.label(mono(a.time_words()).color(if on { PAPER } else { MUTED }));
-                ui.label(mono_sized(a.days().words(), 10.5).color(if on { PAPER } else { MUTED }));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.confirm.as_deref() == Some(a.id.as_str()) {
-                        if toggle(ui, &msg!("window-alarm-keep"), false).clicked() {
-                            self.confirm = None;
-                        }
-                        if primary(ui, &msg!("window-alarm-yes-remove"), false).clicked() {
-                            job = Some(Job::Remove(a.id.clone()));
-                            self.confirm = None;
-                        }
-                    } else if toggle(ui, &msg!("window-alarm-remove"), false).on_hover_text(msg!("window-alarm-remove-tip")).clicked() {
-                        self.confirm = Some(a.id.clone());
-                    }
-                });
-            });
-            ui.label(prose_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 12.0).color(MUTED));
-            if let Some(also) = also_in(r) {
-                ui.label(prose_sized(also, 12.0).color(MUTED));
-            }
-            ui.add_space(4.0);
-        }
-        if listing.unreadable > 0 {
-            ui.label(prose_sized(unreadable_note(listing.unreadable), 12.0).color(MUTED));
-        }
-
-        let mut said = None;
-        let presets = Recurrence::presets();
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            super::theme::time_box(ui, &mut self.time, "07:30");
-            egui::ComboBox::from_id_salt("alarm_days").selected_text(mono_sized(presets[self.days].words(), 11.0)).show_ui(ui, |ui| {
-                for (i, p) in presets.iter().enumerate() {
-                    ui.selectable_value(&mut self.days, i, p.words());
-                }
-            });
-            if !self.favourites.is_empty() {
-                let shown = |i: usize| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&self.favourites[i - 1]) };
-                let picked = egui::ComboBox::from_id_salt("alarm_music").width(150.0).selected_text(mono_sized(shown(self.music), 11.0)).show_ui(ui, |ui| {
-                    for i in 0..=self.favourites.len() {
-                        ui.selectable_value(&mut self.music, i, shown(i));
-                    }
-                });
-                // the box is narrow: the whole title is on hover
-                picked.response.on_hover_text(shown(self.music));
-            }
-            // another room can only ring with an alarm that repeats, so the choice is not there for "once"
-            if !listing.rooms.is_empty() && presets[self.days] != Recurrence::Once {
-              // a soft start and other rooms don't go together yet: one is off while the other is on
-              let rooms_menu = ui.add_enabled_ui(!self.soft, |ui| {
-                let shown = if self.with.is_empty() { msg!("window-alarm-with-none") } else { msg!("window-alarm-with-picked", rooms = list_comma(&self.with.iter().map(|w| clean_text(w)).collect::<Vec<_>>())) };
-                let picked = egui::ComboBox::from_id_salt("alarm_with").width(150.0).selected_text(mono_sized(shown, 11.0)).show_ui(ui, |ui| {
-                    for room in &listing.rooms {
-                        let mut on = self.with.contains(room);
-                        if ui.checkbox(&mut on, super::theme::checkbox_text(clean_text(room))).changed() {
-                            if on {
-                                self.with.push(room.clone());
-                            } else {
-                                self.with.retain(|w| w != room);
-                            }
-                        }
-                    }
-                });
-                picked.response.on_hover_text(msg!("window-alarm-with-tip"));
-              });
-              rooms_menu.response.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
-            }
-            if primary(ui, &msg!("window-alarm-add"), false).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
-                match self.add_job(&presets) {
-                    Ok(j) => job = Some(j),
-                    Err(e) => said = Some(Err(e)),
-                }
-            }
-        });
-        let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
-        ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, super::theme::checkbox_text(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH))))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
-        if self.soft {
-            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
-        }
-        ui.label(prose_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 12.0).color(MUTED));
-        if let Some(j) = job {
-            let _ = self.job_tx.send(j);
-        }
-        said
-    }
 }
 
 /// The line under an alarm that rings in other rooms too, or nothing.
