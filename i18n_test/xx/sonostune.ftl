@@ -4113,6 +4113,8 @@ window-put-back = xx: restore a backup
 window-put-back-tip = xx: Put a backup file back. You see what would change first, and nothing changes until you say yes.
 window-backup-title = xx: Pick the folder for the backup
 window-put-back-title = xx: Pick a backup file
+# The first lines of the backup page on the computer: what a backup is.
+window-backup-computer-intro = xx: A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You pick the folder. A backup made on a phone works here, and the other way round.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
 window-language = xx: language
@@ -4121,6 +4123,8 @@ window-language-auto-tip = xx: Use the language this computer is set to. If you 
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = xx: Saved. Close sonostune and open it again to read it in { $language }.
 window-language-restart-auto = xx: Saved. Close sonostune and open it again to use the language of this computer.
+# The line on the language page of the computer's window.
+window-language-hint = xx: Pick the language. It takes effect the next time sonostune starts.
 window-restore-title = xx: Put this back?
 window-restore-yes = xx: put back
 window-restore-no = xx: cancel

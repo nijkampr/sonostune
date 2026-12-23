@@ -83,6 +83,21 @@ impl Tab {
         }
     }
 
+    /// The first page of this tab, as the phone's navigation knows it: the pages under More (and the page that is open there) are what `nav`
+    /// says while this tab is open, so the checks that ask which page is showing (the Backup page's question) are right on a tablet too.
+    pub fn screen(self) -> Screen {
+        match self {
+            Tab::Sound => Screen::Sound,
+            Tab::Queue => Screen::Queue,
+            Tab::Favourites => Screen::Favourites,
+            Tab::Alarms => Screen::Alarms,
+            Tab::Sleep => Screen::Sleep,
+            Tab::Automatic => Screen::Automatic,
+            Tab::Rooms => Screen::Rooms,
+            Tab::More => Screen::More,
+        }
+    }
+
     /// The tab a picture of a phone screen (`SONOSTUNE_SCREEN`) is a picture of here: what the phone has under More is on More.
     pub fn for_screen(screen: Screen) -> Tab {
         match screen {

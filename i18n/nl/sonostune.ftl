@@ -4118,6 +4118,8 @@ window-put-back = back-up terugzetten
 window-put-back-tip = Zet een back-upbestand terug. Je ziet eerst wat er zou veranderen en er verandert niets totdat je ja zegt.
 window-backup-title = Kies de map voor de back-up
 window-put-back-title = Kies een back-upbestand
+# The first lines of the backup page on the computer: what a backup is.
+window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Je kiest zelf de map. Een back-up van een telefoon werkt hier, en andersom.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
 window-language = taal
@@ -4126,6 +4128,8 @@ window-language-auto-tip = Gebruik de taal waarop deze computer is ingesteld. He
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = Bewaard. Sluit sonostune en open het opnieuw om het in het { $language } te lezen.
 window-language-restart-auto = Bewaard. Sluit sonostune en open het opnieuw om de taal van deze computer te gebruiken.
+# The line on the language page of the computer's window.
+window-language-hint = Kies de taal. Die gaat in de volgende keer dat je sonostune start.
 window-restore-title = Dit terugzetten?
 window-restore-yes = terugzetten
 window-restore-no = annuleren

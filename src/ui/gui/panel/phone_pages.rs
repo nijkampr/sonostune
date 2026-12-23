@@ -217,16 +217,18 @@ impl Session {
         let shown = crate::i18n::shipped();
         // a saved choice we don't have a file for counts as none: that is what the start does with it
         let kept = self.language_saved.clone().filter(|l| shown.contains(l));
-        let mut options = vec![msg!("window-phone-language-auto")];
+        // the computer's window speaks of the computer, a phone and a tablet of the phone
+        let computer = !cfg!(target_os = "android") && phone::shell_in(ui.ctx()) != Shell::Phone;
+        let mut options = vec![if computer { msg!("window-language-auto") } else { msg!("window-phone-language-auto") }];
         options.extend(shown.iter().map(|code| crate::i18n::name_of(code).to_string()));
         let at = kept.as_ref().and_then(|k| shown.iter().position(|c| c == k)).map_or(0, |i| i + 1);
-        ui.label(prose_sized(msg!("window-phone-language-hint"), 12.0).color(MUTED));
+        ui.label(prose_sized(if computer { msg!("window-language-hint") } else { msg!("window-phone-language-hint") }, 12.0).color(MUTED));
         ui.add_space(8.0);
         if let Some(i) = phone_widgets::choices(ui, &msg!("window-phone-language"), &options, at) {
             let choice = i.checked_sub(1).map(|k| shown[k].clone());
             if i != at {
                 // on the phone, following the language means the phone's own
-                let said = change_language(&self.settings, choice.as_deref()).map(|m| if choice.is_none() { msg!("window-phone-language-restart-auto") } else { m });
+                let said = change_language(&self.settings, choice.as_deref()).map(|m| if choice.is_none() { if computer { msg!("window-language-restart-auto") } else { msg!("window-phone-language-restart-auto") } } else { m });
                 if said.is_ok() {
                     self.language_saved = choice;
                 }

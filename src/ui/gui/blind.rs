@@ -15,7 +15,7 @@ use eframe::egui::{self, RichText};
 
 use super::room::{chosen_setting, default_pair, picks};
 use super::store;
-use super::theme::{prose, folded, mono, primary, set_open, toggle, ACCENT, ACCENT_DEEP, INK_2, PAPER};
+use super::theme::{prose, mono, primary, toggle, ACCENT, ACCENT_DEEP, INK_2, PAPER};
 use crate::app::blind::{self, Judge, Opts, Outcome};
 use crate::app::ports::{Device, Speaker, Store};
 use crate::domain::blind::{Answer, Label, DEFAULT_ROUNDS, MAX_ROUNDS, MIN_ROUNDS};
@@ -337,7 +337,6 @@ impl Blind {
         self.going = Some(Going { rx: say_rx, tx: reply_tx, cancel: cancel.clone(), stage: Stage::Between, log: msg!("window-blind-starting"), switching: false });
         self.result = None;
         self.confirm = false;
-        set_open(ctx, "blind", true);
         let (sp, ctx) = (sp.clone(), ctx.clone());
         thread::spawn(move || {
             crate::app::auto::wait_loop_end(loop_end);
@@ -346,27 +345,12 @@ impl Blind {
         });
     }
 
-    /// The box. `busy`: a measurement has the room, so a test can't start.
-    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
-        if !offered(crate::adapters::demo::active()) && !self.picture {
-            return;
-        }
-        // a test that is going, or a result that was not closed, keeps the part open
-        if (self.going.is_some() || self.result.is_some()) && !super::theme::is_open(ui.ctx(), "blind") {
-            set_open(ui.ctx(), "blind", true);
-        }
-        if !folded(ui, "blind", &msg!("window-section-blind"), Some(prose(msg!("window-blind-what")))) {
-            return;
-        }
-        self.body(ui, sp, st, busy);
-    }
-
     /// The computer's page while a test goes: the test itself (its round, its answers and its Stop), with no heading over it.
     pub fn running_ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
         self.body(ui, sp, st, false);
     }
 
-    /// The phone's page under its heading: what the test is for, then the same body as `ui`, always open. The demo says it has none.
+    /// The phone's page under its heading: what the test is for, then its body, always open. The demo says it has none.
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `blind` opens the question before a test, `blindround` is a test in its second
     /// round, with made-up data.
     pub fn for_a_picture(&mut self, looks: &[String]) {
@@ -1049,7 +1033,7 @@ mod tests {
 
     #[test]
     fn the_demo_has_no_blind_test_so_nothing_reaches_the_real_notes() {
-        // the demo is a process-wide switch, so the choice is tested on its own; Blind::ui returns at once when it is not offered
+        // the demo is a process-wide switch, so the choice is tested on its own; the blind page says so at once when it is not offered
         assert!(!offered(true) && offered(false));
     }
 
@@ -1060,14 +1044,13 @@ mod tests {
         let st = playing().state();
         let ctx = egui::Context::default();
         let draw = |b: &mut Blind, busy: bool| {
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| b.ui(ui, &sp, &st, busy));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| b.phone_ui(ui, &sp, &st, busy));
             out.textures_delta.clear();
         };
         let mut b = Blind::default();
         draw(&mut b, false);
         assert!(!b.confirm && !b.take_wanted(), "closed: nothing is asked and nothing starts");
         b.confirm = true;
-        set_open(&ctx, "blind", true);
         draw(&mut b, false);
         assert_eq!(b.rounds, FIVE, "the usual number of rounds is offered");
         assert!(b.chosen.is_some(), "a test that makes sense is ready, but not started");

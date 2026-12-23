@@ -614,8 +614,22 @@ fn wide() {
     // (the join button is on the Rooms tab)
     session_of(&mut app).open_tab(super::desktop::Tab::Rooms);
     session_of(&mut app).scroll_to(None);
-    let join = msg!("window-join");
+    let join = msg!("window-rooms-join");
     let join = join.trim_end_matches(['.', '…']).to_lowercase();
+    // (the page looks for the rooms: it has them after a few frames)
+    for _ in 0..4 {
+        session_of(&mut app).pretend_rooms(&["Kitchen", "Den"], &[]);
+        frame_of(&mut app, sides, vec![]);
+    }
+    // (the buttons are behind a tap on this room's own row)
+    let frame = frame_of(&mut app, sides, vec![]);
+    if let Some(b) = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.starts_with("Demo room"))).and_then(|n| n.bounds()) {
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+        }
+    }
     let frame = frame_of(&mut app, sides, vec![]);
     match frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.to_lowercase().starts_with(&join))).and_then(|n| n.bounds()) {
         Some(b) => {
@@ -625,10 +639,7 @@ fn wide() {
                 window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
             }
             let frame = window.frame_in(dp.0, dp.1, vec![], &mut |ui| app.draw(ui));
-            if !session_of(&mut app).question_open(window.context()) {
-                problems.push("the join button did not open its menu".to_string());
-            }
-            if !frame.nodes.iter().any(|n| n.label() == Some("Kitchen")) {
+            if !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.starts_with(&msg!("window-rooms-do-join", room = "Kitchen")))) {
                 problems.push("the join menu does not list the other rooms".to_string());
             }
             problems.extend(check("with the join menu open", &frame, sides));
@@ -4305,8 +4316,8 @@ mod desk {
             (Tab::Alarms, vec![msg!("window-alarm-add")]),
             (Tab::Sleep, vec!["15 min".into(), msg!("window-phone-sleep-fade")]),
             (Tab::Automatic, vec![msg!("window-section-auto")]),
-            (Tab::Rooms, vec![msg!("window-rooms-tab-alone")]),
-            (Tab::More, vec![msg!("window-section-measure"), msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")]),
+            (Tab::Rooms, vec![msg!("window-rooms-alone"), msg!("window-look-again")]),
+            (Tab::More, vec![Screen::Say.title(), Screen::Check.title(), Screen::Measure.title(), msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")]),
         ]
     }
 
@@ -4335,23 +4346,46 @@ mod desk {
         });
     }
 
+    /// The phone's Rooms page, on the Rooms tab: with other rooms it has the buttons to play together, leave the group and move the music, and
+    /// pause everywhere.
     #[test]
-    fn the_rooms_tab_has_join_move_and_line_in_when_there_are_other_rooms() {
-        in_a_copy_of_the_program("desk::the_rooms_tab_has_join_move_and_line_in_when_there_are_other_rooms", || {
+    fn the_rooms_tab_is_the_phones_rooms_page_with_its_buttons() {
+        in_a_copy_of_the_program("desk::the_rooms_tab_is_the_phones_rooms_page_with_its_buttons", || {
             let ctx = egui::Context::default();
             let mut app = demo_app(&ctx);
             let (window, points) = window_for((1000.0, 720.0, 1.0));
-            session_of(&mut app).pretend_rooms(&["Kitchen", "Den"], &["Den"]);
-            session_of(&mut app).open_tab(Tab::Rooms);
-            let frame = draw(&window, &mut app, points, vec![]);
-            let text = frame.text.to_lowercase();
-            for id in [msg!("window-join"), msg!("window-leave-group")] {
-                assert!(text.contains(&id.to_lowercase()), "{id:?} on the Rooms tab: {}", frame.text);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    session_of(&mut app).open_tab(Tab::Rooms);
+                    let mut frame = draw(&window, &mut app, points, vec![]);
+                    for _ in 0..4 {
+                        session_of(&mut app).pretend_rooms(&["Kitchen", "Den"], &["Den"]);
+                        frame = draw(&window, &mut app, points, vec![]);
+                    }
+                    // (the buttons are behind a tap on this room's own row)
+                    let row = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.starts_with("Demo room"))).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+                    // (the first language opens them, the second finds them open)
+                    if let (Some(at), false) = (row, frame.text.contains(&msg!("window-rooms-join"))) {
+                        frame = tap_at(&window, &mut app, points, at);
+                    }
+                    for _ in 0..2 {
+                        session_of(&mut app).pretend_rooms(&["Kitchen", "Den"], &["Den"]);
+                        frame = draw(&window, &mut app, points, vec![]);
+                    }
+                    let text = frame.text.to_lowercase();
+                    for id in [msg!("window-rooms-join"), msg!("window-rooms-leave"), msg!("window-rooms-pause-all"), msg!("window-section-volume")] {
+                        if !text.contains(&id.to_lowercase()) {
+                            problems.push(format!("{language}: {id:?} on the Rooms tab: {}", frame.text.replace('\n', " | ")));
+                        }
+                    }
+                });
             }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
         });
     }
 
-    /// On a real speaker (not the demo) the Rooms tab has "Pause everywhere" too: with one room it still says there is no other room.
+    /// On a real speaker (not the demo) the Rooms tab has Pause everywhere too, and when the rooms could not be read it says so and offers a new look.
     #[test]
     fn the_rooms_tab_with_one_room_says_so_beside_the_pause_everywhere_button() {
         in_a_copy_of_the_program("desk::the_rooms_tab_with_one_room_says_so_beside_the_pause_everywhere_button", || {
@@ -4362,9 +4396,12 @@ mod desk {
             assert!(!crate::adapters::demo::active());
             let (window, points) = window_for((1000.0, 720.0, 1.0));
             session_of(&mut app).open_tab(Tab::Rooms);
-            let frame = draw(&window, &mut app, points, vec![]);
+            let mut frame = draw(&window, &mut app, points, vec![]);
+            for _ in 0..4 {
+                frame = draw(&window, &mut app, points, vec![]);
+            }
             let text = frame.text.to_lowercase();
-            for id in [msg!("window-rooms-tab-alone"), msg!("window-pause-everywhere")] {
+            for id in [msg!("window-rooms-stale"), msg!("window-rooms-pause-all"), msg!("window-look-again")] {
                 assert!(text.contains(&id.to_lowercase()), "{id:?} on the Rooms tab: {}", frame.text);
             }
         });
@@ -4386,6 +4423,143 @@ mod desk {
             let entry = frame.words.iter().find(|(_, t)| *t == rooms).map(|(r, _)| r.center()).unwrap();
             tap_at(&window, &mut app, points, entry);
             assert_eq!(session_of(&mut app).desk_tab(), Tab::Rooms);
+        });
+    }
+
+    /// The centre of the control with this name (whatever its case), if it is in the frame.
+    fn named_at(frame: &narrow::Frame, name: &str) -> Option<egui::Pos2> {
+        frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name))).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+    }
+
+    /// More on the computer is the phone's list of pages (without the ones that are tabs), each page opens under the tab with a way back, and
+    /// Measure has its seats and blind test one page further, back to Measure.
+    #[test]
+    fn the_more_tab_lists_the_pages_and_each_opens_with_a_way_back() {
+        in_a_copy_of_the_program("desk::the_more_tab_lists_the_pages_and_each_opens_with_a_way_back", || {
+            let ctx = egui::Context::default();
+            // (not `demo_app`: the demo has no backup and no language to choose, and a real read is refused here, so the read is made up)
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            let (window, points) = window_for((1000.0, 900.0, 1.0));
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let mut pages = vec![Screen::Say, Screen::Language, Screen::Backup, Screen::Check];
+                    if cfg!(feature = "measure") {
+                        pages.push(Screen::Measure);
+                    }
+                    for page in pages {
+                        session_of(&mut app).open_tab(Tab::More);
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let Some(at) = named_at(&frame, &page.title()) else {
+                            problems.push(format!("{language}: More has no row {:?}: {}", page.title(), frame.text.replace('\n', " | ")));
+                            continue;
+                        };
+                        let frame = tap_at(&window, &mut app, points, at);
+                        if session_of(&mut app).screen() != page {
+                            problems.push(format!("{language}: the row {:?} opened {:?}", page.title(), session_of(&mut app).screen()));
+                        }
+                        if session_of(&mut app).desk_tab() != Tab::More {
+                            problems.push(format!("{language}: the page {page:?} left the More tab"));
+                        }
+                        // what only the computer's page has: the sound file for a message, the language in the computer's words, the two buttons of a backup
+                        let only_here = match page {
+                            Screen::Say => vec![msg!("window-announce-sound")],
+                            Screen::Language => vec![msg!("window-language-hint"), msg!("window-language-auto")],
+                            Screen::Backup => vec![msg!("window-backup-computer-intro"), msg!("window-backup"), msg!("window-put-back")],
+                            _ => vec![],
+                        };
+                        for word in only_here {
+                            if !frame.text.to_lowercase().contains(&word.to_lowercase()) {
+                                problems.push(format!("{language}: {page:?} has no {word:?}: {}", frame.text.replace('\n', " | ")));
+                            }
+                        }
+                        let Some(back) = named_at(&frame, &msg!("window-phone-back-to-more")) else {
+                            problems.push(format!("{language}: {page:?} has no way back: {}", frame.text.replace('\n', " | ")));
+                            continue;
+                        };
+                        tap_at(&window, &mut app, points, back);
+                        if session_of(&mut app).screen() != Screen::More {
+                            problems.push(format!("{language}: the way back from {page:?} did not go to More"));
+                        }
+                    }
+                    #[cfg(feature = "measure")]
+                    {
+                        // Measure opens the seats and the blind test, which go back to Measure
+                        for (page, name) in [(Screen::Seats, Screen::Seats.title()), (Screen::Blind, Screen::Blind.title())] {
+                            session_of(&mut app).open_screen(Screen::Measure);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let Some(at) = named_at(&frame, &name) else {
+                                problems.push(format!("{language}: Measure has no row {name:?}"));
+                                continue;
+                            };
+                            let frame = tap_at(&window, &mut app, points, at);
+                            if session_of(&mut app).screen() != page {
+                                problems.push(format!("{language}: the row {name:?} opened {:?}", session_of(&mut app).screen()));
+                            }
+                            match named_at(&frame, &msg!("window-phone-back-to-measure")) {
+                                Some(back) => {
+                                    tap_at(&window, &mut app, points, back);
+                                    if session_of(&mut app).screen() != Screen::Measure {
+                                        problems.push(format!("{language}: the way back from {page:?} did not go to Measure"));
+                                    }
+                                }
+                                None => problems.push(format!("{language}: {page:?} has no way back to Measure")),
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// An Android tablet has the computer's window and the phone's file picker: More offers the phone's Backup page, with its question; the
+    /// question is dropped when the person goes to another tab or leaves the app, and cannot be answered in the first frame back.
+    #[test]
+    fn on_a_tablet_the_backup_page_is_under_more_and_its_question_goes_when_the_page_or_the_app_is_left() {
+        in_a_copy_of_the_program("desk::on_a_tablet_the_backup_page_is_under_more_and_its_question_goes_when_the_page_or_the_app_is_left", || {
+            crate::app::phone_backup::install(Arc::new(crate::app::fakes::FakePhoneFiles::default()));
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            // (a tablet: 800 by 1280)
+            let (window, points) = window_for((800.0, 1280.0, 1.0));
+            let (yes, left, save) = (msg!("window-phone-backup-yes"), msg!("window-phone-backup-left"), msg!("window-phone-backup-save"));
+            session_of(&mut app).open_tab(Tab::More);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let at = named_at(&frame, &Screen::Backup.title()).expect("More has a Backup row on a tablet");
+            let frame = tap_at(&window, &mut app, points, at);
+            assert_eq!(session_of(&mut app).screen(), Screen::Backup);
+            assert!(named_at(&frame, &save).is_some(), "the phone's Backup page: {}", frame.text);
+            let stopper = session_of(&mut app).restore_stopper_for_test();
+            // the question is on the page (and not in a window over the tablet's window), with a yes that can be pressed
+            session_of(&mut app).pretend_question();
+            let mut frame = draw(&window, &mut app, points, vec![]);
+            for _ in 0..3 {
+                frame = draw(&window, &mut app, points, vec![]);
+            }
+            assert!(session_of(&mut app).question_up_for_test(), "the question stays while its page is open");
+            let yes_at = named_at(&frame, &yes).expect("the yes is on the page");
+            // another tab: it goes, and says so
+            let frame = tap_at(&window, &mut app, points, named_at(&frame, &Tab::Sound.name()).expect("the Sound tab"));
+            assert!(!session_of(&mut app).question_up_for_test(), "the question is dropped when the page is left: {}", frame.text);
+            assert_eq!(session_of(&mut app).status_for_test(), Some((left.clone(), true)));
+            // the person leaves the app and comes back: the first frame back has no question, so a tap on yes lands on nothing
+            session_of(&mut app).open_screen(Screen::Backup);
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).pretend_question();
+            for _ in 0..4 {
+                draw(&window, &mut app, points, vec![]);
+            }
+            assert!(session_of(&mut app).question_up_for_test());
+            crate::app::screen::set_on_screen(false);
+            crate::app::screen::set_on_screen(true);
+            let button = |pressed| egui::Event::PointerButton { pos: yes_at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(yes_at), button(true), button(false)], &mut |ui| app.draw(ui));
+            assert_eq!(session_of(&mut app).restore_stopper_for_test(), stopper, "a tap in the first frame after the app was left answered yes");
+            assert!(!session_of(&mut app).question_up_for_test(), "the question is dropped in the first frame after the app was left");
+            assert_eq!(session_of(&mut app).status_for_test(), Some((left, true)));
         });
     }
 
