@@ -3063,7 +3063,7 @@ impl Session {
                 self.held_while_announcing(ui, |p, ui| p.desk_limits(ui));
             }
             Tab::Queue => {
-                self.queue_panel.ui(ui);
+                super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.queue_panel.desk_list(ui));
                 if !demo {
                     self.history.ui(ui);
                 }

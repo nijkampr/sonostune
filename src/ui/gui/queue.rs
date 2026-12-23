@@ -16,7 +16,7 @@ use std::thread;
 
 use eframe::egui;
 
-use super::theme::{prose, prose_sized, mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose, prose_sized, mono, MUTED, PAPER};
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
@@ -218,9 +218,27 @@ impl QueuePanel {
 
     /// The rows, the question and the buttons under the heading.
     pub fn phone_list(&mut self, ui: &mut egui::Ui) {
+        self.list(ui, false);
+    }
+
+    /// The computer's Queue tab: the same rows and the same questions, and what stays on the computer: a track up or down in its open row, emptying
+    /// the queue (after a question) and saving it as a playlist.
+    pub fn desk_list(&mut self, ui: &mut egui::Ui) {
+        self.list(ui, true);
+    }
+
+    fn list(&mut self, ui: &mut egui::Ui, desk: bool) {
+        /// A button as wide as the page on the phone; on the computer a text action, which does not stretch across a wide page.
+        fn act(ui: &mut egui::Ui, desk: bool, label: &str) -> egui::Response {
+            if desk {
+                super::phone_widgets::text_action(ui, label)
+            } else {
+                super::phone_widgets::button(ui, label)
+            }
+        }
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
-            if super::phone_widgets::button(ui, &msg!("window-try-again")).clicked() {
+            if act(ui, desk, &msg!("window-try-again")).clicked() {
                 self.send(Job::Reload);
             }
         }
@@ -259,12 +277,26 @@ impl QueuePanel {
                     let buttons_top = ui.cursor().top();
                     // the song that plays is already playing: it only has Remove
                     if !playing {
-                        if super::phone_widgets::button(ui, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
+                        if act(ui, desk, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
                             job = Some(Job::Play(snap.clone(), n));
                         }
                         ui.add_space(4.0);
                     }
-                    let remove = super::phone_widgets::button(ui, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip"));
+                    if desk {
+                        if n > 1 {
+                            if act(ui, desk, &msg!("window-queue-up")).on_hover_text(msg!("window-queue-up-tip")).clicked() {
+                                job = Some(Job::Move(snap.clone(), n, n - 1));
+                            }
+                            ui.add_space(4.0);
+                        }
+                        if n < snap.tracks.len() {
+                            if act(ui, desk, &msg!("window-queue-down")).on_hover_text(msg!("window-queue-down-tip")).clicked() {
+                                job = Some(Job::Move(snap.clone(), n, n + 1));
+                            }
+                            ui.add_space(4.0);
+                        }
+                    }
+                    let remove = act(ui, desk, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip"));
                     // a screen reader hears which track it takes out (and the question's own Remove, which is the same word, has no such name)
                     let track = pq::label(t);
                     let about = msg!("window-profile-remove-tip", name = track.as_str());
@@ -289,8 +321,44 @@ impl QueuePanel {
                 }
             }
             ui.add_space(6.0);
-            if super::phone_widgets::button(ui, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
+            if act(ui, desk, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
                 job = Some(Job::Reload);
+            }
+            if desk && !snap.tracks.is_empty() {
+                ui.add_space(6.0);
+                if act(ui, desk, &msg!("window-queue-empty-it-ask")).clicked() {
+                    self.confirm_clear = !self.confirm_clear;
+                }
+                if self.confirm_clear {
+                    let ask = Emptying { room: snap.room.clone(), tracks: snap.tracks.len() };
+                    ui.add_space(4.0);
+                    ui.label(prose(ask.notice()).color(PAPER));
+                    ui.add_space(4.0);
+                    if super::phone_widgets::button_filled(ui, &msg!("window-queue-keep-it")).clicked() {
+                        self.confirm_clear = false;
+                    }
+                    ui.add_space(4.0);
+                    if act(ui, desk, &msg!("window-queue-empty-it")).clicked() {
+                        job = Some(Job::Clear(snap.room.clone()));
+                    }
+                }
+                ui.add_space(12.0);
+                ui.add(super::theme::line_edit(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width(ui.available_width()));
+                if super::phone_widgets::text_action(ui, &msg!("window-queue-save")).on_hover_text(msg!("window-queue-save-tip")).clicked() && !self.name.trim().is_empty() {
+                    job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), false));
+                }
+                if let Some(ask) = &self.taken {
+                    ui.add_space(4.0);
+                    ui.label(prose(ask).color(PAPER));
+                    ui.add_space(4.0);
+                    if super::phone_widgets::button_filled(ui, &msg!("window-cancel")).clicked() {
+                        self.taken = None;
+                    }
+                    ui.add_space(4.0);
+                    if act(ui, desk, &msg!("window-queue-save-another")).clicked() {
+                        job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), true));
+                    }
+                }
             }
         });
         // the question over the page: Remove is only sent when it is answered Remove
@@ -360,108 +428,6 @@ impl QueuePanel {
         if looks.iter().any(|l| l == "playing-row") && tracks > 0 && !self.picture_opened {
             self.picture_opened = true;
             self.open_row = Some(self.shown.as_ref().and_then(|s| s.snap.current).unwrap_or(1));
-        }
-    }
-
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
-        if !folded(ui, "queue", &msg!("window-section-queue"), self.shown.as_ref().map(|s| mono(&s.snap.room))) {
-            return;
-        }
-        if let Some(p) = &self.problem {
-            ui.label(prose_sized(msg!("window-queue-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
-            if toggle(ui, &msg!("window-try-again"), false).clicked() {
-                self.send(Job::Reload);
-            }
-        }
-        let Some(shown) = &self.shown else {
-            if self.problem.is_none() {
-                ui.label(mono(msg!("window-queue-reading")));
-            }
-            return;
-        };
-        let snap = shown.snap.clone();
-        if let Some(lead) = &shown.lead {
-            ui.label(prose_sized(lead, 12.0).color(MUTED));
-        }
-        let mut job = None;
-        ui.add_enabled_ui(!self.busy, |ui| {
-            if snap.tracks.is_empty() {
-                ui.label(mono(msg!("window-queue-empty")));
-                ui.label(prose_sized(msg!("window-queue-empty-hint"), 12.0).color(MUTED));
-            }
-            egui::ScrollArea::vertical().id_salt("queue_rows").max_height(240.0).show(ui, |ui| {
-                for (i, t) in snap.tracks.iter().enumerate() {
-                    let n = i + 1;
-                    ui.horizontal(|ui| {
-                        let playing = snap.current == Some(n);
-                        if toggle(ui, &msg!("window-play"), playing).on_hover_text(msg!("window-queue-play-tip")).clicked() {
-                            job = Some(Job::Play(snap.clone(), n));
-                        }
-                        if n > 1 && toggle(ui, &msg!("window-queue-up"), false).on_hover_text(msg!("window-queue-up-tip")).clicked() {
-                            job = Some(Job::Move(snap.clone(), n, n - 1));
-                        }
-                        if n < snap.tracks.len() && toggle(ui, &msg!("window-queue-down"), false).on_hover_text(msg!("window-queue-down-tip")).clicked() {
-                            job = Some(Job::Move(snap.clone(), n, n + 1));
-                        }
-                        if toggle(ui, &msg!("window-queue-remove"), false).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
-                            job = Some(Job::Remove(snap.clone(), n));
-                        }
-                        let text = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
-                        let line = if playing { mono(text).color(ACCENT) } else { mono(text).color(PAPER) };
-                        // the title is cut short to leave room for the length after it, which stays on the row
-                        let length = mono_sized(pq::length(t), 10.0).color(MUTED);
-                        let room = (ui.available_width() - super::theme::width_of(ui, length.clone()) - ui.spacing().item_spacing.x).max(40.0);
-                        ui.scope(|ui| {
-                            ui.set_max_width(room);
-                            ui.add(egui::Label::new(line).truncate());
-                        });
-                        ui.label(length);
-                    });
-                }
-            });
-            ui.horizontal(|ui| {
-                if toggle(ui, &msg!("window-reload"), false).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
-                    job = Some(Job::Reload);
-                }
-                if !snap.tracks.is_empty() && toggle(ui, &msg!("window-queue-empty-it-ask"), self.confirm_clear).clicked() {
-                    self.confirm_clear = !self.confirm_clear;
-                }
-            });
-            if self.confirm_clear {
-                let ask = Emptying { room: snap.room.clone(), tracks: snap.tracks.len() };
-                ui.label(prose(ask.notice()).color(ACCENT));
-                ui.horizontal(|ui| {
-                    if primary(ui, &msg!("window-queue-empty-it"), false).clicked() {
-                        job = Some(Job::Clear(snap.room.clone()));
-                    }
-                    if toggle(ui, &msg!("window-queue-keep-it"), false).clicked() {
-                        self.confirm_clear = false;
-                    }
-                });
-            }
-            if !snap.tracks.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add(super::theme::line_edit(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width(140.0_f32.max(super::theme::hint_room(ui, &msg!("window-queue-name-hint")))));
-                    let ready = !self.name.trim().is_empty();
-                    if ui.add_enabled(ready, egui::Button::new(mono(msg!("window-queue-save")))).on_hover_text(msg!("window-queue-save-tip")).clicked() {
-                        job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), false));
-                    }
-                });
-                if let Some(ask) = &self.taken {
-                    ui.label(prose(ask).color(ACCENT));
-                    ui.horizontal(|ui| {
-                        if primary(ui, &msg!("window-queue-save-another"), false).clicked() {
-                            job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), true));
-                        }
-                        if toggle(ui, &msg!("window-cancel"), false).clicked() {
-                            self.taken = None;
-                        }
-                    });
-                }
-            }
-        });
-        if let Some(j) = job {
-            self.send(j);
         }
     }
 }
@@ -729,6 +695,50 @@ mod tests {
         assert!(frame.text.contains(&msg!("window-phone-queue-empty")) && frame.text.contains(&msg!("window-phone-queue-empty-hint")), "{}", frame.text);
         // the hint does not send a phone to "queue a folder", which it has not got
         assert!(!msg!("window-phone-queue-empty-hint").contains("folder"));
+    }
+
+    /// The computer's tab: the phone's rows with what stays on the computer. Draw it, tap the word `word` if given, and say what was seen.
+    fn desk_frame(q: &mut QueuePanel, window: &narrow::Window, tap: Option<&str>) -> narrow::Frame {
+        let draw = |q: &mut QueuePanel, ui: &mut egui::Ui| crate::ui::gui::phone_widgets::Size::DESK.draw_with(ui, |ui| q.desk_list(ui));
+        let mut frame = window.frame(vec![], &mut |ui| draw(q, ui));
+        if let Some(word) = tap {
+            let at = frame.words.iter().rev().find(|(_, t)| t.eq_ignore_ascii_case(word)).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("no {word} in {}", frame.text));
+            window.tap(at, &mut |ui| draw(q, ui));
+            settle(q);
+            frame = window.frame(vec![], &mut |ui| draw(q, ui));
+        }
+        frame
+    }
+
+    #[test]
+    fn the_computer_has_up_down_empty_and_save_and_asks_before_it_removes_or_empties() {
+        let (sp, mut q) = read(4);
+        let window = narrow::Window::new();
+        let first = desk_frame(&mut q, &window, None);
+        for word in [msg!("window-queue-empty-it-ask"), msg!("window-queue-save"), msg!("window-reload")] {
+            assert!(first.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&word)), "{word} on the computer's queue: {}", first.text);
+        }
+        // a row that is open has Up and Down besides Play from here and Remove
+        let row = first.words.iter().find(|(_, t)| t.contains("Old 3") || t.contains('3')).map(|(r, _)| r.center()).expect("the third row");
+        window.tap(row, &mut |ui| crate::ui::gui::phone_widgets::Size::DESK.draw_with(ui, |ui| q.desk_list(ui)));
+        let opened = desk_frame(&mut q, &window, None);
+        for word in [msg!("window-phone-queue-play-here"), msg!("window-queue-up"), msg!("window-queue-down"), msg!("window-queue-remove")] {
+            assert!(opened.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&word)), "{word} in the open row: {}", opened.text);
+        }
+        // Up moves the track
+        let before = sp.queue_log().len();
+        desk_frame(&mut q, &window, Some(&msg!("window-queue-up")));
+        assert!(sp.queue_log().len() > before, "Up changed the queue: {:?}", sp.queue_log());
+        // emptying asks first and sends nothing until it is answered Empty
+        let before = sp.queue_log().len();
+        let asked = desk_frame(&mut q, &window, Some(&msg!("window-queue-empty-it-ask")));
+        assert_eq!(sp.queue_log().len(), before, "asking changes nothing");
+        assert!(asked.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-queue-keep-it"))), "the question has Keep: {}", asked.text);
+        desk_frame(&mut q, &window, Some(&msg!("window-queue-keep-it")));
+        assert_eq!(sp.queue_log().len(), before, "Keep changes nothing");
+        desk_frame(&mut q, &window, Some(&msg!("window-queue-empty-it-ask")));
+        desk_frame(&mut q, &window, Some(&msg!("window-queue-empty-it")));
+        assert!(sp.queue_log().len() > before, "Empty emptied it: {:?}", sp.queue_log());
     }
 
     #[test]

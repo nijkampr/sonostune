@@ -3801,7 +3801,7 @@ mod desk {
     fn capabilities() -> Vec<(Tab, Vec<String>)> {
         vec![
             (Tab::Sound, vec![msg!("window-undo"), msg!("window-ceiling"), msg!("window-section-eq"), msg!("window-section-modes"), msg!("window-section-profiles"), msg!("window-profiles-save"), msg!("window-hold-title")]),
-            (Tab::Queue, vec![msg!("window-section-queue")]),
+            (Tab::Queue, vec![msg!("window-queue-empty-it-ask"), msg!("window-reload")]),
             (Tab::Favourites, vec![msg!("window-demo-no-music")]),
             (Tab::Alarms, vec![msg!("window-section-alarms")]),
             (Tab::Sleep, vec!["15 min".into(), msg!("window-phone-sleep-fade")]),
