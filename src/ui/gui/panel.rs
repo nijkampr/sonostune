@@ -2957,6 +2957,20 @@ impl Session {
         if dk::Tab::for_screen(self.nav.screen()) != self.desk_tab {
             self.nav.start_at(self.desk_tab.screen());
         }
+        // Escape on a page under More goes back to its list, unless something that uses Escape itself is open (a question, a menu, a text box)
+        if self.desk_tab == dk::Tab::More
+            && self.nav.screen() != phone::Screen::More
+            && !blocked
+            && !self.measuring()
+            && !self.question_open(&ctx)
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.nav.start_at(self.nav.screen().back_to().unwrap_or(phone::Screen::More));
+            if self.nav.screen() == phone::Screen::More {
+                self.desk_opened = None;
+            }
+        }
         let (model, length) = self.player_model(blocked);
         let env = pp::Env::now();
         let held = self.announcer.holds_room();

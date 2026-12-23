@@ -4378,6 +4378,37 @@ mod desk {
         });
     }
 
+    /// Escape on a page under More goes back to the list, and does nothing where something uses Escape itself: a question that is open, or a
+    /// text box with the keyboard.
+    #[test]
+    fn escape_on_a_page_under_more_goes_back_to_the_list_unless_something_else_uses_it() {
+        in_a_copy_of_the_program("desk::escape_on_a_page_under_more_goes_back_to_the_list_unless_something_else_uses_it", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::More);
+            draw(&window, &mut app, points, vec![]);
+            // on the list itself it does nothing
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::More);
+            session_of(&mut app).open_screen(Screen::Check);
+            draw(&window, &mut app, points, vec![]);
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::More, "Escape goes back to the list");
+            // on another tab it does nothing
+            session_of(&mut app).open_tab(Tab::Sleep);
+            draw(&window, &mut app, points, vec![]);
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::Sleep);
+            // a question is open: Escape is for it
+            session_of(&mut app).open_screen(Screen::Say);
+            session_of(&mut app).pretend_asking();
+            draw(&window, &mut app, points, vec![]);
+            key(&window, &mut app, points, egui::Key::Escape);
+            assert_eq!(session_of(&mut app).screen(), Screen::Say, "a question has the Escape");
+        });
+    }
+
     /// A window that was a phone a moment ago can leave the navigation on another page than the tab's; the next frame puts it back.
     #[test]
     fn the_navigation_starts_at_the_screen_of_the_tab() {
