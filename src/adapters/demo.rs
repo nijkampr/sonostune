@@ -875,6 +875,14 @@ mod tests {
         said(crate::adapters::upnp::discovery::msearch_to("ssdp:all", Duration::from_secs(5), &[], "192.0.2.1:1900".parse().unwrap()).map(|_| ()), "a search to one address");
         said(crate::adapters::art::fetch("http://192.0.2.10:1400/art.jpg", "192.0.2.10:1400".parse().unwrap(), Duration::from_secs(5), 1000).map(|_| ()), "the speaker's picture");
         said(crate::adapters::releases::GithubReleases.latest().map(|_| ()), "the check for a new version");
+        said(crate::adapters::fileserver::speaker_ip("speaker.example.org").map(|_| ()), "a speaker's name looked up");
+        // (the notices: our own address is made up, so the listener is on this computer, and the speaker is the one that is refused)
+        let events = crate::adapters::upnp::events::UpnpEvents::new("192.0.2.10:1400").with_route(|_, _| Ok(std::net::IpAddr::from([127, 0, 0, 1])));
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        said(crate::app::ports::Events::subscribe(&events, &[crate::app::ports::EventService::Transport], &stop).map(|_| ()), "the speaker's notices");
+        let link = crate::domain::link::parse("http://192.0.2.5/stream.mp3").unwrap();
+        said(crate::app::ports::Web::probe(&crate::adapters::web::WebLinks, &link, Duration::from_secs(5)).map(|_| ()), "a web link's probe");
+        said(crate::app::ports::Web::read_playlist(&crate::adapters::web::WebLinks, &link, Duration::from_secs(5)).map(|_| ()), "a web playlist");
         assert!(started.elapsed() < Duration::from_secs(2), "every one was refused at once: {:?}", started.elapsed());
     }
 

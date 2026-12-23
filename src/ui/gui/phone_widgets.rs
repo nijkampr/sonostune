@@ -580,7 +580,7 @@ pub struct DeskRow<'a> {
 pub fn desk_row(ui: &mut egui::Ui, row: &DeskRow) -> (Option<Response>, Response) {
     let width = ui.available_width();
     let touch = Size::here(ui).touch;
-    let lead = (!row.lead.is_empty()).then(|| galley(ui, mono_sized(row.lead, 24.0).color(if row.dim { MUTED } else { PAPER }), None));
+    let lead = (!row.lead.is_empty()).then(|| galley(ui, mono_sized(row.lead, 28.0).color(if row.dim { MUTED } else { PAPER }), None));
     let lead_room = lead.as_ref().map_or(0.0, |g| g.size().x + 24.0);
     let action_g = galley(ui, prose_sized(row.action, 14.0).color(PAPER), None);
     let action_room = action_g.size().x.max(touch);

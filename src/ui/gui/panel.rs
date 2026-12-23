@@ -2967,7 +2967,8 @@ impl Session {
                 });
                 ui.add_space(6.0);
             });
-            status_height = panel.response.rect.height();
+            // (the bottom panel is placed from a guess in the first frame: what it takes is what is left under its top)
+            status_height = (ctx.content_rect().bottom() - panel.response.rect.top()).max(0.0);
         }
 
         let width = ctx.content_rect().width();
@@ -3068,28 +3069,44 @@ impl Session {
         // (a page under More has its own place, apart from More's list: the scroll and what is kept for the status line are not shared)
         let page_of = if tab == dk::Tab::More { self.nav.screen() as u8 } else { 0 };
         let mut area = egui::ScrollArea::vertical().id_salt(("desk-tab", tab as u8, page_of)).auto_shrink([false, false]);
-        // the page ends where the line under every tab starts. When that line comes or grows (and only then: not when the window or the player
-        // changes size) the page gets shorter; the lowest control that was in view scrolls up just far enough to stay in view, so nothing a
-        // person could press is left under the line. When the line goes, the page goes back by as much, if the person has not scrolled since.
+        // The page ends where the line under every tab starts. While the line is up the page moves only when a taller line would cover the lowest
+        // control that was in view: it scrolls up just far enough to keep that control in view. When the line is gone the page goes back to where
+        // it was before the first line came (the person's own place, also when the page was at its end and the offset was cut short for a while),
+        // unless the person scrolled meanwhile. A window made smaller, or a player that grows, moves nothing.
         let seen_key = egui::Id::NULL.with(("desk-page-seen", tab as u8, page_of));
         let room = ui.available_height();
-        let seen = ctx.data(|d| d.get_temp::<[f32; 6]>(seen_key));
-        let mut shift = 0.0;
-        let mut expected = 0.0;
-        if let Some([high, offset, slack, line, moved, was]) = seen {
-            let moved = if (offset - was).abs() < 1.0 { moved } else { 0.0 };
-            (shift, expected) = (moved, was);
-            if status_height > line + 0.5 {
+        let seen = ctx.data(|d| d.get_temp::<[f32; 7]>(seen_key));
+        // (the wheel, the trackpad or a drag on the page: the place is the person's from then on)
+        let by_hand = ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.pointer.is_decidedly_dragging());
+        // base: the place before the first line came. aim: where the page is being moved to, until it is there (the page can only
+        // be moved as far as it was long a frame ago, so a larger move takes a second frame).
+        let (mut base, mut aim) = (-1.0f32, -1.0f32);
+        if let Some([high, offset, slack, line, was_base, was_aim, content]) = seen {
+            base = if by_hand { -1.0 } else { was_base };
+            aim = if by_hand { -1.0 } else { was_aim };
+            if status_height > 0.5 && line <= 0.5 {
+                base = offset;
+            }
+            if status_height <= 0.5 {
+                if base >= 0.0 {
+                    aim = base;
+                    base = -1.0;
+                }
+            } else if status_height > line + 0.5 {
                 let hidden = (high - room) - slack + 8.0;
                 if high - room > 0.5 && hidden > 0.0 {
-                    area = area.vertical_scroll_offset(offset + hidden);
-                    shift = moved + hidden;
-                    expected = offset + hidden;
+                    aim = offset + hidden;
                 }
-            } else if status_height < line - 0.5 && moved > 0.0 {
-                // (the offset it had when it was moved is the one the person left it at, if the person did nothing since)
-                area = area.vertical_scroll_offset((offset - moved).max(0.0));
-                (shift, expected) = (0.0, 0.0);
+            }
+            if aim >= 0.0 {
+                let to = aim.min((content - room).max(0.0));
+                if (offset - to).abs() < 0.5 && (aim - to).abs() < 0.5 {
+                    aim = -1.0;
+                } else {
+                    area = area.vertical_scroll_offset(to);
+                    // (a place past the end of the page the last frame knew would make it bounce)
+                    ui.style_mut().spacing.scroll.kinetic.rubber_band = false;
+                }
             }
         }
         if let Some(y) = self.scroll {
@@ -3102,14 +3119,15 @@ impl Session {
                 if let Some(to) = self.desk_page(ui, tab, busy, restoring) {
                     leave = Some(to);
                 }
-                // how far above the bottom of the view the lowest control that is wholly in view ends
+                // how far above the bottom of the view the lowest control that is wholly in view ends (the page's own width: not the player beside it, nor the scroll bar)
                 let view = ui.clip_rect();
+                let own = ui.max_rect();
                 let layer = ui.layer_id();
-                let lowest = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive() && w.rect.top() >= view.top() - 0.5 && w.rect.bottom() <= view.bottom() + 0.5 && w.rect.left() >= view.left() - 0.5).map(|w| w.rect.bottom()).fold(f32::MIN, f32::max));
+                let lowest = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive() && w.rect.top() >= view.top() - 0.5 && w.rect.bottom() <= view.bottom() + 0.5 && w.rect.left() >= own.left() - 0.5 && w.rect.right() <= own.right() + 0.5).map(|w| w.rect.bottom()).fold(f32::MIN, f32::max));
                 slack.set(if lowest == f32::MIN { 0.0 } else { (view.bottom() - lowest).max(0.0) });
             });
         });
-        ctx.data_mut(|d| d.insert_temp(seen_key, [out.inner_rect.height(), out.state.clamped_offset().y, slack.get(), status_height, shift, expected]));
+        ctx.data_mut(|d| d.insert_temp(seen_key, [out.inner_rect.height(), out.state.clamped_offset().y, slack.get(), status_height, base, aim, out.content_size.y]));
         #[cfg(test)]
         {
             self.scrolled_to = out.state.clamped_offset().y;
