@@ -1791,6 +1791,18 @@ impl Session {
         self.nav.screen()
     }
 
+    /// The question before the queue is replaced with a folder is up, as the worker asks it when the queue has songs (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_replace_question(&mut self) {
+        self.asking = Some(QueueAsk { path: PathBuf::from("/no/such/folder"), notice: "This replaces the queue in Den (3 tracks).".into() });
+    }
+
+    /// Is the question before the queue is replaced up (tests)?
+    #[cfg(test)]
+    pub(super) fn replace_question_up(&self) -> bool {
+        self.asking.is_some()
+    }
+
     /// A question from another app's session is up (tests).
     #[cfg(test)]
     pub(super) fn pretend_asking(&mut self) {
@@ -5087,14 +5099,14 @@ impl Session {
             #[cfg(not(target_os = "android"))]
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 20.0;
-                if text_action(ui, &msg!("window-queue-folder")).on_hover_text(msg!("window-queue-folder-tip")).clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.send(Cmd::Queue(path, Mode::Replace, false));
-                    }
-                }
                 if text_action(ui, &msg!("window-queue-add-folder")).on_hover_text(msg!("window-queue-add-folder-tip")).clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
                         self.send(Cmd::Queue(path, Mode::Add, false));
+                    }
+                }
+                if text_action(ui, &msg!("window-queue-folder")).on_hover_text(msg!("window-queue-folder-tip")).clicked() {
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.send(Cmd::Queue(path, Mode::Replace, false));
                     }
                 }
             });

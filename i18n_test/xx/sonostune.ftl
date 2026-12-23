@@ -482,10 +482,10 @@ window-more-version = xx: new version
 window-link-hint = xx: paste a radio stream or audio link (http:// or https://)
 window-play-link = xx: play link
 window-play-link-tip = xx: Play a web radio stream or an audio link on this speaker. The speaker plays it from the internet.
-window-queue-folder = xx: queue a folder
-window-queue-folder-tip = xx: Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.
 window-queue-add-folder = xx: add a folder to the queue
 window-queue-add-folder-tip = xx: Put every song in a folder at the end of the speaker's queue. What plays now carries on.
+window-queue-folder = xx: replace the queue with a folder
+window-queue-folder-tip = xx: Put every song in a folder in the speaker's own queue, so the Sonos app shows them. The queue that is there now goes, and you are asked first when it has songs in it.
 window-sharing-label = xx: sharing your songs for the queue: keep this window open
 window-stop-sharing = xx: stop sharing
 window-stop-sharing-tip = xx: Stop sharing your songs with the speaker. What plays carries on, but the songs in the queue won't play.
@@ -573,7 +573,7 @@ window-queue-remove-question = xx: Take { $track } out of the queue?
 window-phone-queue-empty = xx: The queue is empty.
 window-phone-queue-empty-hint = xx: Add songs in the Sonos app.
 # The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
-window-queue-empty-hint-desk = xx: Add songs from More: play a folder or queue a folder. Or add them in the Sonos app.
+window-queue-empty-hint-desk = xx: Add songs from More: play a folder or add a folder to the queue. Or add them in the Sonos app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = xx: { $place }  { $track }
 window-queue-reload-tip = xx: Reads the queue from the speaker again.

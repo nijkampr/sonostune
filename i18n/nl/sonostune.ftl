@@ -483,10 +483,10 @@ window-more-version = Nieuwe versie
 window-link-hint = plak een radiostream of audiolink (http:// of https://)
 window-play-link = Link afspelen
 window-play-link-tip = Speel een webradiostream of een audiolink af op deze speaker. De speaker speelt het af vanaf internet.
-window-queue-folder = Map in de wachtrij zetten
-window-queue-folder-tip = Zet alle nummers in een map in de eigen wachtrij van de speaker, zodat de Sonos-app ze toont. Vervangt de wachtrij.
 window-queue-add-folder = Map aan wachtrij toevoegen
 window-queue-add-folder-tip = Zet alle nummers in een map achteraan in de wachtrij van de speaker. Wat nu speelt, gaat door.
+window-queue-folder = Wachtrij vervangen door een map
+window-queue-folder-tip = Zet alle nummers in een map in de eigen wachtrij van de speaker, zodat de Sonos-app ze toont. De wachtrij die er nu staat verdwijnt, en als er nummers in staan, wordt eerst gevraagd of dat mag.
 window-sharing-label = je nummers delen voor de wachtrij: laat dit venster open
 window-stop-sharing = Stop met delen
 window-stop-sharing-tip = Stop met het delen van je nummers met de speaker. Wat speelt, gaat door, maar de nummers in de wachtrij worden niet afgespeeld.
@@ -574,7 +574,7 @@ window-queue-remove-question = { $track } uit de wachtrij halen?
 window-phone-queue-empty = De wachtrij is leeg.
 window-phone-queue-empty-hint = Voeg nummers toe in de Sonos-app.
 # The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
-window-queue-empty-hint-desk = Voeg nummers toe bij Meer: speel een map af of zet een map in de wachtrij. Of voeg ze toe in de Sonos-app.
+window-queue-empty-hint-desk = Voeg nummers toe bij Meer: speel een map af of voeg een map toe aan de wachtrij. Of voeg ze toe in de Sonos-app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.
@@ -3665,7 +3665,7 @@ share-imported-nothing = '{ $name }' is bewaard. Deze kamer heeft geen van de in
 
 qr-too-long = Dat profiel is te lang voor een code. Stuur de tekst ervan.
 
-window-share-title = profiel delen (kopieert de tekst ervan)
+window-share-title = profiel delen (kopieert de tekst en toont een code)
 window-phone-share-title = Een profiel delen
 window-share-tip = Kopieer dit profiel als tekst die je naar iemand kunt sturen
 # { $name } is the name of a profile.

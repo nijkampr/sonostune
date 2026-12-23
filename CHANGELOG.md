@@ -22,6 +22,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **The history no longer loses entries or brings old ones back.** When the window and the background service both write to a history that is full, one could write over the newest entries of the other, and emptying the history at that moment could bring old entries back. They now take turns. If the history stays in use for three seconds, the add or the emptying says so, and you can try again.
 
+- **The button that replaces the queue says so.** Under **Play from this computer**, **Queue a folder** is now **Replace the queue with a folder**, and **Add a folder to the queue** comes first. As before, replacing asks first when the queue has songs in it. A folder dropped on the window is played as a list and leaves the queue alone.
+
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
 
 ### Android test build

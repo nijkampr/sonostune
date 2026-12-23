@@ -2767,6 +2767,80 @@ fn a_narrow_computer_window_with_no_rules_says_to_make_it_wider_and_a_wider_one_
     });
 }
 
+#[test]
+fn replacing_the_queue_with_a_folder_asks_first_and_the_answer_no_sends_nothing() {
+    in_a_copy_of_the_program("replacing_the_queue_with_a_folder_asks_first_and_the_answer_no_sends_nothing", || {
+        let (_ctx, mut app) = more_app(Screen::Playing);
+        let window = seen_window();
+        let frame_with = |app: &mut super::App, events: Vec<egui::Event>| window.frame_in(400.0, 860.0, events, &mut |ui| app.draw(ui));
+        let until = Instant::now() + Duration::from_secs(30);
+        while !session_of(&mut app).has_read() {
+            assert!(Instant::now() < until, "the demo's room was not read within 30 seconds");
+            frame_with(&mut app, vec![]);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (title, yes, no) = (msg!("window-replace-title"), msg!("window-replace-it"), msg!("window-cancel"));
+        let settle = |app: &mut super::App| {
+            let mut frame = frame_with(app, vec![]);
+            for _ in 0..3 {
+                frame = frame_with(app, vec![]);
+            }
+            frame
+        };
+        let press = |app: &mut super::App, frame: &narrow::Frame, name: &str| {
+            let at = named_or_case(frame, name).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).unwrap_or_else(|| panic!("no {name:?}: {}", frame.text));
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                frame_with(app, events);
+            }
+            settle(app)
+        };
+        // up: the question says what goes, and nothing was said by the worker before the answer
+        session_of(&mut app).pretend_replace_question();
+        let frame = settle(&mut app);
+        assert!(named_or_case(&frame, &title).is_some() && frame.text.contains("This replaces the queue in Den (3 tracks)."), "{}", frame.text);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(session_of(&mut app).status_for_test(), None, "nothing happened while the question is up");
+        // no: the question goes and still nothing happens
+        press(&mut app, &frame, &no);
+        std::thread::sleep(Duration::from_millis(300));
+        settle(&mut app);
+        assert!(!session_of(&mut app).replace_question_up(), "No drops the question");
+        assert_eq!(session_of(&mut app).status_for_test(), None, "No sent nothing");
+        // yes: the folder goes to the worker, which answers (the folder here is not there: it says so, the speaker is not asked)
+        session_of(&mut app).pretend_replace_question();
+        let frame = settle(&mut app);
+        press(&mut app, &frame, &yes);
+        let until = Instant::now() + Duration::from_secs(10);
+        while session_of(&mut app).status_for_test().is_none() && Instant::now() < until {
+            settle(&mut app);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!session_of(&mut app).replace_question_up(), "Yes closes the question");
+        assert!(session_of(&mut app).status_for_test().is_some(), "Yes sent the folder to the worker");
+    });
+}
+
+#[test]
+fn more_offers_adding_a_folder_before_the_button_that_replaces_the_queue_and_names_it_so() {
+    in_a_copy_of_the_program("more_offers_adding_a_folder_before_the_button_that_replaces_the_queue_and_names_it_so", || {
+        let ctx = egui::Context::default();
+        let mut app = desk::demo_app(&ctx);
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let (window, points) = desk::window_for((1000.0, 1400.0, 1.0));
+                session_of(&mut app).open_tab(crate::ui::gui::desktop::Tab::More);
+                let frame = desk::draw(&window, &mut app, points, vec![]);
+                let place = |name: &str| frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(name)).map(|(r, _)| (r.top(), r.left())).unwrap_or_else(|| panic!("{language}: no {name:?}: {}", frame.text));
+                let (add, replace) = (place(&msg!("window-queue-add-folder")), place(&msg!("window-queue-folder")));
+                assert!(add.0 < replace.0 - 4.0 || ((add.0 - replace.0).abs() <= 4.0 && add.1 < replace.1), "{language}: the harmless button is first: {add:?} {replace:?}");
+                let replace_word = msg!("window-queue-folder").to_lowercase();
+                assert!(replace_word.contains(if language == "en" { "replace" } else { "vervangen" }), "{language}: the button says what it does: {replace_word}");
+            });
+        }
+    });
+}
+
 /// The control with this name, whatever the case (the page draws its buttons in capitals).
 fn named_or_case<'a>(frame: &'a narrow::Frame, name: &str) -> Option<&'a egui::accesskit::Node> {
     frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)))
@@ -3663,7 +3737,7 @@ mod desk {
     const SIZES: [(f32, f32, f32); 7] = [(1000.0, 720.0, 1.0), (640.0, 860.0, 1.0), (640.0, 560.0, 1.0), (1000.0, 560.0, 1.0), (900.0, 560.0, 1.0), (1000.0, 720.0, 2.0), (1000.0, 560.0, 2.0)];
 
     /// A window for `size`: its points, and the layout zoom that makes them.
-    fn window_for((width, height, zoom): (f32, f32, f32)) -> (narrow::Window, (f32, f32)) {
+    pub(super) fn window_for((width, height, zoom): (f32, f32, f32)) -> (narrow::Window, (f32, f32)) {
         let window = narrow::Window::sized(zoom);
         let layout = super::super::phone::layout_zoom_for(zoom);
         window.context().set_zoom_factor(layout);
@@ -3672,7 +3746,7 @@ mod desk {
     }
 
     /// The room drawn through the app, with `events` in the first frame, until it is read and the tabs are there, and then settled.
-    fn draw(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), events: Vec<egui::Event>) -> narrow::Frame {
+    pub(super) fn draw(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), events: Vec<egui::Event>) -> narrow::Frame {
         let mut frame = window.frame_in(points.0, points.1, events, &mut |ui| app.draw(ui));
         let until = Instant::now() + Duration::from_secs(10);
         while !(session_of(app).has_read() && frame.nodes.iter().any(|n| n.role() == Role::Tab)) && Instant::now() < until {
@@ -3715,7 +3789,7 @@ mod desk {
         found
     }
 
-    fn demo_app(ctx: &egui::Context) -> super::super::App {
+    pub(super) fn demo_app(ctx: &egui::Context) -> super::super::App {
         crate::adapters::demo::enter();
         demo_app_once_read(ctx)
     }
