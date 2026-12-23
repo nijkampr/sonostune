@@ -328,6 +328,7 @@ pub fn hinted_edit(ui: &mut egui::Ui, text: &mut String, hint: &str, wanted: f32
 
 /// The text next to a check box: one look for all of them. It is a sentence or a name, so it is in the text font with a capital
 /// letter, like every other sentence (see `prose`), and in the colour of a button's text.
+#[cfg(any(feature = "measure", test))]
 pub fn checkbox_text(text: impl AsRef<str>) -> RichText {
     prose_sized(text, 13.0).color(PAPER)
 }

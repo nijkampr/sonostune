@@ -93,7 +93,7 @@ sonostune play --playlist Friday
 
 A radio station or a single song starts at once. A playlist or an album goes into the speaker's queue and replaces what was there. If the queue holds songs, sonostune says how many and asks first, the same way `play --queue` does, and a room that follows another room is refused. Add `--yes` to skip the question.
 
-The window has a favourites section with a play button for each one. It shows the first few and has a **show all** button. If playing would replace the queue, it asks first there too.
+The window has a Favourites tab with a play button for each one, and a button to read the list again. If playing would replace the queue, it asks first there too.
 
 If the speaker refuses (a music service that needs signing in again, say), open the Sonos app, sign in there and try again.
 
