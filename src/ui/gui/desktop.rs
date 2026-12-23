@@ -28,8 +28,6 @@ pub const TAB_ROW: f32 = 48.0;
 const TAB_PADS: [f32; 2] = [12.0, 7.0];
 /// The button at the end of the row when the last tabs are in a menu.
 const MENU_BUTTON: f32 = 48.0;
-/// The smallest the strip's cover is.
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     /// The player on the left, the tabs on the right.
@@ -87,7 +85,7 @@ impl Tab {
             Screen::Sleep => Tab::Sleep,
             Screen::Automatic => Tab::Automatic,
             Screen::Rooms => Tab::Rooms,
-            Screen::More | Screen::Measure | Screen::Language | Screen::Check | Screen::Say | Screen::Seats | Screen::Blind => Tab::More,
+            Screen::More | Screen::Measure | Screen::Language | Screen::Check | Screen::Backup | Screen::Say | Screen::Seats | Screen::Blind => Tab::More,
         }
     }
 }
@@ -146,6 +144,11 @@ pub fn tab_row(ui: &mut egui::Ui, open: Tab, enabled: bool) -> Option<Tab> {
         let start = CONTENT_SIDE - pad;
         let shown = fitting(&widths, width - 2.0 * start, MENU_BUTTON);
         let mut x = row.left() + start;
+        // a tab had the keyboard focus in the frame before: an arrow key moves it along the row (and opens the tab it lands on), where an arrow
+        // key that brings it here from the player only moves it
+        let had_focus_id = egui::Id::NULL.with("tab-had-focus");
+        let had_focus = ui.ctx().data(|d| d.get_temp::<bool>(had_focus_id)).unwrap_or(false);
+        let mut has_focus = false;
         for (i, tab) in Tab::ALL.iter().take(shown).enumerate() {
             let rect = Rect::from_min_size(pos2(x, row.top()), vec2(widths[i], TAB_ROW));
             x += widths[i];
@@ -158,12 +161,14 @@ pub fn tab_row(ui: &mut egui::Ui, open: Tab, enabled: bool) -> Option<Tab> {
             let name = &names[i];
             r.widget_info(|| WidgetInfo::labeled(Role::Tab, enabled, name));
             ui.ctx().accesskit_node_builder(r.id, |b| b.set_selected(on));
-            // an arrow key moved the keyboard focus here from a tab next to it: the tab opens with it
-            let by_arrow = r.has_focus() && matches!(r.focused_via(), Some(FocusDirection::Left | FocusDirection::Right));
+            // an arrow key moved the keyboard focus here from a tab next to it (see above): the tab opens with it
+            has_focus |= r.has_focus();
+            let by_arrow = had_focus && r.has_focus() && matches!(r.focused_via(), Some(FocusDirection::Left | FocusDirection::Right));
             if enabled && (r.clicked() || (by_arrow && !on)) {
                 chosen = Some(*tab);
             }
         }
+        ui.ctx().data_mut(|d| d.insert_temp(had_focus_id, has_focus));
         // the hairline under the row, and the open tab's line over it
         ui.painter().hline(row.x_range(), row.bottom() - 0.5, Stroke::new(1.0, LINE));
         if let Some(on) = Tab::ALL.iter().position(|t| *t == open).filter(|i| *i < shown) {
@@ -387,6 +392,7 @@ mod tests {
         assert_eq!(Tab::for_screen(Screen::Sleep), Tab::Sleep);
         assert_eq!(Tab::for_screen(Screen::Measure), Tab::More);
         assert_eq!(Tab::for_screen(Screen::Blind), Tab::More);
+        assert_eq!(Tab::for_screen(Screen::Backup), Tab::More);
         assert_eq!(Tab::for_screen(Screen::Rooms), Tab::Rooms);
         assert_eq!(Tab::for_screen(Screen::Queue), Tab::Queue);
     }

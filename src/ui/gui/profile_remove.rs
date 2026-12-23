@@ -1,6 +1,5 @@
-//! Removing a profile you saved, from the computer window: a small x kept with each saved name, and the question before it goes.
-//! The phone's Sound screen has its own place for this (a Remove beside each saved name, which opens the same question with `ask`),
-//! so the x is only drawn from the width where the computer's layout starts. What removing does (and refuses) is all in
+//! Removing a profile you saved: the question before it goes. The Sound screen, on the phone and on the computer, has a Remove beside each
+//! saved name, which opens the question with `ask`. What removing does (and refuses) is all in
 //! `control::remove_profile`; this file only asks and shows.
 
 use eframe::egui;
@@ -8,19 +7,7 @@ use eframe::egui;
 use super::phone::{self, Shell};
 use super::phone_widgets;
 use super::theme::toggle;
-#[cfg(test)]
-use super::theme::{button_room, mono_sized, MUTED};
 use crate::i18n::msg;
-
-/// The space between a name and its x, and after the pair: the x must clearly belong to the name, and a press just beside it must
-/// not land on the next name.
-#[cfg(test)]
-const INNER: f32 = 3.0;
-#[cfg(test)]
-const GAP: f32 = 18.0;
-/// The width of the x, so it is easy to hit.
-#[cfg(test)]
-const CROSS: f32 = 22.0;
 
 struct Ask {
     name: String,
@@ -145,40 +132,6 @@ pub struct Remove {
 }
 
 impl Remove {
-    /// (Only the tests draw this now: the computer's Sound tab lists your profiles with Remove, as the phone does, and the player has the buttons.)
-    /// A saved profile's name with its x. True when the name was pressed (the profile is to be applied). The x only opens the
-    /// question: nothing is removed by pressing it. The pair stays on one line when the row wraps.
-    #[cfg(test)]
-    pub fn pair(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
-        if phone::shell_in(ui.ctx()) == Shell::Phone {
-            return toggle(ui, name, false).clicked();
-        }
-        let need = button_room(ui, name) + INNER + CROSS;
-        // the room left on this row (a wrapping row's available width is the whole row)
-        let left = ui.max_rect().right() - ui.cursor().left();
-        if left < need && ui.cursor().left() > ui.max_rect().left() + 1.0 {
-            ui.end_row();
-        }
-        let spacing = ui.spacing().item_spacing.x;
-        ui.spacing_mut().item_spacing.x = INNER;
-        let picked = toggle(ui, name, false).clicked();
-        let tip = msg!("window-profile-remove-tip", name = name);
-        // quieter than the name: no frame until the pointer is on it
-        let cross = ui.add(egui::Button::new(mono_sized("×", 13.0).color(MUTED)).frame(false).min_size(egui::vec2(CROSS, 0.0)));
-        cross.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
-        let cross = cross.on_hover_text(&tip);
-        if self.refocus == Some(cross.id) {
-            cross.request_focus();
-            self.refocus = None;
-        }
-        ui.spacing_mut().item_spacing.x = spacing;
-        ui.add_space(GAP);
-        if cross.clicked() {
-            self.asking = Some(Ask::profile(name, cross.id));
-        }
-        picked
-    }
-
     /// Open the question for this name from somewhere else (the phone's Remove). `back_to` is the widget that gets the focus back when
     /// the question is closed with Keep.
     pub fn ask(&mut self, name: &str, back_to: egui::Id) {
@@ -342,10 +295,27 @@ mod tests {
     use crate::i18n::tests::in_language;
     use crate::ui::gui::phone::narrow;
 
+    /// A saved name with an x that opens the question, as a stand-in for the phone's Remove (which calls `ask` the same way): true when the
+    /// name was pressed.
+    fn pair(r: &mut Remove, ui: &mut egui::Ui, name: &str) -> bool {
+        let picked = toggle(ui, name, false).clicked();
+        let tip = msg!("window-profile-remove-tip", name = name);
+        let cross = ui.add(egui::Button::new("x").frame(false));
+        cross.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+        if r.refocus == Some(cross.id) {
+            cross.request_focus();
+            r.refocus = None;
+        }
+        if cross.clicked() {
+            r.ask(name, cross.id);
+        }
+        picked
+    }
+
     fn row(ui: &mut egui::Ui, r: &mut Remove, names: &[&str], applied: &mut Vec<String>) {
         ui.horizontal_wrapped(|ui| {
             for n in names {
-                if r.pair(ui, n) {
+                if pair(r, ui, n) {
                     applied.push(n.to_string());
                 }
             }
@@ -588,15 +558,6 @@ mod tests {
     }
 
     #[test]
-    fn an_x_by_each_saved_name_on_the_computer_and_none_on_the_phone() {
-        let window = narrow::Window::new();
-        let wide = settle(&window, 640.0, &mut Remove::default(), &NAMES);
-        assert_eq!(wide.pressable.len(), 4, "a name and an x, twice");
-        let phone = settle(&window, 360.0, &mut Remove::default(), &NAMES);
-        assert_eq!(phone.pressable.len(), 2, "the phone keeps its own layout");
-    }
-
-    #[test]
     fn remove_gives_the_name_keep_gives_nothing_and_asking_removes_nothing() {
         for language in ["en", "nl"] {
             in_language(language, || {
@@ -678,37 +639,6 @@ mod tests {
                 }
                 // the button's own text comes first and the name for a screen reader after it, which is the one that is kept
                 assert_eq!(labels.last(), Some(&(egui::Role::Button, Some(label.to_string()))), "{language}: {labels:?}");
-            });
-        }
-    }
-
-    #[test]
-    fn each_name_keeps_its_x_on_its_line_with_a_clear_gap_to_the_next_pair() {
-        let names = ["Evening", "Movie night", "Evening with the whole family", "Another long profile name here"];
-        for language in ["en", "nl"] {
-            in_language(language, || {
-                let window = narrow::Window::new();
-                for width in (600..=900).step_by(3).map(|w| w as f32) {
-                    let frame = settle(&window, width, &mut Remove::default(), &names);
-                    assert_eq!(frame.pressable.len(), 8);
-                    for i in 0..4 {
-                        let (name, cross) = (frame.pressable[2 * i], frame.pressable[2 * i + 1]);
-                        assert!((name.center().y - cross.center().y).abs() < 1.0, "{width}: the x is on its name's line");
-                        let inner = cross.left() - name.right();
-                        assert!((0.0..=6.0).contains(&inner), "{width}: the x sits against its name, {inner}");
-                        assert!(cross.width() < name.width(), "{width}: the x is the smaller thing");
-                        if let Some(next) = frame.pressable.get(2 * i + 2) {
-                            if (next.center().y - cross.center().y).abs() < 1.0 {
-                                let gap = next.left() - cross.right();
-                                assert!(gap >= 14.0 && gap > 3.0 * inner, "{width}: a clear gap to the next pair, {gap} against {inner}");
-                            }
-                        }
-                    }
-                    if width == 600.0 {
-                        let lines: std::collections::BTreeSet<i32> = (0..4).map(|i| frame.pressable[2 * i].center().y as i32).collect();
-                        assert!(lines.len() > 1, "the row wraps here, so the pairs are tested across lines");
-                    }
-                }
             });
         }
     }

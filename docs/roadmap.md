@@ -39,7 +39,7 @@
 - **A seat map.** Measure more than one seat and compare them ([#128](https://github.com/nijkampr/sonostune/issues/128)).
 - **A measurement as a picture.** Save the chart to share ([#131](https://github.com/nijkampr/sonostune/issues/131)).
 - **Tell me when an update changed the sound.** The speaker's software version is kept with each measurement ([#125](https://github.com/nijkampr/sonostune/issues/125)).
-- **Back up the whole system and put it back.** `backup` and `restore` ([#122](https://github.com/nijkampr/sonostune/issues/122)).
+- **Back up the whole system and put it back.** `backup` and `restore` ([#122](https://github.com/nijkampr/sonostune/issues/122)), also on the phone's Backup page with its own file picker ([#280](https://github.com/nijkampr/sonostune/issues/280)).
 - **Share a profile.** `export` and `import` turn a profile into a short text ([#146](https://github.com/nijkampr/sonostune/issues/146)).
 - **Rules.** Rules can group rooms ([#91](https://github.com/nijkampr/sonostune/issues/91)), follow the sound format of the TV ([#123](https://github.com/nijkampr/sonostune/issues/123)) and switch the status light and the button lock ([#137](https://github.com/nijkampr/sonostune/issues/137)).
 - **Move the music to another room.** `move Kitchen` ([#135](https://github.com/nijkampr/sonostune/issues/135)).
@@ -68,7 +68,7 @@
 
 - **Phase two: our own room tuning, favourites and streaming search** ([#51](https://github.com/nijkampr/sonostune/issues/51)). `tuning save` only reads and keeps what the speaker reports today. The next step is to learn from real files what they hold.
 - **An Android app you can install** ([#5](https://github.com/nijkampr/sonostune/issues/5)). The test build does a lot already (see Done), including the screens for favourites, the sleep timer, alarms and the queue, but there is still no phone app to install: it is for trying things out, and it has been used on one real phone so far (see [The phone](phone.md)). No iPhone version: Apple charges a yearly fee for that.
-- **Check on a real speaker** ([#197](https://github.com/nijkampr/sonostune/issues/197)). Much of 0.5.0 and 0.5.1 (the **muted** button, `mute` and `unmute`, the check for rooms with the same name) is tested against a fake speaker only: the background service, rules that start music, the soft alarm, the sleep fade, the blind test and the sub helper in the window, a fixed volume and Spotify art. The release notes say which.
+- **Check on a real speaker** ([#197](https://github.com/nijkampr/sonostune/issues/197)). Much of 0.5.0 and 0.5.1 is tested against a fake speaker only: the **muted** button, `mute` and `unmute`, the check for rooms with the same name, the background service, rules that start music, the soft alarm, the sleep fade, the blind test, the sub helper in the window, a fixed volume, Spotify art and the phone's Backup page. The release notes say which.
 - **Homebrew and winget packages** ([#211](https://github.com/nijkampr/sonostune/issues/211)). This waits for a go-ahead.
 - **A small remote in the tray or menu bar, and the media keys** ([#144](https://github.com/nijkampr/sonostune/issues/144)).
 - **Battery level for Move and Roam** ([#139](https://github.com/nijkampr/sonostune/issues/139)).

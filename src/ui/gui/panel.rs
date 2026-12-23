@@ -37,6 +37,7 @@ use super::transitions;
 use super::strip::{Chip, Strip};
 use super::keys;
 
+mod backup_flow;
 mod phone_pages;
 use super::theme::{prose, prose_sized, big, folded, folded_line, hairline, mono, mono_sized, button_room, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
@@ -142,6 +143,10 @@ enum Cmd {
     BackUp(PathBuf),
     /// Read this backup file and show what putting it back would change. Nothing is written.
     PlanRestore(PathBuf),
+    /// The text of a backup the phone's file picker gave: make the list of what it would change. Nothing is written.
+    PlanRestoreText(String),
+    /// Read every room and open the phone's picker to save the backup. Nothing is written by us.
+    PhoneBackUp,
     /// Write a plan the person agreed to, for the rooms it was made with.
     PutBack(Vec<Player>, Plan, Arc<crate::app::backup::Stopper>),
     /// The change, and whether to keep an undo step first.
@@ -221,7 +226,11 @@ struct RestoreAsk {
 
 /// Read a backup file and the rooms, and give the preview to the window to ask about. Nothing is written.
 fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk>) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let saved = read_backup(path)?;
+    plan_restore_from(sp, read_backup(path)?, ask)
+}
+
+/// The same for a backup that was read already (the phone reads its own files).
+fn plan_restore_from(sp: &dyn Device, saved: crate::domain::backup::Backup, ask: &Sender<RestoreAsk>) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let players = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
     let plan = House::new(players.clone()).plan(&saved)?;
     if let Some(why) = plan.refused() {
@@ -403,6 +412,22 @@ fn go_on_with(then: Then) -> Option<Cmd> {
     }
 }
 
+/// The room menu's "Pause everywhere" and, while some rooms wait for it, "Resume what I paused". Which was pressed, if any. The demo has one
+/// room: it has neither.
+fn room_menu_everywhere(ui: &mut egui::Ui, blocked: bool, demo: bool, paused_any: bool) -> Option<Cmd> {
+    if demo {
+        return None;
+    }
+    let mut cmd = None;
+    if ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-pause"))).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
+        cmd = Some(Cmd::PauseAll);
+    }
+    if paused_any && ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-resume"))).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
+        cmd = Some(Cmd::ResumeAll);
+    }
+    cmd
+}
+
 /// What a press on the Rooms page sets going, in the order it is sent.
 struct RoomsDo {
     cmds: Vec<Cmd>,
@@ -498,14 +523,19 @@ struct QueueAsk {
 struct Busy {
     measuring: Arc<AtomicBool>,
     restoring: Arc<AtomicBool>,
+    /// Set when the person leaves the app (the phone's stop callback, see `app/leave.rs`) while a restore runs: it stops and puts back.
+    left: Arc<AtomicBool>,
+    /// A restore that runs is told to the registry of `leave.rs`, so `Bridge.windowStopped` reaches it even while the loop is not turning.
+    registered: Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>,
 }
 
-/// Clears the restoring flag when dropped, so a worker that panics can't leave it set.
-struct RestoreDone(Arc<AtomicBool>);
+/// Clears the restoring flag when dropped, so a worker that panics can't leave it set. A restore that is over is no longer for `leave` to wait for.
+struct RestoreDone(Arc<AtomicBool>, Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>);
 
 impl Drop for RestoreDone {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 }
 
@@ -526,15 +556,19 @@ impl Busy {
     /// A restore is sent to the worker: its stopper holds still while a measurement runs.
     fn begin_restore(&self) -> Arc<crate::app::backup::Stopper> {
         self.restoring.store(true, Ordering::SeqCst);
-        Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring.clone()))
+        self.left.store(false, Ordering::SeqCst);
+        // before the worker starts: a leave that comes straight after the press still finds it
+        *self.registered.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::app::leave::global().register(&self.left));
+        Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring.clone()).left_by(self.left.clone()))
     }
 
     fn restore_ended(&self) {
         self.restoring.store(false, Ordering::SeqCst);
+        self.registered.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 
     fn restore_done(&self) -> RestoreDone {
-        RestoreDone(self.restoring.clone())
+        RestoreDone(self.restoring.clone(), self.registered.clone())
     }
 }
 
@@ -664,14 +698,17 @@ impl Stops for Presses<'_> {
 }
 
 /// The worker's put back: the flag is cleared when this ends, also by a panic. Nothing is written in the demo, and
-/// not while a measurement owns the rooms.
-fn run_put_back(busy: &Busy, demo: bool, put: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
+/// not while a measurement owns the rooms. On a phone the processor and Wi-Fi stay awake until it is all written and put back, and
+/// are let go on every way out (done, failed or panicked): it goes on after the window leaves the screen (`Stopper::left` makes it
+/// stop and undo what it wrote).
+fn run_put_back(busy: &Busy, demo: bool, phone: Option<&dyn crate::app::phone_voice::PhoneVoice>, put: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
     let _done = busy.restore_done();
     if demo {
         Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into())
     } else if busy.measuring() {
         Err(msg!("window-restore-measuring").into())
     } else {
+        let _awake = phone.map(crate::app::phone_voice::Awake::hold);
         put()
     }
 }
@@ -898,6 +935,8 @@ pub struct Session {
     session_asking: Option<SessionAsk>,
     /// The worker shows what a restore would change here; the dialog answers with a command.
     restore_rx: Receiver<RestoreAsk>,
+    /// The backup page of the phone: the picker, what waits for it, and what the worker handed over.
+    backup: backup_flow::Flow,
     restoring: Option<RestoreAsk>,
     status: Option<Status>,
     strip: Strip,
@@ -1168,6 +1207,8 @@ impl Session {
         let (ask_tx, ask_rx) = channel::<QueueAsk>();
         let (session_tx, session_rx) = channel::<SessionAsk>();
         let (restore_tx, restore_rx) = channel::<RestoreAsk>();
+        let backup = backup_flow::Flow::new();
+        let backup_tx = backup.sender();
         let (state_tx, state_rx) = channel();
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
@@ -1422,10 +1463,12 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
                         Cmd::PlanRestore(path) => plan_restore(&*sp, &path, &restore_tx),
+                        Cmd::PhoneBackUp => backup_flow::make_and_pick(&*sp, &backup_tx),
+                        Cmd::PlanRestoreText(text) => backup_flow::plan_picked(&*sp, &text, &restore_tx, &backup_tx),
                         Cmd::PutBack(players, plan, stop) => {
                             // a measurement may have started since the dialog came up: it owns the room. The stopper
                             // checks again before every step, and closing the window presses it.
-                            run_put_back(&busy, crate::adapters::demo::active(), || House::new(players).put_back(&plan, &stop))
+                            run_put_back(&busy, crate::adapters::demo::active(), crate::app::phone_voice::phone().map(|p| &**p), || House::new(players).put_back(&plan, &stop))
                         },
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
@@ -1556,6 +1599,7 @@ impl Session {
             session_rx,
             session_asking: None,
             restore_rx,
+            backup,
             restoring: None,
             status: None,
             strip,
@@ -2348,6 +2392,7 @@ impl Session {
         if self.looks.iter().any(|l| l == "lost") && self.state.is_some() {
             self.lost.get_or_insert(super::Trouble { why: "the speaker is not there".into(), upnp_off: false, not_found: false, details: None });
         }
+        self.for_a_picture_backup();
         self.strip.for_a_picture(&self.looks);
         self.queue_panel.for_a_picture(&self.looks);
         self.alarms.for_a_picture(&self.looks);
@@ -2945,15 +2990,7 @@ impl Session {
                 if ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-rooms"))).clicked() {
                     self.desk_pick(dk::Tab::Rooms);
                 }
-                // the demo has one room: no pause everywhere
-                if !crate::adapters::demo::active() {
-                    if ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-pause"))).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
-                        cmd = Some(Cmd::PauseAll);
-                    }
-                    if self.paused_any.load(Ordering::SeqCst) && ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-resume"))).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
-                        cmd = Some(Cmd::ResumeAll);
-                    }
-                }
+                cmd = room_menu_everywhere(ui, blocked, crate::adapters::demo::active(), self.paused_any.load(Ordering::SeqCst));
             });
             if let Some(cmd) = cmd {
                 self.send(cmd);
@@ -3018,8 +3055,11 @@ impl Session {
 
     /// Open a tab. The parts that fold away start open the first time the tab is drawn after this (see `desk_page`): the tab is their page.
     fn desk_pick(&mut self, tab: super::desktop::Tab) {
-        self.desk_tab = tab;
-        self.desk_opened = None;
+        // (the tab that is open already keeps the parts the person folded)
+        if tab != self.desk_tab {
+            self.desk_tab = tab;
+            self.desk_opened = None;
+        }
     }
 
     /// What one tab shows, from what the window showed on its single page before.
@@ -3225,6 +3265,10 @@ impl Session {
                 }
                 Part::CheckReport => {
                     self.phone_check(ui);
+                    ui.response()
+                }
+                Part::BackupPage => {
+                    self.phone_backup(ui);
                     ui.response()
                 }
                 // the form may be dimmed, but a running announcement can always be stopped: only the button that starts one is held back
@@ -4789,6 +4833,11 @@ impl Session {
 
     /// What a restore would change, and the question. Nothing is written until the answer is yes.
     fn restore_dialog(&mut self, ctx: &egui::Context, busy: bool) {
+        self.backup_frame(ctx);
+        // on the phone the question is on the Backup page, not in a window over it
+        if phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone {
+            return;
+        }
         let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
         let reason = restore_disabled_reason(refusal, self.restoring());
         let Some(ask) = &self.restoring else { return };
@@ -4813,6 +4862,12 @@ impl Session {
                 ui.add(egui::Label::new(RichText::new(why.as_str()).color(ACCENT)).wrap());
             }
         });
+        self.answer_restore(answer);
+    }
+
+    /// The answer to the question about a restore: no drops it, yes starts the restore when nothing forbids it. The window's dialog and the phone's
+    /// Backup page both come here.
+    fn answer_restore(&mut self, answer: Option<bool>) {
         // checked again at the click: the rules may have started while the preview was open. The preview stays.
         let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
         match (answer, refusal) {
@@ -5659,6 +5714,37 @@ mod tests {
         assert!(!keys_ours(true, false, true, false), "a measurement plays");
     }
 
+    /// The room menu's two entries each send their own command, and the demo and a busy speaker have none.
+    #[test]
+    fn the_room_menu_sends_pause_everywhere_and_resume_each_as_its_own_command() {
+        use super::super::phone::narrow;
+        // (demo, paused_any, busy): what a tap on each button that is there sends
+        let taps = |demo: bool, paused: bool, blocked: bool| -> Vec<Option<&'static str>> {
+            let window = narrow::Window::new();
+            let shown = window.frame(vec![], &mut |ui| {
+                room_menu_everywhere(ui, blocked, demo, paused);
+            });
+            shown.pressable.iter().map(|r| {
+                let mut sent = None;
+                let mut draw = |ui: &mut egui::Ui| {
+                    if let Some(cmd) = room_menu_everywhere(ui, blocked, demo, paused) {
+                        sent = Some(match cmd {
+                            Cmd::PauseAll => "pause",
+                            Cmd::ResumeAll => "resume",
+                            _ => "other",
+                        });
+                    }
+                };
+                window.tap(r.center(), &mut draw);
+                sent
+            }).collect()
+        };
+        assert_eq!(taps(false, false, false), vec![Some("pause")], "Pause everywhere is there, and Resume only when some rooms wait");
+        assert_eq!(taps(false, true, false), vec![Some("pause"), Some("resume")], "each sends its own command");
+        assert_eq!(taps(true, true, false), Vec::<Option<&str>>::new(), "the demo has one room");
+        assert!(taps(false, true, true).iter().all(|s| s.is_none()), "nothing is sent while the speaker is busy");
+    }
+
     /// A slider, two step buttons and a profile button, as the volume and profile sections draw them: what a tap
     /// on each did.
     fn tap_parts(held: bool) -> (i64, usize, usize, String) {
@@ -5830,7 +5916,7 @@ mod tests {
             busy.begin_restore();
             busy.frame(measuring);
             let called = std::cell::Cell::new(false);
-            let said = run_put_back(&busy, demo, || {
+            let said = run_put_back(&busy, demo, None, || {
                 called.set(true);
                 Ok(String::new())
             });
@@ -5839,8 +5925,43 @@ mod tests {
         }
         busy.frame(false);
         busy.begin_restore();
-        assert_eq!(run_put_back(&busy, false, || Ok("done".into())).unwrap(), "done");
+        assert_eq!(run_put_back(&busy, false, None, || Ok("done".into())).unwrap(), "done");
         assert!(!busy.restoring());
+    }
+
+    #[test]
+    fn the_phone_stays_awake_while_a_restore_is_put_back_and_is_let_go_after_ok_after_an_error_and_after_a_panic() {
+        use crate::app::phone_voice::fake::FakePhoneVoice;
+        use crate::app::phone_voice::Progress;
+        let busy = Busy::default();
+        let calls = |phone: &FakePhoneVoice| phone.awake_calls.lock().unwrap().clone();
+        // done: held while the put back runs, let go after
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        busy.begin_restore();
+        let said = run_put_back(&busy, false, Some(&phone), || {
+            assert_eq!(calls(&phone), [true], "held while the put back runs");
+            Ok("done".into())
+        });
+        assert!(said.is_ok());
+        assert_eq!(calls(&phone), [true, false]);
+        // failed
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        busy.begin_restore();
+        let said = run_put_back(&busy, false, Some(&phone), || Err(msg!("window-restore-measuring").into()));
+        assert!(said.is_err());
+        assert_eq!(calls(&phone), [true, false]);
+        // panicked: the flag is cleared and the phone is let go too
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        busy.begin_restore();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_put_back(&busy, false, Some(&phone), || panic!("a bug"))));
+        assert!(r.is_err());
+        assert_eq!(calls(&phone), [true, false]);
+        assert!(!busy.restoring());
+        // refused (the demo, a measurement): nothing runs, so the phone is not held
+        let phone = FakePhoneVoice::new(&[Progress::Ready]);
+        busy.begin_restore();
+        assert!(run_put_back(&busy, true, Some(&phone), || Ok(String::new())).is_err());
+        assert!(calls(&phone).is_empty());
     }
 
     #[test]
@@ -5901,6 +6022,30 @@ mod tests {
             panic!("the worker died");
         }));
         assert!(caught.is_err() && !busy.restoring());
+    }
+
+    #[test]
+    fn a_restore_that_runs_is_told_to_leave_and_stops_when_the_person_leaves_the_app() {
+        let busy = Busy::default();
+        let stop = busy.begin_restore();
+        assert!(busy.registered.lock().unwrap().is_some(), "leaving the app finds it");
+        assert!(!stop.left() && !stop.blocked());
+        // what the phone's stop callback does to every registered flag
+        busy.left.store(true, Ordering::SeqCst);
+        assert!(stop.left(), "the restore stops and puts back");
+        assert!(!stop.blocked(), "it is not a measurement");
+        // the worker is done: it is no longer waited for, also after a panic
+        let b = busy.clone();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _done = b.restore_done();
+            panic!("the worker died");
+        }));
+        assert!(busy.registered.lock().unwrap().is_none() && !busy.restoring());
+        // the next restore starts clean
+        let next = busy.begin_restore();
+        assert!(!next.left());
+        busy.restore_ended();
+        assert!(busy.registered.lock().unwrap().is_none());
     }
 
     #[test]

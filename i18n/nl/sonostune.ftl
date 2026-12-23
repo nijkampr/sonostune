@@ -4105,6 +4105,8 @@ backup-nothing-restorable = Geen enkele kamer in deze back-up is bruikbaar, dus 
 backup-stopped = Je hebt het terugzetten gestopt.
 # Said when a measurement started while a restore was running. The speakers belong to the measurement then.
 backup-blocked = Er begon een meting, dus het terugzetten stopte. Wat geschreven was, wordt teruggezet.
+# Said when the person left the app (the phone) while a restore ran. Like backup-blocked, for another reason.
+backup-left = Je hebt de app verlaten, dus het terugzetten is gestopt. Wat al was geschreven, wordt teruggezet.
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = Automatische profielen hebben het geluid van { $room } veranderd en nog niet teruggezet. Zet de automatische profielen uit, wacht tot het geluid terug is en zet dan de back-up terug.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
@@ -4146,7 +4148,7 @@ window-restore-yes = terugzetten
 window-restore-no = annuleren
 window-restore-measuring = Er loopt een meting, dus er is niets teruggezet. Wacht tot die klaar is en probeer het opnieuw.
 window-restore-closing = Het venster wordt gesloten, dus er is niets teruggezet. Wacht tot het venster dicht is, open het opnieuw en probeer het dan.
-window-restore-working = De back-up wordt teruggezet. Even geduld, het duurt een paar seconden.
+window-restore-working = De back-up wordt teruggezet. Even geduld.
 window-restore-blocks-measuring = Er loopt een terugzetting, dus de meting is niet gestart. Wacht tot die klaar is en probeer het opnieuw.
 # { $off } is the words the automatic profiles section shows when it is off (window-auto-not-switching).
 window-restore-rules-on = Er is niets teruggezet. De automatische profielen staan aan, of zijn nog bezig het geluid terug te zetten. Zet ze uit in het onderdeel automatische profielen totdat er "{ $off }" staat, wacht een paar seconden tot het geluid terug is en probeer het opnieuw.
@@ -5580,3 +5582,106 @@ window-room-menu-resume = Hervat wat ik op pauze zette
 window-rooms-tab-alone = Er is geen andere kamer om mee te groeperen. Kamers waarmee je kunt groeperen of waarheen je kunt verplaatsen, staan hier.
 # Het kleine label boven de profielknoppen in de speler van het computervenster. Wordt in hoofdletters getoond.
 window-profile-label = profiel
+
+## Backup and restore on the phone (#280)
+
+# The name of the backup page, and of its row in More. Short: it is a label.
+window-phone-backup = back-up
+
+# The hover text of its row in More.
+window-phone-backup-tip = Bewaar een back-up van de instellingen van je speakers, of zet er een terug.
+
+# The first lines of the backup page: what a backup is, and that it works on the computer too.
+window-phone-backup-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Jij kiest waar het naartoe gaat. Een back-up van hier werkt ook op de computer, en andersom.
+
+# The button that saves a backup. Short: it is a label.
+window-phone-backup-save = bewaar een back-up
+
+# Under that button.
+window-phone-backup-save-note = Opent de bestandskiezer van je telefoon, waar je de map kiest. Er verandert niets aan een speaker. Gebruik voor elke back-up een nieuwe naam: opslaan over een ouder bestand kan het kwijtmaken als de telefoon halverwege stopt.
+
+# The button that puts a backup back. Short: it is a label.
+window-phone-backup-open = zet een back-up terug
+
+# Under that button.
+window-phone-backup-open-note = Opent de bestandskiezer om een back-up te kiezen. Je ziet eerst wat er zou veranderen, en er verandert niets voordat je ja zegt.
+
+# Said while the rooms are read for a backup, before the file picker opens.
+window-phone-backup-making = De kamers worden gelezen voor de back-up. Daarna opent de bestandskiezer.
+
+# Said while the file picker to save is open.
+window-phone-backup-waiting-save = Wacht tot je een plek voor het bestand kiest. Er wordt niets bewaard totdat je dat doet.
+
+# Said while the file picker to choose a backup is open.
+window-phone-backup-waiting-open = Wacht tot je een bestand kiest. Er verandert niets totdat je ja zegt.
+
+# Said while the chosen file and the rooms are read, before the question.
+window-phone-backup-reading = Het bestand en de kamers worden gelezen. Er verandert nog niets.
+
+phone-backup-saved = Bewaard: { $rooms ->
+    [one] { $rooms } kamer
+   *[other] { $rooms } kamers
+  }, { $profiles ->
+    [one] { $profiles } profiel
+   *[other] { $profiles } profielen
+  } en { $alarms ->
+    [one] { $alarms } wekker
+   *[other] { $alarms } wekkers
+  }. Zet hem terug vanaf deze pagina of vanaf de computer.
+
+# Said while the backup is being put back.
+window-phone-backup-working = De back-up wordt teruggezet. Even geduld en laat de app open.
+
+# Over the list of what putting the backup back would change.
+window-phone-backup-ask = Dit verandert er als je de back-up terugzet. Er is nog niets veranderd.
+
+# The answer yes under that list. Short: it is a label.
+window-phone-backup-yes = zet terug
+
+# The answer no under that list. Short: it is a label.
+window-phone-backup-no = annuleer
+
+# Said when the file picker could not be opened. Nothing was saved or changed.
+phone-backup-no-picker = Deze telefoon heeft geen bestandskiezer die sonostune kan openen, dus er is niets bewaard of veranderd. Controleer of de Bestanden-app van de telefoon aanstaat en probeer het opnieuw.
+
+# Said when the person left the file picker to save without choosing a place.
+phone-backup-not-saved = Er is niets bewaard. Kies "bewaar een back-up" om het opnieuw te proberen.
+
+# Said when the person left the file picker to choose a backup without choosing.
+phone-backup-not-changed = Er is niets veranderd.
+
+# Said when a backup could not be written whole and nothing is left: a new file made for it was deleted again.
+phone-backup-save-failed = De back-up is niet bewaard en er is niets achtergebleven. Kies een andere plek of maak ruimte vrij op de telefoon en probeer het opnieuw.
+
+# Said when a backup could not be written into a file that already held something, and that file is as it was.
+phone-backup-save-kept = De back-up is niet bewaard. Het bestand dat je koos is zoals het was. Kies een andere naam of maak ruimte vrij op de telefoon en probeer het opnieuw.
+
+# Said when a backup could not be written into a file that already held something, and that file could not be put back whole.
+phone-backup-save-damaged = De back-up is niet bewaard en het bestand dat je koos is misschien beschadigd. Er stond eerder iets in: controleer het voor je het gebruikt en bewaar onder een andere naam.
+
+# Said when the file the person picked already holds something that is too big, or could not be read, so nothing was written to it.
+phone-backup-save-refused = Er is niets bewaard en er is geen speaker veranderd. Je kunt de plek of het bestand dat je koos niet veilig gebruiken, bijvoorbeeld omdat er al iets in staat dat te groot is of niet gelezen kon worden. Er kan daar een nieuw, leeg bestand zijn gemaakt: verwijder het als je het ziet. Kies een andere naam of een andere plek.
+
+# Said when a backup could not be written and a new, empty or half written file could not be deleted.
+phone-backup-save-left-over = De back-up is niet bewaard. Er staat misschien een leeg of half geschreven bestand op de plek die je koos. Verwijder het als je het ziet en probeer het opnieuw.
+
+# Said when the place the person picked took too long to answer while the backup was written.
+phone-backup-save-timed-out = De plek die je koos antwoordde te traag, dus de back-up is niet bewaard. Een bestand daar kan leeg of beschadigd zijn. Controleer het voor je het gebruikt of kies een andere plek.
+
+# Said when the chosen file could not be read.
+phone-backup-unreadable = De telefoon kon dat bestand niet lezen. Kies het opnieuw of kies een ander bestand.
+
+# Said when the phone could not say where the file picker request stands. Nothing is known about a save, so the person is told to look.
+phone-backup-no-answer = De telefoon zei niet hoe het ging. Er is geen speaker veranderd. Als je aan het bewaren was, kijk dan op de plek die je koos: daar kan een bestand ontbreken of leeg zijn. Probeer het daarna opnieuw.
+
+# Said when the file picker answered after the app had been ended and started again: the phone's answer has nothing to go with.
+phone-backup-lost = De app werd gesloten terwijl de bestandskiezer open stond, dus er is niets bewaard en er is niets veranderd. Begin opnieuw.
+
+# Said when the chosen file is empty.
+phone-backup-empty = Dat bestand is leeg, dus het is geen back-up. Kies de back-up die je hebt bewaard of bewaar een nieuwe.
+
+# Said when the chosen file is not a backup of ours.
+phone-backup-not-ours = Dat bestand is geen sonostune-back-up. Kies het bestand dat je met "bewaar een back-up" hebt bewaard, of bewaar een nieuwe.
+
+# Said when the person left the page or the app while the question was open, so the question went away.
+window-phone-backup-left = Je bent weggegaan voordat je ja zei, dus er is niets veranderd. Kies het bestand opnieuw.
