@@ -16,7 +16,6 @@ What changed in each version of sonostune, in plain words. The newest version is
   - On Sound, the box for a profile's name, **Save this sound**, **Switch for a while** and **Undo** sit on one line when the window is wide enough. On Queue, the playlist name and **Save as playlist** share a line. The hover tips for Music and Speech are back.
 
 - **Rooms and More have the phone's look.** Rooms shows the rooms playing together and the other rooms, and a tap on a room controls it. A tap on this room's own row opens what you can do with it: play together with another room, leave the group, move the music here or to another room, and play a line-in. Pause everywhere is on that tab. More has a list with a page behind each row (Say something, Language, Backup, Check my system and Measure the room), and the buttons to play from this computer and the check for a new version under it.
-- **The computer's pages under More speak of the computer.** The Check page and the Say page no longer talk about a phone (the Say page says what to do when this computer has no voice program), the Language page names the language once, and the Dutch line says the new language starts the next time sonostune starts.
 - **Backup on an Android tablet.** More has the phone's Backup page there, with the phone's own file picker, and a question before a restore goes away when you leave the page or the app.
 
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
