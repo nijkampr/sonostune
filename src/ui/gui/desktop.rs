@@ -270,7 +270,7 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
             }
             pp::plate(ui, Rect::from_min_size(cover.min, vec2(cover_side, cover_side)), m);
         });
-        ui.add_space(if geo.progress_last { 4.0 } else { 16.0 });
+        ui.add_space(if tight { 0.0 } else if geo.progress_last { 4.0 } else { 16.0 });
         ui.add_enabled_ui(m.enabled, |ui| {
             let beside = !tight && m.transport.is_some() && side_by_side(width, transport_w, if geo.queue_icon { 200.0 } else { 260.0 });
             let before_volume = ui.cursor().top();

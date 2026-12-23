@@ -3821,14 +3821,14 @@ mod desk {
                             let main = if frame.nodes.iter().any(|n| n.label() == Some(msg!("window-strip-pause").as_str())) { msg!("window-strip-pause") } else { msg!("window-strip-play") };
                             for name in [msg!("window-strip-previous"), main, msg!("window-strip-next")] {
                                 match place(&name) {
-                                    Some(b) if b.y0 >= top as f64 - 0.5 && b.y1 <= bar + 1.0 && b.height() >= 47.5 => {}
-                                    other => problems.push(format!("{what}: {name} is not whole in view above the bar at {bar}: {other:?}")),
+                                    Some(b) if b.y0 >= top as f64 - 0.5 && b.y1 <= bar - 28.0 + 1.0 && b.height() >= 47.5 => {}
+                                    other => problems.push(format!("{what}: {name} is not whole in view above the bar's fade at {bar}: {other:?}")),
                                 }
                             }
                             for name in [msg!("window-slider-lower", name = "volume"), msg!("window-slider-higher", name = "volume")].into_iter().filter(|_| volume_whole) {
                                 match place(&name) {
-                                    Some(b) if b.y0 >= top as f64 - 0.5 && b.y1 <= bar + 1.0 && b.height() >= 47.5 => {}
-                                    other => problems.push(format!("{what}: {name} is not in view above the bar at {bar}: {other:?}")),
+                                    Some(b) if b.y0 >= top as f64 - 0.5 && b.y1 <= bar - 28.0 + 1.0 && b.height() >= 47.5 => {}
+                                    other => problems.push(format!("{what}: {name} is not whole in view above the bar's fade at {bar}: {other:?}")),
                                 }
                             }
                         });
