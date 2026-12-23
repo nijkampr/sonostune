@@ -614,6 +614,8 @@ pub fn desk_row(ui: &mut egui::Ui, row: &DeskRow) -> (Option<Response>, Response
     let line_y = if stacked { rect.bottom() - 4.0 - touch / 2.0 } else { rect.center().y };
     let right = rect.right();
     let hit = Rect::from_center_size(egui::pos2(right - action_room / 2.0, line_y), egui::vec2(action_room, touch));
+    // the switch is made first, so the keyboard reaches it before the action at its right (the order of the eye)
+    let switched = row.switch.map(|(name, on)| switch_at(ui, ui.make_persistent_id(("desk-row-switch", row.lead, row.main, name)), name, on, right - action_room - 16.0, line_y).0);
     let id = ui.make_persistent_id(("desk-row-action", row.main, row.lead, row.about));
     let remove = ui.interact(hit, id, Sense::click());
     let at = egui::pos2(right - action_g.size().x, line_y - action_g.size().y / 2.0);
@@ -623,7 +625,6 @@ pub fn desk_row(ui: &mut egui::Ui, row: &DeskRow) -> (Option<Response>, Response
     focus_ring(ui, &remove, hit);
     let enabled = ui.is_enabled();
     remove.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, row.about));
-    let switched = row.switch.map(|(name, on)| switch_at(ui, ui.make_persistent_id(("desk-row-switch", row.lead, row.main, name)), name, on, right - action_room - 16.0, line_y).0);
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
     (switched, remove)
 }

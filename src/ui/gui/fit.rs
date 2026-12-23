@@ -3733,7 +3733,7 @@ mod desk {
         let mut app = if demo {
             demo_app(&ctx)
         } else {
-            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
             app
         };
@@ -3784,7 +3784,7 @@ mod desk {
     fn the_page_under_the_tabs_has_room_in_the_least_window_and_the_strip_shows_the_volume() {
         in_a_copy_of_the_program("desk::the_page_under_the_tabs_has_room_in_the_least_window_and_the_strip_shows_the_volume", || {
             let ctx = egui::Context::default();
-            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
             let own: Vec<String> = (1..=12).map(|i| format!("Own profile with a long name number {i}")).collect();
             let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
@@ -3869,9 +3869,37 @@ mod desk {
         in_a_copy_of_the_program("desk::the_stop_of_a_blind_test_and_its_answers_are_in_view_in_the_least_windows", || stop_in_view(true, "blind test", Tab::Sound, || vec![msg!("window-blind-stop"), msg!("window-blind-like"), msg!("window-blind-same")]));
     }
 
+    /// An announcement that runs or loads takes the page over, whatever tab was open, as a measurement does: its progress and its Stop are in view.
     #[test]
     fn the_stop_of_an_announcement_is_in_view_in_the_least_windows() {
-        in_a_copy_of_the_program("desk::the_stop_of_an_announcement_is_in_view_in_the_least_windows", || stop_in_view(false, "announcement", Tab::More, || vec![msg!("window-announce-stop")]));
+        in_a_copy_of_the_program("desk::the_stop_of_an_announcement_is_in_view_in_the_least_windows", || {
+            for tab in Tab::ALL {
+                stop_in_view(false, "announcement", tab, || vec![msg!("window-announce-stop")]);
+            }
+        });
+    }
+
+    #[test]
+    fn an_announcement_takes_the_page_over_on_every_tab_and_gives_it_back() {
+        in_a_copy_of_the_program("desk::an_announcement_takes_the_page_over_on_every_tab_and_gives_it_back", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let (stop, working) = (msg!("window-announce-stop"), msg!("window-announce-working"));
+            for tab in Tab::ALL {
+                session_of(&mut app).open_tab(tab);
+                let own_page = draw(&window, &mut app, points, vec![]);
+                assert!(!own_page.text.contains(&working), "nothing runs: {tab:?}");
+                session_of(&mut app).pretend_announcing(true);
+                let frame = draw(&window, &mut app, points, vec![]);
+                assert!(frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&stop)), "the Stop of the announcement is over {tab:?}: {}", frame.text);
+                assert!(frame.text.contains(&working), "its progress is over {tab:?}: {}", frame.text);
+                session_of(&mut app).pretend_announcing(false);
+                let after = draw(&window, &mut app, points, vec![]);
+                assert!(!after.text.contains(&working), "it is gone with the announcement: {tab:?}");
+            }
+        });
     }
 
     #[test]
@@ -4244,20 +4272,20 @@ mod desk {
             let ctx = egui::Context::default();
             let mut app = demo_app(&ctx);
             let (window, points) = window_for((1000.0, 720.0, 1.0));
-            session_of(&mut app).open_tab(Tab::Queue);
+            session_of(&mut app).open_tab(Tab::More);
             let frame = draw(&window, &mut app, points, vec![]);
-            assert!(super::super::theme::is_open(window.context(), "history"), "the tab opens its parts the first time");
-            super::super::theme::set_open(window.context(), "history", false);
-            let queue = tabs(&frame).into_iter().find(|n| n.label() == Some(Tab::Queue.name().as_str())).map(centre).unwrap();
+            assert!(super::super::theme::is_open(window.context(), "music"), "the tab opens its parts the first time");
+            super::super::theme::set_open(window.context(), "music", false);
+            let queue = tabs(&frame).into_iter().find(|n| n.label() == Some(Tab::More.name().as_str())).map(centre).unwrap();
             tap_at(&window, &mut app, points, queue);
-            assert_eq!(session_of(&mut app).desk_tab(), Tab::Queue);
-            assert!(!super::super::theme::is_open(window.context(), "history"), "a click on the tab that is open does not open what was closed");
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::More);
+            assert!(!super::super::theme::is_open(window.context(), "music"), "a click on the tab that is open does not open what was closed");
             // another tab and back opens them again
             session_of(&mut app).open_tab(Tab::Sound);
             draw(&window, &mut app, points, vec![]);
-            session_of(&mut app).open_tab(Tab::Queue);
+            session_of(&mut app).open_tab(Tab::More);
             draw(&window, &mut app, points, vec![]);
-            assert!(super::super::theme::is_open(window.context(), "history"), "coming back to the tab opens its parts");
+            assert!(super::super::theme::is_open(window.context(), "music"), "coming back to the tab opens its parts");
         });
     }
 
@@ -4357,7 +4385,7 @@ mod desk {
         in_a_copy_of_the_program("desk::the_rooms_tab_with_one_room_says_so_beside_the_pause_everywhere_button", || {
             let ctx = egui::Context::default();
             // (not `demo_app`: the demo has no pause everywhere, and a real read is refused here, so the read is made up)
-            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
             assert!(!crate::adapters::demo::active());
             let (window, points) = window_for((1000.0, 720.0, 1.0));
@@ -4394,8 +4422,9 @@ mod desk {
     fn the_room_menu_pauses_and_resumes_everywhere() {
         use super::super::phone_rooms::Key;
         in_a_copy_of_the_program("desk::the_room_menu_pauses_and_resumes_everywhere", || {
+            // (a session on the made-up speaker that is not the demo: the worker can find no rooms and says so, and nothing opens a connection)
             let ctx = egui::Context::default();
-            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
             session_of(&mut app).pretend_read(crate::domain::State::default());
             let (window, points) = window_for((1000.0, 720.0, 1.0));
             session_of(&mut app).open_tab(Tab::Sound);
@@ -4409,6 +4438,13 @@ mod desk {
                 let before = session_of(&mut app).sent_keys().len();
                 tap_at(&window, &mut app, points, entry);
                 assert_eq!(session_of(&mut app).sent_keys()[before..], [Some(want)], "{label:?} sends its command to the worker");
+                // the worker answers (here: it finds no rooms, and says so in the line under the tabs, which moves the page); the next round
+                // starts when that line is there, and not at a time the machine's speed picks
+                let said = if paused { msg!("window-cant-see-rooms-resume") } else { msg!("window-cant-see-rooms-pause") };
+                let until = Instant::now() + Duration::from_secs(10);
+                while !draw(&window, &mut app, points, vec![]).text.contains(&said) {
+                    assert!(Instant::now() < until, "the worker did not answer {label:?}");
+                }
             }
         });
     }
@@ -4476,6 +4512,166 @@ mod desk {
         });
     }
 
+    /// "Switch for a while": picking a length keeps the menu open, so the profile can be picked after it, and what starts has both. Escape and a
+    /// click outside close it without starting anything.
+    #[test]
+    fn switch_for_a_while_keeps_the_menu_open_until_a_profile_is_picked_and_starts_with_the_length_and_the_profile() {
+        in_a_copy_of_the_program("desk::switch_for_a_while_keeps_the_menu_open_until_a_profile_is_picked_and_starts_with_the_length_and_the_profile", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (link, length, which) = (msg!("window-hold-switch"), msg!("window-hold-length"), msg!("window-hold-start"));
+            // the menu's own profile buttons are right of the player's column (which has the same four)
+            let has = |frame: &narrow::Frame, word: &str| frame.text.to_lowercase().contains(&word.to_lowercase());
+            let in_menu = |frame: &narrow::Frame, word: &str| frame.words.iter().find(|(r, t)| t.eq_ignore_ascii_case(word) && r.left() > 300.0).map(|(r, _)| r.center());
+            let open = |app: &mut super::super::App| {
+                let frame = draw(&window, app, points, vec![]);
+                let at = in_menu(&frame, &link).expect("the link");
+                tap_at(&window, app, points, at)
+            };
+            // Escape closes it, and nothing starts
+            let frame = open(&mut app);
+            assert!(has(&frame, &which), "the link opens the menu: {}", frame.text);
+            let frame = key(&window, &mut app, points, egui::Key::Escape);
+            assert!(!has(&frame, &which), "Escape closes it: {}", frame.text);
+            // a click outside closes it too
+            let opened = open(&mut app);
+            assert!(has(&opened, &which), "it opens again: {}", opened.text);
+            let outside = egui::pos2(points.0 - 20.0, points.1 - 20.0);
+            let frame = tap_at(&window, &mut app, points, outside);
+            assert!(!has(&frame, &which), "a click outside closes it: {}", frame.text);
+            assert!(session_of(&mut app).held_for_test().is_none(), "nothing started");
+            // a length alone starts nothing and leaves the menu open
+            let frame = open(&mut app);
+            let hour = crate::domain::sleep::menu_label(60);
+            let at = in_menu(&frame, &hour).unwrap_or_else(|| panic!("{hour:?} in the menu: {}", frame.text));
+            let frame = tap_at(&window, &mut app, points, at);
+            assert!(has(&frame, &which) && has(&frame, &length), "the menu stays open after the length: {}", frame.text);
+            assert!(session_of(&mut app).held_for_test().is_none(), "a length alone starts nothing");
+            // and the chosen length stays in view, as the picked one
+            assert!(in_menu(&frame, &hour).is_some(), "the length is still there, lit as the chosen one: {}", frame.text);
+            // a profile starts it, with that length, and the menu closes
+            let at = in_menu(&frame, "late").unwrap_or_else(|| panic!("a profile in the menu: {}", frame.text));
+            let frame = tap_at(&window, &mut app, points, at);
+            assert!(!has(&frame, &which), "picking the profile closes it: {}", frame.text);
+            let (profile, left) = session_of(&mut app).held_for_test().expect("the hold started");
+            assert_eq!(profile, "late");
+            assert!(left > Duration::from_secs(59 * 60) && left <= Duration::from_secs(60 * 60), "the length that was picked, an hour, and not the 2 hours it began with: {left:?}");
+            let running = msg!("window-hold-running", profile = "late", left = crate::domain::sleep::left(left));
+            assert!(frame.text.contains(&running[..running.find(" is on").unwrap()]) , "{}", frame.text);
+        });
+    }
+
+    /// What a tap on a control of a tab does, found by the control's name: the tap, and the frame that follows.
+    fn press(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), name: &str) -> narrow::Frame {
+        let frame = draw(window, app, points, vec![]);
+        let at = named(&frame, name).map(centre).unwrap_or_else(|| panic!("no {name:?}: {}", frame.text));
+        tap_at(window, app, points, at)
+    }
+
+    /// The tap on a word of the page: the first one with that text, or the last (the answer to a question is drawn after what it asks about).
+    fn press_word(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), word: &str, last: bool) -> narrow::Frame {
+        let frame = draw(window, app, points, vec![]);
+        let mut hits = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case(word));
+        let at = if last { hits.next_back() } else { hits.next() }.unwrap_or_else(|| panic!("no word {word:?}: {}", frame.text)).0.center();
+        tap_at(window, app, points, at)
+    }
+
+    /// A rule's Remove on the Automatic tab asks first: the rule is there until the answer is Remove, and Keep leaves it.
+    #[test]
+    fn a_rule_on_the_automatic_tab_goes_only_when_the_question_is_answered_remove() {
+        in_a_copy_of_the_program("desk::a_rule_on_the_automatic_tab_goes_only_when_the_question_is_answered_remove", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let store = super::super::store();
+            crate::app::auto::add(&*store, &["any", "06:00-07:00", "film"]).unwrap();
+            let rules = || store.load_auto().unwrap().rules.len();
+            session_of(&mut app).read_rules_again();
+            session_of(&mut app).open_tab(Tab::Automatic);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let (keep, remove) = (msg!("window-profile-keep-it"), msg!("window-profile-remove-it"));
+            let frame = press_word(&window, &mut app, points, &remove, false);
+            assert!(session_of(&mut app).question_open(window.context()) && named_or_case(&frame, &keep).is_some(), "Remove asks: {}", frame.text);
+            assert_eq!(rules(), 1, "the rule is there while the question is up");
+            let frame = press_word(&window, &mut app, points, &keep, false);
+            assert!(!session_of(&mut app).question_open(window.context()), "Keep closes the question: {}", frame.text);
+            assert_eq!(rules(), 1, "Keep leaves the rule");
+            press_word(&window, &mut app, points, &remove, false);
+            press_word(&window, &mut app, points, &remove, true);
+            assert_eq!(rules(), 0, "Remove takes the rule out");
+        });
+    }
+
+    /// A profile of your own: Remove on the Sound tab asks first. Nothing is sent to the worker and nothing is taken out until the answer is Remove.
+    #[test]
+    fn a_saved_profile_goes_only_when_the_question_is_answered_remove() {
+        in_a_copy_of_the_program("desk::a_saved_profile_goes_only_when_the_question_is_answered_remove", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let store = super::super::store();
+            store.save_profile("mine", &crate::domain::Sound::default()).unwrap();
+            let kept = || store.load_profile("mine").unwrap().is_some();
+            session_of(&mut app).pretend_saved(&["mine"]);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 1100.0, 1.0));
+            let (keep, remove) = (msg!("window-profile-keep-it"), msg!("window-profile-remove-it"));
+            let sent = session_of(&mut app).sent_keys().len();
+            let frame = press_word(&window, &mut app, points, &remove, false);
+            assert!(session_of(&mut app).removing_asked() && named_or_case(&frame, &keep).is_some(), "Remove asks: {}", frame.text);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(kept() && session_of(&mut app).sent_keys().len() == sent, "nothing is sent and nothing goes before the answer");
+            press_word(&window, &mut app, points, &keep, false);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!session_of(&mut app).removing_asked() && kept() && session_of(&mut app).sent_keys().len() == sent, "Keep leaves it");
+            press_word(&window, &mut app, points, &remove, false);
+            press_word(&window, &mut app, points, &remove, true);
+            let until = Instant::now() + Duration::from_secs(10);
+            while kept() && Instant::now() < until {
+                draw(&window, &mut app, points, vec![]);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!kept(), "Remove takes it out");
+            assert_eq!(session_of(&mut app).sent_keys().len(), sent + 1, "and sends it once");
+        });
+    }
+
+    /// Undo on the Sound tab sends the undo to the worker.
+    #[test]
+    fn undo_on_the_sound_tab_sends_the_undo() {
+        in_a_copy_of_the_program("desk::undo_on_the_sound_tab_sends_the_undo", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sound);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let sent = session_of(&mut app).sent_keys().len();
+            press(&window, &mut app, points, &msg!("window-undo"));
+            assert_eq!(session_of(&mut app).sent_keys().len(), sent + 1, "one command went to the worker");
+        });
+    }
+
+    /// The fade in starts quietly, so it waits while music plays (the lengths are grey, with the reason on hover) and is there when it does not.
+    /// The fade out is never grey.
+    #[test]
+    fn on_the_sleep_tab_a_fade_in_waits_while_music_plays_and_a_fade_out_does_not() {
+        in_a_copy_of_the_program("desk::on_the_sleep_tab_a_fade_in_waits_while_music_plays_and_a_fade_out_does_not", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            session_of(&mut app).open_tab(Tab::Sleep);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let minutes = crate::domain::fade::MENU_MINUTES;
+            for (play, fade_in_waits) in [(crate::domain::Play::Playing, true), (crate::domain::Play::Paused, false)] {
+                session_of(&mut app).pretend_play(play);
+                let frame = draw(&window, &mut app, points, vec![]);
+                for m in minutes {
+                    let (fade_in, fade_out) = (msg!("window-fade-in", time = crate::domain::sleep::menu_label(m)), msg!("window-fade-out", time = crate::domain::sleep::menu_label(m)));
+                    assert_eq!(named(&frame, &fade_in).map(|n| n.is_disabled()), Some(fade_in_waits), "{fade_in:?} while {play:?}: {}", frame.text);
+                    assert_eq!(named(&frame, &fade_out).map(|n| n.is_disabled()), Some(false), "{fade_out:?} while {play:?}");
+                }
+            }
+        });
+    }
+
     /// The playlist name box and Save as playlist stand on one line on the Queue tab.
     #[test]
     fn the_queue_tab_has_the_playlist_name_and_save_on_one_line() {
@@ -4496,6 +4692,62 @@ mod desk {
                 });
             }
             assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// What played, under the queue: drawn as the rest of the tab is (a heading and text actions, at 36 high), and nothing is emptied before the yes.
+    /// (The demo has no history, so this room is the made-up speaker without the demo, with a history in the test's own folder.)
+    #[test]
+    fn the_history_on_the_queue_tab_is_drawn_like_the_rest_of_it_and_empties_only_after_the_yes() {
+        in_a_copy_of_the_program("desk::the_history_on_the_queue_tab_is_drawn_like_the_rest_of_it_and_empties_only_after_the_yes", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            assert!(!crate::adapters::demo::active());
+            let store = super::super::store();
+            store.set_history_enabled(true).unwrap();
+            store.append_history(&crate::domain::history::Entry { at: 1_700_000_000, room: "Demo room".into(), source: "queue".into(), title: "A song".into(), artist: "An artist".into(), album: "An album".into() }).unwrap();
+            // (tall: the queue has four songs above the history, and a tap outside the window does nothing)
+            let (window, points) = window_for((1000.0, 1100.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Queue);
+            let (clear, sure, yes, no) = (msg!("window-history-clear"), msg!("window-history-clear-sure"), msg!("window-history-clear-yes"), msg!("window-history-clear-no"));
+            let until = Instant::now() + Duration::from_secs(10);
+            let mut frame = draw(&window, &mut app, points, vec![]);
+            while named(&frame, &clear).is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                frame = draw(&window, &mut app, points, vec![]);
+            }
+            let size = |frame: &narrow::Frame, name: &str| {
+                let b = named(frame, name).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{name:?} on the tab: {}", frame.text));
+                ((b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32)
+            };
+            // the heading is a plain heading (it does not fold), the switch is a row of 36, and Empty is a text action, not a button across the page
+            assert!(frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-history"))), "the heading: {}", frame.text);
+            assert_eq!(size(&frame, &msg!("window-history-on")).1, 36.0, "the switch row is 36 high");
+            let (width, height) = size(&frame, &clear);
+            assert!(height <= 36.5 && width < 250.0, "Empty the history is a text action at 36 high, not a button across the page: {width} by {height}");
+            let kept = || store.load_history().unwrap().len();
+            // the first press only asks
+            let at = centre(named(&frame, &clear).unwrap());
+            let frame = tap_at(&window, &mut app, points, at);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(frame.text.contains(&sure) && kept() == 1, "the question comes first and nothing is emptied: {}", frame.text);
+            for answer in [&yes, &no] {
+                let (width, height) = size(&frame, answer);
+                assert!(height <= 36.5 && width < 250.0, "{answer:?} is a text action at 36 high: {width} by {height}");
+            }
+            // keeping it leaves the history and closes the question
+            let frame = tap_at(&window, &mut app, points, centre(named(&frame, &no).unwrap()));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!frame.text.contains(&sure) && kept() == 1, "keep it: {}", frame.text);
+            // the yes empties it
+            let frame = tap_at(&window, &mut app, points, centre(named(&frame, &clear).unwrap()));
+            let frame = tap_at(&window, &mut app, points, centre(named(&frame, &yes).unwrap()));
+            let until = Instant::now() + Duration::from_secs(10);
+            while kept() != 0 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(kept(), 0, "yes empties the history: {}", frame.text);
         });
     }
 

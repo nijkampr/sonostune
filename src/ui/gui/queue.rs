@@ -356,7 +356,9 @@ impl QueuePanel {
                 let mut saved = false;
                 ui.horizontal(|ui| {
                     ui.add(super::theme::line_edit(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width((ui.available_width() - tail).max(80.0)));
-                    saved = super::phone_widgets::text_action(ui, &save).on_hover_text(msg!("window-queue-save-tip")).clicked();
+                    // there is nothing to save under no name: the action is grey until there is one
+                    let ready = !self.name.trim().is_empty();
+                    saved = ui.add_enabled_ui(ready, |ui| super::phone_widgets::text_action(ui, &save)).inner.on_hover_text(msg!("window-queue-save-tip")).on_disabled_hover_text(msg!("window-queue-save-tip")).clicked();
                 });
                 if saved && !self.name.trim().is_empty() {
                     job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), false));
@@ -722,6 +724,29 @@ mod tests {
             frame = window.frame(vec![], &mut |ui| draw(q, ui));
         }
         frame
+    }
+
+    /// On the computer Save as playlist is grey while the name box is empty (it does nothing then, and said nothing), and saves under the name
+    /// once there is one (the phone's queue has no Save).
+    #[test]
+    fn on_the_computer_save_as_playlist_is_grey_until_the_playlist_has_a_name() {
+        let (sp, mut q) = read(3);
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let save = msg!("window-queue-save");
+        let grey = |frame: &narrow::Frame| frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&save))).map(|n| n.is_disabled());
+        let frame = desk_frame(&mut q, &window, None);
+        assert_eq!(grey(&frame), Some(true), "no name: {}", frame.text);
+        desk_frame(&mut q, &window, Some(&save));
+        assert!(!sp.queue_log().iter().any(|l| l.starts_with("save")), "a press on the grey action saves nothing: {:?}", sp.queue_log());
+        // spaces are no name
+        q.name = "   ".into();
+        assert_eq!(grey(&desk_frame(&mut q, &window, None)), Some(true));
+        q.name = "Mine".into();
+        let frame = desk_frame(&mut q, &window, None);
+        assert_eq!(grey(&frame), Some(false), "a name: {}", frame.text);
+        desk_frame(&mut q, &window, Some(&save));
+        assert!(sp.queue_log().contains(&"save Mine".to_string()), "{:?}", sp.queue_log());
     }
 
     #[test]

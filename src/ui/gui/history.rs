@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::theme::{prose_sized, mono, mono_sized, folded, ACCENT, MUTED, PAPER};
+use super::theme::{prose_sized, mono, mono_sized, ACCENT, MUTED, PAPER};
 use crate::app::history as hist;
 use crate::domain::history::{self, Entry};
 use crate::i18n::msg;
@@ -144,11 +144,11 @@ impl History {
         notes
     }
 
+    /// The part of the Queue tab, drawn at the size of the computer's tabs (`Size::draw_with`): a heading, the switch, the search box, what
+    /// played and a text action to empty it, as the queue above it.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        if !folded(ui, "history", &msg!("window-history"), None) {
-            return;
-        }
-        // only a part that is open is on the screen: the worker reads for it then
+        super::phone_widgets::group_label(ui, &msg!("window-history"));
+        // only a part that is on the screen has the worker read for it
         self.shown.drawn();
         let Some(kept) = &self.kept else {
             ui.label(mono(msg!("window-history-reading")));
@@ -201,18 +201,18 @@ impl History {
     fn clear_button(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         if !self.asking {
-            if super::phone_widgets::button(ui, &msg!("window-history-clear")).clicked() {
+            if super::phone_widgets::text_action(ui, &msg!("window-history-clear")).clicked() {
                 self.asking = true;
             }
             return;
         }
         ui.label(prose_sized(msg!("window-history-clear-sure"), 12.0).color(ACCENT));
         ui.horizontal_wrapped(|ui| {
-            if super::phone_widgets::button(ui, &msg!("window-history-clear-yes")).clicked() {
+            if super::phone_widgets::text_action(ui, &msg!("window-history-clear-yes")).clicked() {
                 self.asking = false;
                 let _ = self.job_tx.send(Job::Clear);
             }
-            if super::phone_widgets::button_filled(ui, &msg!("window-history-clear-no")).clicked() {
+            if super::phone_widgets::text_action(ui, &msg!("window-history-clear-no")).clicked() {
                 self.asking = false;
             }
         });

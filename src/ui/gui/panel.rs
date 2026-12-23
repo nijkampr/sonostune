@@ -919,6 +919,9 @@ pub struct Session {
     sent_keys: Vec<Option<super::phone_rooms::Key>>,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
+    /// What a test says about it, whatever the reader finds in the store at its next round.
+    #[cfg(test)]
+    paused_pretended: Option<bool>,
     /// Whether a measurement or a restore runs, shared with the worker.
     busy: Busy,
     /// Stops that restore (closing the window) and puts back what it wrote.
@@ -1182,6 +1185,27 @@ fn keys_ours(has_speaker: bool, closing: bool, measuring: bool, announcing: bool
 
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
+        // in the demo the speaker is made up, and nothing listens for its notices
+        let (sp, events): (Arc<dyn Device>, Arc<dyn Events>) = if crate::adapters::demo::active() {
+            (crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
+        } else {
+            // a test that gets here has no demo and no switch against the network: it would search, connect and listen on a real network
+            #[cfg(test)]
+            assert!(crate::adapters::demo::network_off(), "a test starts a real speaker only with SONOSTUNE_NO_NETWORK set: use Session::start_offline");
+            let events = Arc::new(UpnpEvents::new(&player.address));
+            (Arc::new(UpnpSpeaker::new(player.clone())), events)
+        };
+        Session::start_with(ctx, player, sp, events)
+    }
+
+    /// A session that is not the demo (its rooms menu, its history and its More tab are those of a real speaker) on the made-up speaker:
+    /// nothing in it can search, connect or listen, with or without `SONOSTUNE_NO_NETWORK` (tests).
+    #[cfg(test)]
+    pub(super) fn start_offline(ctx: &egui::Context, player: Player) -> Session {
+        Session::start_with(ctx, player, crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
+    }
+
+    fn start_with(ctx: &egui::Context, player: Player, sp: Arc<dyn Device>, events: Arc<dyn Events>) -> Session {
         // a new room is a new thing on the screen, not a change of the old one: no slider glides from the last room's value
         crate::ui::gui::motion::everything_at_its_end(ctx);
         // the phone may show a media notification for this speaker (no effect on a computer)
@@ -1189,13 +1213,6 @@ impl Session {
         // a new room's first screen is just there
         transitions::forget(ctx);
         let uuid_now = player.uuid.clone();
-        // in the demo the speaker is made up, and nothing listens for its notices
-        let (sp, events): (Arc<dyn Device>, Arc<dyn Events>) = if crate::adapters::demo::active() {
-            (crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
-        } else {
-            let events = Arc::new(UpnpEvents::new(&player.address));
-            (Arc::new(UpnpSpeaker::new(player)), events)
-        };
         let live = Live::start(events);
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
@@ -1592,6 +1609,8 @@ impl Session {
             hold_reads: false,
             #[cfg(test)]
             sent_keys: Vec::new(),
+            #[cfg(test)]
+            paused_pretended: None,
             paused_any,
             busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
@@ -2010,10 +2029,25 @@ impl Session {
         &self.sent_keys
     }
 
+    /// Do some rooms wait to be started again?
+    fn any_paused(&self) -> bool {
+        #[cfg(test)]
+        if let Some(on) = self.paused_pretended {
+            return on;
+        }
+        self.paused_any.load(Ordering::SeqCst)
+    }
+
+    /// The profile that is held for a while and how long is left (tests).
+    #[cfg(test)]
+    pub(super) fn held_for_test(&self) -> Option<(String, Duration)> {
+        self.held.as_ref().map(|h| (h.profile.clone(), h.ends.saturating_duration_since(Instant::now())))
+    }
+
     /// Some rooms wait to be started again, or none (tests).
     #[cfg(test)]
     pub(super) fn pretend_paused_any(&mut self, on: bool) {
-        self.paused_any.store(on, Ordering::SeqCst);
+        self.paused_pretended = Some(on);
     }
 
     /// Throw the speaker's reads away, or take them again (tests): a level the test made stays what the window shows.
@@ -3048,7 +3082,7 @@ impl Session {
                 if ui.add_enabled(!blocked, egui::Button::new(msg!("window-room-menu-rooms"))).clicked() {
                     self.desk_pick(dk::Tab::Rooms);
                 }
-                cmd = room_menu_everywhere(ui, blocked, crate::adapters::demo::active(), self.paused_any.load(Ordering::SeqCst));
+                cmd = room_menu_everywhere(ui, blocked, crate::adapters::demo::active(), self.any_paused());
             });
             if let Some(cmd) = cmd {
                 self.send(cmd);
@@ -3123,7 +3157,6 @@ impl Session {
         if self.desk_opened != Some(tab) {
             self.desk_opened = Some(tab);
             let keys: &[&str] = match tab {
-                Tab::Queue => &["queue", "history"],
                 Tab::More => &["music", "blind", "seats"],
                 _ => &[],
             };
@@ -3139,6 +3172,12 @@ impl Session {
             return None;
         }
         let demo = crate::adapters::demo::active();
+        // so does an announcement, from its start until everything is put back: its progress and its Stop are the page
+        if !demo && self.announcer.holds_room() {
+            let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
+            ui.add_enabled_ui(!busy && !self.closing, |ui| self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling));
+            return None;
+        }
         ui.add_enabled_ui(!busy && !self.closing, |ui| match tab {
             Tab::Sound => {
                 self.desk_sound(ui);
@@ -3148,7 +3187,7 @@ impl Session {
             Tab::Queue => {
                 super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.queue_panel.desk_list(ui));
                 if !demo {
-                    self.history.ui(ui);
+                    super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.history.ui(ui));
                 }
             }
             Tab::Favourites => {
@@ -3189,14 +3228,8 @@ impl Session {
                     ui.label(prose(msg!("window-demo-no-music")));
                 } else {
                     let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
-                    // an announcement that runs comes first, so its Stop is in view
-                    if self.announcer.holds_room() {
-                        self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
-                        self.music.ui(ui);
-                    } else {
-                        self.music.ui(ui);
-                        self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
-                    }
+                    self.music.ui(ui);
+                    self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
                 }
             }
         });
@@ -3267,7 +3300,7 @@ impl Session {
             if toggle(ui, &msg!("window-pause-everywhere"), false).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
                 pressed = Some(Cmd::PauseAll);
             }
-            if self.paused_any.load(Ordering::SeqCst) && toggle(ui, &msg!("window-resume-everywhere"), false).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
+            if self.any_paused() && toggle(ui, &msg!("window-resume-everywhere"), false).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
                 pressed = Some(Cmd::ResumeAll);
             }
         });
@@ -3431,7 +3464,7 @@ impl Session {
         let model = pr::Model {
             here: me.uuid.clone(),
             pause_all: pause_everywhere_shown(crate::adapters::demo::active(), lines.len()),
-            resume_all: self.paused_any.load(Ordering::SeqCst),
+            resume_all: self.any_paused(),
             searching: self.rooms_page.searching(),
             lines,
             actions,
@@ -4176,7 +4209,8 @@ impl Session {
         }
         let link = phone_widgets::text_action(ui, label);
         let mut pick = None;
-        egui::Popup::menu(&link).show(|ui| {
+        // a click inside does not close it: the length is picked first, then the profile (that closes it), or a click outside, or Escape
+        egui::Popup::menu(&link).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(240.0);
             ui.label(mono(msg!("window-hold-length")));
             ui.horizontal_wrapped(|ui| {
@@ -4191,6 +4225,7 @@ impl Session {
                 for name in self.pickable() {
                     if toggle(ui, &name, false).on_hover_text(msg!("window-hold-tip")).clicked() {
                         pick = Some(name);
+                        ui.close();
                     }
                 }
             });
