@@ -2,6 +2,12 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### On the computer
+
+- **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view and never scrolls: a column on the left from 900 points wide, a strip on top in a narrower window. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Only the page of the open tab scrolls, and each tab keeps its place. Tab and the arrow keys move through the tabs, and Space plays and pauses. Nothing was taken away: every part of the old long page is on one of the tabs, and Pause everywhere is in the menu under the room's name. A measurement still takes the window over, and the demo line is now one quiet line. The phone layout is the same as before.
+
 ## 0.5.1 (2026-12-23)
 
 Mostly fixes. You can turn the sound of a muted speaker back on from sonostune, and rooms that share a name are told apart. The Android test build got a keyboard with corrections, copy and paste, a voice for **Say something** and small movements. There is still no phone app to download: see [The phone](https://github.com/nijkampr/sonostune/blob/v0.5.1/docs/phone.md).

@@ -12,6 +12,27 @@ use super::phone_widgets::{self, galley};
 use super::theme::{big, mono_sized, prose_sized, DIM, EDGE, INK, INK_2, LINE, MUTED, PAPER, ACCENT};
 use crate::i18n::msg;
 
+/// How big the parts of the player are: the phone's, or the computer's column (see `desktop`).
+#[derive(Clone, Copy)]
+pub(super) struct Geo {
+    /// The queue icon at the top right: the computer has the Queue tab instead.
+    pub queue_icon: bool,
+    /// The smallest and the largest cover.
+    pub cover: (f32, f32),
+    /// Previous, play and the gap, as `(side, main, gap)`: for the usual size and for very large text.
+    pub transport: [(f32, f32, f32); 2],
+}
+
+impl Geo {
+    pub const PHONE: Geo = Geo { queue_icon: true, cover: (COVER_MIN, COVER_MAX), transport: [(56.0, 64.0, 16.0), (48.0, 56.0, 8.0)] };
+    /// The column on the left of the computer's window: 264 points wide, the sketch's transport (40, 48, 40) and a cover of 264 at most.
+    pub const COLUMN: Geo = Geo { queue_icon: false, cover: (96.0, 264.0), transport: [(40.0, 48.0, 12.0), (40.0, 48.0, 8.0)] };
+
+    fn cover_side(&self, left: f32, width: f32, below: f32) -> f32 {
+        cover_between(self.cover, left, width, below)
+    }
+}
+
 /// The cover is about this big at most, and never smaller than this: a page with many own profiles scrolls instead.
 pub const COVER_MAX: f32 = 360.0;
 pub const COVER_MIN: f32 = 160.0;
@@ -68,8 +89,14 @@ pub fn rows(profiles: usize, per_row: usize) -> usize {
 }
 
 /// The cover's side: the height that is left above the blocks under it, never under [COVER_MIN], never more than [COVER_MAX] or the width.
+#[cfg(test)]
 pub fn cover_side(left: f32, width: f32, below: f32) -> f32 {
-    (left - below).clamp(COVER_MIN, COVER_MAX).min(width.max(0.0))
+    cover_between((COVER_MIN, COVER_MAX), left, width, below)
+}
+
+/// The same between any `(least, most)`.
+pub(super) fn cover_between((least, most): (f32, f32), left: f32, width: f32, below: f32) -> f32 {
+    (left - below).clamp(least, most).min(width.max(0.0))
 }
 
 /// The bars of the mark move for a room that plays: not when the speaker is gone, and not while what is shown is a read that failed.
@@ -257,6 +284,8 @@ pub struct Reply {
     pub favourites: bool,
     pub choose_room: bool,
     pub toggle_check: bool,
+    /// Where the room's name is: a menu on the computer opens under it.
+    pub rooms_at: Option<Rect>,
 }
 
 /// The profiles of your own that `SONOSTUNE_LOOK=own` shows (on Playing and on Sound).
@@ -308,7 +337,7 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
 }
 
 /// The five bars of the mark.
-fn paint_bars(painter: &egui::Painter, rect: Rect, heights: [f32; 5], colour: egui::Color32) {
+pub(super) fn paint_bars(painter: &egui::Painter, rect: Rect, heights: [f32; 5], colour: egui::Color32) {
     let pitch = rect.width() / 5.0;
     for (i, h) in heights.iter().enumerate() {
         let bar = Rect::from_min_max(pos2(rect.left() + i as f32 * pitch + pitch * 0.15, rect.bottom() - rect.height() * h), pos2(rect.left() + (i as f32 + 1.0) * pitch - pitch * 0.15, rect.bottom()));
@@ -316,11 +345,11 @@ fn paint_bars(painter: &egui::Painter, rect: Rect, heights: [f32; 5], colour: eg
     }
 }
 
-fn header(ui: &mut egui::Ui, m: &Model, compact: bool, env: Env, r: &mut Reply) {
+pub(super) fn header(ui: &mut egui::Ui, m: &Model, compact: bool, env: Env, queue_icon: bool, r: &mut Reply) {
     let width = ui.available_width();
     // very large text: no room for the mark, and the name wraps
     let mark = if m.look == Look::Gone || compact { 0.0 } else { 34.0 };
-    let name_w = (width - TOUCH - mark - 22.0).max(24.0);
+    let name_w = (width - if queue_icon { TOUCH } else { 12.0 } - mark - 22.0).max(24.0);
     let (size, fits) = super::theme::heading_size(ui, &m.room, 20.0, if compact { 9.0 } else { 12.0 }, name_w);
     let g = if fits {
         galley(ui, big(&m.room, size), Some(name_w))
@@ -328,9 +357,11 @@ fn header(ui: &mut egui::Ui, m: &Model, compact: bool, env: Env, r: &mut Reply) 
         egui::WidgetText::from(big(&m.room, size)).into_galley(ui, Some(egui::TextWrapMode::Truncate), name_w, egui::TextStyle::Body)
     };
     let (rect, _) = ui.allocate_exact_size(vec2(width, (g.size().y + 16.0).max(TOUCH)), Sense::hover());
-    let name_rect = Rect::from_min_max(rect.min, pos2(rect.right() - TOUCH, rect.bottom()));
+    let name_rect = Rect::from_min_max(rect.min, pos2(rect.right() - if queue_icon { TOUCH } else { 0.0 }, rect.bottom()));
     let rooms = ui.interact(name_rect, ui.make_persistent_id("player-rooms"), Sense::click());
-    let queue = ui.interact(Rect::from_center_size(pos2(rect.right() - TOUCH / 2.0, rect.center().y), vec2(TOUCH, TOUCH)), ui.make_persistent_id("player-queue"), Sense::click());
+    let queue_at = Rect::from_center_size(pos2(rect.right() - TOUCH / 2.0, rect.center().y), vec2(TOUCH, TOUCH));
+    // (nothing that can be hit when there is no icon: the widget is still made, so the ids stay the same)
+    let queue = ui.interact(if queue_icon { queue_at } else { Rect::NOTHING }, ui.make_persistent_id("player-queue"), Sense::click());
     let t = ui.ctx().input(|i| i.time);
     let moving = bars_move(m, env);
     if mark > 0.0 {
@@ -344,26 +375,29 @@ fn header(ui: &mut egui::Ui, m: &Model, compact: bool, env: Env, r: &mut Reply) 
     let stroke = Stroke::new(2.0, if rooms.is_pointer_button_down_on() { PAPER } else { MUTED });
     ui.painter().line_segment([pos2(c.x - 6.0, c.y - 3.0), pos2(c.x, c.y + 3.0)], stroke);
     ui.painter().line_segment([pos2(c.x, c.y + 3.0), pos2(c.x + 6.0, c.y - 3.0)], stroke);
-    let qc = queue.rect.center();
+    let qc = queue_at.center();
     let ink = if queue.is_pointer_button_down_on() { MUTED } else { PAPER };
-    for (dy, w) in [(-6.0, 22.0), (0.0, 22.0), (6.0, 14.0)] {
+    for (dy, w) in [(-6.0, 22.0), (0.0, 22.0), (6.0, 14.0)].into_iter().filter(|_| queue_icon) {
         ui.painter().rect_filled(Rect::from_min_size(pos2(qc.x - 11.0, qc.y + dy - 1.0), vec2(w, 2.0)), 0, ink);
     }
+    r.rooms_at = Some(name_rect);
     let enabled = ui.is_enabled();
     rooms.widget_info(|| WidgetInfo::labeled(Role::Heading, enabled, &m.room));
     ui.ctx().accesskit_node_builder(rooms.id, |b| b.set_description(msg!("window-phone-room-open")));
     let qname = super::phone::Screen::Queue.title();
-    queue.widget_info(|| WidgetInfo::labeled(Role::Button, true, &qname));
+    if queue_icon {
+        queue.widget_info(|| WidgetInfo::labeled(Role::Button, true, &qname));
+    }
     if rooms.on_hover_text(msg!("window-phone-room-open")).clicked() {
         r.rooms = true;
     }
-    if queue.on_hover_text(super::phone::Screen::Queue.tip()).clicked() {
+    if queue_icon && queue.on_hover_text(super::phone::Screen::Queue.tip()).clicked() {
         r.queue = true;
     }
 }
 
 /// The line under a header or above the cover: a sentence of its own, as many lines as it needs.
-fn sentence(ui: &mut egui::Ui, text: &str, strong: bool) {
+pub(super) fn sentence(ui: &mut egui::Ui, text: &str, strong: bool) {
     let g = galley(ui, prose_sized(text, 13.0).color(if strong { PAPER } else { MUTED }), Some(ui.available_width()));
     let (rect, _) = ui.allocate_exact_size(g.size().max(vec2(ui.available_width(), 0.0)), Sense::hover());
     ui.painter().galley(rect.min, g, PAPER);
@@ -371,7 +405,7 @@ fn sentence(ui: &mut egui::Ui, text: &str, strong: bool) {
 }
 
 /// An underlined action that wraps when the text is large and the room is small (the one in phone_widgets stays on a line).
-fn wrapped_action(ui: &mut egui::Ui, text: &str) -> bool {
+pub(super) fn wrapped_action(ui: &mut egui::Ui, text: &str) -> bool {
     let width = ui.available_width();
     let g = galley(ui, prose_sized(text, 16.0).color(PAPER), Some(width));
     let (rect, response) = ui.allocate_exact_size(vec2(width, TOUCH.max(g.size().y)), Sense::click());
@@ -430,16 +464,16 @@ fn notice(ui: &mut egui::Ui, text: &str, undo_offered: bool, undo_enabled: bool,
 /// The notice floats over the top of the cover, on a layer of its own with its own id: it takes no room, so nothing under it moves when it
 /// comes or goes, and the widgets that follow keep the ids they had (a child that comes and goes in the page closes the keyboard).
 /// Where the notice goes: its top left, its width, the part of the page in sight, and how tall it is at least.
-struct NoticePlace {
-    at: egui::Pos2,
-    width: f32,
-    view: Rect,
-    at_least: f32,
+pub(super) struct NoticePlace {
+    pub(super) at: egui::Pos2,
+    pub(super) width: f32,
+    pub(super) view: Rect,
+    pub(super) at_least: f32,
 }
 
 /// It stays inside `view` (the part of the page that is in sight, also when the page is scrolled), and where it is as tall as the block under it
 /// (`at_least`, the very large text) it covers that block whole, so no line of it is cut in half at the notice's edge.
-fn notice_over(ctx: &egui::Context, place: NoticePlace, text: &str, undo: (bool, bool), r: &mut Reply) -> f32 {
+pub(super) fn notice_over(ctx: &egui::Context, place: NoticePlace, text: &str, undo: (bool, bool), r: &mut Reply) -> f32 {
     let NoticePlace { at, width, view, at_least } = place;
     let at = pos2(at.x.clamp(view.left(), (view.right() - width).max(view.left())), at.y.max(view.top()));
     let shown = egui::Area::new(egui::Id::NULL.with("player-notice-area")).order(egui::Order::Foreground).fixed_pos(at).constrain_to(view).interactable(true).show(ctx, |ui| {
@@ -461,11 +495,11 @@ pub fn notice_place(candidates: &[egui::Pos2], width: f32, height: f32, keep_cle
 }
 
 /// The plate says the title itself, large, where there is no picture and it is big enough; then the line under it does not say it again.
-fn plate_has_title(m: &Model, side: f32) -> bool {
+pub(super) fn plate_has_title(m: &Model, side: f32) -> bool {
     matches!(m.look, Look::Song | Look::Gone) && m.cover.is_none() && side >= 100.0 && !m.title.is_empty()
 }
 
-fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
+pub(super) fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
     if let (Look::Song | Look::Gone, Some(id)) = (m.look, m.cover) {
         super::transitions::paint_cover(ui, rect, id, 2);
         return;
@@ -513,7 +547,7 @@ fn plate(ui: &mut egui::Ui, rect: Rect, m: &Model) {
 }
 
 /// One line of text that ends in "..." when it does not fit, or as many lines as it needs when it may wrap.
-fn line(ui: &mut egui::Ui, text: egui::RichText, width: f32, height: f32, wrap: bool) {
+pub(super) fn line(ui: &mut egui::Ui, text: egui::RichText, width: f32, height: f32, wrap: bool) {
     let g = if wrap {
         galley(ui, text, Some(width))
     } else {
@@ -527,7 +561,7 @@ fn line(ui: &mut egui::Ui, text: egui::RichText, width: f32, height: f32, wrap: 
 pub const CHIP_GAP: &str = "  ";
 
 /// The source line: the words in a row, and a new row when the next word does not fit, so no row begins with a gap.
-fn chips(ui: &mut egui::Ui, line: &str, size: f32, width: f32) {
+pub(super) fn chips(ui: &mut egui::Ui, line: &str, size: f32, width: f32) {
     let gap = galley(ui, mono_sized(CHIP_GAP, size), None).size().x;
     let mut rows: Vec<Vec<std::sync::Arc<egui::Galley>>> = vec![Vec::new()];
     let mut x = 0.0;
@@ -552,7 +586,7 @@ fn chips(ui: &mut egui::Ui, line: &str, size: f32, width: f32) {
     }
 }
 
-fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool, r: &mut Reply) {
+pub(super) fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool, r: &mut Reply) {
     // wrapping is for very large text, where every size is a little smaller: the text is made big again by the phone's setting
     let (t, b, c) = if wrap { (18.0, 14.0, 11.0) } else { (22.0, 16.0, 12.0) };
     match m.look {
@@ -597,9 +631,14 @@ fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_title: bool,
     }
 }
 
-fn progress(ui: &mut egui::Ui, p: &Progress, compact: bool, r: &mut Reply) {
+pub(super) fn progress(ui: &mut egui::Ui, p: &Progress, compact: bool, r: &mut Reply) {
+    progress_tall(ui, p, compact, if compact { 28.0 } else { TOUCH }, r)
+}
+
+/// The progress line in a row `height` tall.
+pub(super) fn progress_tall(ui: &mut egui::Ui, p: &Progress, compact: bool, height: f32, r: &mut Reply) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, if compact { 28.0 } else { TOUCH }), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     // very large text: no times, only the line
     let words = |t: &str| if compact { String::new() } else { t.to_string() };
     let left = galley(ui, mono_sized(words(&p.position), 14.0).color(PAPER), None);
@@ -679,8 +718,8 @@ enum Icon {
     Next,
 }
 
-fn transport(ui: &mut egui::Ui, t: &Transport, compact: bool, r: &mut Reply) {
-    let (side, main, gap) = if compact { (48.0, 56.0, 8.0) } else { (56.0, 64.0, 16.0) };
+/// The transport (previous, play or pause, next) with the sizes of `(side, main, gap)`.
+pub(super) fn transport_sized(ui: &mut egui::Ui, t: &Transport, (side, main, gap): (f32, f32, f32), r: &mut Reply) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, main), Sense::hover());
     let cy = rect.center().y;
@@ -703,12 +742,56 @@ fn below_key(m: &Model, compact: bool, rows: usize) -> egui::Id {
     egui::Id::NULL.with(("player-below", m.look as u8, compact, rows, m.progress.is_some(), m.transport.is_some(), m.volume.is_ok()))
 }
 
+/// The volume: one slider with a minus and a plus (a word that says why when the volume is fixed). What was pressed goes into `r`.
+pub(super) fn volume_block(ui: &mut egui::Ui, m: &Model, r: &mut Reply) {
+    let gone = m.look == Look::Gone;
+    match &m.volume {
+        Ok(v) => {
+            let mut value = v.value;
+            let muted = v.muted;
+            let show = move |x: i64| if gone || m.look == Look::Loading { "...".to_string() } else if muted { msg!("window-muted") } else { x.to_string() };
+            // the minus and the plus are steps for the window to take by its own rules; the rest is a new level
+            let shown_muted = muted && !gone;
+            let spoken = if v.grouped { msg!("window-unmute-name-group") } else { msg!("window-unmute-name") };
+            let mut unmute = false;
+            let (changed, step) = if shown_muted {
+                phone_widgets::slider_stepping_with_value_button(ui, &v.name, &mut value, 0, 100, &show, (&spoken, &mut unmute))
+            } else {
+                phone_widgets::slider_stepping(ui, &v.name, &mut value, 0, 100, &show)
+            };
+            r.unmute = unmute;
+            if changed.changed() {
+                r.volume = Some(value);
+            }
+            r.step = step;
+            if muted && !gone {
+                sentence(ui, &if v.grouped { msg!("window-muted-tip-group") } else { msg!("window-muted-tip") }, false);
+            }
+        }
+        Err(fixed) => sentence(ui, fixed, false),
+    }
+}
+
+/// Ask for the next frame while the bars or the progress move: only while something plays on a screen that is shown.
+pub(super) fn keep_moving(ctx: &egui::Context, m: &Model, env: Env) {
+    let playing = m.moving && !m.stale && m.look != Look::Gone;
+    let wait = [bars_repaint(playing, env.on_screen, env.animations), (playing && m.progress.is_some() && env.on_screen).then_some(PROGRESS_EVERY)];
+    if let Some(d) = wait.into_iter().flatten().min() {
+        ctx.request_repaint_after(d);
+    }
+}
+
 /// The whole screen. The cover takes the height that is left above everything under it; how tall that is was measured on the frame before.
 pub fn show(ui: &mut egui::Ui, m: &Model) -> Reply {
     show_with(ui, m, Env::now())
 }
 
 pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
+    show_in(ui, m, env, Geo::PHONE)
+}
+
+/// The same screen with the sizes of `geo`: the computer's column is this with a smaller cover and no queue icon.
+pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply {
     let mut r = Reply::default();
     let ctx = ui.ctx().clone();
     ui.scope(|ui| {
@@ -716,7 +799,7 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
         let compact = compact(ctx.zoom_factor(), ctx.content_rect().width());
         let start = ui.min_rect().top();
         let used = |ui: &egui::Ui| ui.cursor().top() - start;
-        header(ui, m, compact, env, &mut r);
+        header(ui, m, compact, env, geo.queue_icon, &mut r);
         if let Some(g) = &m.group_line {
             sentence(ui, g, true);
         }
@@ -758,9 +841,10 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
                 ui.advance_cursor_after_rect(Rect::from_min_max(cover.min, pos2(cover.right(), bottom)));
                 ui.add_space(4.0);
             } else {
-                let left = ui.clip_rect().height() - used(ui);
+                // the phone's page scrolls, so what is left is what the first screenful has; the computer's column never scrolls: it is the column's height
+                let left = if geo.queue_icon { ui.clip_rect().height() - used(ui) } else { ui.max_rect().bottom() - ui.cursor().top() };
                 let below: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(guess);
-                let side = cover_side(left, width, below + missing);
+                let side = geo.cover_side(left, width, below + missing);
                 cover_side_used = side;
                 let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
                 plate(ui, Rect::from_center_size(row.center(), vec2(side, side)), m);
@@ -778,40 +862,16 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
             }
             if let Some(t) = &m.transport {
                 ui.add_space(if compact { 2.0 } else { 4.0 });
-                transport(ui, t, compact, &mut r);
+                transport_sized(ui, t, geo.transport[compact as usize], &mut r);
                 ui.add_space(if compact { 4.0 } else { 8.0 });
             }
-            match &m.volume {
-                Ok(v) => {
-                    let mut value = v.value;
-                    let muted = v.muted;
-                    let show = move |x: i64| if gone || m.look == Look::Loading { "...".to_string() } else if muted { msg!("window-muted") } else { x.to_string() };
-                    // the minus and the plus are steps for the window to take by its own rules; the rest is a new level
-                    let shown_muted = muted && !gone;
-                    let spoken = if v.grouped { msg!("window-unmute-name-group") } else { msg!("window-unmute-name") };
-                    let mut unmute = false;
-                    let (changed, step) = if shown_muted {
-                        phone_widgets::slider_stepping_with_value_button(ui, &v.name, &mut value, 0, 100, &show, (&spoken, &mut unmute))
-                    } else {
-                        phone_widgets::slider_stepping(ui, &v.name, &mut value, 0, 100, &show)
-                    };
-                    r.unmute = unmute;
-                    if changed.changed() {
-                        r.volume = Some(value);
-                    }
-                    r.step = step;
-                    if muted && !gone {
-                        sentence(ui, &if v.grouped { msg!("window-muted-tip-group") } else { msg!("window-muted-tip") }, false);
-                    }
-                }
-                Err(fixed) => sentence(ui, fixed, false),
-            }
+            volume_block(ui, m, &mut r);
             controls.1 = ui.cursor().top();
             // where the page's first screenful ends must not be in the middle of a row: the space above the rows is what puts it between two
             let pad_key = egui::Id::NULL.with("player-fold-pad");
             let was: f32 = ui.data(|d| d.get_temp(pad_key)).unwrap_or(0.0);
             let room = ui.clip_rect().height() - (ui.cursor().top() + 12.0 - start);
-            let pad = fold_pad(room, n_rows);
+            let pad = if geo.queue_icon { fold_pad(room, n_rows) } else { 0.0 };
             if (pad - was).abs() > 0.5 {
                 ui.data_mut(|d| d.insert_temp(pad_key, pad));
                 ctx.request_repaint();
@@ -828,11 +888,7 @@ pub fn show_with(ui: &mut egui::Ui, m: &Model, env: Env) -> Reply {
             ui.data_mut(|d| d.insert_temp(key, below));
             ctx.request_repaint();
         }
-        let playing = m.moving && !m.stale && m.look != Look::Gone;
-        let wait = [bars_repaint(playing, env.on_screen, env.animations), (playing && m.progress.is_some() && env.on_screen).then_some(PROGRESS_EVERY)];
-        if let Some(d) = wait.into_iter().flatten().min() {
-            ctx.request_repaint_after(d);
-        }
+        keep_moving(&ctx, m, env);
         if let Some(n) = &m.notice {
             let view = ui.clip_rect();
             // its height from the last frame: where it goes depends on it

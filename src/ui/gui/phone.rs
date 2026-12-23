@@ -642,6 +642,8 @@ pub(super) mod narrow {
 
     pub struct Window {
         ctx: egui::Context,
+        /// The node that had the keyboard focus in the last frame (a screen reader's tree).
+        focus: std::cell::Cell<Option<egui::accesskit::NodeId>>,
     }
 
     impl Window {
@@ -662,11 +664,16 @@ pub(super) mod narrow {
             super::super::theme::set_text_factor(&ctx, super::text_factor_for(zoom));
             super::super::phone_chrome::set_text_factor(&ctx, super::text_factor_for(zoom));
             ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
-            Window { ctx }
+            Window { ctx, focus: std::cell::Cell::new(None) }
         }
 
         pub fn context(&self) -> &egui::Context {
             &self.ctx
+        }
+
+        /// The node that had the keyboard focus in the last frame.
+        pub fn focus(&self) -> Option<egui::accesskit::NodeId> {
+            self.focus.get()
         }
 
         /// One frame in a window `width` wide and `height` tall: the window of a phone, where a page scrolls and the bar stays at the bottom.
@@ -696,6 +703,7 @@ pub(super) mod narrow {
                 seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new(), texts: Vec::new(), words: Vec::new(), width, reach: f32::MIN, cut: Vec::new(), drawn: Vec::new(), nodes: Vec::new(), tree: Vec::new(), rows: Vec::new(), broken: Vec::new() });
             });
             out.textures_delta.clear();
+            self.focus.set(out.platform_output.accesskit_update.as_ref().map(|u| u.focus));
             let tree: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> = out.platform_output.accesskit_update.as_ref().map(|u| u.nodes.clone()).unwrap_or_default();
             let nodes = tree.iter().map(|(_, n)| n.clone()).collect();
             let rows: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.rows.iter().map(|r| r.text().trim_end().to_string()).collect::<Vec<_>>()) } else { None }).flatten().collect();
@@ -847,7 +855,7 @@ pub(super) mod narrow {
     }
 
     /// Say if two texts are printed over each other.
-    fn overlap(f: &Frame) -> Option<String> {
+    pub fn overlap(f: &Frame) -> Option<String> {
         // two texts printed over each other (a sliver of touching edges does not count)
         for (i, a) in f.texts.iter().enumerate() {
             if let Some(b) = f.texts[i + 1..].iter().find(|b| a.shrink(1.5).intersects(b.shrink(1.5))) {

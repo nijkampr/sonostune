@@ -67,7 +67,7 @@ If nothing is found, check these:
 
 The pictures are from the demo, a made-up speaker.
 
-The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. A window narrower than 600 points shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More. That is the phone layout, and [The phone](docs/phone.md) has pictures of the main screens. [The window](docs/window.md) goes through each part. sonostune speaks English and Dutch and starts in your computer's language: [Language](docs/window.md#language).
+The window shows what your speaker has and hides the rest: no sub, no sub slider; no TV input, no TV settings. It changes the moment the speaker does, also when you use the Sonos app. On a computer the player stays in view (a column on the left, or a strip on top in a narrower window) with a row of tabs for the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. A window narrower than 600 points shows one screen at a time, with a bar at the bottom for Playing, Sound, Sleep and More. That is the phone layout, and [The phone](docs/phone.md) has pictures of the main screens. [The window](docs/window.md) goes through each part. sonostune speaks English and Dutch and starts in your computer's language: [Language](docs/window.md#language).
 
 ## The command line
 

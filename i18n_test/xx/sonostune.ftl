@@ -5478,3 +5478,22 @@ window-text-no-paste = xx: There is no text on the clipboard to paste.
 window-check-not-copied = xx: The report could not be copied. Tap "copy report" to try again.
 # { $name } is the name of a profile. Shown when the phone's clipboard would not take the shared profile.
 window-share-not-copied = xx: Could not copy '{ $name }'. Tap its share button to try again.
+
+# The names of the tabs of the computer's window. Short: they sit in one row.
+window-tab-sound = xx: Sound
+window-tab-queue = xx: Queue
+window-tab-favourites = xx: Favourites
+window-tab-alarms = xx: Alarms
+window-tab-sleep = xx: Sleep
+window-tab-automatic = xx: Automatic
+window-tab-rooms = xx: Rooms
+window-tab-more = xx: More
+# The button at the end of the row of tabs when not all tabs fit. It opens a menu with the tabs that did not fit.
+window-tabs-more = xx: More tabs
+# The menu that opens under the room's name in the player of the computer's window.
+window-room-menu-switch = xx: Switch room
+window-room-menu-rooms = xx: Rooms and groups
+window-room-menu-pause = xx: Pause everywhere
+window-room-menu-resume = xx: Resume what I paused
+# Shown on the Rooms tab of the computer's window when there is no other room to group with or move to.
+window-rooms-tab-alone = xx: There is no other room to group with. Rooms you can group with or move to show up here.

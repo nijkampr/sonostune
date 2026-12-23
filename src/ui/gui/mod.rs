@@ -11,6 +11,7 @@ mod back;
 #[cfg(feature = "measure")]
 mod blind;
 mod check;
+mod desktop;
 mod favourites;
 mod history;
 mod icon;
@@ -698,13 +699,30 @@ impl App {
         if let Phase::Ready(s) = &mut self.phase {
             s.chrome(ui);
         }
-        page(ui, |ui| {
-            if crate::adapters::demo::active() {
-                demo_banner(ui);
-            }
-            if let Some(n) = &self.incoming_notice {
-                ui.label(RichText::new(n).color(PAPER));
-                ui.add_space(8.0);
+        // the computer's window with a speaker open has no margin of its own: the player and the tabs reach its edges, and the demo's line and
+        // what another app shared are a line at the top
+        let bleed = matches!(self.phase, Phase::Ready(_)) && phone::shell_for(ctx.content_rect().width()) != phone::Shell::Phone;
+        page_with(ui, bleed, |ui| {
+            if bleed {
+                if crate::adapters::demo::active() || self.incoming_notice.is_some() {
+                    egui::Panel::top("desk-lines").frame(egui::Frame::new().fill(INK).inner_margin(egui::Margin { left: 24, right: 24, top: 10, bottom: 0 })).show_separator_line(false).show(ui, |ui| {
+                        if crate::adapters::demo::active() {
+                            demo_banner(ui);
+                        }
+                        if let Some(n) = &self.incoming_notice {
+                            ui.label(RichText::new(n).color(PAPER));
+                            ui.add_space(8.0);
+                        }
+                    });
+                }
+            } else {
+                if crate::adapters::demo::active() {
+                    demo_banner(ui);
+                }
+                if let Some(n) = &self.incoming_notice {
+                    ui.label(RichText::new(n).color(PAPER));
+                    ui.add_space(8.0);
+                }
             }
             match &mut self.phase {
             Phase::Searching(_) => {
@@ -838,15 +856,23 @@ fn searching(ui: &mut egui::Ui, kept: &[Player], checking: Option<&str>, notice:
 
 /// The page every screen of the window is drawn on: the colour of the window all the way to its edges. A frame is only as big
 /// as what is in it, and a short screen (the list of rooms) left a strip on the right and below in another colour.
+#[cfg(test)]
 fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    page_with(ui, false, add)
+}
+
+/// `page`, and with `bleed` with no margin of its own: the computer's window draws its player and its tabs up to the edges of the window
+/// (what a phone keeps for itself is still kept clear).
+fn page_with<R>(ui: &mut egui::Ui, bleed: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     // keep clear of what the phone keeps for itself: the status bar and the camera hole, the sides in landscape, and the gesture bar or the
     // keyboard at the bottom (when the bar of the window is there, it is what stands under the page)
     let insets = shell::insets(ui.ctx());
     let below = if shell::chrome_of(ui.ctx()).bar { 0.0 } else { insets.bottom.max(insets.keyboard) };
     let margin = |base: f32, inset: f32| (base + inset).clamp(0.0, 127.0) as i8;
-    let margin = egui::Margin { left: margin(22.0, insets.left), right: margin(22.0, insets.right), top: margin(18.0, insets.top), bottom: margin(18.0, below) };
+    let (side, edge) = if bleed { (0.0, 0.0) } else { (22.0, 18.0) };
+    let margin = egui::Margin { left: margin(side, insets.left), right: margin(side, insets.right), top: margin(edge, insets.top), bottom: margin(edge, below) };
     // a margin is at most 127 points: a keyboard is taller, and the rest is taken off the page's height
-    let more = (18.0 + below - 127.0).max(0.0);
+    let more = (edge + below - 127.0).max(0.0);
     // egui names a widget by the order its ui was made in (the count of the uis made before it in the same parent): a text box must keep its
     // name, and so its focus and the keyboard with it, when the keyboard comes, the bar goes or the small player does. So the page has a
     // name of its own whatever was drawn before it (a salt does not do that: the count is still in the name, a scope id is not), and
@@ -969,9 +995,8 @@ fn demo_banner(ui: &mut egui::Ui) {
     if phone::plain() {
         return;
     }
-    // blue on the phone only means that something plays
-    let colour = if phone::shell_for(ui.ctx().content_rect().width()) == phone::Shell::Phone { theme::MUTED } else { ACCENT };
-    ui.label(RichText::new(msg!("window-demo-banner")).color(colour).strong());
+    // blue only means that something plays: the demo line is one muted line
+    ui.label(RichText::new(msg!("window-demo-banner")).color(theme::MUTED).strong());
     ui.add_space(10.0);
 }
 

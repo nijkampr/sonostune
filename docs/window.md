@@ -1,17 +1,32 @@
 # The window
 
-Run `sonostune` with no command (or open the app) and the window opens on your speaker. It is one column. From the top:
+Run `sonostune` with no command (or open the app) and the window opens on your speaker. The player is always in view and never scrolls. Under it, or beside it, is a row of tabs, and only the page of the open tab scrolls. Each tab remembers where you scrolled it.
 
-- **One card for what plays.** With music it shows the track, where it comes from, the time, whether Trueplay is on and whether the room is muted (the word **muted** is a button: it turns the sound back on at the volume the speaker has), and when the speaker says, the sound quality of the file (for example "FLAC, 16-bit, 44.1 kHz"). The buttons are previous, pause, next, **Sleep** and **Fade...**, only those the source supports. There is no separate TV box while music plays.
-- **The TV, when it is the source.** The same card shows the TV's audio format (Dolby Atmos, Dolby or PCM) in big letters instead of a track. On an Atmos speaker, when the TV sends something lesser, a short line says why and what to check. A speaker that plays nothing shows a box with the format and status.
-- **Volume,** with minus and plus (on a muted room, plus and the slider turn the sound back on at the volume you ask for, and minus changes the volume and leaves it muted; there is no button to mute, use `sonostune mute`), and the **Volume ceiling** switch and slider. For a group of rooms there is a slider for the group and one for each room.
-- **EQ.** Sub, bass, treble, height and the TV delay. A speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting.
-- **Modes.** Loudness, night sound, Trueplay and speech enhancement.
-- **Profiles.** The four built-in profiles and your own, a small × by each profile you saved (it asks first, and a profile an automatic rule uses can't be removed), a box to save the current sound, **for a while** (a profile that goes back by itself) and **share a profile** (its text, and a QR code for a phone). **Undo** puts the sound from before the last change back.
-- **Automatic profiles, favourites, the music server, the queue and alarms.** Each part opens when you click it. Favourites and the music server show only on a real speaker, not in the demo.
+## The player
+
+From 900 points wide the player is a column on the left, 304 points wide. In a narrower window (and at large text sizes) it is a strip across the top. It has:
+
+- **The room's name,** with a menu under it: **Switch room**, **Rooms and groups** (opens that tab), **Pause everywhere** and, while some rooms wait for it, **Resume what I paused**. Pause everywhere pauses every playing room except the ones that play the TV. The demo has one room and no pause everywhere.
+- **What plays:** the cover, the title and artist, where it comes from, whether Trueplay is on, and the time with a progress bar you can drag when the source allows it. The buttons are previous, pause and next, only those the source supports. With the TV as the source it shows the TV's audio format (Dolby Atmos, Dolby or PCM), and on an Atmos speaker, when the TV sends something lesser, a short line says why and what to check.
+- **Volume,** with minus and plus (on a muted room, plus and the slider turn the sound back on at the volume you ask for, and minus changes the volume and leaves it muted; the word **muted** is a button that turns the sound back on; there is no button to mute, use `sonostune mute`). For a group of rooms the slider is the group's.
+- **The four built-in profiles and your own,** one tap each. A profile that was switched on says what it changed, with **Undo**.
+- **The line for what the last action did** is at the bottom of the window, under every tab.
+
+Space plays and pauses when no button or text box has the keyboard.
+
+## The tabs
+
+- **Sound.** **Undo** puts the sound from before the last change back. The volume ceiling switch and slider. EQ: sub, bass, treble, height and the TV delay (a speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting). Modes: loudness, night sound, Trueplay and speech enhancement. Profiles: a small × by each profile you saved (it asks first, and a profile an automatic rule uses can't be removed), a box to save the current sound, **for a while** (a profile that goes back by itself) and **share a profile** (its text, and a QR code for a phone).
+- **Queue.** The queue and the history (the history is not in the demo).
+- **Favourites.** Your Sonos favourites, on a real speaker.
+- **Alarms.** Alarms and their timers.
+- **Sleep.** The sleep timer, with a fade out at the end, and a fade by hand.
+- **Automatic.** Automatic profiles. See [rules and timers](rules-and-timers.md).
+- **Rooms.** Join a room, leave a group, move the music to another room, play a line-in, and the volume of the group and of each room. The tab says so when there is no other room.
+- **More.** The music server (a real speaker only), **Measure** ([Measuring](measuring.md)), play a file, a folder or a link (or drop one on the window), queue a folder, the language row, back up and put back, and the check for a new version.
 - **Say something.** A text box with **say it** speaks the message through this computer's voice. **play a sound** plays a file from this computer, like a doorbell. Pick **this room** or **every room**, and switch on **own volume** to give the announcement its own volume. A room with a volume limit stays under it, and the window says when it did. While it plays there is a **stop** button, and stopping puts the music and the volume back. So does closing the window in the middle of one. If a room plays music you started in another app, like Spotify, the window asks first, because that music can't be put back. On Android the phone's own text to speech reads the message (see [the phone](phone.md)); with no engine installed the **say it** button is dimmed and the page says what to install. The same thing works from a terminal with `say` and `announce`.
-- **Measure.** One button to measure the room. See [Measuring](measuring.md).
-- **Play.** Play a file, a folder or a link, or drop one on the window.
+
+If the names of the tabs do not fit the width (Dutch, or large text), the last ones go into a menu at the end of the row. The row never scrolls sideways. Tab and Shift+Tab move through the player and the tabs, the arrow keys move between tabs and open the one they land on, and Enter opens the tab that has the focus. A running measurement takes the page over until it ends, the tabs wait, and the player stays.
 
 Each part has its own page: [rules and timers](rules-and-timers.md), [music](music.md) and [measuring](measuring.md).
 

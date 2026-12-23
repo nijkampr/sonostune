@@ -591,13 +591,15 @@ fn wide() {
     }
     session_of(&mut app).scroll_to(None);
     let frame = frame_of(&mut app, sides, vec![]);
-    if frame.nodes.iter().any(|n| n.role() == Role::Tab) {
+    // (the computer's tabs are a list of tabs: the phone's bar is not)
+    if frame.nodes.iter().any(|n| n.role() == Role::Tab) && !frame.nodes.iter().any(|n| n.role() == Role::TabList) {
         problems.push("the computer's layout has the phone's bar".to_string());
     }
     // the menu of the join button (the demo has one room: the others are made up)
     session_of(&mut app).pretend_rooms(&["Kitchen", "Den"], &[]);
-    // (the button is below the first screenful of a window this low)
-    session_of(&mut app).scroll_to(Some(250.0));
+    // (the join button is on the Rooms tab)
+    session_of(&mut app).open_tab(super::desktop::Tab::Rooms);
+    session_of(&mut app).scroll_to(None);
     let join = msg!("window-join");
     let join = join.trim_end_matches(['.', '…']).to_lowercase();
     let frame = frame_of(&mut app, sides, vec![]);
@@ -3461,4 +3463,385 @@ fn the_pages_of_the_phone_have_no_scroll_bar_and_still_scroll() {
             }
         }
     });
+}
+
+// ---- the computer's window: the player in view, a row of tabs, one page under it ----
+
+mod desk {
+    use super::*;
+    use crate::ui::gui::desktop::Tab;
+    use egui::accesskit::Role;
+
+    /// The window sizes the computer's layout is checked at: `(width, height, text size)`. 640 wide has the player as a strip, 1000 as a column; the
+    /// least height is the window's own; 2 is the largest text (it leaves 667 points of 1000).
+    const SIZES: [(f32, f32, f32); 7] = [(1000.0, 720.0, 1.0), (640.0, 860.0, 1.0), (640.0, 560.0, 1.0), (1000.0, 560.0, 1.0), (900.0, 560.0, 1.0), (1000.0, 720.0, 2.0), (1000.0, 560.0, 2.0)];
+
+    /// A window for `size`: its points, and the layout zoom that makes them.
+    fn window_for((width, height, zoom): (f32, f32, f32)) -> (narrow::Window, (f32, f32)) {
+        let window = narrow::Window::sized(zoom);
+        let layout = super::super::phone::layout_zoom_for(zoom);
+        window.context().set_zoom_factor(layout);
+        window.context().enable_accesskit();
+        (window, (width / layout, height / layout))
+    }
+
+    /// The room drawn through the app, with `events` in the first frame, until it is read and the tabs are there, and then settled.
+    fn draw(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), events: Vec<egui::Event>) -> narrow::Frame {
+        let mut frame = window.frame_in(points.0, points.1, events, &mut |ui| app.draw(ui));
+        let until = Instant::now() + Duration::from_secs(10);
+        while !(session_of(app).has_read() && frame.nodes.iter().any(|n| n.role() == Role::Tab)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+        }
+        for _ in 0..4 {
+            frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+        }
+        frame
+    }
+
+    fn tap_at(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), at: egui::Pos2) -> narrow::Frame {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            window.frame_in(points.0, points.1, events, &mut |ui| app.draw(ui));
+        }
+        draw(window, app, points, vec![])
+    }
+
+    fn key(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), key: egui::Key) -> narrow::Frame {
+        let event = |pressed| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        window.frame_in(points.0, points.1, vec![event(true), event(false)], &mut |ui| app.draw(ui));
+        window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui))
+    }
+
+    fn centre(n: &egui::accesskit::Node) -> egui::Pos2 {
+        let b = n.bounds().expect("a place");
+        egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    }
+
+    fn label_of(frame: &narrow::Frame, id: Option<egui::accesskit::NodeId>) -> Option<&str> {
+        frame.tree.iter().find(|(i, _)| Some(*i) == id).and_then(|(_, n)| n.label())
+    }
+
+    /// The tabs in the row, from the left.
+    fn tabs(frame: &narrow::Frame) -> Vec<&egui::accesskit::Node> {
+        let mut found: Vec<_> = frame.nodes.iter().filter(|n| n.role() == Role::Tab).collect();
+        found.sort_by(|a, b| a.bounds().map(|b| b.x0).partial_cmp(&b.bounds().map(|b| b.x0)).unwrap());
+        found
+    }
+
+    fn demo_app(ctx: &egui::Context) -> super::super::App {
+        crate::adapters::demo::enter();
+        demo_app_once_read(ctx)
+    }
+
+    #[test]
+    fn every_tab_fits_the_window_in_english_and_dutch_at_every_size() {
+        in_a_copy_of_the_program("desk::every_tab_fits_the_window_in_english_and_dutch_at_every_size", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for size in SIZES {
+                        let (window, points) = window_for(size);
+                        for tab in Tab::ALL {
+                            session_of(&mut app).open_tab(tab);
+                            session_of(&mut app).clear_pending();
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let what = format!("{language} {}x{} text {} tab {tab:?}", size.0, size.1, size.2);
+                            // the strip at the largest text scrolls when the window is short (see below): what it hides is still in the list of texts
+                            let strip_scrolls = size.2 > 1.0 && points.0 < 900.0 && points.1 < 500.0;
+                            if let Some(p) = narrow::off_the_edge(&frame).or_else(|| narrow::cut_label(&frame, points.0)).or_else(|| narrow::broken_line(&frame)).or_else(|| narrow::overlap(&frame).filter(|_| !strip_scrolls)) {
+                                let wide: Vec<_> = frame.words.iter().filter(|(r, _)| r.right() > points.0 - 40.0 || (r.top() > 425.0 && r.bottom() < 480.0 && r.left() > 300.0)).map(|(r, t)| format!("{t:?} {r:?}")).take(8).collect();
+                                problems.push(format!("{what}: {p} {wide:?}"));
+                            }
+                            // the player is whole in the window whatever the tab: its last row of profiles ends inside it
+                            match frame.nodes.iter().find(|n| n.label() == Some("film")).and_then(|n| n.bounds()) {
+                                Some(b) if (b.y1 as f32) <= points.1 + 0.5 => {}
+                                // the strip at the largest text in the least window is more than the window can spare: it scrolls then, and
+                                // the tabs and a page under them are still in view
+                                Some(_) if strip_scrolls => {
+                                    let row = tabs(&frame).first().and_then(|t| t.bounds()).map(|b| b.y1 as f32);
+                                    if !row.is_some_and(|y| y + 48.0 <= points.1) {
+                                        problems.push(format!("{what}: the strip leaves no room for the tabs and a page under them: {row:?}"));
+                                    }
+                                }
+                                other => problems.push(format!("{what}: the profile buttons of the player are not inside the window: {other:?}")),
+                            }
+                            // the tabs: all of them, or the rest in the menu at the end
+                            let shown = tabs(&frame).len();
+                            let menu = frame.nodes.iter().any(|n| n.label() == Some(msg!("window-tabs-more").as_str()));
+                            if shown + usize::from(menu) == 0 || (shown < Tab::ALL.len()) != menu {
+                                problems.push(format!("{what}: {shown} tabs and a menu of {menu}"));
+                            }
+                            // the row never scrolls sideways: every tab is inside the window
+                            if let Some(t) = tabs(&frame).iter().find(|t| t.bounds().is_some_and(|b| b.x1 as f32 > points.0 + 0.5)) {
+                                problems.push(format!("{what}: the tab {:?} is past the right edge", t.label()));
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    #[test]
+    fn the_tabs_that_do_not_fit_are_in_a_menu_at_the_end() {
+        in_a_copy_of_the_program("desk::the_tabs_that_do_not_fit_are_in_a_menu_at_the_end", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            // English at 1000 is wide enough for all eight; Dutch at the largest text in the least window is not
+            in_language("en", || {
+                let (window, points) = window_for((1000.0, 720.0, 1.0));
+                let frame = draw(&window, &mut app, points, vec![]);
+                assert_eq!(tabs(&frame).len(), 8, "{}", frame.text);
+                assert!(frame.nodes.iter().all(|n| n.label() != Some(msg!("window-tabs-more").as_str())), "no menu when every tab fits");
+            });
+            in_language("nl", || {
+                let (window, points) = window_for((640.0, 860.0, 1.0));
+                session_of(&mut app).open_tab(Tab::Sound);
+                let frame = draw(&window, &mut app, points, vec![]);
+                let hidden: Vec<Tab> = Tab::ALL.iter().copied().filter(|t| !tabs(&frame).iter().any(|n| n.label() == Some(t.name().as_str()))).collect();
+                assert!(!hidden.is_empty(), "Dutch at 640 does not fit all the tabs: {:?}", tabs(&frame).iter().map(|n| n.label()).collect::<Vec<_>>());
+                assert!(!hidden.contains(&Tab::Sound), "the first tabs stay in the row");
+                let menu = frame.nodes.iter().find(|n| n.label() == Some(msg!("window-tabs-more").as_str())).expect("the menu button");
+                // the menu lists exactly the tabs that did not fit, and a tab picked there opens
+                let frame = tap_at(&window, &mut app, points, centre(menu));
+                for t in &hidden {
+                    assert!(frame.nodes.iter().any(|n| n.label() == Some(t.name().as_str())), "{t:?} is in the menu: {}", frame.text);
+                }
+                let last = *hidden.last().unwrap();
+                let entry = frame.nodes.iter().find(|n| n.label() == Some(last.name().as_str())).expect("the entry");
+                tap_at(&window, &mut app, points, centre(entry));
+                assert_eq!(session_of(&mut app).desk_tab(), last);
+            });
+        });
+    }
+
+    #[test]
+    fn the_player_stays_where_it_is_while_the_page_scrolls() {
+        in_a_copy_of_the_program("desk::the_player_stays_where_it_is_while_the_page_scrolls", || {
+            for size in [(1000.0, 560.0, 1.0), (640.0, 560.0, 1.0)] {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                let (window, points) = window_for(size);
+                session_of(&mut app).open_tab(Tab::Sound);
+                let places = |frame: &narrow::Frame| -> Vec<(String, [i32; 4])> {
+                    let mut v: Vec<_> = frame.nodes.iter().filter(|n| n.label().is_some_and(|l| ["film", "party"].contains(&l)) || n.role() == Role::Tab).filter_map(|n| n.bounds().map(|b| (n.label().unwrap_or("").to_string(), [b.x0 as i32, b.y0 as i32, b.x1 as i32, b.y1 as i32]))).collect();
+                    v.sort();
+                    v
+                };
+                let top = places(&draw(&window, &mut app, points, vec![]));
+                assert!(top.len() >= 10, "the profiles and the tabs: {top:?}");
+                session_of(&mut app).scroll_to(Some(1.0e6));
+                draw(&window, &mut app, points, vec![]);
+                let moved = session_of(&mut app).scrolled_to();
+                assert!(moved > 50.0, "the page scrolled ({moved}) at {size:?}");
+                let bottom = places(&draw(&window, &mut app, points, vec![]));
+                assert_eq!(top, bottom, "the player and the tabs did not move at {size:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn each_tab_keeps_its_own_place_in_the_scroll() {
+        in_a_copy_of_the_program("desk::each_tab_keeps_its_own_place_in_the_scroll", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 560.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).scroll_to(Some(200.0));
+            draw(&window, &mut app, points, vec![]);
+            session_of(&mut app).scroll_to(None);
+            assert!(session_of(&mut app).scrolled_to() > 100.0);
+            session_of(&mut app).open_tab(Tab::Alarms);
+            draw(&window, &mut app, points, vec![]);
+            assert!(session_of(&mut app).scrolled_to() < 1.0, "another tab starts at its top");
+            session_of(&mut app).open_tab(Tab::Sound);
+            draw(&window, &mut app, points, vec![]);
+            assert!(session_of(&mut app).scrolled_to() > 100.0, "Sound is where it was left: {}", session_of(&mut app).scrolled_to());
+        });
+    }
+
+    #[test]
+    fn the_tabs_are_named_and_one_is_selected_for_a_screen_reader() {
+        in_a_copy_of_the_program("desk::the_tabs_are_named_and_one_is_selected_for_a_screen_reader", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            for tab in Tab::ALL {
+                session_of(&mut app).open_tab(tab);
+                let frame = draw(&window, &mut app, points, vec![]);
+                let found = tabs(&frame);
+                assert_eq!(found.iter().filter_map(|n| n.label()).collect::<Vec<_>>(), Tab::ALL.iter().map(|t| t.name()).collect::<Vec<_>>());
+                let selected: Vec<_> = found.iter().filter(|n| n.is_selected() == Some(true)).filter_map(|n| n.label()).collect();
+                assert_eq!(selected, vec![tab.name().as_str()]);
+                assert!(frame.nodes.iter().any(|n| n.role() == Role::TabList), "the row is a list of tabs");
+            }
+        });
+    }
+
+    #[test]
+    fn the_keyboard_reaches_the_tabs_and_switches_them() {
+        in_a_copy_of_the_program("desk::the_keyboard_reaches_the_tabs_and_switches_them", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            let mut frame = draw(&window, &mut app, points, vec![]);
+            // Tab reaches the player first, then the tabs
+            let mut on_player = false;
+            let mut presses = 0;
+            while label_of(&frame, window.focus()) != Some(Tab::Sound.name().as_str()) && presses < 60 {
+                frame = key(&window, &mut app, points, egui::Key::Tab);
+                on_player |= label_of(&frame, window.focus()).is_some_and(|l| l == "film");
+                presses += 1;
+            }
+            assert!(on_player, "Tab goes through the player's profile buttons on its way");
+            assert_eq!(label_of(&frame, window.focus()), Some(Tab::Sound.name().as_str()), "Tab reaches the tabs after {presses} presses");
+            // the arrows move the focus and open the tab, with the focus showing on it
+            let frame = key(&window, &mut app, points, egui::Key::ArrowRight);
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::Queue);
+            assert_eq!(label_of(&frame, window.focus()), Some(Tab::Queue.name().as_str()));
+            let frame = key(&window, &mut app, points, egui::Key::ArrowLeft);
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::Sound);
+            assert_eq!(label_of(&frame, window.focus()), Some(Tab::Sound.name().as_str()));
+            // Enter opens the tab that has the focus (Tab moved it there without opening it)
+            let frame = key(&window, &mut app, points, egui::Key::Tab);
+            assert_eq!(label_of(&frame, window.focus()), Some(Tab::Queue.name().as_str()));
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::Sound, "a Tab alone opens nothing");
+            key(&window, &mut app, points, egui::Key::Enter);
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::Queue);
+        });
+    }
+
+    #[test]
+    fn space_plays_and_pauses_when_no_control_has_the_keyboard() {
+        in_a_copy_of_the_program("desk::space_plays_and_pauses_when_no_control_has_the_keyboard", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let (pause, play) = (msg!("window-strip-pause"), msg!("window-strip-play"));
+            let has = |f: &narrow::Frame, name: &str| f.nodes.iter().any(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)));
+            let mut frame = draw(&window, &mut app, points, vec![]);
+            assert!(has(&frame, &pause), "the demo plays: {}", frame.text);
+            frame = key(&window, &mut app, points, egui::Key::Space);
+            let until = Instant::now() + Duration::from_secs(10);
+            while !has(&frame, &play) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+            }
+            assert!(has(&frame, &play), "Space paused: {}", frame.text);
+        });
+    }
+
+    /// What each tab has, as the demo shows it: every control of today's window is on one of these. (The words are the headings and buttons the
+    /// window had on its one page.)
+    fn capabilities() -> Vec<(Tab, Vec<String>)> {
+        vec![
+            (Tab::Sound, vec![msg!("window-undo"), msg!("window-ceiling"), msg!("window-section-eq"), msg!("window-section-modes"), msg!("window-section-profiles"), msg!("window-profiles-save"), msg!("window-hold-title")]),
+            (Tab::Queue, vec![msg!("window-section-queue")]),
+            (Tab::Favourites, vec![msg!("window-demo-no-music")]),
+            (Tab::Alarms, vec![msg!("window-section-alarms")]),
+            (Tab::Sleep, vec!["15 min".into(), msg!("window-phone-sleep-fade")]),
+            (Tab::Automatic, vec![msg!("window-section-auto")]),
+            (Tab::Rooms, vec![msg!("window-rooms-tab-alone")]),
+            (Tab::More, vec![msg!("window-section-measure"), msg!("window-play-file"), msg!("window-play-folder"), msg!("window-play-link"), msg!("window-queue-folder"), msg!("window-queue-add-folder")]),
+        ]
+    }
+
+    #[test]
+    fn every_control_of_the_old_page_is_on_a_tab() {
+        in_a_copy_of_the_program("desk::every_control_of_the_old_page_is_on_a_tab", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 1800.0, 1.0));
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (tab, wanted) in capabilities() {
+                        session_of(&mut app).open_tab(tab);
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let text = frame.text.to_lowercase();
+                        for w in &wanted {
+                            if !text.contains(&w.to_lowercase()) {
+                                problems.push(format!("{language}: {tab:?} has no {w:?}: {}", frame.text.replace('\n', " | ")));
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    #[test]
+    fn the_rooms_tab_has_join_move_and_line_in_when_there_are_other_rooms() {
+        in_a_copy_of_the_program("desk::the_rooms_tab_has_join_move_and_line_in_when_there_are_other_rooms", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).pretend_rooms(&["Kitchen", "Den"], &["Den"]);
+            session_of(&mut app).open_tab(Tab::Rooms);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let text = frame.text.to_lowercase();
+            for id in [msg!("window-join"), msg!("window-leave-group")] {
+                assert!(text.contains(&id.to_lowercase()), "{id:?} on the Rooms tab: {}", frame.text);
+            }
+        });
+    }
+
+    #[test]
+    fn the_room_menu_has_switch_room_and_the_rooms_tab() {
+        in_a_copy_of_the_program("desk::the_room_menu_has_switch_room_and_the_rooms_tab", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Sound);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let room = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("demo room")).map(|(r, _)| r.center()).expect("the room's name");
+            let frame = tap_at(&window, &mut app, points, room);
+            let (switch, rooms) = (msg!("window-room-menu-switch"), msg!("window-room-menu-rooms"));
+            assert!(frame.text.contains(&switch) && frame.text.contains(&rooms), "{}", frame.text);
+            assert!(!frame.text.contains(&msg!("window-room-menu-pause")), "the demo has one room: nothing to pause everywhere");
+            let entry = frame.words.iter().find(|(_, t)| *t == rooms).map(|(r, _)| r.center()).unwrap();
+            tap_at(&window, &mut app, points, entry);
+            assert_eq!(session_of(&mut app).desk_tab(), Tab::Rooms);
+        });
+    }
+
+    #[test]
+    fn what_must_be_seen_stays_over_every_tab() {
+        in_a_copy_of_the_program("desk::what_must_be_seen_stays_over_every_tab", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let demo = msg!("window-demo-banner");
+            session_of(&mut app).pretend_notice("Film", 0);
+            for tab in Tab::ALL {
+                session_of(&mut app).open_tab(tab);
+                let frame = draw(&window, &mut app, points, vec![]);
+                assert!(frame.text.contains(&demo), "the demo line is over {tab:?}");
+                assert!(frame.text.contains(&msg!("window-profile-changed", name = "Film")), "the put-back notice is over {tab:?}: {}", frame.text);
+            }
+            #[cfg(feature = "measure")]
+            {
+                // a measurement takes the page over, whatever tab was open, and the tabs wait
+                session_of(&mut app).pretend_measuring(true);
+                for tab in [Tab::Sound, Tab::More] {
+                    session_of(&mut app).open_tab(tab);
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    assert!(frame.text.to_lowercase().contains(&msg!("window-section-measure").to_lowercase()), "the measurement shows over {tab:?}: {}", frame.text);
+                    assert!(!frame.text.to_lowercase().contains(&msg!("window-section-eq").to_lowercase()), "and not the sound tab's own page");
+                }
+                session_of(&mut app).pretend_measuring(false);
+            }
+            // a question stays over the tabs
+            session_of(&mut app).pretend_asking();
+            let frame = draw(&window, &mut app, points, vec![]);
+            assert!(session_of(&mut app).question_open(window.context()), "{}", frame.text);
+        });
+    }
 }
