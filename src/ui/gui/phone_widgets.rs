@@ -844,12 +844,24 @@ pub fn text_action(ui: &mut egui::Ui, label: &str) -> Response {
 
 /// The same, and a screen reader hears `about` (names what the action is for: "Remove the alarm at 7:00").
 pub fn text_action_about(ui: &mut egui::Ui, label: &str, about: &str) -> Response {
+    text_action_in(ui, label, about, None)
+}
+
+/// A text action in a row of them: the same padding at both sides of the word (about half the control height less 6), so the gaps between the
+/// words in the row are all the same, and none is narrower than the control height. The row must have no space of its own between them.
+pub fn text_action_even(ui: &mut egui::Ui, label: &str) -> Response {
+    let pad = Size::here(ui).touch / 2.0 - 6.0;
+    text_action_in(ui, label, label, Some(pad))
+}
+
+fn text_action_in(ui: &mut egui::Ui, label: &str, about: &str, pad: Option<f32>) -> Response {
     // wraps when the words are wider than the page (the largest text, a long translation)
-    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some(ui.available_width()));
+    let g = galley(ui, prose_sized(label, 16.0).color(PAPER), Some(ui.available_width() - 2.0 * pad.unwrap_or(0.0)));
     let touch = Size::here(ui).touch;
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x.max(touch), g.size().y.max(touch)), Sense::click());
+    let side = pad.unwrap_or(0.0);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2((g.size().x + 2.0 * side).max(touch), g.size().y.max(touch)), Sense::click());
     let painter = ui.painter();
-    let at = egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0);
+    let at = egui::pos2(rect.left() + side, rect.center().y - g.size().y / 2.0);
     let line = at.y + g.size().y + 3.0;
     painter.hline(at.x..=at.x + g.size().x, line, Stroke::new(1.0, if r.is_pointer_button_down_on() { PAPER } else { EDGE }));
     painter.galley(at, g, PAPER);

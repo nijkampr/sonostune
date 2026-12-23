@@ -274,7 +274,12 @@ impl QueuePanel {
                     let buttons_top = ui.cursor().top();
                     // the computer has them on one line, wrapped only when there is no room (the page does not jump when a song opens); the phone
                     // has one under the other, each as wide as the page
+                    let row_act = |ui: &mut egui::Ui, desk: bool, label: &str| if desk { super::phone_widgets::text_action_even(ui, label) } else { act(ui, desk, label) };
                     let mut buttons = |ui: &mut egui::Ui| {
+                        if desk {
+                            // the words' own padding makes the gaps, so they are all the same
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                        }
                         let gap = |ui: &mut egui::Ui| {
                             if !desk {
                                 ui.add_space(4.0);
@@ -282,26 +287,26 @@ impl QueuePanel {
                         };
                         // the song that plays is already playing: it only has Remove
                         if !playing {
-                            if act(ui, desk, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
+                            if row_act(ui, desk, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
                                 job = Some(Job::Play(snap.clone(), n));
                             }
                             gap(ui);
                         }
                         if desk {
                             if n > 1 {
-                                if act(ui, desk, &msg!("window-queue-up")).on_hover_text(msg!("window-queue-up-tip")).clicked() {
+                                if row_act(ui, desk, &msg!("window-queue-up")).on_hover_text(msg!("window-queue-up-tip")).clicked() {
                                     job = Some(Job::Move(snap.clone(), n, n - 1));
                                 }
                                 gap(ui);
                             }
                             if n < snap.tracks.len() {
-                                if act(ui, desk, &msg!("window-queue-down")).on_hover_text(msg!("window-queue-down-tip")).clicked() {
+                                if row_act(ui, desk, &msg!("window-queue-down")).on_hover_text(msg!("window-queue-down-tip")).clicked() {
                                     job = Some(Job::Move(snap.clone(), n, n + 1));
                                 }
                                 gap(ui);
                             }
                         }
-                        let remove = act(ui, desk, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip"));
+                        let remove = row_act(ui, desk, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip"));
                         // a screen reader hears which track it takes out (and the question's own Remove, which is the same word, has no such name)
                         let track = pq::label(t);
                         let about = msg!("window-profile-remove-tip", name = track.as_str());
@@ -815,6 +820,31 @@ mod tests {
             assert!(buttons[0].top() >= rows[2].bottom(), "under the row");
             // the page does not jump: the next row is one line of buttons lower, not four lines (the line and 44 points of space)
             assert!(rows[3].top() - rows[2].bottom() < touch + 48.0, "room under the row: {} to {}", rows[2].bottom(), rows[3].top());
+        }
+    }
+
+    #[test]
+    fn the_words_in_the_actions_of_an_open_song_are_the_same_distance_apart_and_each_has_room_to_press() {
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                for touch in [36.0, 48.0] {
+                    let (_sp, mut q) = read(5);
+                    q.open_row = Some(3);
+                    let window = narrow::Window::new();
+                    let size = crate::ui::gui::phone_widgets::Size { touch, ..crate::ui::gui::phone_widgets::Size::DESK };
+                    let frame = window.frame_in(900.0, 8000.0, vec![], &mut |ui| size.draw_with(ui, |ui| q.desk_list(ui)));
+                    let rows: Vec<_> = frame.pressable.iter().copied().filter(|r| r.height() >= 63.0).collect();
+                    let mut hits: Vec<egui::Rect> = frame.pressable.iter().copied().filter(|r| r.height() < 63.0 && r.top() >= rows[2].bottom() - 0.5 && r.bottom() <= rows[3].top() + 0.5).collect();
+                    hits.sort_by(|a, b| a.left().total_cmp(&b.left()));
+                    assert_eq!(hits.len(), 4, "{language} {touch}");
+                    // the word inside each hit area (the gaps are equal to within a point: the words' own widths are not whole points)
+                    let words: Vec<egui::Rect> = hits.iter().map(|h| frame.words.iter().filter(|(r, _)| h.contains_rect(*r)).map(|(r, _)| *r).reduce(|a, b| a.union(b)).expect("a word")).collect();
+                    let gaps: Vec<f32> = words.windows(2).map(|w| w[1].left() - w[0].right()).collect();
+                    assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < 1.0), "{language} {touch}: the gaps between the words are not equal: {gaps:?}");
+                    assert!(hits.windows(2).all(|w| w[0].right() <= w[1].left() + 0.01), "{language} {touch}: hit areas overlap: {hits:?}");
+                    assert!(hits.iter().all(|h| h.width() >= touch - 0.01 && (h.height() - touch).abs() < 0.5), "{language} {touch}: a hit area is smaller than {touch}: {hits:?}");
+                }
+            });
         }
     }
 
