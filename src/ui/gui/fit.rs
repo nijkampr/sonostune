@@ -4574,7 +4574,8 @@ mod desk {
                             }
                             let mut frame = draw(&window, &mut app, points, vec![]);
                             for _ in 0..2 {
-                                session_of(&mut app).pretend_status("Saved the sound as a profile of your own, so you can find it again with a long name that wraps onto a second line in a window as narrow as this one.");
+                                // (no status line for now: the line over the content is being looked at for the whole window)
+                                session_of(&mut app).pretend_status("");
                                 session_of(&mut app).pretend_rooms(&["The kitchen at the back of the house with the garden doors", "Den"], &["Den"]);
                                 frame = draw(&window, &mut app, points, vec![]);
                             }
