@@ -613,6 +613,30 @@ impl Strip {
             ui.label(prose(msg!("window-announcing-hold")));
             return chosen;
         }
+        // a fade in on music that plays is always refused: greyed out, with the reason on hover
+        let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
+        if super::phone_widgets::Size::on_desk(ui) {
+            // the computer's two rows: what the fade does, then the lengths (a screen reader hears the whole sentence on each button)
+            let rows = [(fading::Way::Out, msg!("window-fade-out-row"), "window-fade-out", true), (fading::Way::In, msg!("window-fade-in-row"), "window-fade-in", !playing)];
+            // (the two names are as wide as the longer one, so the lengths line up)
+            let name_width = rows.iter().map(|r| super::theme::width_of(ui, prose_sized(&r.1, 14.0))).fold(0.0, f32::max).min(ui.available_width() * 0.6);
+            for (way, row, whole, enabled) in rows {
+                ui.add_enabled_ui(enabled, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_sized([name_width, super::phone_widgets::Size::here(ui).touch], egui::Label::new(prose_sized(row, 14.0).color(PAPER)).wrap());
+                        for m in fading::MENU_MINUTES {
+                            let about = if whole == "window-fade-out" { msg!("window-fade-out", time = when::menu_label(m)) } else { msg!("window-fade-in", time = when::menu_label(m)) };
+                            let button = super::phone_widgets::button_about(ui, &when::menu_label(m), &about);
+                            let button = if enabled { button } else { button.on_disabled_hover_text(msg!("window-fade-in-hover")) };
+                            if button.clicked() {
+                                chosen = Some(Some((way, m)));
+                            }
+                        }
+                    });
+                });
+            }
+            return chosen;
+        }
         super::phone_widgets::choice_row(ui, |ui| {
             for m in fading::MENU_MINUTES {
                 if super::phone_widgets::button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
@@ -620,8 +644,6 @@ impl Strip {
                 }
             }
         });
-        // a fade in on music that plays is always refused: greyed out, with the reason on hover
-        let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
         ui.add_enabled_ui(!playing, |ui| {
             super::phone_widgets::choice_row(ui, |ui| {
                 for m in fading::MENU_MINUTES {

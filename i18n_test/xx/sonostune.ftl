@@ -576,6 +576,8 @@ window-queue-remove-title = xx: Remove this track?
 window-queue-remove-question = xx: Take { $track } out of the queue?
 window-phone-queue-empty = xx: The queue is empty.
 window-phone-queue-empty-hint = xx: Add songs in the Sonos app.
+# The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
+window-queue-empty-hint-desk = xx: Add songs from More: play a folder or queue a folder. Or add them in the Sonos app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = xx: { $place }  { $track }
 window-queue-reload-tip = xx: Reads the queue from the speaker again.
@@ -4340,6 +4342,10 @@ cli-fade-no-ctrlc = xx: Couldn't set up Ctrl-C, so the fade couldn't promise to 
 window-fade-out = xx: fade out over { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
 window-fade-in = xx: fade in to the volume the room has now, over { $time }
+# The name of the row of fade out lengths on the computer's Sleep tab. The lengths (5 min, 15 min) are buttons after it.
+window-fade-out-row = xx: Fade out over
+# The name of the row of fade in lengths on the computer's Sleep tab. The lengths are buttons after it.
+window-fade-in-row = xx: Fade in to the volume the room has now, over
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
 window-fade-in-hover = xx: A fade in starts quietly and fades up to the volume the room has now. Pause the music first, then try again.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.

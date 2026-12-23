@@ -575,6 +575,8 @@ window-queue-remove-title = Dit nummer verwijderen?
 window-queue-remove-question = { $track } uit de wachtrij halen?
 window-phone-queue-empty = De wachtrij is leeg.
 window-phone-queue-empty-hint = Voeg nummers toe in de Sonos-app.
+# The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
+window-queue-empty-hint-desk = Voeg nummers toe bij Meer: speel een map af of zet een map in de wachtrij. Of voeg ze toe in de Sonos-app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.
@@ -4350,6 +4352,10 @@ cli-fade-no-ctrlc = Kon Ctrl-C niet instellen, dus de fade kon niet beloven het 
 window-fade-out = langzaam zachter in { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
 window-fade-in = langzaam harder tot het volume van nu, in { $time }
+# The name of the row of fade out lengths on the computer's Sleep tab. The lengths (5 min, 15 min) are buttons after it.
+window-fade-out-row = Langzaam zachter in
+# The name of the row of fade in lengths on the computer's Sleep tab. The lengths are buttons after it.
+window-fade-in-row = Langzaam harder tot het volume van nu, in
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
 window-fade-in-hover = Dit begint zacht en wordt langzaam harder, tot het volume dat de kamer nu heeft. Zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.

@@ -259,7 +259,7 @@ impl QueuePanel {
                 ui.add_space(24.0);
                 ui.label(prose_sized(msg!("window-phone-queue-empty"), 22.0).color(PAPER));
                 ui.add_space(8.0);
-                ui.label(prose_sized(msg!("window-phone-queue-empty-hint"), 14.0).color(MUTED));
+                ui.label(prose_sized(if desk { msg!("window-queue-empty-hint-desk") } else { msg!("window-phone-queue-empty-hint") }, 14.0).color(MUTED));
                 ui.add_space(16.0);
             }
             for (i, t) in snap.tracks.iter().enumerate() {
@@ -321,12 +321,19 @@ impl QueuePanel {
                 }
             }
             ui.add_space(6.0);
-            if act(ui, desk, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
-                job = Some(Job::Reload);
-            }
+            // on the computer Reload and Empty the queue are two words on one line
+            let mut empty_asked = false;
+            ui.horizontal_wrapped(|ui| {
+                if act(ui, desk, &msg!("window-reload")).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
+                    job = Some(Job::Reload);
+                }
+                if desk && !snap.tracks.is_empty() {
+                    ui.add_space(16.0);
+                    empty_asked = act(ui, desk, &msg!("window-queue-empty-it-ask")).clicked();
+                }
+            });
             if desk && !snap.tracks.is_empty() {
-                ui.add_space(6.0);
-                if act(ui, desk, &msg!("window-queue-empty-it-ask")).clicked() {
+                if empty_asked {
                     self.confirm_clear = !self.confirm_clear;
                 }
                 if self.confirm_clear {

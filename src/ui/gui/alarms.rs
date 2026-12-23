@@ -320,11 +320,29 @@ impl Alarms {
             ui.label(prose(msg!("window-alarms-none")));
             ui.add_space(6.0);
         }
+        let desk = w::Size::on_desk(ui);
         for r in &listing.rows {
             let a = &r.alarm;
             let on = a.enabled;
             let name = format!("{}, {}", a.time_words(), a.days().words());
             let tip = if on { msg!("window-alarm-turn-off-tip") } else { msg!("window-alarm-turn-on-tip") };
+            if desk {
+                // the computer's list: one row to an alarm, the time big at the left (dim when it is off), the days over what plays, then the switch and Remove
+                let plays = alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref());
+                let also = also_in(r).unwrap_or_default();
+                let (days, time) = (a.days().words(), a.time_words());
+                let about = msg!("window-phone-alarm-remove-about", time = time.as_str());
+                let row = w::DeskRow { lead: &time, main: &days, detail: &plays, extra: &also, switch: Some((&name, on)), action: &msg!("window-alarm-remove"), about: &about, dim: !on };
+                let (switch, remove) = ui.push_id(&a.id, |ui| w::desk_row(ui, &row)).inner;
+                if switch.is_some_and(|s| s.on_hover_text(tip).clicked()) {
+                    job = Some(Job::Set(a.id.clone(), !on));
+                }
+                let remove_id = remove.id;
+                if remove.on_hover_text(msg!("window-alarm-remove-tip")).clicked() {
+                    self.removing.ask_about(&a.id, msg!("window-phone-alarm-remove-title"), &format!("{time}, {days}"), |n| msg!("window-phone-alarm-remove-question", alarm = n), remove_id);
+                }
+                continue;
+            }
             // two alarms can read the same (the same time and days): each switch has its own id, so one never takes over the other's movement
             if ui.push_id(&a.id, |ui| w::switch_in_block(ui, &name, on)).inner.on_hover_text(tip).clicked() {
                 job = Some(Job::Set(a.id.clone(), !on));
@@ -353,6 +371,18 @@ impl Alarms {
         let mut said = None;
         let presets = Recurrence::presets();
         w::group_label(ui, &msg!("window-phone-alarm-new"));
+        if desk {
+            self.desk_form(ui, &listing, &presets, &mut job, &mut said);
+            ui.add_space(6.0);
+            ui.label(prose_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 12.0).color(MUTED));
+            if let Some(id) = self.removing.dialog(ui.ctx()) {
+                job = Some(Job::Remove(id));
+            }
+            if let Some(j) = job {
+                let _ = self.job_tx.send(j);
+            }
+            return said;
+        }
         w::field_label(ui, &msg!("window-phone-alarm-time"));
         let wide = ui.available_width();
         ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, w::Size::here(ui).touch)));
@@ -411,6 +441,68 @@ impl Alarms {
             let _ = self.job_tx.send(j);
         }
         said
+    }
+
+    /// The new alarm on the computer, as compact as the design has it: the time box, the days as one joined row and what plays beside it (as far
+    /// as the line goes), the other rooms, then the soft start and Add alarm on one line. The same choices, the same job as the phone's form.
+    fn desk_form(&mut self, ui: &mut egui::Ui, listing: &alarms::Listing, presets: &[Recurrence], job: &mut Option<Job>, said: &mut Option<Result<String, String>>) {
+        use super::phone_widgets as w;
+        let touch = w::Size::here(ui).touch;
+        ui.horizontal_wrapped(|ui| {
+            ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(90.0).min_size(egui::vec2(90.0, touch))).on_hover_text(msg!("window-phone-alarm-time"));
+            let days: Vec<String> = presets.iter().map(|p| p.words()).collect();
+            if let Some(i) = w::choices_inline(ui, &msg!("window-phone-alarm-days"), &days, self.days) {
+                self.days = i;
+            }
+            if !self.favourites.is_empty() {
+                let music: Vec<String> = (0..=self.favourites.len()).map(|i| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&self.favourites[i - 1]) }).collect();
+                let shown = music.get(self.music).cloned().unwrap_or_default();
+                egui::ComboBox::from_id_salt("alarm-plays").selected_text(shown).width(200.0).show_ui(ui, |ui| {
+                    for (i, m) in music.iter().enumerate() {
+                        if ui.selectable_label(i == self.music, m).clicked() {
+                            self.music = i;
+                        }
+                    }
+                }).response.on_hover_text(msg!("window-phone-alarm-plays"));
+            }
+        });
+        // other rooms can ring with it (not for "once", and not with a soft start)
+        if !listing.rooms.is_empty() && presets[self.days] != Recurrence::Once {
+            ui.add_space(4.0);
+            w::field_label(ui, &msg!("window-phone-alarm-with"));
+            let soft = self.soft;
+            ui.horizontal_wrapped(|ui| {
+                for room in &listing.rooms {
+                    let on = self.with.contains(room);
+                    let row = ui.add_enabled_ui(!soft, |ui| w::switch_inline(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+                    if row.clicked() {
+                        if on {
+                            self.with.retain(|x| x != room);
+                        } else {
+                            self.with.push(room.clone());
+                        }
+                    }
+                }
+            });
+        }
+        let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            let soft = ui.add_enabled_ui(!rooms_asked, |ui| w::switch_inline(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), self.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+            if soft.clicked() {
+                self.soft = !self.soft;
+            }
+            ui.add_space(16.0);
+            if w::button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
+                match self.add_job(presets) {
+                    Ok(j) => *job = Some(j),
+                    Err(e) => *said = Some(Err(e)),
+                }
+            }
+        });
+        if self.soft {
+            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
+        }
     }
 
     /// How many alarms are on and how many there are, once they are read. Nothing when some alarms can't be read and none of the others is on.

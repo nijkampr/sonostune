@@ -263,11 +263,24 @@ fn heading(ui: &mut egui::Ui, fold: Option<bool>, title: &str, right: Option<Ric
 /// The width of the arrow in front of a title that folds.
 const ARROW: f32 = 14.0;
 
+/// The next section head is the first thing in its block (the top of a tab): it has no hairline over it and no space before it.
+pub fn first_section(ui: &egui::Ui) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::NULL.with("first-section"), true));
+}
+
+/// Is the section head about to be drawn the first one (see [first_section])? Taken once.
+fn is_first_section(ui: &egui::Ui) -> bool {
+    let key = egui::Id::NULL.with("first-section");
+    ui.data_mut(|d| d.remove_temp::<bool>(key)).unwrap_or(false)
+}
+
 /// A section head: a plain label on a hairline.
 pub fn section(ui: &mut egui::Ui, title: &str, right: Option<RichText>) {
-    ui.add_space(14.0);
-    hairline(ui);
-    ui.add_space(8.0);
+    if !is_first_section(ui) {
+        ui.add_space(14.0);
+        hairline(ui);
+        ui.add_space(8.0);
+    }
     heading(ui, None, title, right, egui::Sense::hover());
     ui.add_space(6.0);
 }
@@ -275,9 +288,11 @@ pub fn section(ui: &mut egui::Ui, title: &str, right: Option<RichText>) {
 /// A section heading that leaves exactly `below` points under it (`section` leaves its own 6 and the spacing of the page): for a block whose
 /// first row has room of its own at the top.
 pub fn section_with_gap(ui: &mut egui::Ui, title: &str, right: Option<RichText>, below: f32) {
-    ui.add_space(14.0);
-    hairline(ui);
-    ui.add_space(8.0);
+    if !is_first_section(ui) {
+        ui.add_space(14.0);
+        hairline(ui);
+        ui.add_space(8.0);
+    }
     let between = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
     heading(ui, None, title, right, egui::Sense::hover());
     ui.spacing_mut().item_spacing.y = between;

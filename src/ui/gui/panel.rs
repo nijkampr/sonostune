@@ -3186,11 +3186,14 @@ impl Session {
             let mut bottom = top;
             for (n, at) in [left, left + each + DESK_COLUMN_GAP].into_iter().enumerate() {
                 let mut column = ui.new_child(egui::UiBuilder::new().id_salt(("sound-column", n)).max_rect(egui::Rect::from_min_size(egui::pos2(at, top), egui::vec2(each, f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                // (the first thing under the tab row: the design has no hairline over it)
+                super::theme::first_section(&column);
                 size.draw_with(&mut column, |ui| if n == 0 { self.phone_eq(ui) } else { self.phone_modes(ui) });
                 bottom = bottom.max(column.min_rect().bottom());
             }
             ui.advance_cursor_after_rect(egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(left + width, bottom)));
         } else {
+            super::theme::first_section(ui);
             size.draw_with(ui, |ui| {
                 self.phone_eq(ui);
                 self.phone_modes(ui);
@@ -4619,20 +4622,25 @@ impl Session {
         if !options.contains(&self.auto_trigger) {
             self.auto_trigger = Trigger::Music;
         }
+        // the form is as compact as the alarm's: each line is a name, then the choices or boxes beside it, wrapping only when there is no room
+        let name = |ui: &mut egui::Ui, text: String| ui.label(mono_sized(text, 12.0).color(MUTED));
         phone_widgets::group_label(ui, &msg!("window-auto-new-rule"));
         let words: Vec<String> = options.iter().map(|t| trigger_label(*t)).collect();
-        if let Some(i) = phone_widgets::choices(ui, &msg!("window-auto-when"), &words, options.iter().position(|t| *t == self.auto_trigger).unwrap_or(0)) {
-            self.auto_trigger = options[i];
-        }
-        ui.add_space(8.0);
-        phone_widgets::field_label(ui, &msg!("window-auto-between"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            name(ui, msg!("window-auto-when"));
+            if let Some(i) = phone_widgets::choices_inline(ui, &msg!("window-auto-when"), &words, options.iter().position(|t| *t == self.auto_trigger).unwrap_or(0)) {
+                self.auto_trigger = options[i];
+            }
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            name(ui, msg!("window-auto-between"));
             time_box(ui, &mut self.auto_from, "22:00");
             ui.label(mono(msg!("window-auto-and")));
             time_box(ui, &mut self.auto_to, "07:00");
+            ui.label(prose_sized(msg!("window-auto-both-or-empty"), 12.0).color(MUTED));
         });
-        ui.label(prose_sized(msg!("window-auto-both-or-empty"), 12.0).color(MUTED));
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         // a TV can't join a group without losing its sound
         let whats: Vec<(AutoWhat, String)> = [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead")), (AutoWhat::Nothing, msg!("window-auto-keep"))]
             .into_iter()
@@ -4642,17 +4650,20 @@ impl Session {
             self.auto_what = AutoWhat::Profile;
         }
         let labels: Vec<String> = whats.iter().map(|(_, l)| l.clone()).collect();
-        if let Some(i) = phone_widgets::choices(ui, &msg!("window-auto-then"), &labels, whats.iter().position(|(w, _)| *w == self.auto_what).unwrap_or(0)) {
-            self.auto_what = whats[i].0;
-            // a TV rule with no profile and no light or lock is for putting the room back
-            if self.auto_what == AutoWhat::Nothing && self.auto_trigger == Trigger::Tv && self.auto_light.is_none() && self.auto_lock.is_none() {
-                self.auto_regroup = true;
+        ui.horizontal_wrapped(|ui| {
+            name(ui, msg!("window-auto-then"));
+            if let Some(i) = phone_widgets::choices_inline(ui, &msg!("window-auto-then"), &labels, whats.iter().position(|(w, _)| *w == self.auto_what).unwrap_or(0)) {
+                self.auto_what = whats[i].0;
+                // a TV rule with no profile and no light or lock is for putting the room back
+                if self.auto_what == AutoWhat::Nothing && self.auto_trigger == Trigger::Tv && self.auto_light.is_none() && self.auto_lock.is_none() {
+                    self.auto_regroup = true;
+                }
             }
-        }
-        ui.add_space(8.0);
+        });
+        ui.add_space(4.0);
         if self.auto_what == AutoWhat::Profile {
             let at = names.iter().position(|n| *n == self.auto_profile).unwrap_or(0);
-            if let Some(i) = phone_widgets::choices(ui, &msg!("window-auto-use"), &names, at) {
+            if let Some(i) = phone_widgets::choices_inline(ui, &msg!("window-auto-use"), &names, at) {
                 self.auto_profile = names[i].clone();
             }
         } else if self.auto_what != AutoWhat::Nothing {
@@ -4668,20 +4679,25 @@ impl Session {
                 *slot = None;
                 continue;
             }
-            ui.add_space(8.0);
+            ui.add_space(4.0);
             let choices = [(None, msg!("window-auto-leave")), (Some(true), on), (Some(false), off)];
             let words: Vec<String> = choices.iter().map(|(_, t)| t.clone()).collect();
-            if let Some(i) = phone_widgets::choices(ui, &label, &words, choices.iter().position(|(c, _)| c == slot).unwrap_or(0)) {
-                *slot = choices[i].0;
-            }
+            ui.horizontal_wrapped(|ui| {
+                name(ui, label.clone());
+                if let Some(i) = phone_widgets::choices_inline(ui, &label, &words, choices.iter().position(|(c, _)| c == slot).unwrap_or(0)) {
+                    *slot = choices[i].0;
+                }
+            });
         }
         // a ceiling needs a volume the speaker lets us change, and it holds for rules that group rooms too
         if self.mirror.caps.fixed_volume {
             self.auto_ceiling.clear();
         } else {
-            ui.add_space(8.0);
-            phone_widgets::field_label(ui, &msg!("window-auto-ceiling"));
-            ui.add(super::theme::line_edit(&mut self.auto_ceiling).kind(super::field::Kind::Number).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                name(ui, msg!("window-auto-ceiling"));
+                ui.add(super::theme::line_edit(&mut self.auto_ceiling).kind(super::field::Kind::Number).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
+            });
         }
         // music for a clock rule: a time and no source, and not in the demo, which has no favourites
         if self.auto_trigger == Trigger::Any && !self.auto_from.trim().is_empty() && self.auto_what != AutoWhat::Join && !crate::adapters::demo::active() {
@@ -4695,15 +4711,19 @@ impl Session {
             self.auto_play.clear();
             self.auto_volume.clear();
         }
-        if self.auto_trigger == Trigger::Tv {
-            ui.add_space(8.0);
-            let was = self.auto_regroup;
-            if phone_widgets::switch(ui, &msg!("window-auto-regroup"), was).on_hover_text(msg!("window-auto-regroup-tip")).clicked() {
-                self.auto_regroup = !was;
+        ui.add_space(4.0);
+        let mut add = false;
+        ui.horizontal_wrapped(|ui| {
+            if self.auto_trigger == Trigger::Tv {
+                let was = self.auto_regroup;
+                if phone_widgets::switch_inline(ui, &msg!("window-auto-regroup"), was).on_hover_text(msg!("window-auto-regroup-tip")).clicked() {
+                    self.auto_regroup = !was;
+                }
+                ui.add_space(16.0);
             }
-        }
-        ui.add_space(8.0);
-        if phone_widgets::button(ui, &msg!("window-auto-add")).on_hover_text(msg!("window-auto-add-tip")).clicked() {
+            add = phone_widgets::button(ui, &msg!("window-auto-add")).on_hover_text(msg!("window-auto-add-tip")).clicked();
+        });
+        if add {
             let what = match self.auto_what {
                 AutoWhat::Profile => auto::Choice::Profile(&self.auto_profile),
                 AutoWhat::Join => auto::Choice::Join(&self.auto_rooms),
