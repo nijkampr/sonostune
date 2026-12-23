@@ -406,7 +406,7 @@ window-auto-when = als
 window-auto-new-rule = nieuwe regel
 # The label of what a rule does, after "when" and the times: use a profile, join a group, or nothing.
 window-auto-then = dan
-# What a rule listens to. window-trigger-* are short labels the window shows in capitals, so keep them short.
+# What a rule listens to. window-trigger-* are short labels on choice buttons, which show them with the first letter raised, so keep them short.
 window-trigger-tv = TV
 window-trigger-music = muziek
 window-trigger-line-in = line-in
@@ -419,7 +419,7 @@ window-auto-and = en
 window-auto-both-or-empty = (allebei, of laat leeg)
 window-auto-use = gebruik
 window-auto-join = voeg toe aan de groep van
-window-auto-lead = leid een groep met
+window-auto-lead = haal deze kamers erbij
 # The rooms to type, separated by commas.
 window-auto-room-hint = Keuken, Kantoor
 window-auto-regroup = zet de kamer terug in de groep waar hij in zat
@@ -433,6 +433,10 @@ window-auto-light-on = aan
 window-auto-light-off = uit
 window-auto-lock-on = aan
 window-auto-lock-off = uit
+# The row that opens the rarer parts of the form for a new rule on the computer's Automatic tab: the status light, the button lock and the volume ceiling.
+window-auto-more = Meer opties
+# { $count } is how many of those rarer values are filled in. Shown on the row while it is closed, so a value is never hidden.
+window-auto-more-count = Meer opties ({ $count } ingesteld)
 window-auto-add = regel toevoegen
 window-auto-add-tip = Regels worden van boven naar beneden geprobeerd. De eerste die past, wint.
 
@@ -4350,6 +4354,8 @@ window-fade-in = langzaam harder tot het volume van nu, in { $time }
 window-fade-out-row = Langzaam zachter in
 # The name of the row of fade in lengths on the computer's Sleep tab. The lengths are buttons after it.
 window-fade-in-row = Langzaam harder tot het volume van nu, in
+# Under the row of fade in lengths on the computer's and the tablet's Sleep tab, while that row is greyed out because music plays.
+window-fade-in-why = Zet eerst de muziek op pauze: dit begint zacht.
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
 window-fade-in-hover = Dit begint zacht en wordt langzaam harder, tot het volume dat de kamer nu heeft. Zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.

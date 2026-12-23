@@ -960,10 +960,37 @@ pub fn button_filled(ui: &mut egui::Ui, label: &str) -> Response {
     button_looking(ui, label, true, label)
 }
 
+/// An action on a page that is not a form's own: a button as wide as the page on the phone, a text action on the computer's tabs (Reload, Read the
+/// list again, as Remove and Undo are).
+pub fn page_action(ui: &mut egui::Ui, label: &str) -> Response {
+    if Size::on_desk(ui) {
+        text_action(ui, label)
+    } else {
+        button(ui, label)
+    }
+}
+
+/// The button that finishes a form ("Add alarm", "Add rule"). On the computer's tabs it is bordered like the other buttons but its words are in the
+/// window's reading type with the first letter raised, as in the design, so it does not stand out as another kind of button between the text actions.
+/// The phone keeps its mono capitals.
+pub fn form_button(ui: &mut egui::Ui, label: &str) -> Response {
+    if Size::on_desk(ui) {
+        button_text(ui, label, false, label, true)
+    } else {
+        button(ui, label)
+    }
+}
+
 fn button_looking(ui: &mut egui::Ui, label: &str, filled: bool, about: &str) -> Response {
+    button_text(ui, label, filled, about, false)
+}
+
+fn button_text(ui: &mut egui::Ui, label: &str, filled: bool, about: &str, reading: bool) -> Response {
     let mut width = ui.available_width();
     let touch = Size::here(ui).touch;
-    let g = galley(ui, mono_sized(label, 13.0).color(if filled { INK } else { PAPER }), Some((width - 28.0).max(24.0)));
+    let colour = if filled { INK } else { PAPER };
+    let words = if reading { prose_sized(super::theme::capitalised(label), 14.0).color(colour) } else { mono_sized(label, 13.0).color(colour) };
+    let g = galley(ui, words, Some((width - 28.0).max(24.0)));
     // on the computer a button is as wide as its words need, not as wide as the page
     if touch < TOUCH {
         width = width.min(g.size().x + 28.0);

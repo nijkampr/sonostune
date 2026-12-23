@@ -81,6 +81,13 @@ pub struct Alarms {
     removing: super::profile_remove::Remove,
 }
 
+/// What the add forms show of the rule that a soft start and other rooms exclude each other (see `Alarms::soft_or_rooms`).
+struct SoftOrRooms {
+    rooms_offered: bool,
+    rooms_enabled: bool,
+    soft_enabled: bool,
+}
+
 /// Looks at the room every few seconds and brings a soft alarm up when it rings (see `app::soft`), on a thread of its own.
 struct Climb {
     stop: Arc<AtomicBool>,
@@ -259,6 +266,12 @@ impl Alarms {
         Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), picture_asked: false, soft: false, climb: climbing, removing: Default::default() }
     }
 
+    /// The rule both add forms share: a soft start and other rooms do not go together. The room switches are offered when the house has
+    /// other rooms and the alarm repeats (not for "once"); they are dimmed while the soft start is on, and the soft start is dimmed while a room is asked for.
+    fn soft_or_rooms(&self, house_has_rooms: bool, once: bool) -> SoftOrRooms {
+        SoftOrRooms { rooms_offered: house_has_rooms && !once, rooms_enabled: !self.soft, soft_enabled: self.with.is_empty() || once }
+    }
+
     /// Take what the worker found. Returns what a change said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
         if self.shown.frame() {
@@ -403,13 +416,13 @@ impl Alarms {
             }
         }
         // other rooms can ring with it: the same choice as the computer's, a switch at a time (not for "once", and not with a soft start)
-        if !listing.rooms.is_empty() && presets[self.days] != Recurrence::Once {
+        let rule = self.soft_or_rooms(!listing.rooms.is_empty(), presets[self.days] == Recurrence::Once);
+        if rule.rooms_offered {
             ui.add_space(8.0);
             w::field_label(ui, &msg!("window-phone-alarm-with"));
-            let soft = self.soft;
             for room in &listing.rooms {
                 let on = self.with.contains(room);
-                let row = ui.add_enabled_ui(!soft, |ui| w::switch(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+                let row = ui.add_enabled_ui(rule.rooms_enabled, |ui| w::switch(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
                 if row.clicked() {
                     if on {
                         self.with.retain(|x| x != room);
@@ -419,9 +432,8 @@ impl Alarms {
                 }
             }
         }
-        let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
         ui.add_space(8.0);
-        let soft = ui.add_enabled_ui(!rooms_asked, |ui| w::switch(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), self.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+        let soft = ui.add_enabled_ui(rule.soft_enabled, |ui| w::switch(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), self.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
         if soft.clicked() {
             self.soft = !self.soft;
         }
@@ -429,7 +441,7 @@ impl Alarms {
             ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
         }
         ui.add_space(8.0);
-        if w::button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
+        if w::form_button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
             match self.add_job(&presets) {
                 Ok(j) => job = Some(j),
                 Err(e) => said = Some(Err(e)),
@@ -474,14 +486,14 @@ impl Alarms {
             }
         });
         // other rooms can ring with it (not for "once", and not with a soft start)
-        if !listing.rooms.is_empty() && presets[self.days] != Recurrence::Once {
+        let rule = self.soft_or_rooms(!listing.rooms.is_empty(), presets[self.days] == Recurrence::Once);
+        if rule.rooms_offered {
             ui.add_space(4.0);
             w::field_label(ui, &msg!("window-phone-alarm-with"));
-            let soft = self.soft;
             ui.horizontal_wrapped(|ui| {
                 for room in &listing.rooms {
                     let on = self.with.contains(room);
-                    let row = ui.add_enabled_ui(!soft, |ui| w::switch_inline(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+                    let row = ui.add_enabled_ui(rule.rooms_enabled, |ui| w::switch_inline(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
                     if row.clicked() {
                         if on {
                             self.with.retain(|x| x != room);
@@ -492,15 +504,14 @@ impl Alarms {
                 }
             });
         }
-        let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            let soft = ui.add_enabled_ui(!rooms_asked, |ui| w::switch_inline(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), self.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+            let soft = ui.add_enabled_ui(rule.soft_enabled, |ui| w::switch_inline(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), self.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
             if soft.clicked() {
                 self.soft = !self.soft;
             }
             ui.add_space(16.0);
-            if w::button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
+            if w::form_button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
                 match self.add_job(presets) {
                     Ok(j) => *job = Some(j),
                     Err(e) => *said = Some(Err(e)),
@@ -917,6 +928,23 @@ mod tests {
             a.phone_ui(ui);
         });
         assert!(!alone.text.to_lowercase().contains("kitchen"));
+    }
+
+    #[test]
+    fn the_rule_that_a_soft_start_and_other_rooms_exclude_each_other_is_one_for_both_forms() {
+        let (_sp, mut a) = read(Vec::new());
+        let r = a.soft_or_rooms(true, false);
+        assert!(r.rooms_offered && r.rooms_enabled && r.soft_enabled, "nothing asked: both are free");
+        a.soft = true;
+        let r = a.soft_or_rooms(true, false);
+        assert!(r.rooms_offered && !r.rooms_enabled && r.soft_enabled, "a soft start dims the rooms");
+        a.soft = false;
+        a.with.push("Kitchen".to_string());
+        let r = a.soft_or_rooms(true, false);
+        assert!(r.rooms_enabled && !r.soft_enabled, "a room asked for dims the soft start");
+        let r = a.soft_or_rooms(true, true);
+        assert!(!r.rooms_offered && r.soft_enabled, "a once-only alarm has no rooms, so a stale pick does not block the soft start");
+        assert!(!a.soft_or_rooms(false, false).rooms_offered, "a house with one room offers none");
     }
 
     #[test]

@@ -407,7 +407,7 @@ window-auto-when = when
 window-auto-new-rule = new rule
 # The label of what a rule does, after "when" and the times: use a profile, join a group, or nothing.
 window-auto-then = then
-# What a rule listens to. window-trigger-* are short labels the window shows in capitals, so keep them short.
+# What a rule listens to. window-trigger-* are short labels on choice buttons, which show them with the first letter raised, so keep them short.
 window-trigger-tv = TV
 window-trigger-music = music
 window-trigger-line-in = line-in
@@ -420,7 +420,7 @@ window-auto-and = and
 window-auto-both-or-empty = (both, or leave empty)
 window-auto-use = use
 window-auto-join = join the group of
-window-auto-lead = lead a group with
+window-auto-lead = bring in these rooms
 # The rooms to type, separated by commas.
 window-auto-room-hint = Kitchen, Office
 window-auto-regroup = put the room back in the group it was in
@@ -434,6 +434,10 @@ window-auto-light-on = on
 window-auto-light-off = off
 window-auto-lock-on = locked
 window-auto-lock-off = unlocked
+# The row that opens the rarer parts of the form for a new rule on the computer's Automatic tab: the status light, the button lock and the volume ceiling.
+window-auto-more = More options
+# { $count } is how many of those rarer values are filled in. Shown on the row while it is closed, so a value is never hidden.
+window-auto-more-count = More options ({ $count } set)
 window-auto-add = add rule
 window-auto-add-tip = Rules are tried from the top. The first that fits wins.
 
@@ -4342,6 +4346,8 @@ window-fade-in = fade in to the volume the room has now, over { $time }
 window-fade-out-row = Fade out over
 # The name of the row of fade in lengths on the computer's Sleep tab. The lengths are buttons after it.
 window-fade-in-row = Fade in to the volume the room has now, over
+# Under the row of fade in lengths on the computer's and the tablet's Sleep tab, while that row is greyed out because music plays.
+window-fade-in-why = Pause the music first: a fade in starts quietly.
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
 window-fade-in-hover = A fade in starts quietly and fades up to the volume the room has now. Pause the music first, then try again.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.

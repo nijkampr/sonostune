@@ -206,7 +206,7 @@ impl History {
             }
             return;
         }
-        ui.label(prose_sized(msg!("window-history-clear-sure"), 12.0).color(ACCENT));
+        ui.label(prose_sized(msg!("window-history-clear-sure"), 12.0).color(PAPER));
         ui.horizontal_wrapped(|ui| {
             if super::phone_widgets::text_action(ui, &msg!("window-history-clear-yes")).clicked() {
                 self.asking = false;
@@ -222,6 +222,36 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A history that is drawn with the question about emptying it up, and the colours of what was painted.
+    fn colours_of_the_question() -> Vec<egui::Color32> {
+        let (_kept_tx, kept_rx) = channel();
+        let (_note_tx, note_rx) = channel();
+        let (job_tx, _job_rx) = channel();
+        let mut h = History { shown: super::super::shown::Part::new().0, kept: None, matches: None, query: String::new(), asking: true, kept_rx, note_rx, job_tx, ended: false };
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| h.clear_button(ui));
+        out.textures_delta.clear();
+        fn texts(shape: &egui::epaint::Shape, into: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::epaint::Shape::Text(t) => into.extend(t.galley.job.sections.iter().map(|s| s.format.color)),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| texts(s, into)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+        found
+    }
+
+    /// The accent means "it is playing": the question before the history is emptied is in the colour of the other questions, PAPER.
+    #[test]
+    fn the_question_about_emptying_the_history_is_not_in_the_accent_colour() {
+        let colours = colours_of_the_question();
+        assert!(colours.contains(&PAPER), "the question is in PAPER: {colours:?}");
+        assert!(!colours.contains(&ACCENT), "the accent is for what plays: {colours:?}");
+    }
 
     #[test]
     fn a_reload_is_skipped_only_when_nothing_changed() {

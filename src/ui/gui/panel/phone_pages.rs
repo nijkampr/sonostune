@@ -47,7 +47,10 @@ impl Session {
         let tip = msg!("window-auto-switch-tip");
         let locked = self.restore_open();
         let switch = ui.add_enabled_ui(!locked, |ui| phone_widgets::switch(ui, &msg!("window-section-auto"), on)).inner.on_hover_text(tip);
-        ui.label(mono_sized(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }, 12.0).color(MUTED));
+        // the switch already says OFF: the computer says "not switching" once, not again under it (the phone keeps its line)
+        if on || !phone_widgets::Size::on_desk(ui) {
+            ui.label(mono_sized(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }, 12.0).color(MUTED));
+        }
         if switch.clicked() {
             // pressing it is a new try, here
             self.auto_refused = false;

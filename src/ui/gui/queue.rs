@@ -59,8 +59,6 @@ pub struct QueuePanel {
     busy: bool,
     /// Emptying was pressed once: waiting for the second press.
     confirm_clear: bool,
-    /// The desktop: the track whose remove button was pressed once, waiting for the second press.
-    confirm_remove: Option<usize>,
     /// The phone: the place of the row that is open, with Play from here and Remove under it. A new reading of the list closes it (the
     /// place may hold another song now), and so does any change.
     open_row: Option<usize>,
@@ -143,7 +141,7 @@ impl QueuePanel {
                 ctx.request_repaint();
             }
         });
-        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, confirm_remove: None, open_row: None, removing: Default::default(), removing_place: None, scroll_open: None, picture_opened: false, name: String::new(), saving: false, taken: None, ended: false }
+        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, open_row: None, removing: Default::default(), removing_place: None, scroll_open: None, picture_opened: false, name: String::new(), saving: false, taken: None, ended: false }
     }
 
     /// Take what the worker found. Returns what each change said, for the status line.
@@ -193,7 +191,6 @@ impl QueuePanel {
     fn send(&mut self, job: Job) {
         self.busy = true;
         self.confirm_clear = false;
-        self.confirm_remove = None;
         self.open_row = None;
         self.close_question();
         self.taken = None;
@@ -275,39 +272,53 @@ impl QueuePanel {
                 if open {
                     ui.add_space(4.0);
                     let buttons_top = ui.cursor().top();
-                    // the song that plays is already playing: it only has Remove
-                    if !playing {
-                        if act(ui, desk, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
-                            job = Some(Job::Play(snap.clone(), n));
+                    // the computer has them on one line, wrapped only when there is no room (the page does not jump when a song opens); the phone
+                    // has one under the other, each as wide as the page
+                    let mut buttons = |ui: &mut egui::Ui| {
+                        let gap = |ui: &mut egui::Ui| {
+                            if !desk {
+                                ui.add_space(4.0);
+                            }
+                        };
+                        // the song that plays is already playing: it only has Remove
+                        if !playing {
+                            if act(ui, desk, &msg!("window-phone-queue-play-here")).on_hover_text(msg!("window-queue-play-tip")).clicked() {
+                                job = Some(Job::Play(snap.clone(), n));
+                            }
+                            gap(ui);
                         }
-                        ui.add_space(4.0);
-                    }
+                        if desk {
+                            if n > 1 {
+                                if act(ui, desk, &msg!("window-queue-up")).on_hover_text(msg!("window-queue-up-tip")).clicked() {
+                                    job = Some(Job::Move(snap.clone(), n, n - 1));
+                                }
+                                gap(ui);
+                            }
+                            if n < snap.tracks.len() {
+                                if act(ui, desk, &msg!("window-queue-down")).on_hover_text(msg!("window-queue-down-tip")).clicked() {
+                                    job = Some(Job::Move(snap.clone(), n, n + 1));
+                                }
+                                gap(ui);
+                            }
+                        }
+                        let remove = act(ui, desk, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip"));
+                        // a screen reader hears which track it takes out (and the question's own Remove, which is the same word, has no such name)
+                        let track = pq::label(t);
+                        let about = msg!("window-profile-remove-tip", name = track.as_str());
+                        remove.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, about.as_str()));
+                        if remove.clicked() {
+                            // there is no undo: the question comes first, as for a profile
+                            // the question names the song by its title when it has one (the artist is what a screen reader hears besides)
+                            let named = if t.title.trim().is_empty() { track.clone() } else { t.title.trim().to_string() };
+                            self.removing.ask_about("track", msg!("window-queue-remove-title"), &named, |t| msg!("window-queue-remove-question", track = t), remove.id);
+                            self.removing.also_hear(&track);
+                            self.removing_place = Some(n);
+                        }
+                    };
                     if desk {
-                        if n > 1 {
-                            if act(ui, desk, &msg!("window-queue-up")).on_hover_text(msg!("window-queue-up-tip")).clicked() {
-                                job = Some(Job::Move(snap.clone(), n, n - 1));
-                            }
-                            ui.add_space(4.0);
-                        }
-                        if n < snap.tracks.len() {
-                            if act(ui, desk, &msg!("window-queue-down")).on_hover_text(msg!("window-queue-down-tip")).clicked() {
-                                job = Some(Job::Move(snap.clone(), n, n + 1));
-                            }
-                            ui.add_space(4.0);
-                        }
-                    }
-                    let remove = act(ui, desk, &msg!("window-queue-remove")).on_hover_text(msg!("window-queue-remove-tip"));
-                    // a screen reader hears which track it takes out (and the question's own Remove, which is the same word, has no such name)
-                    let track = pq::label(t);
-                    let about = msg!("window-profile-remove-tip", name = track.as_str());
-                    remove.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, about.as_str()));
-                    if remove.clicked() {
-                        // there is no undo: the question comes first, as for a profile
-                        // the question names the song by its title when it has one (the artist is what a screen reader hears besides)
-                        let named = if t.title.trim().is_empty() { track.clone() } else { t.title.trim().to_string() };
-                        self.removing.ask_about("track", msg!("window-queue-remove-title"), &named, |t| msg!("window-queue-remove-question", track = t), remove.id);
-                        self.removing.also_hear(&track);
-                        self.removing_place = Some(n);
+                        ui.horizontal_wrapped(buttons);
+                    } else {
+                        buttons(ui);
                     }
                     ui.add_space(8.0);
                     if self.scroll_open == Some(n) {
@@ -778,6 +789,41 @@ mod tests {
         desk_frame(&mut q, &window, Some(&msg!("window-queue-empty-it-ask")));
         desk_frame(&mut q, &window, Some(&msg!("window-queue-empty-it")));
         assert!(sp.queue_log().len() > before, "Empty emptied it: {:?}", sp.queue_log());
+    }
+
+    /// The computer's queue with row 3 open, drawn `width` points wide at a control height of `touch`: the rects of the rows and of what is under
+    /// the open one (its buttons).
+    fn open_row_at(width: f32, touch: f32) -> (Vec<egui::Rect>, Vec<egui::Rect>) {
+        let (_sp, mut q) = read(5);
+        q.open_row = Some(3);
+        let window = narrow::Window::new();
+        let size = crate::ui::gui::phone_widgets::Size { touch, ..crate::ui::gui::phone_widgets::Size::DESK };
+        let frame = window.frame_in(width, 8000.0, vec![], &mut |ui| size.draw_with(ui, |ui| q.desk_list(ui)));
+        let rows: Vec<_> = frame.pressable.iter().copied().filter(|r| r.height() >= 63.0).collect();
+        assert_eq!(rows.len(), 5, "a row for each track");
+        let buttons = frame.pressable.iter().copied().filter(|r| r.height() < 63.0 && r.top() >= rows[2].bottom() - 0.5 && r.bottom() <= rows[3].top() + 0.5).collect();
+        (rows, buttons)
+    }
+
+    #[test]
+    fn on_the_computer_the_actions_of_an_open_song_are_on_one_line_under_its_row() {
+        for touch in [36.0, 48.0] {
+            let (rows, buttons) = open_row_at(900.0, touch);
+            assert_eq!(buttons.len(), 4, "play from here, up, down and remove at {touch}");
+            assert!(buttons.iter().all(|b| (b.top() - buttons[0].top()).abs() < 0.5), "one line at {touch}: {buttons:?}");
+            assert!(buttons.iter().all(|b| (b.height() - touch).abs() < 0.5), "{touch} high: {buttons:?}");
+            assert!(buttons[0].top() >= rows[2].bottom(), "under the row");
+            // the page does not jump: the next row is one line of buttons lower, not four lines (the line and 44 points of space)
+            assert!(rows[3].top() - rows[2].bottom() < touch + 48.0, "room under the row: {} to {}", rows[2].bottom(), rows[3].top());
+        }
+    }
+
+    #[test]
+    fn the_actions_of_an_open_song_wrap_only_when_there_is_no_room_and_stay_in_the_window() {
+        let (_rows, buttons) = open_row_at(240.0, 36.0);
+        assert_eq!(buttons.len(), 4);
+        assert!(buttons.iter().any(|b| b.top() > buttons[0].top() + 1.0), "no room for one line at 240: {buttons:?}");
+        assert!(buttons.iter().all(|b| b.right() <= 240.0 + 0.5), "{buttons:?}");
     }
 
     #[test]

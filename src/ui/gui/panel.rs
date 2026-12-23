@@ -989,6 +989,8 @@ pub struct Session {
     auto_volume: String,
     /// The volume ceiling the new rule sets, as typed (empty is none).
     auto_ceiling: String,
+    /// "More options" of the form for a new rule was opened because it already held a value (it is not opened again for the same one).
+    auto_more_forced: bool,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
     /// Another sonostune runs the loop for this room: this window shows its switch as off and
@@ -1638,6 +1640,7 @@ impl Session {
             auto_play: String::new(),
             auto_volume: String::new(),
             auto_ceiling: String::new(),
+            auto_more_forced: false,
             autopilot,
             ceiling_loop: None,
             ceiling_retry: Instant::now(),
@@ -1915,6 +1918,26 @@ impl Session {
     #[cfg(test)]
     pub(super) fn pretend_live_note(&mut self) {
         self.status = Some(Status::action(Ok(crate::app::live::no_live())));
+    }
+
+    /// What the form for a new rule on the Automatic tab already holds (tests): the status light, the button lock and the ceiling as typed.
+    #[cfg(test)]
+    pub(super) fn pretend_rule_form(&mut self, light: Option<bool>, lock: Option<bool>, ceiling: &str) {
+        self.auto_light = light;
+        self.auto_lock = lock;
+        self.auto_ceiling = ceiling.to_string();
+    }
+
+    /// The form's values as they are now (tests).
+    #[cfg(test)]
+    pub(super) fn rule_form(&self) -> (Option<bool>, Option<bool>, String) {
+        (self.auto_light, self.auto_lock, self.auto_ceiling.clone())
+    }
+
+    /// The switch for automatic profiles is on or off (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_auto_on(&mut self, on: bool) {
+        self.auto_file.on = on;
     }
 
     /// Nothing is waiting to be sent (tests).
@@ -2452,6 +2475,10 @@ impl Session {
                 let says = second.says();
                 self.rule_asking.ask_about(&second.to_line(), msg!("window-phone-auto-remove-title"), "", move |_| msg!("window-phone-auto-remove-question", rule = says.as_str()), egui::Id::NULL.with("picture"));
             }
+        }
+        // `ceiling`: the new rule's form already holds a volume ceiling, so More options is open
+        if self.looks.iter().any(|l| l == "ceiling") && self.auto_ceiling.is_empty() {
+            self.auto_ceiling = "30".to_string();
         }
         if self.looks.iter().any(|l| l == "own") {
             self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
@@ -3045,6 +3072,8 @@ impl Session {
                     let out = egui::ScrollArea::vertical().id_salt("desk-strip-scroll").min_scrolled_height(h).max_height(h).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
                         reply = dk::strip(ui, &model, env, geo);
                     });
+                    // the strip scrolls when the window is short: a fade at its foot says there is more
+                    super::phone_widgets::scroll_fade(ui, out.inner_rect, out.state.clamped_offset().y, out.content_size.y);
                     if (out.content_size.y - h).abs() > 0.5 && out.content_size.y.min(cap) != h {
                         ctx.data_mut(|d| d.insert_temp(key, out.content_size.y.min(cap)));
                         ctx.request_repaint();
@@ -4723,35 +4752,59 @@ impl Session {
         } else if self.auto_what != AutoWhat::Nothing {
             ui.add(super::theme::line_edit(&mut self.auto_rooms).hint_text(msg!("window-auto-room-hint")).desired_width(240.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-room-hint")))));
         }
-        // the light and the lock: only what this speaker reports, and not for a rule that groups rooms
+        // the rarest rows, behind one "More options" row: the light and the lock (only what this speaker reports, and not for a rule that groups
+        // rooms) and a ceiling (it needs a volume the speaker lets us change, and it holds for rules that group rooms too)
         let groups = matches!(self.auto_what, AutoWhat::Join | AutoWhat::Lead);
-        for (setting, label, slot, on, off) in [
-            (Setting::Light, msg!("window-auto-light"), &mut self.auto_light, msg!("window-auto-light-on"), msg!("window-auto-light-off")),
-            (Setting::Lock, msg!("window-auto-lock"), &mut self.auto_lock, msg!("window-auto-lock-on"), msg!("window-auto-lock-off")),
-        ] {
-            if groups || self.mirror.value(setting).is_none() {
-                *slot = None;
-                continue;
-            }
-            ui.add_space(4.0);
-            let choices = [(None, msg!("window-auto-leave")), (Some(true), on), (Some(false), off)];
-            let words: Vec<String> = choices.iter().map(|(_, t)| t.clone()).collect();
-            ui.horizontal_wrapped(|ui| {
-                name(ui, label.clone());
-                if let Some(i) = phone_widgets::choices_inline(ui, &label, &words, choices.iter().position(|(c, _)| c == slot).unwrap_or(0)) {
-                    *slot = choices[i].0;
-                }
-            });
+        let (light_row, lock_row) = (!groups && self.mirror.value(Setting::Light).is_some(), !groups && self.mirror.value(Setting::Lock).is_some());
+        let ceiling_row = !self.mirror.caps.fixed_volume;
+        // a row that is not offered keeps no value
+        if !light_row {
+            self.auto_light = None;
         }
-        // a ceiling needs a volume the speaker lets us change, and it holds for rules that group rooms too
-        if self.mirror.caps.fixed_volume {
+        if !lock_row {
+            self.auto_lock = None;
+        }
+        if !ceiling_row {
             self.auto_ceiling.clear();
-        } else {
+        }
+        if light_row || lock_row || ceiling_row {
+            // the form that already has a value in one of them comes open (once: the person may close it, and then the row says how many are set)
+            let set = usize::from(self.auto_light.is_some()) + usize::from(self.auto_lock.is_some()) + usize::from(!self.auto_ceiling.trim().is_empty());
+            if set == 0 {
+                self.auto_more_forced = false;
+            } else if !std::mem::replace(&mut self.auto_more_forced, true) {
+                super::theme::set_open(ui.ctx(), AUTO_MORE, true);
+            }
+            let title = if set > 0 && !super::theme::is_open(ui.ctx(), AUTO_MORE) { msg!("window-auto-more-count", count = (set as i64)) } else { msg!("window-auto-more") };
             ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                name(ui, msg!("window-auto-ceiling"));
-                ui.add(super::theme::line_edit(&mut self.auto_ceiling).kind(super::field::Kind::Number).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
-            });
+            if super::theme::folded_line(ui, AUTO_MORE, &title) {
+                for (label, slot, on, off, offered) in [
+                    (msg!("window-auto-light"), &mut self.auto_light, msg!("window-auto-light-on"), msg!("window-auto-light-off"), light_row),
+                    (msg!("window-auto-lock"), &mut self.auto_lock, msg!("window-auto-lock-on"), msg!("window-auto-lock-off"), lock_row),
+                ] {
+                    if !offered {
+                        continue;
+                    }
+                    ui.add_space(4.0);
+                    let choices = [(None, msg!("window-auto-leave")), (Some(true), on), (Some(false), off)];
+                    let words: Vec<String> = choices.iter().map(|(_, t)| t.clone()).collect();
+                    ui.horizontal_wrapped(|ui| {
+                        name(ui, label.clone());
+                        if let Some(i) = phone_widgets::choices_inline(ui, &label, &words, choices.iter().position(|(c, _)| c == slot).unwrap_or(0)) {
+                            *slot = choices[i].0;
+                        }
+                    });
+                }
+                if ceiling_row {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        name(ui, msg!("window-auto-ceiling"));
+                        ui.add(super::theme::line_edit(&mut self.auto_ceiling).kind(super::field::Kind::Number).hint_text(msg!("window-auto-ceiling-hint")).desired_width(54.0_f32.max(super::theme::hint_room(ui, &msg!("window-auto-ceiling-hint"))))).on_hover_text(msg!("window-auto-ceiling-tip"));
+                    });
+                }
+            }
+        } else {
+            self.auto_more_forced = false;
         }
         // music for a clock rule: a time and no source, and not in the demo, which has no favourites
         if self.auto_trigger == Trigger::Any && !self.auto_from.trim().is_empty() && self.auto_what != AutoWhat::Join && !crate::adapters::demo::active() {
@@ -4775,7 +4828,7 @@ impl Session {
                 }
                 ui.add_space(16.0);
             }
-            add = phone_widgets::button(ui, &msg!("window-auto-add")).on_hover_text(msg!("window-auto-add-tip")).clicked();
+            add = phone_widgets::form_button(ui, &msg!("window-auto-add")).on_hover_text(msg!("window-auto-add-tip")).clicked();
         });
         if add {
             let what = match self.auto_what {
@@ -5288,6 +5341,9 @@ enum AutoWhat {
 }
 
 /// What an automatic profile rule listens to.
+/// The key of the fold "More options" in the form for a new rule.
+const AUTO_MORE: &str = "automatic-more";
+
 fn trigger_label(t: Trigger) -> String {
     match t {
         Trigger::Tv => msg!("window-trigger-tv"),
