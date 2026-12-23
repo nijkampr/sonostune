@@ -159,7 +159,7 @@ impl Favourites {
         ui.add_space(8.0);
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-favourites-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
-            if w::button(ui, &msg!("window-try-again")).clicked() {
+            if w::page_action(ui, &msg!("window-try-again")).clicked() {
                 let _ = self.job_tx.send(Job::Reload);
             }
         }
@@ -197,7 +197,7 @@ impl Favourites {
             None => {}
         }
         ui.add_space(6.0);
-        if w::button(ui, &msg!("window-phone-favourites-reload")).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
+        if w::page_action(ui, &msg!("window-phone-favourites-reload")).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
             let _ = self.job_tx.send(Job::Reload);
         }
         self.answer(agreed, play);
@@ -282,6 +282,18 @@ mod tests {
         // all of them, not the first six, and the reload button
         assert_eq!(frame.pressable.len(), 8 + 1);
         assert_eq!(narrow::problem(&frame), None);
+    }
+
+    /// Reading the list again is a text action on the computer (as Reload and Remove are) and the phone's wide button on the phone.
+    #[test]
+    fn reading_the_list_again_is_a_text_action_on_the_computer_and_a_button_on_the_phone() {
+        let (_sp, mut f) = read(vec![radio(0)]);
+        let window = narrow::Window::new();
+        let word = msg!("window-phone-favourites-reload");
+        let desk = window.frame(vec![], &mut |ui| crate::ui::gui::phone_widgets::Size::DESK.draw_with(ui, |ui| f.phone_ui(ui, "Den")));
+        assert!(desk.words.iter().any(|(_, t)| *t == word), "{:?}", desk.words);
+        let phone = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(phone.words.iter().any(|(_, t)| *t == word.to_uppercase()), "{:?}", phone.words);
     }
 
     #[test]

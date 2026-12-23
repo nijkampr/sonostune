@@ -243,10 +243,10 @@ impl Session {
     }
 
     /// Is the question about a restore drawn on the Backup page (the phone's, with its file picker), and not in a window of its own over the
-    /// computer's? It is on a phone, and on a tablet, which has the computer's window but the phone's picker. The page is `nav`'s: on the
+    /// computer's? It is wherever the phone's picker is (a phone, a tablet), whatever the width of the window. The page is `nav`'s: on the
     /// computer's window the tab keeps `nav` on the page that is open under More (see `desk_pick`), so one check does for both.
-    pub(super) fn question_is_on_the_page(&self, ctx: &egui::Context) -> bool {
-        phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone || files::phone().is_some()
+    pub(super) fn question_is_on_the_page(&self, _ctx: &egui::Context) -> bool {
+        files::phone().is_some()
     }
 
     /// The question is for this page and this stay in the app. On the phone a question that is left behind has no way back (the page is the only

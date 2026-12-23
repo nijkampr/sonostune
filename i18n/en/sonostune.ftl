@@ -407,7 +407,7 @@ window-auto-when = when
 window-auto-new-rule = new rule
 # The label of what a rule does, after "when" and the times: use a profile, join a group, or nothing.
 window-auto-then = then
-# What a rule listens to. window-trigger-* are short labels the window shows in capitals, so keep them short.
+# What a rule listens to. window-trigger-* are short labels on choice buttons, which show them with the first letter raised, so keep them short.
 window-trigger-tv = TV
 window-trigger-music = music
 window-trigger-line-in = line-in
@@ -420,7 +420,7 @@ window-auto-and = and
 window-auto-both-or-empty = (both, or leave empty)
 window-auto-use = use
 window-auto-join = join the group of
-window-auto-lead = lead a group with
+window-auto-lead = bring in these rooms
 # The rooms to type, separated by commas.
 window-auto-room-hint = Kitchen, Office
 window-auto-regroup = put the room back in the group it was in
@@ -434,6 +434,10 @@ window-auto-light-on = on
 window-auto-light-off = off
 window-auto-lock-on = locked
 window-auto-lock-off = unlocked
+# The row that opens the rarer parts of the form for a new rule on the computer's Automatic tab: the status light, the button lock and the volume ceiling.
+window-auto-more = More options
+# { $count } is how many of those rarer values are filled in. Shown on the row while it is closed, so a value is never hidden.
+window-auto-more-count = More options ({ $count } set)
 window-auto-add = add rule
 window-auto-add-tip = Rules are tried from the top. The first that fits wins.
 
@@ -4109,10 +4113,20 @@ window-put-back-title = Pick a backup file
 window-backup-computer-intro = A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You pick the folder. A backup made on another device works here too, and the other way round.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
-window-language-auto = this computer's language
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-language-auto = { $device ->
+    [computer] this computer's language
+    [tablet] same as the tablet
+   *[phone] same as the phone
+  }
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = Saved. Close sonostune and open it again to read it in { $language }.
-window-language-restart-auto = Saved. Close sonostune and open it again to use the language of this computer.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-language-restart-auto = { $device ->
+    [computer] Saved. Close sonostune and open it again to use the language of this computer.
+    [tablet] Saved. Close sonostune and open it again to use the language of this tablet.
+   *[phone] Saved. Close sonostune and open it again to use the language of this phone.
+  }
 # The line on the language page of the computer's window.
 window-language-hint = Pick the language. It takes effect the next time sonostune starts.
 window-restore-title = Put this back?
@@ -4342,6 +4356,8 @@ window-fade-in = fade in to the volume the room has now, over { $time }
 window-fade-out-row = Fade out over
 # The name of the row of fade in lengths on the computer's Sleep tab. The lengths are buttons after it.
 window-fade-in-row = Fade in to the volume the room has now, over
+# Under the row of fade in lengths on the computer's and the tablet's Sleep tab, while that row is greyed out because music plays.
+window-fade-in-why = Pause the music first: a fade in starts quietly.
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
 window-fade-in-hover = A fade in starts quietly and fades up to the volume the room has now. Pause the music first, then try again.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
@@ -5365,9 +5381,6 @@ window-phone-clock-from = from
 
 window-phone-clock-to = to
 
-# The first choice on the language page of the phone: follow the phone's own language.
-window-phone-language-auto = same as the phone
-
 # The line on the language page of the phone.
 window-phone-language-hint = Pick the language. It takes effect the next time sonostune starts. To start it again, close the app (swipe it away in your recent apps) and open it again.
 
@@ -5407,9 +5420,6 @@ window-phone-demo-no-measuring = The demo has no measurements and no blind test.
 
 # The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
 window-phone-replace-question = { $notice } Play { $title } now?
-
-# Said after the phone's language page is set back to following the phone.
-window-phone-language-restart-auto = Saved. Close sonostune and open it again to use the language of this phone.
 
 # Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
 auto-rule-changed = That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.

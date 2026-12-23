@@ -655,6 +655,10 @@ impl Strip {
                         ui.horizontal_wrapped(|ui| line(ui));
                     }
                 });
+                // the reason is in view, not only on hover (a tablet has no hover): what is grey says why, under its own row
+                if !enabled {
+                    ui.label(prose_sized(msg!("window-fade-in-why"), 12.0).color(MUTED));
+                }
             }
             return chosen;
         }

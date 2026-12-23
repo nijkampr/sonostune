@@ -406,7 +406,7 @@ window-auto-when = als
 window-auto-new-rule = nieuwe regel
 # The label of what a rule does, after "when" and the times: use a profile, join a group, or nothing.
 window-auto-then = dan
-# What a rule listens to. window-trigger-* are short labels the window shows in capitals, so keep them short.
+# What a rule listens to. window-trigger-* are short labels on choice buttons, which show them with the first letter raised, so keep them short.
 window-trigger-tv = TV
 window-trigger-music = muziek
 window-trigger-line-in = line-in
@@ -419,7 +419,7 @@ window-auto-and = en
 window-auto-both-or-empty = (allebei, of laat leeg)
 window-auto-use = gebruik
 window-auto-join = voeg toe aan de groep van
-window-auto-lead = leid een groep met
+window-auto-lead = haal deze kamers erbij
 # The rooms to type, separated by commas.
 window-auto-room-hint = Keuken, Kantoor
 window-auto-regroup = zet de kamer terug in de groep waar hij in zat
@@ -433,6 +433,10 @@ window-auto-light-on = aan
 window-auto-light-off = uit
 window-auto-lock-on = aan
 window-auto-lock-off = uit
+# The row that opens the rarer parts of the form for a new rule on the computer's Automatic tab: the status light, the button lock and the volume ceiling.
+window-auto-more = Meer opties
+# { $count } is how many of those rarer values are filled in. Shown on the row while it is closed, so a value is never hidden.
+window-auto-more-count = Meer opties ({ $count } ingesteld)
 window-auto-add = regel toevoegen
 window-auto-add-tip = Regels worden van boven naar beneden geprobeerd. De eerste die past, wint.
 
@@ -4112,10 +4116,20 @@ window-put-back-title = Kies een back-upbestand
 window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Je kiest zelf de map. Een back-up van een ander apparaat werkt hier ook, en andersom.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
-window-language-auto = taal van deze computer
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-language-auto = { $device ->
+    [computer] taal van deze computer
+    [tablet] zoals de tablet
+   *[phone] zoals de telefoon
+  }
 # { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
 window-language-restart = Bewaard. Sluit sonostune en open het opnieuw om het in het { $language } te lezen.
-window-language-restart-auto = Bewaard. Sluit sonostune en open het opnieuw om de taal van deze computer te gebruiken.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-language-restart-auto = { $device ->
+    [computer] Bewaard. Sluit sonostune en open het opnieuw om de taal van deze computer te gebruiken.
+    [tablet] Bewaard. Sluit sonostune en open het opnieuw om de taal van deze tablet te gebruiken.
+   *[phone] Opgeslagen. Sluit sonostune en open het opnieuw om de taal van deze telefoon te gebruiken.
+  }
 # The line on the language page of the computer's window.
 window-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start.
 window-restore-title = Dit terugzetten?
@@ -4350,6 +4364,8 @@ window-fade-in = langzaam harder tot het volume van nu, in { $time }
 window-fade-out-row = Langzaam zachter in
 # The name of the row of fade in lengths on the computer's Sleep tab. The lengths are buttons after it.
 window-fade-in-row = Langzaam harder tot het volume van nu, in
+# Under the row of fade in lengths on the computer's and the tablet's Sleep tab, while that row is greyed out because music plays.
+window-fade-in-why = Zet eerst de muziek op pauze: dit begint zacht.
 # { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
 window-fade-in-hover = Dit begint zacht en wordt langzaam harder, tot het volume dat de kamer nu heeft. Zet de muziek eerst op pauze en probeer het daarna opnieuw.
 # { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
@@ -5442,9 +5458,6 @@ window-phone-clock-from = van
 
 window-phone-clock-to = tot
 
-# The first choice on the language page of the phone: follow the phone's own language.
-window-phone-language-auto = zoals de telefoon
-
 # The line on the language page of the phone.
 window-phone-language-hint = Kies de taal. Die gaat in als sonostune de volgende keer start. Om het opnieuw te starten sluit je de app (veeg hem weg bij je recente apps) en open je hem weer.
 
@@ -5484,9 +5497,6 @@ window-phone-demo-no-measuring = De demo heeft geen metingen en geen blinde test
 
 # The question on the phone before a favourite replaces the queue. { $notice } is a whole sentence that says what is replaced. { $title } is the name of the favourite.
 window-phone-replace-question = { $notice } { $title } nu afspelen?
-
-# Said after the phone's language page is set back to following the phone.
-window-phone-language-restart-auto = Opgeslagen. Sluit sonostune en open het opnieuw om de taal van deze telefoon te gebruiken.
 
 # Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
 auto-rule-changed = Die regel staat niet meer in de lijst, of hij is veranderd, dus er is niets verwijderd. Kijk in de lijst en probeer het opnieuw.
