@@ -2911,7 +2911,7 @@ impl Session {
                     let key = egui::Id::NULL.with("desk-strip-height");
                     let h = ctx.data(|d| d.get_temp::<f32>(key)).unwrap_or(cap).min(cap);
                     let out = egui::ScrollArea::vertical().id_salt("desk-strip-scroll").min_scrolled_height(h).max_height(h).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
-                        reply = dk::strip(ui, &model, env);
+                        reply = dk::strip(ui, &model, env, pp::Geo::desk());
                     });
                     if (out.content_size.y - h).abs() > 0.5 && out.content_size.y.min(cap) != h {
                         ctx.data_mut(|d| d.insert_temp(key, out.content_size.y.min(cap)));
@@ -3367,7 +3367,7 @@ impl Session {
         use super::phone_playing as pp;
         let (model, length) = self.player_model(busy);
         let held = self.announcer.holds_room();
-        let reply = pp::gate(pp::show(ui, &model), held);
+        let reply = if phone::sideways(ui.ctx()) { pp::gate(super::desktop::strip(ui, &model, pp::Env::now(), pp::Geo::sideways(ui.ctx().content_rect().height())), held) } else { pp::gate(pp::show(ui, &model), held) };
         if reply.rooms {
             self.nav.open(phone::Screen::Rooms);
         }

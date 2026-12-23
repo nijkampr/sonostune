@@ -357,8 +357,11 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     painter.rect_filled(Rect::from_min_max(egui::pos2(lay.track.left(), cy - RAIL / 2.0), egui::pos2(lay.track.right(), cy + RAIL / 2.0)), 2, EDGE);
     let zero = zero_in_the_middle(min, max);
     let origin = if zero { x_of(0, min, max, lay.left, lay.right) } else { lay.track.left() };
-    if (x - origin).abs() > 0.0 {
-        painter.rect_filled(Rect::from_min_max(egui::pos2(origin.min(x), cy - RAIL / 2.0), egui::pos2(origin.max(x), cy + RAIL / 2.0)), 0, PAPER);
+    // (only what shows beside the thumb: under it the fill would peep out as a sliver at the lowest value)
+    let beside = (x - origin).abs() - size.thumb.x / 2.0;
+    if beside > 0.0 {
+        let to = x - (x - origin).signum() * size.thumb.x / 2.0;
+        painter.rect_filled(Rect::from_min_max(egui::pos2(origin.min(to), cy - RAIL / 2.0), egui::pos2(origin.max(to), cy + RAIL / 2.0)), 0, PAPER);
     }
     if zero {
         painter.rect_filled(Rect::from_center_size(egui::pos2(origin, cy), ZERO_MARK), 0, MUTED);

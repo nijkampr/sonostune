@@ -31,6 +31,10 @@ pub(super) struct Geo {
     pub title: Option<f32>,
     /// The word PROFILE above the profile buttons.
     pub profile_label: bool,
+    /// The cover's side in the strip across the top (a window that is wide and not tall), at the usual text size and at very large text.
+    pub strip_cover: (f32, f32),
+    /// In the strip: the progress goes under the transport and the volume, when the window is too short for it above them.
+    pub progress_last: bool,
 }
 
 impl Geo {
@@ -43,6 +47,8 @@ impl Geo {
         profile_least: 64.0,
         title: None,
         profile_label: false,
+        strip_cover: (128.0, 96.0),
+        progress_last: false,
     };
     /// The computer's player, as in the design: controls 36 high, the transport 40 / 48 / 40, a thumb of 10 x 20, profile buttons 36 high, a cover
     /// as wide as the column (264) at most.
@@ -55,6 +61,8 @@ impl Geo {
         profile_least: 52.0,
         title: Some(20.0),
         profile_label: true,
+        strip_cover: (128.0, 96.0),
+        progress_last: false,
     };
     /// The same on a touch screen (an Android tablet): the controls are 48 high and the transport is the phone's.
     pub const DESK_TOUCH: Geo = Geo {
@@ -64,6 +72,22 @@ impl Geo {
         transport: [(48.0, 56.0, 12.0), (48.0, 56.0, 8.0)],
         ..Geo::DESK
     };
+
+    /// A phone held sideways: the strip arrangement with a small cover and the phone's sizes (48), so the transport and the volume are in the
+    /// first screenful. The queue icon stays, there is no Queue tab.
+    pub const SIDEWAYS: Geo = Geo {
+        queue_icon: true,
+        profile_label: false,
+        title: None,
+        strip_cover: (96.0, 64.0),
+        ..Geo::DESK_TOUCH
+    };
+
+    /// [Geo::SIDEWAYS] for a page this tall (in points): under 320 the progress is last, so the transport and the volume stay in the first screenful
+    /// (the bar at the foot takes 56).
+    pub fn sideways(height: f32) -> Geo {
+        Geo { progress_last: height < 320.0, ..Geo::SIDEWAYS }
+    }
 
     /// The player's sizes for the computer's window on this device: a pointer (36) or a finger (48).
     pub fn desk() -> Geo {
@@ -743,7 +767,10 @@ pub(super) fn progress_tall(ui: &mut egui::Ui, p: &Progress, compact: bool, heig
     painter.galley(pos2(rect.right() - right.size().x, cy - right.size().y / 2.0), right, MUTED);
     let x = track.left() + thumb.x / 2.0 + (track.width() - thumb.x) * f;
     painter.rect_filled(Rect::from_min_max(pos2(track.left(), cy - 2.0), pos2(track.right(), cy + 2.0)), 2, EDGE);
-    painter.rect_filled(Rect::from_min_max(pos2(track.left(), cy - 2.0), pos2(x, cy + 2.0)), 0, PAPER);
+    // (only what shows beside the thumb: under it the fill would peep out as a sliver at 0:00)
+    if f > 0.0 && x - thumb.x / 2.0 > track.left() {
+        painter.rect_filled(Rect::from_min_max(pos2(track.left(), cy - 2.0), pos2(x - thumb.x / 2.0, cy + 2.0)), 0, PAPER);
+    }
     painter.rect(Rect::from_center_size(pos2(x, cy), thumb), 2, PAPER, Stroke::new(2.0, INK), StrokeKind::Outside);
 }
 
@@ -1146,6 +1173,39 @@ mod tests {
             last = drawn(window, width, height, vec![], m);
         }
         last
+    }
+
+    /// Every filled rectangle of one colour, as drawn.
+    fn filled(out: &egui::FullOutput, colour: egui::Color32) -> Vec<Rect> {
+        fn walk(s: &egui::epaint::Shape, colour: egui::Color32, into: &mut Vec<Rect>) {
+            match s {
+                egui::epaint::Shape::Rect(r) if r.fill == colour => into.push(r.rect),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, colour, into)),
+                _ => {}
+            }
+        }
+        let mut into = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, colour, &mut into));
+        into
+    }
+
+    #[test]
+    fn the_progress_at_0_00_has_no_white_fill_beside_the_thumb_and_at_a_later_point_it_stops_at_the_thumb() {
+        let window = narrow::Window::new();
+        // the rails are 4 high; the thumb is 12 by 28 (the phone's)
+        let rails = |out: &egui::FullOutput| filled(out, PAPER).into_iter().filter(|r| (r.height() - 4.0).abs() < 0.01 && r.width() > 1.0).collect::<Vec<_>>();
+        let mut m = song();
+        // (the volume at its lowest too: a slider at its lowest value has no fill either)
+        m.volume = Ok(Volume { name: "Volume".into(), value: 0, muted: false, grouped: false });
+        m.progress = Some(Progress { fraction: 0.0, position: "0:00".into(), length: "3:12".into(), seek: true });
+        let (out, _) = settled(&window, 360.0, 800.0, &m);
+        assert!(rails(&out).is_empty(), "nothing filled at the start: {:?}", rails(&out));
+        m.progress = Some(Progress { fraction: 0.5, position: "1:36".into(), length: "3:12".into(), seek: true });
+        let (out, _) = settled(&window, 360.0, 800.0, &m);
+        let thumb = filled(&out, PAPER).into_iter().find(|r| (r.width() - 12.0).abs() < 0.01 && (r.height() - 28.0).abs() < 0.01).expect("the thumb");
+        let fill = rails(&out);
+        assert_eq!(fill.len(), 1, "{fill:?}");
+        assert!((fill[0].right() - thumb.left()).abs() < 0.01, "the fill ends where the thumb starts: {:?} {thumb:?}", fill[0]);
     }
 
     fn uses(shape: &egui::epaint::Shape, colour: egui::Color32) -> bool {

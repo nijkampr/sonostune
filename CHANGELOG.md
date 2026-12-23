@@ -6,11 +6,11 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### On the computer
 
-- **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view and never scrolls: a column on the left from 900 points wide, a strip on top in a narrower window. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Only the page of the open tab scrolls, and each tab keeps its place. Tab and the arrow keys move through the tabs, and Space plays and pauses. Nothing was taken away: every part of the old long page is on one of the tabs, and Pause everywhere is in the menu under the room's name. A measurement still takes the window over, and the demo line is now one quiet line. The phone layout is the same as before.
-  - The controls of the player are 36 points high (the minus and plus, the profile buttons), the slider thumb is smaller, the volume number is big, and the profile buttons stand in one row of four under the word PROFILE. The title and the artist stand under the cover, also when the cover shows a picture.
-  - In Dutch all eight tabs now fit at 640 points wide. When they do not fit, the last ones go into a menu at the end of the row.
-  - On an Android tablet the window has the same layout with controls 48 points high. A phone held sideways keeps the phone's screens, since its short side is under 600 points.
-  - In the Sound tab, Undo stands at the right of the Profiles heading, and the volume ceiling is under the profiles. The four profile buttons are not repeated there; your own profiles are listed with Remove.
+- **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view and never scrolls: a column on the left in a wide window, a strip on top in a narrower one. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Each tab keeps its own place when you scroll.
+  - Nothing was taken away. Pause everywhere is now in the menu under the room's name, and the volume limits are on the Sound tab under the profiles.
+  - Tab and the arrow keys move through the tabs, and Space plays and pauses.
+  - An Android tablet gets this window too. A phone held sideways keeps the phone's screens, and Playing there has the buttons and the volume in view.
+  - A slider at its lowest value no longer shows a small white mark.
 
 ## 0.5.1 (2026-12-23)
 

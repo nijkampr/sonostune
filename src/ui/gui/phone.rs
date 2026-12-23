@@ -52,6 +52,13 @@ pub fn shell_in(ctx: &egui::Context) -> Shell {
     shell_by_size(r.width(), r.height(), touch_device())
 }
 
+/// Is the phone's page held sideways: wide and not tall (more than 6 to 5)? Then Playing is the strip, not the tall page, so the transport and the
+/// volume are in the first screenful. A portrait page, and a window that is not the phone's, are not.
+pub fn sideways(ctx: &egui::Context) -> bool {
+    let r = ctx.content_rect();
+    shell_in(ctx) == Shell::Phone && r.width() > r.height() * 1.2
+}
+
 /// The screens of one room on a phone. The list of rooms before a room is chosen is not one of them: it is the same page as on a
 /// computer, and has no bar at the bottom (`Leave::SwitchRoom`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

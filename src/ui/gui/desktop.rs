@@ -29,7 +29,6 @@ const TAB_PADS: [f32; 2] = [12.0, 7.0];
 /// The button at the end of the row when the last tabs are in a menu.
 const MENU_BUTTON: f32 = 48.0;
 /// The smallest the strip's cover is.
-const STRIP_COVER: f32 = 128.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -200,13 +199,12 @@ pub fn tab_row(ui: &mut egui::Ui, open: Tab, enabled: bool) -> Option<Tab> {
 
 /// The player as a strip across the top of the window: the cover with the room's name, the song and the progress beside it, and under that
 /// the transport and the volume side by side (stacked when there is no room), and the profiles.
-pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply {
+pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo) -> pp::Reply {
     let mut r = pp::Reply::default();
     let ctx = ui.ctx().clone();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let compact = pp::compact(ctx.zoom_factor(), ctx.content_rect().width());
-        let geo = pp::Geo::desk();
         let width = ui.available_width();
         if let Some(g) = &m.group_line {
             pp::sentence(ui, g, true);
@@ -221,7 +219,7 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
         let top = ui.cursor().top();
         let left = ui.cursor().left();
         // the text goes first: the cover is as tall as it turns out to be
-        let side = if compact { 96.0 } else { STRIP_COVER };
+        let side = if compact { geo.strip_cover.1 } else { geo.strip_cover.0 };
         let text_left = left + side + 16.0;
         let text_width = (width - side - 16.0).max(40.0);
         let mut text = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(text_left, top), pos2(left + width, f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -229,10 +227,10 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
         if gone || m.stale {
             text.set_opacity(0.45);
         }
-        pp::header(&mut text, m, compact, env, false, &mut r);
+        pp::header(&mut text, m, compact, env, geo.queue_icon, &mut r);
         let notice_at = pos2(text_left, text.cursor().top());
         pp::info(&mut text, m, text_width, compact, pp::plate_has_title(m, 0.0), geo.title, &mut r);
-        if let Some(p) = &m.progress {
+        if let Some(p) = m.progress.as_ref().filter(|_| !geo.progress_last) {
             text.add_enabled_ui(m.enabled, |ui| pp::progress_tall(ui, p, compact, geo.size.touch, geo.size.thumb, &mut r));
         }
         let bottom = text.min_rect().bottom();
@@ -244,11 +242,11 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
             }
             pp::plate(ui, Rect::from_min_size(cover.min, vec2(cover_side, cover_side)), m);
         });
-        ui.add_space(16.0);
+        ui.add_space(if geo.progress_last { 4.0 } else { 16.0 });
         ui.add_enabled_ui(m.enabled, |ui| {
             let (side_w, main_w, gap) = geo.transport[compact as usize];
             let transport_w = 2.0 * side_w + main_w + 2.0 * gap;
-            let beside = m.transport.is_some() && side_by_side(width, transport_w, 260.0);
+            let beside = m.transport.is_some() && side_by_side(width, transport_w, if geo.queue_icon { 200.0 } else { 260.0 });
             let before_volume = ui.cursor().top();
             if beside {
                 let t = m.transport.as_ref().expect("a transport");
@@ -272,6 +270,10 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env) -> pp::Reply
                     ui.add_space(8.0);
                 }
                 pp::volume_block(ui, m, geo.size, &mut r);
+            }
+            if let Some(p) = m.progress.as_ref().filter(|_| geo.progress_last) {
+                ui.add_space(8.0);
+                pp::progress_tall(ui, p, compact, geo.size.touch, geo.size.thumb, &mut r);
             }
             ui.add_space(12.0);
             let per = geo.per_row(ui, &m.profiles, compact, width);
