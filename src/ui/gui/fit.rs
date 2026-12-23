@@ -2618,6 +2618,8 @@ fn a_backup_question_goes_when_the_person_leaves_its_page_or_the_app_and_cannot_
 }
 
 fn the_backup_question_goes() {
+    // this runs as a phone: the phone's file picker is there (what makes the Backup page the phone's, whatever the width)
+    crate::app::phone_backup::install(std::sync::Arc::new(crate::app::fakes::FakePhoneFiles::default()));
     let (_ctx, mut app) = more_app(Screen::Backup);
     let window = seen_window();
     let frame_with = |app: &mut super::App, events: Vec<egui::Event>| window.frame_in(400.0, 860.0, events, &mut |ui| app.draw(ui));
@@ -2786,7 +2788,7 @@ fn language_page() {
     let mut problems = Vec::new();
     let dutch = crate::i18n::name_of("nl").to_string();
     let frame = page_of(&window, &mut app);
-    if named(&frame, &dutch).is_none() || frame.text.contains(&msg!("window-phone-check-hint", device = "computer")) || !frame.text.contains("close the app") {
+    if named(&frame, &dutch).is_none() || frame.text.contains(&msg!("window-phone-check-hint", device = "computer")) || !frame.text.contains(&msg!("window-language-hint")) {
         problems.push(format!("the Language page is not the language choice with its how-to: {}", frame.text));
     }
     let kept = settings_here().join("language.txt");
@@ -2795,13 +2797,13 @@ fn language_page() {
     if std::fs::read_to_string(&kept).map(|t| t.trim().to_string()).ok().as_deref() != Some("nl") {
         problems.push(format!("the choice was not kept: {:?}", std::fs::read_to_string(&kept)));
     }
-    // following the phone again forgets the choice, and says the app starts again to follow it
-    let _ = finger(&window, &mut app, TALL, &frame, &msg!("window-language-auto", device = "phone"));
+    // following the computer again forgets the choice, and says sonostune starts again to follow it (a narrow window on a computer has the computer's words)
+    let _ = finger(&window, &mut app, TALL, &frame, &msg!("window-language-auto", device = "computer"));
     if kept.exists() {
-        problems.push("the choice of following the phone did not forget the saved language".into());
+        problems.push("the choice of following the computer did not forget the saved language".into());
     }
-    if session_of(&mut app).status_for_test().is_none_or(|(m, bad)| bad || m != msg!("window-language-restart-auto", device = "phone")) {
-        problems.push(format!("the phone's own answer was not said: {:?}", session_of(&mut app).status_for_test()));
+    if session_of(&mut app).status_for_test().is_none_or(|(m, bad)| bad || m != msg!("window-language-restart-auto", device = "computer")) {
+        problems.push(format!("the computer's own answer was not said: {:?}", session_of(&mut app).status_for_test()));
     }
     // Check my system is the report, not the language choice
     session_of(&mut app).open_screen(Screen::Check);
