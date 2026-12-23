@@ -18,6 +18,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **Rooms and More have the phone's look.** Rooms shows the rooms playing together and the other rooms, and a tap on a room controls it. A tap on this room's own row opens what you can do with it: play together with another room, leave the group, move the music here or to another room, and play a line-in. Pause everywhere is on that tab. More has a list with a page behind each row (Say something, Language, Backup, Check my system and Measure the room), and the buttons to play from this computer and the check for a new version under it.
 - **Backup on an Android tablet.** More has the phone's Backup page there, with the phone's own file picker, and a question before a restore goes away when you leave the page or the app.
 
+- **A narrow window on a computer talks about a computer.** Under 600 points wide the Language page no longer talks about a phone and about swiping the app away, and Automatic with no rules yet says to make the window wider to add a rule, not to find a computer.
+
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
 
 ### Android test build
