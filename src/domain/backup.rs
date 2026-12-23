@@ -244,6 +244,13 @@ enum Section {
 /// The command that makes a backup.
 pub const COMMAND: &str = "sonostune backup";
 
+/// Does this text start the way a backup does? Only the first line is looked at: a picture, a note or an empty file does not.
+/// A yes does not make it a good backup (`decode` says that); a no means it is another kind of file altogether.
+pub fn is_ours(text: &str) -> bool {
+    let first = text.trim_start_matches('\u{feff}').lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'));
+    first.is_some_and(|l| l.starts_with(MAGIC))
+}
+
 fn not_ours() -> String {
     msg!("backup-not-ours", command = COMMAND)
 }
@@ -413,6 +420,15 @@ fn close(b: &mut Backup, section: Section) -> Result<(), ()> {
 mod tests {
     use super::*;
     use crate::domain::setting::Speech;
+
+    #[test]
+    fn only_text_that_starts_like_a_backup_is_ours() {
+        assert!(is_ours("sonostune-backup 1\nend\n"));
+        assert!(is_ours("\u{feff}# a note\n\nsonostune-backup 1\n"));
+        for other in ["", "   \n\n", "# only a note\n", "hello", "[room]\nid = x\n", " x sonostune-backup 1", "\u{89}PNG\r\n"] {
+            assert!(!is_ours(other), "{other:?}");
+        }
+    }
 
     fn small() -> Backup {
         Backup {

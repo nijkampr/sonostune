@@ -167,6 +167,28 @@ final class Bridge {
         Speech.cancel();
     }
 
+    // The backup page (#280): the phone's file picker, called by the Rust side (src/app/phone_backup.rs). No text of a backup is ever logged.
+
+    /** Open "save as" with this suggested name, to write the text into the place the person picks. False when it could not open. */
+    static boolean backupBeginSave(String name, String text) {
+        return BackupPicker.beginSave(name, text);
+    }
+
+    /** Open the picker to choose a backup file to read. False when it could not open. */
+    static boolean backupBeginOpen() {
+        return BackupPicker.beginOpen();
+    }
+
+    /** A {@link BackupRules} number. A final answer is given once. */
+    static int backupState() {
+        return BackupPicker.state();
+    }
+
+    /** The text of the file that was read, once, or null. */
+    static String backupText() {
+        return BackupPicker.text();
+    }
+
     /** Keep the phone's processor and Wi-Fi awake while a message plays and the music is put back. */
     static void speechAwake(boolean on) {
         Speech.awake(on);

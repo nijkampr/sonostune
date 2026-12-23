@@ -95,6 +95,8 @@ pub struct FakeSpeaker {
     software: Mutex<Option<String>>,
     fail_all_writes: AtomicBool,
     fail_writes_of: Mutex<Vec<Setting>>,
+    /// Called at the start of every write: a test uses it to do something while a restore is in the middle.
+    on_write: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// The next write of this setting takes effect and then answers with an error (once).
     fail_after_write: Mutex<Option<Setting>>,
     /// The next write of this setting takes effect and then panics (once).
@@ -317,6 +319,7 @@ impl FakeSpeaker {
             software: Mutex::new(None),
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
+            on_write: Mutex::new(None),
             fail_after_write: Mutex::new(None),
             panic_after_write: Mutex::new(None),
             queue: Mutex::new(Vec::new()),
@@ -746,6 +749,11 @@ impl FakeSpeaker {
     pub fn fail_after_writing(&self, setting: Setting) {
         *self.fail_after_write.lock().unwrap() = Some(setting);
     }
+    /// Run this at the start of every write from now on.
+    pub fn on_write(&self, f: impl Fn() + Send + 'static) {
+        *self.on_write.lock().unwrap() = Some(Box::new(f));
+    }
+
     pub fn fail_writes_of(&self, setting: Setting) {
         self.fail_writes_of.lock().unwrap().push(setting);
     }
@@ -989,6 +997,9 @@ impl Speaker for FakeSpeaker {
         Ok(st)
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        if let Some(f) = self.on_write.lock().unwrap().as_ref() {
+            f();
+        }
         let _running = (setting == Setting::Volume).then(|| self.running());
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_writes_of.lock().unwrap().contains(&setting) {
@@ -1841,6 +1852,73 @@ impl MemFiles {
     }
     pub fn get(&self, path: &str) -> Option<String> {
         self.files.lock().unwrap().get(Path::new(path)).cloned()
+    }
+}
+
+/// The phone's file picker, in memory: what was asked of it, and the answers it is told to give.
+#[derive(Default)]
+pub struct FakePhoneFiles {
+    saves: Mutex<Vec<(String, String)>>,
+    opens: AtomicUsize,
+    state: Mutex<Option<super::phone_backup::State>>,
+    text: Mutex<Option<String>>,
+    refuse: AtomicBool,
+}
+
+impl FakePhoneFiles {
+    /// Every `begin_save`: the suggested name and the text.
+    pub fn saves(&self) -> Vec<(String, String)> {
+        self.saves.lock().unwrap().clone()
+    }
+    pub fn opens(&self) -> usize {
+        self.opens.load(Ordering::SeqCst)
+    }
+    /// A phone that cannot open its picker.
+    pub fn refuse(&self, on: bool) {
+        self.refuse.store(on, Ordering::SeqCst)
+    }
+    /// What `state` answers next (once, but `Waiting` stays).
+    pub fn answer(&self, state: super::phone_backup::State) {
+        *self.state.lock().unwrap() = Some(state);
+    }
+    /// A file was read: `state` says `Read`, and `take_text` gives this once.
+    pub fn answer_read(&self, text: &str) {
+        *self.text.lock().unwrap() = Some(text.into());
+        self.answer(super::phone_backup::State::Read);
+    }
+}
+
+impl super::phone_backup::PhoneFiles for FakePhoneFiles {
+    fn begin_save(&self, name: &str, text: &str) -> bool {
+        if self.refuse.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.saves.lock().unwrap().push((name.into(), text.into()));
+        self.answer(super::phone_backup::State::Waiting);
+        true
+    }
+    fn begin_open(&self) -> bool {
+        if self.refuse.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.answer(super::phone_backup::State::Waiting);
+        true
+    }
+    fn state(&self) -> super::phone_backup::State {
+        use super::phone_backup::State;
+        let mut now = self.state.lock().unwrap();
+        match *now {
+            Some(State::Waiting) => State::Waiting,
+            Some(s) => {
+                *now = None;
+                s
+            }
+            None => State::Idle,
+        }
+    }
+    fn take_text(&self) -> Option<String> {
+        self.text.lock().unwrap().take()
     }
 }
 

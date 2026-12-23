@@ -65,6 +65,8 @@ pub enum Screen {
     Language,
     /// Under More: the report on the network and the speakers, to copy when asking for help.
     Check,
+    /// Under More: save a backup of the whole system with the phone's file picker, and put one back (#280).
+    Backup,
     /// Under More: a spoken message in the room. It plays out loud, and only from its button.
     Say,
     /// Under Measure the room: the same room at different seats.
@@ -114,7 +116,7 @@ impl Screen {
             Screen::Playing | Screen::Queue => Tab::Playing,
             Screen::Sound => Tab::Sound,
             Screen::Sleep => Tab::Sleep,
-            Screen::More | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Say | Screen::Seats | Screen::Blind => Tab::More,
+            Screen::More | Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Backup | Screen::Say | Screen::Seats | Screen::Blind => Tab::More,
         }
     }
 
@@ -130,7 +132,7 @@ impl Screen {
         match self {
             Screen::Playing => None,
             Screen::Sound | Screen::Sleep | Screen::More | Screen::Queue => Some(Screen::Playing),
-            Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Say => Some(Screen::More),
+            Screen::Rooms | Screen::Favourites | Screen::Alarms | Screen::Automatic | Screen::Measure | Screen::Language | Screen::Check | Screen::Backup | Screen::Say => Some(Screen::More),
             Screen::Seats | Screen::Blind => Some(Screen::Measure),
         }
     }
@@ -177,6 +179,7 @@ impl Screen {
             Screen::Measure => msg!("window-phone-measure"),
             Screen::Language => msg!("window-phone-language"),
             Screen::Check => msg!("window-check-title"),
+            Screen::Backup => msg!("window-phone-backup"),
             Screen::Say => msg!("window-phone-say"),
             Screen::Seats => msg!("window-section-seats"),
             Screen::Blind => msg!("window-section-blind"),
@@ -195,6 +198,7 @@ impl Screen {
             Screen::Queue => msg!("window-phone-queue-tip"),
             Screen::Language => msg!("window-phone-language-tip"),
             Screen::Check => msg!("window-check-open-tip"),
+            Screen::Backup => msg!("window-phone-backup-tip"),
             Screen::Say => msg!("window-phone-say-tip"),
             Screen::Seats | Screen::Blind | Screen::Playing | Screen::Sound | Screen::Sleep | Screen::More => String::new(),
         }
@@ -213,6 +217,8 @@ pub struct Offer {
     pub measure: bool,
     /// The demo keeps no choice of language, as the computer's window does not either.
     pub language: bool,
+    /// The phone has a file picker to save and read a backup (#280). A computer's narrow window has none, and the demo has no rooms to back up.
+    pub backup: bool,
 }
 
 /// The screen a picture is asked for by name (`SONOSTUNE_SCREEN`, with `SONOSTUNE_SHOT`). "playing" is the default.
@@ -229,6 +235,7 @@ pub fn screen_named(name: &str) -> Option<Screen> {
         "measure" => Screen::Measure,
         "language" => Screen::Language,
         "check" => Screen::Check,
+        "backup" => Screen::Backup,
         "say" => Screen::Say,
         "seats" => Screen::Seats,
         "blind" => Screen::Blind,
@@ -273,6 +280,9 @@ pub fn more_groups(offer: Offer) -> Vec<(MoreGroup, Vec<Screen>)> {
     if offer.language {
         app.push(Screen::Language);
     }
+    if offer.backup {
+        app.push(Screen::Backup);
+    }
     app.push(Screen::Check);
     let mut groups = vec![(MoreGroup::Speaker, speaker), (MoreGroup::App, app)];
     if offer.measure {
@@ -290,7 +300,7 @@ pub fn more_rows(offer: Offer) -> Vec<Screen> {
 /// Does the speaker have to be there for this page? A row of the Speaker group that needs it is dimmed while the speaker is gone. Rooms is
 /// the way to another room, so it stays. Language and the check have nothing to do with the speaker.
 pub fn needs_speaker(screen: Screen) -> bool {
-    matches!(screen, Screen::Alarms | Screen::Favourites | Screen::Say | Screen::Automatic | Screen::Measure)
+    matches!(screen, Screen::Alarms | Screen::Favourites | Screen::Say | Screen::Automatic | Screen::Measure | Screen::Backup)
 }
 
 /// What the rows of More know about the room, for the word at the right of each row.
@@ -387,6 +397,8 @@ pub enum Part {
     LanguageList,
     /// The body of [Screen::Check].
     CheckReport,
+    /// The body of [Screen::Backup] (`phone_backup`): the two buttons, what is waiting, and the question before a restore.
+    BackupPage,
     /// The body of [Screen::Say].
     SayForm,
     /// The rows inside [Screen::Measure] that open the seats and the blind test.
@@ -445,6 +457,7 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         Screen::Measure => &[Measurement, MeasureRows, Status],
         Screen::Language => &[LanguageList, Status],
         Screen::Check => &[CheckReport, Status],
+        Screen::Backup => &[BackupPage, Status],
         Screen::Say => &[SayForm, Status],
         Screen::Seats => &[SeatsBody, Status],
         Screen::Blind => &[BlindBody, Status],
@@ -966,7 +979,7 @@ mod tests {
         }
     }
 
-    const ALL_SCREENS: [Screen; 15] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure, Screen::Language, Screen::Check, Screen::Say, Screen::Seats, Screen::Blind];
+    const ALL_SCREENS: [Screen; 16] = [Screen::Playing, Screen::Sound, Screen::Sleep, Screen::More, Screen::Queue, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Measure, Screen::Language, Screen::Check, Screen::Backup, Screen::Say, Screen::Seats, Screen::Blind];
 
     #[test]
     fn what_left_playing_is_on_sound_and_nothing_is_on_both() {
@@ -1189,19 +1202,21 @@ mod tests {
 
     #[test]
     fn a_page_is_left_out_of_more_when_the_speaker_has_nothing_for_it() {
-        let all = Offer { favourites: true, automatic: true, measure: true, language: true };
-        assert_eq!(more_rows(all), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check, Screen::Measure]);
+        let all = Offer { favourites: true, automatic: true, measure: true, language: true, backup: true };
+        assert_eq!(more_rows(all), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Backup, Screen::Check, Screen::Measure]);
         // the demo has no favourites; a build without measuring has no measure page
-        assert_eq!(more_rows(Offer { favourites: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check, Screen::Measure]);
-        assert_eq!(more_rows(Offer { measure: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check]);
+        assert_eq!(more_rows(Offer { favourites: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Say, Screen::Automatic, Screen::Language, Screen::Backup, Screen::Check, Screen::Measure]);
+        assert_eq!(more_rows(Offer { measure: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Backup, Screen::Check]);
         assert_eq!(more_rows(Offer::default()), [Screen::Rooms, Screen::Alarms, Screen::Say, Screen::Check]);
+        // the computer has no file picker to offer: no backup row
+        assert!(!more_rows(Offer { backup: false, ..all }).contains(&Screen::Backup));
         // the demo keeps no choice of language
-        assert_eq!(more_rows(Offer { language: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Check, Screen::Measure]);
+        assert_eq!(more_rows(Offer { language: false, ..all }), [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Backup, Screen::Check, Screen::Measure]);
     }
 
     #[test]
-    fn more_has_three_groups_and_no_expert_switch_backup_or_version_row() {
-        let all = Offer { favourites: true, automatic: true, measure: true, language: true };
+    fn more_has_three_groups_and_no_expert_switch_or_version_row() {
+        let all = Offer { favourites: true, automatic: true, measure: true, language: true, backup: true };
         let groups = more_groups(all);
         assert_eq!(groups.iter().map(|(g, _)| *g).collect::<Vec<_>>(), [MoreGroup::Speaker, MoreGroup::App, MoreGroup::Measure]);
         // measuring is one row: the seats and the blind test are inside it
@@ -1249,7 +1264,7 @@ mod tests {
         // nothing opens a page that Back and the bar can't leave
         let mut nav = Nav::default();
         nav.select(Tab::More);
-        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true, language: true }) {
+        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true, language: true, backup: true }) {
             nav.select(Tab::More);
             nav.open(screen);
             assert_eq!(nav.screen(), screen);
@@ -1280,7 +1295,7 @@ mod tests {
             let (label, tip) = tab.labels();
             assert!(!label.is_empty() && !tip.is_empty(), "{tab:?}");
         }
-        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true, language: true }) {
+        for screen in more_rows(Offer { favourites: true, automatic: true, measure: true, language: true, backup: true }) {
             assert!(!screen.tip().is_empty(), "{screen:?} has no hover text");
         }
     }

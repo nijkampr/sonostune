@@ -41,6 +41,7 @@ pub mod hold;
 pub mod move_music;
 pub mod pause_all;
 pub mod play;
+pub mod phone_backup;
 pub mod phone_mic;
 pub mod phone_text;
 pub mod phone_touch;

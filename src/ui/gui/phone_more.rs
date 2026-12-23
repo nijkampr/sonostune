@@ -29,7 +29,7 @@ mod tests {
     use crate::i18n::tests::in_language;
     use crate::ui::gui::phone::narrow;
 
-    const ALL: Offer = Offer { favourites: true, automatic: true, measure: true, language: true };
+    const ALL: Offer = Offer { favourites: true, automatic: true, measure: true, language: true, backup: true };
 
     fn facts() -> Facts {
         Facts { room: "Living room".into(), alarms: Some((2, 3)), rules: 3, language: "English".into() }
@@ -51,18 +51,18 @@ mod tests {
                 list(ui, ALL, &facts(), true);
             });
             let at = |text: &str| frame.words.iter().position(|(_, t)| t.eq_ignore_ascii_case(text)).unwrap_or_else(|| panic!("no {text} in {:?}", frame.words));
-            let order = ["Speaker", "Rooms", "Alarms", "Favourites", "Say something", "Automatic profiles", "This app", "Language", "Check my system", "Measure", "Measure the room"];
+            let order = ["Speaker", "Rooms", "Alarms", "Favourites", "Say something", "Automatic profiles", "This app", "Language", "Backup", "Check my system", "Measure", "Measure the room"];
             let places: Vec<usize> = order.iter().map(|t| at(t)).collect();
             assert!(places.windows(2).all(|w| w[0] < w[1]), "the rows are in the order of the brief: {places:?} {:?}", frame.words);
             for value in ["Living room", "2 on", "3 rules", "English"] {
                 at(value);
             }
-            // no expert switch, no backup, no version
-            for gone in ["expert", "backup", "version"] {
+            // no expert switch, no version
+            for gone in ["expert", "version"] {
                 assert!(!frame.text.to_lowercase().contains(gone), "{gone} is not in More");
             }
             // every row is as tall as a finger needs and as wide as the page
-            assert_eq!(frame.pressable.len(), 8);
+            assert_eq!(frame.pressable.len(), 9);
             assert!(frame.pressable.iter().all(|r| r.height() >= 48.0 && r.width() >= 399.0), "{:?}", frame.pressable);
         });
     }
@@ -74,8 +74,8 @@ mod tests {
         let frame = narrow::settled(&window, 400.0, &mut |ui| {
             list(ui, ALL, &facts(), true);
         });
-        // the rows come in order: Rooms, Alarms, Favourites, Say something, Automatic profiles, Language, Check my system, Measure
-        let expect = [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Check, Screen::Measure];
+        // the rows come in order: Rooms, Alarms, Favourites, Say something, Automatic profiles, Language, Backup, Check my system, Measure
+        let expect = [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Say, Screen::Automatic, Screen::Language, Screen::Backup, Screen::Check, Screen::Measure];
         for (row, screen) in expect.iter().enumerate() {
             opened = None;
             let at = frame.pressable[row].center();

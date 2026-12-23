@@ -370,6 +370,13 @@ public class MainActivity extends GameActivity {
         super.onStop();
     }
 
+    /** The answer of the file picker of the backup page (#280). Any other request is somebody else's. */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        BackupPicker.onResult(this, requestCode, resultCode, data);
+    }
+
     /** Reader mode (writing a tag, #145) is on only while the window is in front. */
     @Override
     protected void onPause() {
