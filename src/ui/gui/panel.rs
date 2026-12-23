@@ -2967,9 +2967,7 @@ impl Session {
                 });
                 ui.add_space(6.0);
             });
-            // (how much of the window the line takes from the page: the first frame the line is there it is drawn from a guess at its height, and
-            // sits lower than its text needs; the next frame has it right, and that growth must move the page too, so it is the place of its top that counts)
-            status_height = (ctx.content_rect().bottom() - panel.response.rect.top()).max(0.0);
+            status_height = panel.response.rect.height();
         }
 
         let width = ctx.content_rect().width();
