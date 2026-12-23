@@ -180,8 +180,6 @@ window-closed-early = sonostune is gesloten voordat de speaker terug was. { $che
 # --- the top of a room
 
 window-reading-speaker = de speaker wordt uitgelezen
-window-switch-room = andere kamer
-window-switch-room-tip = Kies een andere Sonos-kamer op dit netwerk.
 # The phone's button for the list of rooms, next to the name of the room. Short: it is a label.
 window-phone-rooms = kamers
 # The phone's button from now playing to the sound settings (bass, treble and so on). Short: it is a label.
@@ -311,10 +309,6 @@ window-rooms-alone = Geen andere kamer gevonden.
 # Said over "Look again" when the last look could not read the rooms: the list shown is the one from before.
 window-rooms-stale = Het lukte net niet om de kamers op te vragen. De lijst klopt misschien niet meer. Kies 'Opnieuw zoeken'.
 
-# window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
-window-hud-tv-input = tv-ingang
-window-hud-now = nu
-window-hud-playing-label = speelt
 window-hud-no-tv-sound = geen geluid van de tv
 window-hud-atmos = atmos
 window-hud-dolby = dolby
@@ -376,11 +370,9 @@ window-mode-night-tip = Zachte geluiden harder en harde geluiden zachter, voor l
 window-mode-trueplay = trueplay
 window-mode-trueplay-tip = De kamerafstemming van Sonos. Zet het uit en aan om te horen wat het doet.
 window-mode-speech = spraak
-window-mode-speech-tip = Maakt stemmen beter te volgen.
 window-mode-surrounds = surrounds
 window-mode-surrounds-tip = Zet de surroundspeakers aan of uit.
 window-mode-music = muziek achter
-window-mode-music-tip = Ambient houdt de surroundspeakers zacht en op de achtergrond als er muziek speelt. Full speelt de muziek achter even hard als voor.
 # The two ways the surround speakers play music.
 window-music-ambient = ambient
 window-music-full = full
@@ -395,7 +387,6 @@ window-speech-max = max
 
 window-section-profiles = profielen
 window-profiles-undo = ongedaan maken zet het geluid terug
-window-profiles-yours = van jou
 window-profiles-name-hint = naam voor het huidige geluid
 window-profiles-save = bewaren
 window-profile-remove-title = Profiel verwijderen?
@@ -412,18 +403,13 @@ window-phone-profile-name-hint = Naam
 # --- automatic profiles
 
 window-section-auto = automatische profielen
-window-auto-only-open = alleen terwijl sonostune open is
-# Shown beside the title of the automatic profiles when the background service runs.
-window-auto-by-service = blijft draaien door de achtergronddienst
 window-switch-on = aan
 window-switch-off = uit
 window-auto-switch-tip = Wissel zelf van profiel volgens de regels hieronder. Het geluid van daarvoor komt terug als geen regel past.
 window-auto-following = volgt de regels
 window-auto-not-switching = wisselt niet
-window-auto-no-rules = Nog geen regels. Kies waar naar geluisterd wordt, een profiel, en druk op toevoegen.
 # { $number } is the place of the rule in the list. { $rule } is the rule in words.
 window-auto-rule = { $number }. { $rule }
-window-auto-never = gaat nooit af
 window-auto-remove = verwijderen
 window-auto-when = als
 # The heading of the form for a new rule on the computer's Automatic tab.
@@ -517,7 +503,6 @@ window-strip-pause = pauze
 window-strip-play = afspelen
 window-strip-next = volgende
 window-sleep = slaap
-window-sleep-off = Uit
 # { $time } is the time left, for example "20 min".
 window-sleep-left = nog { $time }
 
@@ -528,8 +513,6 @@ window-favourites-source = uit de sonos-app
 window-favourites-cant-read = kan de favorieten nu niet lezen.
 window-try-again = probeer opnieuw
 window-favourites-reading = de favorieten worden gelezen
-window-favourites-none = nog geen favorieten
-window-favourites-none-hint = voeg er een paar toe in de Sonos-app en druk dan op opnieuw laden.
 window-play = afspelen
 # { $title } is the name of a favourite, a folder, a song or a file.
 window-play-tip = Speelt { $title } af op deze speaker.
@@ -537,7 +520,6 @@ window-play-tip = Speelt { $title } af op deze speaker.
 window-replace-and-play-question = { $notice } { $title } wordt afgespeeld.
 window-replace-and-play = vervangen en afspelen
 window-keep-queue = wachtrij houden
-window-show-fewer = minder tonen
 # { $count } is a whole number.
 window-show-all = alle { $count } tonen
 window-reload = opnieuw laden
@@ -577,11 +559,8 @@ window-music-left-out = { $count ->
 
 # The queue changed in the Sonos app while the window showed it.
 window-queue-changed = De wachtrij is veranderd in de Sonos-app. De lijst is nu bijgewerkt. Probeer het opnieuw.
-window-section-queue = wachtrij
 window-queue-cant-read = kan de wachtrij nu niet lezen.
 window-queue-reading = de wachtrij wordt gelezen
-window-queue-empty = de wachtrij is leeg
-window-queue-empty-hint = zet er nummers in met "map in wachtrij", of in de Sonos-app.
 window-queue-play-tip = Speelt de wachtrij af vanaf dit nummer.
 window-queue-up = omhoog
 window-queue-up-tip = Zet dit nummer een plek hoger.
@@ -611,14 +590,11 @@ window-queue-save-another = nog een bewaren
 
 # --- alarms
 
-window-section-alarms = wekkers
 window-alarms-cant-read = kan de wekkers nu niet lezen. We blijven het proberen.
 window-alarms-reading = de wekkers worden gelezen
 window-alarms-none = geen wekkers
 window-alarm-turn-off-tip = Zet deze wekker uit.
 window-alarm-turn-on-tip = Zet deze wekker aan.
-window-alarm-keep = houden
-window-alarm-yes-remove = ja, verwijderen
 window-alarm-remove = verwijderen
 window-alarm-remove-tip = Verwijder deze wekker. Eerst vraagt het nog een keer of je het zeker weet.
 # { $plays } says what the alarm plays. { $volume } is a number. { $room } is the name of a room.
@@ -3784,7 +3760,6 @@ atmos-why-quiet = De tv stuurt nu geen geluid. Speel iets af op de tv en probeer
 atmos-why-cant-tell = We kunnen niet zeggen of deze speaker Atmos afspeelt. Controleer de modelnaam van de speaker in de Sonos-app. Arc, Arc SL, Arc Ultra, Beam (Gen 2) en Era 300 spelen Atmos af.
 atmos-why-not-tv = De speaker speelt nu niet de tv af, dus er valt niets uit te leggen. Zet hem op de tv en probeer het opnieuw.
 atmos-why-unknown-format = De tv stuurt een formaat dat we niet kennen, dus we kunnen niet zeggen waarom er geen Atmos is.
-window-hud-why = wat je kunt controleren
 
 # Announcing something and putting the music back (src/app/announce.rs, src/adapters/voice.rs).
 # { $room } is a room name. Said when an announcement ended before it finished.
@@ -4389,8 +4364,6 @@ window-fade-left = nog { $time }
 window-fade-stop-hover = Als je het venster sluit, stopt de fade en wordt het volume teruggezet.
 # Said when the window or a command can't run a fade in the demo.
 window-fade-demo = Fades zitten niet in de demo. Start sonostune zonder --demo om er een te proberen.
-# The button under the track that opens the menu of fades. The three dots mean a menu follows: keep them.
-window-fade-menu = volume langzaam veranderen...
 
 # { $room } is a room name and { $level } a volume from 0 to 100.
 announce-volume-failed = Kon het volume van { $room } niet op { $level } zetten en het is nu harder dan dat, dus er is niets afgespeeld. Controleer de kamer in de Sonos-app en probeer het opnieuw.
@@ -5008,10 +4981,6 @@ cli-alarm-also-grouped = ook in de kamers die met hem zijn gegroepeerd
 window-alarm-also = Gaat ook af in { $rooms }
 # Under an alarm in the window: the speaker's switch is on, so it rings in whichever rooms are grouped with its room.
 window-alarm-also-grouped = Gaat ook af in de kamers die met hem zijn gegroepeerd
-# The menu in the add row, when no other room is picked: the alarm rings in this room only.
-window-alarm-with-none = Alleen deze kamer
-# { $rooms } is a list of room names. It is the menu in the add row, with the rooms that were picked.
-window-alarm-with-picked = Met { $rooms }
 # The hover text of the room menu in the add row.
 window-alarm-with-tip = Kies andere kamers die met de nieuwe wekker afgaan. Ze voegen zich een paar minuten ervoor bij deze kamer en gaan daarna terug naar hun eigen groepen. Dat gebeurt alleen zolang sonostune de regels uitvoert.
 # Said in the add row when a soft start and other rooms are both asked for, and as the hover text of the one that is switched off while the other is on.
