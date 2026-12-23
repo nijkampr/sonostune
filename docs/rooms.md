@@ -26,7 +26,7 @@ We refuse and say why when you name the room itself, a room that isn't on the ne
 
 Joining makes a room play what the other room plays. A soundbar that was on the TV loses the TV sound while it is grouped. Run `sonostune ungroup`, then `sonostune tv`, to get it back.
 
-In the window, a line under the room name shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
+In the window, the Rooms tab shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
 
 **Volume in a group.** When a room plays together with others, `sonostune volume 20` sets the whole group, and the rooms keep their balance: a room that was half as loud as another stays half as loud. The command goes to the room that leads the group, which is how Sonos wants it. The rooms are moved the way the Sonos app moves them, so the volume you type is the group's, not each room's. A room on its own works as it always did.
 

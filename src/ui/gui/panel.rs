@@ -1796,6 +1796,13 @@ impl Session {
         }
     }
 
+    /// The window has read this much of a speaker that is not the demo (tests). Later reads are dropped.
+    #[cfg(test)]
+    pub(super) fn pretend_read(&mut self, state: crate::domain::State) {
+        self.hold_reads = true;
+        self.state = Some(state);
+    }
+
     /// The speaker plays, or does not, as far as the window shows (tests). Later reads are dropped.
     #[cfg(test)]
     pub(super) fn pretend_play(&mut self, play: crate::domain::Play) {
@@ -2943,7 +2950,13 @@ impl Session {
             dk::Place::Column => {
                 let frame = egui::Frame::new().fill(INK).inner_margin(egui::Margin { left: side, right: side, top: 20, bottom: 12 });
                 let panel = egui::Panel::left("desk-player").exact_size(dk::COLUMN).resizable(false).frame(frame).show_separator_line(false).show(ui, |ui| {
-                    reply = pp::show_in(ui, &model, env, pp::Geo::desk());
+                    // the cover shrinks and goes first; when the rest still does not fit, the column scrolls, so every profile can be reached
+                    let key = egui::Id::NULL.with("desk-column-height");
+                    let height = ui.available_height();
+                    ctx.data_mut(|d| d.insert_temp(key, height));
+                    egui::ScrollArea::vertical().id_salt("desk-column-scroll").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
+                        reply = pp::show_in(ui, &model, env, pp::Geo::desk());
+                    });
                 });
                 dk::divider(ui, panel.response.rect, true);
             }
@@ -3029,7 +3042,7 @@ impl Session {
             }
             self.service_left_ui(ui);
         });
-        if let Some(tab) = dk::tab_row(ui, self.desk_tab, !blocked && self.state.is_some() && !self.measuring()) {
+        if let Some(tab) = dk::tab_row(ui, self.desk_tab, !blocked && self.state.is_some()) {
             self.desk_pick(tab);
         }
         let tab = self.desk_tab;
@@ -3126,17 +3139,16 @@ impl Session {
             }),
             Tab::Automatic => super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.automatic(ui)),
             Tab::Rooms => {
-                let top = ui.cursor().top();
                 self.grouping(ui);
                 if let Some(rooms) = self.levels.as_ref().map(|l| l.rooms.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
                     self.group_volume(ui, &rooms);
                 }
+                // one room, with nobody to group with or move to: the tab says so (a line-in menu or the buttons for every room can still be there)
+                if self.state.as_ref().is_some_and(|st| st.grouped_with.is_empty()) && room_choices(&self.rooms, &self.rooms, self.sp.player(), |_| true).is_empty() {
+                    ui.label(prose(msg!("window-rooms-tab-alone")));
+                }
                 if let Some(cmd) = self.everywhere_buttons(ui, busy) {
                     self.send(cmd);
-                }
-                // one room, and nothing else to say about it: the tab says so instead of staying empty
-                if ui.cursor().top() == top {
-                    ui.label(prose(msg!("window-rooms-tab-alone")));
                 }
             }
             Tab::More => {
@@ -3436,7 +3448,7 @@ impl Session {
         use super::phone_playing as pp;
         let (model, length) = self.player_model(busy);
         let held = self.announcer.holds_room();
-        let reply = if phone::sideways(ui.ctx()) { pp::gate(super::desktop::strip(ui, &model, pp::Env::now(), pp::Geo::sideways(ui.ctx().content_rect().height())), held) } else { pp::gate(pp::show(ui, &model), held) };
+        let reply = if phone::sideways(ui.ctx()) { pp::gate(super::desktop::strip(ui, &model, pp::Env::now(), pp::Geo::sideways(ui.clip_rect().height())), held) } else { pp::gate(pp::show(ui, &model), held) };
         if reply.rooms {
             self.nav.open(phone::Screen::Rooms);
         }

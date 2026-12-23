@@ -223,6 +223,10 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
         let gone = m.look == pp::Look::Gone;
         let top = ui.cursor().top();
         let left = ui.cursor().left();
+        // short and sideways: the transport stands at the right of the title, and the volume and the progress side by side under it
+        let tight = geo.tight && m.transport.is_some();
+        let (side_w, main_w, gap) = geo.transport[compact as usize];
+        let transport_w = 2.0 * side_w + main_w + 2.0 * gap;
         // the text goes first: the cover is as tall as it turns out to be
         let side = if compact { geo.strip_cover.1 } else { geo.strip_cover.0 };
         let text_left = left + side + 16.0;
@@ -234,11 +238,30 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
         }
         pp::header(&mut text, m, compact, env, geo.queue_icon, &mut r);
         let notice_at = pos2(text_left, text.cursor().top());
-        pp::info(&mut text, m, text_width, compact, pp::plate_has_title(m, 0.0), geo.title, &mut r);
-        if let Some(p) = m.progress.as_ref().filter(|_| !geo.progress_last) {
+        let mut band_bottom = 0.0f32;
+        if tight {
+            let info_w = (text_width - transport_w - 16.0).max(80.0);
+            let mut info = text.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(text_left, notice_at.y), pos2(text_left + info_w, f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+            info.spacing_mut().item_spacing.y = 0.0;
+            pp::info(&mut info, m, info_w, compact, pp::plate_has_title(m, 0.0), geo.title, &mut r);
+            text.advance_cursor_after_rect(info.min_rect());
+            let t = m.transport.as_ref().expect("a transport");
+            let mut transport = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(left + width - transport_w, notice_at.y + 4.0), vec2(transport_w, main_w))).layout(egui::Layout::top_down(egui::Align::Min)));
+            if !m.enabled {
+                transport.disable();
+            }
+            if gone || m.stale {
+                transport.set_opacity(0.45);
+            }
+            pp::transport_sized(&mut transport, t, geo.transport[compact as usize], &mut r);
+            band_bottom = transport.min_rect().bottom();
+        } else {
+            pp::info(&mut text, m, text_width, compact, pp::plate_has_title(m, 0.0), geo.title, &mut r);
+        }
+        if let Some(p) = m.progress.as_ref().filter(|_| !geo.progress_last && !tight) {
             text.add_enabled_ui(m.enabled, |ui| pp::progress_tall(ui, p, compact, geo.size.touch, geo.size.thumb, &mut r));
         }
-        let bottom = text.min_rect().bottom();
+        let bottom = text.min_rect().bottom().max(band_bottom);
         let cover_side = side;
         let (cover, _) = ui.allocate_exact_size(vec2(width, cover_side.max(bottom - top)), Sense::hover());
         ui.scope(|ui| {
@@ -247,13 +270,28 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
             }
             pp::plate(ui, Rect::from_min_size(cover.min, vec2(cover_side, cover_side)), m);
         });
-        ui.add_space(if geo.progress_last { 4.0 } else { 16.0 });
+        ui.add_space(if tight { 0.0 } else if geo.progress_last { 4.0 } else { 16.0 });
         ui.add_enabled_ui(m.enabled, |ui| {
-            let (side_w, main_w, gap) = geo.transport[compact as usize];
-            let transport_w = 2.0 * side_w + main_w + 2.0 * gap;
-            let beside = m.transport.is_some() && side_by_side(width, transport_w, if geo.queue_icon { 200.0 } else { 260.0 });
+            let beside = !tight && m.transport.is_some() && side_by_side(width, transport_w, if geo.queue_icon { 200.0 } else { 260.0 });
             let before_volume = ui.cursor().top();
-            if beside {
+            if tight {
+                // the volume and the progress, each in half of the width
+                let half = ((width - 24.0) / 2.0).max(120.0);
+                let x0 = ui.cursor().left();
+                let mut volume = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(x0, before_volume), pos2(x0 + if m.progress.is_some() { half } else { width }, f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                volume.spacing_mut().item_spacing.y = 0.0;
+                pp::volume_block(&mut volume, m, geo.size, &mut r);
+                let mut h = volume.min_rect().height();
+                if let Some(p) = &m.progress {
+                    let mut progress = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(x0 + width - half, before_volume), pos2(x0 + width, f32::MAX / 4.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                    progress.spacing_mut().item_spacing.y = 0.0;
+                    // the progress is as low as the volume's slider: under its label
+                    progress.add_space((h - geo.size.touch).max(0.0));
+                    pp::progress_tall(&mut progress, p, compact, geo.size.touch, geo.size.thumb, &mut r);
+                    h = h.max(progress.min_rect().height());
+                }
+                ui.advance_cursor_after_rect(Rect::from_min_size(pos2(x0, before_volume), vec2(width, h)));
+            } else if beside {
                 let t = m.transport.as_ref().expect("a transport");
                 let vh_key = egui::Id::NULL.with("strip-volume-height");
                 let vh: f32 = ui.data(|d| d.get_temp(vh_key)).unwrap_or(78.0);
@@ -276,7 +314,7 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
                 }
                 pp::volume_block(ui, m, geo.size, &mut r);
             }
-            if let Some(p) = m.progress.as_ref().filter(|_| geo.progress_last) {
+            if let Some(p) = m.progress.as_ref().filter(|_| geo.progress_last && !tight) {
                 ui.add_space(8.0);
                 pp::progress_tall(ui, p, compact, geo.size.touch, geo.size.thumb, &mut r);
             }

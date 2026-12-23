@@ -875,7 +875,9 @@ fn page_with<R>(ui: &mut egui::Ui, bleed: bool, add: impl FnOnce(&mut egui::Ui) 
     let below = if shell::chrome_of(ui.ctx()).bar { 0.0 } else { insets.bottom.max(insets.keyboard) };
     let margin = |base: f32, inset: f32| (base + inset).clamp(0.0, 127.0) as i8;
     let (side, edge) = if bleed { (0.0, 0.0) } else { (22.0, 18.0) };
-    let margin = egui::Margin { left: margin(side, insets.left), right: margin(side, insets.right), top: margin(edge, insets.top), bottom: margin(edge, below) };
+    // a phone held sideways is short: the status bar's own inset is all the room the top keeps (the controls of Playing stand whole above the bar)
+    let top = if phone::sideways(ui.ctx()) { 0.0 } else { edge };
+    let margin = egui::Margin { left: margin(side, insets.left), right: margin(side, insets.right), top: margin(top, insets.top), bottom: margin(edge, below) };
     // a margin is at most 127 points: a keyboard is taller, and the rest is taken off the page's height
     let more = (edge + below - 127.0).max(0.0);
     // egui names a widget by the order its ui was made in (the count of the uis made before it in the same parent): a text box must keep its

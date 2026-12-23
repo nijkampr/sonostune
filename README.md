@@ -49,7 +49,7 @@ To check that your download is whole, to build sonostune yourself, or to see if 
 Open sonostune. We look for Sonos speakers on your network, which takes a few seconds, and then:
 
 - **one room found:** the window opens straight on that speaker.
-- **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later. Press **pin** next to a room to put it at the top of that list.
+- **several rooms found:** we ask which one, and remember it. **Switch room**, in the menu under the room's name, changes it later. Press **pin** next to a room to put it at the top of that list.
 - **nothing found:** we say what to check, and you can type the speaker's address.
 
 If nothing is found, check these:

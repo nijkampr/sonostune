@@ -3793,8 +3793,6 @@ mod desk {
         });
     }
 
-    /// A phone held sideways keeps the phone's screens, and Playing is the strip: the transport (and the volume, where the text is not large) are in
-    /// the first screenful, above the bar at the foot.
     /// The Sound tab has the phone's sliders and switches at the computer's size (36 high), the equaliser and the modes side by side when the page
     /// is wide enough (every window the tabs have: at least 552 points of page), the phone's one column is the fallback.
     #[test]
@@ -3820,34 +3818,51 @@ mod desk {
         });
     }
 
+    /// A phone held sideways keeps the phone's screens, and Playing is the strip: the transport and the volume stand whole in view, between the
+    /// system's bar at the top and the page's bar at the foot (and the system's at the very bottom: the gesture bar of 24, or the three buttons of
+    /// 48), without scrolling. (At text 1.3 in a window 360 high there is not the room: the transport is in view, and the volume is under the bar, a scroll away.)
     #[test]
-    fn a_phone_held_sideways_has_the_transport_and_the_volume_in_the_first_screenful_of_playing() {
-        in_a_copy_of_the_program("desk::a_phone_held_sideways_has_the_transport_and_the_volume_in_the_first_screenful_of_playing", || {
+    fn a_phone_held_sideways_has_the_transport_and_the_volume_whole_in_view_with_the_systems_bars() {
+        in_a_copy_of_the_program("desk::a_phone_held_sideways_has_the_transport_and_the_volume_whole_in_view_with_the_systems_bars", || {
             super::super::phone::set_touch_picture(true);
-            for (language, size, volume_whole) in [("en", (800.0, 360.0, 1.0), true), ("nl", (800.0, 360.0, 1.0), true), ("en", (640.0, 360.0, 1.0), true), ("nl", (640.0, 360.0, 1.0), true), ("en", (640.0, 360.0, 1.3), false), ("nl", (640.0, 360.0, 1.3), false)] {
-                in_language(language, || {
-                    let ctx = egui::Context::default();
-                    let mut app = demo_app(&ctx);
-                    // (no demo line: a phone has that room)
-                    super::super::phone::set_plain(true);
-                    let (window, points) = window_for(size);
-                    assert_eq!(super::super::phone::shell_by_size(points.0, points.1, true), super::super::phone::Shell::Phone);
-                    let frame = draw(&window, &mut app, points, vec![]);
-                    let bar = tabs(&frame).iter().filter_map(|n| n.bounds()).map(|b| b.y0).fold(f64::MAX, f64::min);
-                    assert!(bar < points.1 as f64, "the phone's bar is at the foot: {}", frame.text);
-                    let place = |name: String| frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&name))).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{name} at {size:?}: {}", frame.text));
-                    let main = if frame.nodes.iter().any(|n| n.label() == Some(msg!("window-strip-pause").as_str())) { msg!("window-strip-pause") } else { msg!("window-strip-play") };
-                    for name in [msg!("window-strip-previous"), main, msg!("window-strip-next")] {
-                        let b = place(name.clone());
-                        assert!(b.y1 <= bar + 1.0, "{name} is in view at {size:?} {language} (bottom {} of {bar})", b.y1);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                for (size, volume_whole) in [((800.0, 360.0, 1.0), true), ((780.0, 360.0, 1.0), true), ((640.0, 360.0, 1.0), true), ((640.0, 360.0, 1.3), false)] {
+                    for (top, bottom) in [(24.0, 24.0), (24.0, 48.0)] {
+                        in_language(language, || {
+                            let ctx = egui::Context::default();
+                            let mut app = demo_app(&ctx);
+                            // (no demo line: a phone has that room)
+                            super::super::phone::set_plain(true);
+                            let (window, points) = window_for(size);
+                            super::super::shell::set_insets(0.0, top, 0.0, bottom, 0.0);
+                            assert_eq!(super::super::phone::shell_by_size(points.0, points.1, true), super::super::phone::Shell::Phone);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let bar = tabs(&frame).iter().filter_map(|n| n.bounds()).map(|b| b.y0).fold(f64::MAX, f64::min);
+                            let what = format!("{language} {size:?} insets {top},{bottom}");
+                            if bar >= points.1 as f64 {
+                                problems.push(format!("{what}: the phone's bar is not at the foot"));
+                            }
+                            let place = |name: &str| frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name))).and_then(|n| n.bounds());
+                            let main = if frame.nodes.iter().any(|n| n.label() == Some(msg!("window-strip-pause").as_str())) { msg!("window-strip-pause") } else { msg!("window-strip-play") };
+                            for name in [msg!("window-strip-previous"), main, msg!("window-strip-next")] {
+                                match place(&name) {
+                                    Some(b) if b.y0 >= top as f64 - 0.5 && b.y1 <= bar - 28.0 + 1.0 && b.height() >= 47.5 => {}
+                                    other => problems.push(format!("{what}: {name} is not whole in view above the bar's fade at {bar}: {other:?}")),
+                                }
+                            }
+                            for name in [msg!("window-slider-lower", name = "volume"), msg!("window-slider-higher", name = "volume")].into_iter().filter(|_| volume_whole) {
+                                match place(&name) {
+                                    Some(b) if b.y0 >= top as f64 - 0.5 && b.y1 <= bar - 28.0 + 1.0 && b.height() >= 47.5 => {}
+                                    other => problems.push(format!("{what}: {name} is not whole in view above the bar's fade at {bar}: {other:?}")),
+                                }
+                            }
+                        });
                     }
-                    for name in [msg!("window-slider-lower", name = "volume"), msg!("window-slider-higher", name = "volume")] {
-                        let b = place(name.clone());
-                        assert!(b.y0 < bar, "{name} starts in view at {size:?}");
-                        assert!(!volume_whole || b.y1 <= bar + 1.0, "{name} is whole in view at {size:?} {language} (bottom {} of {bar})", b.y1);
-                    }
-                });
+                }
             }
+            super::super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
         });
     }
 
@@ -3868,6 +3883,55 @@ mod desk {
                 frame = window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
             }
             assert!(has(&frame, &play), "Space paused: {}", frame.text);
+        });
+    }
+
+    /// The player's column cannot be taller than the window: the cover shrinks and goes first, and then the column scrolls, so every profile can be
+    /// reached in the least window, with many own profiles, a long room name, the demo's line and an announcement on top.
+    #[test]
+    fn the_player_column_scrolls_so_every_profile_is_reachable_in_the_least_window() {
+        in_a_copy_of_the_program("desk::the_player_column_scrolls_so_every_profile_is_reachable_in_the_least_window", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let own: Vec<String> = (1..=12).map(|i| format!("Own {i}")).collect();
+            let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    // (the demo's own line is on top: no plain)
+                    for (size, looks, announcing) in [((1000.0, 560.0, 1.0), vec!["longplayer"], true), ((1000.0, 560.0, 1.0), vec!["longplayer"], false), ((1000.0, 560.0, 1.0), vec![], false), ((900.0, 560.0, 1.0), vec!["longplayer"], true), ((1000.0, 720.0, 1.0), vec!["longplayer"], true)] {
+                        let (window, points) = window_for(size);
+                        {
+                            let s = session_of(&mut app);
+                            s.pretend_saved(&own_refs);
+                            s.pretend_looks(&looks);
+                            s.pretend_announcing(announcing);
+                            s.open_tab(Tab::Sound);
+                        }
+                        let what = format!("{language} {size:?} {looks:?} announcing {announcing}");
+                        let mut frame = draw(&window, &mut app, points, vec![]);
+                        let mut names = vec!["Film".to_string(), "Music".to_string(), "Late".to_string(), "Party".to_string()];
+                        names.extend(own.iter().cloned());
+                        let find = |frame: &narrow::Frame, name: &str| frame.nodes.iter().filter(|n| n.bounds().is_some_and(|b| b.x1 <= 304.0 + 1.0)).find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name))).and_then(|n| n.bounds());
+                        let inside = |b: &egui::accesskit::Rect| b.y0 >= 0.0 && b.y1 <= points.1 as f64 + 0.5 && b.x1 <= 304.0 + 1.0;
+                        let first = find(&frame, &names[0]);
+                        if !first.as_ref().is_some_and(inside) {
+                            problems.push(format!("{what}: the first profile is not in view at the top: {first:?}"));
+                        }
+                        // scroll the column to its end with the wheel over it
+                        for _ in 0..12 {
+                            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -300.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+                            window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(egui::pos2(150.0, points.1 / 2.0)), wheel], &mut |ui| app.draw(ui));
+                        }
+                        frame = wait(&window, &mut app, points, 100);
+                        let last = find(&frame, names.last().unwrap());
+                        if !last.as_ref().is_some_and(inside) {
+                            problems.push(format!("{what}: the last profile cannot be scrolled into view: {last:?} of {}", points.1));
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
         });
     }
 
@@ -4070,6 +4134,25 @@ mod desk {
             let frame = draw(&window, &mut app, points, vec![]);
             let text = frame.text.to_lowercase();
             for id in [msg!("window-join"), msg!("window-leave-group")] {
+                assert!(text.contains(&id.to_lowercase()), "{id:?} on the Rooms tab: {}", frame.text);
+            }
+        });
+    }
+
+    /// On a real speaker (not the demo) the Rooms tab has "Pause everywhere" too: with one room it still says there is no other room.
+    #[test]
+    fn the_rooms_tab_with_one_room_says_so_beside_the_pause_everywhere_button() {
+        in_a_copy_of_the_program("desk::the_rooms_tab_with_one_room_says_so_beside_the_pause_everywhere_button", || {
+            let ctx = egui::Context::default();
+            // (not `demo_app`: the demo has no pause everywhere, and a real read is refused here, so the read is made up)
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+            session_of(&mut app).pretend_read(crate::domain::State::default());
+            assert!(!crate::adapters::demo::active());
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            session_of(&mut app).open_tab(Tab::Rooms);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let text = frame.text.to_lowercase();
+            for id in [msg!("window-rooms-tab-alone"), msg!("window-pause-everywhere")] {
                 assert!(text.contains(&id.to_lowercase()), "{id:?} on the Rooms tab: {}", frame.text);
             }
         });
