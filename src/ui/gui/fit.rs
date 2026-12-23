@@ -2731,6 +2731,42 @@ fn the_restore_question_is_asked_once(picker: bool) {
     assert_ne!(session_of(&mut app).restore_stopper_for_test(), stopper, "picker {picker}: Yes did not start the restore");
 }
 
+#[test]
+fn a_narrow_computer_window_with_no_rules_says_to_make_it_wider_and_a_wider_one_has_the_form() {
+    in_a_copy_of_the_program("a_narrow_computer_window_with_no_rules_says_to_make_it_wider_and_a_wider_one_has_the_form", || {
+        let (_ctx, mut app) = more_app(Screen::Automatic);
+        let window = seen_window();
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut frame_at = |app: &mut super::App, width: f32| window.frame_in(width, 900.0, vec![], &mut |ui| app.draw(ui));
+        while !session_of(&mut app).has_read() {
+            assert!(Instant::now() < until, "the demo's room was not read within 30 seconds");
+            frame_at(&mut app, 500.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for language in ["en", "nl", "xx"] {
+            in_language(language, || {
+                let (computer, phone) = (msg!("window-phone-auto-none", device = "computer"), msg!("window-phone-auto-none", device = "phone"));
+                assert_ne!(computer, phone, "{language}: the words follow the device");
+                // 500 points is under the least width of the computer's layout: the page has no form, and says how to get one
+                let mut narrow = frame_at(&mut app, 500.0);
+                for _ in 0..3 {
+                    narrow = frame_at(&mut app, 500.0);
+                }
+                assert!(narrow.text.to_lowercase().contains(&computer.to_lowercase()), "{language}: {}", narrow.text);
+                assert!(!narrow.text.to_lowercase().contains(&phone.to_lowercase()), "{language}: a computer is told about a computer: {}", narrow.text);
+                assert!(!narrow.text.to_lowercase().contains(&msg!("window-auto-new-rule").to_lowercase()), "{language}: the form is there in a narrow window: {}", narrow.text);
+                // and a window of the width the line asks for has the form for a new rule
+                let mut wide = frame_at(&mut app, crate::ui::gui::phone::PHONE_MAX_WIDTH);
+                for _ in 0..3 {
+                    wide = frame_at(&mut app, crate::ui::gui::phone::PHONE_MAX_WIDTH);
+                }
+                assert!(wide.text.to_lowercase().contains(&msg!("window-auto-new-rule").to_lowercase()), "{language}: no form at the width of the least wide window: {}", wide.text);
+                assert!(!wide.text.to_lowercase().contains(&computer.to_lowercase()), "{language}: still says to make it wider: {}", wide.text);
+            });
+        }
+    });
+}
+
 /// The control with this name, whatever the case (the page draws its buttons in capitals).
 fn named_or_case<'a>(frame: &'a narrow::Frame, name: &str) -> Option<&'a egui::accesskit::Node> {
     frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)))

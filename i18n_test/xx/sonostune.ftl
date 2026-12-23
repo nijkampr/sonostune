@@ -5348,8 +5348,13 @@ window-phone-auto-rules = xx: rules
 # The automatic profiles tab of the computer's window when there are no rules yet. The form for a new rule is under the list.
 window-auto-no-rules-yet = xx: No rules yet. Pick what to listen to and a profile under new rule, and press add rule.
 
-# The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
-window-phone-auto-none = xx: No rules yet. Rules for the TV and for music are made in the window on a computer.
+# The automatic profiles page on the phone when there are no rules and this device can't make clock rules. On a computer this is a window narrower than the form needs.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-auto-none = { $device ->
+    [computer] xx: No rules yet. To add a rule for the TV or for music, make the window wider.
+    [tablet] xx: No rules yet. To add a rule for the TV or for music, make the window wider.
+   *[phone] xx: No rules yet. Rules for the TV and for music are made in the window on a computer.
+}
 
 # A rule of the automatic profiles that this speaker can never fire. { $rule } is the rule in words.
 window-phone-auto-rule-never = xx: { $rule } (never fires)
