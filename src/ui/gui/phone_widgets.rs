@@ -168,6 +168,7 @@ pub fn slider(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64
 /// A slider whose minus and plus do not move the value: a tap is handed back (-1 or 1) for the caller to take as a step by its own rules (the
 /// volume's key limit), and the value follows when the caller has moved it. `size` is the look. `button` makes the value a button, for a value that is a word and not a number (a muted volume says "muted"): a tap on it
 /// sets the flag, and the text is the name a screen reader gives the button. The header row is as tall as a touch target while it shows.
+#[allow(clippy::too_many_arguments)]
 pub fn slider_stepping_sized(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, size: Size, button: Option<(&str, &mut bool)>) -> (Response, Option<i64>) {
     let mut step = None;
     let r = slider_core(ui, name, value, min, max, show, Extras { stepping: Some(&mut step), value_button: button, size });

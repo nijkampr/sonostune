@@ -229,7 +229,7 @@ impl Remove {
         let full = (ask.question)(&ask.shown);
         let heard = (ask.question)(&ask.heard);
         let mut answer = None;
-        let phone = phone::shell_in(&ctx) == Shell::Phone;
+        let phone = phone::shell_in(ctx) == Shell::Phone;
         let id = egui::Id::unique(egui::IdSalt::new("remove-saved-profile"));
         let mut modal = egui::Modal::new(id);
         if phone {

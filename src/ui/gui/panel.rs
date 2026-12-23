@@ -2138,7 +2138,7 @@ impl Session {
         // (a measurement, or the window closing); they move the speaker, and not the phone.
         keys::set_ours(keys_ours(self.state.is_some(), self.closing, self.measuring(), self.announcer.holds_room()), Some(ctx));
         // Back goes one page back, or closes the question or menu that is open
-        let shell = phone::shell_in(&ctx);
+        let shell = phone::shell_in(ctx);
         let running = self.running();
         let question = self.question_open(ctx);
         if phone::take_back(&mut self.nav, shell, running, question, Some(ctx)) == phone::Back::CloseQuestion {

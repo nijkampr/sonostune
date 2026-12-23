@@ -707,7 +707,7 @@ impl Strip {
 
 /// The window is laid out as a phone's: only there are the covers faded.
 fn phone_layout(ctx: &egui::Context) -> bool {
-    super::phone::shell_in(&ctx) == super::phone::Shell::Phone
+    super::phone::shell_in(ctx) == super::phone::Shell::Phone
 }
 
 impl ArtCache {
