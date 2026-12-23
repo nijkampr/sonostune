@@ -2967,7 +2967,9 @@ impl Session {
                 });
                 ui.add_space(6.0);
             });
-            status_height = panel.response.rect.height();
+            // (how much of the window the line takes from the page: the first frame the line is there it is drawn from a guess at its height, and
+            // sits lower than its text needs; the next frame has it right, and that growth must move the page too, so it is the place of its top that counts)
+            status_height = (ctx.content_rect().bottom() - panel.response.rect.top()).max(0.0);
         }
 
         let width = ctx.content_rect().width();
@@ -3065,11 +3067,13 @@ impl Session {
             self.desk_pick(tab);
         }
         let tab = self.desk_tab;
-        let mut area = egui::ScrollArea::vertical().id_salt(("desk-tab", tab as u8)).auto_shrink([false, false]);
+        // (a page under More has its own place, apart from More's list: the scroll and what is kept for the status line are not shared)
+        let page_of = if tab == dk::Tab::More { self.nav.screen() as u8 } else { 0 };
+        let mut area = egui::ScrollArea::vertical().id_salt(("desk-tab", tab as u8, page_of)).auto_shrink([false, false]);
         // the page ends where the line under every tab starts. When that line comes or grows (and only then: not when the window or the player
         // changes size) the page gets shorter; the lowest control that was in view scrolls up just far enough to stay in view, so nothing a
         // person could press is left under the line. When the line goes, the page goes back by as much, if the person has not scrolled since.
-        let seen_key = egui::Id::NULL.with(("desk-page-seen", tab as u8));
+        let seen_key = egui::Id::NULL.with(("desk-page-seen", tab as u8, page_of));
         let room = ui.available_height();
         let seen = ctx.data(|d| d.get_temp::<[f32; 6]>(seen_key));
         let mut shift = 0.0;
