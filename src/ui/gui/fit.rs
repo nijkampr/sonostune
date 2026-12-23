@@ -3631,7 +3631,9 @@ mod desk {
                                 problems.push(format!("{what}: {p} {wide:?}"));
                             }
                             // the player is whole in the window whatever the tab: its last row of profiles ends inside it
-                            match frame.nodes.iter().find(|n| n.label() == Some("film")).and_then(|n| n.bounds()) {
+                            // (a page can have a "Film" button of its own, as Automatic does for a rule: the player's is the one in the column, or the top one in the strip)
+                            let player_film = frame.nodes.iter().filter(|n| n.label() == Some("film")).filter_map(|n| n.bounds()).filter(|b| points.0 < 900.0 || b.x1 <= 305.0).min_by(|a, b| a.y0.total_cmp(&b.y0));
+                            match player_film {
                                 // (at the usual text size the strip is whole: its last row ends above the row of tabs, with nothing hidden by a scroll)
                                 Some(b) if (b.y1 as f32) <= points.1 + 0.5 && (points.0 >= 900.0 || size.2 > 1.0 || tabs(&frame).first().and_then(|t| t.bounds()).is_some_and(|t| b.y1 <= t.y0 + 0.5)) => {}
                                 // the strip at the largest text in the least window is more than the window can spare: it scrolls then, and
@@ -3653,6 +3655,52 @@ mod desk {
                             // the row never scrolls sideways: every tab is inside the window
                             if let Some(t) = tabs(&frame).iter().find(|t| t.bounds().is_some_and(|b| b.x1 as f32 > points.0 + 0.5)) {
                                 problems.push(format!("{what}: the tab {:?} is past the right edge", t.label()));
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The least windows, with what makes the page and the player longest: twelve own profiles with long names, a long room name, title and
+    /// artist, and a line for an announcement. Nothing is cut, past the edge or on top of anything else, in either language, on any tab.
+    #[test]
+    fn every_tab_fits_the_least_windows_with_own_profiles_long_names_and_an_announcement() {
+        in_a_copy_of_the_program("desk::every_tab_fits_the_least_windows_with_own_profiles_long_names_and_an_announcement", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let own: Vec<String> = (1..=12).map(|i| format!("Own profile with a long name number {i}")).collect();
+            let own_refs: Vec<&str> = own.iter().map(|s| s.as_str()).collect();
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for size in [(1000.0, 560.0, 1.0), (640.0, 560.0, 1.0), (640.0, 860.0, 1.0), (1000.0, 560.0, 2.0)] {
+                        let (window, points) = window_for(size);
+                        for tab in Tab::ALL {
+                            {
+                                let s = session_of(&mut app);
+                                s.pretend_saved(&own_refs);
+                                s.pretend_looks(&["longplayer"]);
+                                s.pretend_announcing(true);
+                                s.open_tab(tab);
+                                s.clear_pending();
+                            }
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let what = format!("{language} {}x{} text {} tab {tab:?}", size.0, size.1, size.2);
+                            // (the strip at the largest text in a short window scrolls: what it hides is still in the list of texts)
+                            let strip_scrolls = points.0 < 900.0 && points.1 <= 560.0;
+                            if let Some(p) = narrow::off_the_edge(&frame)
+                                // (the player ends a title or an artist of 300 letters with "...", on purpose: any other cut text is a problem)
+                                .or_else(|| narrow::cut_label(&frame, points.0).filter(|p| !p.contains("A very long title") && !p.contains("An artist with a long name")))
+                                // (and a song title that wraps after its "(" is the player's, the same on every tab)
+                                .or_else(|| narrow::broken_line(&frame).filter(|p| !p.contains("REMASTER"))).or_else(|| narrow::overlap(&frame).filter(|_| !strip_scrolls)) {
+                                problems.push(format!("{what}: {p}"));
+                            }
+                            // when the strip scrolls, the tabs and a page under them are still in view
+                            if strip_scrolls && !tabs(&frame).first().and_then(|t| t.bounds()).is_some_and(|b| b.y1 as f32 + 48.0 <= points.1) {
+                                problems.push(format!("{what}: the strip leaves no room for the tabs and a page under them"));
                             }
                         }
                     }
