@@ -3016,7 +3016,7 @@ impl Session {
                 let over = if self.closing || restoring || self.broken || self.quit_asked { 30.0 } else { 0.0 };
                 // (what runs has its progress, its answers and its Stop at the top of the page: a little more room for it)
                 let running = if self.measuring() || self.announcer.holds_room() { dk::RUNNING_EXTRA } else { 0.0 };
-                let cap = (ui.available_height() - dk::MIN_PAGE - running - over).max(dk::STRIP_LEAST);
+                let cap = (ui.available_height() - dk::MIN_PAGE - dk::STRIP_FRAME - running - over).max(dk::STRIP_LEAST);
                 // too little for the strip as it stands: the transport goes beside the title and the volume under it, as on a short phone
                 let geo = if cap < dk::STRIP_TALL { pp::Geo { tight: true, strip_cover: (72.0, 64.0), ..pp::Geo::desk() } } else { pp::Geo::desk() };
                 let panel = egui::Panel::top("desk-player").frame(frame).show_separator_line(false).show(ui, |ui| {

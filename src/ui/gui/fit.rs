@@ -4378,6 +4378,101 @@ mod desk {
         });
     }
 
+    /// The least a page under the tabs may have, in points, with the row of tabs not counted: a heading and two rows of 36-point controls, enough
+    /// to see what the page is and to scroll it (the page scrolls). `desktop::MIN_PAGE` less the row of tabs is 122.
+    const USABLE_PAGE: f32 = 100.0;
+
+    /// In a small window with larger text, the player gives way and the page keeps a height to use: the strip is cut to what the window can
+    /// spare (it scrolls, with the transport and the volume at its top), and the window's own line is counted. Playing, pausing and the volume
+    /// are in view in every case. Under 600 points wide (which a window of 640 or 800 is at a larger text size) it is the phone's layout: one
+    /// screen at a time with the bar at the bottom, and the page is what is above the bar.
+    #[test]
+    fn a_small_window_with_larger_text_keeps_a_page_to_use_and_the_player_in_reach() {
+        in_a_copy_of_the_program("desk::a_small_window_with_larger_text_keeps_a_page_to_use_and_the_player_in_reach", || {
+            let long = "Saved the sound as a profile of your own, so you can find it again with a name that is long enough to wrap onto a second and a third line in a narrow window";
+            let mut problems = Vec::new();
+            let mut cases = Vec::new();
+            for offline in [false, true] {
+                for size in [(640.0, 560.0), (800.0, 600.0), (1000.0, 720.0)] {
+                    for zoom in [1.0, 1.15, 1.3, 1.5, 2.0] {
+                        for said in ["", "Saved the sound.", long] {
+                            cases.push((offline, size, zoom, said));
+                        }
+                    }
+                }
+            }
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    let reach = [msg!("window-strip-pause"), msg!("window-strip-play")];
+                    for (offline, size, zoom, said) in cases.clone() {
+                        let ctx = egui::Context::default();
+                        let mut app = if offline {
+                            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+                            session_of(&mut app).pretend_read(crate::domain::State::default());
+                            app
+                        } else {
+                            demo_app(&ctx)
+                        };
+                        let (window, points) = window_for((size.0, size.1, zoom));
+                        if !said.is_empty() {
+                            session_of(&mut app).pretend_status(said);
+                        }
+                        let mut frame = draw(&window, &mut app, points, vec![]);
+                        for _ in 0..4 {
+                            frame = draw(&window, &mut app, points, vec![]);
+                        }
+                        let name = format!("{language} {} {size:?} text {zoom} line {}", if offline { "offline" } else { "demo" }, said.len());
+                        let tabs: Vec<f32> = frame.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y0 as f32).collect();
+                        let Some(row_top) = tabs.iter().copied().reduce(f32::min) else {
+                            problems.push(format!("{name}: no tabs"));
+                            continue;
+                        };
+                        let phone = points.0 < super::super::phone::PHONE_MAX_WIDTH;
+                        let column = points.0 >= super::super::desktop::COLUMN_FROM;
+                        if phone {
+                            // (the bar is at the bottom: what is above it is the page)
+                            if row_top < 200.0 {
+                                problems.push(format!("{name}: the phone's page is {row_top} high"));
+                            }
+                        } else {
+                            let bottom = if said.is_empty() { points.1 } else { line_top(&frame, said).unwrap_or(points.1) };
+                            let page = bottom - page_top(&frame);
+                            if page < USABLE_PAGE {
+                                problems.push(format!("{name}: the page is {page} high"));
+                            }
+                        }
+                        // playing and pausing are in view, and so is the volume, or it is a scroll of the player away (above the tabs in a strip,
+                        // anywhere in a column). A phone's layout has them on its Playing screen, which the bar opens: not this test's.
+                        if phone {
+                            continue;
+                        }
+                        let limit = if column { points.1 } else { row_top };
+                        let in_view = |frame: &narrow::Frame, slider: bool| {
+                            frame.nodes.iter().any(|n| {
+                                let named = if slider { n.role() == Role::Slider && n.label().is_some_and(|l| l.to_lowercase().starts_with("volume")) } else { n.label().is_some_and(|l| reach.iter().any(|w| w.eq_ignore_ascii_case(l))) };
+                                named && n.bounds().is_some_and(|b| b.y0 >= 0.0 && (b.y1 as f32) <= limit + 0.5)
+                            })
+                        };
+                        if !in_view(&frame, false) {
+                            problems.push(format!("{name}: play or pause is not in view above {limit}"));
+                        }
+                        if !in_view(&frame, true) {
+                            let over = egui::pos2(if column { super::super::desktop::COLUMN / 2.0 } else { points.0 / 2.0 }, if column { points.1 / 2.0 } else { row_top / 2.0 });
+                            window.frame_in(points.0, points.1, vec![egui::Event::PointerMoved(over)], &mut |ui| app.draw(ui));
+                            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+                            window.frame_in(points.0, points.1, vec![wheel], &mut |ui| app.draw(ui));
+                            let scrolled = draw(&window, &mut app, points, vec![]);
+                            if !in_view(&scrolled, true) {
+                                problems.push(format!("{name}: the volume is not in view above {limit}, and the player does not scroll to it"));
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
     /// Escape on a page under More goes back to the list, and does nothing where something uses Escape itself: a question that is open, or a
     /// text box with the keyboard.
     #[test]
