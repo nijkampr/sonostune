@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::theme::{prose_sized, mono, mono_sized, folded, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{prose_sized, mono, mono_sized, folded, ACCENT, MUTED, PAPER};
 use crate::app::history as hist;
 use crate::domain::history::{self, Entry};
 use crate::i18n::msg;
@@ -159,7 +159,7 @@ impl History {
         if let Some(why) = KEEPING.lock().ok().and_then(|p| p.clone()).filter(|_| enabled) {
             ui.label(prose_sized(why, 12.0).color(ACCENT));
         }
-        if toggle(ui, &msg!("window-history-on"), enabled).on_hover_text(msg!("window-history-on-tip")).clicked() {
+        if super::phone_widgets::switch(ui, &msg!("window-history-on"), enabled).on_hover_text(msg!("window-history-on-tip")).clicked() {
             let _ = self.job_tx.send(Job::On(!enabled));
         }
         let list = match &kept.list {
@@ -201,18 +201,18 @@ impl History {
     fn clear_button(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         if !self.asking {
-            if toggle(ui, &msg!("window-history-clear"), false).clicked() {
+            if super::phone_widgets::button(ui, &msg!("window-history-clear")).clicked() {
                 self.asking = true;
             }
             return;
         }
-        ui.horizontal(|ui| {
-            ui.label(mono(msg!("window-history-clear-sure")).color(ACCENT));
-            if toggle(ui, &msg!("window-history-clear-yes"), false).clicked() {
+        ui.label(prose_sized(msg!("window-history-clear-sure"), 12.0).color(ACCENT));
+        ui.horizontal_wrapped(|ui| {
+            if super::phone_widgets::button(ui, &msg!("window-history-clear-yes")).clicked() {
                 self.asking = false;
                 let _ = self.job_tx.send(Job::Clear);
             }
-            if toggle(ui, &msg!("window-history-clear-no"), false).clicked() {
+            if super::phone_widgets::button_filled(ui, &msg!("window-history-clear-no")).clicked() {
                 self.asking = false;
             }
         });

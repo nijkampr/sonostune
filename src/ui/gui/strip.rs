@@ -556,17 +556,19 @@ impl Strip {
         let (fading_by_hand, waiting) = (self.fade.as_ref().is_some_and(|f| !f.sleep), self.fade.as_ref().is_some_and(|f| f.sleep));
         let announcing = self.announcing;
         let mut chosen = None;
-        ui.add_enabled_ui(!waiting, |ui| {
-            for m in when::MENU_MINUTES {
-                if super::phone_widgets::button(ui, &when::menu_label(m)).clicked() {
-                    chosen = Some(Some(Duration::from_secs(m * 60)));
+        super::phone_widgets::choice_row(ui, |ui| {
+            ui.add_enabled_ui(!waiting, |ui| {
+                for m in when::MENU_MINUTES {
+                    if super::phone_widgets::button(ui, &when::menu_label(m)).clicked() {
+                        chosen = Some(Some(Duration::from_secs(m * 60)));
+                    }
                 }
+            });
+            // Off is for a timer that runs, with the lengths it replaces: the speaker only says how long is left, so no length is marked
+            if (self.sleep.is_some() || waiting) && super::phone_widgets::button(ui, &msg!("window-phone-sleep-off")).clicked() {
+                chosen = Some(None);
             }
         });
-        // Off is for a timer that runs, with the lengths it replaces: the speaker only says how long is left, so no length is marked
-        if (self.sleep.is_some() || waiting) && super::phone_widgets::button(ui, &msg!("window-phone-sleep-off")).clicked() {
-            chosen = Some(None);
-        }
         // a switch, like the other switches of the phone (it says On or Off)
         let can_fade = !fading_by_hand && !waiting && !announcing;
         let box_ = ui.add_enabled_ui(can_fade, |ui| super::phone_widgets::switch(ui, &msg!("window-phone-sleep-fade"), self.sleep_fade)).inner;
@@ -611,19 +613,23 @@ impl Strip {
             ui.label(prose(msg!("window-announcing-hold")));
             return chosen;
         }
-        for m in fading::MENU_MINUTES {
-            if super::phone_widgets::button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
-                chosen = Some(Some((fading::Way::Out, m)));
+        super::phone_widgets::choice_row(ui, |ui| {
+            for m in fading::MENU_MINUTES {
+                if super::phone_widgets::button(ui, &msg!("window-fade-out", time = when::menu_label(m))).clicked() {
+                    chosen = Some(Some((fading::Way::Out, m)));
+                }
             }
-        }
+        });
         // a fade in on music that plays is always refused: greyed out, with the reason on hover
         let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
         ui.add_enabled_ui(!playing, |ui| {
-            for m in fading::MENU_MINUTES {
-                if super::phone_widgets::button(ui, &msg!("window-fade-in", time = when::menu_label(m))).on_disabled_hover_text(msg!("window-fade-in-hover")).clicked() {
-                    chosen = Some(Some((fading::Way::In, m)));
+            super::phone_widgets::choice_row(ui, |ui| {
+                for m in fading::MENU_MINUTES {
+                    if super::phone_widgets::button(ui, &msg!("window-fade-in", time = when::menu_label(m))).on_disabled_hover_text(msg!("window-fade-in-hover")).clicked() {
+                        chosen = Some(Some((fading::Way::In, m)));
+                    }
                 }
-            }
+            });
         });
         chosen
     }

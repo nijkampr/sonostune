@@ -55,6 +55,15 @@ impl Size {
         out
     }
 }
+/// A run of buttons that are choices: one under the other on the phone, side by side (wrapping) on the computer, where a button is as wide as its words.
+pub fn choice_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if Size::here(ui).touch < TOUCH {
+        ui.horizontal_wrapped(add).inner
+    } else {
+        add(ui)
+    }
+}
+
 /// Between the minus (or the plus) and the end of the line. The thumb at the lowest value stands this far from the minus, plus
 /// the dark edge it is drawn with, which is 2 points: never under 8 of white to the button.
 const GAP: f32 = 10.0;

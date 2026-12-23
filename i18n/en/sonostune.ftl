@@ -427,6 +427,10 @@ window-auto-rule = { $number }. { $rule }
 window-auto-never = never fires
 window-auto-remove = remove
 window-auto-when = when
+# The heading of the form for a new rule on the computer's Automatic tab.
+window-auto-new-rule = new rule
+# The label of what a rule does, after "when" and the times: use a profile, join a group, or nothing.
+window-auto-then = then
 # What a rule listens to. window-trigger-* are short labels the window shows in capitals, so keep them short.
 window-trigger-tv = tv
 window-trigger-music = music

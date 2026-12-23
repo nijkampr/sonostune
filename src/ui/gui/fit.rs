@@ -426,7 +426,7 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
             }
         });
     }
-    // the window of a computer draws its own controls, and nothing of the phone's
+    // the window of a computer draws the phone's controls at its own size (the Sound tab is open when it starts)
     for language in ["en", "nl"] {
         in_language(language, || {
             session.open_screen(Screen::Playing);
@@ -434,12 +434,12 @@ fn the_sound_screen(session: &mut Session) -> Vec<String> {
             let frame = settled_with_names(&window, session, 640.0, Screen::Playing);
             let bass = msg!("window-setting-bass");
             for name in [msg!("window-slider-lower", name = bass.clone()), msg!("window-slider-higher", name = bass)] {
-                if named(&frame, &name).is_some() {
-                    problems.push(format!("{language}: the computer's window has {name:?}, a control of the phone's"));
+                if named(&frame, &name).is_none() {
+                    problems.push(format!("{language}: the computer's window does not have {name:?}"));
                 }
             }
-            if frame.nodes.iter().any(|n| n.role() == Role::Switch) {
-                problems.push(format!("{language}: the computer's window has a switch of the phone's"));
+            if !frame.nodes.iter().any(|n| n.role() == Role::Switch) {
+                problems.push(format!("{language}: the computer's window has no switch for the modes"));
             }
         });
     }
@@ -1485,7 +1485,8 @@ fn keyboard_focus() {
             };
             let mut done = Vec::new();
             let (mut seen_here, mut hit_here) = (0usize, 0usize);
-            for scroll in [0.0, 500.0, 1000.0, 1.0e6] {
+            // (the computer's tab is a page of its own that scrolls under the player: a box is reachable at some of these)
+            for scroll in [0.0, 250.0, 500.0, 750.0, 1000.0, 1250.0, 1500.0, 1.0e6] {
                 if let super::Phase::Ready(s) = &mut app.phase {
                     s.scroll_to(Some(scroll));
                 }
