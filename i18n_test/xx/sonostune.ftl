@@ -5930,7 +5930,7 @@ scene-describe = { $count ->
 scene-describe-profile = xx: Sound profile: { $profile }.
 
 # Said after what a scene holds. { $favourite } is the title of a Sonos favourite.
-scene-describe-favourite = xx: Music: { $favourite }.
+scene-describe-favourite = xx: Favourite: { $favourite }.
 
 # { $name } is what was typed. { $command } is a command to type: keep it exactly as it is.
 scene-none-saved = xx: There is no scene called '{ $name }', and none are saved yet. Save one with { $command }.
@@ -6023,7 +6023,7 @@ scene-partly-on = xx: Scene { $name } is only partly on.
 scene-undo-hint = xx: To take it back, type { $command }. That puts back the volumes, the sound and the groups. It can't stop music that started or bring back what played before.
 
 # { $why } is the reason.
-scene-no-undo = xx: The scene could not keep what it changed ({ $why }), so undo can't take it back.
+scene-no-undo = xx: Nothing was changed, because the scene could not keep a way back ({ $why }). Check that the settings folder can be written to, then try again.
 
 # { $room } is a room name. { $level } is a volume.
 scene-did-volume = xx: { $room } is now at volume { $level }.
@@ -6056,7 +6056,7 @@ scene-step-music = xx: the music
 scene-not-tried = xx: Not done: { $steps }. { $why }
 
 # { $command } is a command to type: keep it exactly as it is.
-scene-why-volumes = xx: They wait until every volume is set, so nothing plays too loud. Run the scene again, or type { $command } to put back what changed.
+scene-why-volumes = xx: They wait until every volume is set. Run the scene again, or type { $command } to put back what changed.
 
 # { $command } is a command to type: keep it exactly as it is.
 scene-why-group = xx: The music only starts when every room has joined. Run the scene again, or type { $command } to put back what changed.
@@ -6147,3 +6147,30 @@ cli-scene-list-hint = xx: Run one with { $run }. Save the rooms as they are now 
 
 # { $name } is the name of a scene. The person types yes to go ahead: keep the word yes as it is.
 cli-scene-remove-ask = xx: Remove the scene '{ $name }'? You can't get it back. Type yes to go ahead:
+
+# { $count } is how many rooms. { $rooms } is a list of room names that play now. Said when a room that already plays gets a higher volume: it is heard at once.
+scene-plan-loud = { $count ->
+    [one] xx: { $rooms } already plays, so it gets louder at once when its volume is set.
+   *[other] xx: { $rooms } already play, so they get louder at once when their volumes are set.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names that are muted.
+scene-plan-muted = { $count ->
+    [one] xx: { $rooms } is muted and stays muted. Its volume is set, and you hear it when you unmute the room.
+   *[other] xx: { $rooms } are muted and stay muted. Their volumes are set, and you hear them when you unmute the rooms.
+  }
+
+# { $room } is a room name. Said after the volume of a muted room was set.
+scene-left-muted = xx: { $room } is muted, so it stays muted. Its volume is set.
+
+# { $room } is the first room of the scene. { $others } is a list of rooms that play with it and are not in the scene. { $command } is one or more commands to type: keep them exactly as they are. Nothing was changed.
+scene-lead-has-others = xx: { $room } leads { $others }, which are not in the scene, and the scene's music would play there too. Nothing was changed. To take them out of the group first, type { $command }, then run the scene again.
+
+# { $room } is the first room of the scene. { $title } is the title of a favourite. { $command } is a command to type: keep it exactly as it is. Nothing was changed.
+scene-tv-lead = xx: { $room } shows the TV, and { $title } would replace that. Nothing was changed. To go ahead anyway, type { $command }.
+
+# { $count } is how many scenes there are. { $command } is a command to type: keep it exactly as it is.
+cli-backup-scenes = { $count ->
+    [one] xx: Your scene is not in the backup. It stays in the sonostune settings folder. To see where that is, type { $command }.
+   *[other] xx: Your scenes are not in the backup. They stay in the sonostune settings folder. To see where that is, type { $command }.
+  }

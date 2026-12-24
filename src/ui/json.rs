@@ -2353,4 +2353,42 @@ mod tests {
             assert!(compare(&c).ends_with(r#""skipped_files":["Skipped trueplay-9.csv: broken."]}"#));
         }
     }
+
+    #[test]
+    fn the_scene_answers_keep_their_field_names() {
+        use crate::app::scene::Report;
+        use crate::domain::scene::{Scene, SceneRoom};
+        let dinner = Scene {
+            name: "Dinner".into(),
+            rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }, SceneRoom { uuid: "RINCON_L".into(), room: "Living Room".into(), volume: None }],
+            profile: Some("Music".into()),
+            favourite: None,
+        };
+        let v: serde_json::Value = serde_json::from_str(&scenes(&[dinner])).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"version": 1, "scenes": [{"name": "Dinner", "rooms": [{"room": "Kitchen", "unit": "RINCON_K", "volume": 20}, {"room": "Living Room", "unit": "RINCON_L", "volume": null}], "profile": "Music", "favourite": null}]})
+        );
+        let empty: serde_json::Value = serde_json::from_str(&scenes(&[])).unwrap();
+        assert_eq!(empty, serde_json::json!({"version": 1, "scenes": []}));
+
+        let ok = Report { name: "Dinner".into(), done: vec!["Kitchen is now at volume 20.".into()], left: vec!["Den has a fixed volume.".into()], started: Some("Jazz".into()), undoable: true, ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&scene_run(&ok)).unwrap();
+        let keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        for key in ["version", "ok", "message", "done", "left", "failed", "not_done", "started", "asks", "undoable"] {
+            assert!(keys.contains(&key), "{key} is missing: {v}");
+        }
+        assert_eq!(keys.len(), 10, "{v}");
+        assert_eq!((v["ok"].clone(), v["started"].clone(), v["asks"].clone(), v["undoable"].clone()), (true.into(), "Jazz".into(), serde_json::Value::Null, true.into()));
+        assert_eq!(v["done"], serde_json::json!(["Kitchen is now at volume 20."]));
+        assert_eq!(v["left"], serde_json::json!(["Den has a fixed volume."]));
+
+        let asking = Report { name: "Dinner".into(), asks: Some("Jazz was not started.".into()), ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&scene_run(&asking)).unwrap();
+        assert_eq!((v["ok"].clone(), v["asks"].clone(), v["started"].clone()), (false.into(), "Jazz was not started.".into(), serde_json::Value::Null));
+
+        let failed = Report { name: "Dinner".into(), failed: vec!["Kitchen: no.".into()], not_done: vec!["Not done: the music.".into()], ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&scene_run(&failed)).unwrap();
+        assert_eq!((v["ok"].clone(), v["failed"].clone(), v["not_done"].clone(), v["undoable"].clone()), (false.into(), serde_json::json!(["Kitchen: no."]), serde_json::json!(["Not done: the music."]), false.into()));
+    }
 }

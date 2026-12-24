@@ -33,7 +33,7 @@ sonostune restore house.txt      shows what would change, asks, then writes it
 sonostune restore house.txt --yes   for scripts: no question
 ```
 
-**What is in it:** (scenes are not in it, see [Scenes](scenes.md#your-files)) for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
+**What is in it:** for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one. Your scenes are not in it. They stay in the settings folder, in `scenes.txt`. If you keep scenes and want a copy, copy that file yourself (`sonostune paths` shows where the folder is). After a backup, sonostune says this if you have any scenes. More in [Scenes](scenes.md#your-files).
 
 **What is not in it:**
 

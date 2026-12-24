@@ -836,7 +836,7 @@ fn backup_and_restore_take_a_file_and_restore_takes_yes() {
     assert!(matches!(parse(&["restore", "a.txt", "--yes"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Restore { file: Some(_), yes: true }))));
     assert!(parse(&["backup", "--yes"]).is_err(), "a backup asks nothing");
     // a backup covers every room
-    assert!(back_up(Some("Kitchen"), None).unwrap_err().to_string().contains("--room can't be used"));
+    assert!(back_up(Some("Kitchen"), None, &crate::app::fakes::MemStore::default()).unwrap_err().to_string().contains("--room can't be used"));
     assert!(restore(Some("Kitchen"), None, true, false).unwrap_err().to_string().contains("--room can't be used"));
 }
 
@@ -1208,4 +1208,17 @@ fn every_room_that_plays_a_session_is_named_when_nobody_can_be_asked() {
     assert_eq!(code_of(&*e), Code::CantPutBack);
     let said = e.to_string();
     assert!(said.contains("Spotify in Den and Spotify in Kitchen") && said.contains("--anyway"), "{said}");
+}
+
+#[test]
+fn a_backup_says_scenes_are_not_in_it_only_when_there_are_scenes() {
+    use crate::domain::scene::{Scene, SceneRoom};
+    let store = crate::app::fakes::MemStore::default();
+    assert_eq!(super::house::with_scenes_note("Saved.".into(), &store), "Saved.");
+    store.save_scenes(&[Scene { name: "Dinner".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }], profile: None, favourite: None }]).unwrap();
+    let said = super::house::with_scenes_note("Saved.".into(), &store);
+    assert!(said.starts_with("Saved.\n") && said.contains("scene is not in the backup") && said.contains("sonostune paths"), "{said}");
+    // a list that cannot be read is not a reason to say anything
+    store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(super::house::with_scenes_note("Saved.".into(), &store), "Saved.");
 }

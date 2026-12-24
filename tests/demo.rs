@@ -243,3 +243,25 @@ fn every_way_to_the_network_is_refused_in_the_demo() {
         Ok(_) => panic!("must not listen"),
     });
 }
+
+#[test]
+fn scenes_work_in_the_demo_on_the_made_up_room_and_leave_nothing_behind() {
+    let home = Home::new("scenes");
+    let o = home.run(&["scene", "list"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("Evening"), "{}", out(&o));
+    let o = home.run(&["scene", "run", "Evening", "--dry-run"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("goes to volume 20"), "{}", out(&o));
+    let o = home.run(&["scene", "run", "Evening"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("Scene Evening is on"), "{}", out(&o));
+    let o = home.run(&["--json", "scene", "run", "Evening"]);
+    let v: serde_json::Value = serde_json::from_str(out(&o).trim()).unwrap();
+    assert_eq!((v["demo"].clone(), v["ok"].clone(), v["undoable"].clone()), (true.into(), true.into(), true.into()), "{v}");
+    let o = home.run(&["scene", "save", "Mine"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let o = home.run(&["scene", "remove", "Evening", "--yes"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(home.untouched());
+}

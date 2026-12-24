@@ -233,6 +233,10 @@ impl FakeSpeaker {
         self.edit(|s| s.transport = "STOPPED".into());
         self
     }
+    /// Nothing plays any more (for a speaker that is already shared).
+    pub fn stop_playing(&self) {
+        self.edit(|s| s.transport = "STOPPED".into());
+    }
     /// What the speaker's description says its model is.
     pub fn with_model(self, model: &str) -> Self {
         self.edit(|s| s.model = model.into());

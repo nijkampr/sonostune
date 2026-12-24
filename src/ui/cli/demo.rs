@@ -13,7 +13,12 @@ pub(super) struct World {
 
 impl World {
     pub fn new() -> World {
-        World { sp: DemoSpeaker::new(), store: MemoryStore::new() }
+        let w = World { sp: DemoSpeaker::new(), store: MemoryStore::new() };
+        // one scene to try: every run of the demo starts again from this
+        let me = crate::adapters::demo::player();
+        let evening = crate::domain::scene::Scene { name: "Evening".into(), rooms: vec![crate::domain::scene::SceneRoom { uuid: me.uuid, room: me.room, volume: Some(20) }], profile: Some("Music".into()), favourite: None };
+        let _ = w.store.save_scenes(&[evening]);
+        w
     }
 }
 
@@ -175,7 +180,8 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             }
         }
         Cmd::Profile(ProfileCmd::Undo) => {
-            let said = control::undo(sp, store)?;
+            let open = |_: Player| -> Box<dyn QueueSpeaker> { Box::new(sp.clone()) };
+            let said = if crate::app::scene::can_undo(store, &sp.player().uuid) { crate::app::scene::undo(sp, &open, store)? } else { control::undo(sp, store)? };
             if json {
                 say_line(&mark_json(&json::ok(&said)));
             } else {
@@ -228,6 +234,48 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             println!("  {}", msg!("demo-measure-note"));
             println!();
         }
+        Cmd::More(MoreCmd::Scene { cmd }) => {
+            use crate::app::scene as sc;
+            // the made-up room is its own speaker for every call a scene makes
+            let open = |_: Player| -> Box<dyn QueueSpeaker> { Box::new(sp.clone()) };
+            let say = |text: String, line: String| {
+                if json {
+                    say_line(&mark_json(&line));
+                } else {
+                    println!("{text}");
+                }
+            };
+            match cmd.unwrap_or(SceneCmd::List) {
+                SceneCmd::Save { name, profile, sound, favourite } => {
+                    let text = sc::save(sp, &open, store, &name, &sc::Keep { profile, sound, favourite })?;
+                    say(text.clone(), json::ok(&text));
+                }
+                SceneCmd::List => say(scene_list(store)?, json::scenes(&sc::list(store)?)),
+                SceneCmd::Show { name } => say(sc::show(store, &name)?, json::scenes(&[sc::get(store, &name)?])),
+                SceneCmd::Run { name, dry_run, anyway, yes } => {
+                    let plan = sc::plan(sp, &open, store, &name, anyway)?;
+                    if dry_run {
+                        let text = plan.text();
+                        say(text.clone(), json::ok(&text));
+                    } else {
+                        let report = sc::run(sp, store, plan, yes);
+                        if json {
+                            let line = json::scene_run(&report);
+                            if !report.ok() {
+                                return Err(Box::new(json::Structured(line)));
+                            }
+                            say_line(&mark_json(&line));
+                        } else {
+                            println!("{}", sc::finish(&report)?);
+                        }
+                    }
+                }
+                SceneCmd::Remove { name, yes } => {
+                    let text = remove_scene_from(store, &name, yes, json, std::io::stdin().is_terminal(), &mut std::io::stdin().lock())?;
+                    say(text.clone(), json::ok(&text));
+                }
+            }
+        }
         _ => return Err(not_here()),
     }
     Ok(())
@@ -275,5 +323,24 @@ mod tests {
         assert_eq!(mark_json("{\"version\":1}"), "{\"version\":1,\"demo\":true}");
         // not one of our answers: left as it is
         assert_eq!(mark_json("[1]"), "[1]");
+    }
+
+    #[test]
+    fn a_scene_runs_and_is_taken_back_in_the_demo() {
+        use crate::app::scene;
+        let w = World::new();
+        let open = |_: Player| -> Box<dyn QueueSpeaker> { Box::new(w.sp.clone()) };
+        assert_eq!(scene::names_of(&w.store), ["Evening"]);
+        let before = w.sp.read().unwrap();
+        let plan = scene::plan(&w.sp, &open, &w.store, "evening", false).unwrap();
+        assert!(plan.text().contains("20"), "{}", plan.text());
+        let report = scene::run(&w.sp, &w.store, plan, false);
+        assert!(report.ok(), "{}", report.text());
+        assert_eq!(w.sp.read().unwrap().volume, 20);
+        scene::undo(&w.sp, &open, &w.store).unwrap();
+        let after = w.sp.read().unwrap();
+        assert_eq!((after.volume, after.sub, after.bass), (before.volume, before.sub, before.bass));
+        scene::save(&w.sp, &open, &w.store, "Mine", &scene::Keep::default()).unwrap();
+        scene::remove(&w.store, "Mine").unwrap();
     }
 }

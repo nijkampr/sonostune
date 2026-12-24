@@ -15,9 +15,9 @@ What changed in each version of sonostune, in plain words. The newest version is
 ### Scenes
 
 - **A scene is one name for a way the house sounds.** `sonostune scene save Dinner` keeps the group of this room and each room's volume. Add `--profile Music` (or `--sound`, which keeps this room's sound as a profile) and `--favourite Jazz`. `scene run Dinner` groups the rooms, sets the volumes and the sound, and starts the favourite. `scene`, `scene show`, `scene run --dry-run` and `scene remove` (asks first) do the rest, with `--json` and tab completion for the names. Everything stays on this computer.
-- **A scene checks first and changes nothing if it cannot work.** A room that is gone is named. Volume limits hold, a fixed volume is skipped with a line, and a room that shows the TV is only taken along with `--anyway`. The volumes come first: if one cannot be set, nothing else is tried and nothing plays. The answer says per room what was done and what was not.
-- **`undo` after a scene puts back the groups, the volumes and the sound in one step.** It leaves what you changed since and says so. It cannot stop the music the scene started or bring back what played before, and says that too.
-- **Not tried on a real speaker yet. Not in a backup.** More in [Scenes](docs/scenes.md).
+- **A scene checks first and changes nothing if it cannot work.** A room that is gone is named. Volume limits hold, a fixed volume is skipped with a line, a room that shows the TV is only taken along with `--anyway`, and rooms outside the scene that play with the first room are named and must be ungrouped first. The way back is saved before anything changes. The volumes come first: if one cannot be set, nothing else is tried and nothing plays. A room that already plays gets louder at once, and a muted room stays muted; `--dry-run` says both. The answer says per room what was done and what was not.
+- **`undo` after a scene puts back the groups, the volumes and the sound in one step.** Running the same scene twice still goes back to before the first run. It leaves what you changed since and says so. It cannot stop the music the scene started or bring back what played before, and says that too.
+- **Not tried on a real speaker yet. Not in a backup.** `backup` says so when you have scenes. `sonostune --demo scene run Evening` tries it on the made-up room. More in [Scenes](docs/scenes.md).
 
 ### Expert settings
 

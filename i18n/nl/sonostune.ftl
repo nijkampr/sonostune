@@ -6011,7 +6011,7 @@ scene-describe = { $count ->
 scene-describe-profile = Geluidsprofiel: { $profile }.
 
 # Said after what a scene holds. { $favourite } is the title of a Sonos favourite.
-scene-describe-favourite = Muziek: { $favourite }.
+scene-describe-favourite = Favoriet: { $favourite }.
 
 # { $name } is what was typed. { $command } is a command to type: keep it exactly as it is.
 scene-none-saved = Er is geen scene met de naam '{ $name }', en er zijn nog geen scenes opgeslagen. Sla er een op met { $command }.
@@ -6104,7 +6104,7 @@ scene-partly-on = Scene { $name } staat maar gedeeltelijk aan.
 scene-undo-hint = Om het terug te draaien, typ je { $command }. Dat zet de volumes, het geluid en de groepen terug. Het kan muziek die gestart is niet stoppen en brengt niet terug wat eerder speelde.
 
 # { $why } is the reason.
-scene-no-undo = De scene kon niet bewaren wat er veranderd is ({ $why }), dus terugdraaien kan niet.
+scene-no-undo = Er is niets veranderd, omdat de scene geen manier terug kon bewaren ({ $why }). Controleer of er in de instellingenmap geschreven kan worden en probeer het opnieuw.
 
 # { $room } is a room name. { $level } is a volume.
 scene-did-volume = { $room } staat nu op volume { $level }.
@@ -6137,7 +6137,7 @@ scene-step-music = de muziek
 scene-not-tried = Niet gedaan: { $steps }. { $why }
 
 # { $command } is a command to type: keep it exactly as it is.
-scene-why-volumes = Ze wachten tot elk volume is ingesteld, zodat niets te hard gaat spelen. Voer de scene opnieuw uit, of typ { $command } om terug te zetten wat veranderd is.
+scene-why-volumes = Ze wachten tot elk volume is ingesteld. Voer de scene opnieuw uit, of typ { $command } om terug te zetten wat veranderd is.
 
 # { $command } is a command to type: keep it exactly as it is.
 scene-why-group = De muziek start pas als elke kamer is aangesloten. Voer de scene opnieuw uit, of typ { $command } om terug te zetten wat veranderd is.
@@ -6228,3 +6228,30 @@ cli-scene-list-hint = Start een scene met { $run }. Sla de kamers zoals ze nu zi
 
 # { $name } is the name of a scene. The person types yes to go ahead: keep the word yes as it is.
 cli-scene-remove-ask = De scene '{ $name }' verwijderen? Dit kun je niet terugdraaien. Typ yes om door te gaan:
+
+# { $count } is how many rooms. { $rooms } is a list of room names that play now. Said when a room that already plays gets a higher volume: it is heard at once.
+scene-plan-loud = { $count ->
+    [one] { $rooms } speelt al, dus het wordt meteen luider zodra het volume is ingesteld.
+   *[other] { $rooms } spelen al, dus ze worden meteen luider zodra de volumes zijn ingesteld.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names that are muted.
+scene-plan-muted = { $count ->
+    [one] { $rooms } staat gedempt en blijft gedempt. Het volume wordt wel ingesteld, en je hoort het zodra je het dempen van de kamer opheft.
+   *[other] { $rooms } staan gedempt en blijven gedempt. De volumes worden wel ingesteld, en je hoort ze zodra je het dempen van de kamers opheft.
+  }
+
+# { $room } is a room name. Said after the volume of a muted room was set.
+scene-left-muted = { $room } staat gedempt en blijft dat. Het volume is wel ingesteld.
+
+# { $room } is the first room of the scene. { $others } is a list of rooms that play with it and are not in the scene. { $command } is one or more commands to type: keep them exactly as they are. Nothing was changed.
+scene-lead-has-others = { $room } leidt { $others }, die niet in de scene zitten, en de muziek van de scene zou daar ook spelen. Er is niets veranderd. Haal ze eerst uit de groep met { $command } en voer de scene daarna opnieuw uit.
+
+# { $room } is the first room of the scene. { $title } is the title of a favourite. { $command } is a command to type: keep it exactly as it is. Nothing was changed.
+scene-tv-lead = { $room } toont de tv en { $title } zou dat vervangen. Er is niets veranderd. Wil je toch doorgaan, typ dan { $command }.
+
+# { $count } is how many scenes there are. { $command } is a command to type: keep it exactly as it is.
+cli-backup-scenes = { $count ->
+    [one] Je scene zit niet in de back-up. Hij blijft in de instellingenmap van sonostune. Typ { $command } om te zien waar die staat.
+   *[other] Je scenes zitten niet in de back-up. Ze blijven in de instellingenmap van sonostune. Typ { $command } om te zien waar die staat.
+  }

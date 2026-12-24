@@ -35,12 +35,17 @@ pub(super) fn scene_list(store: &dyn Store) -> R<String> {
 }
 
 pub(super) fn scene_save(room: Option<&str>, store: &dyn Store, name: &str, keep: &scene::Keep) -> R<String> {
+    // the name and the list are looked at before a speaker is asked for
+    crate::domain::scene::check_name(name)?;
+    store.load_scenes()?;
     let sp = speaker(room)?;
     scene::save(&sp, &open_room, store, name, keep)
 }
 
 /// What `scene run` does. A dry run only says what would change.
 pub(super) fn scene_run(room: Option<&str>, store: &dyn Store, name: &str, dry_run: bool, anyway: bool, yes: bool) -> R<scene::Outcome> {
+    // a scene that is not there is said before a speaker is asked for
+    scene::get(store, name)?;
     let sp = speaker(room)?;
     let plan = scene::plan(&sp, &open_room, store, name, anyway)?;
     if dry_run {

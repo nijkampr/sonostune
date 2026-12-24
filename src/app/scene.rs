@@ -4,14 +4,15 @@
 //! Running a scene is a plan first, then steps. The plan reads everything and changes nothing: every room must be there and
 //! answer, the volume limits are applied, a fixed volume is left out with a line, a room that shows the TV is not taken along
 //! unless the person said so, and a room that leads other rooms is not taken apart. Only when the plan holds do the steps start,
-//! in this order, so that nothing plays loud on the way:
+//! in this order:
 //!
-//! 1. the volumes (a failure stops here: nothing after it is tried),
+//! 1. the volumes, before the rooms join and before the music (a failure stops here: nothing after it is tried). A room that
+//!    already plays gets louder at once; the plan says so. A muted room stays muted,
 //! 2. the sound profile (a room that fails is named; the rest carries on),
 //! 3. the group (a room that fails to join is named; the rest carries on),
 //! 4. the favourite, only when the volumes and the group went through.
 //!
-//! What the steps changed is kept as one undo step (`undo` takes it back): the volumes, the sound and the groups, as far as
+//! The way back is saved before anything changes: when it can't be saved, nothing is changed. What the steps changed is kept as one undo step (`undo` takes it back): the volumes, the sound and the groups, as far as
 //! each room is still as the scene left it. What played before, and what the scene started, can't be put back.
 //! A scene only ever changes grouping. Which speakers form one set (a stereo pair, a sub, surrounds) is never touched.
 
@@ -36,6 +37,8 @@ pub type Open<'a> = &'a dyn Fn(Player) -> Box<dyn QueueSpeaker>;
 
 /// The name of the lock that keeps two programs from changing the list of scenes at the same moment.
 const LIST: &str = "scenes";
+/// The same for the undo step of the last scene.
+const UNDO: &str = "scene-undo";
 
 /// What `save` is asked to keep besides the rooms and their volumes.
 #[derive(Clone, Debug, Default)]
@@ -175,10 +178,12 @@ pub fn save(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, keep: &
     let replaced = locked_change(store, LIST, || {
         let all = store.load_scenes()?;
         let replaced = scene::find(&all, &name).is_some();
+        // a list that is full is found out before a profile is written for it
+        let next = scene::with(&all, made.clone()).map_err(failed)?;
         if keep.sound && keep.profile.is_none() {
             control::save_profile(sp, store, &name)?;
         }
-        store.save_scenes(&scene::with(&all, made.clone()).map_err(failed)?)?;
+        store.save_scenes(&next)?;
         Ok(replaced)
     })?;
     let said = describe(&made);
@@ -212,6 +217,12 @@ struct Member {
     follows: Option<String>,
     /// It has to join the group.
     joins: bool,
+    /// It plays now, and it is already in the group of the first room.
+    with_lead: bool,
+    /// It plays now.
+    playing: bool,
+    /// It is muted now.
+    muted: bool,
     /// The settings of the profile this room supports.
     sound: Sound,
 }
@@ -253,6 +264,14 @@ impl Plan {
                 Vol::Fixed => lines.push(msg!("scene-fixed", room = room.as_str())),
                 Vol::Keep => {}
             }
+        }
+        let louder: Vec<Player> = self.members.iter().filter(|m| m.playing && !m.muted && matches!((&m.volume, m.was), (Vol::Set { to, .. }, Some(was)) if *to > was)).map(|m| m.player.clone()).collect();
+        if !louder.is_empty() {
+            lines.push(msg!("scene-plan-loud", count = (louder.len() as i64), rooms = say_rooms(&louder)));
+        }
+        let muted: Vec<Player> = self.members.iter().filter(|m| m.muted && matches!(m.volume, Vol::Set { .. })).map(|m| m.player.clone()).collect();
+        if !muted.is_empty() {
+            lines.push(msg!("scene-plan-muted", count = (muted.len() as i64), rooms = say_rooms(&muted)));
         }
         if let Some(p) = &self.profile {
             let rooms: Vec<Player> = self.members.iter().filter(|m| !m.sound.is_empty()).map(|m| m.player.clone()).collect();
@@ -329,10 +348,31 @@ pub fn plan(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyway:
         let c = coordinator(&p.uuid)?;
         let follows = (c != p.uuid).then_some(c);
         let sound = sound.as_ref().map(|s| s.iter().filter(|(k, _)| state.supports(*k)).copied().collect::<Sound>()).unwrap_or_default();
-        members.push(Member { player: p.clone(), sp: room, state, volume, was, follows, joins: false, sound });
+        let (playing, muted) = (state.transport == "PLAYING", state.mute);
+        let with_lead = follows.as_deref() == Some(lead_uuid.as_str());
+        members.push(Member { player: p.clone(), sp: room, state, volume, was, follows, joins: false, with_lead, playing, muted, sound });
     }
     if !silent.is_empty() {
         return Err(Coded::boxed(Code::NoSpeaker, msg!("scene-rooms-silent", name = made.name.as_str(), count = (silent.len() as i64), rooms = say_rooms(&silent))));
+    }
+    // the first room leads the group, and what it plays is heard by every room that follows it: rooms outside the scene would play along
+    if members.len() > 1 || made.favourite.is_some() {
+        let mut outside: Vec<Player> = Vec::new();
+        for y in house.iter().filter(|y| y.uuid != lead_uuid && !in_scene(&y.uuid)) {
+            if coordinator(&y.uuid)? == lead_uuid {
+                outside.push(y.clone());
+            }
+        }
+        if !outside.is_empty() {
+            let command = outside.iter().map(|y| format!("sonostune --room {} ungroup", quoted(&clean_text(&y.room)))).collect::<Vec<_>>().join(" and ");
+            return Err(failed(msg!("scene-lead-has-others", room = clean_text(&members[0].player.room), others = say_rooms(&outside), command = command)));
+        }
+    }
+    // a favourite replaces what the first room plays, and that can be the TV
+    if let Some(title) = &made.favourite {
+        if !anyway && members[0].sp.media().is_ok_and(|m| is_tv(&m.uri)) {
+            return Err(failed(msg!("scene-tv-lead", room = clean_text(&members[0].player.room), title = title.as_str(), command = format!("sonostune scene run {} --anyway", quoted(&made.name)))));
+        }
     }
     // the group: the first room leads, the others join it
     let mut lead_leaves = false;
@@ -391,8 +431,6 @@ pub struct Report {
     pub started: Option<String>,
     /// A sentence for the favourite that was not started because it would replace the queue.
     pub asks: Option<String>,
-    /// Said when the undo step could not be kept.
-    pub no_undo: Option<String>,
     /// There is something to undo.
     pub undoable: bool,
 }
@@ -410,9 +448,7 @@ impl Report {
             lines.push(format!("  {line}"));
         }
         let mut out = lines.join("\n");
-        if let Some(w) = &self.no_undo {
-            out += &format!("\n{w}");
-        } else if self.undoable {
+        if self.undoable {
             out += &format!("\n{}", msg!("scene-undo-hint", command = "sonostune undo"));
         }
         out
@@ -440,12 +476,11 @@ fn not_tried(steps: &[&str], why: String) -> String {
     msg!("scene-not-tried", steps = list_and(&steps.iter().map(|s| step_word(s)).collect::<Vec<_>>()), why = why)
 }
 
-/// Make the plan happen. `agreed` says the person allows a favourite that replaces the queue.
-pub fn run(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Report {
-    let mut r = Report { name: plan.scene.name.clone(), ..Report::default() };
-    let lead = plan.lead().player.clone();
-    // what is going to change is written down first, so that `undo` can put it back
-    let step = Step {
+/// What the plan is going to change, as an undo step. It is saved before anything changes, so that a run that is stopped halfway
+/// still has its way back.
+fn intended(plan: &Plan) -> Step {
+    let lead = &plan.lead().player;
+    Step {
         name: plan.scene.name.clone(),
         lead: (plan.members.len() > 1).then(|| lead.uuid.clone()),
         lead_followed: plan.lead_followed.clone().filter(|_| plan.lead_leaves),
@@ -465,25 +500,126 @@ pub fn run(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
                 followed: (m.joins || (m.player.uuid == lead.uuid && plan.lead_leaves)).then(|| m.follows.clone()),
             })
             .collect(),
-    };
-    match store.save_scene_undo(&step) {
-        Ok(()) => {
-            r.undoable = true;
-            // the scene is now the latest change of these rooms: an older step of a room would undo something else
-            for m in &plan.members {
-                store.clear_undo(&m.player.uuid);
-                store.clear_group_undo(&m.player.uuid);
+    }
+}
+
+/// An undo step with nothing in it yet: each change that really happened is written into it.
+fn nothing_done(plan: &Plan) -> Step {
+    Step {
+        name: plan.scene.name.clone(),
+        lead: (plan.members.len() > 1).then(|| plan.lead().player.uuid.clone()),
+        lead_followed: None,
+        started: None,
+        rooms: plan.members.iter().map(|m| Before { uuid: m.player.uuid.clone(), room: clean_text(&m.player.room), volume: None, sound: Vec::new(), wrote: Vec::new(), followed: None }).collect(),
+    }
+}
+
+fn value_of(sound: &Sound, s: Setting) -> Option<crate::domain::Value> {
+    sound.iter().find(|(k, _)| *k == s).map(|(_, v)| *v)
+}
+
+/// The same scene run again: what is still as the earlier run left it keeps the value from before that run, so that one undo
+/// goes back to before the first run. What somebody changed in between counts from where it is now. Another scene starts afresh.
+fn carry(old: Option<&Step>, mut new: Step, plan: &Plan) -> Step {
+    let Some(old) = old.filter(|o| o.name.eq_ignore_ascii_case(&new.name)) else { return new };
+    let same_lead = old.lead == new.lead;
+    for b in &mut new.rooms {
+        let Some(o) = old.rooms.iter().find(|o| o.uuid == b.uuid) else { continue };
+        b.volume = match (o.volume, b.volume) {
+            (Some((was, set)), Some((now, to))) if now == set => Some((was, to)),
+            (Some(o), None) => Some(o),
+            (_, n) => n,
+        };
+        let mut sound: Sound = Vec::new();
+        for &(s, now) in &b.sound {
+            sound.push((s, match (value_of(&o.sound, s), value_of(&o.wrote, s)) {
+                (Some(before), Some(wrote)) if wrote == now => before,
+                _ => now,
+            }));
+        }
+        for &(s, v) in &o.sound {
+            if value_of(&sound, s).is_none() {
+                sound.push((s, v));
+                if let (Some(w), None) = (value_of(&o.wrote, s), value_of(&b.wrote, s)) {
+                    b.wrote.push((s, w));
+                }
             }
         }
-        Err(e) => r.no_undo = Some(msg!("scene-no-undo", why = e.to_string())),
+        b.sound = sound;
+        if b.followed.is_none() && same_lead && plan.members.iter().any(|m| m.player.uuid == b.uuid && m.with_lead) {
+            b.followed = o.followed.clone();
+        }
     }
+    if new.lead_followed.is_none() && same_lead && !plan.lead_leaves && plan.lead_followed.is_none() {
+        new.lead_followed = old.lead_followed.clone();
+    }
+    if new.started.is_none() {
+        new.started = old.started.clone();
+    }
+    new
+}
+
+fn way_back_failed(r: &mut Report, e: impl std::fmt::Display) {
+    r.failed.push(msg!("scene-no-undo", why = e.to_string()));
+}
+
+/// Make the plan happen. `agreed` says the person allows a favourite that replaces the queue.
+pub fn run(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Report {
+    let mut r = Report { name: plan.scene.name.clone(), ..Report::default() };
+    // the way back is kept first: when it can't be kept, nothing is changed
+    let kept = locked_change(store, UNDO, || {
+        let old = store.load_scene_undo()?;
+        store.save_scene_undo(&carry(old.as_ref(), intended(&plan), &plan))?;
+        Ok(old)
+    });
+    let old = match kept {
+        Ok(old) => old,
+        Err(e) => {
+            way_back_failed(&mut r, e);
+            return r;
+        }
+    };
+    let mut did = nothing_done(&plan);
+    let mut changed = false;
+    apply(sp, &plan, agreed, &mut r, &mut did, &mut changed);
+    // what was really done replaces what was meant; a run that changed nothing leaves the step it found
+    let saved = locked_change(store, UNDO, || {
+        if changed {
+            store.save_scene_undo(&carry(old.as_ref(), did, &plan))
+        } else if let Some(o) = &old {
+            store.save_scene_undo(o)
+        } else {
+            store.clear_scene_undo();
+            Ok(())
+        }
+    });
+    if changed {
+        r.undoable = saved.is_ok();
+        // the scene is now the latest change of these rooms: an older step of a room would undo something else
+        for m in &plan.members {
+            store.clear_undo(&m.player.uuid);
+            store.clear_group_undo(&m.player.uuid);
+        }
+    }
+    r
+}
+
+/// The steps of a run, in order. `did` and `changed` say what really happened.
+fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, r: &mut Report, did: &mut Step, changed: &mut bool) {
+    let lead = plan.lead().player.clone();
+    let at = |did: &mut Step, uuid: &str| did.rooms.iter().position(|b| b.uuid == uuid);
     // 1. the volumes, before anything can play
     let mut stopped = false;
     let sets: Vec<&Member> = plan.members.iter().filter(|m| matches!(m.volume, Vol::Set { .. })).collect();
     for (i, m) in sets.iter().enumerate() {
         let Vol::Set { to, asked } = m.volume else { continue };
         let room = clean_text(&m.player.room);
-        let said = match sp.set_room_volume(&m.player, to) {
+        let set = sp.set_room_volume(&m.player, to);
+        if let (Ok(()), Some(was), Some(n)) = (&set, m.was, at(did, &m.player.uuid)) {
+            did.rooms[n].volume = Some((was, to));
+            *changed |= was != to;
+        }
+        let said = match set {
             Err(e) => Err(msg!("scene-failed-volume", room = room.as_str(), why = e.to_string())),
             // the speaker answers, and the level must be what we asked
             Ok(()) => match sp.room_volume(&m.player) {
@@ -492,7 +628,12 @@ pub fn run(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
             },
         };
         match said {
-            Ok(line) => r.done.push(line),
+            Ok(line) => {
+                r.done.push(line);
+                if m.muted {
+                    r.left.push(msg!("scene-left-muted", room = room.as_str()));
+                }
+            }
             Err(why) => {
                 stopped = true;
                 r.failed.push(why);
@@ -521,13 +662,25 @@ pub fn run(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
         if !steps.is_empty() {
             r.not_done.push(not_tried(&steps, msg!("scene-why-volumes", command = "sonostune undo")));
         }
-        return r;
+        return;
     }
     // 2. the sound: a room that fails is named, and the rest carries on
     if let Some(p) = &plan.profile {
         for m in plan.members.iter().filter(|m| !m.sound.is_empty()) {
             let room = clean_text(&m.player.room);
-            let bad: Vec<String> = m.sound.iter().filter_map(|&(s, v)| m.sp.write(s, v).err().map(|e| msg!("control-write-failed", name = s.name(), why = e.to_string()))).collect();
+            let mut bad: Vec<String> = Vec::new();
+            for &(s, v) in &m.sound {
+                match m.sp.write(s, v) {
+                    Ok(()) => {
+                        if let (Some(before), Some(n)) = (m.state.value(s), at(did, &m.player.uuid)) {
+                            did.rooms[n].sound.push((s, before.plain()));
+                            did.rooms[n].wrote.push((s, v.plain()));
+                            *changed |= before.plain() != v.plain();
+                        }
+                    }
+                    Err(e) => bad.push(msg!("control-write-failed", name = s.name(), why = e.to_string())),
+                }
+            }
             if bad.is_empty() {
                 r.done.push(msg!("scene-did-sound", room = room.as_str(), profile = p.as_str()));
             } else {
@@ -540,7 +693,11 @@ pub fn run(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
     if plan.members.len() > 1 {
         if plan.lead_leaves {
             match retry(|| sp.leave_room(&lead)) {
-                Ok(()) => r.done.push(msg!("scene-did-left", room = clean_text(&lead.room))),
+                Ok(()) => {
+                    did.lead_followed = plan.lead_followed.clone();
+                    *changed = true;
+                    r.done.push(msg!("scene-did-left", room = clean_text(&lead.room)));
+                }
                 Err(e) => {
                     group_ok = false;
                     r.failed.push(msg!("scene-failed-leave", room = clean_text(&lead.room), why = e.to_string()));
@@ -559,7 +716,13 @@ pub fn run(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
                     Err(e) => Err(e),
                 });
                 match joined {
-                    Ok(()) => r.done.push(msg!("scene-did-joined", room = room.as_str(), lead = clean_text(&lead.room))),
+                    Ok(()) => {
+                        if let Some(n) = at(did, &m.player.uuid) {
+                            did.rooms[n].followed = Some(m.follows.clone());
+                        }
+                        *changed = true;
+                        r.done.push(msg!("scene-did-joined", room = room.as_str(), lead = clean_text(&lead.room)));
+                    }
                     Err(e) => {
                         group_ok = false;
                         r.failed.push(msg!("scene-failed-join", room = room.as_str(), lead = clean_text(&lead.room), why = e.to_string()));
@@ -584,18 +747,14 @@ pub fn run(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
                 Ok(Started::Playing) => {
                     r.done.push(msg!("scene-did-started", title = title.as_str(), room = lead_room.as_str()));
                     r.started = Some(title.clone());
+                    did.started = Some(title);
+                    *changed = true;
                 }
                 Ok(Started::Replaces(_)) => r.asks = Some(msg!("scene-queue-asks", title = title.as_str(), room = lead_room.as_str(), flag = "--yes")),
                 Err(e) => r.failed.push(msg!("scene-failed-start", title = title.as_str(), room = lead_room.as_str(), why = e.to_string())),
             }
         }
     }
-    if r.started.is_some() && r.undoable {
-        let mut step = step;
-        step.started = r.started.clone();
-        let _ = store.save_scene_undo(&step);
-    }
-    r
 }
 
 /// Run a scene: the plan, then the steps. An error is a plan that does not hold (nothing changed); a report that is not
@@ -619,10 +778,18 @@ pub fn can_undo(store: &dyn Store, uuid: &str) -> bool {
 /// Put back what the last scene changed, in one step: the volumes, the sound and the groups, each room only when it is still
 /// as the scene left it. What played is not put back.
 pub fn undo(sp: &dyn Speaker, open: Open, store: &dyn Store) -> R<String> {
-    let step = store.load_scene_undo()?.ok_or_else(|| Coded::boxed(Code::NothingToUndo, msg!("control-nothing-to-undo", room = clean_text(&sp.player().room))))?;
+    let nothing = || Coded::boxed(Code::NothingToUndo, msg!("control-nothing-to-undo", room = clean_text(&sp.player().room)));
+    store.load_scene_undo()?.ok_or_else(nothing)?;
     let cant_see = || failed(msg!("scene-cant-see-rooms", room = clean_text(&sp.player().room)));
     let house = sp.layout_rooms().map_err(|_| cant_see())?;
     let find = |uuid: &str| house.iter().find(|p| p.uuid == uuid).cloned();
+    // the step is used up whatever comes of it: a second try would act on a house that has changed again. Taking it is one
+    // move under the lock, so two programs can't both put it back.
+    let step = locked_change(store, UNDO, || {
+        let step = store.load_scene_undo()?.ok_or_else(nothing)?;
+        store.clear_scene_undo();
+        Ok(step)
+    })?;
     let mut done: Vec<String> = Vec::new();
     let mut left: Vec<String> = Vec::new();
     let mut bad: Vec<String> = Vec::new();
@@ -719,8 +886,6 @@ pub fn undo(sp: &dyn Speaker, open: Open, store: &dyn Store) -> R<String> {
             }
         }
     }
-    // the step is used up whatever came of it: a second try would act on a house that has changed again
-    store.clear_scene_undo();
     let mut lines = vec![if bad.is_empty() { msg!("scene-undone", name = step.name.as_str()) } else { msg!("scene-undone-partly", name = step.name.as_str()) }];
     if done.is_empty() && bad.is_empty() && left.is_empty() {
         lines.push(format!("  {}", msg!("scene-undo-nothing")));
@@ -764,6 +929,7 @@ mod tests {
             let sp = Arc::new(FakeSpeaker::with_player(k.clone()));
             let (living, office) = (Arc::new(FakeSpeaker::with_player(l.clone())), Arc::new(FakeSpeaker::with_player(o.clone())));
             // the other rooms play music, not the TV
+            sp.plays_session("x-rincon-queue:RINCON_K#0");
             living.plays_session("x-rincon-queue:RINCON_L#0");
             office.plays_session("x-rincon-queue:RINCON_O#0");
             sp.set_layout_rooms(vec![k.clone(), l.clone(), o.clone()]);
@@ -1104,15 +1270,16 @@ mod tests {
     }
 
     #[test]
-    fn when_the_undo_step_cannot_be_kept_the_run_says_so() {
+    fn when_the_undo_step_cannot_be_kept_nothing_is_changed() {
         let h = House::new();
         h.dinner(None, None);
         h.store.fail_scene_undo_saves.store(true, Ordering::SeqCst);
         let r = h.run();
-        assert!(r.ok(), "{}", r.text());
+        assert!(!r.ok(), "{}", r.text());
         assert!(!r.undoable);
-        assert!(r.no_undo.is_some());
-        assert!(h.store.load_scene_undo().unwrap().is_none());
+        assert!(r.failed.iter().any(|f| f.contains("Nothing was changed")), "{}", r.text());
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
+        assert_eq!(h.lead_of(&h.l), "RINCON_L");
     }
 
     #[test]
@@ -1200,5 +1367,172 @@ mod tests {
     fn run_named_reports_a_scene_that_does_not_exist() {
         let h = House::new();
         assert!(run_named(&h.sp, &h.open(), &h.store, "Nope", false, false).is_err());
+    }
+
+    // review round 1
+
+    fn playlist(h: &House) {
+        let list = Entry { id: "SQ:1".into(), title: "Playlist".into(), uri: "file:///jukebox/1.m3u".into(), meta: "<DIDL-Lite/>".into(), kind: Kind::Playlist, ..Default::default() };
+        h.sp.put_library(favourites::FAVOURITES, vec![list]);
+        h.sp.add_item_to_queue(&crate::domain::Media { uri: "x-file-cifs://a".into(), meta: String::new() }).unwrap();
+    }
+
+    #[test]
+    fn running_a_scene_twice_still_undoes_back_to_before_the_first_run() {
+        let h = House::new();
+        h.dinner(Some("Music"), None);
+        assert!(h.run().ok());
+        assert!(h.run().ok());
+        h.undo().unwrap();
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
+        assert_eq!(h.living.read().unwrap().sub, 4);
+        assert_eq!(h.sp.read().unwrap().sub, 4);
+        assert_eq!(h.lead_of(&h.l), "RINCON_L");
+    }
+
+    #[test]
+    fn asking_and_then_running_with_yes_still_undoes_back_to_before_the_first_run() {
+        let h = House::new();
+        h.dinner(None, Some("Playlist"));
+        playlist(&h);
+        assert!(h.run().asks.is_some());
+        let again = run(&h.sp, &h.store, h.plan(false).unwrap(), true);
+        assert!(again.ok(), "{}", again.text());
+        assert!(again.started.is_some(), "{}", again.text());
+        let said = h.undo().unwrap();
+        assert!(!said.contains("Nothing needed to change"), "{said}");
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
+        assert_eq!(h.lead_of(&h.l), "RINCON_L");
+    }
+
+    #[test]
+    fn a_room_changed_by_hand_between_two_runs_is_put_back_to_the_value_of_then() {
+        let h = House::new();
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        h.sp.set_room_volume(&h.l, 40).unwrap();
+        assert!(h.run().ok());
+        h.undo().unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10, "the Kitchen goes back to before the first run");
+        assert_eq!(h.sp.volume_of("RINCON_L"), 40, "the Living Room goes back to where it was before the second run");
+    }
+
+    #[test]
+    fn a_different_scene_writes_its_own_step() {
+        let h = House::new();
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        let mut all = h.store.load_scenes().unwrap();
+        all.push(Scene { name: "Late".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(5) }], profile: None, favourite: None });
+        h.store.save_scenes(&all).unwrap();
+        assert!(run(&h.sp, &h.store, plan(&h.sp, &h.open(), &h.store, "Late", false).unwrap(), false).ok());
+        assert_eq!(h.store.load_scene_undo().unwrap().unwrap().name, "Late");
+        h.undo().unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 20, "back to where Dinner left it");
+    }
+
+    #[test]
+    fn a_run_that_changes_nothing_keeps_the_step_of_before() {
+        let h = House::new();
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        // a scene that asks for what the house already is
+        let mut all = h.store.load_scenes().unwrap();
+        all.push(Scene { name: "Same".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }], profile: None, favourite: None });
+        h.store.save_scenes(&all).unwrap();
+        let r = run(&h.sp, &h.store, plan(&h.sp, &h.open(), &h.store, "Same", false).unwrap(), false);
+        assert!(!r.undoable, "{}", r.text());
+        assert_eq!(h.store.load_scene_undo().unwrap().unwrap().name, "Dinner");
+        h.undo().unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10);
+    }
+
+    #[test]
+    fn a_lead_that_leads_rooms_outside_the_scene_is_refused_and_they_are_named() {
+        let h = House::new();
+        h.dinner(None, Some("Jazz"));
+        h.sp.group_at(&h.k, &[(&h.k, 10), (&h.o, 30)]);
+        h.sp.set_layout_rooms(vec![h.k.clone(), h.l.clone(), h.o.clone()]);
+        for anyway in [false, true] {
+            let e = h.plan(anyway).err().unwrap();
+            assert!(e.to_string().contains("Office") && e.to_string().contains("ungroup"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_lead_that_shows_the_tv_keeps_it_unless_the_person_says_so() {
+        let h = House::new();
+        h.dinner(None, Some("Jazz"));
+        h.sp.put_library(favourites::FAVOURITES, vec![jazz()]);
+        h.sp.plays_session(&h.k.tv_uri());
+        let e = h.plan(false).err().unwrap();
+        assert!(e.to_string().contains("Kitchen") && e.to_string().contains("--anyway"), "{e}");
+        assert!(h.plan(true).is_ok());
+        // without a favourite the TV sound is not replaced
+        h.dinner(None, None);
+        assert!(h.plan(false).is_ok());
+    }
+
+    #[test]
+    fn a_room_that_never_joined_is_not_said_to_have_moved() {
+        let h = House::new();
+        h.dinner(None, Some("Jazz"));
+        h.sp.put_library(favourites::FAVOURITES, vec![jazz()]);
+        h.sp.fail_join(true);
+        assert!(!h.run().ok());
+        let said = h.undo().unwrap();
+        assert!(!said.contains("another group") && !said.contains("is back where it was"), "{said}");
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
+    }
+
+    #[test]
+    fn undo_leaves_a_room_that_somebody_regrouped_since() {
+        let h = House::new();
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        h.sp.group_at(&h.o, &[(&h.o, 30), (&h.l, 25)]);
+        h.sp.set_layout_rooms(vec![h.k.clone(), h.l.clone(), h.o.clone()]);
+        let said = h.undo().unwrap();
+        assert_eq!(h.lead_of(&h.l), "RINCON_O", "it stays where somebody put it");
+        assert!(said.contains("another group"), "{said}");
+    }
+
+    #[test]
+    fn a_run_whose_first_change_fails_keeps_the_older_steps_of_its_rooms() {
+        let h = House::new();
+        h.dinner(None, None);
+        h.store.save_undo_marked("RINCON_L", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        h.sp.fail_volume_of("RINCON_K");
+        assert!(!h.run().ok());
+        assert!(h.store.load_undo("RINCON_L").unwrap().is_some());
+        assert!(h.store.load_scene_undo().unwrap().is_none(), "nothing changed, so there is no step");
+    }
+
+    #[test]
+    fn the_plan_says_when_a_playing_room_gets_louder_at_once_and_a_muted_room_stays_muted() {
+        let h = House::new();
+        h.dinner(None, None);
+        let text = h.plan(false).unwrap().text();
+        assert!(text.contains("at once") && text.contains("Living Room"), "{text}");
+        // a room that is not playing is not named
+        h.living.stop_playing();
+        assert!(!h.plan(false).unwrap().text().contains("Living Room already plays"), "{}", h.plan(false).unwrap().text());
+        // a muted room stays muted
+        h.living.set_room_mute(&h.l, true).unwrap();
+        let plan = h.plan(false).unwrap();
+        assert!(plan.text().contains("muted"), "{}", plan.text());
+        let r = run(&h.sp, &h.store, plan, false);
+        assert!(r.left.iter().any(|l| l.contains("muted")), "{}", r.text());
+        assert!(h.living.muted("RINCON_L"));
+    }
+
+    #[test]
+    fn a_full_list_leaves_no_profile_behind_when_sound_is_saved() {
+        let h = House::new();
+        let many: Vec<Scene> = (0..scene::MAX_SCENES).map(|i| Scene { name: format!("S{i}"), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(5) }], profile: None, favourite: None }).collect();
+        h.store.save_scenes(&many).unwrap();
+        let keep = Keep { sound: true, ..Keep::default() };
+        assert!(save(&h.sp, &h.open(), &h.store, "Extra", &keep).is_err());
+        assert!(!h.store.saved_profiles().iter().any(|p| p == "Extra"));
     }
 }
