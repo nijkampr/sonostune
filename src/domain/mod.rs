@@ -20,6 +20,7 @@ pub mod alarm;
 pub mod format;
 pub mod library;
 pub mod musicserver;
+pub mod speakerlib;
 pub mod note;
 pub mod left;
 pub mod link;

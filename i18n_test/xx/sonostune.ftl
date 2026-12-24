@@ -528,7 +528,7 @@ window-section-music = xx: music server
 window-music-on-network = xx: on your network
 window-music-working = xx: working on it
 window-music-looking = xx: looking for music servers
-window-music-explain = xx: a music server on your network, such as a NAS (a storage box) or a computer sharing its music, with media sharing turned on.
+window-music-explain = xx: a music server on your network, such as a NAS (a storage box) or a computer sharing its music, with media sharing turned on. The music library you set up in the Sonos app shows here too, when the speaker has one.
 window-open = xx: open
 # { $title } is the name of a music server or a folder.
 window-open-tip = xx: Look inside { $title }.
@@ -536,6 +536,9 @@ window-open-tip = xx: Look inside { $title }.
 window-music-look-again = xx: look again
 window-music-look = xx: look for servers
 window-music-look-tip = xx: Searches the network. This takes a few seconds.
+window-music-search = xx: search
+window-music-search-hint = xx: words to look for
+window-music-search-tip = xx: Looks in this list for names with these words in them.
 window-music-back = xx: back
 window-music-servers = xx: servers
 window-music-reading-folder = xx: reading the folder
@@ -2066,6 +2069,62 @@ library-queue-emptied = xx: The queue in { $room } was emptied, but "{ $title }"
 # { $title } is the name of a folder. { $room } is a room name. { $why } is a whole sentence about what went wrong.
 library-add-partial = xx: Not every song of "{ $title }" went into the queue in { $room }: { $why } Some may have been added, so check the queue in the Sonos app.
 
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-artists = xx: Artists
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-album-artists = xx: Album artists
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-albums = xx: Albums
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-genres = xx: Genres
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-composers = xx: Composers
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-tracks = xx: Songs
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-playlists = xx: Playlists
+
+# { $room } is a room name. The name the music library of a speaker gets in the list next to music servers; people can pick it by a part of it.
+speakerlib-name = xx: Sonos library on { $room }
+
+# { $room } is a room name.
+speakerlib-missing = xx: { $room } has no music library set up. To add one, open the Sonos app, go to Settings, then System, then Music Library, and add the folder that holds your music.
+
+# { $room } is a room name.
+speakerlib-updating = xx: { $room } is still reading its music library, so the lists can be short for now. Try again in a few minutes.
+
+# { $command } is a command to type.
+speakerlib-search-here = xx: Searching works inside one group, such as Albums, not at the top. Open a group first, for example: { $command }
+
+# { $command } is a command to type.
+speakerlib-search-empty = xx: Say what to look for, for example: { $command }
+
+speakerlib-search-long = xx: That search is too long. Use fewer words.
+
+# { $command } is a command to type.
+speakerlib-search-again = xx: This is already a list of search results. Search from the group instead, for example: { $command }
+
+# { $server } is the name of a music server.
+speakerlib-no-search = xx: { $server } can't be searched from here. Open a folder and pick from the list.
+
+# { $folder } is the name of a folder. { $words } is what was searched for.
+speakerlib-search-title = xx: { $folder }: results for "{ $words }"
+
+# { $title } is the name of a group of the music library. { $command } is a command to type.
+speakerlib-too-much = xx: "{ $title }" is the whole list, far too much to play at once. Open it and pick one thing, or search it, for example: { $command }
+
+# { $title } is the name of a folder. { $room } is a room name.
+library-done-replaced-whole = xx: Put "{ $title }" in the queue in { $room } and started it.
+
+# { $title } is the name of a folder. { $room } is a room name.
+library-done-added-whole = xx: Added "{ $title }" to the end of the queue in { $room }. What plays carries on.
+
 playback-cant-reach = xx: Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.
 
 # { $length } is a length of time, for example 3:45.
@@ -2951,6 +3010,9 @@ kind-playlist = xx: playlist
 kind-genre = xx: genre
 
 # What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-composer = xx: composer
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
 kind-folder = xx: folder
 
 # What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
@@ -2977,6 +3039,9 @@ cli-music-or-add = xx: Or put it at the end of the queue: use --add instead of -
 # { $title } is the name of a folder.
 cli-music-empty = xx: { $title } is empty.
 
+# { $title } is the name of a search result list that has no results.
+cli-music-search-none = xx: Nothing found in { $title }. Try other words.
+
 # { $count } is a whole number.
 cli-items-count = { $count ->
     [one] xx: { $count } item
@@ -2985,6 +3050,15 @@ cli-items-count = { $count ->
 
 # { $shown } and { $total } are whole numbers.
 cli-music-truncated = xx: Showing the first { $shown } of { $total }.
+
+# { $command } is a command to type.
+cli-music-try-search = xx: There are more than we read. To find one thing, search the list, for example: { $command }
+
+# { $command } is a command to type.
+cli-music-search-open = xx: Open one by its id: { $command }
+
+# { $command } is a command to type.
+cli-music-search-play = xx: Play the first one with: { $command }
 
 # { $count } is a whole number.
 cli-music-skipped = xx: Left out: { $count ->

@@ -228,6 +228,33 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             println!("  {}", msg!("demo-measure-note"));
             println!();
         }
+        Cmd::More(MoreCmd::Library { server, path, id, search, play, add, yes }) => {
+            if json {
+                if play || add {
+                    return Err(not_here());
+                }
+                let src = WithSpeaker::new(&UpnpServers, Some(crate::adapters::speakerlib::opener(sp.player().clone())), &clean_text(&sp.player().room));
+                let list = library_servers(&src)?;
+                let Some(query) = server else {
+                    say_line(&mark_json(&json::music_servers(&list, src.note().as_deref())));
+                    return Ok(());
+                };
+                let server = music::pick_server(&list, &query)?;
+                let ms = src.open(server);
+                let view = match &search {
+                    Some(words) => music::look_for(&*ms, path.as_deref(), id.as_deref(), words)?,
+                    None => music::look(&*ms, path.as_deref(), id.as_deref())?,
+                };
+                say_line(&mark_json(&json::music_listing(server, &view, search.as_deref())));
+                return Ok(());
+            }
+            let src = WithSpeaker::new(&UpnpServers, Some(crate::adapters::speakerlib::opener(sp.player().clone())), &clean_text(&sp.player().room));
+            let put_on = |go: &mut dyn FnMut(&dyn QueueSpeaker, &Lead) -> R<()>| -> R<()> {
+                let lead = crate::app::leader::lead(&DemoNetwork, sp)?;
+                go(sp, &lead)
+            };
+            library_flow(&src, server, path, id, search, play, add, yes, &put_on)?;
+        }
         _ => return Err(not_here()),
     }
     Ok(())

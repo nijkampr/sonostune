@@ -4,6 +4,12 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### The library in Sonos
+
+- **The music library you set up in the Sonos app shows up in `library`,** first in the list, as **Sonos library on** your room, and in the music section of the window. Browse artists, album artists, albums, genres, composers, songs and playlists, in pages, and play an album, an artist or a song now or add it to the queue. Groups, the volume ceiling, Undo and the question before a queue is replaced work as for any other music. More in [Playing music](docs/music.md#the-music-library-you-set-up-in-sonos).
+- **`library SERVER GROUP --search WORDS`** looks inside one group, and the window has a search box and a small cover on each row. Long lists say when they are cut. With no library set up it is not listed, and the command line says so in one sentence. `--json` has the new fields `note` and `search`, and the kind `composer` ([scripts](docs/scripts.md)). `sonostune --demo library` has a small made-up library.
+- **Not tried on a real speaker yet.** It is tested against fake answers only.
+
 ### The small remote
 
 - **A small icon in the menu bar on a Mac, and in the tray on Windows and Linux.** `sonostune tray` shows what plays in the room, and has play or pause, louder and softer, your profiles, a choice of room when you have more than one, and a button that opens the window. It works with the window closed. Close it from its menu and nothing changes: the music and the rules carry on. More in [The small remote](docs/tray.md).

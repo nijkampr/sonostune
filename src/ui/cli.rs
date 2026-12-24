@@ -18,6 +18,7 @@ use crate::adapters::voice::SystemVoice;
 use crate::adapters::web::WebLinks;
 use crate::app::library::{self as music, Started as MusicStarted, Target};
 use crate::app::ports::{QueueSpeaker, Servers};
+use crate::app::speakerlib::WithSpeaker;
 use crate::domain::musicserver::{self, Node, Server};
 use crate::app::coded::{code_of, Code, Coded};
 use crate::app::session::CantPutBack;

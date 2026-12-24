@@ -570,7 +570,7 @@ pub(super) enum MoreCmd {
         action: Option<AlarmCmd>,
     },
 
-    /// Browse a music server on your network, such as a NAS (a storage box) or a computer sharing its music, and play from it. On its own, lists the servers it finds
+    /// Browse a music server on your network, such as a NAS (a storage box) or a computer sharing its music, and play from it. Also the music library set up in the Sonos app, when the speaker has one. On its own, lists what it finds
     #[command(alias = "nas")]
     Library {
         /// The server, by its number or its name (see: sonostune library)
@@ -580,6 +580,9 @@ pub(super) enum MoreCmd {
         /// A folder by its own id (--json shows them) instead of a path
         #[arg(long, value_name = "ID", conflicts_with = "path")]
         id: Option<String>,
+        /// Look for names with these words in them, in a group of the speaker's own library (Albums, Artists, Songs, ...). Works only there
+        #[arg(long, value_name = "WORDS", requires = "server", conflicts_with_all = ["play", "add"])]
+        search: Option<String>,
         /// Play it now: an album or folder replaces the queue (and asks first when the queue holds songs), one song plays on its own
         #[arg(long, requires = "server", conflicts_with = "add")]
         play: bool,

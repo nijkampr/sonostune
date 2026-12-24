@@ -259,7 +259,7 @@ fn the_servers_are_numbered_with_a_hint_and_a_folder_shows_its_songs_with_how_to
     let s = FakeMediaServer::new("Living room NAS");
     let t = servers_table(&[s.info()]);
     assert!(t.contains("1  Living room NAS  192.0.2.50:8200") && t.contains("sonostune library 1") && t.contains("sonostune library \"Living room NAS\""), "{t}");
-    s.put("0", vec![Node::Folder(Folder { id: "a".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17) }), Node::Track(Track { id: "t".into(), title: "Loose".into(), artist: "X".into(), duration: Some(Duration::from_secs(201)), ..Default::default() })]);
+    s.put("0", vec![Node::Folder(Folder { id: "a".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17), art: None }), Node::Track(Track { id: "t".into(), title: "Loose".into(), artist: "X".into(), duration: Some(Duration::from_secs(201)), ..Default::default() })]);
     let top = music::look(&s, None, None).unwrap();
     let t = music_table(&s.info(), "", &top);
     assert!(t.contains("1  album  Abbey Road  17 items") && t.contains("2  song   Loose") && t.contains("X  3:21"), "{t}");
@@ -282,6 +282,34 @@ fn a_library_command_reads_its_flags() {
     assert!(p(&["library", "--play"]).is_err(), "play needs a server");
     assert!(p(&["library", "nas", "--yes"]).is_err(), "--yes belongs to --play");
     assert!(p(&["library", "nas", "Music", "--id", "5"]).is_err());
+    assert!(p(&["library", "1", "Albums", "--search", "abbey road"]).is_ok());
+    assert!(p(&["library", "1", "Albums", "--search", "abbey", "--play"]).is_err(), "a search lists, it does not play");
+    assert!(p(&["library", "1", "Albums", "--search", "abbey", "--add"]).is_err());
+    assert!(p(&["library", "--search", "abbey"]).is_err(), "a search needs a server");
+}
+
+#[test]
+fn the_speakers_own_library_shows_search_hints_and_says_when_nothing_was_found() {
+    use crate::domain::musicserver::{Folder, FolderKind};
+    use crate::app::fakes::FakeMediaServer;
+    let server = crate::domain::musicserver::Server { name: "Sonos library on Den".into(), address: "192.0.2.10:1400".into(), id: "sonos-library:RINCON_1".into(), control: "/MediaServer/ContentDirectory/Control".into(), service: "urn:schemas-upnp-org:service:ContentDirectory:1".into() };
+    let album = |id: &str, title: &str| Node::Folder(Folder { id: id.into(), title: title.into(), kind: FolderKind::Album, count: Some(4), art: None });
+    // a plain list: numbered, with a path
+    let view = music::View::Folder { id: "A:ALBUM".into(), title: "Albums".into(), children: music::Children { nodes: vec![album("A:ALBUM/Blue", "Blue")], total: 9000, truncated: true, ..Default::default() } };
+    let t = music_table(&server, "Albums", &view);
+    assert!(t.contains("--search"), "a cut list says how to narrow it: {t}");
+    // a search result: opened by id, not by number
+    let view = music::View::Folder { id: "A:ALBUM:blue".into(), title: "Albums: results for \"blue\"".into(), children: music::Children { nodes: vec![album("A:ALBUM/Blue", "Blue")], total: 1, ..Default::default() } };
+    let t = music_table(&server, "Albums", &view);
+    assert!(t.contains("--id A:ALBUM/Blue") && t.contains("--id A:ALBUM/Blue --play"), "{t}");
+    // nothing found
+    let view = music::View::Folder { id: "A:ALBUM:zzz".into(), title: "Albums".into(), children: music::Children::default() };
+    let t = music_table(&server, "Albums", &view);
+    assert!(t.contains("Nothing found in Albums") && !t.contains("is empty"), "{t}");
+    // an empty folder of an ordinary server still says it is empty
+    let view = music::View::Folder { id: "x".into(), title: "Music".into(), children: music::Children::default() };
+    let other = FakeMediaServer::new("NAS").info();
+    assert!(music_table(&other, "Music", &view).contains("Music is empty"));
 }
 
 #[test]

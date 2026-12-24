@@ -26,8 +26,8 @@ const SEARCH: &str = "urn:schemas-upnp-org:device:MediaServer:1";
 /// The most servers we ask for a description.
 const MOST_SERVERS: usize = 12;
 /// The longest name, id or address we keep (characters).
-const LONGEST: usize = 256;
-const LONGEST_URL: usize = 2048;
+pub(super) const LONGEST: usize = 256;
+pub(super) const LONGEST_URL: usize = 2048;
 
 pub struct UpnpServers;
 
@@ -243,7 +243,7 @@ pub fn browse_args(id: &str, start: usize, count: usize) -> String {
 }
 
 /// An answer of the server that says no, in words for a person. Not being able to reach it stays as it is.
-fn said_no(name: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+pub(super) fn said_no(name: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     let Some(s) = soap_error(e.as_ref()) else { return e };
     let words = match s.upnp {
         Some(701) => msg!("server-gone", name = name),
@@ -292,7 +292,7 @@ fn node(block: &str, mine: &dyn Fn(&str) -> bool) -> Result<Node, Skip> {
             c if c.contains("genre") => FolderKind::Genre,
             _ => FolderKind::Folder,
         };
-        return Ok(Node::Folder(Folder { id, title, kind, count: attr(open, "childCount").and_then(|c| c.trim().parse().ok()) }));
+        return Ok(Node::Folder(Folder { id, title, kind, count: attr(open, "childCount").and_then(|c| c.trim().parse().ok()), art: None }));
     }
     if !(class.is_empty() || class == "object.item" || class.starts_with("object.item.audioItem")) {
         return Err(Skip::Other);
@@ -313,6 +313,7 @@ fn node(block: &str, mine: &dyn Fn(&str) -> bool) -> Result<Node, Skip> {
         uri,
         protocol,
         meta: String::new(),
+        art: None,
     };
     t.meta = didl_music(&t);
     Ok(Node::Track(t))

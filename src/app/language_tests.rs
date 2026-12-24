@@ -635,6 +635,43 @@ fn the_music_library_says_what_it_did_in_the_language() {
 }
 
 #[test]
+fn the_speakers_own_library_says_what_it_did_in_the_language() {
+    use crate::adapters::speakerlib::DemoLibrary;
+    use crate::app::fakes::FakeServers;
+    use crate::app::library::{look_for, pick_server, prepare, servers, start, Started, Target};
+    use crate::app::queue::Mode;
+    use crate::app::ports::Servers;
+    use crate::app::speakerlib::WithSpeaker;
+    use std::sync::Arc;
+    let player = FakeSpeaker::new().player().clone();
+    in_language("xx", || {
+        let p = player.clone();
+        let net = FakeServers::default();
+        let src = WithSpeaker::new(&net, Some(Arc::new(move || Box::new(DemoLibrary::new(p.clone())) as Box<dyn crate::app::ports::MediaServer>)), "Den");
+        let list = servers(&src).unwrap();
+        assert!(marked(&list[0].name), "{}", list[0].name);
+        let ms = src.open(&list[0]);
+        let top = look_for(&*ms, None, Some("0"), "x").unwrap_err().to_string();
+        assert!(marked(&top), "searching at the top: {top}");
+        let none = look_for(&*ms, None, Some("A:ALBUM"), "").unwrap_err().to_string();
+        assert!(marked(&none), "{none}");
+        let long = look_for(&*ms, None, Some("A:ALBUM"), &"x".repeat(500)).unwrap_err().to_string();
+        assert!(marked(&long), "{long}");
+        let crate::app::library::View::Folder { title, .. } = look_for(&*ms, None, Some("A:ALBUM"), "harbour").unwrap() else { panic!("a folder") };
+        assert!(marked(&title), "{title}");
+        let big = prepare(&*ms, Target::Folder { id: "A:ALBUM".into(), title: "Albums".into() }).unwrap_err().to_string();
+        assert!(marked(&big), "too much at once: {big}");
+        let what = prepare(&*ms, Target::Folder { id: "A:ALBUM/Harbour%20Lights".into(), title: "Harbour Lights".into() }).unwrap();
+        let sp = FakeSpeaker::new();
+        let Started::Done(done) = start(&sp, &what, Mode::Replace, true).unwrap() else { panic!("asked") };
+        assert!(marked(&done.words()), "{}", done.words());
+        let Started::Done(done) = start(&sp, &what, Mode::Add, true).unwrap() else { panic!("asked") };
+        assert!(marked(&done.words()), "{}", done.words());
+        assert!(pick_server(&list, "nope").is_err());
+    });
+}
+
+#[test]
 fn loading_a_queue_and_playing_a_list_speak_the_language() {
     use crate::app::fakes::{FakeHost, FakeTags};
     use crate::app::playlist::{Ending, Step};

@@ -8,7 +8,7 @@
 use super::ports::{MediaServer, QueueSpeaker, SaidNo, Servers};
 use super::queue::{self, Mode, Replacing};
 use crate::domain::library::pick_by;
-use crate::domain::musicserver::{self, elsewhere_note, Node, Server, Track};
+use crate::domain::musicserver::{self, elsewhere_note, Node, Server, Track, Whole};
 use crate::domain::now::clean_text;
 use crate::domain::Media;
 use crate::i18n::msg;
@@ -67,9 +67,19 @@ pub struct Children {
     pub truncated: bool,
 }
 
-/// Everything in folder `id` ("0" is the top), a page at a time, in the server's own order.
+/// Everything in folder `id` ("0" is the top), a page at a time, in the server's own order. A folder that is too big
+/// or too slow to read in `LIST_LIMIT` is cut there and said to be (`truncated`), with what was read so far.
 pub fn children(ms: &dyn MediaServer, id: &str) -> R<Children> {
-    children_until(ms, id, None)
+    children_within(ms, id, LIST_LIMIT)
+}
+
+/// The most time reading one list may take before it is cut.
+const LIST_LIMIT: Duration = Duration::from_secs(30);
+
+/// `children` with its own time limit: after the first page, a list that takes longer is cut and flagged.
+pub fn children_within(ms: &dyn MediaServer, id: &str, limit: Duration) -> R<Children> {
+    let until = Instant::now() + limit;
+    children_page(ms, id, until, true)
 }
 
 /// The most time collecting the songs of one folder may take (many folders and pages, on a slow NAS).
@@ -79,14 +89,21 @@ fn took_too_long(ms: &dyn MediaServer) -> Box<dyn std::error::Error + Send + Syn
     msg!("library-took-too-long", server = clean_text(&ms.server().name)).into()
 }
 
-/// `children`, giving up with a sentence once `until` has passed (checked before each page).
-fn children_until(ms: &dyn MediaServer, id: &str, until: Option<Instant>) -> R<Children> {
+/// The pages of one folder. When time runs out: an error (`soft` off), or the end of the list with `truncated` (`soft`
+/// on, once there is a first page to show).
+fn children_page(ms: &dyn MediaServer, id: &str, until: Instant, soft: bool) -> R<Children> {
     let mut out = Children::default();
     let mut start = 0;
     let mut first: Option<String> = None;
     loop {
-        if until.is_some_and(|u| Instant::now() >= u) {
-            return Err(took_too_long(ms));
+        if Instant::now() >= until {
+            if soft && start > 0 {
+                out.truncated = true;
+                break;
+            }
+            if !soft {
+                return Err(took_too_long(ms));
+            }
         }
         let page = ms.browse(id, start, PAGE).map_err(|e| failed(ms.server(), e))?;
         // a server that ignores where the page starts would hand us the same page again and again
@@ -151,16 +168,51 @@ pub enum View {
     Song(Track),
 }
 
+/// What a folder is called when we only have its id: the name of a group of the speaker's library, else the id.
+fn title_of_id(id: &str) -> String {
+    crate::domain::speakerlib::Category::of(id).map(|c| c.shown()).unwrap_or_else(|| id.to_string())
+}
+
 /// Look where a path (or a folder id) leads.
 pub fn look(ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>) -> R<View> {
     let target = match id {
-        Some(id) => Target::Folder { id: id.to_string(), title: id.to_string() },
+        Some(id) => Target::Folder { id: id.to_string(), title: title_of_id(id) },
         None => resolve(ms, path.unwrap_or(""))?,
     };
     Ok(match target {
         Target::Track(t) => View::Song(t),
         Target::Folder { id, title } => View::Folder { children: children(ms, &id)?, id, title },
     })
+}
+
+/// Look in a folder (a path or an id, the top when neither) for the things whose names have `words` in them, for a
+/// server that can search (a speaker's own library). The answer is a folder of its own: the results, in the server's order.
+pub fn look_for(ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>, words: &str) -> R<View> {
+    let name = clean_text(&ms.server().name);
+    let example = |what: &str| format!("sonostune library {} Albums --search {what}", if name.contains(' ') { format!("\"{name}\"") } else { name.clone() });
+    let (folder, title) = match id {
+        Some(id) => (id.to_string(), title_of_id(id)),
+        None => match resolve(ms, path.unwrap_or(""))? {
+            Target::Folder { id, title } => (id, title),
+            Target::Track(_) => return Err(msg!("speakerlib-search-here", command = example("abbey")).into()),
+        },
+    };
+    let found = match ms.search_id(&folder, words) {
+        None => return Err(msg!("speakerlib-no-search", server = name.as_str()).into()),
+        Some(Ok(search)) => search,
+        Some(Err(why)) => {
+            use crate::domain::speakerlib::Cant;
+            return Err(match why {
+                Cant::Empty => msg!("speakerlib-search-empty", command = example("abbey")),
+                Cant::TooLong => msg!("speakerlib-search-long"),
+                Cant::NotHere => msg!("speakerlib-search-here", command = example("abbey")),
+                Cant::AlreadySearch => msg!("speakerlib-search-again", command = example("abbey")),
+            }
+            .into());
+        }
+    };
+    let title = msg!("speakerlib-search-title", folder = title.as_str(), words = clean_text(words));
+    Ok(View::Folder { children: children(ms, &found)?, id: found, title })
 }
 
 /// The songs below a folder, in order, ready to play.
@@ -190,7 +242,7 @@ pub fn songs_within(ms: &dyn MediaServer, folder: &str, limit: Duration) -> R<So
 }
 
 fn walk(ms: &dyn MediaServer, id: &str, depth: usize, out: &mut Songs, opened: &mut usize, until: Instant) -> R<()> {
-    let kids = children_until(ms, id, Some(until))?;
+    let kids = children_page(ms, id, until, false)?;
     out.left_out += kids.skipped;
     out.elsewhere += kids.elsewhere;
     out.more |= kids.truncated;
@@ -224,13 +276,20 @@ pub struct Playable {
     pub from: String,
     /// What to say when songs were left out for their addresses (see `elsewhere_note`).
     pub elsewhere: Option<String>,
+    /// The whole folder as one thing to queue, when the server hands it over (a speaker's own library): then `tracks`
+    /// is empty and the speaker opens the folder itself.
+    pub whole: Option<Whole>,
 }
 
 pub fn prepare(ms: &dyn MediaServer, target: Target) -> R<Playable> {
     let from = clean_text(&ms.server().name);
     match target {
-        Target::Track(t) => Ok(Playable { title: clean_text(&t.title), tracks: vec![t], one: true, left_out: 0, more: false, from, elsewhere: None }),
+        Target::Track(t) => Ok(Playable { title: clean_text(&t.title), tracks: vec![t], one: true, left_out: 0, more: false, from, elsewhere: None, whole: None }),
         Target::Folder { id, title } => {
+            if let Some(whole) = ms.whole(&id)? {
+                let title = if title == id { clean_text(&whole.title) } else { title };
+                return Ok(Playable { title, tracks: Vec::new(), one: false, left_out: 0, more: false, from, elsewhere: None, whole: Some(whole) });
+            }
             let s = songs(ms, &id)?;
             let elsewhere = (s.elsewhere > 0).then(|| elsewhere_note(s.elsewhere, ms.server()));
             if s.tracks.is_empty() {
@@ -241,7 +300,7 @@ pub fn prepare(ms: &dyn MediaServer, target: Target) -> R<Playable> {
                 }
                 .into());
             }
-            Ok(Playable { title, tracks: s.tracks, one: false, left_out: s.left_out, more: s.more, from, elsewhere })
+            Ok(Playable { title, tracks: s.tracks, one: false, left_out: s.left_out, more: s.more, from, elsewhere, whole: None })
         }
     }
 }
@@ -267,6 +326,8 @@ pub struct Done {
     pub more: bool,
     pub from: String,
     pub elsewhere: Option<String>,
+    /// The speaker opened a whole folder itself: there is no count of songs to say.
+    pub whole: bool,
 }
 
 impl Done {
@@ -274,6 +335,8 @@ impl Done {
     pub fn words(&self) -> String {
         let (title, room, count) = (clean_text(&self.title), self.room.as_str(), self.tracks as i64);
         let mut s = match (self.direct, self.mode) {
+            (false, Mode::Replace) if self.whole => msg!("library-done-replaced-whole", title = title, room = room),
+            (false, Mode::Add) if self.whole => msg!("library-done-added-whole", title = title, room = room),
             (true, _) => msg!("library-done-playing", title = title, room = room),
             (false, Mode::Replace) => msg!("library-done-replaced", count = count, title = title, room = room),
             (false, Mode::Add) => msg!("library-done-added", count = count, title = title, room = room),
@@ -307,7 +370,7 @@ fn sentence<E: std::fmt::Display + ?Sized>(e: &E) -> String {
 pub fn start(sp: &dyn QueueSpeaker, what: &Playable, mode: Mode, agreed: bool) -> R<Started> {
     let room = sp.player().room.clone();
     let name = clean_text(&what.title);
-    let done = |direct| Done { room: room.clone(), title: what.title.clone(), tracks: what.tracks.len(), mode, direct, left_out: what.left_out, more: what.more, from: what.from.clone(), elsewhere: what.elsewhere.clone() };
+    let done = |direct| Done { room: room.clone(), title: what.title.clone(), tracks: what.tracks.len(), mode, direct, left_out: what.left_out, more: what.more, from: what.from.clone(), elsewhere: what.elsewhere.clone(), whole: what.whole.is_some() };
     if what.one && mode == Mode::Replace {
         // an answer of no from the speaker: the usual advice (sign in to a music service) doesn't fit a music server
         sp.play_media(&media(&what.tracks[0])).map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
@@ -322,7 +385,12 @@ pub fn start(sp: &dyn QueueSpeaker, what: &Playable, mode: Mode, agreed: bool) -
     if mode == Mode::Replace {
         sp.clear_queue().map_err(|e| msg!("queue-cant-empty", room = room.as_str(), why = e.to_string()))?;
     }
-    sp.add_media_to_queue(&items).map_err(|e| match mode {
+    // a whole folder goes in as one thing and the speaker opens it; the songs of a folder go in one by one
+    match &what.whole {
+        Some(w) => sp.add_item_to_queue(&w.media),
+        None => sp.add_media_to_queue(&items),
+    }
+    .map_err(|e| match mode {
         Mode::Replace => msg!("library-queue-emptied", title = name.as_str(), room = room.as_str(), why = sentence(&*e)),
         Mode::Add => msg!("library-add-partial", title = name.as_str(), room = room.as_str(), why = sentence(&*e)),
     })?;
@@ -338,10 +406,11 @@ mod tests {
     use crate::app::fakes::{FakeMediaServer, FakeServers, FakeSpeaker};
     use crate::app::ports::Speaker;
     use crate::domain::musicserver::{Folder, FolderKind};
+    use crate::domain::Media;
     use std::sync::Arc;
 
     fn folder(id: &str, title: &str, kind: FolderKind) -> Node {
-        Node::Folder(Folder { id: id.into(), title: title.into(), kind, count: None })
+        Node::Folder(Folder { id: id.into(), title: title.into(), kind, count: None, art: None })
     }
 
     fn song(id: &str, title: &str) -> Node {
@@ -642,8 +711,140 @@ mod tests {
 
     #[test]
     fn what_was_left_out_and_cut_is_said() {
-        let d = Done { room: "Kitchen".into(), title: "T".into(), tracks: 500, mode: Mode::Replace, direct: false, left_out: 2, more: true, from: "S".into(), elsewhere: Some("1 song was left out: X.".into()) };
+        let d = Done { room: "Kitchen".into(), title: "T".into(), tracks: 500, mode: Mode::Replace, direct: false, left_out: 2, more: true, from: "S".into(), elsewhere: Some("1 song was left out: X.".into()), whole: false };
         let w = d.words();
         assert!(w.contains("Left out: 2 things") && w.contains("first 500 songs") && w.contains("1 song was left out: X."), "{w}");
+    }
+
+    /// A server that can hand a whole folder over and be searched, the way a speaker's own library does.
+    struct Shelf(FakeMediaServer);
+
+    impl MediaServer for Shelf {
+        fn server(&self) -> &Server {
+            self.0.server()
+        }
+        fn browse(&self, id: &str, start: usize, count: usize) -> R<musicserver::Listing> {
+            self.0.browse(id, start, count)
+        }
+        fn whole(&self, id: &str) -> R<Option<Whole>> {
+            if id == "0" {
+                return Err("too much".into());
+            }
+            Ok((id == "abbey" || id == "bib").then(|| Whole { media: Media { uri: format!("x-rincon-playlist:RINCON_X#{id}"), meta: format!("<DIDL-Lite>{id}</DIDL-Lite>") }, title: format!("Whole {id}") }))
+        }
+        fn search_id(&self, id: &str, words: &str) -> Option<Result<String, crate::domain::speakerlib::Cant>> {
+            Some(crate::domain::speakerlib::search_id(id, words))
+        }
+    }
+
+    fn shelf() -> Shelf {
+        let n = nas();
+        n.put("0", vec![folder("A:ALBUM", "Albums", FolderKind::Folder)]);
+        n.put("A:ALBUM", vec![folder("abbey", "Abbey Road", FolderKind::Album)]);
+        n.put("A:ALBUM:abbey", vec![folder("abbey", "Abbey Road", FolderKind::Album)]);
+        Shelf(n)
+    }
+
+    #[test]
+    fn a_folder_the_server_hands_over_whole_is_queued_as_one_thing_with_no_walk() {
+        let (s, sp) = (shelf(), FakeSpeaker::new());
+        let p = prepare(&s, Target::Folder { id: "abbey".into(), title: "Abbey Road".into() }).unwrap();
+        assert!(p.tracks.is_empty() && p.whole.is_some());
+        assert!(s.0.asked().is_empty(), "no songs were listed: the speaker opens the folder itself");
+        let Started::Done(d) = start(&sp, &p, Mode::Replace, false).unwrap() else { panic!() };
+        assert_eq!(sp.queue_log(), ["clear", "add item x-rincon-playlist:RINCON_X#abbey", "play queue"]);
+        assert_eq!(sp.queued_items()[0].meta, "<DIDL-Lite>abbey</DIDL-Lite>", "its description goes as the server gave it");
+        assert!(d.words().starts_with("Put \"Abbey Road\" in the queue in") && d.words().contains("started it") && !d.words().contains("songs"), "{}", d.words());
+    }
+
+    #[test]
+    fn a_whole_folder_asks_before_it_replaces_a_queue_with_songs_and_adding_asks_nothing() {
+        let (s, sp) = (shelf(), FakeSpeaker::new());
+        sp.fill_queue(4);
+        let p = prepare(&s, Target::Folder { id: "abbey".into(), title: "Abbey Road".into() }).unwrap();
+        let Started::Replaces(r) = start(&sp, &p, Mode::Replace, false).unwrap() else { panic!("must ask") };
+        assert_eq!(r.tracks, 4);
+        assert!(sp.queue_log().is_empty(), "nothing changed while it asked");
+        let Started::Done(d) = start(&sp, &p, Mode::Add, false).unwrap() else { panic!() };
+        assert_eq!(sp.queue_log(), ["add item x-rincon-playlist:RINCON_X#abbey"]);
+        assert!(d.words().starts_with("Added \"Abbey Road\" to the end of the queue in") && d.words().contains("carries on"), "{}", d.words());
+    }
+
+    #[test]
+    fn a_whole_folder_in_a_room_that_follows_another_is_refused_before_anything_changes() {
+        let (s, sp) = (shelf(), FakeSpeaker::new());
+        sp.set_coordinator("RINCON_FAKE01400", "RINCON_OTHER");
+        let p = prepare(&s, Target::Folder { id: "abbey".into(), title: "Abbey Road".into() }).unwrap();
+        for mode in [Mode::Replace, Mode::Add] {
+            assert!(start(&sp, &p, mode, true).unwrap_err().to_string().contains("sonostune ungroup"));
+        }
+        assert!(sp.queue_log().is_empty());
+    }
+
+    #[test]
+    fn a_whole_folder_that_will_not_go_in_says_so_after_the_queue_was_emptied() {
+        let (s, sp) = (shelf(), FakeSpeaker::new());
+        let p = prepare(&s, Target::Folder { id: "abbey".into(), title: "Abbey Road".into() }).unwrap();
+        sp.refuse_queue(true);
+        assert!(start(&sp, &p, Mode::Replace, true).unwrap_err().to_string().contains("was emptied"));
+        sp.refuse_queue(false);
+        sp.cut_buttons(true);
+        assert!(start(&sp, &p, Mode::Replace, true).unwrap_err().to_string().contains("wouldn't start"));
+    }
+
+    #[test]
+    fn playing_by_id_names_the_folder_by_what_the_server_calls_it() {
+        let s = shelf();
+        let p = prepare(&s, Target::Folder { id: "abbey".into(), title: "abbey".into() }).unwrap();
+        assert_eq!(p.title, "Whole abbey");
+        let p = prepare(&s, Target::Folder { id: "abbey".into(), title: "Abbey Road".into() }).unwrap();
+        assert_eq!(p.title, "Abbey Road", "a name the person went by stays");
+    }
+
+    #[test]
+    fn a_folder_the_server_will_not_hand_over_says_so_and_is_not_walked() {
+        let s = shelf();
+        let e = prepare(&s, Target::Folder { id: "0".into(), title: "Top".into() }).unwrap_err().to_string();
+        assert_eq!(e, "too much");
+        assert!(s.0.asked().is_empty());
+    }
+
+    #[test]
+    fn a_search_lists_the_results_as_a_folder_of_their_own() {
+        let s = shelf();
+        let View::Folder { id, title, children } = look_for(&s, Some("Albums"), None, "abbey").unwrap() else { panic!() };
+        assert_eq!(id, "A:ALBUM:abbey");
+        assert_eq!(title, "Albums: results for \"abbey\"");
+        assert_eq!(children.nodes.len(), 1);
+        let View::Folder { id, title, .. } = look_for(&s, None, Some("A:ALBUM"), "  abbey ").unwrap() else { panic!() };
+        assert_eq!(id, "A:ALBUM:abbey", "the words are tidied");
+        assert_eq!(title, "Albums: results for \"abbey\"", "a group is named by its name, not its id");
+    }
+
+    #[test]
+    fn a_search_that_cannot_be_made_says_what_to_do() {
+        let s = shelf();
+        let say = |r: R<View>| r.unwrap_err().to_string();
+        assert!(say(look_for(&s, None, Some("A:ALBUM"), "  ")).contains("Say what to look for") );
+        assert!(say(look_for(&s, None, Some("A:ALBUM"), &"x ".repeat(80))).contains("too long"));
+        assert!(say(look_for(&s, None, Some("0"), "x")).contains("Searching works inside one group") );
+        assert!(say(look_for(&s, None, Some("A:ALBUM:abbey"), "x")).contains("already a list of search results"));
+        let plain = nas();
+        let e = say(look_for(&plain, None, Some("0"), "x"));
+        assert!(e.contains("Synology can't be searched"), "{e}");
+    }
+
+    #[test]
+    fn a_list_that_takes_too_long_is_cut_after_the_first_page_and_says_so() {
+        let s = FakeMediaServer::new("S");
+        s.put("0", album(250));
+        s.list_at_most(100);
+        let c = children_within(&s, "0", Duration::ZERO).unwrap();
+        assert_eq!(c.nodes.len(), 100, "what was read is kept");
+        assert!(c.truncated);
+        assert_eq!(c.total, 250);
+        assert_eq!(s.asked().len(), 1);
+        let c = children_within(&s, "0", Duration::from_secs(30)).unwrap();
+        assert_eq!((c.nodes.len(), c.truncated), (250, false));
     }
 }

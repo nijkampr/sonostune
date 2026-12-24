@@ -717,6 +717,19 @@ pub trait MediaServer: Send + Sync {
     /// The things in folder `id` ("0" is the top), `count` of them from number `start` (counted from 0).
     /// An answer from the server that says no is a `SaidNo`; a server that can't be reached is any other error.
     fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing>;
+    /// How far this server is. Only a speaker's own music library can be set up and still reading; any other server is ready.
+    fn share(&self) -> R<crate::domain::musicserver::Share> {
+        Ok(crate::domain::musicserver::Share::Ready)
+    }
+    /// Folder `id` as one thing the speaker can queue, for a server whose speaker opens folders itself (its own library).
+    /// None: the songs of the folder have to be listed and queued one by one.
+    fn whole(&self, _id: &str) -> R<Option<crate::domain::musicserver::Whole>> {
+        Ok(None)
+    }
+    /// The id that lists what in folder `id` matches `words`. None: this server can't search.
+    fn search_id(&self, _id: &str, _words: &str) -> Option<Result<String, crate::domain::speakerlib::Cant>> {
+        None
+    }
 }
 
 /// How loud every room of a group was before a change to the group's volume.

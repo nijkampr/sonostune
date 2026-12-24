@@ -529,7 +529,7 @@ window-section-music = muziekserver
 window-music-on-network = op je netwerk
 window-music-working = bezig
 window-music-looking = zoeken naar muziekservers
-window-music-explain = een muziekserver op je netwerk, zoals een NAS (een opslagkastje) of een computer die zijn muziek deelt, met mediadeling aan.
+window-music-explain = een muziekserver op je netwerk, zoals een NAS (een opslagkastje) of een computer die zijn muziek deelt, met mediadeling aan. De muziekbibliotheek die je in de Sonos-app hebt ingesteld staat hier ook, als de speaker er een heeft.
 window-open = openen
 # { $title } is the name of a music server or a folder.
 window-open-tip = Kijk in { $title }.
@@ -537,6 +537,9 @@ window-open-tip = Kijk in { $title }.
 window-music-look-again = opnieuw zoeken
 window-music-look = servers zoeken
 window-music-look-tip = Zoekt op het netwerk. Dat duurt een paar seconden.
+window-music-search = zoeken
+window-music-search-hint = wat je zoekt
+window-music-search-tip = Zoekt in deze lijst naar namen met deze woorden erin.
 window-music-back = terug
 window-music-servers = servers
 window-music-reading-folder = de map wordt gelezen
@@ -2067,6 +2070,62 @@ library-queue-emptied = De wachtrij in { $room } is leeggemaakt, maar "{ $title 
 # { $title } is the name of a folder. { $room } is a room name. { $why } is a whole sentence about what went wrong.
 library-add-partial = Niet elk nummer van "{ $title }" kwam in de wachtrij in { $room }: { $why } Sommige zijn misschien toegevoegd, dus kijk in de Sonos-app naar de wachtrij.
 
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-artists = Artiesten
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-album-artists = Albumartiesten
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-albums = Albums
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-genres = Genres
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-composers = Componisten
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-tracks = Nummers
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-playlists = Afspeellijsten
+
+# { $room } is a room name. The name the music library of a speaker gets in the list next to music servers; people can pick it by a part of it.
+speakerlib-name = Sonos-bibliotheek op { $room }
+
+# { $room } is a room name.
+speakerlib-missing = { $room } heeft geen muziekbibliotheek ingesteld. Voeg er een toe: open de Sonos-app, ga naar Instellingen, dan Systeem, dan Muziekbibliotheek en voeg de map met je muziek toe.
+
+# { $room } is a room name.
+speakerlib-updating = { $room } is nog bezig met het inlezen van de muziekbibliotheek, dus de lijsten zijn nu misschien kort. Probeer het over een paar minuten opnieuw.
+
+# { $command } is a command to type.
+speakerlib-search-here = Zoeken kan binnen één groep, zoals Albums, niet bovenaan. Open eerst een groep, bijvoorbeeld: { $command }
+
+# { $command } is a command to type.
+speakerlib-search-empty = Zeg wat je zoekt, bijvoorbeeld: { $command }
+
+speakerlib-search-long = Die zoekopdracht is te lang. Gebruik minder woorden.
+
+# { $command } is a command to type.
+speakerlib-search-again = Dit is al een lijst met zoekresultaten. Zoek in plaats daarvan vanuit de groep, bijvoorbeeld: { $command }
+
+# { $server } is the name of a music server.
+speakerlib-no-search = In { $server } kun je hier niet zoeken. Open een map en kies uit de lijst.
+
+# { $folder } is the name of a folder. { $words } is what was searched for.
+speakerlib-search-title = { $folder }: resultaten voor "{ $words }"
+
+# { $title } is the name of a group of the music library. { $command } is a command to type.
+speakerlib-too-much = "{ $title }" is de hele lijst, veel te veel om in één keer af te spelen. Open de lijst en kies er één uit, of zoek erin, bijvoorbeeld: { $command }
+
+# { $title } is the name of a folder. { $room } is a room name.
+library-done-replaced-whole = "{ $title }" in de wachtrij in { $room } gezet en gestart.
+
+# { $title } is the name of a folder. { $room } is a room name.
+library-done-added-whole = "{ $title }" achteraan de wachtrij in { $room } toegevoegd. Wat speelde, gaat door.
+
 playback-cant-reach = Kon de speaker niet bereiken. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
 
 # { $length } is a length of time, for example 3:45.
@@ -2949,6 +3008,9 @@ kind-playlist = afspeellijst
 kind-genre = genre
 
 # What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-composer = componist
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
 kind-folder = map
 
 # What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
@@ -2975,6 +3037,9 @@ cli-music-or-add = Of zet het achteraan de wachtrij: gebruik --add in plaats van
 # { $title } is the name of a folder.
 cli-music-empty = { $title } is leeg.
 
+# { $title } is the name of a search result list that has no results.
+cli-music-search-none = Niets gevonden in { $title }. Probeer andere woorden.
+
 # { $count } is a whole number.
 cli-items-count = { $count ->
     [one] { $count } onderdeel
@@ -2983,6 +3048,15 @@ cli-items-count = { $count ->
 
 # { $shown } and { $total } are whole numbers.
 cli-music-truncated = De eerste { $shown } van { $total } worden getoond.
+
+# { $command } is a command to type.
+cli-music-try-search = Er zijn er meer dan we inlezen. Zoek in de lijst om er één te vinden, bijvoorbeeld: { $command }
+
+# { $command } is a command to type.
+cli-music-search-open = Open er een met zijn id: { $command }
+
+# { $command } is a command to type.
+cli-music-search-play = Speel de eerste af met: { $command }
 
 # { $count } is a whole number.
 cli-music-skipped = Weggelaten: { $count ->

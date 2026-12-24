@@ -32,8 +32,10 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
         }
         music::View::Folder { title, children, .. } => (title, children),
     };
+    let speakers = crate::domain::speakerlib::is_speakers(&server.id);
     if children.nodes.is_empty() {
-        out += &format!("  {}\n", msg!("cli-music-empty", title = clean_text(title)));
+        let found_none = matches!(view, music::View::Folder { id, .. } if speakers && id.get(2..).is_some_and(|r| r.contains(':')));
+        out += &format!("  {}\n", if found_none { msg!("cli-music-search-none", title = clean_text(title)) } else { msg!("cli-music-empty", title = clean_text(title)) });
     }
     let n_w = children.nodes.len().to_string().len();
     let kind_w = children.nodes.iter().map(|n| n.shown().chars().count()).max().unwrap_or(4);
@@ -47,6 +49,9 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
     }
     if children.truncated {
         out += &format!("\n  {}\n", msg!("cli-music-truncated", shown = (children.nodes.len() as i64), total = (children.total as i64)));
+        if speakers {
+            out += &format!("  {}\n", msg!("cli-music-try-search", command = format!("sonostune library {name} Albums --search abbey")));
+        }
     }
     if children.elsewhere > 0 {
         out += &format!("\n  {}\n", musicserver::elsewhere_note(children.elsewhere, server));
@@ -55,27 +60,81 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
         out += &format!("\n  {}\n", msg!("cli-music-skipped", count = (children.skipped as i64)));
     }
     if !children.nodes.is_empty() {
-        let at = |n: usize| if path.is_empty() { n.to_string() } else { format!("{}/{n}", path.trim_matches('/')) };
-        out += &format!("\n  {}\n", msg!("cli-music-open", command = format!("sonostune library {name} {}", quoted(&at(1)))));
-        if !path.trim_matches('/').is_empty() {
-            out += &format!("  {}\n", msg!("cli-music-play-all", command = format!("sonostune library {name} {} --play", quoted(path.trim_matches('/')))));
+        // a list made from a search has no path to it: results are opened and played by their id
+        let search = matches!(view, music::View::Folder { id, .. } if speakers && id.get(2..).is_some_and(|r| r.contains(':')));
+        if search {
+            let first = quoted(children.nodes[0].id());
+            out += &format!("\n  {}\n", msg!("cli-music-search-open", command = format!("sonostune library {name} --id {first}")));
+            out += &format!("  {}\n", msg!("cli-music-search-play", command = format!("sonostune library {name} --id {first} --play")));
+        } else {
+            let at = |n: usize| if path.is_empty() { n.to_string() } else { format!("{}/{n}", path.trim_matches('/')) };
+            out += &format!("\n  {}\n", msg!("cli-music-open", command = format!("sonostune library {name} {}", quoted(&at(1)))));
+            if !path.trim_matches('/').is_empty() {
+                out += &format!("  {}\n", msg!("cli-music-play-all", command = format!("sonostune library {name} {} --play", quoted(path.trim_matches('/')))));
+            }
         }
     }
     out
 }
 
-/// Browse a music server, or put an album or a song from it on the speaker.
-pub(super) fn library_command(room: Option<&str>, server: Option<String>, path: Option<String>, id: Option<String>, play: bool, add: bool, yes: bool) -> R<()> {
-    let list = music::servers(&UpnpServers)?;
+/// The sources `library` lists: the music servers of the network, and the speaker's own library first when the room has one.
+/// The speaker is asked on the side: a speaker that can't be found is no reason to fail the search for servers.
+pub(super) fn library_sources(room: Option<&str>) -> (WithSpeaker<'static>, Option<UpnpSpeaker>) {
+    let own = speaker(room).ok();
+    let opener = own.as_ref().map(|sp| crate::adapters::speakerlib::opener(sp.player().clone()));
+    let name = own.as_ref().map(|sp| clean_text(&sp.player().room)).unwrap_or_default();
+    (WithSpeaker::new(&UpnpServers, opener, &name), own)
+}
+
+/// The sources found, or why there are none. A speaker without a library says so in the same breath as "no server".
+pub(super) fn library_servers(src: &WithSpeaker) -> R<Vec<Server>> {
+    music::servers(src).map_err(|e| match src.note() {
+        Some(note) => format!("{e} {note}").into(),
+        None => e,
+    })
+}
+
+/// What is under the servers table that a person should know: the library of the speaker is not set up or still being read.
+fn note_after(src: &WithSpeaker) -> String {
+    src.note().map(|n| format!("\n  {n}\n")).unwrap_or_default()
+}
+
+/// The speaker to put things on, and the lead of its group: handed to `with`.
+type PutOn<'a> = &'a dyn Fn(&mut dyn FnMut(&dyn QueueSpeaker, &Lead) -> R<()>) -> R<()>;
+
+/// Browse a music server or the speaker's own library, or put an album or a song from it on the speaker.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn library_command(room: Option<&str>, server: Option<String>, path: Option<String>, id: Option<String>, search: Option<String>, play: bool, add: bool, yes: bool) -> R<()> {
+    let (src, own) = library_sources(room);
+    let put_on = |go: &mut dyn FnMut(&dyn QueueSpeaker, &Lead) -> R<()>| -> R<()> {
+        let (sp, lead) = match &own {
+            Some(sp) => leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?,
+            None => playing_speaker(room)?,
+        };
+        go(&sp, &lead)
+    };
+    library_flow(&src, server, path, id, search, play, add, yes, &put_on)
+}
+
+/// `library` once its sources are known. `put_on` finds the speaker only when something is to be played.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn library_flow(src: &WithSpeaker, server: Option<String>, path: Option<String>, id: Option<String>, search: Option<String>, play: bool, add: bool, yes: bool, put_on: PutOn) -> R<()> {
+    let list = library_servers(src)?;
     let Some(query) = server else {
-        print!("{}", servers_table(&list));
+        print!("{}{}", servers_table(&list), note_after(src));
         return Ok(());
     };
     let server = music::pick_server(&list, &query)?;
-    let ms = UpnpServers.open(server);
+    let ms = src.open(server);
     if !(play || add) {
-        let view = music::look(&*ms, path.as_deref(), id.as_deref())?;
+        let view = match &search {
+            Some(words) => music::look_for(&*ms, path.as_deref(), id.as_deref(), words)?,
+            None => music::look(&*ms, path.as_deref(), id.as_deref())?,
+        };
         print!("{}", music_table(server, path.as_deref().unwrap_or(""), &view));
+        if let (music::View::Folder { .. }, true) = (&view, src.note().is_some()) {
+            print!("{}", note_after(src));
+        }
         return Ok(());
     }
     let target = match (&id, &path) {
@@ -85,31 +144,35 @@ pub(super) fn library_command(room: Option<&str>, server: Option<String>, path: 
     };
     let what = music::prepare(&*ms, target)?;
     let mode = if play { Mode::Replace } else { Mode::Add };
-    let (sp, lead) = playing_speaker(room)?;
-    if !what.one {
-        if let Some(note) = lead.queue() {
-            println!("{note}");
-        }
-    }
-    let done = match music::start(&sp, &what, mode, yes)? {
-        MusicStarted::Done(d) => d,
-        MusicStarted::Replaces(replacing) => {
-            if !ask(&replacing.question())? {
-                nothing_changed();
-                return Ok(());
-            }
-            match music::start(&sp, &what, mode, true)? {
-                MusicStarted::Done(d) => d,
-                MusicStarted::Replaces(_) => return Err(msg!("cli-queue-changed-asking").into()),
+    put_on(&mut |sp, lead| {
+        if !what.one {
+            if let Some(note) = lead.queue() {
+                println!("{note}");
             }
         }
-    };
-    match (done.direct, lead.playing(&done.title)) {
-        (true, Some(group)) => println!("{group}"),
-        _ => println!("{}", done.words()),
-    }
-    println!("{}", msg!("cli-fetches", server = clean_text(&done.from)));
-    Ok(())
+        let done = match music::start(sp, &what, mode, yes)? {
+            MusicStarted::Done(d) => d,
+            MusicStarted::Replaces(replacing) => {
+                if !ask(&replacing.question())? {
+                    nothing_changed();
+                    return Ok(());
+                }
+                match music::start(sp, &what, mode, true)? {
+                    MusicStarted::Done(d) => d,
+                    MusicStarted::Replaces(_) => return Err(msg!("cli-queue-changed-asking").into()),
+                }
+            }
+        };
+        match (done.direct, lead.playing(&done.title)) {
+            (true, Some(group)) => println!("{group}"),
+            _ => println!("{}", done.words()),
+        }
+        // the speaker's own library is on the speaker: there is nothing it fetches from somewhere else
+        if !crate::domain::speakerlib::is_speakers(&server.id) {
+            println!("{}", msg!("cli-fetches", server = clean_text(&done.from)));
+        }
+        Ok(())
+    })
 }
 
 /// The numbered list of favourites or playlists, with a hint on how to play one.

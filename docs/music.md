@@ -116,6 +116,35 @@ Video and pictures are left out, and we say how many. So are songs whose address
 
 The window has a **music server** section (under More, with **Expert settings** on; 0.5.1 showed it without the switch, see [Expert settings](window.md#expert-settings)): **look for servers**, open one, browse with the **back** button, and **play** or **add** on every album and song.
 
+## The music library you set up in Sonos
+
+If you added a shared folder to the Sonos app (on a computer or a NAS, under Settings, System, Music Library), the speaker keeps its own index of it. `sonostune library` lists it first, as **Sonos library on** your room, above the media servers on the network. It is one more source in the same command and the same window page, not a separate place.
+
+```bash
+sonostune library                                   # the Sonos library comes first when the room has one
+sonostune library 1                                 # its groups: Artists, Album artists, Albums, Genres, Composers, Songs, Playlists
+sonostune library 1 Albums                          # the albums, in pages
+sonostune library 1 Albums --search "abbey road"    # only the albums with those words
+sonostune library 1 --id "A:ALBUM/Abbey%20Road" --play   # play a result by its id
+sonostune library 1 Albums 3 --add                  # or put it at the end of the queue
+```
+
+**Playing.** An album, an artist, a genre or a playlist goes into the queue as one item that the speaker opens itself, so there is no limit of 500 songs and nothing is walked song by song. A room in a group plays through the room that leads the group, the volume ceiling and Undo work as they do for any other music, and replacing a queue that holds songs asks first. A single song is handed to the speaker with the details the speaker gave us.
+
+**Searching.** `--search` works inside one group (Albums, Artists and so on), not at the top. The words are matched by the speaker. A search result is opened and played by its id, which the list shows, because it has no path. A search cannot be searched again, and the words can be up to 100 characters.
+
+**Big libraries.** A list is read in pages of 100, up to 2000 things and about 30 seconds. When a list is cut, we say how many there are and suggest `--search`. Playing the top, a whole group or a search result at once is refused with a sentence that says what to open first.
+
+**No library, or one still being read.** With no library set up the Sonos library is not listed, and `sonostune library` says in one sentence that none is set up (and where to set one up). While the speaker is reading the shared folder it is listed with a note that the list can be short. We can only say so when the speaker tells us.
+
+**Album art** comes from the speaker through the same safe path as the cover of what plays: only the speaker's own address, a size limit and a time limit. The window shows a small cover, or a plain square when there is none. The command line shows no pictures.
+
+**Names from the speaker are data.** Odd characters, empty names, very long names and XML inside a name are cleaned or cut before they are shown. An empty name shows as "no name".
+
+**The demo** has a small made-up library: twelve songs, four albums, three artists, three genres and one playlist. Browsing and searching work in `sonostune --demo library` (the demo window has no music section); playing says the demo makes no sound.
+
+**Not tried on a real speaker yet.** This is built against fake answers in the shape the Sonos documentation and the open SoCo project describe. Playing a single song, the exact address the speaker takes for a whole album, search and the "still reading" note have not been tried on a real speaker.
+
 ## What's playing
 
 `sonostune now` asks the speaker what it is playing, whatever the source: Spotify, radio, the TV, the speaker's queue or a file from this computer. It shows the title, artist and album when the speaker knows them, how far into the track it is, and the address of the album art.

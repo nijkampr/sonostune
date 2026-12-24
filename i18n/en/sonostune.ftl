@@ -530,7 +530,7 @@ window-section-music = music server
 window-music-on-network = on your network
 window-music-working = working on it
 window-music-looking = looking for music servers
-window-music-explain = a music server on your network, such as a NAS (a storage box) or a computer sharing its music, with media sharing turned on.
+window-music-explain = a music server on your network, such as a NAS (a storage box) or a computer sharing its music, with media sharing turned on. The music library you set up in the Sonos app shows here too, when the speaker has one.
 window-open = open
 # { $title } is the name of a music server or a folder.
 window-open-tip = Look inside { $title }.
@@ -538,6 +538,9 @@ window-open-tip = Look inside { $title }.
 window-music-look-again = look again
 window-music-look = look for servers
 window-music-look-tip = Searches the network. This takes a few seconds.
+window-music-search = search
+window-music-search-hint = words to look for
+window-music-search-tip = Looks in this list for names with these words in them.
 window-music-back = back
 window-music-servers = servers
 window-music-reading-folder = reading the folder
@@ -2068,6 +2071,62 @@ library-queue-emptied = The queue in { $room } was emptied, but "{ $title }" did
 # { $title } is the name of a folder. { $room } is a room name. { $why } is a whole sentence about what went wrong.
 library-add-partial = Not every song of "{ $title }" went into the queue in { $room }: { $why } Some may have been added, so check the queue in the Sonos app.
 
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-artists = Artists
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-album-artists = Album artists
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-albums = Albums
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-genres = Genres
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-composers = Composers
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-tracks = Songs
+
+# What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
+speakerlib-playlists = Playlists
+
+# { $room } is a room name. The name the music library of a speaker gets in the list next to music servers; people can pick it by a part of it.
+speakerlib-name = Sonos library on { $room }
+
+# { $room } is a room name.
+speakerlib-missing = { $room } has no music library set up. To add one, open the Sonos app, go to Settings, then System, then Music Library, and add the folder that holds your music.
+
+# { $room } is a room name.
+speakerlib-updating = { $room } is still reading its music library, so the lists can be short for now. Try again in a few minutes.
+
+# { $command } is a command to type.
+speakerlib-search-here = Searching works inside one group, such as Albums, not at the top. Open a group first, for example: { $command }
+
+# { $command } is a command to type.
+speakerlib-search-empty = Say what to look for, for example: { $command }
+
+speakerlib-search-long = That search is too long. Use fewer words.
+
+# { $command } is a command to type.
+speakerlib-search-again = This is already a list of search results. Search from the group instead, for example: { $command }
+
+# { $server } is the name of a music server.
+speakerlib-no-search = { $server } can't be searched from here. Open a folder and pick from the list.
+
+# { $folder } is the name of a folder. { $words } is what was searched for.
+speakerlib-search-title = { $folder }: results for "{ $words }"
+
+# { $title } is the name of a group of the music library. { $command } is a command to type.
+speakerlib-too-much = "{ $title }" is the whole list, far too much to play at once. Open it and pick one thing, or search it, for example: { $command }
+
+# { $title } is the name of a folder. { $room } is a room name.
+library-done-replaced-whole = Put "{ $title }" in the queue in { $room } and started it.
+
+# { $title } is the name of a folder. { $room } is a room name.
+library-done-added-whole = Added "{ $title }" to the end of the queue in { $room }. What plays carries on.
+
 playback-cant-reach = Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.
 
 # { $length } is a length of time, for example 3:45.
@@ -2953,6 +3012,9 @@ kind-playlist = playlist
 kind-genre = genre
 
 # What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-composer = composer
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
 kind-folder = folder
 
 # What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
@@ -2979,6 +3041,9 @@ cli-music-or-add = Or put it at the end of the queue: use --add instead of --pla
 # { $title } is the name of a folder.
 cli-music-empty = { $title } is empty.
 
+# { $title } is the name of a search result list that has no results.
+cli-music-search-none = Nothing found in { $title }. Try other words.
+
 # { $count } is a whole number.
 cli-items-count = { $count ->
     [one] { $count } item
@@ -2987,6 +3052,15 @@ cli-items-count = { $count ->
 
 # { $shown } and { $total } are whole numbers.
 cli-music-truncated = Showing the first { $shown } of { $total }.
+
+# { $command } is a command to type.
+cli-music-try-search = There are more than we read. To find one thing, search the list, for example: { $command }
+
+# { $command } is a command to type.
+cli-music-search-open = Open one by its id: { $command }
+
+# { $command } is a command to type.
+cli-music-search-play = Play the first one with: { $command }
 
 # { $count } is a whole number.
 cli-music-skipped = Left out: { $count ->

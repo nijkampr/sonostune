@@ -1,4 +1,4 @@
-//! Music servers on the network (a NAS or a media server app): look for them,
+//! Music servers on the network (a NAS or a media server app) and the music library set up in Sonos itself: look for them,
 //! open one, browse its folders with a back button, and play an album or a
 //! song on the speaker, or add it to the end of the queue.
 //!
@@ -16,9 +16,13 @@ use eframe::egui;
 
 use super::panel::direct;
 use super::theme::{prose, prose_sized, mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
+use crate::adapters::art;
 use crate::adapters::upnp::UpnpServers;
 use crate::app::library::{self as music, Children, Started, Target};
 use crate::app::ports::Servers;
+use crate::app::speakerlib::WithSpeaker;
+use crate::domain::now::{art_url, ArtAddress};
+use std::collections::HashMap;
 use crate::app::queue::{Mode, Replacing};
 use crate::domain::musicserver::{self, Node, Server};
 use crate::domain::now::clean_text;
@@ -38,13 +42,16 @@ enum Nav {
 
 enum Job {
     Search,
+    /// Look for words inside a group of the speaker's own library (Albums, Artists, ...).
+    Find { server: Server, id: String, words: String },
     Browse { server: Server, id: String, title: String, nav: Nav },
     /// Something picked from a folder, how to play it, and whether the person already agreed to replace the queue.
     Play { server: Server, node: Box<Node>, mode: Mode, agreed: bool },
 }
 
 enum Said {
-    Servers(Result<Vec<Server>, String>),
+    /// The servers found, and what to say about the speaker's own library when it is still being read.
+    Servers(Result<(Vec<Server>, Option<String>), String>),
     Listed(Result<Listed, String>),
     Note(Result<String, String>),
     /// Playing this replaces the songs in the queue: ask first. With a note on whose queue it is, when that isn't this room's.
@@ -65,11 +72,15 @@ struct Open {
     trail: Vec<(String, String)>,
     children: Option<Children>,
     shown: usize,
+    /// What is typed in the search box.
+    words: String,
 }
 
 pub struct Music {
     /// What the last search found. None until it was pressed.
     servers: Option<Vec<Server>>,
+    /// The speaker's own library is still being read.
+    note: Option<String>,
     searching: bool,
     problem: Option<String>,
     open: Option<Open>,
@@ -83,19 +94,46 @@ pub struct Music {
     ask: Option<(Box<(Server, Node)>, Replacing)>,
     /// The worker crashed and this was said.
     ended: bool,
+    /// Album covers: what was asked, what came back (None: no picture, a plain square is shown).
+    covers: HashMap<String, Option<egui::TextureHandle>>,
+    cover_tx: Sender<String>,
+    cover_rx: Receiver<(String, Option<art::Picture>)>,
+    /// Only for a picture: the speaker, to read the made-up library at once.
+    sp: Arc<dyn Device>,
+}
+
+/// The most covers kept as pictures at once.
+const MOST_COVERS: usize = 200;
+
+/// The speaker's own library and the music servers of the network, as one source.
+fn sources(sp: &Arc<dyn Device>) -> WithSpeaker<'static> {
+    let player = sp.player();
+    WithSpeaker::new(&UpnpServers, Some(crate::adapters::speakerlib::opener(player.clone())), &clean_text(&player.room))
 }
 
 impl Music {
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Music {
         let (job_tx, job_rx) = channel::<Job>();
         let (said_tx, said_rx) = channel::<Said>();
-        let ctx = ctx.clone();
+        let (ctx_job, sp_job) = (ctx.clone(), sp.clone());
         thread::spawn(move || {
+            let (ctx, sp) = (ctx_job, sp_job);
             while let Ok(job) = job_rx.recv() {
                 let said = match job {
-                    Job::Search => Said::Servers(music::servers(&UpnpServers).map_err(|e| e.to_string())),
+                    Job::Search => {
+                        let src = sources(&sp);
+                        Said::Servers(music::servers(&src).map(|list| (list, src.note())).map_err(|e| e.to_string()))
+                    }
+                    Job::Find { server, id, words } => {
+                        let ms = sources(&sp).open(&server);
+                        Said::Listed(match music::look_for(&*ms, None, Some(&id), &words) {
+                            Ok(music::View::Folder { id, title, children }) => Ok(Listed { server, id, title, nav: Nav::Push, children }),
+                            Ok(_) => Err(msg!("speakerlib-search-here", command = "sonostune library").to_string()),
+                            Err(e) => Err(e.to_string()),
+                        })
+                    }
                     Job::Browse { server, id, title, nav } => {
-                        let ms = UpnpServers.open(&server);
+                        let ms = sources(&sp).open(&server);
                         Said::Listed(music::children(&*ms, &id).map(|children| Listed { server, id, title, nav, children }).map_err(|e| e.to_string()))
                     }
                     Job::Play { server, node, mode, agreed } => play(&sp, &server, *node, mode, agreed),
@@ -106,7 +144,50 @@ impl Music {
                 ctx.request_repaint();
             }
         });
-        Music { servers: None, searching: false, problem: None, open: None, loading: false, working: false, job_tx, said_rx, ask: None, ended: false }
+        // covers are fetched one at a time, and only for rows that are on screen
+        let (cover_tx, cover_asked) = channel::<String>();
+        let (cover_done, cover_rx) = channel::<(String, Option<art::Picture>)>();
+        let (base, at) = (format!("http://{}", sp.player().address.trim_start_matches("http://").trim_end_matches('/')), art::literal_addr(&sp.player().address));
+        let ctx2 = ctx.clone();
+        thread::spawn(move || {
+            while let Ok(raw) = cover_asked.recv() {
+                let picture = art_url(&raw, &base).and_then(|url| art::fetch_first(&[ArtAddress::Speaker(url)], at, &art::SpotifyServer, art::TIMEOUT, art::MAX_BYTES).ok()).and_then(|b| art::decode(&b));
+                if cover_done.send((raw, picture)).is_err() {
+                    break;
+                }
+                ctx2.request_repaint();
+            }
+        });
+        Music { sp, covers: HashMap::new(), cover_tx, cover_rx, note: None, servers: None, searching: false, problem: None, open: None, loading: false, working: false, job_tx, said_rx, ask: None, ended: false }
+    }
+
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT, in the demo): `musiclib` opens the Albums of the made-up library of the speaker,
+    /// `musicsearch` shows what a search for "harbour" finds, and `musictop` shows the list of sources with the library in it.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        let has = |w: &str| looks.iter().any(|l| l == w);
+        if !(has("musiclib") || has("musicsearch") || has("musictop")) || self.open.is_some() || self.servers.is_some() || !crate::adapters::demo::active() {
+            return;
+        }
+        let src = sources(&self.sp);
+        let Ok(list) = music::servers(&src) else { return };
+        if has("musictop") {
+            self.servers = Some(list);
+            return;
+        }
+        let server = list[0].clone();
+        let ms = src.open(&server);
+        let (id, title, children) = if has("musicsearch") {
+            match music::look_for(&*ms, None, Some("A:ALBUM"), "harbour") {
+                Ok(music::View::Folder { id, title, children }) => (id, title, children),
+                _ => return,
+            }
+        } else {
+            match music::children(&*ms, "A:ALBUM") {
+                Ok(c) => ("A:ALBUM".to_string(), msg!("speakerlib-albums"), c),
+                Err(_) => return,
+            }
+        };
+        self.open = Some(Open { server: server.clone(), trail: vec![("0".into(), clean_text(&server.name)), (id, title)], children: Some(children), shown: SHORT, words: String::new() });
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
@@ -122,7 +203,9 @@ impl Music {
                 Said::Servers(r) => {
                     self.searching = false;
                     match r {
-                        Ok(list) => {
+                        Ok((list, note)) => {
+                            // the note is for a library that is listed but still being read; no library, nothing to say
+                            self.note = note.filter(|_| list.iter().any(|s| crate::domain::speakerlib::is_speakers(&s.id)));
                             self.servers = Some(list);
                             self.problem = None;
                         }
@@ -169,7 +252,7 @@ impl Music {
             }
             _ => vec![(l.id, l.title)],
         };
-        self.open = Some(Open { server: l.server, trail, children: Some(l.children), shown: SHORT });
+        self.open = Some(Open { server: l.server, trail, children: Some(l.children), shown: SHORT, words: String::new() });
     }
 
     fn browse(&mut self, server: &Server, id: &str, title: &str, nav: Nav) {
@@ -183,6 +266,13 @@ impl Music {
         }
         if let Some(p) = &self.problem {
             ui.label(prose_sized(p, 12.0).color(PAPER));
+        }
+        while let Ok((raw, picture)) = self.cover_rx.try_recv() {
+            if self.covers.len() >= MOST_COVERS {
+                self.covers.clear();
+            }
+            let texture = picture.map(|p| ui.ctx().load_texture("music-cover", egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba), egui::TextureOptions::LINEAR));
+            self.covers.insert(raw, texture);
         }
         if self.open.is_some() {
             self.folder_ui(ui);
@@ -222,6 +312,9 @@ impl Music {
                 }
             }
         }
+        if let Some(note) = &self.note {
+            ui.label(prose_sized(note, 12.0).color(MUTED));
+        }
         let label = if self.servers.is_some() || self.problem.is_some() { msg!("window-music-look-again") } else { msg!("window-music-look") };
         if toggle(ui, &label, false).on_hover_text(msg!("window-music-look-tip")).clicked() {
             self.searching = true;
@@ -244,6 +337,21 @@ impl Music {
             }
             ui.add(egui::Label::new(mono(clean_text(&here_title)).color(ACCENT)).truncate());
         });
+        // a search works inside one group of the speaker's own library (Albums, Artists, ...), not at the top and not in a result list
+        let here_id = o.trail.last().map(|t| t.0.clone()).unwrap_or_default();
+        let speakers = crate::domain::speakerlib::is_speakers(&server.id);
+        let mut find = None;
+        if speakers && here_id.starts_with("A:") && !here_id[2..].contains(':') {
+            ui.horizontal(|ui| {
+                let hint = msg!("window-music-search-hint");
+                let edit = ui.add(super::theme::line_edit(&mut o.words).hint_text(hint).desired_width(160.0).char_limit(crate::domain::speakerlib::LONGEST_SEARCH));
+                let pressed = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let go = ui.add_enabled(!(self.loading || self.working), egui::Button::new(mono(msg!("window-music-search")))).on_hover_text(msg!("window-music-search-tip")).clicked();
+                if (go || pressed) && !o.words.trim().is_empty() && !self.loading {
+                    find = Some(o.words.trim().to_string());
+                }
+            });
+        }
         if self.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -259,6 +367,13 @@ impl Music {
             ui.add_enabled_ui(!(self.loading || self.working), |ui| {
             for n in &c.nodes[..shown] {
                 ui.horizontal(|ui| {
+                    if speakers {
+                        let raw = match n {
+                            Node::Folder(f) => f.art.as_deref(),
+                            Node::Track(t) => t.art.as_deref(),
+                        };
+                        cover_ui(ui, &mut self.covers, &self.cover_tx, raw);
+                    }
                     if let Node::Folder(f) = n {
                         if toggle(ui, &msg!("window-open"), false).on_hover_text(msg!("window-open-tip", title = clean_text(&f.title))).clicked() {
                             go_in = Some((f.id.clone(), clean_text(&f.title)));
@@ -292,7 +407,10 @@ impl Music {
                 ui.label(prose_sized(msg!("window-music-left-out", count = (c.skipped as i64)), 12.0).color(MUTED));
             }
         }
-        if back {
+        if let Some(words) = find {
+            self.loading = true;
+            let _ = self.job_tx.send(Job::Find { server, id: here_id, words });
+        } else if back {
             if o.trail.len() > 1 {
                 let (id, title) = o.trail[o.trail.len() - 2].clone();
                 self.browse(&server, &id, &title, Nav::Pop);
@@ -334,9 +452,28 @@ impl Music {
     }
 }
 
+/// A small cover for a row: the picture when it is there, a plain square while it is on its way or when there is none.
+/// The address is asked for once; it is turned into a safe address (the speaker's own port only) by the worker.
+fn cover_ui(ui: &mut egui::Ui, covers: &mut HashMap<String, Option<egui::TextureHandle>>, ask: &Sender<String>, raw: Option<&str>) {
+    let side = egui::vec2(24.0, 24.0);
+    match raw.and_then(|r| covers.get(r)) {
+        Some(Some(t)) => {
+            ui.add(egui::Image::new((t.id(), side)));
+        }
+        other => {
+            ui.allocate_exact_size(side, egui::Sense::hover());
+            if let (None, Some(r)) = (other, raw) {
+                // not asked yet: mark it, so a row is asked for once
+                covers.insert(r.to_string(), None);
+                let _ = ask.send(r.to_string());
+            }
+        }
+    }
+}
+
 /// Play or add one thing from a server, through the room that leads the group.
 fn play(sp: &Arc<dyn Device>, server: &Server, node: Node, mode: Mode, agreed: bool) -> Said {
-    let ms = UpnpServers.open(server);
+    let ms = sources(sp).open(server);
     let target = match &node {
         Node::Folder(f) => Target::Folder { id: f.id.clone(), title: clean_text(&f.title) },
         Node::Track(t) => Target::Track(t.clone()),
