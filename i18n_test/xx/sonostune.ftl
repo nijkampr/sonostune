@@ -459,6 +459,8 @@ window-playing-name = xx: playing { $name }
 window-session-title = xx: Interrupt it?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = xx: go on
+# Said under the controls when a second question comes while one is still open: the first one stays, the new one is not asked.
+window-question-open = xx: Another question is still open. Answer it first, then try again.
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
 window-measure-session = xx: { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. If it does not start, choose the speaker again in that app.
 window-measure-session-box = xx: Go on anyway. I start it again in the app myself.
@@ -3223,6 +3225,7 @@ cli-label = { $name ->
     [album] xx: album
     [time] xx: time
     [state] xx: state
+    [battery] xx: battery
     [controls] xx: controls
    *[art] xx: art
   }
@@ -4900,7 +4903,7 @@ window-tag-cancel = xx: cancel
 # Said when the room's name or the profile's name is too long to put on a tag.
 window-tag-name-too-long = xx: That room or profile name is too long for a tag. Use a shorter name, then try again.
 # Said when the tag already holds something that is not from sonostune. Nothing was written.
-window-tag-occupied = xx: That tag already holds something else, so nothing was written. Use a blank tag, or one you wrote with sonostune.
+window-tag-occupied = xx: That tag holds something else, or sonostune can't see that it is empty, so nothing was written. Use a blank NTAG, or a tag you wrote with sonostune.
 
 # Soft alarms (src/app/soft.rs) and the sleep timer with a fade (src/app/sleep.rs).
 # { $length } and { $time } are times, made by the sleep-left messages.
@@ -5402,6 +5405,8 @@ window-play-tv = xx: TV sound
 window-profile-changed = xx: Sound changed to { $name }.
 # Playing, when the speaker went away: the action next to the sentence that says so.
 window-lost-choose = xx: Choose another room
+# Playing, when the speaker went away while a measurement or a listening test runs: said after the sentence that the speaker can't be reached.
+window-lost-measuring = xx: Leaving this room stops the measurement or test that is running. sonostune then tries to put the sound back. If it still can't reach the speaker, choose this room again later and it tries again.
 # Playing, on the TV page: opens what to check when the TV sends no sound or less than it could.
 window-tv-check = xx: No sound? What to check
 
@@ -5892,3 +5897,28 @@ launch-cant-find-program = xx: sonostune could not find its own program file ({ 
 
 # The same, when the start itself failed. { $why } is the reason.
 launch-cant-start = xx: sonostune could not start it ({ $why }). Start it yourself from a terminal.
+
+# The battery of a portable speaker (a Move or a Roam). { $percent } is a number from 0 to 100. { $power } is a fixed key: charging, on-battery or unknown. Keep the keys.
+battery-level = { $power ->
+    [charging] xx: { $percent } percent, charging
+    [on-battery] xx: { $percent } percent, not charging
+   *[unknown] xx: { $percent } percent
+  }
+
+# What is shown for the battery of a portable speaker that did not answer this time. It is not a fault: a Move that sleeps often does not answer.
+battery-unknown = xx: not known right now
+
+# A line in the check report about one speaker. { $percent } is a number from 0 to 100.
+check-battery-low = xx: Battery: { $percent } percent and not charging. Charge it soon.
+
+# Added to a room in the list of rooms when it has a battery. { $words } is a whole message about the battery, such as "64 percent, charging".
+cli-room-battery = xx: battery: { $words }
+
+# A label on the card of a room with a battery (a Move or a Roam). { $words } is a whole message about the battery, such as "64 percent, charging".
+window-battery = xx: battery: { $words }
+
+# The label on a low battery (made-up language).
+window-battery-low = xx: battery low: { $words }
+
+# What the pointer rests on when the battery is low and the speaker is not charging.
+window-battery-low-tip = xx: The battery is low and the speaker is not charging. Charge it soon.
