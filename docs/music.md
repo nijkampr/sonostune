@@ -61,7 +61,7 @@ The songs stay on your computer, so sonostune has to keep running while the queu
 
 After sonostune stops, the songs stay in the queue but won't play until you run the command again.
 
-The window has "add a folder to the queue" and "replace the queue with a folder" next to "play a folder". Replacing asks first in a dialog when the queue has songs in it; a folder dropped on the window is played as a list and leaves the queue alone. While your songs are shared, the window says so and shows a "stop sharing" button (the music carries on); closing the window stops sharing too.
+With Expert settings on (the switch under More), the window has "add a folder to the queue" and "replace the queue with a folder" next to "play a folder". Replacing asks first in a dialog when the queue has songs in it; a folder dropped on the window is played as a list and leaves the queue alone. While your songs are shared, the window says so and shows a "stop sharing" button (the music carries on); closing the window stops sharing too.
 
 ### Seeing and editing the queue
 

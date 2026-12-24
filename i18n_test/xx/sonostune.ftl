@@ -5304,20 +5304,20 @@ window-phone-group-measure = xx: measure
 window-expert-title = xx: Expert settings
 
 # The line under the switch "Expert settings": what the switch brings up on this device. { $parts } is the list of those parts, already joined, each one a message of its own.
-window-expert-help = xx: Extra parts: { $parts }.
+window-expert-help = xx: Shown when this is on: { $parts }.
 
 # Three or more parts joined, with the comma before "and". { $rest } is the parts before the last one, already joined.
 window-expert-list-last = xx: { $rest }, and { $last }
 
-# The parts the switch "Expert settings" brings up. Each one finishes the sentence "Extra parts: ..." and is joined with the others.
-window-expert-item-measure = xx: measure the room
-window-expert-item-play-files = xx: play a file, a folder or a link
-window-expert-item-play-link = xx: play a link
-window-expert-item-music = xx: the music server
-window-expert-item-share = xx: share a profile
-window-expert-item-nfc = xx: write a profile to an NFC tag
-window-expert-item-light = xx: the status light in a rule
-window-expert-item-lock = xx: the button lock in a rule
+# The parts the switch "Expert settings" brings up. Each one is an action that finishes the line under the switch, and is joined with the others.
+window-expert-item-measure = xx: measuring the room
+window-expert-item-play-files = xx: playing a file, a folder or a link
+window-expert-item-play-link = xx: playing a link
+window-expert-item-music = xx: using the music server
+window-expert-item-share = xx: sharing a profile
+window-expert-item-nfc = xx: writing a profile to an NFC tag
+window-expert-item-light = xx: setting the status light in a rule
+window-expert-item-lock = xx: setting the button lock in a rule
 
 # The title over the box where a person pastes a profile that somebody sent them. It stays with the switch "Expert settings" off.
 window-import-title = xx: Use a profile somebody sent you

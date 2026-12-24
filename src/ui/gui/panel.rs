@@ -1054,6 +1054,9 @@ pub struct Session {
     /// How far the page was scrolled when it was last drawn (tests).
     #[cfg(test)]
     scrolled_to: f32,
+    /// The furthest the phone's page can scroll when it was last drawn: its content height less its view (tests).
+    #[cfg(test)]
+    scroll_reach: f32,
     /// The Rooms page's button that sent the last command, if the last command came from it. A question about another app's session that follows
     /// is the page's only when this says so: the window's own Move and Line-in buttons send the same commands.
     rooms_origin: Option<super::phone_rooms::Key>,
@@ -1570,8 +1573,7 @@ impl Session {
             still_muted_rx,
             key_limit: store().load_key_limit(),
             language_saved: if crate::adapters::demo::active() { None } else { FileStore::open().saved_language() },
-            // (the tests of the other parts of the window run with it on, and a test of the switch starts with `pretend_expert`)
-            expert: cfg!(test) || expert_at_start(crate::adapters::demo::active(), &FileStore::open(), shot && std::env::var("SONOSTUNE_LOOK").is_ok_and(|v| v.split(',').any(|w| w.trim() == "expert"))),
+            expert: expert_at_start(crate::adapters::demo::active(), &FileStore::open(), shot && std::env::var("SONOSTUNE_LOOK").is_ok_and(|v| v.split(',').any(|w| w.trim() == "expert"))),
             settings: FileStore::open(),
             ceiling: ceiling::standing(&*store(), &uuid_now).ok().flatten(),
             ceiling_seen,
@@ -1682,6 +1684,8 @@ impl Session {
             rooms_to_top: false,
             #[cfg(test)]
             scrolled_to: 0.0,
+            #[cfg(test)]
+            scroll_reach: 0.0,
             rooms_origin: None,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             nav: picture_nav(shot),
@@ -1732,6 +1736,12 @@ impl Session {
     #[cfg(test)]
     pub(super) fn scrolled_to(&self) -> f32 {
         self.scrolled_to
+    }
+
+    /// The furthest the phone's page could scroll when it was last drawn (tests).
+    #[cfg(test)]
+    pub(super) fn scroll_reach(&self) -> f32 {
+        self.scroll_reach
     }
 
     /// The speaker has a TV input, or not, for a frame (tests).
@@ -3100,6 +3110,7 @@ impl Session {
             #[cfg(test)]
             {
                 self.scrolled_to = out.state.clamped_offset().y;
+                self.scroll_reach = (out.content_size.y - out.inner_rect.height()).max(0.0);
             }
             phone_widgets::scroll_fade(ui, out.inner_rect, out.state.clamped_offset().y, out.content_size.y);
         }

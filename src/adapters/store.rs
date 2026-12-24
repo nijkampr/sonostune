@@ -42,6 +42,10 @@ pub fn no_folder() -> String {
 pub fn config_dir() -> Option<PathBuf> {
     match std::env::var_os("SONOSTUNE_CONFIG").filter(|v| !v.is_empty()) {
         Some(d) => Some(PathBuf::from(d)),
+        // the unit tests of the library never read or write the settings folder of whoever runs them: they get a folder of their own
+        #[cfg(test)]
+        None => Some(std::env::temp_dir().join(format!("sonostune-unit-tests-{}", std::process::id()))),
+        #[cfg(not(test))]
         None => platform_dir(std::env::consts::OS, |k| std::env::var_os(k)),
     }
 }

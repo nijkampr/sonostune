@@ -133,6 +133,8 @@ fn every_screen() {
     store.save_profile("Evening with the whole family", &Sound::default()).unwrap();
     let ctx = egui::Context::default();
     let mut session = Session::start(&ctx, crate::adapters::demo::player());
+    // (the hidden parts are drawn too: this test looks at every part of every screen)
+    session.pretend_expert(true);
     // what a tap queues is looked at below: it must not be sent in the meantime because a frame came late on a busy machine
     session.keep_pending(true);
     let mut problems = Vec::new();
@@ -3440,20 +3442,40 @@ fn the_last_row_of_more_is_reached_by_scrolling_to_the_end() {
 #[cfg(feature = "measure")]
 fn last_row_of_more() {
     crate::adapters::demo::enter();
-    let ctx = egui::Context::default();
-    let mut app = demo_app_once_read(&ctx);
-    session_of(&mut app).open_screen(Screen::More);
-    // (with the switch on the last row is Measure the room; with it off, which is how people start, it is the switch)
-    for (on, (dp, zoom)) in [(true, ((400.0, 860.0), 1.0)), (true, ((360.0, 780.0), 2.0)), (false, ((400.0, 860.0), 1.0)), (false, ((360.0, 780.0), 2.0))] {
-        session_of(&mut app).pretend_expert(on);
-        let window = narrow::Window::sized(zoom);
-        session_of(&mut app).scroll_to(Some(1.0e6));
-        let (frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait());
-        let layout = super::shell::layout(area, points, super::shell::chrome_of(window.context()));
-        let page_ends = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
-        let row = if on { msg!("window-phone-measure") } else { msg!("window-expert-title") }.to_lowercase();
-        let ends = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.to_lowercase().starts_with(&row))).and_then(|n| n.bounds()).map(|b| b.y1 as f32);
-        assert!(ends.is_some_and(|y| y <= page_ends), "{dp:?}, text size {zoom}, switch {on}: the last row ends at {ends:?}, the page at {page_ends}");
+    for language in ["en", "nl"] {
+        in_language(language, || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app_once_read(&ctx);
+            session_of(&mut app).open_screen(Screen::More);
+            for on in [true, false] {
+                session_of(&mut app).pretend_expert(on);
+                for (dp, zoom) in [((400.0, 860.0), 1.0), ((360.0, 780.0), 2.0)] {
+                    let window = narrow::Window::sized(zoom);
+                    // (a place past the end is the one place the page takes as asked: it stops at the end of what it holds)
+                    // how far the page goes is its content less its view, known from a frame at the top; then scroll exactly there
+                    session_of(&mut app).scroll_to(Some(0.0));
+                    phone_frame(&window, &mut app, dp, zoom, portrait());
+                    let furthest = session_of(&mut app).scroll_reach();
+                    session_of(&mut app).scroll_to(Some(furthest));
+                    let (frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait());
+                    assert!(furthest > 0.0 && (session_of(&mut app).scrolled_to() - furthest).abs() < 0.5, "the page is at the end of its content: {} of {furthest}", session_of(&mut app).scrolled_to());
+                    let layout = super::shell::layout(area, points, super::shell::chrome_of(window.context()));
+                    let page_ends = layout.mini.map_or_else(|| layout.bar.unwrap().top(), |m| m.top());
+                    let at = format!("{language}, {dp:?}, text size {zoom}, switch {on}, scrolled {furthest}");
+                    // (the page's lowest word is the last row: what is under the version line on this computer, or the switch's help line)
+                    let lowest = frame.words.iter().filter(|(r, _)| r.top() < page_ends && r.bottom() > 0.0).map(|(r, t)| (r.bottom(), t.clone())).fold((f32::MIN, String::new()), |a, b| if b.0 > a.0 { b } else { a });
+                    assert!(lowest.0 <= page_ends && lowest.0 > page_ends - 120.0, "{at}: the last word, {:?}, ends at {} and the page at {page_ends}", lowest.1, lowest.0);
+                    // with the switch off the switch and its help line are the last things on the page, and the help line is whole above the page's end
+                    // (with it on they are higher up, and a page that is scrolled to its end may have them out of sight)
+                    let help = msg!("window-expert-help", parts = "").split(':').next().unwrap_or("").to_string();
+                    let help_line = frame.words.iter().find(|(_, t)| t.starts_with(&help)).map(|(r, _)| r.bottom());
+                    assert!(on || help_line.is_some_and(|y| y <= page_ends), "{at}: the help line of the switch ends at {help_line:?}, the page at {page_ends}");
+                    let row = if on { msg!("window-phone-measure") } else { msg!("window-expert-title") }.to_lowercase();
+                    let ends = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.to_lowercase().starts_with(&row))).and_then(|n| n.bounds()).map(|b| b.y1 as f32);
+                    assert!(ends.is_some_and(|y| y <= page_ends), "{at}: the row {row:?} ends at {ends:?}, the page at {page_ends}");
+                }
+            }
+        });
     }
 }
 
@@ -6989,6 +7011,35 @@ mod desk {
             }
             super::super::phone::set_touch_picture(false);
             assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// A window starts from the switch the settings folder holds: on with a saved "on", off with a saved "off", with a file nobody understands
+    /// and with nothing saved. (This is the path of the program: nothing in the session knows it is a test.)
+    #[test]
+    fn a_new_session_starts_with_the_switch_the_settings_folder_holds() {
+        in_a_copy_of_the_program("desk::a_new_session_starts_with_the_switch_the_settings_folder_holds", || {
+            let store = crate::adapters::store::FileStore::open();
+            let dir = store.dir().expect("the copy has a settings folder of its own").to_path_buf();
+            assert!(dir.starts_with(std::env::temp_dir()), "a test never touches the real settings folder: {dir:?}");
+            let file = dir.join("expert.txt");
+            for (saved, want) in [(Some("on\n"), true), (Some("off\n"), false), (Some("sideways\n"), false), (None, false)] {
+                let _ = std::fs::remove_file(&file);
+                if let Some(text) = saved {
+                    std::fs::create_dir_all(&dir).unwrap();
+                    std::fs::write(&file, text).unwrap();
+                }
+                let ctx = egui::Context::default();
+                let session = Session::start_offline(&ctx, crate::adapters::demo::player());
+                assert_eq!(session.shows(super::super::expert::Extra::Measure), want, "saved {saved:?}");
+            }
+            // the switch kept by the window is what the next window starts with
+            let ctx = egui::Context::default();
+            let mut session = Session::start_offline(&ctx, crate::adapters::demo::player());
+            session.set_expert(&ctx, true);
+            assert!(Session::start_offline(&ctx, crate::adapters::demo::player()).shows(super::super::expert::Extra::Measure));
+            session.set_expert(&ctx, false);
+            assert!(!Session::start_offline(&ctx, crate::adapters::demo::player()).shows(super::super::expert::Extra::Measure));
         });
     }
 

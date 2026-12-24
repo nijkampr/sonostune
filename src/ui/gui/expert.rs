@@ -25,8 +25,6 @@ pub enum Extra {
     RuleLight,
     /// The button lock in the form for a new rule.
     RuleLock,
-    /// Say something. Not behind the switch: it is used every day.
-    Say,
 }
 
 /// What the switch hides while it is off. One line each.
@@ -41,7 +39,6 @@ pub fn shown(part: Extra, on: bool) -> bool {
 pub fn extra_of(screen: Screen) -> Option<Extra> {
     match screen {
         Screen::Measure | Screen::Seats | Screen::Blind => Some(Extra::Measure),
-        Screen::Say => Some(Extra::Say),
         _ => None,
     }
 }
@@ -87,22 +84,20 @@ mod tests {
 
     #[test]
     fn with_the_switch_off_only_what_is_in_the_list_is_hidden_and_with_it_on_everything_is_there() {
-        for part in [Extra::Measure, Extra::PlayFromComputer, Extra::MusicServer, Extra::ShareProfile, Extra::NfcTag, Extra::RuleLight, Extra::RuleLock, Extra::Say] {
+        for part in [Extra::Measure, Extra::PlayFromComputer, Extra::MusicServer, Extra::ShareProfile, Extra::NfcTag, Extra::RuleLight, Extra::RuleLock] {
             assert!(shown(part, true), "{part:?} is there with the switch on");
             assert_eq!(shown(part, false), !BEHIND_THE_SWITCH.contains(&part), "{part:?}");
         }
-        // Say something is used every day and stays; the room's measuring is behind it
-        assert!(shown(Extra::Say, false));
         assert!(!shown(Extra::Measure, false));
     }
 
     #[test]
-    fn the_pages_of_measuring_are_one_part_and_say_something_is_not_behind_the_switch() {
+    fn the_pages_of_measuring_are_one_part_and_say_something_belongs_to_none() {
         for screen in [Screen::Measure, Screen::Seats, Screen::Blind] {
             assert_eq!(extra_of(screen), Some(Extra::Measure));
         }
-        assert!(extra_of(Screen::Say).is_some_and(|p| shown(p, false)));
-        for screen in [Screen::Rooms, Screen::Alarms, Screen::Automatic, Screen::Language, Screen::Backup, Screen::Check, Screen::More] {
+        // Say something is used every day: it is no part of the switch at all
+        for screen in [Screen::Say, Screen::Rooms, Screen::Alarms, Screen::Automatic, Screen::Language, Screen::Backup, Screen::Check, Screen::More] {
             assert_eq!(extra_of(screen), None);
         }
     }

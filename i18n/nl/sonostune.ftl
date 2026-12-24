@@ -5386,20 +5386,20 @@ window-phone-group-measure = meten
 window-expert-title = Expertinstellingen
 
 # The line under the switch "Expert settings": what the switch brings up on this device. { $parts } is the list of those parts, already joined, each one a message of its own.
-window-expert-help = Extra onderdelen: { $parts }.
+window-expert-help = Zichtbaar als dit aan staat: { $parts }.
 
 # Three or more parts joined, with the comma before "and". { $rest } is the parts before the last one, already joined.
 window-expert-list-last = { $rest } en { $last }
 
-# The parts the switch "Expert settings" brings up. Each one finishes the sentence "Extra parts: ..." and is joined with the others.
+# The parts the switch "Expert settings" brings up. Each one is an action that finishes the line under the switch, and is joined with the others.
 window-expert-item-measure = de kamer meten
 window-expert-item-play-files = een bestand, map of link afspelen
 window-expert-item-play-link = een link afspelen
-window-expert-item-music = de muziekserver
+window-expert-item-music = de muziekserver gebruiken
 window-expert-item-share = een profiel delen
 window-expert-item-nfc = een profiel naar een NFC-tag schrijven
-window-expert-item-light = het statuslampje in een regel
-window-expert-item-lock = het aanraakslot in een regel
+window-expert-item-light = het statuslampje in een regel instellen
+window-expert-item-lock = het aanraakslot in een regel instellen
 
 # The title over the box where a person pastes a profile that somebody sent them. It stays with the switch "Expert settings" off.
 window-import-title = Een profiel gebruiken dat iemand je stuurde
