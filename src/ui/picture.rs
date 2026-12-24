@@ -109,7 +109,7 @@ pub fn save(c: &Curve, offset_s: i64, path: &Path, replace: bool) -> R<()> {
         return Err(msg!("picture-needs-png", example = "room.png").into());
     }
     let bytes = png(c, offset_s)?;
-    write_file(path, &bytes, replace, |out, bytes| std::io::Write::write_all(out, bytes))
+    write_file(path, &bytes, replace, std::io::Write::write_all)
 }
 
 /// Write `bytes` to `path`, with `write` doing the writing (a test makes it fail halfway). A file that is only partly written is taken
@@ -362,7 +362,7 @@ mod tests {
         }
         // a write that works leaves the whole file, and a file that is already there is left alone when it may not be replaced
         let path = dir.join("whole.png");
-        write_file(&path, b"whole", false, |out, b| std::io::Write::write_all(out, b)).unwrap();
+        write_file(&path, b"whole", false, std::io::Write::write_all).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"whole");
         let said = write_file(&path, b"other", false, half).unwrap_err().to_string();
         assert!(said.contains("already") || said.contains("exists"), "{said}");

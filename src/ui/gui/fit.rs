@@ -2979,7 +2979,7 @@ fn language_page() {
         problems.push(format!("the Language page is not the language choice with its how-to: {}", frame.text));
     }
     // the page has its title above it: the choices do not say "Language" a second time
-    let titles = frame.text.split(|c: char| c == '\n' || c == '|').filter(|t| t.trim().eq_ignore_ascii_case(&msg!("window-phone-language"))).count();
+    let titles = frame.text.split(['\n', '|']).filter(|t| t.trim().eq_ignore_ascii_case(&msg!("window-phone-language"))).count();
     if titles > 1 {
         problems.push(format!("the Language page names itself {titles} times: {}", frame.text));
     }
