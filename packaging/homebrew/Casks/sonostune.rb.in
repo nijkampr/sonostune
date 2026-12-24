@@ -1,0 +1,23 @@
+# Made by scripts/packages.sh from a template in packaging/, for one released
+# version, with the sums from its SHA256SUMS.txt. Change the template, not this
+# copy. See docs/packages.md in the sonostune repository.
+cask "sonostune" do
+  version "@VERSION@"
+  sha256 "@MACOS_SHA256@"
+
+  # one file for Apple Silicon and Intel
+  url "https://github.com/nijkampr/sonostune/releases/download/v#{version}/@MACOS_FILE@"
+  name "sonostune"
+  desc "Sonos speaker settings and a measure of what Trueplay changed"
+  homepage "https://github.com/nijkampr/sonostune"
+
+  depends_on :macos
+
+  app "sonostune.app"
+
+  caveats <<~EOS
+    sonostune is not signed by Apple yet, so macOS stops the first start.
+    Open System Settings > Privacy & Security, scroll down and click
+    Open Anyway next to sonostune. You do this once.
+  EOS
+end
