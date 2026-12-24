@@ -25,6 +25,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A list of rooms the service could not put back is no longer written over when it can't be read.** If the file is damaged or locked, it stays as it is, nothing new is added to it or taken out, and sonostune says what to check and tries again later.
 - **Two sonostune programs can no longer undo each other's change to the rules.** Turning automatic profiles off in the window while a rule is added in a terminal could bring the switch back on. Every change to the rules (add, remove, the switch, an alarm's rule, restoring a backup) now waits its turn. If the file stays in use, it says so and changes nothing.
 - **A rule's music is no longer lost when the speaker did not answer in the minute it should start.** It starts when the speaker answers again, up to 5 minutes after the start (later, there is no music that day), and never twice. The same goes for the night the clocks go forward, when a start at 02:30 does not exist.
+- **A measurement that could not save its last mark puts Trueplay back first.** Before, a crash right then could leave Trueplay switched on and the next start would take it for your own choice.
 
 ### On the computer
 
