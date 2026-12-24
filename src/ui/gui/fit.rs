@@ -2901,6 +2901,19 @@ fn running_pages() {
             }
         }
     }
+    // the answers can be below the screen with large text: the result says so then, and only then
+    let below = msg!("window-blind-answers-below");
+    session_of(&mut app).pretend_looks(&["plain", "blindask"]);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &msg!("window-blind-keep", value = "on")).is_some());
+    if frame.text.contains(&below) {
+        problems.push("the result points to the answers with normal text".into());
+    }
+    super::phone::set_text_scale(2.0);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.contains(&below));
+    super::phone::set_text_scale(1.0);
+    if !frame.text.contains(&below) {
+        problems.push("the result does not point to the answers with the largest text".into());
+    }
     // a measurement that runs shows no blind part
     session_of(&mut app).pretend_looks(&["plain"]);
     session_of(&mut app).pretend_measuring(true);

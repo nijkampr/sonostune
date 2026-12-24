@@ -20,6 +20,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### On the computer
 
+- **With the largest text on a small phone, the blind test result says where the buttons are.** The results can fill the whole screen, so a line at the top says the buttons to choose are below.
 - **The Language page names itself once on a phone and a tablet.** The title above the choices was said a second time as a small heading.
 - **A picture that could not be saved no longer leaves a half file behind.** If the disk fills up while a measurement picture is written, the broken file is removed.
 - **A file the computer cannot read or write is said in your language.** The common reasons (not there, not allowed, disk full, in use by another program) have their own words. Before, a Dutch sentence could hold the system's English, such as "entity not found".

@@ -597,6 +597,14 @@ pub fn set_text_scale(scale: f32) {
     TEXT_SCALE.store(scale.to_bits(), Ordering::Relaxed);
 }
 
+/// The text size setting as it is now (1.0 is normal), made sense of by [zoom_for].
+pub fn text_zoom_now() -> f32 {
+    zoom_for(f32::from_bits(TEXT_SCALE.load(Ordering::Relaxed)))
+}
+
+/// From this text size the answers of a long page are often below the screen, and a page says so.
+pub const LARGE_TEXT: f32 = 1.3;
+
 /// The text size setting as we follow it. Everything is drawn in points, so the layout grows with the text (see
 /// [layout_zoom_for]) and the rest is made up in the text itself ([text_factor_for]). A setting we can't make sense of is
 /// taken as normal, and a wild one is held to what a screen can hold.

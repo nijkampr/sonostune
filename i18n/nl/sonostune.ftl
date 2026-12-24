@@ -5249,6 +5249,8 @@ window-blind-silent = De muziek stopte, dus de test wacht. Start je muziek weer 
 window-blind-resume = ga door
 # Shown while the test stops and puts the setting back.
 window-blind-ending = je instelling wordt teruggezet, een moment
+# Shown at the top of the blind test's result on the phone when the text is large, because the buttons to choose are below the screen.
+window-blind-answers-below = De knoppen om te kiezen staan onder de uitslag. Scrol omlaag.
 # Button: keep the winner. { $value } is the winning value, for example "on" or "+2".
 window-blind-keep = houd { $value }
 # Button: put the setting back. { $was } is what it was, for example "on" or "+2".

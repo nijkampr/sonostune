@@ -5197,6 +5197,8 @@ window-blind-silent = xx: The music stopped, so the test is paused. Start your m
 window-blind-resume = xx: carry on
 # Shown while the test stops and puts the setting back.
 window-blind-ending = xx: putting your setting back, one moment
+# Shown at the top of the blind test's result on the phone when the text is large, because the buttons to choose are below the screen.
+window-blind-answers-below = xx: The buttons to choose are under the results. Scroll down.
 # Button: keep the winner. { $value } is the winning value, for example "on" or "+2".
 window-blind-keep = xx: keep { $value }
 # Button: put the setting back. { $was } is what it was, for example "on" or "+2".
