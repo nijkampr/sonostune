@@ -239,6 +239,12 @@ pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
     let result = match cmd {
         None | Some(Cmd::More(MoreCmd::Window)) if json => Err(Box::new(crate::app::ports::SaidNo(msg!("cli-json-needs-command"))) as Box<dyn std::error::Error + Send + Sync>),
         None | Some(Cmd::More(MoreCmd::Window)) => return open_window_demo(),
+        // the icon of a made-up speaker: nothing is searched, sent or saved
+        #[cfg(feature = "tray")]
+        Some(Cmd::More(MoreCmd::Tray)) if !json => {
+            println!("{}", msg!("demo-banner"));
+            crate::ui::tray::run(true)
+        }
         Some(cmd) => {
             if !json {
                 println!("{}", msg!("demo-banner"));

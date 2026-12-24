@@ -241,6 +241,8 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(AutoCmd::Off) => println!("{}", auto::set_switch(&store, false)?),
             None => auto_run(room, &store)?,
         },
+        #[cfg(feature = "tray")]
+        Cmd::More(MoreCmd::Tray) => crate::ui::tray::run(false)?,
         Cmd::More(MoreCmd::Service { cmd }) => service_cmd(cmd.unwrap_or(ServiceCmd::Status), &store)?,
         Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }) => alarm_soft_run(room, &store)?,
         Cmd::More(MoreCmd::Alarm { action }) => {

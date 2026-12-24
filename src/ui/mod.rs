@@ -12,3 +12,5 @@ pub mod gui;
 pub mod picture;
 #[cfg(feature = "spectrum")]
 pub mod spectrum;
+#[cfg(feature = "tray")]
+pub mod tray;

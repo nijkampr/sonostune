@@ -677,6 +677,10 @@ pub(super) enum MoreCmd {
     #[command(alias = "gui")]
     Window,
 
+    /// A small icon in the menu bar (Mac) or the tray (Windows, Linux): what plays, play and pause, the volume and your profiles, with no window open. It runs until you close it from its menu or press Ctrl-C. The music and the rules carry on
+    #[cfg(feature = "tray")]
+    Tray,
+
     /// Print a script that completes commands, options, room names and profile names when you press Tab. Pick your shell: bash, zsh, fish or powershell. The README says where to put it
     Completions {
         #[arg(value_enum)]

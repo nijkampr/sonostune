@@ -5839,3 +5839,137 @@ phone-backup-not-ours = Dat bestand is geen sonostune-back-up. Kies het bestand 
 
 # Said when the person left the page or the app while the question was open, so the question went away.
 window-phone-backup-left = Je bent weggegaan voordat je ja zei, dus er is niets veranderd. Kies het bestand opnieuw.
+
+# --- the small remote in the menu bar and the tray (sonostune tray)
+
+# The line under the room's name in the icon's menu when nothing plays.
+tray-nothing = Er speelt niets
+
+# The same, when the room plays the sound of the TV.
+tray-tv = Het tv-geluid speelt
+
+# The same, for music that has no title. { $source } is the kind of source, such as radio or an internet stream.
+tray-source = Er speelt: { $source }
+
+# The line under the room's name when the song is paused. { $title } is the song.
+tray-track-paused = Gepauzeerd: { $title }
+
+# The line under the song's title: who made it. { $artist } is the artist.
+tray-track-artist = van { $artist }
+
+# The menu item that starts the music again.
+tray-play = Afspelen
+
+# The menu item that pauses the music.
+tray-pause = Pauzeren
+
+# The menu line that shows how loud it is. { $volume } is a number from 0 to 100.
+tray-volume = Volume: { $volume }
+
+# The menu line shown instead of the volume buttons when the room's volume is fixed.
+tray-volume-fixed = Het volume van deze kamer staat vast.
+
+# The second menu line under the fixed volume line: why there are no buttons.
+tray-volume-fixed-why = Je kunt het hier niet veranderen.
+
+# The menu item that raises the volume a little.
+tray-louder = Harder
+
+# The menu item that lowers the volume a little.
+tray-softer = Zachter
+
+# The menu part that lists the profiles to apply.
+tray-profiles = Profielen
+
+# The menu part that lists the rooms, shown only when there is more than one.
+tray-rooms = Kamer om te bedienen
+
+# A room in that list that is the one controlled now. { $room } is the room's name.
+tray-room-current = { $room } (in gebruik)
+
+# The menu item that opens the big sonostune window.
+tray-open = Open het venster
+
+# The menu item that removes the icon. The music and the rules carry on.
+tray-quit = Sluit dit icoon
+
+# The first line of the menu after a click that failed. { $why } says what went wrong, as a sentence.
+tray-failed = Dat is niet gelukt: { $why }
+
+# The menu line shown while the first look for a speaker runs.
+tray-looking = Je speaker wordt gezocht
+
+# The menu line over the rooms when there are several and none was chosen yet.
+tray-pick = Kies een kamer om te bedienen
+
+# The menu line when the room does not answer. { $room } is the room's name.
+tray-silent = { $room } antwoordt niet.
+
+# Menu line under a room that does not answer, and under "no speaker found": what to check.
+tray-check = Controleer of de speaker aanstaat en op dit netwerk zit.
+
+# Menu line under a room that does not answer: that it is tried again without a click.
+tray-tries-again = Dit probeert het vanzelf opnieuw.
+
+# The menu line when no speaker was found at all.
+tray-no-room = Geen speaker gevonden.
+
+# Menu line under "no speaker found": that the search is repeated without a click.
+tray-looks-again = Dit zoekt vanzelf opnieuw.
+
+# Said when a room picked from the menu is not known any more.
+tray-room-gone = Die kamer staat niet meer in je lijst. Open het venster om je kamers opnieuw te zoeken.
+
+# Said in the menu when the button that opens the window could not start it. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+tray-window-failed = Het venster is niet gestart ({ $why }). Start het zelf met: { $command }
+
+# Menu line, for a while, when "Open the window" is clicked and a window is open already.
+tray-window-open = Het venster is al open. Zoek het op je scherm.
+
+# Printed when a second icon was asked for. Only one runs at a time.
+tray-already-running = Het icoon staat al aan. Zoek het in de menubalk of het systeemvak.
+
+# Printed on Linux when nothing on the desktop can show a tray icon. { $command } is a command to type: keep it exactly as it is.
+tray-no-tray = Je bureaublad toont geen icoontjes in het systeemvak. Installeer op GNOME de AppIndicator-extensie ("AppIndicator and KStatusNotifierItem Support"), meld je af en weer aan, en typ dan { $command } opnieuw.
+
+# Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+tray-cant-show = Het icoon kon niet worden getoond ({ $why }). Controleer of je bent aangemeld op een bureaublad, en typ dan { $command } opnieuw.
+
+# Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
+tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster niet zolang alleen het icoon draait.
+
+# Window, More tab: the name over the button that starts the small remote.
+window-more-remote = Kleine afstandsbediening
+
+# Window, More tab: one sentence under that name.
+window-more-remote-about = Een klein icoon in de menubalk of het systeemvak dat laat zien wat er speelt en afspelen, pauzeren, volume en je profielen heeft, ook als dit venster dicht is.
+
+# Window, More tab: the button that starts the small remote.
+window-more-remote-start = Start de kleine afstandsbediening
+
+# Said in the window after the button was pressed.
+window-more-remote-started = De kleine afstandsbediening staat aan. Zoek het icoon in de menubalk of het systeemvak.
+
+# Said in the window when the small remote was on already.
+window-more-remote-already = De kleine afstandsbediening staat al aan. Zoek het icoon in de menubalk of het systeemvak.
+
+# Said in the window when it could not start the small remote. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+window-more-remote-failed = De kleine afstandsbediening is niet gestart ({ $why }). Start hem zelf met: { $command }
+
+# Window, More tab: said at once when the button is pressed, while the icon starts.
+window-more-remote-starting = De kleine afstandsbediening wordt gestart. Het icoon verschijnt zo.
+
+# Window, More tab: said when this desktop shows no tray icons. The button is the one on this page.
+window-more-remote-no-tray = Je bureaublad toont geen icoontjes in het systeemvak. Installeer op GNOME de AppIndicator-extensie ("AppIndicator and KStatusNotifierItem Support"), meld je af en weer aan en druk dan opnieuw op de knop.
+
+# Window, More tab: said when the icon program ended before the icon showed. { $command } is a command to type: keep it exactly as it is.
+window-more-remote-ended = De kleine afstandsbediening sloot weer af voordat het icoon verscheen. Typ dit in een terminal om te zien waarom: { $command }
+
+# Window, More tab: said when the icon program runs but its icon did not show in a few seconds.
+window-more-remote-slow = De kleine afstandsbediening draait, maar het icoon is nog niet verschenen. Wacht even en kijk in de menubalk of het systeemvak. Blijft het weg, druk dan opnieuw op de knop.
+
+# Said when sonostune cannot start another copy of itself. { $why } is the reason.
+launch-cant-find-program = sonostune kon zijn eigen programmabestand niet vinden ({ $why }). Start het zelf vanuit een terminal.
+
+# The same, when the start itself failed. { $why } is the reason.
+launch-cant-start = sonostune kon het niet starten ({ $why }). Start het zelf vanuit een terminal.

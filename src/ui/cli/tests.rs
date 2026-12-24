@@ -108,6 +108,8 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         (&["tuning", "save"], "tuning"), (&["tuning", "watch"], "tuning"), (&["tuning", "watch", "--for", "30m"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
         (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
         (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
+        #[cfg(feature = "tray")]
+        (&["tray"], "tray"),
         #[cfg(feature = "measure")]
         (&["measure"], "measure"),
         #[cfg(feature = "spectrum")]

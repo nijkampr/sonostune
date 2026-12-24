@@ -1,0 +1,682 @@
+//! `sonostune tray`: the icon in the Mac menu bar and the Windows and Linux tray. This only draws the menu that `app::tray` makes
+//! and passes the clicks back. Everything that talks to a speaker runs on a thread of its own, so the menu opens while a
+//! speaker is silent.
+//!
+//! Mac and Windows need an event loop on the main thread for the icon (winit's). Linux does not: the icon talks to the desktop's
+//! StatusNotifier service on its own thread, so the main thread only waits for messages.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+use crate::adapters::demo;
+use crate::adapters::fileserver::LocalServer;
+use crate::adapters::launch;
+use crate::adapters::store::FileStore;
+use crate::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
+use crate::app::live::Live;
+use crate::app::playback::RoomsCache;
+use crate::app::ports::{Events, MediaHost, Network, Speaker, Store};
+use crate::app::tray::{self as remote, Action, Around, Entry, Worker, EVERY};
+use crate::domain::Player;
+use crate::i18n::msg;
+use crate::R;
+
+/// How long the window waits for the icon to show after it started it.
+const SHOW_WAIT: Duration = Duration::from_secs(8);
+
+/// What the icon's main thread is told.
+enum Ev {
+    /// A click in the menu.
+    Menu(MenuEvent),
+    /// A new menu to show.
+    Entries(Vec<Entry>),
+    /// Close the icon (Ctrl-C, or the menu).
+    Quit,
+    /// The Mac was asked to open the app (the Dock, Finder, `open`): show the window.
+    #[cfg(target_os = "macos")]
+    Reopen,
+}
+
+/// What the thread that talks to the speaker is told.
+enum Msg {
+    Act(Action),
+    /// The speaker said something changed.
+    Poke,
+    Stop,
+}
+
+/// How the other threads reach the main thread, whichever loop it runs.
+type Tell = Arc<dyn Fn(Ev) + Send + Sync>;
+
+/// Start the icon and keep it until it is closed. `demo` shows a made-up speaker and sends nothing anywhere.
+pub fn run(demo: bool) -> R<()> {
+    let store: Arc<dyn Store> = if demo { demo::shared_store() } else { Arc::new(FileStore::open()) };
+    // one icon at a time: a second start (the window's button, a login item) ends quietly
+    let Some(lock) = remote::take_lock(&*store)? else {
+        println!("{}", msg!("tray-already-running"));
+        return Ok(());
+    };
+    if !desktop_shows_tray() {
+        return Err(Box::new(crate::app::ports::SaidNo(msg!("tray-no-tray", command = remote::RUN))));
+    }
+    let (to_worker, inbox) = channel::<Msg>();
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread = Arc::new(Mutex::new(None));
+    let start = {
+        let (stop, thread, store) = (stop.clone(), thread.clone(), store.clone());
+        move |tell: Tell, poke: Sender<Msg>| {
+            let handle = std::thread::spawn(move || work(demo, store, tell, inbox, poke, stop));
+            *thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+        }
+    };
+    let result = run_loop(store.clone(), to_worker.clone(), start);
+    // the icon is gone: its lock goes at once, then the worker lets go of the speaker (its notices) before the process ends
+    remote::end(lock, || {
+        stop.store(true, Ordering::SeqCst);
+        let _ = to_worker.send(Msg::Stop);
+        if let Some(handle) = thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = handle.join();
+        }
+    });
+    result
+}
+
+/// The window's button: start the icon as a program of its own, unless one runs already (the icon refuses a second one too).
+/// `say` is called with what to show: at once "starting", then, from a thread of its own (the window's drawing never waits),
+/// whether the icon really shows. The icon shows when it holds the lock it takes once its icon is on the screen; a program that
+/// only runs does not count.
+pub fn start_remote(say: impl Fn(Result<String, String>) + Send + 'static) {
+    say(Ok(msg!("window-more-remote-starting")));
+    std::thread::spawn(move || say(remote_started()));
+}
+
+fn remote_started() -> Result<String, String> {
+    let demo = demo::active();
+    // in the demo the icon has a memory of its own, so there is no lock to look at: it is taken for on once it runs
+    let store: Arc<dyn Store> = if demo { demo::shared_store() } else { Arc::new(FileStore::open()) };
+    if !demo && remote::running(&*store) {
+        return Ok(msg!("window-more-remote-already"));
+    }
+    if !desktop_shows_tray() {
+        return Err(msg!("window-more-remote-no-tray"));
+    }
+    let args: &[&str] = if demo { &["--demo", "tray"] } else { &["tray"] };
+    let child = launch::start(args).map_err(|e| msg!("window-more-remote-failed", why = e.to_string(), command = remote::RUN))?;
+    if demo {
+        std::thread::sleep(Duration::from_secs(1));
+        return if child.running() { Ok(msg!("window-more-remote-started")) } else { Err(msg!("window-more-remote-ended", command = remote::RUN)) };
+    }
+    let until = Instant::now() + SHOW_WAIT;
+    loop {
+        if remote::shown(&*store) {
+            return Ok(msg!("window-more-remote-started"));
+        }
+        if !child.running() {
+            // it may have shown and been closed at once, or ended with its reason: either way there is no icon now
+            return Err(msg!("window-more-remote-ended", command = remote::RUN));
+        }
+        if Instant::now() >= until {
+            return Err(msg!("window-more-remote-slow"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The thread that reads the speaker and carries out clicks. It never touches the icon: it sends finished menus.
+fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, poke: Sender<Msg>, stop: Arc<AtomicBool>) {
+    let net: &dyn Network = if demo { &demo::DemoNetwork } else { &UpnpNetwork };
+    let cache = RoomsCache::new();
+    let ours = |sp: &dyn Speaker| if demo { None } else { LocalServer.url_prefix(&sp.player().address) };
+    let rooms = || cache.get(Instant::now(), || net.find().unwrap_or_default());
+    let open_other = |p: Player| -> Box<dyn Speaker> { Box::new(UpnpSpeaker::new(p)) };
+    let open = |p: Player| -> Arc<dyn Speaker> { if demo { demo::shared_speaker() } else { Arc::new(UpnpSpeaker::new(p)) } };
+    let around = Around { ours: &ours, rooms: &rooms, open: &open_other };
+    let mut worker = Worker::new(net, &*store, around, &open);
+    let mut live: Option<(Live, Player)> = None;
+    let mut window: Option<launch::Started> = None;
+    let mut last: Option<Vec<Entry>> = None;
+    let mut clicks: Vec<Action> = Vec::new();
+    // the icon is there at once with "looking", then the read (which may include a search of several seconds) follows
+    worker.start(Instant::now(), |entries| show(&mut last, &tell, entries));
+    while !stop.load(Ordering::SeqCst) {
+        // the notices follow the room that is controlled now
+        let room = worker.room();
+        if live.as_ref().map(|(_, p)| p) != room.as_ref() {
+            live = room.map(|p| (follow(&p, demo, &poke), p));
+        }
+        let wait = remote::next_read(worker.answering(), || match &live {
+            Some((l, _)) => l.pace().every(EVERY),
+            None => EVERY,
+        });
+        match inbox.recv_timeout(wait) {
+            Ok(Msg::Act(a)) => clicks.push(a),
+            Ok(Msg::Poke) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+        }
+        // a burst of clicks and notices is one round, and no click is lost
+        while let Ok(more) = inbox.try_recv() {
+            match more {
+                Msg::Act(a) => clicks.push(a),
+                Msg::Poke => {}
+                Msg::Stop => return,
+            }
+        }
+        let now = Instant::now();
+        for action in clicks.drain(..) {
+            if action == Action::OpenWindow {
+                match open_window(&mut window, demo, &*store) {
+                    Ok(true) => {}
+                    Ok(false) => worker.say_window_open(now),
+                    Err(e) => worker.say_failed(&e.to_string(), now),
+                }
+            } else {
+                worker.click(&action, now);
+            }
+        }
+        show(&mut last, &tell, worker.refresh(now));
+    }
+}
+
+/// Send a menu to the icon unless it is the one it has.
+fn show(last: &mut Option<Vec<Entry>>, tell: &Tell, entries: Vec<Entry>) {
+    if last.as_ref() != Some(&entries) {
+        tell(Ev::Entries(entries.clone()));
+        *last = Some(entries);
+    }
+}
+
+/// Subscribe to the room's notices. The icon reads again at once when one comes.
+fn follow(room: &Player, demo: bool, poke: &Sender<Msg>) -> Live {
+    let events: Arc<dyn Events> = if demo { Arc::new(demo::DemoEvents) } else { Arc::new(UpnpEvents::new(&room.address)) };
+    let live = Live::start(events);
+    let (tx, rx) = channel::<()>();
+    live.wake_on(tx);
+    let poke = poke.clone();
+    std::thread::spawn(move || {
+        while rx.recv().is_ok() {
+            if poke.send(Msg::Poke).is_err() {
+                break;
+            }
+        }
+    });
+    live
+}
+
+/// Start the window, unless one is open.
+/// True when one is open already (the one this icon started, or any that holds the window's lock): nothing is started then.
+fn open_window(started: &mut Option<launch::Started>, demo: bool, store: &dyn Store) -> R<bool> {
+    if started.as_ref().is_some_and(|w| w.running()) || remote::window_open(store) {
+        return Ok(false);
+    }
+    let args: &[&str] = if demo { &["--demo", "window"] } else { &["window"] };
+    match launch::start(args) {
+        Ok(window) => {
+            *started = Some(window);
+            Ok(true)
+        }
+        Err(e) => Err(msg!("tray-window-failed", why = e.to_string(), command = "sonostune window").into()),
+    }
+}
+
+/// The icon: the app icon's five bars, drawn here so there is no file to ship. On the Mac it is black and see-through, which the
+/// menu bar recolours for light and dark; elsewhere it is one mid blue that reads on both.
+fn picture() -> R<Icon> {
+    const SIZE: u32 = 36;
+    // (left edge, half the height) of each bar, around the middle line
+    let bars = [(1, 5), (8, 9), (15, 13), (22, 7), (29, 3)];
+    let colour: [u8; 3] = if cfg!(target_os = "macos") { [0, 0, 0] } else { [0x2B, 0x9C, 0xCB] };
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let on = bars.iter().any(|&(left, half)| x >= left && x < left + 4 && y + half >= SIZE / 2 && y < SIZE / 2 + half);
+            rgba.extend([colour[0], colour[1], colour[2], if on { 255 } else { 0 }]);
+        }
+    }
+    Icon::from_rgba(rgba, SIZE, SIZE).map_err(|e| msg!("tray-cant-show", why = e.to_string(), command = remote::RUN).into())
+}
+
+/// One line of the menu as it goes to the tray library: its text is already escaped.
+#[derive(Debug, PartialEq, Eq)]
+enum Plan {
+    Item { id: String, text: String, enabled: bool },
+    Sub { text: String, items: Vec<Plan> },
+    Rule,
+}
+
+/// A text for the tray library. It reads a single `&` as the mark for a keyboard letter (it drops it and underlines or marks the
+/// next letter), and `&&` as a real `&`. A title like "Simon & Garfunkel" must come out as it is.
+fn escape(text: &str) -> String {
+    text.replace('&', "&&")
+}
+
+/// The menu, ready for the library: every text escaped, and an id for each line. The id of a line with an action says what it does
+/// (`Action::key`), so a click on a menu that was open while newer ones were set still does what it said. A line with no action gets
+/// an id of its own that no action reads.
+fn plan(entries: &[Entry], next: &mut usize) -> Vec<Plan> {
+    entries
+        .iter()
+        .map(|e| match e {
+            Entry::Rule => Plan::Rule,
+            Entry::Item { text, action } => {
+                *next += 1;
+                let id = match action {
+                    Some(a) => a.key(),
+                    None => format!("-{next}"),
+                };
+                Plan::Item { id, text: escape(text), enabled: action.is_some() }
+            }
+            Entry::Sub { text, items } => Plan::Sub { text: escape(text), items: plan(items, next) },
+        })
+        .collect()
+}
+
+/// The library's menu for a plan.
+fn build(lines: &[Plan]) -> R<Menu> {
+    let menu = Menu::new();
+    for item in items(lines)? {
+        menu.append(&*item).map_err(|e| e.to_string())?;
+    }
+    Ok(menu)
+}
+
+fn items(lines: &[Plan]) -> R<Vec<Box<dyn IsMenuItem>>> {
+    let mut out: Vec<Box<dyn IsMenuItem>> = Vec::new();
+    for line in lines {
+        match line {
+            Plan::Rule => out.push(Box::new(PredefinedMenuItem::separator())),
+            Plan::Item { id, text, enabled } => out.push(Box::new(MenuItem::with_id(id.as_str(), text, *enabled, None))),
+            Plan::Sub { text, items: inner } => {
+                let sub = Submenu::new(text, true);
+                for child in items(inner)? {
+                    sub.append(&*child).map_err(|e| e.to_string())?;
+                }
+                out.push(Box::new(sub));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Menus that were replaced, kept alive for a while. A menu that is open on the screen when a new one is set must not be destroyed
+/// under the person's mouse: on Windows the library destroys a menu's native handle when the last copy of it goes, and the open
+/// menu uses that handle. Nothing says when a menu closes, so a replaced one is let go of after `HOLD`.
+struct Retired<T> {
+    kept: Vec<(Instant, T)>,
+}
+
+/// How long a replaced menu is kept: far longer than anyone keeps a menu open.
+const HOLD: Duration = Duration::from_secs(300);
+
+impl<T> Retired<T> {
+    fn new() -> Retired<T> {
+        Retired { kept: Vec::new() }
+    }
+
+    /// Keep `menu`, and let go of those kept for `HOLD` or more.
+    fn keep(&mut self, menu: T, now: Instant) {
+        self.kept.retain(|(at, _)| now.saturating_duration_since(*at) < HOLD);
+        self.kept.push((now, menu));
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.kept.len()
+    }
+}
+
+/// The icon and what its menu items do.
+struct Face {
+    tray: Option<TrayIcon>,
+    to_worker: Sender<Msg>,
+    store: Arc<dyn Store>,
+    /// Held once the icon shows, for as long as it does: the window that started the icon looks at it.
+    _shown: Option<Box<dyn Send>>,
+    retired: Retired<Menu>,
+}
+
+impl Face {
+    fn new(to_worker: Sender<Msg>, store: Arc<dyn Store>) -> Face {
+        Face { tray: None, to_worker, store, _shown: None, retired: Retired::new() }
+    }
+
+    /// Show a menu: the first one makes the icon.
+    fn show(&mut self, entries: &[Entry]) -> R<()> {
+        let menu = build(&plan(entries, &mut 0))?;
+        match &self.tray {
+            Some(t) => {
+                // the library lets go of its copy of the old menu; ours keeps it alive
+                t.set_menu(Some(Box::new(menu.clone())));
+                self.retired.keep(menu, Instant::now());
+            }
+            None => {
+                let builder = TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_tooltip("sonostune");
+                #[cfg(target_os = "macos")]
+                let builder = builder.with_icon_templated(picture()?);
+                #[cfg(not(target_os = "macos"))]
+                let builder = builder.with_icon(picture()?);
+                self.tray = Some(builder.build().map_err(|e| msg!("tray-cant-show", why = e.to_string(), command = remote::RUN))?);
+                self.retired.keep(menu, Instant::now());
+                // only now does the icon show: the window that started it is told
+                self._shown = remote::hold_shown(&*self.store);
+            }
+        }
+        Ok(())
+    }
+
+    /// Handle one message. True when the icon is to close.
+    fn on(&mut self, ev: Ev) -> R<bool> {
+        match ev {
+            Ev::Quit => return Ok(true),
+            #[cfg(target_os = "macos")]
+            Ev::Reopen => {
+                let _ = self.to_worker.send(Msg::Act(Action::OpenWindow));
+            }
+            Ev::Entries(entries) => self.show(&entries)?,
+            Ev::Menu(click) => match Action::from_key(click.id().as_ref()) {
+                Some(Action::Quit) => return Ok(true),
+                Some(a) => {
+                    let _ = self.to_worker.send(Msg::Act(a));
+                }
+                None => {}
+            },
+        }
+        Ok(false)
+    }
+}
+
+/// Say the icon was asked to close from Ctrl-C too.
+fn on_ctrl_c(tell: &Tell) {
+    let tell = tell.clone();
+    // a second Ctrl-C while closing must not be an error: the handler can be set once
+    if ctrlc::set_handler(move || tell(Ev::Quit)).is_err() {
+        // the icon still closes from its menu
+    }
+}
+
+/// Mac: this program is the app as far as the system knows (its file is inside sonostune.app), so opening sonostune from the Dock
+/// or Finder while only the icon runs would find "the app" running, and only bring it to the front, with no window. The system
+/// tells a running app with `applicationShouldHandleReopen:hasVisibleWindows:`; winit's delegate has no such method, so it is
+/// added to it here, and it opens the window.
+#[cfg(target_os = "macos")]
+mod reopen {
+    use std::sync::OnceLock;
+
+    use objc2::ffi::class_addMethod;
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
+    use objc2::{class, msg_send, sel, Encode};
+
+    static ON_REOPEN: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+    extern "C" fn should_handle_reopen(_this: &AnyObject, _sel: Sel, _app: *mut AnyObject, _visible: Bool) -> Bool {
+        if let Some(f) = ON_REOPEN.get() {
+            f();
+        }
+        // no more to do: the window (or the one that is open) is the answer
+        Bool::NO
+    }
+
+    /// Call `f` (on the main thread) when the app is asked to open. Call it after the event loop exists, as its delegate must be set.
+    pub fn on_reopen(f: impl Fn() + Send + Sync + 'static) {
+        if ON_REOPEN.set(Box::new(f)).is_err() {
+            return;
+        }
+        // SAFETY: plain Objective-C calls on the main thread with the types the methods have; the method added has the signature
+        // `BOOL applicationShouldHandleReopen:(NSApplication *) hasVisibleWindows:(BOOL)`.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if app.is_null() {
+                return;
+            }
+            let delegate: *mut AnyObject = msg_send![app, delegate];
+            if delegate.is_null() {
+                return;
+            }
+            let class: &AnyClass = (*delegate).class();
+            let types = format!("{}@:@{}\0", Bool::ENCODING, Bool::ENCODING);
+            let imp: unsafe extern "C" fn() = std::mem::transmute(should_handle_reopen as extern "C" fn(&AnyObject, Sel, *mut AnyObject, Bool) -> Bool);
+            let added = class_addMethod(class as *const AnyClass as *mut _, sel!(applicationShouldHandleReopen:hasVisibleWindows:).as_ptr() as *const _, Some(imp), types.as_ptr().cast());
+            if !Bool::from_raw(added).as_bool() {
+                eprintln!("{}", crate::i18n::msg!("tray-reopen-failed"));
+            }
+        }
+    }
+}
+
+/// Is there something on this desktop that shows tray icons? Only Linux can lack one (GNOME without its extension).
+#[cfg(target_os = "linux")]
+fn desktop_shows_tray() -> bool {
+    // busctl says an error when nothing owns the name; a computer without busctl says nothing and the icon is tried anyway
+    std::process::Command::new("busctl")
+        .args(["--user", "status", "org.kde.StatusNotifierWatcher"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(true)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn desktop_shows_tray() -> bool {
+    true
+}
+
+/// Linux: no event loop. The main thread waits for what the other threads send.
+#[cfg(target_os = "linux")]
+fn run_loop(store: Arc<dyn Store>, to_worker: Sender<Msg>, start: impl FnOnce(Tell, Sender<Msg>)) -> R<()> {
+    let (tx, rx) = channel::<Ev>();
+    let tell: Tell = {
+        let tx = std::sync::Mutex::new(tx);
+        Arc::new(move |ev| {
+            let _ = tx.lock().map(|t| t.send(ev));
+        })
+    };
+    let click = tell.clone();
+    MenuEvent::set_event_handler(Some(Arc::new(move |e| click(Ev::Menu(e)))));
+    on_ctrl_c(&tell);
+    let mut face = Face::new(to_worker.clone(), store);
+    start(tell, to_worker);
+    let outcome = loop {
+        match rx.recv() {
+            Ok(ev) => match face.on(ev) {
+                Ok(false) => {}
+                Ok(true) => break Ok(()),
+                Err(e) => break Err(e),
+            },
+            Err(_) => break Ok(()),
+        }
+    };
+    drop(face);
+    outcome
+}
+
+/// Mac and Windows: winit's event loop on the main thread. The icon is made inside it, as both systems want.
+#[cfg(not(target_os = "linux"))]
+fn run_loop(store: Arc<dyn Store>, to_worker: Sender<Msg>, start: impl FnOnce(Tell, Sender<Msg>)) -> R<()> {
+    use winit::application::ApplicationHandler;
+    use winit::event::{StartCause, WindowEvent};
+    use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+    use winit::window::WindowId;
+    #[cfg(target_os = "macos")]
+    use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+
+    struct App {
+        face: Face,
+        error: Option<Box<dyn std::error::Error + Send + Sync>>,
+    }
+
+    impl ApplicationHandler<Ev> for App {
+        fn resumed(&mut self, _: &ActiveEventLoop) {}
+        fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {}
+        fn user_event(&mut self, el: &ActiveEventLoop, ev: Ev) {
+            match self.face.on(ev) {
+                Ok(false) => {}
+                Ok(true) => el.exit(),
+                Err(e) => {
+                    self.error = Some(e);
+                    el.exit();
+                }
+            }
+        }
+        fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+    }
+
+    let mut builder = EventLoop::<Ev>::with_user_event();
+    // a menu bar icon only: no Dock icon, no menu of its own, and it never takes the front from another program
+    #[cfg(target_os = "macos")]
+    builder.with_activation_policy(ActivationPolicy::Accessory).with_activate_ignoring_other_apps(false).with_default_menu(false);
+    let event_loop = builder.build().map_err(|e| msg!("tray-cant-show", why = e.to_string(), command = remote::RUN))?;
+    // nothing to do until a message comes
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+    let tell: Tell = Arc::new(move |ev| {
+        let _ = proxy.send_event(ev);
+    });
+    let click = tell.clone();
+    MenuEvent::set_event_handler(Some(Arc::new(move |e| click(Ev::Menu(e)))));
+    on_ctrl_c(&tell);
+    #[cfg(target_os = "macos")]
+    {
+        let reopen = tell.clone();
+        reopen::on_reopen(move || reopen(Ev::Reopen));
+    }
+    start(tell, to_worker.clone());
+    let mut app = App { face: Face::new(to_worker, store), error: None };
+    event_loop.run_app(&mut app).map_err(|e| msg!("tray-cant-show", why = e.to_string(), command = remote::RUN))?;
+    // the icon goes before the process ends, or the Mac keeps a gap in the menu bar for a moment
+    drop(app.face);
+    match app.error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::MemStore;
+    use tray_icon::menu::MenuId;
+
+    fn face() -> (Face, Receiver<Msg>) {
+        let (to_worker, inbox) = channel();
+        (Face::new(to_worker, Arc::new(MemStore::default())), inbox)
+    }
+
+    fn click(key: &str) -> Ev {
+        Ev::Menu(MenuEvent { id: MenuId::new(key) })
+    }
+
+    #[test]
+    fn quit_in_the_menu_closes_the_icon_and_the_other_lines_go_to_the_worker() {
+        let (mut face, inbox) = face();
+        assert!(face.on(click(&Action::Quit.key())).unwrap(), "Quit closes the icon");
+        assert!(inbox.try_recv().is_err(), "and tells the worker nothing");
+        assert!(!face.on(click(&Action::Louder.key())).unwrap());
+        assert!(matches!(inbox.try_recv(), Ok(Msg::Act(Action::Louder))));
+        assert!(!face.on(click("-3")).unwrap(), "a dimmed line does nothing");
+        assert!(inbox.try_recv().is_err());
+        assert!(face.on(Ev::Quit).unwrap(), "Ctrl-C closes it too");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn opening_the_app_from_the_dock_asks_the_worker_for_the_window() {
+        let (mut face, inbox) = face();
+        assert!(!face.on(Ev::Reopen).unwrap());
+        assert!(matches!(inbox.try_recv(), Ok(Msg::Act(Action::OpenWindow))));
+    }
+
+    #[test]
+    fn a_replaced_menu_is_kept_for_a_while_and_then_let_go() {
+        let t0 = Instant::now();
+        let mut r = Retired::new();
+        r.keep(1, t0);
+        r.keep(2, t0 + Duration::from_secs(60));
+        assert_eq!(r.len(), 2, "the menu that may still be open is kept");
+        r.keep(3, t0 + HOLD + Duration::from_secs(1));
+        assert_eq!(r.len(), 2, "the first is let go, the others are kept");
+        r.keep(4, t0 + HOLD * 3);
+        assert_eq!(r.len(), 1, "only the newest is left once the rest are old");
+    }
+
+    fn item(text: &str, action: Option<Action>) -> Entry {
+        Entry::Item { text: text.into(), action }
+    }
+
+    #[test]
+    fn an_ampersand_is_doubled_so_the_library_shows_it() {
+        assert_eq!(escape("Simon & Garfunkel"), "Simon && Garfunkel");
+        assert_eq!(escape("A && B"), "A &&&& B");
+        assert_eq!(escape("no marks"), "no marks");
+        assert_eq!(escape("&"), "&&");
+    }
+
+    #[test]
+    fn every_text_of_the_menu_is_escaped_rooms_profiles_titles_notes_and_submenus() {
+        let entries = vec![
+            item("Rock & Roll", None),
+            item("Room & Board", Some(Action::Room("RINCON_A".into()))),
+            Entry::Sub { text: "Profiles & more".into(), items: vec![item("Late & quiet", Some(Action::Profile("Late & quiet".into())))] },
+            Entry::Rule,
+            item("That didn't work: R&D", None),
+        ];
+        let lines = plan(&entries, &mut 0);
+        let mut seen = Vec::new();
+        fn walk(lines: &[Plan], seen: &mut Vec<String>) {
+            for l in lines {
+                match l {
+                    Plan::Item { text, .. } => seen.push(text.clone()),
+                    Plan::Sub { text, items } => {
+                        seen.push(text.clone());
+                        walk(items, seen);
+                    }
+                    Plan::Rule => {}
+                }
+            }
+        }
+        walk(&lines, &mut seen);
+        assert_eq!(seen, ["Rock && Roll", "Room && Board", "Profiles && more", "Late && quiet", "That didn't work: R&&D"]);
+    }
+
+    fn ids(lines: &[Plan], out: &mut Vec<(String, bool)>) {
+        for l in lines {
+            match l {
+                Plan::Item { id, enabled, .. } => out.push((id.clone(), *enabled)),
+                Plan::Sub { items, .. } => ids(items, out),
+                Plan::Rule => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_menu_that_is_three_menus_old_still_does_what_it_said() {
+        let odd = "Late: film & quiet  night";
+        let old = vec![item("Quit", Some(Action::Quit)), Entry::Sub { text: "Profiles".into(), items: vec![item(odd, Some(Action::Profile(odd.into())))] }, item("Kitchen", Some(Action::Room("RINCON_B".into())))];
+        let mut old_ids = Vec::new();
+        ids(&plan(&old, &mut 0), &mut old_ids);
+        // three newer menus come and go with other lines in other places
+        for n in 0..3 {
+            let newer = vec![item(&format!("Song {n}"), None), item("Louder", Some(Action::Louder)), Entry::Rule, item("Quit", Some(Action::Quit))];
+            ids(&plan(&newer, &mut 0), &mut Vec::new());
+        }
+        let said: Vec<Option<Action>> = old_ids.iter().map(|(id, _)| Action::from_key(id)).collect();
+        assert_eq!(said, [Some(Action::Quit), Some(Action::Profile(odd.into())), Some(Action::Room("RINCON_B".into()))]);
+    }
+
+    #[test]
+    fn ids_are_unique_in_a_menu_and_a_dimmed_line_has_no_action() {
+        let entries = vec![item("Looking", None), item("Song", None), item("Louder", Some(Action::Louder)), item("Quit", Some(Action::Quit))];
+        let mut got = Vec::new();
+        ids(&plan(&entries, &mut 0), &mut got);
+        let mut names: Vec<&String> = got.iter().map(|(i, _)| i).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), got.len());
+        for (id, enabled) in &got {
+            assert_eq!(Action::from_key(id).is_some(), *enabled, "{id}");
+        }
+    }
+}

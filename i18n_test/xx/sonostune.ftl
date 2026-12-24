@@ -5758,3 +5758,137 @@ phone-backup-not-ours = xx: That file isn't a sonostune backup. Pick the file yo
 
 # Said when the person left the page or the app while the question was open, so the question went away.
 window-phone-backup-left = xx: You left before you said yes, so nothing was changed. Pick the file again.
+
+# --- the small remote in the menu bar and the tray (sonostune tray)
+
+# The line under the room's name in the icon's menu when nothing plays.
+tray-nothing = xx: Nothing is playing
+
+# The same, when the room plays the sound of the TV.
+tray-tv = xx: Playing the TV sound
+
+# The same, for music that has no title. { $source } is the kind of source, such as radio or an internet stream.
+tray-source = xx: Playing: { $source }
+
+# The line under the room's name when the song is paused. { $title } is the song.
+tray-track-paused = xx: Paused: { $title }
+
+# The line under the song's title: who made it. { $artist } is the artist.
+tray-track-artist = xx: by { $artist }
+
+# The menu item that starts the music again.
+tray-play = xx: Play
+
+# The menu item that pauses the music.
+tray-pause = xx: Pause
+
+# The menu line that shows how loud it is. { $volume } is a number from 0 to 100.
+tray-volume = xx: Volume: { $volume }
+
+# The menu line shown instead of the volume buttons when the room's volume is fixed.
+tray-volume-fixed = xx: The volume of this room is fixed.
+
+# The second menu line under the fixed volume line: why there are no buttons.
+tray-volume-fixed-why = xx: It can't be changed here.
+
+# The menu item that raises the volume a little.
+tray-louder = xx: Louder
+
+# The menu item that lowers the volume a little.
+tray-softer = xx: Softer
+
+# The menu part that lists the profiles to apply.
+tray-profiles = xx: Profiles
+
+# The menu part that lists the rooms, shown only when there is more than one.
+tray-rooms = xx: Room to control
+
+# A room in that list that is the one controlled now. { $room } is the room's name.
+tray-room-current = xx: { $room } (in use)
+
+# The menu item that opens the big sonostune window.
+tray-open = xx: Open the window
+
+# The menu item that removes the icon. The music and the rules carry on.
+tray-quit = xx: Close this icon
+
+# The first line of the menu after a click that failed. { $why } says what went wrong, as a sentence.
+tray-failed = xx: That didn't work: { $why }
+
+# The menu line shown while the first look for a speaker runs.
+tray-looking = xx: Looking for your speaker
+
+# The menu line over the rooms when there are several and none was chosen yet.
+tray-pick = xx: Pick a room to control
+
+# The menu line when the room does not answer. { $room } is the room's name.
+tray-silent = xx: { $room } does not answer.
+
+# Menu line under a room that does not answer, and under "no speaker found": what to check.
+tray-check = xx: Check that it is on and on this network.
+
+# Menu line under a room that does not answer: that it is tried again without a click.
+tray-tries-again = xx: This tries again by itself.
+
+# The menu line when no speaker was found at all.
+tray-no-room = xx: No speaker found.
+
+# Menu line under "no speaker found": that the search is repeated without a click.
+tray-looks-again = xx: This looks again by itself.
+
+# Said when a room picked from the menu is not known any more.
+tray-room-gone = xx: That room is not in your list any more. Open the window to look for your rooms again.
+
+# Said in the menu when the button that opens the window could not start it. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+tray-window-failed = xx: The window did not start ({ $why }). Start it yourself with: { $command }
+
+# Menu line, for a while, when "Open the window" is clicked and a window is open already.
+tray-window-open = xx: The window is open already. Look for it on your screen.
+
+# Printed when a second icon was asked for. Only one runs at a time.
+tray-already-running = xx: The icon is already on. Look for it in the menu bar or the tray.
+
+# Printed on Linux when nothing on the desktop can show a tray icon. { $command } is a command to type: keep it exactly as it is.
+tray-no-tray = xx: Your desktop shows no tray icons. On GNOME, install the AppIndicator extension ("AppIndicator and KStatusNotifierItem Support"), sign out and in again, then type { $command } again.
+
+# Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+tray-cant-show = xx: The icon could not be shown ({ $why }). Check that you are signed in to a desktop, then type { $command } again.
+
+# Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
+tray-reopen-failed = xx: Opening sonostune from the Dock or Finder will not open the window while only the icon runs.
+
+# Window, More tab: the name over the button that starts the small remote.
+window-more-remote = xx: Small remote
+
+# Window, More tab: one sentence under that name.
+window-more-remote-about = xx: A small icon in the menu bar or the tray that shows what plays and has play, pause, volume and your profiles, with this window closed.
+
+# Window, More tab: the button that starts the small remote.
+window-more-remote-start = xx: Start the small remote
+
+# Said in the window after the button was pressed.
+window-more-remote-started = xx: The small remote is on. Look for its icon in the menu bar or the tray.
+
+# Said in the window when the small remote was on already.
+window-more-remote-already = xx: The small remote is already on. Look for its icon in the menu bar or the tray.
+
+# Said in the window when it could not start the small remote. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+window-more-remote-failed = xx: The small remote did not start ({ $why }). Start it yourself with: { $command }
+
+# Window, More tab: said at once when the button is pressed, while the icon starts.
+window-more-remote-starting = xx: Starting the small remote. Its icon shows in a moment.
+
+# Window, More tab: said when this desktop shows no tray icons. The button is the one on this page.
+window-more-remote-no-tray = xx: Your desktop shows no tray icons. On GNOME, install the AppIndicator extension ("AppIndicator and KStatusNotifierItem Support"), sign out and in again, then press the button again.
+
+# Window, More tab: said when the icon program ended before the icon showed. { $command } is a command to type: keep it exactly as it is.
+window-more-remote-ended = xx: The small remote closed again before its icon showed. To see why, type this in a terminal: { $command }
+
+# Window, More tab: said when the icon program runs but its icon did not show in a few seconds.
+window-more-remote-slow = xx: The small remote is running but its icon has not shown yet. Wait a moment and look in the menu bar or the tray. If it stays away, press the button again.
+
+# Said when sonostune cannot start another copy of itself. { $why } is the reason.
+launch-cant-find-program = xx: sonostune could not find its own program file ({ $why }). Start it yourself from a terminal.
+
+# The same, when the start itself failed. { $why } is the reason.
+launch-cant-start = xx: sonostune could not start it ({ $why }). Start it yourself from a terminal.

@@ -6,6 +6,8 @@ pub mod clock;
 pub mod console;
 pub mod demo;
 pub mod fileserver;
+#[cfg(feature = "tray")]
+pub mod launch;
 pub mod lock;
 pub mod login_item;
 pub mod releases;

@@ -59,6 +59,18 @@ rfd = { version = "0.18.0", optional = true }
 # the desktop window with eframe's default choices
 eframe = { version = "0.38.0", optional = true }
 
+# the small remote in the menu bar and the tray (`sonostune tray`, #144). tray-icon draws it; Linux talks to the desktop's
+# StatusNotifier service itself (ksni), so it needs no GTK. The Mac and Windows icons need an event loop, winit's (the version eframe uses).
+[target.'cfg(not(any(target_os = "android", target_os = "linux")))'.dependencies]
+tray-icon = { version = "0.29", default-features = false, optional = true }
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
+# on the Mac, the icon answers "open the app" (the Dock, Finder) by opening the window; winit has no hook for it (the version winit uses)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.5", optional = true }
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"], optional = true }
+
 # On Android the window runs on GameActivity (which keeps screen reader support)
 # and draws with OpenGL ES, so there is no Vulkan requirement.
 [target.'cfg(target_os = "android")'.dependencies]
@@ -70,7 +82,9 @@ winit = { version = "0.30", default-features = false, features = ["android-game-
 [features]
 # song titles, artists and lengths read from the files for the speaker's queue (without it, the file name is shown)
 tags = ["dep:symphonia"]
-default = ["gui", "measure", "tags"]
+default = ["gui", "measure", "tags", "tray"]
+# `sonostune tray`: a small remote in the menu bar (Mac) or the tray (Windows, Linux). Not built for Android.
+tray = ["dep:tray-icon", "dep:winit", "dep:objc2"]
 # the window (egui) and its file picker
 gui = ["dep:eframe", "dep:rfd", "dep:image", "dep:android-activity", "dep:winit"]
 # measuring what Trueplay changed: microphone capture and the spectrum maths

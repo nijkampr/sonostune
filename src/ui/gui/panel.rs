@@ -5297,6 +5297,20 @@ impl Session {
                     }
                 });
             }
+            // the small remote is a program of its own: the window only starts it
+            #[cfg(feature = "tray")]
+            {
+                group_label(ui, &msg!("window-more-remote"));
+                note(ui, &msg!("window-more-remote-about"));
+                if text_action(ui, &msg!("window-more-remote-start")).clicked() {
+                    // says "starting" now and the result later, from a thread: the window never waits for the icon
+                    let (say, ctx) = (self.status_fwd.clone(), ui.ctx().clone());
+                    super::super::tray::start_remote(move |m| {
+                        let _ = say.send(m);
+                        ctx.request_repaint();
+                    });
+                }
+            }
             group_label(ui, &msg!("window-more-version"));
             self.version.ui(ui);
         });

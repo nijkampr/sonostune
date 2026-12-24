@@ -23,6 +23,8 @@ pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Playback(PlaybackCmd::Ceiling { level: Some(w) }) if w.trim().eq_ignore_ascii_case("watch") => Some("ceiling watch"),
         Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Record), .. }) => Some("history record"),
         Cmd::More(MoreCmd::Window) => Some("window"),
+        #[cfg(feature = "tray")]
+        Cmd::More(MoreCmd::Tray) => Some("tray"),
         Cmd::More(MoreCmd::Service { .. }) => Some("service"),
         // a profile for a while keeps running until the time is up
         Cmd::Profile(ProfileCmd::Film(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Music(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Late(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Party(Hold { for_a_while: Some(_) })) => Some("--for"),
@@ -298,6 +300,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
         Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Play { .. }) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) | Cmd::More(MoreCmd::Service { .. }) | Cmd::More(MoreCmd::Completions { .. }) | Cmd::More(MoreCmd::Complete { .. }) => return Err(msg!("cli-json-not-that").into()),
+        #[cfg(feature = "tray")]
+        Cmd::More(MoreCmd::Tray) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
         Cmd::Measure(MeasureCmd::Measure { .. }) | Cmd::Measure(MeasureCmd::SubHelper { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
