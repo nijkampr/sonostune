@@ -1056,6 +1056,7 @@ pub struct Session {
     scrolled_to: f32,
     /// The furthest the phone's page can scroll when it was last drawn: its content height less its view (tests).
     #[cfg(test)]
+    #[cfg_attr(not(feature = "measure"), allow(dead_code))]
     scroll_reach: f32,
     /// The Rooms page's button that sent the last command, if the last command came from it. A question about another app's session that follows
     /// is the page's only when this says so: the window's own Move and Line-in buttons send the same commands.
@@ -1740,6 +1741,7 @@ impl Session {
 
     /// The furthest the phone's page could scroll when it was last drawn (tests).
     #[cfg(test)]
+    #[cfg_attr(not(feature = "measure"), allow(dead_code))]
     pub(super) fn scroll_reach(&self) -> f32 {
         self.scroll_reach
     }
