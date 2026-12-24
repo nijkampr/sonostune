@@ -1,0 +1,9 @@
+# Made by scripts/packages.sh from a template in packaging/, for one released
+# version. Change the template, not this copy. See docs/packages.md in the
+# sonostune repository.
+# Path in winget-pkgs: manifests/n/Nijkampr/Sonostune/@VERSION@/
+PackageIdentifier: Nijkampr.Sonostune
+PackageVersion: "@VERSION@"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.28.0
