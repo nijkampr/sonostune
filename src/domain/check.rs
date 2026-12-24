@@ -338,6 +338,8 @@ pub struct SpeakerLine {
     pub link: Link,
     /// The Wi-Fi signal, only when the speaker reports one.
     pub signal: Option<Signal>,
+    /// The battery of a Move or a Roam, when it is one. Only a low battery that is not charging is said in the report.
+    pub battery: super::battery::Reading,
     /// The other half of its stereo pair, when that half is connected in another way than this one.
     pub pair_link: Option<Link>,
     /// What each speaker of its room does, with models only (no unit ids). Nothing when the speaker gives no map.
@@ -366,6 +368,7 @@ impl SpeakerLine {
             pairing: Pairing { group: pairing.group.iter().map(|n| scrub(n)).collect(), pair_partner: None, ..pairing.clone() },
             link: Link::Unknown,
             signal: None,
+            battery: Default::default(),
             pair_link: None,
             layout: Layout::default(),
             compared: None,
@@ -502,6 +505,9 @@ fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
         (Link::Wifi, None) => add(msg!("check-connection-wifi")),
         (Link::Cable, _) => add(msg!("check-connection-cable")),
         (Link::Unknown, _) => {}
+    }
+    if let Some(b) = s.battery.battery().filter(|b| b.is_low()) {
+        add(msg!("check-battery-low", percent = i64::from(b.percent)));
     }
     // a pair is best when both halves are connected the same way
     match (s.pairing.stereo_pair, s.link, s.pair_link) {

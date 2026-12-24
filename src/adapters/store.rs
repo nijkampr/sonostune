@@ -1946,7 +1946,6 @@ mod tests {
     /// Where the computer's reason is the system's own text ("No such file or directory (os error 2)"), the person gets our words instead.
     #[test]
     fn a_file_the_computer_cannot_use_is_said_without_the_system_text() {
-        use crate::app::ports::Store;
         let store = temp_store("no-os-text");
         let dir = store.dir().unwrap().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
@@ -1958,6 +1957,7 @@ mod tests {
         // a folder the person may not write in (Mac and Linux)
         #[cfg(unix)]
         {
+            use crate::app::ports::Store;
             use std::os::unix::fs::PermissionsExt;
             let shut = dir.join("shut");
             fs::create_dir_all(&shut).unwrap();

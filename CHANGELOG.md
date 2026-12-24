@@ -12,6 +12,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **On GNOME the tray needs an extension.** Without one, `sonostune tray` says so and what to install. The other Linux desktops need nothing.
 - Not in this part: media keys and starting at sign-in.
 
+### Battery
+
+- **A Move or a Roam shows its battery.** `sonostune status` and `sonostune rooms` say how full it is and whether it charges, `--json` has a `battery` field (only for a speaker that has one), the window shows it next to Trueplay on the computer and the phone, and `sonostune check` says when it is under 20 percent and not charging. A speaker without a battery shows nothing. A Move that sleeps shows "not known right now" or no battery at all, never an error. For a stereo pair, the main speaker's battery is shown. **Built and tested with a fake speaker, not tried on a real Move or Roam yet.** More in [Rooms](docs/rooms.md#the-battery-of-a-move-or-a-roam).
+
 ### Expert settings
 
 - **A switch hides the rare parts of More.** **Expert settings** is on More on the phone, the tablet and the computer, right after This app, off at first. It brings up measuring the room, playing from this computer, the music server, sharing a profile and writing it to an NFC tag, and the status light and button lock in a new rule. The command line is not affected, and Say something stays where it was.
