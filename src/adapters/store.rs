@@ -1102,6 +1102,10 @@ impl Store for FileStore {
 
     fn clear_history(&self) -> R<usize> {
         let Ok(path) = self.file("history.txt") else { return Ok(0) };
+        // no file, nothing to empty: no lock is taken (a folder that can't be written has none to take)
+        if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(0);
+        }
         crate::app::ports::locked_change(self, "history", || {
             // a file too big or unreadable still goes: that is the way out
             let count = match read_capped_bytes(&path, history::MAX_READ) {
@@ -2100,6 +2104,24 @@ mod tests {
         assert!(waits_while_held(move || assert_eq!(again.clear_history().unwrap(), 1), held), "emptying went through while another program held the history");
         assert!(store.load_history().unwrap().is_empty());
         let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn emptying_a_history_that_is_not_there_says_none_even_in_a_folder_that_can_not_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let store = temp_store("history-none-readonly");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        // (a program that runs as the owner of everything, as root does, can write anyway: then there is nothing to show)
+        let writable = fs::File::create(dir.join("probe")).is_ok();
+        let result = store.clear_history();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        if !writable {
+            assert_eq!(result.unwrap(), 0, "nothing was there to empty");
+        }
     }
 
     #[test]

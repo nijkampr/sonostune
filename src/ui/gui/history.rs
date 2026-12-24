@@ -268,4 +268,61 @@ mod tests {
         // a change the person asked for always runs
         assert!(!unchanged(false, Some(5), Some(5), Some(true), true));
     }
+
+    /// The window's history part with a song that could not be kept (the strip's reader says so through `keeping`) and with an emptying that
+    /// did not happen (what the worker sends for the status line): both are the use case's whole sentences, in English and in the made-up language.
+    #[test]
+    fn a_history_in_use_by_another_copy_is_said_in_the_windows_own_words() {
+        use crate::app::ports::{LockOutcome, Store};
+        let dir = std::env::temp_dir().join(format!("sonostune-window-history-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = crate::adapters::store::FileStore::at(&dir);
+        store.set_history_enabled(true).unwrap();
+        store.append_history(&Entry { at: 1, room: "Den".into(), source: "queue".into(), title: "One".into(), artist: String::new(), album: String::new() }).unwrap();
+        let held = match store.lock_raw("history").unwrap() {
+            LockOutcome::Got(g) => g,
+            _ => panic!("the lock is free"),
+        };
+        let heard = crate::domain::history::Heard { source: crate::domain::Source::Queue, playing: true, title: "Two".into(), artist: String::new(), album: String::new() };
+        let adding = crate::app::history::Recorder::new().observe(&store, "Den", &heard, 2).unwrap_err();
+        let emptying = hist::clear(&store).unwrap_err();
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+        let drawn = |why: &str| {
+            keeping(Some(why.to_string()));
+            let (_kept_tx, kept_rx) = channel();
+            let (_note_tx, note_rx) = channel();
+            let (job_tx, _job_rx) = channel();
+            let kept = Kept { enabled: true, list: Ok(Vec::new()) };
+            let mut h = History { shown: super::super::shown::Part::new().0, kept: Some(kept), matches: None, query: String::new(), asking: false, kept_rx, note_rx, job_tx, ended: false };
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| h.ui(ui));
+            out.textures_delta.clear();
+            keeping(None);
+            fn texts(shape: &egui::epaint::Shape, into: &mut String) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => into.push_str(&format!("{} ", t.galley.job.text)),
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| texts(s, into)),
+                    _ => {}
+                }
+            }
+            let mut found = String::new();
+            out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+            found
+        };
+        // (the shown text is one label: a line break may fall inside it, so compare on its words)
+        let flat = |t: String| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let fragment = crate::app::ports::ListBusy.to_string();
+        let on_the_page = flat(drawn(&adding.to_string()));
+        assert!(on_the_page.contains("A song was not added to the history, because another copy of sonostune was using it just then."), "{on_the_page}");
+        assert!(!on_the_page.contains(&fragment), "{on_the_page}");
+        assert_eq!(emptying.to_string(), msg!("history-busy-emptying"));
+        assert!(emptying.to_string().contains("Wait a moment and try again."), "{emptying}");
+        crate::i18n::tests::in_language("xx", || {
+            assert!(adding.to_string().starts_with("xx: ") && emptying.to_string().starts_with("xx: "));
+            // (the page may draw the made-up language in capitals)
+            assert!(flat(drawn(&adding.to_string())).to_lowercase().contains("xx: a song was not added"), "in the made-up language");
+        });
+    }
 }

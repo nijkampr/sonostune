@@ -381,3 +381,32 @@ fn version_check_never_reaches_the_network_when_the_guard_is_on() {
     assert_eq!(plain.status.code(), Some(1));
     assert!(stdout(&plain).is_empty(), "nothing on stdout: {}", stdout(&plain));
 }
+
+/// Another copy of sonostune holds the history: emptying it says so in whole sentences, in the command line and in `--json`, and
+/// nothing is emptied. (The wait for the lock is three seconds each time.)
+#[test]
+fn emptying_a_history_that_another_copy_is_using_says_what_happened_and_what_to_do() {
+    use sonostune::adapters::store::FileStore;
+    use sonostune::app::ports::{LockOutcome, Store};
+    let home = Home::new("history-busy");
+    std::fs::write(home.0.join("history.txt"), "1796760840\tLiving Room\tqueue\tSo What\tMiles Davis\tKind of Blue\n").unwrap();
+    let held = match FileStore::at(&home.0).lock_raw("history").unwrap() {
+        LockOutcome::Got(g) => g,
+        _ => panic!("the lock is free"),
+    };
+    let o = home.run(&["history", "clear"]);
+    assert_eq!(o.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(said.contains("The history was not emptied, because another copy of sonostune was using it just then. Nothing was removed. Wait a moment and try again."), "{said}");
+    assert!(!said.contains("was using the list"), "not the fragment: {said}");
+    let v = failed(&home.run(&["--json", "history", "clear"]), 1);
+    assert!(v["error"]["message"].as_str().unwrap().contains("The history was not emptied"), "{v}");
+    let o = Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "nl").args(["history", "clear"]).env("SONOSTUNE_NO_NETWORK", "1").env("SONOSTUNE_CONFIG", &home.0).output().unwrap();
+    let said = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(said.contains("De geschiedenis is niet leeggemaakt") && said.contains("Wacht even en probeer het opnieuw."), "{said}");
+    assert!(std::fs::read_to_string(home.0.join("history.txt")).unwrap().contains("So What"), "nothing was emptied");
+    drop(held);
+    let o = home.run(&["history", "clear"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!home.0.join("history.txt").exists());
+}

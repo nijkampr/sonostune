@@ -4157,6 +4157,10 @@ history-cleared = { $count ->
     [one] xx: The history is empty now. One entry was removed.
    *[other] xx: The history is empty now. { $count } entries were removed.
   }
+# Said when the history was not added to because another copy of sonostune was using it. Nothing is lost for good: the next song is kept as usual.
+history-busy-adding = xx: A song was not added to the history, because another copy of sonostune was using it just then. You don't need to do anything: sonostune keeps the next song as usual.
+# Said when the history was not emptied because another copy of sonostune was using it. Nothing was emptied.
+history-busy-emptying = xx: The history was not emptied, because another copy of sonostune was using it just then. Nothing was removed. Wait a moment and try again.
 # { $query } is the words the person looked for.
 history-no-match = xx: Nothing in the history matches "{ $query }". Try fewer words, or leave the words out to see everything.
 # { $command } is a command to type.
