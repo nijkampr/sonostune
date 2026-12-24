@@ -91,7 +91,8 @@ pub fn select_line_in_with(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, 
         if lead_room.is_empty() {
             return Err(msg!("line-in-follows-unnamed", room = mine.as_str()).into());
         }
-        let command = if own { format!("sonostune --room \"{lead_room}\" line-in") } else { format!("sonostune --room \"{lead_room}\" line-in --from \"{theirs}\"") };
+        let lead_word = super::regroup::shell_word(&lead_room);
+        let command = if own { format!("sonostune --room {lead_word} line-in") } else { format!("sonostune --room {lead_word} line-in --from {}", super::regroup::shell_word(theirs.as_str())) };
         return Err(msg!("line-in-follows", room = mine.as_str(), lead = lead_room.as_str(), command = command).into());
     }
 
@@ -251,7 +252,7 @@ mod tests {
         let lead = room("Shed", "RINCON_SHED");
         sp.set_coordinator(&sp.player().uuid.clone(), &lead.uuid);
         let e = select_line_in(&sp, &[sp.player().clone(), lead], &|_| unreachable!(), None).unwrap_err().to_string();
-        assert!(e.contains("Den plays together with Shed") && e.contains("sonostune --room \"Shed\" line-in"), "{e}");
+        assert!(e.contains("Den plays together with Shed") && e.contains(&format!("sonostune --room {} line-in", crate::app::regroup::shell_word("Shed"))), "{e}");
         assert_eq!(sp.media().unwrap().uri, sp.player().tv_uri());
     }
 
@@ -278,7 +279,7 @@ mod tests {
         let attic = Arc::new(FakeSpeaker::with_player(room("Attic", "RINCON_ATTIC")));
         let rooms = [sp.player().clone(), lead, attic.player().clone()];
         let e = select_line_in(&sp, &rooms, &|_| Box::new(attic.clone()), Some("Attic")).unwrap_err().to_string();
-        assert!(e.contains("sonostune --room \"Shed\" line-in --from \"Attic\""), "{e}");
+        assert!(e.contains(&format!("sonostune --room {} line-in --from {}", crate::app::regroup::shell_word("Shed"), crate::app::regroup::shell_word("Attic"))), "{e}");
     }
 
     #[test]
