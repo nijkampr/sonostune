@@ -297,7 +297,7 @@ You need the Android SDK and NDK, Java 17, `rustup target add aarch64-linux-andr
 and `cargo install cargo-ndk --locked --version 4.1.2`.
 
 ```bash
-CARGO_PROFILE_DEV_STRIP=symbols cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
+CARGO_PROFILE_DEV_STRIP=symbols cargo ndk -P 26 -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
 cd android && ./gradlew assembleDebug
 # the APK: android/app/build/outputs/apk/debug/app-debug.apk
 ```
