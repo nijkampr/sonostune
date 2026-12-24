@@ -246,6 +246,52 @@ mod tests {
     }
 
     #[test]
+    fn a_speaker_that_was_silent_for_hours_and_is_back_in_time_starts_the_music() {
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, 5 * 60, at(0)).unwrap();
+        sp.fail_reads(true);
+        for m in 1..=122u16 {
+            assert!(auto.tick(&sp, &store, &r, 5 * 60 + m, at(u64::from(m) * 60)).is_err());
+        }
+        sp.fail_reads(false);
+        assert!(auto.tick(&sp, &store, &r, SEVEN + 3, at(123 * 60)).unwrap().unwrap().contains("Started Morning radio"));
+        assert_eq!(plays(&sp), 1);
+    }
+
+    #[test]
+    fn a_computer_that_slept_through_the_start_makes_no_noise_when_it_wakes() {
+        for (before, slept) in [(5 * 60, 123), (SEVEN - 1, 4)] {
+            let (sp, store) = rig();
+            let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+            auto.tick(&sp, &store, &r, before, at(0)).unwrap();
+            for later in 0..3u16 {
+                auto.tick(&sp, &store, &r, SEVEN + 3 + later, at(60 * (slept + u64::from(later)))).unwrap();
+            }
+            assert_eq!(plays(&sp), 0, "asleep for {slept} minutes");
+        }
+        // the first look after waking finds a speaker that does not answer yet
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, 5 * 60, at(0)).unwrap();
+        sp.fail_reads(true);
+        assert!(auto.tick(&sp, &store, &r, SEVEN + 2, at(122 * 60)).is_err());
+        sp.fail_reads(false);
+        auto.tick(&sp, &store, &r, SEVEN + 3, at(123 * 60)).unwrap();
+        assert_eq!(plays(&sp), 0);
+    }
+
+    #[test]
+    fn switching_the_rules_off_and_on_just_after_the_start_makes_no_noise() {
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, SEVEN - 1, at(0)).unwrap();
+        auto.stand_down(&sp, &store, at(30));
+        auto.tick(&sp, &store, &r, SEVEN + 1, at(90)).unwrap();
+        assert_eq!(plays(&sp), 0);
+    }
+
+    #[test]
     fn a_start_that_waited_for_its_note_is_made_when_the_note_can_be_kept_again() {
         let (sp, store) = rig();
         let (mut auto, r) = (Auto::default(), rules(&[LINE]));

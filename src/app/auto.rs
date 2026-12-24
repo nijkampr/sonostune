@@ -43,6 +43,10 @@ pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
 /// morning radio at ten is worse than none. Both the clock on the wall and the time that really went by count, so a clock that
 /// jumps does not make a start late, and a loop that was away for hours does not count as on time.
 const DEFERRED_MUSIC_MINUTES: u16 = 5;
+
+/// The longest time between two looks of a loop that is running (it looks every minute at least, and a slow speaker can
+/// hold one up). Longer means the computer slept or the clock was set.
+const LONGEST_GAP: Duration = Duration::from_secs(3 * 60);
 /// The lock that a rule takes while it looks at other rooms and moves them (next to the rooms' locks, and not a room's unit id).
 const GROUPING: &str = "grouping";
 /// How long a rule waits for another rule that is moving rooms at this moment (a few calls to the speakers).
@@ -213,6 +217,9 @@ pub struct Auto {
     /// The minute of the day and the loop's own time of the last look that could read the speaker. A rule whose start
     /// lies between that look and this one began while we could not see it.
     looked: Option<(u16, Duration)>,
+    /// The loop's own time of the last look, also one the speaker did not answer. After a long gap (the computer slept)
+    /// `looked` says nothing about the starts in between.
+    tried: Option<Duration>,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -287,6 +294,10 @@ impl Auto {
     /// `now` only has to grow; the grace period is measured on it. An error means we
     /// couldn't tell, and nothing was touched.
     pub fn tick(&mut self, sp: &dyn Speaker, store: &dyn Store, rules: &[Rule], minute: u16, now: Duration) -> R<Option<String>> {
+        // a loop that did not look for a while was not waiting for a speaker: it slept, and a start it slept through makes no noise
+        if self.tried.replace(now).is_some_and(|t| now.saturating_sub(t) > LONGEST_GAP) {
+            self.looked = None;
+        }
         let (st, playing) = match (sp.read(), sp.now_playing()) {
             (Ok(st), Ok(p)) => (st, p),
             _ => return Err(unreachable().into()),
@@ -1063,6 +1074,8 @@ impl Auto {
 
     /// The switch was turned off: put the sound back at once.
     pub fn stand_down(&mut self, sp: &dyn Speaker, store: &dyn Store, now: Duration) -> Option<String> {
+        // switching the rules on again inside the time of a rule makes no noise, however soon it is
+        self.looked = None;
         if self.retry_at.is_some_and(|t| now < t) {
             return None;
         }
@@ -1241,8 +1254,9 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
 }
 
 /// Did the start minute `from` of a rule pass between the last look that could read the speaker (`prev`) and this one, and
-/// is that no more than DEFERRED_MUSIC_MINUTES ago, on the wall clock and in time that really went by? Not when the loop
-/// has not looked before (starting the loop inside the time makes no noise), and not when the clock went back.
+/// is that no more than DEFERRED_MUSIC_MINUTES ago, on the wall clock, or in time that really went by when the clock
+/// skipped the start? Not when the loop has not looked before or slept in between (`prev` is none then: starting the loop,
+/// waking the computer or switching the rules on inside the time makes no noise), and not when the clock went back.
 fn start_unseen(from: u16, prev: Option<(u16, Duration)>, minute: u16, now: Duration) -> bool {
     let Some((before, then)) = prev else { return false };
     let since = |m: u16| (minute + 1440 - m) % 1440;
@@ -1556,13 +1570,18 @@ impl Drop for Handle {
 
 // ------------------------------------------------------------ the rules themselves
 
+/// `change_auto` for a change a person asks for: when another copy holds the file, a sentence that says what to do.
+fn change_rules<T>(store: &dyn Store, change: impl FnMut(&mut AutoFile) -> R<(T, bool)>) -> R<T> {
+    change_auto(store, change).map_err(|e| if e.is::<super::ports::ListBusy>() { msg!("auto-rules-busy").into() } else { e })
+}
+
 /// Add a rule from words (`tv 22:00-07:00 Late`) and say what it does.
 pub fn add(store: &dyn Store, words: &[&str]) -> R<String> {
     let rule = Rule::parse(words)?;
     if let Action::Profile(name) = &rule.action {
         control::profile_sound(store, name)?;
     }
-    let number = change_auto(store, |file| {
+    let number = change_rules(store, |file| {
         if file.rules.contains(&rule) {
             return Err(msg!("auto-rule-exists", rule = rule.says()).into());
         }
@@ -1661,7 +1680,7 @@ pub fn add_rule_from_form_with_music(store: &dyn Store, trigger: Trigger, from: 
 
 /// The switch in the window.
 pub fn set_switch(store: &dyn Store, on: bool) -> R<String> {
-    change_auto(store, |file| {
+    change_rules(store, |file| {
         file.on = on;
         Ok(((), true))
     })?;
@@ -1670,7 +1689,7 @@ pub fn set_switch(store: &dyn Store, on: bool) -> R<String> {
 
 /// Remove rule number `n` (counting from 1, as `list` shows them).
 pub fn remove(store: &dyn Store, n: &str) -> R<String> {
-    let (nth, gone) = change_auto(store, |file| {
+    let (nth, gone) = change_rules(store, |file| {
         let nth = n.trim().parse::<usize>().ok().filter(|i| (1..=file.rules.len()).contains(i)).ok_or_else(|| {
             if file.rules.is_empty() {
                 msg!("auto-no-rules")
@@ -1687,7 +1706,7 @@ pub fn remove(store: &dyn Store, n: &str) -> R<String> {
 /// list, which another copy of sonostune, the service or the command line may have moved since: it is looked for in the file as it is now.
 /// When the rule is gone or changed, nothing is removed. Of two rules that are exactly the same, one goes.
 pub fn remove_rule(store: &dyn Store, line: &str) -> R<String> {
-    let (at, gone) = change_auto(store, |file| {
+    let (at, gone) = change_rules(store, |file| {
         let Some(at) = file.rules.iter().position(|r| r.to_line() == line) else {
             return Err(msg!("auto-rule-changed").into());
         };
@@ -2858,9 +2877,9 @@ mod tests {
         let store = busy_store(&["tv late"]);
         let before = store.load_auto().unwrap().to_text();
         let e = set_switch(&store, false).unwrap_err();
-        assert!(e.downcast_ref::<crate::app::ports::ListBusy>().is_some(), "{e}");
+        assert!(e.to_string().ends_with("Wait a moment and try again."), "{e}");
         let e = add(&store, &["music", "late"]).unwrap_err();
-        assert!(e.downcast_ref::<crate::app::ports::ListBusy>().is_some(), "{e}");
+        assert!(e.to_string().ends_with("Wait a moment and try again."), "{e}");
         assert_eq!(store.load_auto().unwrap().to_text(), before);
     }
 
@@ -2868,8 +2887,8 @@ mod tests {
     fn removing_a_rule_waits_for_the_lock_and_changes_nothing_while_it_is_held() {
         let store = busy_store(&["tv late", "music night"]);
         let before = store.load_auto().unwrap().to_text();
-        assert!(remove(&store, "1").unwrap_err().downcast_ref::<crate::app::ports::ListBusy>().is_some());
-        assert!(remove_rule(&store, "music night").unwrap_err().downcast_ref::<crate::app::ports::ListBusy>().is_some());
+        assert!(remove(&store, "1").unwrap_err().to_string().ends_with("Wait a moment and try again."));
+        assert!(remove_rule(&store, "music night").unwrap_err().to_string().ends_with("Wait a moment and try again."));
         assert_eq!(store.load_auto().unwrap().to_text(), before);
     }
 

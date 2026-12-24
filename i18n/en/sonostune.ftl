@@ -5587,6 +5587,8 @@ window-phone-replace-question = { $notice } Play { $title } now?
 
 # Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
 auto-rule-changed = That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.
+# Said when a rule could not be added or removed, or the rules not switched on or off: another copy held the file.
+auto-rules-busy = Nothing was changed, because another copy of sonostune was changing the rules just then. Wait a moment and try again.
 
 # The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
 check-file-server-phone = Playing a file from this phone was not tried, because that makes a sound on the speaker.
