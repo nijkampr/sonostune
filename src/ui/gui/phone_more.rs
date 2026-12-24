@@ -44,14 +44,14 @@ pub fn list_with_switch(ui: &mut egui::Ui, offer: Offer, facts: &Facts, speaker:
     (opened, pressed)
 }
 
-/// The switch "Expert settings", with one line under it that says what it brings up on this device (`help`, in the reading type, muted).
+/// The switch "Expert settings", with one line under it that says what it brings up on this device (`help`, in the reading type at 14 on 20, muted).
 /// True when it was pressed (the caller turns it, keeps the choice and says nothing to the speaker).
 fn expert_switch(ui: &mut egui::Ui, on: bool, help: &str) -> bool {
     use crate::i18n::msg;
     let pressed = phone_widgets::switch(ui, &msg!("window-expert-title"), on).clicked();
     ui.add_space(2.0);
     if !help.is_empty() {
-        ui.add(egui::Label::new(super::theme::prose_sized(help, 12.0).color(super::theme::MUTED)).wrap());
+        ui.add(egui::Label::new(super::theme::prose_sized(help, 14.0).line_height(Some(20.0)).color(super::theme::MUTED)).wrap());
     }
     pressed
 }

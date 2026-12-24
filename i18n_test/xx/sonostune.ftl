@@ -1141,11 +1141,17 @@ auto-rule-exists = xx: That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = xx: Added rule { $number }: { $rule }. Rules are tried in this order, and the first that fits wins.
 auto-times-both = xx: Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
-# { $options } is the label of the row in the window that holds the rare choices of a rule.
-auto-pick-profile = xx: Pick a profile for the rule first, or choose 'no profile' and set something under '{ $options }'.
+# { $options } is the label of the row in the window that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-pick-profile = { $more ->
+    [is-on] xx: Pick a profile for the rule first, or choose 'no profile' and set something under '{ $options }'.
+   *[is-off] xx: Pick a profile for the rule first.
+}
 auto-pick-room = xx: Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
-# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule.
-auto-keep-needs-regroup = xx: A rule with no profile has to do something else. Pick a profile, tick '{ $checkbox }' for a TV rule, or set something under '{ $options }'.
+# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-keep-needs-regroup = { $more ->
+    [is-on] xx: A rule with no profile has to do something else. Pick a profile, tick '{ $checkbox }' for a TV rule, or set something under '{ $options }'.
+   *[is-off] xx: A rule with no profile has to do something else. Pick a profile or tick '{ $checkbox }' for a TV rule.
+}
 # { $service } is a command to type: keep it exactly as it is.
 auto-switch-on = xx: Automatic profiles are on. The rules switch the sound while sonostune is open. To keep them going without a window, install the background service with { $service }.
 auto-switch-off = xx: Automatic profiles are off. If a rule had switched the sound, it is put back.
@@ -5310,7 +5316,6 @@ window-expert-item-play-link = xx: play a link
 window-expert-item-music = xx: the music server
 window-expert-item-share = xx: share a profile
 window-expert-item-nfc = xx: write a profile to an NFC tag
-window-expert-item-rule = xx: the status light and button lock in a rule
 window-expert-item-light = xx: the status light in a rule
 window-expert-item-lock = xx: the button lock in a rule
 

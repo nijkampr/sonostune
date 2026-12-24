@@ -336,7 +336,7 @@ Check on a phone (write pass or fail on [#40]):
 
 ## Measuring with the phone's microphone ([#38])
 
-**Measure the room** under **More** opens the measure section. All the logic is in Rust and tested on any computer; Java holds only what Android owns.
+**Measure the room** under **More** opens the measure section. It is behind the **Expert settings** switch on More, which is off at the start, so the row only shows after the switch is turned on. All the logic is in Rust and tested on any computer; Java holds only what Android owns.
 
 - **The microphone.** The Rust side opens it with cpal, whose Android host is AAudio (the NDK's audio API). The name shown before measuring comes from Java, because AAudio's default input is just "default": `MicInput.pick` reads Android's list of inputs and says builtin, headset or usb, and the window words it (`src/app/phone_mic.rs`). cpal does not set an input preset, so the system's default applies. Whether a phone adds noise reduction or automatic gain to it is unverified. The test without a change shows what it does to a result.
 - **The permission** (`RECORD_AUDIO`). `MicPermission` holds the rules (JUnit: `MicPermissionTest`): at most two no's, a "don't ask again" counts as the last, a yes starts over. `MicAccess` asks, counts the no's in the app's own preferences (`microphone`) and opens the settings page. The Rust side polls the answer, since the question is the system's own dialog. The reason, the no message and the settings help are Rust messages (`mic-phone-*`).
@@ -349,7 +349,7 @@ Check on a phone (write pass or fail on [#40]):
 
 Noise needs your OK each time. Write each result on [#38].
 
-1. Open **More**, then **Measure the room**. Tap measure. Before the noise card lets you play, the reason is shown and the button says allow the microphone. Pass: nothing plays yet.
+1. Open **More**, turn on **Expert settings**, then open **Measure the room**. Tap measure. Before the noise card lets you play, the reason is shown and the button says allow the microphone. Pass: nothing plays yet.
 2. Say no. Pass: the message says what you lose, and the button asks again. Say no again. Pass: the button now opens the phone's settings and the message says where to switch the microphone on.
 3. Switch it on in the settings, come back. Pass: the card shows "Microphone: ..." and "play the noise" works. Keep the volume where it is (it is capped at 40).
 4. Plug in a headset with a microphone, look again. Pass: the name changes to the headset's.

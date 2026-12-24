@@ -3443,15 +3443,17 @@ fn last_row_of_more() {
     let ctx = egui::Context::default();
     let mut app = demo_app_once_read(&ctx);
     session_of(&mut app).open_screen(Screen::More);
-    for (dp, zoom) in [((400.0, 860.0), 1.0), ((360.0, 780.0), 2.0)] {
+    // (with the switch on the last row is Measure the room; with it off, which is how people start, it is the switch)
+    for (on, (dp, zoom)) in [(true, ((400.0, 860.0), 1.0)), (true, ((360.0, 780.0), 2.0)), (false, ((400.0, 860.0), 1.0)), (false, ((360.0, 780.0), 2.0))] {
+        session_of(&mut app).pretend_expert(on);
         let window = narrow::Window::sized(zoom);
         session_of(&mut app).scroll_to(Some(1.0e6));
         let (frame, area, points) = phone_frame(&window, &mut app, dp, zoom, portrait());
         let layout = super::shell::layout(area, points, super::shell::chrome_of(window.context()));
         let page_ends = layout.mini.map_or(layout.bar.unwrap().top(), |m| m.top());
-        let row = msg!("window-phone-measure").to_lowercase();
+        let row = if on { msg!("window-phone-measure") } else { msg!("window-expert-title") }.to_lowercase();
         let ends = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.to_lowercase().starts_with(&row))).and_then(|n| n.bounds()).map(|b| b.y1 as f32);
-        assert!(ends.is_some_and(|y| y <= page_ends), "{dp:?}, text size {zoom}: the last row ends at {ends:?}, the page at {page_ends}");
+        assert!(ends.is_some_and(|y| y <= page_ends), "{dp:?}, text size {zoom}, switch {on}: the last row ends at {ends:?}, the page at {page_ends}");
     }
 }
 
@@ -3800,6 +3802,9 @@ mod desk {
             let ctx = egui::Context::default();
             let mut app = demo_app(&ctx);
             let mut problems = Vec::new();
+            // (a switch that is off is how people start: More is shorter then, and the line under the switch is the page's last text)
+            for on in [true, false] {
+            session_of(&mut app).pretend_expert(on);
             for language in ["en", "nl"] {
                 in_language(language, || {
                     for size in SIZES {
@@ -3808,7 +3813,7 @@ mod desk {
                             session_of(&mut app).open_tab(tab);
                             session_of(&mut app).clear_pending();
                             let frame = draw(&window, &mut app, points, vec![]);
-                            let what = format!("{language} {}x{} text {} tab {tab:?}", size.0, size.1, size.2);
+                            let what = format!("{language} switch {on} {}x{} text {} tab {tab:?}", size.0, size.1, size.2);
                             // the strip at the largest text scrolls when the window is short (see below): what it hides is still in the list of texts
                             let strip_scrolls = size.2 > 1.0 && points.0 < 900.0 && points.1 < 500.0;
                             if let Some(p) = narrow::off_the_edge(&frame).or_else(|| narrow::cut_label(&frame, points.0)).or_else(|| narrow::broken_line(&frame)).or_else(|| narrow::overlap(&frame).filter(|_| !strip_scrolls)) {
@@ -3844,6 +3849,7 @@ mod desk {
                         }
                     }
                 });
+            }
             }
             assert!(problems.is_empty(), "{}", problems.join("\n"));
         });
@@ -5432,6 +5438,42 @@ mod desk {
         tap_at(window, app, points, at)
     }
 
+    /// A speaker with a fixed volume and the switch off has nothing under "More options": the row is not drawn, and the two mistakes a form can
+    /// make ("no profile" with nothing else to do) does not send the person there. With the switch on the light and the lock are under it, and
+    /// the advice stays. (The other mistake, no profile picked, is not reachable from the form: the unit test of the use case has it.)
+    #[test]
+    fn a_rule_mistake_does_not_point_to_a_row_the_form_does_not_have() {
+        in_a_copy_of_the_program("desk::a_rule_mistake_does_not_point_to_a_row_the_form_does_not_have", || {
+            let (window, points) = window_for((1000.0, 1400.0, 1.0));
+            let add = super::super::theme::capitalised(&msg!("window-auto-add"));
+            for on in [false, true] {
+                // (the form always has a profile picked, so "no profile" with nothing else to do is the mistake it can make)
+                {
+                    let keep = true;
+                    let ctx = egui::Context::default();
+                    let mut app = demo_app(&ctx);
+                    super::super::store().save_auto(&Default::default()).unwrap();
+                    session_of(&mut app).pretend_expert(on);
+                    session_of(&mut app).pretend(|s| s.caps.fixed_volume = true);
+                    session_of(&mut app).open_tab(Tab::Automatic);
+                    if keep {
+                        press_word(&window, &mut app, points, &msg!("window-auto-keep"), false);
+                        // (a TV rule puts the room back in its group by default, and that is something to do: untick it)
+                        session_of(&mut app).pretend_regroup(false);
+                    }
+                    let frame = press_word(&window, &mut app, points, &add, false);
+                    let what = format!("switch {on}, no profile {keep}");
+                    let row = msg!("window-auto-more").to_lowercase();
+                    let asks_for = if keep { msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup"), options = msg!("window-auto-more"), more = if on { "is-on" } else { "is-off" }) } else { msg!("auto-pick-profile", options = msg!("window-auto-more"), more = if on { "is-on" } else { "is-off" }) };
+                    let text = frame.text.to_lowercase().replace('\n', " ");
+                    assert!(text.contains(&asks_for.to_lowercase()), "{what}: the mistake is not told: {text}");
+                    // (the row is in the form, and in the message, only with the switch on: the light and the lock are under it)
+                    assert_eq!(text.contains(&row), on, "{what}: {text}");
+                }
+            }
+        });
+    }
+
     /// A rule's Remove on the Automatic tab asks first: the rule is there until the answer is Remove, and Keep leaves it.
     #[test]
     fn a_rule_on_the_automatic_tab_goes_only_when_the_question_is_answered_remove() {
@@ -5899,7 +5941,11 @@ mod desk {
                     entries.extend([Screen::Measure, Screen::Seats, Screen::Blind].map(|p| (Tab::More, Some(p))));
                 }
                 for (tab, page) in entries {
-                    for (said, offline) in [("Saved the sound.", false), (long, false), ("Saved the sound.", true), (long, true)] {
+                    // (the switch off is how people start; on, the pages of the extra parts are there too)
+                    for (said, offline, on) in [("Saved the sound.", false, true), (long, false, true), ("Saved the sound.", true, true), (long, true, true), ("Saved the sound.", false, false), (long, false, false), ("Saved the sound.", true, false), (long, true, false)] {
+                        if page.and_then(super::super::expert::extra_of).is_some_and(|e| !super::super::expert::shown(e, on)) {
+                            continue;
+                        }
                         let ctx = egui::Context::default();
                         // (the demo, and a room that is not the demo's: its rooms, its history and its More tab are a real speaker's)
                         let mut app = if offline {
@@ -5910,6 +5956,7 @@ mod desk {
                         } else {
                             demo_app(&ctx)
                         };
+                        session_of(&mut app).pretend_expert(on);
                         session_of(&mut app).open_tab(tab);
                         if let Some(page) = page {
                             session_of(&mut app).open_screen(page);
@@ -5938,7 +5985,7 @@ mod desk {
                         // (the player above may have given room, or taken it, for the line: the page starts where the tabs end now)
                         let page_top = frame.nodes.iter().filter(|n| n.role() == Role::Tab).filter_map(|n| n.bounds()).map(|b| b.y1 as f32).fold(0.0, f32::max);
                         let in_page = |r: &egui::Rect| in_page_from(page_top, r);
-                                                let name = format!("{size:?} {tab:?} {page:?} {} {}", if offline { "offline" } else { "demo" }, if said == long { "long line" } else { "short line" });
+                                                let name = format!("{size:?} {tab:?} {page:?} {} switch {on} {}", if offline { "offline" } else { "demo" }, if said == long { "long line" } else { "short line" });
                         if let Some(was) = was {
                             let still = frame.pressable.iter().any(|r| in_page(r) && (r.left() - was.left()).abs() < 0.5 && (r.width() - was.width()).abs() < 0.5 && (r.height() - was.height()).abs() < 0.5 && r.bottom() <= line_top + 0.5);
                             if !still {
@@ -6883,8 +6930,8 @@ mod desk {
                             ("play a file or a link", claims(msg!("window-expert-item-play-files")) || claims(msg!("window-expert-item-play-link")), drawn_only_on(&msg!("window-play-link"), 0)),
                             ("the music server", claims(msg!("window-expert-item-music")), drawn_only_on(&msg!("window-section-music"), 0)),
                             ("share a profile", claims(msg!("window-expert-item-share")), drawn_only_on(&if is_phone(layout) { msg!("window-phone-share-title") } else { msg!("window-share-title") }, 1)),
-                            ("the status light", claims(msg!("window-expert-item-rule")) || claims(msg!("window-expert-item-light")), drawn_only_on(&msg!("window-auto-light"), 2)),
-                            ("the button lock", claims(msg!("window-expert-item-rule")) || claims(msg!("window-expert-item-lock")), drawn_only_on(&msg!("window-auto-lock"), 2)),
+                            ("the status light", claims(msg!("window-expert-item-light")), drawn_only_on(&msg!("window-auto-light"), 2)),
+                            ("the button lock", claims(msg!("window-expert-item-lock")), drawn_only_on(&msg!("window-auto-lock"), 2)),
                         ];
                         for (part, named, drawn) in parts {
                             if named != drawn {
@@ -6942,6 +6989,105 @@ mod desk {
             }
             super::super::phone::set_touch_picture(false);
             assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// A phone with NFC, as the tag writer sees it: the number of [crate::app::tag::Writing] it answers with, and how often it was told to stop.
+    /// It is installed once for the program, so a test that uses it runs in a copy of its own and sets what it needs.
+    struct NfcPhone {
+        state: std::sync::atomic::AtomicI32,
+        cancels: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::app::tag::Phone for NfcPhone {
+        fn write(&self, _link: &str) {
+            self.state.store(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn state(&self) -> i32 {
+            self.state.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn cancel(&self) {
+            self.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.state.store(0, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The program's phone with NFC, in the state `code` ([crate::app::tag::Writing::from_code]: 0 idle, 1 waiting for a tag, 7 no NFC), with no cancel counted.
+    fn nfc_phone(code: i32) -> Arc<NfcPhone> {
+        use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+        static PHONE: std::sync::OnceLock<Arc<NfcPhone>> = std::sync::OnceLock::new();
+        let phone = PHONE.get_or_init(|| {
+            let phone = Arc::new(NfcPhone { state: AtomicI32::new(0), cancels: AtomicUsize::new(0) });
+            crate::app::tag::install(phone.clone());
+            phone
+        });
+        phone.state.store(code, Ordering::SeqCst);
+        phone.cancels.store(0, Ordering::SeqCst);
+        phone.clone()
+    }
+
+    /// Writing a profile to a tag is behind the switch, and the line under the switch names it only on a phone that has NFC. Both are looked at
+    /// with the switch off and on, and on a phone with no NFC, so a gate that is always open or always shut fails here.
+    #[test]
+    fn the_nfc_part_is_there_with_the_switch_on_and_named_in_the_help_only_on_a_phone_with_nfc() {
+        in_a_copy_of_the_program("desk::the_nfc_part_is_there_with_the_switch_on_and_named_in_the_help_only_on_a_phone_with_nfc", || {
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (layout, size, touch) in LAYOUTS {
+                        super::super::phone::set_touch_picture(touch);
+                        for (nfc, on) in [(true, false), (true, true), (false, false), (false, true)] {
+                            nfc_phone(if nfc { 0 } else { 7 });
+                            let (window, points) = window_for(size);
+                            let ctx = egui::Context::default();
+                            let mut app = app_with_switch(&ctx, on);
+                            let what = format!("{language} {layout} nfc {nfc} switch {on}");
+                            open_sound(&mut app, layout);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let block = msg!("window-tag-title");
+                            if says(&frame, &block) != (nfc && on) {
+                                problems.push(format!("{what}: the tag block {block:?} should be {}: {}", if nfc && on { "there" } else { "gone" }, frame.text.replace('\n', " | ")));
+                            }
+                            open_more(&mut app, layout);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let item = msg!("window-expert-item-nfc").to_lowercase();
+                            if frame.text.to_lowercase().contains(&item) != nfc {
+                                problems.push(format!("{what}: the line under the switch should {}name {item:?}: {}", if nfc { "" } else { "not " }, frame.text.replace('\n', " | ")));
+                            }
+                        }
+                    }
+                });
+            }
+            super::super::phone::set_touch_picture(false);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// Turning the switch off while the phone waits for a tag stops the wait: its Cancel goes with the switch, and nothing would end it. A phone
+    /// that waits for nothing is not told to stop, and turning the switch on never is.
+    #[test]
+    fn turning_the_switch_off_cancels_the_wait_for_a_tag() {
+        in_a_copy_of_the_program("desk::turning_the_switch_off_cancels_the_wait_for_a_tag", || {
+            use std::sync::atomic::Ordering;
+            for (code, on_before, off_after, cancels) in [(1, true, true, 1), (0, true, true, 0), (1, false, false, 0)] {
+                let phone = nfc_phone(code);
+                let ctx = egui::Context::default();
+                let mut app = app_with_switch(&ctx, on_before);
+                session_of(&mut app).set_expert(&ctx, !on_before);
+                if off_after {
+                    assert_eq!(phone.cancels.load(Ordering::SeqCst), cancels, "state {code}, switch off: cancels");
+                } else {
+                    // (turned on: the wait is not touched)
+                    assert_eq!(phone.cancels.load(Ordering::SeqCst), 0, "state {code}, switch on: cancels");
+                    assert_eq!(phone.state.load(Ordering::SeqCst), code, "state {code}, switch on: the phone keeps waiting");
+                }
+            }
+            // the wait is over after the switch went off: the phone says idle
+            let phone = nfc_phone(1);
+            let ctx = egui::Context::default();
+            let mut app = app_with_switch(&ctx, true);
+            session_of(&mut app).set_expert(&ctx, false);
+            assert_eq!(phone.state.load(Ordering::SeqCst), 0, "the wait for a tag is over");
         });
     }
 

@@ -1142,11 +1142,17 @@ auto-rule-exists = Die regel bestaat al: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = Regel { $number } toegevoegd: { $rule }. Regels worden in deze volgorde geprobeerd en de eerste die past, wint.
 auto-times-both = Vul beide tijden in, zoals 22:00 en 07:00, of laat ze allebei leeg om de regel op elk moment te gebruiken.
-# { $options } is the label of the row in the window that holds the rare choices of a rule.
-auto-pick-profile = Kies eerst een profiel voor de regel, of kies 'geen profiel' en stel iets in onder '{ $options }'.
+# { $options } is the label of the row in the window that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-pick-profile = { $more ->
+    [is-on] Kies eerst een profiel voor de regel, of kies 'geen profiel' en stel iets in onder '{ $options }'.
+   *[is-off] Kies eerst een profiel voor de regel.
+}
 auto-pick-room = Typ eerst de naam van de kamer. Meer kamers scheid je met komma's, zoals Keuken, Kantoor.
-# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule.
-auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Kies een profiel, vink '{ $checkbox }' aan voor een tv-regel, of stel iets in onder '{ $options }'.
+# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-keep-needs-regroup = { $more ->
+    [is-on] Een regel zonder profiel moet iets anders doen. Kies een profiel, vink '{ $checkbox }' aan voor een tv-regel, of stel iets in onder '{ $options }'.
+   *[is-off] Een regel zonder profiel moet iets anders doen. Kies een profiel of vink '{ $checkbox }' aan voor een tv-regel.
+}
 # { $service } is a command to type: keep it exactly as it is.
 auto-switch-on = De automatische profielen staan aan. De regels wisselen het geluid zolang sonostune open is. Installeer de achtergronddienst met { $service } om ze zonder venster te laten doorgaan.
 auto-switch-off = De automatische profielen staan uit. Als een regel het geluid had gewisseld, is het teruggezet.
@@ -5392,7 +5398,6 @@ window-expert-item-play-link = een link afspelen
 window-expert-item-music = de muziekserver
 window-expert-item-share = een profiel delen
 window-expert-item-nfc = een profiel naar een NFC-tag schrijven
-window-expert-item-rule = het statuslampje en het aanraakslot in een regel
 window-expert-item-light = het statuslampje in een regel
 window-expert-item-lock = het aanraakslot in een regel
 

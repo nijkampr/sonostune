@@ -6,7 +6,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Expert settings
 
-- **A switch hides the rare parts of More.** **Expert settings** is on More on the phone, the tablet and the computer, right after This app, off at first. It brings up measuring the room, playing from this computer, the music server, sharing a profile and writing it to an NFC tag, and the status light and button lock in a new rule. The command line is not affected.
+- **A switch hides the rare parts of More.** **Expert settings** is on More on the phone, the tablet and the computer, right after This app, off at first. It brings up measuring the room, playing from this computer, the music server, sharing a profile and writing it to an NFC tag, and the status light and button lock in a new rule. The command line is not affected, and Say something stays where it was.
 - **If you used any of these in 0.5.1, they are gone until you turn the switch on.** Open More and switch on Expert settings.
 - **Nothing that runs stops, and what comes from outside still works.** The details are in [The window](docs/window.md#expert-settings).
 

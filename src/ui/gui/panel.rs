@@ -1942,6 +1942,13 @@ impl Session {
             self.auto_lock = None;
             self.shared_text.clear();
             self.shared_code = None;
+            // a wait for a tag has its Cancel behind the switch: it ends with it
+            self.tag_for = None;
+            if let Some(phone) = crate::app::tag::phone() {
+                if crate::app::tag::Writing::from_code(phone.state()) == crate::app::tag::Writing::Waiting {
+                    phone.cancel();
+                }
+            }
         }
         if !crate::adapters::demo::active() {
             if let Err(e) = self.settings.save_expert(on) {
@@ -2033,6 +2040,12 @@ impl Session {
         self.auto_light = light;
         self.auto_lock = lock;
         self.auto_ceiling = ceiling.to_string();
+    }
+
+    /// The box that puts the room back in its group, ticked or not, in the form for a new rule (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_regroup(&mut self, on: bool) {
+        self.auto_regroup = on;
     }
 
     /// The rooms typed in the form for a new rule (tests).
@@ -3501,11 +3514,12 @@ impl Session {
             items.push(msg!("window-expert-item-nfc"));
         }
         if !phone {
-            match (self.mirror.value(Setting::Light).is_some(), self.mirror.value(Setting::Lock).is_some()) {
-                (true, true) => items.push(msg!("window-expert-item-rule")),
-                (true, false) => items.push(msg!("window-expert-item-light")),
-                (false, true) => items.push(msg!("window-expert-item-lock")),
-                (false, false) => {}
+            // one part each, so the list joins them ("a, b and c") and no part holds an "and" of its own
+            if self.mirror.value(Setting::Light).is_some() {
+                items.push(msg!("window-expert-item-light"));
+            }
+            if self.mirror.value(Setting::Lock).is_some() {
+                items.push(msg!("window-expert-item-lock"));
             }
         }
         super::expert::help(&items)
@@ -4944,7 +4958,8 @@ impl Session {
         if !ceiling_row {
             self.auto_ceiling.clear();
         }
-        if light_row || lock_row || ceiling_row {
+        let more_row = light_row || lock_row || ceiling_row;
+        if more_row {
             // the form that already has a value in one of them comes open (once: the person may close it, and then the row says how many are set)
             let set = usize::from(self.auto_light.is_some()) + usize::from(self.auto_lock.is_some()) + usize::from(!self.auto_ceiling.trim().is_empty());
             if set == 0 {
@@ -5015,7 +5030,7 @@ impl Session {
                 AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
-            let music = auto::Music { favourite: &self.auto_play, volume: &self.auto_volume, ceiling: &self.auto_ceiling };
+            let music = auto::Music { favourite: &self.auto_play, volume: &self.auto_volume, ceiling: &self.auto_ceiling, no_options: !more_row };
             result = Some(auto::add_rule_from_form_with_music(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }, music));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
