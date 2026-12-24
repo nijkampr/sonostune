@@ -14,7 +14,7 @@ use super::ceiling;
 use super::control;
 use super::live::{Clock, Pace, SystemClock, Watcher};
 use super::lease::{Lease, Lent};
-use super::ports::{LockOutcome, Speaker, Store};
+use super::ports::{change_auto, LockOutcome, Speaker, Store};
 use super::recover::{self, Recovery, Told};
 use super::rulegroup::{self, Seen, Undone};
 use super::ruleplay::{self, Found, Paused};
@@ -1519,13 +1519,14 @@ pub fn add(store: &dyn Store, words: &[&str]) -> R<String> {
     if let Action::Profile(name) = &rule.action {
         control::profile_sound(store, name)?;
     }
-    let mut file = store.load_auto()?;
-    if file.rules.contains(&rule) {
-        return Err(msg!("auto-rule-exists", rule = rule.says()).into());
-    }
-    file.rules.push(rule.clone());
-    store.save_auto(&file)?;
-    Ok(msg!("auto-rule-added", number = (file.rules.len() as i64), rule = rule.says()))
+    let number = change_auto(store, |file| {
+        if file.rules.contains(&rule) {
+            return Err(msg!("auto-rule-exists", rule = rule.says()).into());
+        }
+        file.rules.push(rule.clone());
+        Ok((file.rules.len() as i64, true))
+    })?;
+    Ok(msg!("auto-rule-added", number = number, rule = rule.says()))
 }
 
 /// The status light and the button lock a new rule sets: None leaves one alone.
@@ -1617,24 +1618,25 @@ pub fn add_rule_from_form_with_music(store: &dyn Store, trigger: Trigger, from: 
 
 /// The switch in the window.
 pub fn set_switch(store: &dyn Store, on: bool) -> R<String> {
-    let mut file = store.load_auto()?;
-    file.on = on;
-    store.save_auto(&file)?;
+    change_auto(store, |file| {
+        file.on = on;
+        Ok(((), true))
+    })?;
     Ok(if on { msg!("auto-switch-on", service = super::service::INSTALL) } else { msg!("auto-switch-off") })
 }
 
 /// Remove rule number `n` (counting from 1, as `list` shows them).
 pub fn remove(store: &dyn Store, n: &str) -> R<String> {
-    let mut file = store.load_auto()?;
-    let nth = n.trim().parse::<usize>().ok().filter(|i| (1..=file.rules.len()).contains(i)).ok_or_else(|| {
-        if file.rules.is_empty() {
-            msg!("auto-no-rules")
-        } else {
-            msg!("auto-bad-number", text = n, count = (file.rules.len() as i64))
-        }
+    let (nth, gone) = change_auto(store, |file| {
+        let nth = n.trim().parse::<usize>().ok().filter(|i| (1..=file.rules.len()).contains(i)).ok_or_else(|| {
+            if file.rules.is_empty() {
+                msg!("auto-no-rules")
+            } else {
+                msg!("auto-bad-number", text = n, count = (file.rules.len() as i64))
+            }
+        })?;
+        Ok(((nth, file.rules.remove(nth - 1)), true))
     })?;
-    let gone = file.rules.remove(nth - 1);
-    store.save_auto(&file)?;
     Ok(msg!("auto-rule-removed", number = (nth as i64), rule = gone.says()))
 }
 
@@ -1642,12 +1644,12 @@ pub fn remove(store: &dyn Store, n: &str) -> R<String> {
 /// list, which another copy of sonostune, the service or the command line may have moved since: it is looked for in the file as it is now.
 /// When the rule is gone or changed, nothing is removed. Of two rules that are exactly the same, one goes.
 pub fn remove_rule(store: &dyn Store, line: &str) -> R<String> {
-    let mut file = store.load_auto()?;
-    let Some(at) = file.rules.iter().position(|r| r.to_line() == line) else {
-        return Err(msg!("auto-rule-changed").into());
-    };
-    let gone = file.rules.remove(at);
-    store.save_auto(&file)?;
+    let (at, gone) = change_auto(store, |file| {
+        let Some(at) = file.rules.iter().position(|r| r.to_line() == line) else {
+            return Err(msg!("auto-rule-changed").into());
+        };
+        Ok(((at, file.rules.remove(at)), true))
+    })?;
     Ok(msg!("auto-rule-removed", number = ((at + 1) as i64), rule = gone.says()))
 }
 
@@ -2798,6 +2800,44 @@ mod tests {
         let f = store.load_auto().unwrap();
         assert!(!f.on);
         assert_eq!(f.rules.len(), 1);
+    }
+
+    /// The rules file is in use by another sonostune (its lock is held): the change is turned away and the file is as it was.
+    fn busy_store(rules: &[&str]) -> MemStore {
+        let store = MemStore::default();
+        store.save_auto(&AutoFile { on: true, rules: rules.iter().map(|l| Rule::parse_line(l).unwrap()).collect(), unread: Vec::new() }).unwrap();
+        store.foreign.lock().unwrap().push(crate::app::ports::AUTO_LIST.to_string());
+        store
+    }
+
+    #[test]
+    fn switching_the_rules_off_or_adding_a_rule_waits_for_the_lock_and_changes_nothing_while_it_is_held() {
+        let store = busy_store(&["tv late"]);
+        let before = store.load_auto().unwrap().to_text();
+        let e = set_switch(&store, false).unwrap_err();
+        assert!(e.downcast_ref::<crate::app::ports::ListBusy>().is_some(), "{e}");
+        let e = add(&store, &["music", "late"]).unwrap_err();
+        assert!(e.downcast_ref::<crate::app::ports::ListBusy>().is_some(), "{e}");
+        assert_eq!(store.load_auto().unwrap().to_text(), before);
+    }
+
+    #[test]
+    fn removing_a_rule_waits_for_the_lock_and_changes_nothing_while_it_is_held() {
+        let store = busy_store(&["tv late", "music night"]);
+        let before = store.load_auto().unwrap().to_text();
+        assert!(remove(&store, "1").unwrap_err().downcast_ref::<crate::app::ports::ListBusy>().is_some());
+        assert!(remove_rule(&store, "music night").unwrap_err().downcast_ref::<crate::app::ports::ListBusy>().is_some());
+        assert_eq!(store.load_auto().unwrap().to_text(), before);
+    }
+
+    #[test]
+    fn a_change_to_the_rules_gets_the_lock_and_gives_it_back() {
+        let store = MemStore::default();
+        add(&store, &["tv", "late"]).unwrap();
+        set_switch(&store, true).unwrap();
+        remove(&store, "1").unwrap();
+        assert!(store.foreign.lock().unwrap().is_empty());
+        assert!(store.load_auto().unwrap().rules.is_empty() && store.load_auto().unwrap().on);
     }
 
     #[test]

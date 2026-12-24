@@ -23,6 +23,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **An automatic profile, a hold (`--for`), a start volume, a rule that groups rooms or a rule that starts music no longer change the speaker when sonostune can't save its note.** Without the note, a crash or a closed program would leave the change on the speaker with nothing to put it back. It now says why once, with what to check, and tries again at the next look.
 - **The clock rules on the phone no longer say "Put the sound back" when nothing was put back.** If the rule left no note, the end says so.
 - **A list of rooms the service could not put back is no longer written over when it can't be read.** If the file is damaged or locked, it stays as it is, nothing new is added to it or taken out, and sonostune says what to check and tries again later.
+- **Two sonostune programs can no longer undo each other's change to the rules.** Turning automatic profiles off in the window while a rule is added in a terminal could bring the switch back on. Every change to the rules (add, remove, the switch, an alarm's rule, restoring a backup) now waits its turn. If the file stays in use, it says so and changes nothing.
 
 ### On the computer
 
