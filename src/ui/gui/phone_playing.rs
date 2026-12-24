@@ -943,6 +943,9 @@ fn mode_button(ui: &mut egui::Ui, centre: egui::Pos2, (side, touch, outward): (f
     // the tap area is as large as a touch target: the button grows it away from the transport, up and down
     let reach = vec2(touch, touch).max(rect.size());
     let hit = Rect::from_center_size(rect.center() + vec2(outward * (reach.x - side) / 2.0, 0.0), reach);
+    // (and never past the edge of the column)
+    let edge = ui.max_rect();
+    let hit = hit.translate(vec2((edge.left() - hit.left()).max(0.0) - (hit.right() - edge.right()).max(0.0), 0.0));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let r = ui.interact(hit, ui.make_persistent_id(("player-mode", key)), sense);
     let (fill, edge, ink) = match (enabled, on) {
@@ -1731,6 +1734,72 @@ mod tests {
         assert!(tree.iter().all(|(_, n)| n.bounds().is_none_or(|b| (b.x1 as f32) <= w + 1.0)), "nothing is wider than the window");
         window.context().set_zoom_factor(1.0);
     }
+    fn with_modes(shuffle: bool, repeat: crate::domain::playmode::Repeat) -> Model {
+        let mut m = song();
+        m.transport.as_mut().unwrap().modes = Some(ModeButtons { shuffle: Some(shuffle), repeat: Some(repeat) });
+        m
+    }
+
+    #[test]
+    fn shuffle_and_repeat_are_named_with_their_state_have_a_touch_sized_tap_area_and_each_tap_asks_for_one_change() {
+        use crate::domain::playmode::{Change, Repeat};
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let m = with_modes(true, Repeat::All);
+        let (out, none) = settled(&window, 360.0, 780.0, &m);
+        assert!(none.mode.is_none() && !none.mute);
+        let tree = tree_of(&out);
+        let repeat = msg!("window-repeat-tip", repeat = "all");
+        let node = |name: &str| tree.iter().find(|(_, n)| n.label() == Some(name)).map(|(_, n)| n.clone()).unwrap_or_else(|| panic!("{name} is not there"));
+        // shuffle is a switch that says it is on; repeat is a button whose name says where it is and what a press does
+        assert_eq!(node(&msg!("window-shuffle")).role(), egui::accesskit::Role::Switch);
+        assert_eq!(node(&msg!("window-shuffle")).toggled(), Some(egui::accesskit::Toggled::True));
+        assert_eq!(node(&repeat).role(), egui::accesskit::Role::Button);
+        let b = node(&repeat).bounds().unwrap();
+        assert!(b.width() >= 44.0 && b.height() >= 44.0, "a tap area of {} by {}", b.width(), b.height());
+        // a tap changes one thing
+        let at = centre_of(&tree, &msg!("window-shuffle"));
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        drawn(&window, 360.0, 780.0, vec![egui::Event::PointerMoved(at)], &m);
+        drawn(&window, 360.0, 780.0, vec![press(true)], &m);
+        let (_, reply) = drawn(&window, 360.0, 780.0, vec![press(false)], &m);
+        assert_eq!(reply.mode, Some(Change::Shuffle(false)));
+    }
+
+    #[test]
+    fn a_speaker_that_has_no_modes_shows_no_shuffle_and_no_repeat_and_a_play_mode_we_do_not_know_shows_them_off() {
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let (out, _) = settled(&window, 360.0, 780.0, &song());
+        let tree = tree_of(&out);
+        assert!(tree.iter().all(|(_, n)| n.label() != Some(msg!("window-shuffle").as_str())), "no shuffle without modes");
+        let mut odd = song();
+        odd.transport.as_mut().unwrap().modes = Some(ModeButtons { shuffle: None, repeat: None });
+        let (out, _) = settled(&window, 360.0, 780.0, &odd);
+        let tree = tree_of(&out);
+        let at = centre_of(&tree, &msg!("window-shuffle"));
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![press(true)]] {
+            drawn(&window, 360.0, 780.0, events, &odd);
+        }
+        let (_, reply) = drawn(&window, 360.0, 780.0, vec![press(false)], &odd);
+        assert!(reply.mode.is_none(), "a play mode we do not know is never overwritten by a tap");
+    }
+
+    #[test]
+    fn at_the_largest_text_shuffle_and_repeat_come_after_the_volume_so_the_volume_stays_in_view() {
+        let window = narrow::Window::sized(2.0);
+        window.context().set_zoom_factor(crate::ui::gui::phone::layout_zoom_for(2.0));
+        window.context().enable_accesskit();
+        let m = with_modes(false, crate::domain::playmode::Repeat::Off);
+        let (out, _) = settled(&window, 360.0 / 1.5, 780.0 / 1.5, &m);
+        let tree = tree_of(&out);
+        let volume = tree.iter().find(|(_, n)| n.label() == Some(msg!("window-slider-higher", name = song().volume.unwrap().name).as_str())).and_then(|(_, n)| n.bounds()).unwrap();
+        let shuffle = tree.iter().find(|(_, n)| n.label() == Some(msg!("window-shuffle").as_str())).and_then(|(_, n)| n.bounds()).unwrap();
+        assert!(shuffle.y0 >= volume.y1, "shuffle starts at {} and the volume ends at {}", shuffle.y0, volume.y1);
+        window.context().set_zoom_factor(1.0);
+    }
+
     fn tree_of(out: &egui::FullOutput) -> Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> {
         out.platform_output.accesskit_update.as_ref().expect("the tree is on").nodes.clone()
     }
