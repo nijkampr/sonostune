@@ -4787,7 +4787,7 @@ mod desk {
         in_a_copy_of_the_program("desk::the_first_escape_leaves_a_text_box_or_a_menu_and_the_second_leaves_the_page", || {
             let ctx = egui::Context::default();
             let mut app = demo_app(&ctx);
-            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            let (window, points) = window_for((1000.0, 900.0, 1.0));
             // a text box: the Say page's
             session_of(&mut app).open_screen(Screen::Say);
             let frame = draw(&window, &mut app, points, vec![]);
@@ -6384,6 +6384,380 @@ mod desk {
                 });
             }
             assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+    // ---- the switch "Expert settings" (#269)
+
+    /// The layouts the switch is checked in: the phone's screens, the computer's window and a tablet (the computer's window, touch, controls 48 high).
+    const LAYOUTS: [(&str, (f32, f32, f32), bool); 3] = [("phone", (400.0, 1400.0, 1.0), false), ("computer", (1000.0, 1800.0, 1.0), false), ("tablet", (800.0, 1800.0, 1.0), true)];
+
+    /// A room that is not the demo (the demo has no history, language or backup, and says so), read, with the switch as given.
+    fn app_with_switch(ctx: &egui::Context, on: bool) -> super::super::App {
+        let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(ctx, crate::adapters::demo::player()))));
+        session_of(&mut app).pretend_read(crate::domain::State::default());
+        session_of(&mut app).pretend_expert(on);
+        app
+    }
+
+    fn open_more(app: &mut super::super::App, layout: &str) {
+        if layout == "phone" {
+            session_of(app).open_screen(Screen::More);
+        } else {
+            session_of(app).open_tab(Tab::More);
+        }
+    }
+
+    fn says(frame: &narrow::Frame, word: &str) -> bool {
+        text_without_the_help(frame).contains(&word.to_lowercase())
+    }
+
+    /// The text of a frame in lower case, without the help line under the switch: that line names what the switch shows, by design.
+    fn text_without_the_help(frame: &narrow::Frame) -> String {
+        let mut text = frame.text.to_lowercase();
+        for device in ["phone", "tablet", "computer"] {
+            text = text.replace(&msg!("window-expert-help", device = device).to_lowercase(), "");
+        }
+        text
+    }
+
+    /// Where the words are on the page, from the top (the first place that has exactly them).
+    fn y_of(frame: &narrow::Frame, text: &str) -> Option<f32> {
+        frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(text)).map(|(r, _)| r.center().y)
+    }
+
+    /// The words of what is behind the switch, as a layout shows them in More. Measuring is there only in a build that can measure.
+    fn behind_the_switch(layout: &str) -> Vec<String> {
+        let mut words = Vec::new();
+        if cfg!(feature = "measure") {
+            words.push(Screen::Measure.title());
+        }
+        if layout != "phone" {
+            words.extend([msg!("window-more-play"), msg!("window-play-link"), msg!("window-queue-add-folder"), msg!("window-section-music")]);
+        }
+        words
+    }
+
+    /// Which parts More shows, on the phone, the computer and the tablet, with the switch off and on, in English and Dutch: off shows what people use every
+    /// day, the switch is the last row of the list (before the music server and the buttons of the computer), and on shows the rest.
+    #[test]
+    fn more_shows_the_everyday_parts_with_the_switch_off_and_the_rest_with_it_on_on_the_phone_the_computer_and_the_tablet() {
+        in_a_copy_of_the_program("desk::more_shows_the_everyday_parts_with_the_switch_off_and_the_rest_with_it_on_on_the_phone_the_computer_and_the_tablet", || {
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (layout, size, touch) in LAYOUTS {
+                        super::super::phone::set_touch_picture(touch);
+                        let (window, points) = window_for(size);
+                        for on in [false, true] {
+                            let ctx = egui::Context::default();
+                            let mut app = app_with_switch(&ctx, on);
+                            open_more(&mut app, layout);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            let what = format!("{language} {layout} switch {}", if on { "on" } else { "off" });
+                            for word in [Screen::Say.title(), Screen::Check.title(), msg!("window-expert-title")] {
+                                if !says(&frame, &word) {
+                                    problems.push(format!("{what}: no {word:?}: {}", frame.text.replace('\n', " | ")));
+                                }
+                            }
+                            for word in behind_the_switch(layout) {
+                                if says(&frame, &word) != on {
+                                    problems.push(format!("{what}: {word:?} should be {}: {}", if on { "there" } else { "gone" }, frame.text.replace('\n', " | ")));
+                                }
+                            }
+                            // the version check is not behind it
+                            if layout != "phone" && !says(&frame, &msg!("window-more-version")) {
+                                problems.push(format!("{what}: no version check"));
+                            }
+                            // the switch is the last row of the list: under every page of the list, over what the computer adds under it
+                            let at = |name: &str| y_of(&frame, name);
+                            let switch = at(&msg!("window-expert-title"));
+                            let mut above = vec![Screen::Say.title(), Screen::Check.title()];
+                            if cfg!(feature = "measure") && on {
+                                above.push(Screen::Measure.title());
+                            }
+                            for row in above {
+                                if !matches!((at(&row), switch), (Some(r), Some(s)) if r < s) {
+                                    problems.push(format!("{what}: the switch is not under {row:?}: {:?} {switch:?}", at(&row)));
+                                }
+                            }
+                            if layout != "phone" && on && !matches!((switch, at(&msg!("window-more-play"))), (Some(s), Some(p)) if s < p) {
+                                problems.push(format!("{what}: the buttons that play are not under the switch"));
+                            }
+                            // one help line under it that says what it shows, for this kind of device
+                            let help = msg!("window-expert-help", device = super::super::expert::device_key(layout == "phone"));
+                            if !frame.text.to_lowercase().contains(&help.to_lowercase()) {
+                                problems.push(format!("{what}: no help line {help:?}"));
+                            }
+                        }
+                    }
+                });
+            }
+            super::super::phone::set_touch_picture(false);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// Pressing the switch works at once, is kept in the settings folder, and sends nothing to the speaker.
+    #[test]
+    fn pressing_the_switch_works_at_once_is_kept_and_sends_nothing_to_the_speaker() {
+        in_a_copy_of_the_program("desk::pressing_the_switch_works_at_once_is_kept_and_sends_nothing_to_the_speaker", || {
+            use crate::adapters::store::FileStore;
+            for layout in ["phone", "computer"] {
+                let (_, size, _) = LAYOUTS.iter().find(|l| l.0 == layout).copied().unwrap();
+                let (window, points) = window_for(size);
+                let ctx = egui::Context::default();
+                let mut app = app_with_switch(&ctx, false);
+                open_more(&mut app, layout);
+                let frame = draw(&window, &mut app, points, vec![]);
+                let measure = Screen::Measure.title();
+                assert!(cfg!(not(feature = "measure")) || !says(&frame, &measure), "{layout}: starts without measuring");
+                let changes = session_of(&mut app).changes_made();
+                let at = named_at(&frame, &msg!("window-expert-title")).expect("the switch");
+                let frame = tap_at(&window, &mut app, points, at);
+                assert!(session_of(&mut app).expert(), "{layout}: the press turned it on");
+                assert!(cfg!(not(feature = "measure")) || says(&frame, &measure), "{layout}: the page changed at once: {}", frame.text);
+                assert!(FileStore::open().expert_on(), "{layout}: kept in the settings folder, for the next start");
+                // and off again
+                let at = named_at(&frame, &msg!("window-expert-title")).expect("the switch");
+                let frame = tap_at(&window, &mut app, points, at);
+                assert!(!session_of(&mut app).expert() && !FileStore::open().expert_on(), "{layout}: off again, and the file is gone");
+                assert!(cfg!(not(feature = "measure")) || !says(&frame, &measure));
+                // nothing was sent to the speaker, either way: no command went to the worker
+                assert_eq!(session_of(&mut app).changes_made(), changes, "{layout}: a command was sent");
+            }
+        });
+    }
+
+    /// A page of a part that is hidden goes back to More, and a measurement that runs keeps its page.
+    #[cfg(feature = "measure")]
+    #[test]
+    fn a_page_of_a_hidden_part_goes_back_to_more_but_a_running_measurement_keeps_the_window() {
+        in_a_copy_of_the_program("desk::a_page_of_a_hidden_part_goes_back_to_more_but_a_running_measurement_keeps_the_window", || {
+            let (window, points) = window_for((400.0, 860.0, 1.0));
+            for page in [Screen::Measure, Screen::Seats, Screen::Blind] {
+                let ctx = egui::Context::default();
+                let mut app = app_with_switch(&ctx, false);
+                session_of(&mut app).open_screen(page);
+                draw(&window, &mut app, points, vec![]);
+                assert_eq!(session_of(&mut app).screen(), Screen::More, "{page:?} is hidden");
+                session_of(&mut app).pretend_expert(true);
+                session_of(&mut app).open_screen(page);
+                draw(&window, &mut app, points, vec![]);
+                assert_eq!(session_of(&mut app).screen(), page, "{page:?} is there with the switch on");
+            }
+            // a measurement that runs is not sent away: its Stop is in view with the switch off
+            let ctx = egui::Context::default();
+            let mut app = app_with_switch(&ctx, false);
+            session_of(&mut app).open_screen(Screen::Measure);
+            session_of(&mut app).pretend_measuring(true);
+            let frame = draw(&window, &mut app, points, vec![]);
+            assert_eq!(session_of(&mut app).screen(), Screen::Measure);
+            assert!(says(&frame, &msg!("window-measure-stop")), "{}", frame.text);
+        });
+    }
+
+    /// What runs stays in view and can be stopped with the switch off: a measurement, a blind test, songs being shared, and a rule that sets the
+    /// status light or the button lock (it stays in the list, in words, with Remove). Checked on the phone and in the computer's window.
+    #[test]
+    fn what_runs_stays_in_view_and_can_be_stopped_with_the_switch_off() {
+        in_a_copy_of_the_program("desk::what_runs_stays_in_view_and_can_be_stopped_with_the_switch_off", || {
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (layout, size, touch) in LAYOUTS {
+                        super::super::phone::set_touch_picture(touch);
+                        let (window, points) = window_for(size);
+                        #[cfg(feature = "measure")]
+                        for (what, looks, stop) in [("measurement", &["longplayer"][..], msg!("window-measure-stop")), ("blind test", &["longplayer", "blindround"][..], msg!("window-blind-stop"))] {
+                            let ctx = egui::Context::default();
+                            let mut app = app_with_switch(&ctx, false);
+                            open_more(&mut app, layout);
+                            session_of(&mut app).pretend_looks(looks);
+                            session_of(&mut app).pretend_measuring(what == "measurement");
+                            draw(&window, &mut app, points, vec![]);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            if !says(&frame, &stop) {
+                                problems.push(format!("{language} {layout}: the {what} has no {stop:?}: {}", frame.text.replace('\n', " | ")));
+                            }
+                        }
+                        // songs being shared: the label and Stop sharing are on the More tab (the phone has no way to share songs)
+                        if layout != "phone" {
+                            let ctx = egui::Context::default();
+                            let mut app = app_with_switch(&ctx, false);
+                            open_more(&mut app, layout);
+                            session_of(&mut app).pretend_sharing(2, true);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            for word in [msg!("window-stop-sharing"), msg!("window-sharing-label"), msg!("window-previous-track"), msg!("window-next-track")] {
+                                if !says(&frame, &word) {
+                                    problems.push(format!("{language} {layout}: sharing is on and there is no {word:?}: {}", frame.text.replace('\n', " | ")));
+                                }
+                            }
+                            // but nothing that starts to play from this computer
+                            for gone in [msg!("window-play-file"), msg!("window-play-link"), msg!("window-queue-add-folder")] {
+                                if says(&frame, &gone) {
+                                    problems.push(format!("{language} {layout}: {gone:?} is there with the switch off"));
+                                }
+                            }
+                        }
+                        // a rule with a status light and a button lock stays in the list, in words, with Remove
+                        let ctx = egui::Context::default();
+                        let mut app = app_with_switch(&ctx, false);
+                        session_of(&mut app).pretend_rules(&[&["any", "22:00-07:00", "+light", "off", "+lock", "on"]]);
+                        if layout == "phone" {
+                            session_of(&mut app).open_screen(Screen::Automatic);
+                        } else {
+                            session_of(&mut app).open_tab(Tab::Automatic);
+                        }
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let rule = crate::domain::auto::Rule::parse(&["any", "22:00-07:00", "+light", "off", "+lock", "on"]).unwrap().says();
+                        if !says(&frame, &rule) {
+                            problems.push(format!("{language} {layout}: the rule is not shown in words ({rule:?}): {}", frame.text.replace('\n', " | ")));
+                        }
+                        let remove = msg!("window-auto-remove").to_lowercase();
+                        let stem: String = remove.chars().take(6).collect();
+                        if !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.to_lowercase().contains(&stem))) {
+                            problems.push(format!("{language} {layout}: the rule has no Remove"));
+                        }
+                    }
+                });
+            }
+            super::super::phone::set_touch_picture(false);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// With the switch off, More options in the form for a new rule holds only the volume ceiling, and a status light or a button lock the form
+    /// already held when the switch went off is cleared, so it is not saved without being seen.
+    #[test]
+    fn with_the_switch_off_the_form_for_a_rule_has_only_the_ceiling_and_a_hidden_value_is_cleared() {
+        in_a_copy_of_the_program("desk::with_the_switch_off_the_form_for_a_rule_has_only_the_ceiling_and_a_hidden_value_is_cleared", || {
+            let (window, points) = window_for((1000.0, 1800.0, 1.0));
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for on in [true, false] {
+                        let ctx = egui::Context::default();
+                        let mut app = app_with_switch(&ctx, on);
+                        session_of(&mut app).pretend_state(|st| {
+                            st.light = Some(true);
+                            st.lock = Some(false);
+                        });
+                        session_of(&mut app).open_tab(Tab::Automatic);
+                        // the form already holds a light, a lock and a ceiling: More options comes open by itself
+                        session_of(&mut app).pretend_rule_form(Some(true), Some(false), "40");
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let what = format!("{language} switch {}", if on { "on" } else { "off" });
+                        let (light, lock, ceiling) = (msg!("window-auto-light"), msg!("window-auto-lock"), msg!("window-auto-ceiling"));
+                        for (word, there) in [(&light, on), (&lock, on), (&ceiling, true)] {
+                            if says(&frame, word) != there {
+                                problems.push(format!("{what}: {word:?} should be {}: {}", if there { "there" } else { "gone" }, frame.text.replace('\n', " | ")));
+                            }
+                        }
+                        let form = session_of(&mut app).rule_form();
+                        let want = if on { (Some(true), Some(false), "40".to_string()) } else { (None, None, "40".to_string()) };
+                        if form != want {
+                            problems.push(format!("{what}: the form holds {form:?}, want {want:?}"));
+                        }
+                    }
+                    // the switch goes off while the form holds them: cleared at once, the ceiling stays
+                    let ctx = egui::Context::default();
+                    let mut app = app_with_switch(&ctx, true);
+                    session_of(&mut app).pretend_rule_form(Some(true), Some(true), "55");
+                    session_of(&mut app).set_expert(&ctx, false);
+                    let form = session_of(&mut app).rule_form();
+                    if form != (None, None, "55".to_string()) {
+                        problems.push(format!("{language}: turning the switch off left {form:?}"));
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// With the switch off no text names a part that is not there, in English and Dutch, on every screen of the phone and every tab of the
+    /// computer, and the hints that point to More fit the state they are in.
+    #[test]
+    fn with_the_switch_off_no_text_names_a_part_that_is_not_there() {
+        in_a_copy_of_the_program("desk::with_the_switch_off_no_text_names_a_part_that_is_not_there", || {
+            let banned = |language: &str| -> Vec<&'static str> {
+                if language == "en" {
+                    vec!["measure", "music server", "play from this computer", "nfc", "share a profile", "status light", "button lock", "blind test", "seats"]
+                } else {
+                    vec!["meten", "muziekserver", "afspelen vanaf deze computer", "nfc", "profiel delen", "statuslampje", "aanraakslot", "blinde test", "zitplekken"]
+                }
+            };
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (layout, size, touch) in LAYOUTS {
+                        super::super::phone::set_touch_picture(touch);
+                        let (window, points) = window_for(size);
+                        let ctx = egui::Context::default();
+                        let mut app = app_with_switch(&ctx, false);
+                        let screens: Vec<Screen> = vec![Screen::Playing, Screen::Queue, Screen::Sound, Screen::Sleep, Screen::More, Screen::Rooms, Screen::Favourites, Screen::Alarms, Screen::Automatic, Screen::Say, Screen::Language, Screen::Check];
+                        for screen in screens {
+                            session_of(&mut app).open_screen(screen);
+                            // (the empty queue is the one that has a hint)
+                            session_of(&mut app).pretend_looks(if screen == Screen::Queue { &["empty"] } else { &[] });
+                            draw(&window, &mut app, points, vec![]);
+                            let frame = draw(&window, &mut app, points, vec![]);
+                            for word in banned(language) {
+                                if says(&frame, word) {
+                                    problems.push(format!("{language} {layout} {screen:?}: names {word:?}: {}", frame.text.replace('\n', " | ")));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            super::super::phone::set_touch_picture(false);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The empty queue's hint on the computer points to More only while what More holds is there.
+    #[test]
+    fn the_empty_queues_hint_fits_both_states_of_the_switch() {
+        in_a_copy_of_the_program("desk::the_empty_queues_hint_fits_both_states_of_the_switch", || {
+            let (window, points) = window_for((1000.0, 900.0, 1.0));
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for on in [false, true] {
+                        let ctx = egui::Context::default();
+                        let mut app = app_with_switch(&ctx, on);
+                        session_of(&mut app).open_tab(Tab::Queue);
+                        session_of(&mut app).pretend_looks(&["empty"]);
+                        draw(&window, &mut app, points, vec![]);
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        let want = msg!("window-queue-empty-hint-desk", expert = super::super::expert::key(on));
+                        assert!(says(&frame, &want), "{language} switch {on}: {want:?} not in {}", frame.text.replace('\n', " | "));
+                        let other = msg!("window-queue-empty-hint-desk", expert = super::super::expert::key(!on));
+                        assert!(!says(&frame, &other), "{language} switch {on}: the other state's hint is there");
+                    }
+                });
+            }
+        });
+    }
+
+    /// What comes from outside works with the switch off: a file dropped on the window goes to the worker, and a profile somebody sent asks
+    /// to be saved.
+    #[test]
+    fn what_comes_from_outside_works_with_the_switch_off() {
+        in_a_copy_of_the_program("desk::what_comes_from_outside_works_with_the_switch_off", || {
+            let (window, points) = window_for((1000.0, 900.0, 1.0));
+            let ctx = egui::Context::default();
+            let mut app = app_with_switch(&ctx, false);
+            session_of(&mut app).open_tab(Tab::Queue);
+            draw(&window, &mut app, points, vec![]);
+            let before = session_of(&mut app).changes_made();
+            window.drop_file("/no/such/song.mp3");
+            window.frame_in(points.0, points.1, vec![], &mut |ui| app.draw(ui));
+            assert!(session_of(&mut app).changes_made() > before, "the dropped file was sent to be played");
+            // a link shared to the app: the question to play it is asked, as with the switch on
+            crate::app::incoming::receive("text", "https://radio.example.org/stream.mp3", "", "");
+            let frame = draw(&window, &mut app, points, vec![]);
+            assert!(says(&frame, &msg!("incoming-play")), "the question for a shared link: {}", frame.text.replace('\n', " | "));
+            crate::app::incoming::drop_pending();
         });
     }
 }

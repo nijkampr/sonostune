@@ -692,6 +692,22 @@ pub(super) mod narrow {
         ctx: egui::Context,
         /// The node that had the keyboard focus in the last frame (a screen reader's tree).
         focus: std::cell::Cell<Option<egui::accesskit::NodeId>>,
+        /// Files dropped on the window, handed to the next frame.
+        dropped: std::cell::RefCell<Vec<egui::DroppedFileHandle>>,
+    }
+
+    /// A file dropped on the window, for a test.
+    #[derive(Debug)]
+    struct Dropped(std::path::PathBuf);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err("a test file".into())
+        }
     }
 
     impl Window {
@@ -712,11 +728,16 @@ pub(super) mod narrow {
             super::super::theme::set_text_factor(&ctx, super::text_factor_for(zoom));
             super::super::phone_chrome::set_text_factor(&ctx, super::text_factor_for(zoom));
             ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
-            Window { ctx, focus: std::cell::Cell::new(None) }
+            Window { ctx, focus: std::cell::Cell::new(None), dropped: Default::default() }
         }
 
         pub fn context(&self) -> &egui::Context {
             &self.ctx
+        }
+
+        /// A file is dropped on the window: the next frame has it in its input.
+        pub fn drop_file(&self, path: &str) {
+            self.dropped.borrow_mut().push(std::sync::Arc::new(Dropped(std::path::PathBuf::from(path))));
         }
 
         /// The node that had the keyboard focus in the last frame.
@@ -741,7 +762,7 @@ pub(super) mod narrow {
 
         fn frame_sized(&self, size: egui::Vec2, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
             let width = size.x;
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default() };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, dropped_files: self.dropped.take(), ..Default::default() };
             let mut seen = None;
             let mut out = self.ctx.run_ui(input, |ui| {
                 super::touch_spacing(ui.spacing_mut());

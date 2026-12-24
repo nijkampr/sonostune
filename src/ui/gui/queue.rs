@@ -256,7 +256,7 @@ impl QueuePanel {
                 ui.add_space(24.0);
                 ui.label(prose_sized(msg!("window-phone-queue-empty"), 22.0).color(PAPER));
                 ui.add_space(8.0);
-                ui.label(prose_sized(if desk { msg!("window-queue-empty-hint-desk") } else { msg!("window-phone-queue-empty-hint") }, 14.0).color(MUTED));
+                ui.label(prose_sized(if desk { msg!("window-queue-empty-hint-desk", expert = super::expert::key(super::expert::on_in(ui.ctx()))) } else { msg!("window-phone-queue-empty-hint") }, 14.0).color(MUTED));
                 ui.add_space(16.0);
             }
             for (i, t) in snap.tracks.iter().enumerate() {

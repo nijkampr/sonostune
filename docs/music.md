@@ -2,7 +2,7 @@
 
 ## Playing files
 
-Sonos plays a file by fetching it from your computer over the network. For the file you pick, we run a tiny web server built for what Sonos is picky about:
+In the window, **Play from this computer** is under More and shows with **Expert settings** on (0.5.1 showed it without the switch; a file dropped on the window works either way, and so does `sonostune play`). Sonos plays a file by fetching it from your computer over the network. For the file you pick, we run a tiny web server built for what Sonos is picky about:
 
 - **The size up front.** We always send the file's length, never in pieces, so the speaker starts sooner.
 - **Seeking works.** Requests for part of the file get exactly that part.
@@ -114,7 +114,7 @@ A path is the folder names or numbers with a `/` between them. A name with a sla
 
 Video and pictures are left out, and we say how many. So are songs whose address is on another machine than the server: a server that writes its own name in song addresses is fine (we look the name up), but if it gives another machine's address we say so and what to check (its network or base address setting). A request to a server gives up after 10 seconds, finding servers after about 30 and collecting the songs of one folder after about 60; we say what to do then (pick a smaller folder, such as one album). If no server turns up, turn on media sharing in your NAS settings and check that this computer is on the same network. A server that asks for a password isn't supported.
 
-The window has a **music server** section: **look for servers**, open one, browse with the **back** button, and **play** or **add** on every album and song.
+The window has a **music server** section (under More, with **Expert settings** on; 0.5.1 showed it without the switch, see [Expert settings](window.md#expert-settings)): **look for servers**, open one, browse with the **back** button, and **play** or **add** on every album and song.
 
 ## What's playing
 

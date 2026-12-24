@@ -184,6 +184,26 @@ impl FileStore {
         }
     }
 
+    /// Is the switch "Expert settings" on? Off unless the file says `on`: no file, a file that can't be read and anything else all mean off,
+    /// so a damaged file never shows more than the person chose. Read once at start.
+    pub fn expert_on(&self) -> bool {
+        let Ok(path) = self.file("expert.txt") else { return false };
+        matches!(read_capped(&path, MAX_SMALL_FILE), Ok(Some(t)) if t.trim() == "on")
+    }
+
+    /// Keep the switch "Expert settings". Off removes the file: the usual state is no file. Only the switch is kept; it sends nothing to a speaker.
+    pub fn save_expert(&self, on: bool) -> R<()> {
+        let path = self.file("expert.txt")?;
+        if on {
+            return self.write(path, "on\n");
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+        }
+    }
+
     /// Make the settings folder, with our marker, when it is not there yet (see `make_root`).
     fn mark_root(&self) {
         if let Some(d) = &self.dir {
@@ -2324,6 +2344,35 @@ mod tests {
         assert!(nowhere.load_soft().unwrap().is_empty());
         assert!(nowhere.save_soft(&list).is_err());
         let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn the_expert_switch_is_off_by_default_kept_across_a_restart_and_a_bad_file_means_off() {
+        let store = temp_store("expert");
+        let file = store.dir().unwrap().join("expert.txt");
+        assert!(!store.expert_on(), "no file is off");
+        store.save_expert(true).unwrap();
+        assert!(store.expert_on());
+        // the next start: a new store over the same folder
+        assert!(FileStore::at(store.dir().unwrap()).expert_on(), "it survives a restart");
+        store.save_expert(false).unwrap();
+        assert!(!file.exists() && !store.expert_on(), "off takes the file away");
+        store.save_expert(false).unwrap();
+        // anything but "on" is off: nonsense, an empty file, bytes that are not text, a file too big to be ours, a folder in its place
+        for junk in ["", "yes", "1", "true", "ON now"] {
+            fs::write(&file, junk).unwrap();
+            assert!(!store.expert_on(), "{junk:?} is off");
+        }
+        fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(!store.expert_on(), "not text is off");
+        fs::write(&file, "on\n".repeat(100_000)).unwrap();
+        assert!(!store.expert_on(), "too big is off");
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(!store.expert_on(), "unreadable is off");
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, "  on \n").unwrap();
+        assert!(store.expert_on(), "spaces around it do not matter");
     }
 
     #[test]

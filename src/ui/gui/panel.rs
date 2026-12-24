@@ -25,6 +25,7 @@ use crate::i18n::msg;
 use super::alarms::Alarms;
 use super::announce::{Announcer, Wait};
 use super::back;
+use super::expert::Extra;
 use super::favourites::Favourites;
 use super::history::History;
 use super::music::Music;
@@ -863,6 +864,9 @@ pub struct Session {
     language_saved: Option<String>,
     /// The settings folder the language choice is kept in (a test gives it a folder of its own).
     settings: FileStore,
+    /// The switch "Expert settings" under More (#269): off until the person turns it on, and kept in the settings folder. It only decides
+    /// what is drawn (see `expert.rs`); it is never sent to the speaker.
+    expert: bool,
     /// The highest volume this room may have while sonostune runs (None: no ceiling).
     ceiling: Option<i64>,
     /// What the reading thread last found in the ceilings file for this room: 0 for none, -1 when it can't be read. A
@@ -1566,6 +1570,8 @@ impl Session {
             still_muted_rx,
             key_limit: store().load_key_limit(),
             language_saved: if crate::adapters::demo::active() { None } else { FileStore::open().saved_language() },
+            // (the tests of the other parts of the window run with it on, and a test of the switch starts with `pretend_expert`)
+            expert: cfg!(test) || expert_at_start(crate::adapters::demo::active(), &FileStore::open(), shot && std::env::var("SONOSTUNE_LOOK").is_ok_and(|v| v.split(',').any(|w| w.trim() == "expert"))),
             settings: FileStore::open(),
             ceiling: ceiling::standing(&*store(), &uuid_now).ok().flatten(),
             ceiling_seen,
@@ -1833,6 +1839,7 @@ impl Session {
         self.hold_reads = true;
         if let Some(st) = &mut self.state {
             change(st);
+            self.mirror = st.clone();
         }
     }
 
@@ -1917,6 +1924,67 @@ impl Session {
     pub(super) fn forget_status(&mut self) {
         self.status = None;
         self.live_note = None;
+    }
+
+    /// Is `part` in the window with the switch as it is now? Every place that draws a part behind the switch asks this (see `expert.rs`).
+    pub(super) fn shows(&self, part: super::expert::Extra) -> bool {
+        super::expert::shown(part, self.expert)
+    }
+
+    /// A person pressed the switch "Expert settings": it works at once, is kept in the settings folder (the demo keeps nothing), and sends nothing
+    /// to the speaker. Turning it off clears what the form for a new rule holds of the status light and the button lock, so they are not saved
+    /// unseen; what runs (a measurement, a blind test, shared songs, rules) is not touched.
+    pub(super) fn set_expert(&mut self, ctx: &egui::Context, on: bool) {
+        self.expert = on;
+        super::expert::set_in(ctx, on);
+        if !on {
+            self.auto_light = None;
+            self.auto_lock = None;
+            self.shared_text.clear();
+            self.shared_code = None;
+            self.import_text.clear();
+            self.import_name.clear();
+        }
+        if !crate::adapters::demo::active() {
+            if let Err(e) = self.settings.save_expert(on) {
+                self.status = Some(Status::action(Err(e.to_string())));
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// A page of a part that is hidden (the switch went off in another window, or a picture asked for it) goes back to More. Not while a
+    /// measurement or a blind test runs: those take the page over and keep their Stop in view.
+    fn leave_hidden_page(&mut self) {
+        let hidden = super::expert::extra_of(self.nav.screen()).is_some_and(|e| !self.shows(e));
+        if hidden && !self.measuring() {
+            self.nav.start_at(phone::Screen::More);
+        }
+    }
+
+    /// Songs are being shared from this computer (`lists` of them), and a folder or a list is being played (`listing`): the More tab then has their buttons (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_sharing(&mut self, lists: usize, listing: bool) {
+        self.sharing.store(lists, Ordering::SeqCst);
+        self.listing.store(listing, Ordering::SeqCst);
+    }
+
+    /// The rules of the Automatic tab, from their words (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_rules(&mut self, rules: &[&[&str]]) {
+        self.auto_file.rules = rules.iter().map(|words| crate::domain::auto::Rule::parse(words).expect("a rule")).collect();
+    }
+
+    /// The switch "Expert settings" is as it is (tests).
+    #[cfg(test)]
+    pub(super) fn expert(&self) -> bool {
+        self.expert
+    }
+
+    /// Turn the switch on or off, as a person does it under More (tests: the same call, nothing else).
+    #[cfg(test)]
+    pub(super) fn pretend_expert(&mut self, on: bool) {
+        self.expert = on;
     }
 
     /// Playing is made to look like a state the demo does not have (tests; the same words as SONOSTUNE_LOOK).
@@ -2746,6 +2814,8 @@ impl Session {
             self.rooms = list;
         }
         self.for_a_picture();
+        super::expert::set_in(ui.ctx(), self.expert);
+        self.leave_hidden_page();
         // a ceiling changed from the command line shows here too, unless the person is changing it right now
         let seen = self.ceiling_seen.load(Ordering::SeqCst);
         if seen >= 0 && self.ceiling_edit.elapsed() > Duration::from_secs(3) {
@@ -3321,7 +3391,7 @@ impl Session {
             Tab::Favourites => {
                 if demo && !self.favourites.has_list() {
                     ui.add_space(8.0);
-                    ui.label(prose(msg!("window-demo-no-music")));
+                    ui.label(prose(if self.expert { msg!("window-demo-no-music") } else { msg!("window-demo-no-favourites") }));
                 } else {
                     let room = clean_text(&self.sp.player().room);
                     super::phone_playing::Geo::desk().size.draw_with(ui, |ui| self.favourites.phone_ui(ui, &room));
@@ -3380,11 +3450,14 @@ impl Session {
             return leave;
         }
         size.draw_with(ui, |ui| self.desk_more_list(ui, demo));
-        if demo {
-            ui.add_space(8.0);
-            ui.label(prose(msg!("window-demo-no-music")));
-        } else {
-            self.music.ui(ui);
+        // the music server is behind the switch (the demo has none, and says so only when the switch is on: it names the music servers)
+        if self.shows(Extra::MusicServer) {
+            if demo {
+                ui.add_space(8.0);
+                ui.label(prose(msg!("window-demo-no-music")));
+            } else {
+                self.music.ui(ui);
+            }
         }
         ui.add_enabled_ui(!busy && !self.closing, |ui| self.footer(ui));
         leave
@@ -3393,11 +3466,14 @@ impl Session {
     /// The rows of More on the computer: the phone's, without the pages that are tabs here.
     fn desk_more_list(&mut self, ui: &mut egui::Ui, demo: bool) {
         self.alarms.count_is_drawn();
-        let offer = phone::Offer { favourites: false, automatic: false, measure: cfg!(feature = "measure"), language: !demo, backup: !demo };
+        let offer = phone::Offer { favourites: false, automatic: false, measure: cfg!(feature = "measure") && self.shows(Extra::Measure), language: !demo, backup: !demo };
         let facts = self.more_facts();
         let tabs = [phone::Screen::Rooms, phone::Screen::Alarms, phone::Screen::Favourites, phone::Screen::Automatic];
         if let Some(screen) = super::phone_more::list_without(ui, offer, &facts, self.lost.is_none(), &tabs) {
             self.nav.open(screen);
+        }
+        if super::phone_more::expert_switch(ui, self.expert, false) {
+            self.set_expert(ui.ctx(), !self.expert);
         }
     }
 
@@ -4169,8 +4245,13 @@ impl Session {
         } else {
             self.hold_running(ui);
         }
-        self.share(ui);
-        self.tag(ui);
+        // sharing a profile and writing it to a tag are behind the switch; a profile link or a tap on a tag that came from outside works anyway
+        if self.shows(Extra::ShareProfile) {
+            self.share(ui);
+        }
+        if self.shows(Extra::NfcTag) {
+            self.tag(ui);
+        }
     }
 
     /// The computer's "Switch for a while": a link that opens the length and the profile. While a hold runs there is no link (the line under
@@ -4808,7 +4889,7 @@ impl Session {
         // the rarest rows, behind one "More options" row: the light and the lock (only what this speaker reports, and not for a rule that groups
         // rooms) and a ceiling (it needs a volume the speaker lets us change, and it holds for rules that group rooms too)
         let groups = matches!(self.auto_what, AutoWhat::Join | AutoWhat::Lead);
-        let (light_row, lock_row) = (!groups && self.mirror.value(Setting::Light).is_some(), !groups && self.mirror.value(Setting::Lock).is_some());
+        let (light_row, lock_row) = (!groups && self.shows(Extra::RuleLight) && self.mirror.value(Setting::Light).is_some(), !groups && self.shows(Extra::RuleLock) && self.mirror.value(Setting::Lock).is_some());
         let ceiling_row = !self.mirror.caps.fixed_volume;
         // a row that is not offered keeps no value
         if !light_row {
@@ -5069,11 +5150,16 @@ impl Session {
         let size = super::phone_playing::Geo::desk().size;
         ui.add_space(14.0);
         hairline(ui);
+        // what plays from this computer is behind the switch; songs being shared and the track buttons stay with it off, so they can be stopped
+        let play = self.shows(Extra::PlayFromComputer);
+        let running = self.sharing.load(Ordering::SeqCst) > 0 || self.listing.load(Ordering::SeqCst);
         size.draw_with(ui, |ui| {
-            group_label(ui, &msg!("window-more-play"));
+            if play || running {
+                group_label(ui, &msg!("window-more-play"));
+            }
             // no file picker on a phone (picking files comes later)
             #[cfg(not(target_os = "android"))]
-            {
+            if play {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 20.0;
                     if text_action(ui, &msg!("window-play-file")).on_hover_text(msg!("window-play-file-tip")).clicked() {
@@ -5090,6 +5176,7 @@ impl Session {
                 note(ui, &msg!("window-drop-hint"));
                 ui.add_space(8.0);
             }
+            if play {
             ui.horizontal_wrapped(|ui| {
                 // the hint is read whole: the button goes under the box when the box beside it would cut the hint short
                 let hint_width = super::theme::width_of(ui, prose(msg!("window-link-hint"))) * 1.3 + 24.0;
@@ -5112,10 +5199,13 @@ impl Session {
                     }
                 }
             });
+            }
             // folders are picked with the file picker, which a phone does not have yet
             #[cfg(not(target_os = "android"))]
-            if let Some(cmd) = folder_buttons(ui, &mut || rfd::FileDialog::new().pick_folder()) {
-                self.send(cmd);
+            if play {
+                if let Some(cmd) = folder_buttons(ui, &mut || rfd::FileDialog::new().pick_folder()) {
+                    self.send(cmd);
+                }
             }
             if self.sharing.load(Ordering::SeqCst) > 0 {
                 ui.add_space(6.0);
@@ -5139,6 +5229,16 @@ impl Session {
             group_label(ui, &msg!("window-more-version"));
             self.version.ui(ui);
         });
+    }
+}
+
+/// Is the switch "Expert settings" on when the window starts? The demo keeps nothing: it starts off, and a picture asks for it with the
+/// look `expert`. Otherwise what the settings folder says, which is off when the file is missing or unreadable.
+fn expert_at_start(demo: bool, settings: &FileStore, look: bool) -> bool {
+    if demo {
+        look
+    } else {
+        settings.expert_on()
     }
 }
 
@@ -5929,6 +6029,24 @@ mod tests {
         let (volume, steps, profiles, text) = tap_parts(false);
         assert!(volume != 50 && steps == 1 && profiles == 1, "free again: {volume} {steps} {profiles}");
         assert!(!text.to_lowercase().contains("announcement"), "no hint when free: {text}");
+    }
+
+    #[test]
+    fn the_switch_starts_from_the_settings_folder_off_when_it_is_missing_or_unreadable_and_the_demo_keeps_nothing() {
+        let dir = std::env::temp_dir().join(format!("sonostune-expert-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = FileStore::at(&dir);
+        assert!(!expert_at_start(false, &store, false), "nothing kept: off");
+        store.save_expert(true).unwrap();
+        // the next start reads it
+        assert!(expert_at_start(false, &FileStore::at(&dir), false), "kept: on");
+        // the demo never reads the folder (it is the person's own), and a picture asks for it with the look
+        assert!(!expert_at_start(true, &store, false), "the demo starts off");
+        assert!(expert_at_start(true, &store, true), "the look `expert` turns it on");
+        std::fs::write(dir.join("expert.txt"), [0xffu8, 0xfe]).unwrap();
+        assert!(!expert_at_start(false, &store, false), "an unreadable file is off");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(not(target_os = "android"))]

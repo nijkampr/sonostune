@@ -4,6 +4,20 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Expert settings
+
+- **A switch hides the rare parts.** The last thing in the list on More (on a phone, in the computer's window and on a tablet) is **Expert settings**, with one line under it that says what it shows. It is off at first, it takes effect at once, needs no restart, and the choice is kept on the device. With it off, the window shows the everyday parts. Turn it on to get these back:
+  - **Measure the room**, with Seats and Blind test.
+  - **Play from this computer**: a file, a folder or a link, and the two buttons that add or replace the queue with a folder.
+  - The **music server**.
+  - **Share a profile** as text and as a QR code, with the box to paste one in, and **Write a profile to an NFC tag**.
+  - The **status light** and the **button lock** in a new rule.
+  - **If you used any of these in 0.5.1, they are gone until you turn the switch on.** Open More, scroll to the end and switch on Expert settings. The command line is not affected: every command is still there.
+  - **Say something** stays where it was. The volume ceiling stays in a new rule's More options.
+- **The switch hides ways in, and stops nothing.** It sends nothing to the speaker. A measurement or a blind test that runs keeps its page and its Stop. Songs being shared keep their **Stop sharing**. A rule that sets the light or the lock stays in the list, in words, with **Remove**. A form that holds a hidden choice when you turn the switch off is cleared, not saved. A page of a hidden part that is open goes back to More.
+- **What comes from outside still works with the switch off:** a file or folder dropped on the window, a link or a file shared to the Android app, a profile link or code somebody sends you, and a tap on an NFC tag you wrote before.
+- **A few messages changed** so they do not point at a hidden part: the empty queue says to add songs in the Sonos app and mentions the switch, the check of your system gives the command line way to try a file, and two messages about rules no longer name the light and the lock.
+
 ### On the computer
 
 - **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view (in a short window the cover shrinks and goes, and then the column scrolls): a column on the left in a wide window, a strip on top in a narrower one. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Each tab keeps its own place when you scroll.

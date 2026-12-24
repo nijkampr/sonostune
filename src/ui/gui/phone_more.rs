@@ -32,6 +32,16 @@ pub fn list_without(ui: &mut egui::Ui, offer: Offer, facts: &Facts, speaker: boo
     opened
 }
 
+/// The switch "Expert settings" at the end of the list, with one line under it that says what it shows. True when it was pressed (the caller
+/// turns it, keeps the choice and says nothing to the speaker). `phone` is the phone's layout: its help line leaves out what a phone has no way to do.
+pub fn expert_switch(ui: &mut egui::Ui, on: bool, phone: bool) -> bool {
+    use crate::i18n::msg;
+    let pressed = phone_widgets::switch(ui, &msg!("window-expert-title"), on).clicked();
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(super::theme::mono_sized(msg!("window-expert-help", device = super::expert::device_key(phone)), 12.0).color(super::theme::MUTED)).wrap());
+    pressed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,14 +76,55 @@ mod tests {
             for value in ["Living room", "2 on", "3 rules", "English"] {
                 at(value);
             }
-            // no expert switch, no version
+            // the switch is drawn after the list by `expert_switch`, not as a row of it; no version
             for gone in ["expert", "version"] {
-                assert!(!frame.text.to_lowercase().contains(gone), "{gone} is not in More");
+                assert!(!frame.text.to_lowercase().contains(gone), "{gone} is not in the rows of More");
             }
             // every row is as tall as a finger needs and as wide as the page
             assert_eq!(frame.pressable.len(), 9);
             assert!(frame.pressable.iter().all(|r| r.height() >= 48.0 && r.width() >= 399.0), "{:?}", frame.pressable);
         });
+    }
+
+    #[test]
+    fn the_expert_switch_says_what_it_is_and_what_it_shows_for_the_device_and_a_press_on_it_is_answered() {
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let window = narrow::Window::new();
+                for (phone, device) in [(true, "phone"), (false, "computer")] {
+                    for on in [false, true] {
+                        let frame = narrow::settled(&window, 400.0, &mut |ui| {
+                            expert_switch(ui, on, phone);
+                        });
+                        let title = crate::i18n::msg!("window-expert-title");
+                        let help = crate::i18n::msg!("window-expert-help", device = device);
+                        assert!(frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&title)), "{language}: {title:?} in {:?}", frame.words);
+                        assert!(frame.text.to_lowercase().contains(&help.to_lowercase()), "{language}: one help line, {help:?}: {}", frame.text);
+                        // one switch, as tall as a finger needs
+                        assert_eq!(frame.pressable.len(), 1, "{:?}", frame.pressable);
+                        assert!(frame.pressable[0].height() >= 48.0 && frame.pressable[0].width() >= 399.0, "{:?}", frame.pressable);
+                        assert!(frame.text.to_lowercase().contains(if on { "on" } else { "off" }) || language == "nl", "{}", frame.text);
+                    }
+                }
+                // the phone's line leaves out what a phone can't do
+                let phone_help = crate::i18n::msg!("window-expert-help", device = "phone").to_lowercase();
+                assert!(!phone_help.contains("music server") && !phone_help.contains("muziekserver"), "{phone_help}");
+                // a press returns true, and only a press
+                let mut pressed = false;
+                let frame = narrow::settled(&window, 400.0, &mut |ui| {
+                    expert_switch(ui, false, true);
+                });
+                let at = frame.pressable[0].center();
+                let b = |down| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: down, modifiers: egui::Modifiers::NONE };
+                for events in [vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)], vec![]] {
+                    window.frame_at(400.0, events, &mut |ui| pressed |= expert_switch(ui, false, true));
+                }
+                assert!(pressed, "{language}: the press was answered");
+                let mut idle = false;
+                window.frame_at(400.0, vec![], &mut |ui| idle |= expert_switch(ui, false, true));
+                assert!(!idle, "{language}: no press, no answer");
+            });
+        }
     }
 
     #[test]
@@ -140,6 +191,7 @@ mod tests {
                     let frame = narrow::settled(&window, points, &mut |ui| {
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(narrow::PAGE_MARGIN as i8, 0)).show(ui, |ui| {
                             list(ui, ALL, &f, true);
+                            expert_switch(ui, true, true);
                         });
                     });
                     if let Some(p) = narrow::off_the_edge_within(&frame, points - narrow::PAGE_MARGIN).or_else(|| narrow::cut_label(&frame, points)) {

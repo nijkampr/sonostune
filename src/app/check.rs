@@ -203,7 +203,7 @@ We see 2 speakers.
     Takes commands: yes.
     Can send to this computer: yes. Live updates and notices can get through.
 
-Playing a file from this computer was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.",
+Playing a file from this computer was not tried, because that makes a sound on the speaker. To try it on the command line, run sonostune play song.mp3 when you are ready for the noise.",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS
         );

@@ -12,6 +12,7 @@ mod back;
 mod blind;
 mod check;
 mod desktop;
+mod expert;
 mod favourites;
 mod history;
 mod icon;
