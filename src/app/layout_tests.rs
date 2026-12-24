@@ -521,8 +521,9 @@ fn a_bar_alone_in_the_backup_and_a_sub_added_since_says_so_and_a_bar_still_alone
     assert!(r.text().contains("      Sub: this speaker was not part of this room in the backup.\n"), "{}", r.text());
     assert_eq!(json_compared(&r).1, [("added".to_string(), "sub".to_string())]);
     let r = run(&house("", &[]), Some(&against(&backup)));
-    // a lone bar has nothing to list, so the text stays quiet; the JSON still holds the comparison, and it is the same
-    assert!(!r.text().contains("backup") && !r.text().contains("part of this room"), "{}", r.text());
+    // a lone bar has nothing to list, but the backup it matches is still named, in words that fit one speaker
+    assert!(r.text().contains("    This speaker does the same job as in your backup sonostune-backup.txt from 2025-12-08 09:43:20.\n"), "{}", r.text());
+    assert!(!r.text().contains("part of this room") && !r.text().contains("The speakers do the same jobs"), "{}", r.text());
     assert_eq!(json_compared(&r), ("no_map".to_string(), Vec::new()));
 }
 
@@ -559,7 +560,7 @@ fn a_backup_that_nothing_was_compared_with_says_why_in_one_line() {
     let mut older = backup_of(FULL);
     older.rooms[0].layout.clear();
     let r = run(&survey, Some(&against(&older)));
-    assert!(r.text().contains("because it does not say which speaker does which job. It was made by an older sonostune. Make a new backup with sonostune backup, and the next check can compare."), "{}", r.text());
+    assert!(r.text().contains("because it does not say which speaker does which job. Make a new backup with sonostune backup, and the next check can compare."), "{}", r.text());
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
     assert_eq!((v["backup_not_compared"]["why"].as_str(), v["backup_not_compared"]["backup_file"].as_str()), (Some("no_layout"), Some("sonostune-backup.txt")));
     // a backup that was compared says nothing of the sort, and no backup at all says nothing
@@ -752,9 +753,11 @@ fn a_speaker_that_does_not_take_commands_is_never_compared_and_a_backup_with_no_
         let text = r.text();
         // its map was never read, so the Sub is not said to be gone
         assert!(r.speakers[0].compared.is_none() && !text.contains("it was part of this room in the backup"), "{name}: {text}");
-        assert!(text.contains("We did not compare your speakers with your backup sonostune-backup.txt from 2025-12-08 09:43:20, because no speaker answered."), "{name}: {text}");
+        assert!(text.contains("We did not compare your speakers with your backup sonostune-backup.txt from 2025-12-08 09:43:20, because none of the speakers we found takes commands. Follow the advice above for each speaker, then run the check again."), "{name}: {text}");
+        assert!(!text.contains("because no speaker answered"), "{name}: {text}");
         let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
-        assert_eq!(v["backup_not_compared"]["why"], "no_answer", "{name}");
+        assert_eq!(v["backup_not_compared"]["why"], "no_commands", "{name}");
+        assert!(v["speakers"][0]["backup_not_compared"].is_null(), "said once, for the whole report: {name}");
         assert!(v["speakers"][0]["layout"].is_null(), "{name}");
     }
     // no speaker found at all
@@ -767,7 +770,63 @@ fn a_speaker_that_does_not_take_commands_is_never_compared_and_a_backup_with_no_
     let mut survey = house(BAR_SUB, &[(SUB, "Sonos Sub")]);
     survey.units.push(FakeUnit { address: "192.168.1.60".into(), described: described("RINCON_FFFF01400", "Den", "Sonos One"), pairing: FakePairing::UpnpOff });
     survey.searched.addresses.push("192.168.1.60".into());
+    // a room that is not in the backup is not "left out" of anything
+    let r = run(&survey, Some(&against(&backup)));
+    assert!(!r.text().contains("was not compared"), "{}", r.text());
+    let mut both = backup_of(BAR_SUB);
+    let mut den = both.rooms[0].clone();
+    den.id = "RINCON_FFFF01400".into();
+    den.name = "Den".into();
+    both.rooms.push(den);
+    let backup = both;
     let r = run(&survey, Some(&against(&backup)));
     assert_eq!(r.speakers.len(), 2, "{}", r.text());
     assert!(r.not_compared.is_none() && r.speakers.iter().filter(|s| s.compared.is_some()).count() == 1, "{}", r.text());
+    // the room that was left out says so for itself, under its own lines, and in the JSON
+    let den = r.text().split("Speaker 2 of 2").nth(1).unwrap().to_string();
+    assert!(den.contains("This speaker was not compared with your backup sonostune-backup.txt from 2025-12-08 09:43:20, because it takes no commands. Follow the advice above, then run the check again."), "{den}");
+    assert!(!r.text().split("Speaker 2 of 2").next().unwrap().contains("was not compared"), "{}", r.text());
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+    assert_eq!(v["speakers"][1]["backup_not_compared"]["why"], "no_commands");
+    assert!(v["speakers"][0]["backup_not_compared"].is_null() && v["backup_not_compared"].is_null());
+}
+
+#[test]
+fn a_restore_where_only_the_layout_differs_has_something_to_say_and_one_that_matches_has_not() {
+    let sp = bar();
+    sp.edit(|s| s.volume = 50);
+    sp.set_channels(Channels::read(Some(BAR_SUB)));
+    let b = take(&[&sp], &sp, &MemStore::default(), 1_000).unwrap().backup;
+    // nothing else to put back, and the layout is not the same: the layout is said, and it is not "nothing to change"
+    let (writes, preview, result, count) = restore(&b, Channels::read(Some(BAR)));
+    assert!(writes.is_empty() && count == 0, "{writes:?}");
+    assert!(preview.contains("Nothing else is put back.") && !preview.contains("Nothing to change"), "{preview}");
+    assert!(preview.contains("  Sub: it was part of this room in the backup."), "{preview}");
+    assert!(result.contains("Sub: it was part of this room in the backup."), "{result}");
+    // the same layout: nothing to change, and nothing about a layout
+    let (_, preview, _, _) = restore(&b, Channels::read(Some(BAR_SUB)));
+    assert!(preview.contains("Nothing to change") && !preview.contains("never changes how speakers"), "{preview}");
+}
+
+#[test]
+fn a_backup_that_cannot_read_a_rooms_layout_says_so_when_it_is_made() {
+    for broken in [Channels::Unreadable, Channels::NotRead] {
+        let sp = bar();
+        sp.set_channels(broken);
+        let taken = take(&[&sp], &sp, &MemStore::default(), 1_000).unwrap();
+        assert!(taken.backup.rooms[0].layout.is_empty());
+        assert_eq!(taken.problems.len(), 1, "{:?}", taken.problems);
+        assert!(taken.problems[0].starts_with("Living room: which speaker does which job could not be read just now"), "{:?}", taken.problems);
+    }
+    // no map is a bar alone, which is read fine; a good map too
+    for fine in [Channels::None, Channels::read(Some(FULL))] {
+        let sp = bar();
+        sp.set_channels(fine);
+        assert!(take(&[&sp], &sp, &MemStore::default(), 1_000).unwrap().problems.is_empty());
+    }
+    // a speaker whose layout read fails outright
+    let sp = bar();
+    sp.fail_group_check(true);
+    let taken = take(&[&sp], &sp, &MemStore::default(), 1_000).unwrap();
+    assert!(taken.problems.iter().any(|p| p.starts_with("Living room: which speaker does which job could not be read")), "{:?}", taken.problems);
 }

@@ -362,13 +362,14 @@ pub fn compare(now: &[Seat], then: &[Seat]) -> Vec<Difference> {
 /// The oldest and the newest date a backup can say it was made on and be believed: from 2001 to 2100. Anything else is no date.
 const DATES: std::ops::RangeInclusive<u64> = 1_000_000_000..=4_102_444_800;
 
-/// Which backup it is: its file name and when it was made, as much as we know. Said in "Compared with your backup ...".
-fn source(file: &str, when: &str) -> String {
+/// What we know of which backup it is, as a fixed key for the messages that name it: both the file name and when it was made,
+/// only the file, only the date, or neither. Each message chooses its own words for the four.
+fn known(file: &str, when: &str) -> &'static str {
     match (file.is_empty(), when.is_empty()) {
-        (false, false) => msg!("check-layout-source-both", file = file, when = when),
-        (false, true) => msg!("check-layout-source-file", file = file),
-        (true, false) => msg!("check-layout-source-when", when = when),
-        (true, true) => msg!("check-layout-source-none"),
+        (false, false) => "both",
+        (false, true) => "file",
+        (true, false) => "when",
+        (true, true) => "none",
     }
 }
 
@@ -391,11 +392,6 @@ impl Compared {
     pub fn new(made: u64, offset: i64, file: Option<&str>, differences: Vec<Difference>) -> Compared {
         Compared { when: made_on(made, offset), file: file.map(scrub).unwrap_or_default(), differences }
     }
-
-    /// "your backup backup.txt from 2026-12-09 19:30:00", as much of it as we know.
-    fn source(&self) -> String {
-        source(&self.file, &self.when)
-    }
 }
 
 /// Why a backup that was given was not compared with the layouts.
@@ -403,8 +399,11 @@ impl Compared {
 pub enum Why {
     /// The file could not be read: damaged, or made by a newer sonostune.
     Unreadable,
-    /// No speaker answered, so there was nothing to compare.
+    /// No speaker answered, so there was nothing to compare: none was found, or none could be described.
     NoAnswer,
+    /// Speakers were found but none takes commands (for example their UPnP setting is off), so there was nothing to compare.
+    /// Also the reason for one speaker that was left out while others were compared.
+    NoCommands,
     /// None of the rooms we see is in the backup.
     NoRooms,
     /// The rooms are there, but the backup does not say which speaker does which job (it is from an older sonostune).
@@ -417,6 +416,7 @@ impl Why {
         match self {
             Why::Unreadable => "unreadable",
             Why::NoAnswer => "no_answer",
+            Why::NoCommands => "no_commands",
             Why::NoRooms => "no_rooms",
             Why::NoLayout => "no_layout",
         }
@@ -439,13 +439,19 @@ impl NotCompared {
     }
 
     pub fn text(&self) -> String {
-        let source = source(&self.file, &self.when);
+        let (known, file, when) = (known(&self.file, &self.when), self.file.as_str(), self.when.as_str());
         match self.why {
-            Why::Unreadable => msg!("check-backup-unreadable", source = source, command = BACKUP_COMMAND),
-            Why::NoAnswer => msg!("check-backup-no-answer", source = source),
-            Why::NoRooms => msg!("check-backup-no-rooms", source = source),
-            Why::NoLayout => msg!("check-backup-no-layout", source = source, command = BACKUP_COMMAND),
+            Why::Unreadable => msg!("check-backup-unreadable", known = known, file = file, when = when, command = BACKUP_COMMAND),
+            Why::NoAnswer => msg!("check-backup-no-answer", known = known, file = file, when = when),
+            Why::NoCommands => msg!("check-backup-no-commands", known = known, file = file, when = when),
+            Why::NoRooms => msg!("check-backup-no-rooms", known = known, file = file, when = when),
+            Why::NoLayout => msg!("check-backup-no-layout", known = known, file = file, when = when, command = BACKUP_COMMAND),
         }
+    }
+
+    /// The same for one speaker in a report that did compare the others: this one was left out.
+    pub fn text_for_the_speaker(&self) -> String {
+        msg!("check-room-not-compared", known = known(&self.file, &self.when), file = self.file.as_str(), when = self.when.as_str())
     }
 }
 
@@ -476,12 +482,30 @@ pub fn told_in_the_note(differences: &[Difference]) -> Vec<(super::setup::Part, 
     out
 }
 
+/// "The speakers do the same jobs as in your backup ...", or for a speaker alone in its room, "This speaker does the same job".
+fn same_as(c: &Compared, alone: bool) -> String {
+    let (known, file, when) = (known(&c.file, &c.when), c.file.as_str(), c.when.as_str());
+    if alone { msg!("check-layout-same-alone", known = known, file = file, when = when) } else { msg!("check-layout-same", known = known, file = file, when = when) }
+}
+
+/// What changed in a room, when the unit that answers (`main`) may not be in the map now: a speaker that answered this check
+/// in this room is never called gone, so the main unit is left out of the backup's side when the map does not list it.
+pub fn compare_in_room(main: &str, now: &[Seat], then: &[Seat]) -> Vec<Difference> {
+    if now.iter().any(|s| s.unit == main) {
+        return compare(now, then);
+    }
+    let then: Vec<Seat> = then.iter().filter(|s| s.unit != main).cloned().collect();
+    compare(now, &then)
+}
+
 /// The lines for a room in the report: each speaker with its job, and how it compares with the backup. Nothing for a speaker on
 /// its own. The first line is not indented, the ones under it are.
 pub fn lines(layout: &Layout, compared: Option<&Compared>) -> Vec<String> {
     let differs = compared.is_some_and(|c| !c.differences.is_empty());
+    // alone in the room: nothing to list, but a backup that has it is still said to match
+    let alone = !matches!(layout, Layout::Places(p) if p.len() > 1);
     if !layout.worth_saying() && !differs {
-        return Vec::new();
+        return compared.map(|c| vec![same_as(c, alone)]).unwrap_or_default();
     }
     let mut out = Vec::new();
     match layout {
@@ -503,9 +527,9 @@ pub fn lines(layout: &Layout, compared: Option<&Compared>) -> Vec<String> {
     }
     if let Some(c) = compared {
         if c.differences.is_empty() {
-            out.push(msg!("check-layout-same", source = c.source()));
+            out.push(same_as(c, alone));
         } else {
-            out.push(msg!("check-layout-compared", source = c.source()));
+            out.push(msg!("check-layout-compared", known = known(&c.file, &c.when), file = c.file.as_str(), when = c.when.as_str()));
             out.extend(c.differences.iter().map(|d| format!("  {}", d.text())));
         }
     }
@@ -708,6 +732,32 @@ mod tests {
         assert!(told_in_the_note(&[Difference::Added(Job::Sub), Difference::Added(Job::Sub)]).is_empty());
         assert_eq!(told_in_the_note(&[Difference::Added(Job::Sub), Difference::Gone(Job::Sub)]), [(Part::Sub, true)]);
         assert!(told_in_the_note(&[Difference::Added(Job::LeftRear), Difference::Changed { was: Job::Sub, now: Job::LeftRear }]).is_empty());
+    }
+
+    #[test]
+    fn a_job_that_moved_one_way_is_a_change_and_not_a_swap() {
+        // the left rear is now the right rear, and the right rear is now a Sub: nobody traded with anybody
+        let then = [Seat { unit: "A".into(), job: Job::LeftRear }, Seat { unit: "B".into(), job: Job::RightRear }];
+        let now = [Seat { unit: "A".into(), job: Job::RightRear }, Seat { unit: "B".into(), job: Job::Sub }];
+        assert_eq!(compare(&now, &then), [Difference::Changed { was: Job::LeftRear, now: Job::RightRear }, Difference::Changed { was: Job::RightRear, now: Job::Sub }]);
+        // two that really traded are one swap, and a third that moved on its own stays a change
+        let then = [then[0].clone(), then[1].clone(), Seat { unit: "C".into(), job: Job::Sub }];
+        let now = [Seat { unit: "A".into(), job: Job::RightRear }, Seat { unit: "B".into(), job: Job::LeftRear }, Seat { unit: "C".into(), job: Job::Unknown }];
+        assert_eq!(compare(&now, &then), [Difference::Swapped(Job::LeftRear, Job::RightRear), Difference::Changed { was: Job::Sub, now: Job::Unknown }]);
+    }
+
+    #[test]
+    fn a_speaker_that_answered_is_never_gone_even_when_the_map_does_not_list_it() {
+        let then = [Seat { unit: "MAIN".into(), job: Job::Front(Side::Both) }, Seat { unit: "SUB".into(), job: Job::Sub }];
+        // a map that names only the Sub: the main unit answered, so only the Sub is compared
+        let now = [Seat { unit: "SUB".into(), job: Job::Sub }];
+        assert!(compare_in_room("MAIN", &now, &then).is_empty());
+        assert_eq!(compare(&now, &then), [Difference::Gone(Job::Front(Side::Both))], "the plain comparison would say it");
+        // a map that lists it compares it like any other
+        let now = [Seat { unit: "SUB".into(), job: Job::Sub }, Seat { unit: "MAIN".into(), job: Job::Front(Side::Left) }];
+        assert_eq!(compare_in_room("MAIN", &now, &then), [Difference::Changed { was: Job::Front(Side::Both), now: Job::Front(Side::Left) }]);
+        // another unit that is not listed is still gone
+        assert_eq!(compare_in_room("MAIN", &[Seat { unit: "MAIN".into(), job: Job::Front(Side::Both) }], &then), [Difference::Gone(Job::Sub)]);
     }
 
     #[test]

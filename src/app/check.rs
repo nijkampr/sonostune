@@ -119,14 +119,23 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
         // a layout that could not be read is not compared: it says so already. No map is the main unit alone, because it
         // is always in its own room.
         if let (Some((a, then)), Some(now)) = (then, map.seats_for(main)) {
-            s.compared = Some(Compared::new(a.backup.created, a.offset, a.file, channels::compare(&now, then)));
+            s.compared = Some(Compared::new(a.backup.created, a.offset, a.file, channels::compare_in_room(main, &now, then)));
         }
     }
     // a backup was given and nothing was compared with it: say why, in one line
     let not_compared = against.filter(|_| speakers.iter().all(|s| s.compared.is_none())).and_then(|a| {
-        let why = if !speakers.iter().any(|s| s.control == Control::Answers) { Why::NoAnswer } else if !in_a_backup { Why::NoRooms } else if !has_layout { Why::NoLayout } else { return None };
+        let why = if speakers.is_empty() { Why::NoAnswer } else if !speakers.iter().any(|s| s.control == Control::Answers) { Why::NoCommands } else if !in_a_backup { Why::NoRooms } else if !has_layout { Why::NoLayout } else { return None };
         Some(NotCompared::new(why, a.backup.created, a.offset, a.file))
     });
+    // other rooms were compared: a speaker that takes no commands was left out, and its own lines say so
+    if let (Some(a), None) = (against, &not_compared) {
+        for s in speakers.iter_mut().filter(|s| s.control != Control::Answers) {
+            let in_backup = s.unit_key.0.is_empty() || a.backup.rooms.iter().any(|r| setup::unit_key(&r.id) == s.unit_key.0);
+            if in_backup {
+                s.not_compared = Some(NotCompared::new(Why::NoCommands, a.backup.created, a.offset, a.file));
+            }
+        }
+    }
     // a pair works best when both halves are connected the same way: say so when they are not
     for (s, partner) in speakers.iter_mut().zip(&partners).filter(|(s, _)| s.pairing.stereo_pair && s.link != Link::Unknown) {
         // the other half is the one the layout names, by its unit id: two rooms with one name are never mixed up

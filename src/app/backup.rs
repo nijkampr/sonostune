@@ -77,6 +77,15 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
                 Job::Announce(_) => problems.push(msg!("backup-room-announcing", room = name.as_str())),
             }
         }
+        // read only: a failed read leaves it out, as the groups are. Not an empty room: its layout could not be read now, so
+        // the backup does not hold it, and that is said now
+        let layout = match sp.channels().ok().and_then(|c| c.seats_for(&p.uuid)) {
+            Some(seats) => seats,
+            None => {
+                problems.push(msg!("backup-layout-unread", room = name.as_str()));
+                Vec::new()
+            }
+        };
         b.rooms.push(RoomEntry {
             id: p.uuid.clone(),
             name,
@@ -84,8 +93,7 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
             has: Has { sub: st.caps.sub, surrounds: st.caps.surrounds, height: st.caps.height, tv: st.caps.tv, amp: st.crossover.is_some() },
             settings,
             group,
-            // read only: a failed read leaves it out, as the groups are
-            layout: sp.channels().ok().and_then(|c| c.seats_for(&p.uuid)).unwrap_or_default(),
+            layout,
         });
     }
     if b.rooms.is_empty() {
@@ -410,7 +418,7 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
         if !entry.layout.is_empty() {
             // no map is the main unit alone; a map that cannot be read, or a read that fails, says nothing
             if let Some(now) = rooms[index].channels().ok().and_then(|c| c.seats_for(&entry.id)) {
-                let differences = crate::domain::channels::compare(&now, &entry.layout);
+                let differences = crate::domain::channels::compare_in_room(&entry.id, &now, &entry.layout);
                 plan.layout_notes.extend(crate::domain::channels::restore_note(&name, &differences));
             }
         }

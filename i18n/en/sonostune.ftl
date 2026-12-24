@@ -2398,7 +2398,6 @@ tuning-role = { $role ->
     [sub] Sub
     [left-rear] Left rear speaker
     [right-rear] Right rear speaker
-    [rears] Rear speakers, left and right
     [left] Left speaker
    *[right] Right speaker
   }
@@ -3428,7 +3427,7 @@ check-pair-sub = Has a sub.
 check-pair-surrounds = Has surround speakers.
 # { $rooms } is the names of the other rooms in the same group, for example "Kitchen and Den".
 check-pair-group = Plays together with { $rooms }.
-# { $job } is a key the program picks: front, front-left, front-right, left-rear, right-rear, sub, pair-left, pair-right or unknown. Keep the keys and translate only the text after them. Each is a label for one speaker's job in its room, shown before a colon. "front" is a speaker that plays both the left and the right of the front, such as a soundbar. "unknown" is a job we have no name for.
+# { $job } is a key the program picks: front, front-left, front-right, left-rear, right-rear, rears, sub, pair-left, pair-right or unknown. Keep the keys and translate only the text after them. Each is a label for one speaker's job in its room, shown before a colon. "front" is a speaker that plays both the left and the right of the front, such as a soundbar. "unknown" is a job we have no name for.
 layout-job = { $job ->
     [front] Front speaker, left and right
     [front-left] Front speaker, left only
@@ -3455,26 +3454,69 @@ check-layout-silent = { $title }: it does not answer. Check that it is plugged i
 check-layout-not-read = What each speaker does in this room could not be read just now, so nothing is said about it. Run the check again in a minute.
 # Said when the speaker's list of who plays what could not be understood.
 check-layout-unreadable = What each speaker does in this room could not be read. Run the check again in a minute. If it stays like this, copy this report into your question for help.
-# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00".
-check-layout-compared = Compared with { $source }:
-# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00".
-check-layout-same = The speakers do the same jobs as in { $source }.
-# { $file } is the name of the backup file. { $when } is a date and time, for example 2026-12-09 19:30:00. It is when the backup was made.
-check-layout-source-both = your backup { $file } from { $when }
-# { $file } is the name of the backup file.
-check-layout-source-file = your backup { $file }
-# { $when } is a date and time, for example 2026-12-09 19:30:00. It is when the backup was made.
-check-layout-source-when = your backup from { $when }
-# Used when we know neither the name of the backup file nor when it was made.
-check-layout-source-none = your backup
-# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read. { $command } is a command to type: keep it exactly as it is.
-check-backup-unreadable = We did not compare your speakers with { $source }, because it could not be read. It may be damaged, or made by a newer sonostune. Make a new backup with { $command }, then run the check again.
-# { $source } says which backup it is. Said in the report when no speaker answered, so nothing was compared.
-check-backup-no-answer = We did not compare your speakers with { $source }, because no speaker answered. Check that your speakers are on and on the same network as this computer, then run the check again.
-# { $source } says which backup it is. Said in the report when none of the rooms the check sees is in the backup.
-check-backup-no-rooms = We did not compare your speakers with { $source }, because none of the rooms we see now is in it. Check that it is the backup of this house.
-# { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it. { $command } is a command to type: keep it exactly as it is.
-check-backup-no-layout = We did not compare your speakers with { $source }, because it does not say which speaker does which job. It was made by an older sonostune. Make a new backup with { $command }, and the next check can compare.
+# { $known } is a key the program picks: both, file, when or none. Keep the keys and translate only the text after them. { $file } is the name of the backup file and { $when } is when it was made, for example 2026-12-09 19:30:00. Said before the list of what is different from the backup.
+check-layout-compared = Compared with { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }:
+# { $known } is a key the program picks: both, file, when or none. Keep the keys and translate only the text after them. { $file } is the name of the backup file and { $when } is when it was made. Said when a room with more than one speaker matches the backup.
+check-layout-same = The speakers do the same jobs as in { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }.
+# The same as the message above, for a speaker that is alone in its room. { $known } is a key the program picks: both, file, when or none. Keep the keys and translate only the text after them.
+check-layout-same-alone = This speaker does the same job as in { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }.
+# { $known } is a key the program picks: both, file, when or none. Keep the keys and translate only the text after them. { $file } is the name of the backup file and { $when } is when it was made. Said when the backup could not be read. { $command } is a command to type: keep it exactly as it is.
+check-backup-unreadable = We did not compare your speakers with { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }, because it could not be read. It may be damaged, or made by a newer sonostune. Make a new backup with { $command }, then run the check again.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said when no speaker was found or none answered, so nothing was compared.
+check-backup-no-answer = We did not compare your speakers with { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }, because no speaker answered. Check that your speakers are on and on the same network as this computer, then run the check again.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said when speakers were found but none takes commands (for example their UPnP setting is off). The advice for each speaker is in the report above this line.
+check-backup-no-commands = We did not compare your speakers with { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }, because none of the speakers we found takes commands. Follow the advice above for each speaker, then run the check again.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said when none of the rooms the check sees is in the backup.
+check-backup-no-rooms = We did not compare your speakers with { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }, because none of the rooms we see now is in it. Check that it is the backup of this house.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said when the backup does not say who plays which job. { $command } is a command to type: keep it exactly as it is.
+check-backup-no-layout = We did not compare your speakers with { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }, because it does not say which speaker does which job. Make a new backup with { $command }, and the next check can compare.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said under a speaker that takes no commands when the other rooms were compared with the backup. The advice for the speaker is above this line.
+check-room-not-compared = This speaker was not compared with { $known ->
+    [both] your backup { $file } from { $when }
+    [file] your backup { $file }
+    [when] your backup from { $when }
+   *[none] your backup
+  }, because it takes no commands. Follow the advice above, then run the check again.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = { $title }: it was part of this room in the backup. It is not part of it now. Check first that it is plugged in and on. If you did not take it out on purpose, add it to the room again in the Sonos app.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
@@ -4056,6 +4098,8 @@ backup-cant-write = Couldn't write { $file } ({ $why }). Check that the folder e
 backup-cant-read = Couldn't read { $file } ({ $why }). Check the name, then try again.
 backup-no-rooms = No room could be read, so there is nothing to back up. Check that the speakers are on and on this network, then try again.
 backup-room-unread = { $room } could not be read, so it is not in the backup. Check that it is on, then make the backup again.
+# { $room } is a room name. Said when a backup is made and the room's list of who plays what could not be read, so the backup does not have it for this room.
+backup-layout-unread = { $room }: which speaker does which job could not be read just now, so the backup does not have it for this room. Check that the speakers of the room are on, then make the backup again if you want the check to compare this room.
 backup-groups-unread = The groups could not be read, so they are not in the backup. A restore leaves groups as they are.
 backup-profile-unread = The profile '{ $name }' could not be read, so it is not in the backup.
 backup-alarms-odd = Alarms that could not be read, or that have a schedule sonostune doesn't know, are left out of the backup: { $count }.

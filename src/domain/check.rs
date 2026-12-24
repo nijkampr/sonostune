@@ -168,8 +168,16 @@ fn ipv4_at(c: &[char], i: usize) -> Option<(usize, Option<String>)> {
 /// and dashes. A date or a time (`2026-12-24-10-30`) is never taken for one. Returns how many characters it takes and the
 /// address with dots.
 fn dashed_ipv4_at(c: &[char], i: usize) -> Option<(usize, String)> {
-    if !c[i].is_ascii_digit() || (i > 0 && c[i - 1].is_ascii_digit()) || (i > 1 && c[i - 1] == '-' && c[i - 2].is_ascii_digit()) {
+    if !c[i].is_ascii_digit() || (i > 0 && c[i - 1].is_ascii_digit()) {
         return None;
+    }
+    // after a dash that follows a digit it is part of a longer run (`5-192-168-1-49`), unless that digit ends a unit id, which
+    // is hidden on its own (`RINCON_..01400-192-168-1-49.txt`)
+    if i > 1 && c[i - 1] == '-' && c[i - 2].is_ascii_digit() {
+        let start = (0..i - 1).rev().find(|k| !(c[*k].is_ascii_alphanumeric() || c[*k] == '_')).map_or(0, |k| k + 1);
+        if unit_id_len(c, start).is_none_or(|len| start + len != i - 1) {
+            return None;
+        }
     }
     let mut at = i;
     let mut numbers: Vec<String> = Vec::new();
@@ -336,6 +344,8 @@ pub struct SpeakerLine {
     pub layout: Layout,
     /// How that compares with a backup, when one was given and it has this room's layout.
     pub compared: Option<Compared>,
+    /// Set when a backup was compared with other rooms and this speaker was left out because it takes no commands.
+    pub not_compared: Option<channels::NotCompared>,
     /// A fingerprint of the unit id (`setup::unit_key`), to tell two rooms with one name apart in the setup note. Never
     /// shown, not in the debug print either, and the unit id itself is not kept.
     pub unit_key: super::setup::UnitKey,
@@ -359,6 +369,7 @@ impl SpeakerLine {
             pair_link: None,
             layout: Layout::default(),
             compared: None,
+            not_compared: None,
             unit_key: Default::default(),
             address_end: super::setup::AddressEnd(last_number(address)),
         }
@@ -513,6 +524,9 @@ fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
     for line in channels::lines(&s.layout, s.compared.as_ref()) {
         add(line);
     }
+    if let Some(n) = &s.not_compared {
+        add(n.text_for_the_speaker());
+    }
     out
 }
 
@@ -580,6 +594,10 @@ mod tests {
         // and not when it is part of a longer run of digits and dashes
         assert_eq!(scrub("5-192-168-1-49"), "5-192-168-1-49");
         assert_eq!(scrub("192-168-1-49-7"), "192-168-1-49-7");
+        // right after a unit id, which is hidden on its own, it is still an address; after other digits and dates it is not
+        assert_eq!(scrub("RINCON_000E58FE3AEA01400-192-168-1-49.txt"), "(hidden)-192.168.1.x.txt");
+        assert_eq!(scrub("RINCON_000E58FE3AEA01400-2026-12-24-10-30.txt"), "(hidden)-2026-12-24-10-30.txt");
+        assert_eq!(scrub("abc123-192-168-1-49"), "abc123-192-168-1-49");
     }
 
     #[test]

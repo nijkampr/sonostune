@@ -85,6 +85,8 @@ struct CheckSpeaker {
     grouped_with: Vec<String>,
     /// What each speaker of the room does; null when the speaker gives no map of its room.
     layout: Option<CheckLayout>,
+    /// Set when a backup was compared with other rooms and this speaker was left out because it takes no commands: `why` is `no_commands`.
+    backup_not_compared: Option<CheckNotCompared>,
 }
 
 #[derive(Serialize)]
@@ -178,7 +180,7 @@ struct Check {
     tried: Option<CheckTried>,
     /// Whether the setup is still what it was at the last check. Left out when no speaker was found.
     setup: Option<CheckSetup>,
-    /// Set when a backup was given and nothing was compared with it: `why` is `unreadable`, `no_answer`, `no_rooms` or `no_layout`.
+    /// Set when a backup was given and nothing was compared with it: `why` is `unreadable`, `no_answer`, `no_commands`, `no_rooms` or `no_layout`.
     backup_not_compared: Option<CheckNotCompared>,
     /// The same report as plain text, in the language of this run.
     text: String,
@@ -201,6 +203,10 @@ fn check_layout(s: &crate::domain::check::SpeakerLine) -> Option<CheckLayout> {
         differences: c.differences.iter().map(|d| CheckDifference { change: d.key(), job: d.jobs().0.key(), other_job: d.jobs().1.map(|j| j.key()) }).collect(),
     });
     Some(CheckLayout { state, speakers: places, compared_with })
+}
+
+fn not_compared(n: &crate::domain::channels::NotCompared) -> CheckNotCompared {
+    CheckNotCompared { why: n.why.key(), backup_file: some(&n.file), backup_made: some(&n.when) }
 }
 
 /// `check`: what we see of the speakers, as the report shows it. It holds the same masked values and never a
@@ -226,6 +232,7 @@ pub fn check(r: &crate::domain::check::Report) -> String {
             surrounds: s.pairing.surrounds,
             grouped_with: s.pairing.group.iter().map(|n| text(n)).collect(),
             layout: check_layout(s),
+            backup_not_compared: s.not_compared.as_ref().map(not_compared),
         })
         .collect();
     let tried = r.tried.as_ref().map(|t| CheckTried { searched_from: t.sources.clone(), connections_known: t.sources_known, vpn_may_be_on: t.vpn_may_be_on, search_failed: t.search_failed, sonos_answered: t.answered });
@@ -240,7 +247,7 @@ pub fn check(r: &crate::domain::check::Report) -> String {
         };
         CheckSetup { state: s.state.key(), last_whole, changes, upnp_off_rooms, not_kept: s.not_kept.is_some() }
     });
-    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, backup_not_compared: r.not_compared.as_ref().map(|n| CheckNotCompared { why: n.why.key(), backup_file: some(&n.file), backup_made: some(&n.when) }), text: r.text() })
+    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, backup_not_compared: r.not_compared.as_ref().map(not_compared), text: r.text() })
 }
 
 #[derive(Serialize)]
