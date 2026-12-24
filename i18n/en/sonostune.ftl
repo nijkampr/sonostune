@@ -459,6 +459,8 @@ window-playing-name = playing { $name }
 window-session-title = Interrupt it?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = go on
+# Said under the controls when a second question comes while one is still open: the first one stays, the new one is not asked.
+window-question-open = Another question is still open. Answer it first, then try again.
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
 window-measure-session = { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. If it does not start, choose the speaker again in that app.
 window-measure-session-box = Go on anyway. I start it again in the app myself.
@@ -4925,7 +4927,7 @@ window-tag-cancel = cancel
 # Said when the room's name or the profile's name is too long to put on a tag.
 window-tag-name-too-long = That room or profile name is too long for a tag. Use a shorter name, then try again.
 # Said when the tag already holds something that is not from sonostune. Nothing was written.
-window-tag-occupied = That tag already holds something else, so nothing was written. Use a blank tag, or one you wrote with sonostune.
+window-tag-occupied = That tag holds something else, or sonostune can't see that it is empty, so nothing was written. Use a blank NTAG, or a tag you wrote with sonostune.
 
 # Soft alarms (src/app/soft.rs) and the sleep timer with a fade (src/app/sleep.rs).
 # { $length } and { $time } are times, made by the sleep-left messages.
@@ -5429,6 +5431,8 @@ window-play-tv = TV sound
 window-profile-changed = Sound changed to { $name }.
 # Playing, when the speaker went away: the action next to the sentence that says so.
 window-lost-choose = Choose another room
+# Playing, when the speaker went away while a measurement or a listening test runs: said after the sentence that the speaker can't be reached.
+window-lost-measuring = Leaving this room stops the measurement or test that is running. sonostune then tries to put the sound back. If it still can't reach the speaker, choose this room again later and it tries again.
 # Playing, on the TV page: opens what to check when the TV sends no sound or less than it could.
 window-tv-check = No sound? What to check
 

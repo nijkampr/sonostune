@@ -254,6 +254,12 @@ impl Blind {
         self.going.is_some()
     }
 
+    /// A test that the caller holds both ends of (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_run(&mut self, rx: Receiver<Say>, tx: Sender<Reply>, cancel: Arc<AtomicBool>) {
+        self.going = Some(Going { rx, tx, cancel, stage: Stage::Between, log: String::new(), switching: false });
+    }
+
     /// Stop early; the setting is put back. With `close`, the window closes once that is done.
     pub fn stop(&mut self, close: bool) {
         self.close_after |= close;
@@ -262,6 +268,26 @@ impl Blind {
             let _ = g.tx.send(Reply::Stop);
             g.stage = Stage::Ending;
         }
+    }
+
+    /// The room is being left: tell a running test to stop and give back a receiver that gets a word when it is over and the
+    /// setting is back. Never waits, so the window stays free. None when nothing runs.
+    pub fn hand_over(&mut self) -> Option<Receiver<()>> {
+        let g = self.going.take()?;
+        g.cancel.store(true, Ordering::SeqCst);
+        let _ = g.tx.send(Reply::Stop);
+        let (tx, done) = channel();
+        thread::spawn(move || {
+            // the answers channel stays open until the test is over
+            let _keep = &g.tx;
+            while let Ok(said) = g.rx.recv() {
+                if matches!(said, Say::Done(_)) {
+                    break;
+                }
+            }
+            let _ = tx.send(());
+        });
+        Some(done)
     }
 
     /// Was it told to stop, and has not finished putting the setting back yet?
