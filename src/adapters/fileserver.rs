@@ -400,16 +400,29 @@ fn start_waiting(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAd
         head_wait,
     });
     let quit = stop.clone();
+    // polled, not blocked in accept: the thread ends when told to, whether or not the knock in Drop gets through
+    listener.set_nonblocking(true)?;
     thread::spawn(move || {
-        for conn in listener.incoming() {
+        loop {
             if quit.load(Ordering::SeqCst) {
                 break;
             }
-            // a failing accept (out of descriptors, say) must not turn this into a busy loop
-            let Ok(conn) = conn else {
-                thread::sleep(Duration::from_millis(100));
-                continue;
+            let conn = match listener.accept() {
+                Ok((conn, _)) => conn,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                // a failing accept (out of descriptors, say) must not turn this into a busy loop
+                Err(_) => {
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
             };
+            // the connection is read blocking, with its own timeouts
+            if conn.set_nonblocking(false).is_err() {
+                continue;
+            }
             if only_from.is_some_and(|from| !conn.peer_addr().is_ok_and(|p| p.ip().to_canonical() == from.to_canonical())) {
                 continue;
             }
@@ -506,6 +519,20 @@ impl MediaHost for LocalServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_that_is_told_to_stop_frees_its_port_even_if_nobody_knocks() {
+        let files = Files::new("stop-no-knock", &[("a.flac", b"aaa")]);
+        let srv = start_file_server_for_speaker(&files.0[0], "127.0.0.1").unwrap();
+        // the stop flag alone, as when the knock in Drop can't get through (the address went away, say)
+        srv.stop.store(true, Ordering::SeqCst);
+        let at = SocketAddr::new(srv.ip, srv.port);
+        let t = Instant::now();
+        while TcpListener::bind(at).is_err() {
+            assert!(t.elapsed() < Duration::from_secs(3), "the port is still held");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     #[test]
     fn ranges() {
