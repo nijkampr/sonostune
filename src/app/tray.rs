@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use super::connect::{self, Connected};
 use super::control;
 use super::fast_volume;
+use super::media_keys;
 use super::playback::{self, Open, Ours};
 use super::ports::{LockOutcome, Network, Speaker, Store};
 use super::rooms;
@@ -41,6 +42,9 @@ const MOST_CHARS: usize = 48;
 pub enum Action {
     Play,
     Pause,
+    /// The next or the previous track. Only the keyboard's media keys ask for these (see `media_keys`), not the menu.
+    Next,
+    Previous,
     Louder,
     Softer,
     /// Go to this level (0 to 100), picked from the list on the volume line.
@@ -50,6 +54,8 @@ pub enum Action {
     /// Control another room, by unit id.
     Room(String),
     OpenWindow,
+    /// Switch the keyboard's media keys on or off: kept in the settings folder, where the running icon reads it.
+    Keys(bool),
     Quit,
 }
 
@@ -60,12 +66,15 @@ impl Action {
         match self {
             Action::Play => "play".into(),
             Action::Pause => "pause".into(),
+            Action::Next => "next".into(),
+            Action::Previous => "previous".into(),
             Action::Louder => "louder".into(),
             Action::Softer => "softer".into(),
             Action::Level(v) => format!("level:{v}"),
             Action::Profile(name) => format!("profile:{name}"),
             Action::Room(uuid) => format!("room:{uuid}"),
             Action::OpenWindow => "window".into(),
+            Action::Keys(on) => format!("keys:{}", if *on { "on" } else { "off" }),
             Action::Quit => "quit".into(),
         }
     }
@@ -76,10 +85,14 @@ impl Action {
         Some(match (kind, rest) {
             ("play", None) => Action::Play,
             ("pause", None) => Action::Pause,
+            ("next", None) => Action::Next,
+            ("previous", None) => Action::Previous,
             ("louder", None) => Action::Louder,
             ("softer", None) => Action::Softer,
             ("window", None) => Action::OpenWindow,
             ("quit", None) => Action::Quit,
+            ("keys", Some("on")) => Action::Keys(true),
+            ("keys", Some("off")) => Action::Keys(false),
             ("level", Some(v)) => Action::Level(v.parse().ok()?),
             ("profile", Some(name)) => Action::Profile(name.to_string()),
             ("room", Some(uuid)) => Action::Room(uuid.to_string()),
@@ -89,7 +102,7 @@ impl Action {
 
     /// Does this go to the speaker? The window and quitting are the icon's own.
     pub fn on_speaker(&self) -> bool {
-        !matches!(self, Action::OpenWindow | Action::Quit | Action::Room(_))
+        !matches!(self, Action::OpenWindow | Action::Quit | Action::Room(_) | Action::Keys(_))
     }
 }
 
@@ -110,6 +123,10 @@ pub struct Facts {
     pub playing: Playing,
     /// Does the source have a pause button?
     pub can_pause: bool,
+    /// Do the next and previous buttons make sense for what plays?
+    pub can_next: bool,
+    pub can_previous: bool,
+    pub album: String,
     pub is_playing: bool,
     pub volume: Option<i64>,
     pub volume_fixed: bool,
@@ -138,6 +155,8 @@ pub enum Entry {
     /// A line of text. With no action it is shown dimmed and does nothing.
     Item { text: String, action: Option<Action> },
     Sub { text: String, items: Vec<Entry> },
+    /// A line with a tick. `action` is what a click asks for: the opposite of what the tick shows now.
+    Check { text: String, on: bool, action: Action },
     Rule,
 }
 
@@ -215,9 +234,27 @@ pub enum Note {
 
 /// The menu for what is known. `note` is what the last click said: it stays on top until the next read.
 pub fn menu(view: &View, note: Option<&Note>) -> Vec<Entry> {
+    menu_with(view, note, &KeysLine::default())
+}
+
+/// What the menu says about the keyboard's media keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeysLine {
+    /// Are they switched on (in the settings folder)?
+    pub on: bool,
+    /// Why the system did not give them to us, when it did not.
+    pub refused: Option<String>,
+}
+
+/// `menu`, with the line for the media keys.
+pub fn menu_with(view: &View, note: Option<&Note>, keys: &KeysLine) -> Vec<Entry> {
     let mut m = Vec::new();
     let tail = |m: &mut Vec<Entry>| {
         m.push(Entry::Rule);
+        m.push(Entry::Check { text: msg!("tray-keys"), on: keys.on, action: Action::Keys(!keys.on) });
+        if let (true, Some(why)) = (keys.on, &keys.refused) {
+            m.extend(wrap(&msg!("media-keys-refused", why = clean_text(why)), LINE).into_iter().map(say));
+        }
         m.push(button(msg!("tray-open"), Action::OpenWindow));
         m.push(button(msg!("tray-quit"), Action::Quit));
     };
@@ -343,6 +380,9 @@ pub fn look(sp: &dyn Speaker, store: &dyn Store, around: &Around) -> View {
         room: sp.player().clone(),
         playing: playing_of(&n),
         can_pause: n.controls.pause,
+        can_next: n.controls.next,
+        can_previous: n.controls.previous,
+        album: n.album.clone(),
         is_playing: matches!(n.state, Play::Playing | Play::Busy),
         volume,
         volume_fixed,
@@ -392,7 +432,9 @@ pub fn perform(sp: &dyn Speaker, store: &dyn Store, around: &Around, action: &Ac
         Action::Level(to) => fast_volume::level(sp, store, *to, store.load_key_limit()),
         Action::Profile(name) => control::apply_profile(sp, store, name),
         // not the speaker's: the icon's own
-        Action::Room(_) | Action::OpenWindow | Action::Quit => Ok(String::new()),
+        Action::Next => playback::act_following(sp, around.ours, around.rooms, around.open, playback::Action::Next),
+        Action::Previous => playback::act_following(sp, around.ours, around.rooms, around.open, playback::Action::Previous),
+        Action::Room(_) | Action::OpenWindow | Action::Keys(_) | Action::Quit => Ok(String::new()),
     }
 }
 
@@ -430,11 +472,15 @@ pub struct Worker<'a> {
     note: Option<(Note, Instant)>,
     answering: bool,
     found_at: Option<Instant>,
+    /// Why the system did not give us the media keys, while it did not.
+    keys_refused: Option<String>,
+    /// What the system's "now playing" place should show, as of the last read.
+    shown: Option<media_keys::Display>,
 }
 
 impl<'a> Worker<'a> {
     pub fn new(net: &'a dyn Network, store: &'a dyn Store, around: Around<'a>, open: &'a dyn Fn(Player) -> std::sync::Arc<dyn Speaker>) -> Worker<'a> {
-        Worker { net, store, around, open, sp: None, waiting: None, note: None, answering: false, found_at: None }
+        Worker { net, store, around, open, sp: None, waiting: None, note: None, answering: false, found_at: None, keys_refused: None, shown: None }
     }
 
     /// The room being controlled now, None while there is none (looking, or a list to pick from).
@@ -476,7 +522,29 @@ impl<'a> Worker<'a> {
         if self.note.as_ref().is_some_and(|(_, at)| now.saturating_duration_since(*at) >= NOTE_FOR) {
             self.note = None;
         }
-        menu(&view, self.note.as_ref().map(|(n, _)| n))
+        self.shown = Some(media_keys::display(&view));
+        let keys = KeysLine { on: self.store.load_media_keys(), refused: self.keys_refused.clone() };
+        menu_with(&view, self.note.as_ref().map(|(n, _)| n), &keys)
+    }
+
+    /// What the system's "now playing" place should show, as of the last read. None before the first one.
+    pub fn display(&self) -> Option<media_keys::Display> {
+        self.shown.clone()
+    }
+
+    /// The system said whether it gave us the media keys: the menu says why not.
+    pub fn set_keys_refused(&mut self, why: Option<String>) {
+        self.keys_refused = why;
+    }
+
+    /// A media key was pressed. The room is read again first, so a key never goes by what the menu showed seconds ago. Nothing is
+    /// pressed when the room can't be read or the key makes no sense for what plays; a refusal from the speaker is a note in the menu.
+    pub fn key(&mut self, press: media_keys::Press, now: Instant) {
+        let Some(sp) = self.sp.clone() else { return };
+        let View::Ready(facts) = look(&*sp, self.store, &self.around) else { return };
+        if let Some(action) = media_keys::decide(press, &facts) {
+            self.click(&action, now);
+        }
     }
 
     fn view(&mut self, now: Instant) -> View {
@@ -525,6 +593,7 @@ impl<'a> Worker<'a> {
     /// Carry out a click on the speaker or the choice of a room. What went wrong is kept as a note for the menu.
     pub fn click(&mut self, action: &Action, now: Instant) {
         let done = match (action, self.sp.clone()) {
+            (Action::Keys(on), _) => self.store.save_media_keys(*on).map(|()| String::new()),
             (Action::Room(uuid), _) => choose(self.store, uuid).map(|p| {
                 self.sp = Some((self.open)(p));
                 self.waiting = None;
@@ -663,7 +732,7 @@ mod tests {
     fn texts(m: &[Entry]) -> Vec<String> {
         m.iter()
             .map(|e| match e {
-                Entry::Item { text, .. } | Entry::Sub { text, .. } => text.clone(),
+                Entry::Item { text, .. } | Entry::Sub { text, .. } | Entry::Check { text, .. } => text.clone(),
                 Entry::Rule => "-".into(),
             })
             .collect()
@@ -685,6 +754,9 @@ mod tests {
             room: room("Living room", "RINCON_A"),
             playing: Playing::Track { title: "Song".into(), artist: "Band".into(), paused: false },
             can_pause: true,
+            can_next: true,
+            can_previous: true,
+            album: "Record".into(),
             is_playing: true,
             volume: Some(33),
             volume_fixed: false,
@@ -930,7 +1002,7 @@ mod tests {
     fn all_lines(m: &[Entry], out: &mut Vec<String>) {
         for e in m {
             match e {
-                Entry::Item { text, .. } => out.push(text.clone()),
+                Entry::Item { text, .. } | Entry::Check { text, .. } => out.push(text.clone()),
                 Entry::Sub { text, items } => {
                     out.push(text.clone());
                     all_lines(items, out);
@@ -1420,5 +1492,142 @@ mod tests {
             w.click(&Action::Louder, Instant::now());
         });
         assert!(sp.volumes_written().is_empty() && sp.reached().is_empty());
+    }
+
+    fn keyed(sp: &FakeSpeaker, state: Play, source: Source) {
+        sp.set_now(NowPlaying { title: "Song".into(), artist: "Band".into(), album: "Record".into(), controls: source.controls(), source, state, ..NowPlaying::default() });
+    }
+
+    /// A worker that has read the room once, as the icon has by the time a key is pressed.
+    fn keyed_worker<T>(sp: &Arc<FakeSpeaker>, store: &MemStore, f: impl FnOnce(&mut Worker) -> T) -> T {
+        let net = Flaky(std::sync::Mutex::new(vec![sp.player().clone()]));
+        run(&net, store, sp, |w| {
+            w.refresh(Instant::now());
+            f(w)
+        })
+    }
+
+    #[test]
+    fn the_toggle_key_pauses_what_plays_and_plays_what_is_paused_by_the_state_read_at_the_key() {
+        let (sp, store) = worker_parts();
+        keyed(&sp, Play::Playing, Source::Queue);
+        keyed_worker(&sp, &store, |w| {
+            w.key(media_keys::Press::Toggle, Instant::now());
+            assert_eq!(sp.actions(), ["pause"]);
+            // paused from the phone since the last read: the key reads again, so it plays and does not pause twice
+            keyed(&sp, Play::Paused, Source::Queue);
+            w.key(media_keys::Press::Toggle, Instant::now());
+            assert_eq!(sp.actions(), ["pause", "play"]);
+        });
+    }
+
+    #[test]
+    fn stop_is_a_pause_and_next_and_previous_press_those_buttons() {
+        let (sp, store) = worker_parts();
+        keyed(&sp, Play::Playing, Source::Queue);
+        keyed_worker(&sp, &store, |w| {
+            w.key(media_keys::Press::Stop, Instant::now());
+            w.key(media_keys::Press::Next, Instant::now());
+            w.key(media_keys::Press::Previous, Instant::now());
+        });
+        assert_eq!(sp.actions(), ["pause", "next", "previous"]);
+    }
+
+    #[test]
+    fn on_the_tv_no_key_presses_anything_and_nothing_is_said() {
+        let (sp, store) = worker_parts();
+        sp.set_now(NowPlaying { source: Source::Tv, state: Play::Playing, controls: Controls::default(), ..NowPlaying::default() });
+        keyed_worker(&sp, &store, |w| {
+            for k in [media_keys::Press::Toggle, media_keys::Press::Play, media_keys::Press::Pause, media_keys::Press::Next, media_keys::Press::Previous, media_keys::Press::Stop] {
+                w.key(k, Instant::now());
+            }
+            assert!(!texts(&w.refresh(Instant::now())).iter().any(|t| t.starts_with(NOTE_START)), "a key that means nothing is not an error");
+        });
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_key_with_no_room_or_a_room_that_does_not_answer_does_nothing() {
+        let (sp, store) = worker_parts();
+        keyed(&sp, Play::Playing, Source::Queue);
+        // no room found yet
+        run(&Flaky(Default::default()), &store, &sp, |w| w.key(media_keys::Press::Toggle, Instant::now()));
+        assert!(sp.actions().is_empty());
+        // a room that was found and then went silent
+        keyed_worker(&sp, &store, |w| {
+            sp.fail_reads(true);
+            w.key(media_keys::Press::Toggle, Instant::now());
+        });
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_key_the_speaker_refuses_is_a_note_in_the_menu_like_a_click() {
+        let (sp, store) = worker_parts();
+        keyed(&sp, Play::Playing, Source::Queue);
+        keyed_worker(&sp, &store, |w| {
+            sp.fail_buttons(true);
+            w.key(media_keys::Press::Next, Instant::now());
+            assert!(texts(&w.refresh(Instant::now())).iter().any(|t| t.starts_with(NOTE_START)));
+        });
+    }
+
+    #[test]
+    fn the_menu_has_the_media_keys_line_with_a_tick_that_follows_the_switch_and_a_click_flips_it() {
+        let (sp, store) = worker_parts();
+        keyed_worker(&sp, &store, |w| {
+            let line = |w: &mut Worker| w.refresh(Instant::now()).into_iter().find_map(|e| match e { Entry::Check { text, on, action } if text == msg!("tray-keys") => Some((on, action)), _ => None }).unwrap();
+            assert_eq!(line(w), (false, Action::Keys(true)), "off until it is switched on, and a click asks for on");
+            w.click(&Action::Keys(true), Instant::now());
+            assert!(store.load_media_keys());
+            assert_eq!(line(w), (true, Action::Keys(false)));
+            w.click(&Action::Keys(false), Instant::now());
+            assert!(!store.load_media_keys());
+        });
+        assert!(sp.actions().is_empty() && sp.volumes_written().is_empty(), "the switch changes nothing on the speaker");
+    }
+
+    #[test]
+    fn the_media_keys_line_is_there_while_looking_and_when_the_room_is_silent() {
+        for view in [View::Looking, View::Pick(vec![]), View::Out { room: None, rooms: vec![] }] {
+            assert!(menu(&view, None).iter().any(|e| matches!(e, Entry::Check { action: Action::Keys(true), .. })), "{view:?}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_is_said_under_the_line_only_while_the_keys_are_on() {
+        let view = View::Ready(facts());
+        let refused = KeysLine { on: true, refused: Some("no session bus".into()) };
+        let said = texts(&menu_with(&view, None, &refused)).join(" ");
+        assert!(said.contains("no session bus") && said.contains("works as before"), "{said}");
+        for line in texts(&menu_with(&view, None, &refused)) {
+            assert!(line.chars().count() <= LINE, "too long for a menu: {line}");
+        }
+        let off = KeysLine { on: false, refused: Some("no session bus".into()) };
+        assert!(!texts(&menu_with(&view, None, &off)).join(" ").contains("no session bus"), "switched off: nothing to say");
+        assert!(!texts(&menu_with(&view, None, &KeysLine { on: true, refused: None })).join(" ").contains("can't be used"));
+    }
+
+    #[test]
+    fn the_worker_keeps_what_the_system_place_should_show_and_the_reason_a_refusal_is_given() {
+        let (sp, store) = worker_parts();
+        keyed(&sp, Play::Playing, Source::Queue);
+        keyed_worker(&sp, &store, |w| {
+            let d = w.display().unwrap();
+            assert_eq!((d.title.as_str(), d.artist.as_str(), d.shown), ("Song", "Band", media_keys::Shown::Playing));
+            store.save_media_keys(true).unwrap();
+            w.set_keys_refused(Some("no session bus".into()));
+            assert!(texts(&w.refresh(Instant::now())).join(" ").contains("no session bus"));
+            w.set_keys_refused(None);
+            assert!(!texts(&w.refresh(Instant::now())).join(" ").contains("no session bus"));
+        });
+    }
+
+    #[test]
+    fn the_new_clicks_have_ids_of_their_own_that_read_back() {
+        for a in [Action::Next, Action::Previous, Action::Keys(true), Action::Keys(false)] {
+            assert_eq!(Action::from_key(&a.key()), Some(a.clone()), "{a:?}");
+        }
+        assert!(!Action::Keys(true).on_speaker() && Action::Next.on_speaker());
     }
 }

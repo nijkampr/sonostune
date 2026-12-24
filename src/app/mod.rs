@@ -62,6 +62,7 @@ pub mod room_list;
 pub mod share;
 pub mod sleep;
 pub mod tag;
+pub mod media_keys;
 pub mod tray;
 pub mod tray_login;
 pub mod tuning;

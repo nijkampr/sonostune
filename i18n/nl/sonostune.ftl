@@ -5974,6 +5974,48 @@ tray-login-status-idle = Het aanmeld-item van de kleine afstandsbediening is er,
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster niet zolang alleen het icoon draait.
 
+# The small remote's menu: the line with a tick that switches the keyboard's media keys (play, pause, next, previous) on or off.
+tray-keys = Mediatoetsen
+
+# The small remote's menu, under the media keys line when the system would not give them to us. { $why } is the system's reason.
+media-keys-refused = De mediatoetsen kunnen niet worden gebruikt. Het icoon werkt zoals eerder, zonder de toetsen. Zet de mediatoetsen uit en weer aan om het opnieuw te proberen. Het systeem zegt: { $why }
+
+# The reason shown when the system gave no reason of its own.
+media-keys-no-reason = Je systeem zei niet waarom.
+
+# What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
+media-keys-room = Speelt in { $room }
+
+# What the system's "now playing" place shows on the line under the title. { $album } is the album, { $room } the name of the room that plays.
+media-keys-album-room = { $album } in { $room }
+
+# Said after `sonostune tray keys on` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
+media-keys-on-done = De mediatoetsen staan aan. Zolang de kleine afstandsbediening draait, bedienen de toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord je Sonos-kamer. sonostune houdt dan de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen misschien niet meer bij Spotify of Muziek aan totdat je dit uitzet. Om het uit te zetten, typ je: { $command }
+
+# Said after `sonostune tray keys on` when it was on already.
+media-keys-on-already = De mediatoetsen stonden al aan, dus er is niets veranderd.
+
+# Said after `sonostune tray keys off` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
+media-keys-off-done = De mediatoetsen staan uit. Een kleine afstandsbediening die draait geeft de plek zo meteen terug, en de toetsen gaan weer naar Spotify of Muziek. Om ze weer aan te zetten, typ je: { $command }
+
+# Said after `sonostune tray keys off` when it was off already.
+media-keys-off-none = De mediatoetsen stonden al uit, dus er is niets veranderd.
+
+# What `sonostune tray keys` says when the media keys are on. { $command } is a command to type: keep it exactly as it is.
+media-keys-status-on = De mediatoetsen staan aan. Zolang de kleine afstandsbediening draait, bedienen de toetsen voor afspelen, pauzeren, volgende en vorige je Sonos-kamer. Om ze uit te zetten, typ je: { $command }
+
+# What `sonostune tray keys` says when the media keys are off. { $command } is a command to type: keep it exactly as it is.
+media-keys-status-off = De mediatoetsen staan uit. Om ze aan te zetten, typ je: { $command }
+
+# Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
+media-keys-icon-off = De kleine afstandsbediening draait niet, dus de toetsen doen nog niets. Om hem te starten, typ je: { $command }
+
+# Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
+window-more-keys = Gebruik de mediatoetsen met de kleine afstandsbediening
+
+# Window, More tab: under that switch.
+window-more-keys-about = De toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord bedienen dan je Sonos-kamer, zolang de kleine afstandsbediening draait. sonostune houdt de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen ondertussen misschien niet meer bij Spotify of Muziek aan. Staat uit totdat je het aanzet.
+
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = Kleine afstandsbediening
 

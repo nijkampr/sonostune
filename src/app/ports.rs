@@ -841,6 +841,15 @@ pub trait Store: Send + Sync {
     fn save_key_limit(&self, _limit: Option<i64>) -> R<()> {
         Ok(())
     }
+    /// Do the keyboard's media keys drive the room through the small remote (#144)? Off until the person turns it on, which is also
+    /// what a store that keeps nothing, or a file that can't be read, says.
+    fn load_media_keys(&self) -> bool {
+        false
+    }
+    /// Keep whether the media keys are on. A running small remote reads it again within a second.
+    fn save_media_keys(&self, _on: bool) -> R<()> {
+        Ok(())
+    }
     /// The soft alarms (#169): which alarms sonostune brings up from the quiet volume when they ring. None kept reads as none.
     fn load_soft(&self) -> R<Vec<crate::domain::soft::Soft>> {
         Ok(Vec::new())

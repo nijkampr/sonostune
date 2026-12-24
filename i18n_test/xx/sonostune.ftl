@@ -5893,6 +5893,48 @@ tray-login-status-idle = xx: The sign-in item of the small remote is there, but 
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = xx: Opening sonostune from the Dock or Finder will not open the window while only the icon runs.
 
+# The small remote's menu: the line with a tick that switches the keyboard's media keys (play, pause, next, previous) on or off.
+tray-keys = xx: Media keys
+
+# The small remote's menu, under the media keys line when the system would not give them to us. { $why } is the system's reason.
+media-keys-refused = xx: The media keys can't be used. The icon works as before, without them. To try again, switch the media keys off and on. The system says: { $why }
+
+# The reason shown when the system gave no reason of its own.
+media-keys-no-reason = xx: Your system did not say why.
+
+# What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
+media-keys-room = xx: Playing in { $room }
+
+# What the system's "now playing" place shows on the line under the title. { $album } is the album, { $room } the name of the room that plays.
+media-keys-album-room = xx: { $album } in { $room }
+
+# Said after `sonostune tray keys on` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
+media-keys-on-done = xx: The media keys are on. While the small remote runs, the play, pause, next and previous keys on your keyboard control your Sonos room. sonostune then holds the place where your computer shows what plays, so these keys may stop reaching Spotify or Music until you switch this off. To switch it off, type: { $command }
+
+# Said after `sonostune tray keys on` when it was on already.
+media-keys-on-already = xx: The media keys were on already, so nothing was changed.
+
+# Said after `sonostune tray keys off` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
+media-keys-off-done = xx: The media keys are off. A small remote that runs gives the place back in a moment, and the keys go to Spotify or Music again. To switch them on again, type: { $command }
+
+# Said after `sonostune tray keys off` when it was off already.
+media-keys-off-none = xx: The media keys were off already, so nothing was changed.
+
+# What `sonostune tray keys` says when the media keys are on. { $command } is a command to type: keep it exactly as it is.
+media-keys-status-on = xx: The media keys are on. While the small remote runs, the play, pause, next and previous keys control your Sonos room. To switch them off, type: { $command }
+
+# What `sonostune tray keys` says when the media keys are off. { $command } is a command to type: keep it exactly as it is.
+media-keys-status-off = xx: The media keys are off. To switch them on, type: { $command }
+
+# Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
+media-keys-icon-off = xx: The small remote does not run, so the keys do nothing yet. To start it, type: { $command }
+
+# Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
+window-more-keys = xx: Use the media keys with the small remote
+
+# Window, More tab: under that switch.
+window-more-keys-about = xx: The play, pause, next and previous keys on your keyboard then control your Sonos room, while the small remote runs. sonostune holds the place where your computer shows what plays, so these keys may stop reaching Spotify or Music meanwhile. Off until you switch it on.
+
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = xx: Small remote
 
