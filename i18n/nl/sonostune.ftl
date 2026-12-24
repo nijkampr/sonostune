@@ -3435,7 +3435,7 @@ check-layout-no-model = { $title }: een Sonos-speaker
 # { $title } is a label for one speaker's job. Said when the room's own map names this speaker but the room's layout does not list it. Something about the room changed, or the speaker was taken out of it.
 check-layout-missing = { $title }: nu niet gevonden. Kijk in de Sonos-app of hij nog bij deze kamer hoort en doe de controle dan opnieuw.
 # { $title } is a label for one speaker's job. Said when the room's layout lists this speaker with an address but it does not answer there. It may be off, unplugged or out of reach.
-check-layout-silent = { $title }: de kamer noemt hem, maar hij antwoordt niet. Kijk of hij aan staat en op hetzelfde netwerk zit als deze computer en doe de controle dan opnieuw.
+check-layout-silent = { $title }: hij antwoordt niet. Kijk of hij aan staat en op hetzelfde netwerk zit als deze computer en doe de controle dan opnieuw.
 # Said when the room's layout could not be read from the network at that moment. Nothing is known about the speakers of the room.
 check-layout-not-read = Wat elke speaker in deze kamer doet, kon net niet worden gelezen, dus er wordt niets over gezegd. Doe de controle over een minuut opnieuw.
 # Said when the speaker's list of who plays what could not be understood.
@@ -3452,12 +3452,23 @@ check-layout-source-file = je back-up { $file }
 check-layout-source-when = je back-up van { $when }
 # Used when we know neither the name of the backup file nor when it was made.
 check-layout-source-none = je back-up
+# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read.
+check-backup-unreadable = We hebben je speakers niet vergeleken met { $source }, want het bestand kon niet worden gelezen. Het kan beschadigd zijn, of gemaakt door een nieuwere sonostune. Maak een nieuwe back-up met `sonostune backup` en doe de controle dan opnieuw.
+# { $source } says which backup it is. Said in the report when none of the rooms the check sees is in the backup.
+check-backup-no-rooms = We hebben je speakers niet vergeleken met { $source }, want geen van de kamers die we nu zien staat erin. Kijk of het de back-up van dit huis is.
+# { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it.
+check-backup-no-layout = We hebben je speakers niet vergeleken met { $source }, want er staat niet in welke speaker welke taak heeft. Het is gemaakt door een oudere sonostune. Maak een nieuwe back-up met `sonostune backup`, dan kan de volgende controle vergelijken.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
 layout-diff-added = { $title }: deze speaker hoorde in de back-up niet bij deze kamer.
-# { $first } and { $second } are labels for two speakers' jobs, for example the left and the right rear speaker.
-layout-diff-swapped = { $first } en { $second } zijn sinds de back-up van plaats gewisseld. Wil je dat niet, wissel ze dan in de Sonos-app terug.
+# { $kind } is a key the program picks: rears, pair, front or other. Keep the keys and translate only the text after them. Said when two speakers traded jobs since the backup.
+layout-diff-swapped = { $kind ->
+    [rears] De linker en de rechter achterspeaker zijn sinds de back-up van plaats gewisseld.
+    [pair] De linker en de rechter speaker van het paar zijn sinds de back-up van plaats gewisseld.
+    [front] De linker en de rechter voorspeaker zijn sinds de back-up van plaats gewisseld.
+   *[other] Twee speakers hebben sinds de back-up van taak gewisseld.
+  } Wil je dat niet, wissel ze dan in de Sonos-app terug.
 # { $was } and { $now } are labels for one speaker's job, before and now.
 layout-diff-changed = Een speaker die in de back-up "{ $was }" was, is nu "{ $now }".
 check-file-server = Een bestand van deze computer afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen, speel dan een bestand af met sonostune als je klaar bent voor het lawaai.

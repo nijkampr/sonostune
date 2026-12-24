@@ -89,7 +89,8 @@ struct CheckSpeaker {
 
 #[derive(Serialize)]
 struct CheckLayout {
-    /// "read" (`speakers` is filled in), "map_unreadable" (the speaker gave a map we cannot read) or "layout_not_read" (the room's
+    /// "read" (`speakers` is filled in), "no_map" (the speaker is alone in its room, and only `compared_with` is given),
+    /// "map_unreadable" (the speaker gave a map we cannot read) or "layout_not_read" (the room's
     /// layout could not be read from the network just now, so nothing is known). `speakers` is empty unless "read".
     state: &'static str,
     speakers: Vec<CheckPlace>,
@@ -158,6 +159,14 @@ struct CheckTried {
 }
 
 #[derive(Serialize)]
+struct CheckNotCompared {
+    why: &'static str,
+    /// The backup file's name without its folder, or null.
+    backup_file: Option<String>,
+    backup_made: Option<String>,
+}
+
+#[derive(Serialize)]
 struct Check {
     sonostune: String,
     system: String,
@@ -166,16 +175,20 @@ struct Check {
     tried: Option<CheckTried>,
     /// Whether the setup is still what it was at the last check. Left out when no speaker was found.
     setup: Option<CheckSetup>,
+    /// Set when a backup was given and nothing was compared with it: `why` is `unreadable`, `no_rooms` or `no_layout`.
+    backup_not_compared: Option<CheckNotCompared>,
     /// The same report as plain text, in the language of this run.
     text: String,
 }
 
-/// `check`: what we see of the speakers, as the report shows it. It holds the same masked values and never a
-/// unit id, serial number, token or full address.
+/// What each speaker of the room does, and how that compares with a backup. Null when the speaker is on its own and no backup
+/// was compared.
 fn check_layout(s: &crate::domain::check::SpeakerLine) -> Option<CheckLayout> {
     use crate::domain::channels::Layout;
     let (state, places) = match &s.layout {
-        Layout::Nothing => return None,
+        // a speaker with no map is alone in its room; its comparison with a backup is still given
+        Layout::Nothing if s.compared.is_none() => return None,
+        Layout::Nothing => ("no_map", Vec::new()),
         Layout::Unreadable => ("map_unreadable", Vec::new()),
         Layout::NotRead => ("layout_not_read", Vec::new()),
         Layout::Places(p) => ("read", p.iter().map(|p| CheckPlace { job: p.job.key(), model: some(&p.model), status: p.presence.key() }).collect()),
@@ -187,6 +200,8 @@ fn check_layout(s: &crate::domain::check::SpeakerLine) -> Option<CheckLayout> {
     Some(CheckLayout { state, speakers: places, compared_with })
 }
 
+/// `check`: what we see of the speakers, as the report shows it. It holds the same masked values and never a
+/// unit id, serial number, token or full address.
 pub fn check(r: &crate::domain::check::Report) -> String {
     let speakers = r
         .speakers
@@ -222,7 +237,7 @@ pub fn check(r: &crate::domain::check::Report) -> String {
         };
         CheckSetup { state: s.state.key(), last_whole, changes, upnp_off_rooms, not_kept: s.not_kept.is_some() }
     });
-    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, text: r.text() })
+    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, backup_not_compared: r.not_compared.as_ref().map(|n| CheckNotCompared { why: n.why.key(), backup_file: some(&n.file), backup_made: some(&n.when) }), text: r.text() })
 }
 
 #[derive(Serialize)]

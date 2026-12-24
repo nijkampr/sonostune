@@ -3439,7 +3439,7 @@ check-layout-no-model = { $title }: a Sonos speaker
 # { $title } is a label for one speaker's job. Said when the room's own map names this speaker but the room's layout does not list it. Something about the room changed, or the speaker was taken out of it.
 check-layout-missing = { $title }: not found now. Check that it is still part of this room in the Sonos app, then run the check again.
 # { $title } is a label for one speaker's job. Said when the room's layout lists this speaker with an address but it does not answer there. It may be off, unplugged or out of reach.
-check-layout-silent = { $title }: the room lists it, but it does not answer. Check that it is plugged in and on the same network as this computer, then run the check again.
+check-layout-silent = { $title }: it does not answer. Check that it is plugged in and on the same network as this computer, then run the check again.
 # Said when the room's layout could not be read from the network at that moment. Nothing is known about the speakers of the room.
 check-layout-not-read = What each speaker does in this room could not be read just now, so nothing is said about it. Run the check again in a minute.
 # Said when the speaker's list of who plays what could not be understood.
@@ -3456,12 +3456,23 @@ check-layout-source-file = your backup { $file }
 check-layout-source-when = your backup from { $when }
 # Used when we know neither the name of the backup file nor when it was made.
 check-layout-source-none = your backup
+# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read.
+check-backup-unreadable = We did not compare your speakers with { $source }, because it could not be read. It may be damaged, or made by a newer sonostune. Make a new backup with `sonostune backup`, then run the check again.
+# { $source } says which backup it is. Said in the report when none of the rooms the check sees is in the backup.
+check-backup-no-rooms = We did not compare your speakers with { $source }, because none of the rooms we see now is in it. Check that it is the backup of this house.
+# { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it.
+check-backup-no-layout = We did not compare your speakers with { $source }, because it does not say which speaker does which job. It was made by an older sonostune. Make a new backup with `sonostune backup`, and the next check can compare.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = { $title }: it was part of this room in the backup. It is not part of it now. If you did not take it out on purpose, add it to the room again in the Sonos app.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
 layout-diff-added = { $title }: this speaker was not part of this room in the backup.
-# { $first } and { $second } are labels for two speakers' jobs, for example the left and the right rear speaker.
-layout-diff-swapped = { $first } and { $second } have swapped places since the backup. If that is not what you want, swap them back in the Sonos app.
+# { $kind } is a key the program picks: rears, pair, front or other. Keep the keys and translate only the text after them. Said when two speakers traded jobs since the backup.
+layout-diff-swapped = { $kind ->
+    [rears] The left and the right rear speaker have swapped places since the backup.
+    [pair] The left and the right speaker of the pair have swapped places since the backup.
+    [front] The left and the right front speaker have swapped places since the backup.
+   *[other] Two speakers have swapped jobs since the backup.
+  } If that is not what you want, swap them back in the Sonos app.
 # { $was } and { $now } are labels for one speaker's job, before and now.
 layout-diff-changed = A speaker that was "{ $was }" in the backup is now "{ $now }".
 check-file-server = Playing a file from this computer was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.

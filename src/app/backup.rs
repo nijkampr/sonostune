@@ -14,7 +14,6 @@ use super::alarms::Row;
 use super::ports::{AlarmClock, BackupFiles, LockOutcome, Speaker, Store};
 use crate::domain::alarm::{Alarm, Recurrence, CHIME};
 use crate::domain::auto::AutoFile;
-use crate::domain::channels::Channels;
 use crate::domain::backup::{self, AlarmEntry, Backup, Grouping, Has, RoomEntry, RulesEntry};
 use crate::domain::note::Job;
 use crate::domain::now::clean_text;
@@ -86,7 +85,7 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
             settings,
             group,
             // read only: a failed read leaves it out, as the groups are
-            layout: sp.channels().map(|c| c.seats().to_vec()).unwrap_or_default(),
+            layout: sp.channels().ok().and_then(|c| c.seats_for(&p.uuid)).unwrap_or_default(),
         });
     }
     if b.rooms.is_empty() {
@@ -409,8 +408,9 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
         }
         // which speaker does which job is only compared: nothing here ever writes it, and a difference does not stop a restore
         if !entry.layout.is_empty() {
-            if let Ok(channels) = rooms[index].channels().map(|c| (!matches!(c, Channels::Unreadable)).then_some(c)) {
-                let differences = channels.map(|c| crate::domain::channels::compare(c.seats(), &entry.layout)).unwrap_or_default();
+            // no map is the main unit alone; a map that cannot be read, or a read that fails, says nothing
+            if let Some(now) = rooms[index].channels().ok().and_then(|c| c.seats_for(&entry.id)) {
+                let differences = crate::domain::channels::compare(&now, &entry.layout);
                 plan.layout_notes.extend(crate::domain::channels::restore_note(&name, &differences));
             }
         }

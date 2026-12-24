@@ -41,9 +41,11 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         },
         Cmd::Room(RoomCmd::Check { watch: true, interval, .. }) => check_watch(interval)?,
         Cmd::Room(RoomCmd::Check { backup, .. }) => {
+            // a backup that cannot be used stops the check before it starts
+            let opened = open_backup(backup.as_deref())?;
             // on stderr, so `sonostune check > report.txt` holds only the report
             eprintln!("{}", msg!("cli-check-working"));
-            println!("{}", run_check(backup.as_deref())?.text());
+            println!("{}", run_check(&opened)?.text());
         }
         Cmd::Room(RoomCmd::Paths) => {
             match (store.dir(), store.curves_dir(), store.tuning_dir()) {

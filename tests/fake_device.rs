@@ -4817,7 +4817,7 @@ mod system_check {
         // the left rear is listed but answers nothing (a broken description)
         left.set("DescFail", "1");
         let text = check(&At(f.addr.clone()), &events, Duration::from_millis(200)).text();
-        assert!(text.contains("Left rear speaker: the room lists it, but it does not answer."), "{text}");
+        assert!(text.contains("Left rear speaker: it does not answer."), "{text}");
         assert!(text.contains("Right rear speaker: Sonos Era 300") && text.contains("Sub: Sonos Sub"), "{text}");
         // a unit the map names and the layout does not list
         let layout = f.get("Layout").replace(r#"<Satellite UUID="RINCON_SUB""#, r#"<Satellite UUID="RINCON_ELSEWHERE""#);

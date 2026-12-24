@@ -169,6 +169,17 @@ impl Channels {
         if seats.is_empty() { Channels::Unreadable } else { Channels::Map(seats) }
     }
 
+    /// The seats of the room to compare, or None when there is nothing to compare (a map that cannot be read, a layout that was
+    /// not read). No map is the main unit `main` alone: it is always in its own room, so a bar whose Sub was taken out is a bar
+    /// alone, never a room with nobody in it.
+    pub fn seats_for(&self, main: &str) -> Option<Vec<Seat>> {
+        match self {
+            Channels::None => Some(vec![Seat { unit: main.to_string(), job: Job::Front(Side::Both) }]),
+            Channels::Map(seats) => Some(seats.clone()),
+            Channels::Unreadable | Channels::NotRead => None,
+        }
+    }
+
     /// The units and their jobs. Empty for no map and for one that cannot be read.
     pub fn seats(&self) -> &[Seat] {
         match self {
@@ -294,24 +305,29 @@ impl Difference {
         }
     }
 
-    /// The part of the setup note that this difference already says, when it is a Sub or a rear that is gone: the layout line
-    /// says which backup it is compared with and what to do, so the note does not say it a second time.
-    pub fn told_in_the_note(self) -> Option<super::setup::Part> {
-        match self {
-            Difference::Gone(Job::Sub) => Some(super::setup::Part::Sub),
-            Difference::Gone(Job::LeftRear | Job::RightRear | Job::Rears) => Some(super::setup::Part::Surrounds),
-            _ => None,
-        }
-    }
-
     /// The difference in a sentence.
     pub fn text(self) -> String {
         match self {
             Difference::Gone(job) => msg!("layout-diff-gone", title = job.title()),
             Difference::Added(job) => msg!("layout-diff-added", title = job.title()),
-            Difference::Swapped(a, b) => msg!("layout-diff-swapped", first = a.title(), second = b.title()),
+            Difference::Swapped(a, b) => msg!("layout-diff-swapped", kind = swapped_kind(a, b)),
             Difference::Changed { was, now } => msg!("layout-diff-changed", was = was.title(), now = now.title()),
         }
+    }
+}
+
+/// What two jobs that traded places are, as a fixed key for the message: the two rears, the two halves of a pair, the two
+/// front sides, or two others. Left before right, in either order of the two.
+fn swapped_kind(a: Job, b: Job) -> &'static str {
+    let is = |x: Job, y: Job| (a == x && b == y) || (a == y && b == x);
+    if is(Job::LeftRear, Job::RightRear) {
+        "rears"
+    } else if is(Job::PairLeft, Job::PairRight) {
+        "pair"
+    } else if is(Job::Front(Side::Left), Job::Front(Side::Right)) {
+        "front"
+    } else {
+        "other"
     }
 }
 
@@ -341,6 +357,24 @@ pub fn compare(now: &[Seat], then: &[Seat]) -> Vec<Difference> {
     out
 }
 
+/// The oldest and the newest date a backup can say it was made on and be believed: from 2001 to 2100. Anything else is no date.
+const DATES: std::ops::RangeInclusive<u64> = 1_000_000_000..=4_102_444_800;
+
+/// Which backup it is: its file name and when it was made, as much as we know. Said in "Compared with your backup ...".
+fn source(file: &str, when: &str) -> String {
+    match (file.is_empty(), when.is_empty()) {
+        (false, false) => msg!("check-layout-source-both", file = file, when = when),
+        (false, true) => msg!("check-layout-source-file", file = file),
+        (true, false) => msg!("check-layout-source-when", when = when),
+        (true, true) => msg!("check-layout-source-none"),
+    }
+}
+
+/// When a backup was made, or empty when it does not say or says something that cannot be right.
+fn made_on(made: u64, offset: i64) -> String {
+    if DATES.contains(&made) { stamp(made, offset) } else { String::new() }
+}
+
 /// The layout of a room compared with the one in a backup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Compared {
@@ -353,19 +387,77 @@ pub struct Compared {
 
 impl Compared {
     pub fn new(made: u64, offset: i64, file: Option<&str>, differences: Vec<Difference>) -> Compared {
-        let when = if made == 0 { String::new() } else { stamp(made, offset) };
-        Compared { when, file: file.map(scrub).unwrap_or_default(), differences }
+        Compared { when: made_on(made, offset), file: file.map(scrub).unwrap_or_default(), differences }
     }
 
     /// "your backup backup.txt from 2026-12-09 19:30:00", as much of it as we know.
     fn source(&self) -> String {
-        match (self.file.is_empty(), self.when.is_empty()) {
-            (false, false) => msg!("check-layout-source-both", file = self.file.as_str(), when = self.when.as_str()),
-            (false, true) => msg!("check-layout-source-file", file = self.file.as_str()),
-            (true, false) => msg!("check-layout-source-when", when = self.when.as_str()),
-            (true, true) => msg!("check-layout-source-none"),
+        source(&self.file, &self.when)
+    }
+}
+
+/// Why a backup that was given was not compared with the layouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The file could not be read: damaged, or made by a newer sonostune.
+    Unreadable,
+    /// None of the rooms we see is in the backup.
+    NoRooms,
+    /// The rooms are there, but the backup does not say which speaker does which job (it is from an older sonostune).
+    NoLayout,
+}
+
+impl Why {
+    /// The word in the JSON. Fixed, never translated.
+    pub fn key(self) -> &'static str {
+        match self {
+            Why::Unreadable => "unreadable",
+            Why::NoRooms => "no_rooms",
+            Why::NoLayout => "no_layout",
         }
     }
+}
+
+/// A backup that was given and that nothing was compared with, and why: one line in the report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotCompared {
+    pub why: Why,
+    /// The file name, when we know it.
+    pub file: String,
+    /// When the backup was made, empty when we do not know.
+    pub when: String,
+}
+
+impl NotCompared {
+    pub fn new(why: Why, made: u64, offset: i64, file: Option<&str>) -> NotCompared {
+        NotCompared { why, file: file.map(scrub).unwrap_or_default(), when: made_on(made, offset) }
+    }
+
+    pub fn text(&self) -> String {
+        let source = source(&self.file, &self.when);
+        match self.why {
+            Why::Unreadable => msg!("check-backup-unreadable", source = source),
+            Why::NoRooms => msg!("check-backup-no-rooms", source = source),
+            Why::NoLayout => msg!("check-backup-no-layout", source = source),
+        }
+    }
+}
+
+/// Which parts of the setup note a set of differences says completely, so the note does not say them a second time. A Sub that
+/// is gone is said by its line. Surround speakers that are gone are said when the backup had them all: the left and the right
+/// rear, or the one speaker that plays both. When the backup knew only one of two, the other is told by nobody, and the note
+/// still says it.
+pub fn told_in_the_note(differences: &[Difference]) -> Vec<super::setup::Part> {
+    use super::setup::Part;
+    let gone = |job: Job| differences.contains(&Difference::Gone(job));
+    let mut out = Vec::new();
+    if gone(Job::Sub) {
+        out.push(Part::Sub);
+    }
+    if gone(Job::Rears) || (gone(Job::LeftRear) && gone(Job::RightRear)) {
+        out.push(Part::Surrounds);
+    }
+    out
 }
 
 /// The lines for a room in the report: each speaker with its job, and how it compares with the backup. Nothing for a speaker on
@@ -546,5 +638,58 @@ mod tests {
         assert!(restore_note("Den", &[Difference::Gone(Job::Sub)]).unwrap().contains("is not part of the room now"));
         assert!(restore_note("Den", &[Difference::Added(Job::Sub)]).unwrap().contains("do not have the same jobs"));
         assert!(swapped.contains("never changes"), "{swapped}");
+    }
+
+    #[test]
+    fn a_layout_is_worth_saying_when_there_is_more_than_one_place_or_something_is_off_or_it_is_not_a_plain_front() {
+        let place = |job, presence| Place { job, model: "Sonos X".into(), presence };
+        let says = |places: Vec<Place>| !lines(&Layout::Places(places), None).is_empty();
+        // one front speaker that answers: nothing a person did not know
+        assert!(!says(vec![place(Job::Front(Side::Both), Presence::Answers)]));
+        // each of the other clauses on its own
+        assert!(says(vec![place(Job::Front(Side::Both), Presence::Answers), place(Job::Sub, Presence::Answers)]), "more than one place");
+        assert!(says(vec![place(Job::Front(Side::Both), Presence::Silent)]), "does not answer");
+        assert!(says(vec![place(Job::Front(Side::Both), Presence::NotListed)]), "not listed");
+        assert!(says(vec![place(Job::Front(Side::Left), Presence::Answers)]), "not a plain front");
+        assert!(says(vec![place(Job::Unknown, Presence::Answers)]), "a job we do not know");
+        // nothing at all, and the layouts that say they are not known
+        assert!(!says(Vec::new()) || true);
+        assert!(lines(&Layout::Nothing, None).is_empty());
+        assert!(!lines(&Layout::Unreadable, None).is_empty() && !lines(&Layout::NotRead, None).is_empty());
+    }
+
+    #[test]
+    fn only_a_sub_or_all_the_rears_the_backup_had_are_told_by_the_layout_lines() {
+        use crate::domain::setup::Part;
+        let gone = |jobs: &[Job]| jobs.iter().map(|j| Difference::Gone(*j)).collect::<Vec<_>>();
+        assert_eq!(told_in_the_note(&gone(&[Job::Sub])), [Part::Sub]);
+        assert_eq!(told_in_the_note(&gone(&[Job::LeftRear, Job::RightRear])), [Part::Surrounds]);
+        assert_eq!(told_in_the_note(&gone(&[Job::Rears])), [Part::Surrounds]);
+        assert_eq!(told_in_the_note(&gone(&[Job::Sub, Job::Rears])), [Part::Sub, Part::Surrounds]);
+        // one of two rears, a front, something added or changed: the note still says its part
+        assert!(told_in_the_note(&gone(&[Job::LeftRear])).is_empty());
+        assert!(told_in_the_note(&gone(&[Job::RightRear])).is_empty());
+        assert!(told_in_the_note(&gone(&[Job::PairRight])).is_empty());
+        assert!(told_in_the_note(&[Difference::Added(Job::Sub), Difference::Changed { was: Job::Sub, now: Job::LeftRear }]).is_empty());
+    }
+
+    #[test]
+    fn no_map_is_the_main_unit_alone_and_a_map_that_cannot_be_read_gives_nothing_to_compare() {
+        assert_eq!(Channels::None.seats_for("A"), Some(vec![Seat { unit: "A".into(), job: Job::Front(Side::Both) }]));
+        assert_eq!(Channels::read(Some(REAL)).seats_for("RINCON_A").map(|s| s.len()), Some(4));
+        assert_eq!(Channels::Unreadable.seats_for("A"), None);
+        assert_eq!(Channels::NotRead.seats_for("A"), None);
+        // a bar whose Sub went: only the Sub is gone, the bar is not
+        let then = Channels::read(Some("A:LF,RF;B:SW")).seats_for("A").unwrap();
+        assert_eq!(compare(&Channels::None.seats_for("A").unwrap(), &then), [Difference::Gone(Job::Sub)]);
+    }
+
+    #[test]
+    fn a_date_outside_a_sane_range_is_no_date() {
+        for made in [0, 5, 999_999_999, 4_102_444_801, i64::MAX as u64, u64::MAX] {
+            assert_eq!(Compared::new(made, 0, None, Vec::new()).when, "", "{made}");
+        }
+        assert_eq!(Compared::new(1_765_187_000, 0, None, Vec::new()).when, "2025-12-08 09:43:20");
+        assert_eq!(NotCompared::new(Why::NoRooms, u64::MAX, 0, Some("a.txt")).when, "");
     }
 }

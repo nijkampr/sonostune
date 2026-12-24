@@ -2,20 +2,48 @@
 
 use super::*;
 
-/// Look at the speakers and report. Reads only: nothing changes and nothing plays.
-/// `backup` is a backup file to compare each room's speaker layout with. A file named here must be a backup we can read. Without
-/// one, the usual file name in this folder is used when it is there and is a backup, and left alone when it is not.
-pub(super) fn run_check(backup: Option<&std::path::Path>) -> R<crate::domain::check::Report> {
+/// The backup a check is compared with, opened before the check starts so that a file that cannot be used stops it at once.
+pub(super) struct OpenedBackup {
+    /// The backup and its file name (without the folder).
+    found: Option<(crate::domain::backup::Backup, String)>,
+    /// The usual file in this folder was there but could not be read: its name. The check goes on without it and says so.
+    unreadable: Option<String>,
+}
+
+/// Open the backup for `check`. A file named here must be a backup we can read: an error, before anything is looked at. Without
+/// one, the usual file name in this folder is used when it is there, and when it is there but cannot be read (damaged, or from
+/// a newer sonostune) the check goes on and says it did not compare.
+pub(super) fn open_backup(backup: Option<&std::path::Path>) -> R<OpenedBackup> {
+    open_backup_in(backup, std::path::Path::new(crate::app::backup::DEFAULT_FILE))
+}
+
+fn open_backup_in(backup: Option<&std::path::Path>, usual: &std::path::Path) -> R<OpenedBackup> {
+    let name_of = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match backup {
+        Some(file) => Ok(OpenedBackup { found: Some((crate::ui::backup::read(file)?, name_of(file))), unreadable: None }),
+        None => {
+            let file = usual;
+            if !file.exists() {
+                return Ok(OpenedBackup { found: None, unreadable: None });
+            }
+            Ok(match crate::ui::backup::read(file) {
+                Ok(b) => OpenedBackup { found: Some((b, name_of(file))), unreadable: None },
+                Err(_) => OpenedBackup { found: None, unreadable: Some(name_of(file)) },
+            })
+        }
+    }
+}
+
+/// Look at the speakers and report. Reads only: nothing changes and nothing plays. The rooms are compared with `opened`.
+pub(super) fn run_check(opened: &OpenedBackup) -> R<crate::domain::check::Report> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    // the file's own name, so the report says which backup it used (the default one is used without being asked for)
-    let (path, found) = match backup {
-        Some(file) => (file, Some(crate::ui::backup::read(file)?)),
-        None => (std::path::Path::new(crate::app::backup::DEFAULT_FILE), crate::ui::backup::read(std::path::Path::new(crate::app::backup::DEFAULT_FILE)).ok()),
-    };
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
     let offset = crate::adapters::clock::local_offset();
-    let against = found.as_ref().map(|backup| crate::app::check::Against { backup, file: name.as_deref(), offset });
-    Ok(crate::app::check::check_setup_against(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT, &FileStore::open(), now, offset, against.as_ref()))
+    let against = opened.found.as_ref().map(|(backup, name)| crate::app::check::Against { backup, file: Some(name.as_str()), offset });
+    let mut report = crate::app::check::check_setup_against(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT, &FileStore::open(), now, offset, against.as_ref());
+    if let Some(name) = &opened.unreadable {
+        report.not_compared = Some(crate::domain::channels::NotCompared::new(crate::domain::channels::Why::Unreadable, 0, offset, Some(name)));
+    }
+    Ok(report)
 }
 
 /// `check --watch`: look at every speaker every little while until Ctrl-C, and write down the ones that stop answering.
@@ -131,4 +159,35 @@ pub(super) fn pick_message(list: &[Player]) -> String {
     let first = list.first().map(arg).unwrap_or_else(|| "\"Kitchen\"".into());
     s += &format!("\n{}", msg!("cli-pick-tail", command = format!("sonostune --room {first} status")));
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backup_that_cannot_be_read_is_an_error_when_named_and_a_note_when_it_is_the_usual_file() {
+        let dir = std::env::temp_dir().join(format!("sonostune-open-backup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let usual = dir.join("sonostune-backup.txt");
+        // no file: nothing to compare with, and nothing to say
+        let none = open_backup_in(None, &usual).unwrap();
+        assert!(none.found.is_none() && none.unreadable.is_none());
+        // a damaged one: the check goes on and says so
+        std::fs::write(&usual, "this is not a backup").unwrap();
+        let damaged = open_backup_in(None, &usual).unwrap();
+        assert!(damaged.found.is_none());
+        assert_eq!(damaged.unreadable.as_deref(), Some("sonostune-backup.txt"));
+        // a good one is used
+        std::fs::write(&usual, crate::domain::backup::encode(&crate::domain::backup::Backup { created: 1_765_187_000, ..Default::default() })).unwrap();
+        let good = open_backup_in(None, &usual).unwrap();
+        assert_eq!(good.found.as_ref().map(|f| f.1.as_str()), Some("sonostune-backup.txt"));
+        assert!(good.unreadable.is_none());
+        // a named file that cannot be read stops the check, and one that is not there too
+        let named = dir.join("mine.txt");
+        std::fs::write(&named, "garbage").unwrap();
+        assert!(open_backup_in(Some(&named), &usual).is_err());
+        assert!(open_backup_in(Some(&dir.join("missing.txt")), &usual).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

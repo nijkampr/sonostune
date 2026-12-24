@@ -15,7 +15,7 @@ use super::ports::{EventService, Events, Mapped, Survey};
 use super::upnp_off::is_off;
 use super::ports::Store;
 use crate::domain::backup::Backup;
-use crate::domain::channels::{self, Channels, Compared, Layout, Unit};
+use crate::domain::channels::{self, Channels, Compared, Layout, NotCompared, Unit, Why};
 use crate::domain::check::{Control, Pairing, Reach, Report, SpeakerLine, Tried};
 use crate::domain::dropoff::Link;
 use crate::domain::setup::{self, Setup, SetupReport, SetupState};
@@ -100,6 +100,7 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
             .collect();
         workers.into_iter().map(|room| room.into_iter().map(|(unit, w)| (unit, match w { None => Unit::NotListed, Some(w) => w.join().unwrap_or(Unit::Silent) })).collect()).collect()
     });
+    let (mut in_a_backup, mut has_layout) = (false, false);
     for (((s, (map, _)), main), asked) in speakers.iter_mut().zip(&maps).zip(&units).zip(&asked) {
         s.layout = Layout::of(map, &|unit| {
             if unit == main {
@@ -111,19 +112,28 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
             }
         });
         let kept = against.filter(|_| s.control == Control::Answers && !s.unit_key.0.is_empty());
-        let then = kept.and_then(|a| a.backup.rooms.iter().find(|r| setup::unit_key(&r.id) == s.unit_key.0).map(|r| (a, &r.layout))).filter(|(_, then)| !then.is_empty());
-        // a layout that could not be read is not compared: it says so already
-        if let (Some((a, then)), false) = (then, matches!(map, Channels::Unreadable | Channels::NotRead)) {
-            s.compared = Some(Compared::new(a.backup.created, a.offset, a.file, channels::compare(map.seats(), then)));
+        let in_backup = kept.and_then(|a| a.backup.rooms.iter().find(|r| setup::unit_key(&r.id) == s.unit_key.0).map(|r| (a, &r.layout)));
+        in_a_backup |= in_backup.is_some();
+        let then = in_backup.filter(|(_, then)| !then.is_empty());
+        has_layout |= then.is_some();
+        // a layout that could not be read is not compared: it says so already. No map is the main unit alone, because it
+        // is always in its own room.
+        if let (Some((a, then)), Some(now)) = (then, map.seats_for(main)) {
+            s.compared = Some(Compared::new(a.backup.created, a.offset, a.file, channels::compare(&now, then)));
         }
     }
+    // a backup was given and nothing was compared with it: say why, in one line
+    let not_compared = against.filter(|_| speakers.iter().any(|s| s.control == Control::Answers) && speakers.iter().all(|s| s.compared.is_none())).and_then(|a| {
+        let why = if !in_a_backup { Why::NoRooms } else if !has_layout { Why::NoLayout } else { return None };
+        Some(NotCompared::new(why, a.backup.created, a.offset, a.file))
+    });
     // a pair works best when both halves are connected the same way: say so when they are not
     for (s, partner) in speakers.iter_mut().zip(&partners).filter(|(s, _)| s.pairing.stereo_pair && s.link != Link::Unknown) {
         // the other half is the one the layout names, by its unit id: two rooms with one name are never mixed up
         s.pair_link = halves.iter().find(|h| Some(&h.unit) == partner.as_ref() && h.link != Link::Unknown && h.link != s.link).map(|h| h.link);
     }
     let tried = speakers.is_empty().then(|| Tried::new(&searched.sources, searched.sources_known, searched.vpn_may_be_on, searched.failed, searched.addresses.len()));
-    Report { version: env!("CARGO_PKG_VERSION").to_string(), system: std::env::consts::OS.to_string(), device: crate::domain::check::Device::here(), speakers, tried, setup: None }
+    Report { version: env!("CARGO_PKG_VERSION").to_string(), system: std::env::consts::OS.to_string(), device: crate::domain::check::Device::here(), speakers, tried, setup: None, not_compared }
 }
 
 /// The same check, and then a look at whether the setup is still what it was at the last check (#209). The setup is

@@ -87,6 +87,9 @@ fn hidden_at(c: &[char], i: usize) -> Option<(usize, String)> {
         let shown = ip.map_or_else(|| msg!("check-id-hidden"), |ip| mask_address(&ip));
         return Some((len, shown));
     }
+    if let Some((len, ip)) = dashed_ipv4_at(c, i) {
+        return Some((len, mask_address(&ip)));
+    }
     if let Some(len) = long_hex_len(c, i) {
         return Some((len, msg!("check-id-hidden")));
     }
@@ -141,6 +144,35 @@ fn ipv4_at(c: &[char], i: usize) -> Option<(usize, Option<String>)> {
     }
     let port = c.get(at..).filter(|r| r.first() == Some(&':')).map_or(0, |r| 1 + r[1..].iter().take_while(|ch| ch.is_ascii_digit()).count());
     Some((at - i + if port > 1 { port } else { 0 }, Some(groups.join("."))))
+}
+
+/// An address written with dashes (`192-168-1-49`, as a file or a room can be named): four numbers up to 255 with a dash
+/// between them, not stuck to other digits. Returns how many characters it takes and the address with dots.
+fn dashed_ipv4_at(c: &[char], i: usize) -> Option<(usize, String)> {
+    if !c[i].is_ascii_digit() || (i > 0 && c[i - 1].is_ascii_digit()) {
+        return None;
+    }
+    let mut at = i;
+    let mut numbers: Vec<String> = Vec::new();
+    for k in 0..4 {
+        let digits = c[at..].iter().take_while(|ch| ch.is_ascii_digit()).count();
+        if digits == 0 || digits > 3 || c[at..at + digits].iter().collect::<String>().parse::<u16>().map_or(true, |n| n > 255) {
+            return None;
+        }
+        numbers.push(c[at..at + digits].iter().collect());
+        at += digits;
+        if k < 3 {
+            if c.get(at) != Some(&'-') {
+                return None;
+            }
+            at += 1;
+        }
+    }
+    // a fifth number or more digits after it is not an address
+    if c.get(at).is_some_and(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    Some((at - i, numbers.join(".")))
 }
 
 /// Twelve hex digits or more in a row: a hardware address without separators (`5caafd1a2b3c`), or a longer id.
@@ -363,6 +395,8 @@ pub struct Report {
     /// Whether the setup (rooms, pairs, subs, surrounds) is still what it was at the last check. None where no
     /// note is kept or no speaker was found.
     pub setup: Option<SetupReport>,
+    /// A backup that was given and that nothing was compared with, and why.
+    pub not_compared: Option<channels::NotCompared>,
 }
 
 impl Report {
@@ -378,9 +412,13 @@ impl Report {
                 out.extend(speaker_lines(s, i + 1, self.speakers.len()));
             }
         }
+        if let Some(n) = &self.not_compared {
+            out.push(String::new());
+            out.push(n.text());
+        }
         if let Some(setup) = &self.setup {
             // a Sub or a rear that the room's layout line says is gone is not said again by the setup note
-            let told: Vec<(setup::Part, &str)> = self.speakers.iter().flat_map(|s| s.compared.iter().flat_map(|c| c.differences.iter()).filter_map(|d| d.told_in_the_note()).map(|p| (p, s.room.as_str()))).collect();
+            let told: Vec<(setup::Part, setup::UnitKey)> = self.speakers.iter().flat_map(|s| s.compared.iter().flat_map(|c| channels::told_in_the_note(&c.differences)).map(|p| (p, setup::Setup::key_of(s)))).collect();
             let lines = setup.lines_except(&told);
             if !lines.is_empty() {
                 out.push(String::new());
@@ -503,6 +541,17 @@ mod tests {
     }
 
     #[test]
+    fn an_address_written_with_dashes_is_masked_like_one_with_dots() {
+        assert_eq!(scrub("192-168-1-49"), "192.168.1.x");
+        assert_eq!(scrub("house-192-168-1-49.txt"), "house-192.168.1.x.txt");
+        // not stuck to other digits, not above 255, not five numbers, and a date is not an address
+        assert_eq!(scrub("2025-12-08"), "2025-12-08");
+        assert_eq!(scrub("1-2-3"), "1-2-3");
+        assert_eq!(scrub("300-1-1-1"), "300-1-1-1");
+        assert_eq!(scrub("sonostune-backup-2.txt"), "sonostune-backup-2.txt");
+    }
+
+    #[test]
     fn scrubbing_hides_addresses_unit_ids_and_hardware_addresses_and_keeps_the_rest() {
         assert_eq!(scrub("Living Room"), "Living Room");
         assert_eq!(scrub("Den 192.168.1.77"), "Den 192.168.1.x");
@@ -611,7 +660,7 @@ mod tests {
     }
     fn nothing_found(device: Device, sources_known: bool, failed: bool) -> String {
         let tried = Tried::new(&["192.168.1.49".to_string()], sources_known, true, failed, 0);
-        Report { version: "1".into(), system: "x".into(), device, speakers: Vec::new(), tried: Some(tried), setup: None }.text()
+        Report { version: "1".into(), system: "x".into(), device, speakers: Vec::new(), tried: Some(tried), setup: None, not_compared: None }.text()
     }
 
     #[test]
