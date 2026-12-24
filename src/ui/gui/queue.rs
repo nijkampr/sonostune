@@ -504,7 +504,7 @@ mod tests {
         assert_eq!(q.shown.as_ref().unwrap().crossfade, Some(false));
         q.send(Job::Crossfade(true));
         settle(&mut q);
-        assert_eq!(sp.modes_now().crossfade, true);
+        assert!(sp.modes_now().crossfade);
         assert_eq!(sp.mode_log(), vec!["crossfade true".to_string()]);
         let (_, none) = read(2);
         assert_eq!(none.shown.as_ref().unwrap().crossfade, None);
