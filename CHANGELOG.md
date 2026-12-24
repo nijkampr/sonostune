@@ -37,6 +37,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **The button that replaces the queue says so.** Under **Play from this computer**, **Queue a folder** is now **Replace the queue with a folder**, and **Add a folder to the queue** comes first. As before, replacing asks first when the queue has songs in it. A folder dropped on the window is played as a list and leaves the queue alone.
 
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
+- **Choosing another room while a measurement runs no longer leaves the speaker changed.** The measurement or listening test stops, the window stays free, and sonostune puts the sound back on its own. If you close the window before that is done, it waits for it, and the line about a speaker that can't be reached now says so.
 
 ### Android test build
 
