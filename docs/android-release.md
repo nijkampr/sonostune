@@ -10,7 +10,7 @@ Placeholders are in angle brackets: `<folder>`, `<password>`. Pick your own, and
 
 ### 1. Make the key (on your own computer, never on a runner)
 
-You need a Java install for `keytool`.
+You need `keytool`, which comes with Java. If `keytool -help` says there is no Java, install a JDK first (on a Mac: `brew install --cask temurin`). Pick a `<folder>` outside this repository.
 
 ```bash
 keytool -genkeypair -keystore <folder>/sonostune-release.p12 -storetype PKCS12 \
@@ -52,7 +52,7 @@ Then register `nl.itsrene.tune` with the fingerprint from step 3, before the fir
 
 1. **Tag ruleset.** **Settings, Rules, Rulesets, New ruleset, New tag ruleset.** Target the pattern `v*`. Turn on **Restrict creations**, **Restrict updates** and **Restrict deletions**. Put only yourself on the bypass list. This is required, not an extra: without it anyone with write access can start a signing run.
 2. **The environment.** **Settings, Environments, New environment**, named `android-release`. Under **Deployment branches and tags** choose **Selected branches and tags** and add a **tag** rule `v*`. Remove any branch rule. A branch or a pull request can then never use the environment.
-3. **A required reviewer.** On the same environment turn on **Required reviewers** and add yourself. Every signing run then waits until you press approve, and you see which tag and commit it is for before the key is released. This is a second lock for the case where someone does get a tag in. Turn off **Allow administrators to bypass configured protection rules** too. (The names are from GitHub's pages as I know them; if they look different, the aim is: only `v*` tags, a person approves, no bypass.)
+3. **A required reviewer.** On the same environment turn on **Required reviewers** and add yourself. Every signing run then waits until you press approve, and you see which tag and commit it is for before the key is released. Leave **Prevent self-review** off: you start the run and you approve it, so with it on nobody could. This is a second lock for the case where someone does get a tag in. Turn off **Allow administrators to bypass configured protection rules** too. (The names are from GitHub's pages as I know them; if they look different, the aim is: only `v*` tags, a person approves, no bypass.)
 4. **The secrets**, on the environment and not on the repository:
    - `ANDROID_KEYSTORE_PASSWORD`: the password.
    - `ANDROID_KEYSTORE_BASE64`: the file as one line of text. On a Mac: `base64 < <folder>/sonostune-release.p12 | tr -d '\n' | pbcopy`, paste it into the secret, then clear the clipboard.

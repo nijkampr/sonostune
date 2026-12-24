@@ -170,12 +170,10 @@ def parse_signers(text):
     ApkSignerTool.java (apksig) prints the digest as "<name> certificate SHA-256 digest: <hex>" with a name that depends on
     the signature scheme that verified: "Signer #1" for v1 and v2, and for v3 and v3.1 "Signer (minSdkVersion=24,
     maxSdkVersion=2147483647)" (v3.1 may add " (dev release=true)" after the number). The same certificate can be printed more
-    than once, so the distinct ones are returned. A "Source Stamp Signer" is not the app's signer and is left out."""
-    seen = []
-    for d in re.findall(r"^Signer(?: #\d+| \(.*\))? certificate SHA-256 digest: ([0-9a-fA-F]{64})", text, re.M):
-        if d.lower() not in seen:
-            seen.append(d.lower())
-    return seen
+    than once, so the distinct ones are returned. Only a "Source Stamp Signer" is left out, because it is not the app's
+    signer. Any other name counts, also one nobody has seen yet: a signer too many stops the release, one too few does not."""
+    found = re.findall(r"^[ \t]*(.*?)[ \t]*certificate SHA-256 digest:[ \t]*([0-9a-fA-F]{64})\b", text, re.M)
+    return list(dict.fromkeys(digest.lower() for name, digest in found if not name.startswith("Source Stamp Signer")))
 
 
 # ---- the tools ---------------------------------------------------------------------------------------------------
