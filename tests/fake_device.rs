@@ -1147,11 +1147,11 @@ fn a_kept_battery_answer_expires_and_the_next_read_asks_again() {
     f.set("Model", "Sonos Move 2");
     f.set("Battery", &battery_page("50", "BATTERY"));
     f.set("BatteryGets", "0");
-    let sp = UpnpSpeaker::new(f.player()).with_battery_age(Duration::from_millis(40));
+    let sp = UpnpSpeaker::new(f.player()).with_battery_age(Duration::from_millis(1500));
     assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(50));
     f.set("Battery", &battery_page("45", "BATTERY"));
     assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(50), "still the kept answer");
-    std::thread::sleep(Duration::from_millis(80));
+    std::thread::sleep(Duration::from_millis(1700));
     assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(45), "a new answer after the time is up");
     assert_eq!(f.get("BatteryGets"), "2");
 }
