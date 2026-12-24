@@ -31,6 +31,8 @@ const EVERY: Duration = Duration::from_secs(15);
 const SOFT_LENGTH: Duration = Duration::from_secs(10 * 60);
 /// How often the climb looks at the room. The same as `sonostune alarm soft`.
 const CLIMB_EVERY: Duration = Duration::from_secs(5);
+/// How long the Snooze button snoozes, in minutes.
+const SNOOZE_MINUTES: u16 = 10;
 
 /// Read the favourites again. When they changed, the window gets the titles; the speaker's descriptions stay on the worker.
 fn read_favourites(sp: &dyn Device, entries: &mut Vec<Entry>, tx: &Sender<Vec<String>>) -> crate::R<()> {
@@ -48,8 +50,87 @@ enum Job {
     /// The favourite to play, by its place in the list that was shown and the title shown there, or the chime, the
     /// length of the climb for a soft alarm, and the other rooms that ring with it.
     Add(TimeOfDay, Recurrence, Option<(usize, String)>, Option<Duration>, Vec<String>),
+    /// Change an alarm (see `Edit`).
+    Edit(Box<EditJob>),
+    /// Snooze the alarm that rings now.
+    Snooze,
     /// The part is on the screen again: read now.
     Look,
+}
+
+/// What the form of an alarm that is changed asks for: only what differs from what the form was filled with.
+struct EditJob {
+    id: String,
+    /// The alarm as the form was opened on it: when the speaker has it differently by the time of the write, nothing is written.
+    seen: crate::domain::alarm::Alarm,
+    time: Option<TimeOfDay>,
+    days: Option<Recurrence>,
+    music: Pick,
+    /// Some(None) turns the soft start off.
+    soft: Option<Option<Duration>>,
+    with: Option<Vec<String>>,
+}
+
+/// The music the form asks for.
+enum Pick {
+    /// What the alarm plays now, whatever it is.
+    Keep,
+    Chime,
+    /// A favourite, by its place in the list that was shown and the title shown there.
+    Favourite(usize, String),
+}
+
+/// What the add row and the form of a changed alarm have in common.
+#[derive(Default, Clone, PartialEq)]
+struct Form {
+    /// What is typed in the time box.
+    time: String,
+    /// Which of the menu's choices is picked. In the edit form one more place can follow the usual ones: the days as the alarm has them now.
+    days: usize,
+    /// What it plays: 0 is the chime, n is the nth favourite. In the edit form the place after the last favourite is what the alarm plays now.
+    music: usize,
+    /// The other rooms that ring with it, by name.
+    with: Vec<String>,
+    /// The choice to start soft.
+    soft: bool,
+}
+
+impl Form {
+    /// The rule both forms share: a soft start and other rooms do not go together. The room switches are offered when the house has
+    /// other rooms and the alarm repeats (not for "once"); they are dimmed while the soft start is on, and the soft start is dimmed while a room is asked for.
+    fn soft_or_rooms(&self, house_has_rooms: bool, once: bool) -> SoftOrRooms {
+        SoftOrRooms { rooms_offered: house_has_rooms && !once, rooms_enabled: !self.soft, soft_enabled: self.with.is_empty() || once }
+    }
+
+    /// Is "once" picked?
+    fn once(&self, presets: &[Recurrence]) -> bool {
+        presets.get(self.days) == Some(&Recurrence::Once)
+    }
+}
+
+/// The alarm whose form is open, and what the form was filled with.
+struct Editing {
+    id: String,
+    seen: crate::domain::alarm::Alarm,
+    form: Form,
+    first: Form,
+    /// The days as the alarm has them when they are not one of the menu's choices.
+    keep_days: Option<String>,
+    /// What the alarm plays now, when that is not the chime: the last place of the music menu.
+    keep_music: Option<String>,
+    /// An alarm of this room: a soft start and other rooms are only offered for these.
+    here: bool,
+    /// The alarm's time and days, for the heading.
+    name: String,
+    /// The write was sent and is not answered yet.
+    saving: bool,
+}
+
+/// What the form's buttons asked for.
+enum Act {
+    Add,
+    Save,
+    Cancel,
 }
 
 pub struct Alarms {
@@ -63,25 +144,21 @@ pub struct Alarms {
     /// The titles of the speaker's favourites, once they are read. The speaker's description of them stays on the worker.
     fav_rx: Receiver<Vec<String>>,
     favourites: Vec<String>,
-    /// What the new alarm plays: 0 is the chime, n is the nth favourite.
-    music: usize,
-    /// What is typed in the add row.
-    time: String,
-    /// Which of the menu's choices is picked.
-    days: usize,
-    /// The other rooms that ring with the new alarm, by name.
-    with: Vec<String>,
+    /// The add row.
+    form: Form,
+    /// The form of an alarm that is being changed: it takes the place of the add row while it is open.
+    editing: Option<Editing>,
+    /// Whether a write of the form worked (true) or not, so the form closes only when it did.
+    edit_rx: Receiver<bool>,
     /// A picture asked the question once (see for_a_picture).
     picture_asked: bool,
-    /// The add row's choice to start soft.
-    soft: bool,
     /// What brings soft alarms up while the window is open.
     climb: Option<Climb>,
     /// The question about removing an alarm on the phone.
     removing: super::profile_remove::Remove,
 }
 
-/// What the add forms show of the rule that a soft start and other rooms exclude each other (see `Alarms::soft_or_rooms`).
+/// What the forms show of the rule that a soft start and other rooms exclude each other (see `Form::soft_or_rooms`).
 struct SoftOrRooms {
     rooms_offered: bool,
     rooms_enabled: bool,
@@ -162,6 +239,21 @@ fn climb(sp: &dyn Device, store: &dyn Store, pace: &dyn Pace, every: Duration, s
     }
 }
 
+/// Change an alarm as the form asked, when the speaker still has it as the form was opened on.
+fn edit_job(sp: &dyn Device, store: &dyn Store, me: &Player, entries: &[Entry], e: &EditJob) -> crate::R<String> {
+    let music = match &e.music {
+        Pick::Keep => None,
+        Pick::Chime => Some(None),
+        Pick::Favourite(index, title) => Some(Some(alarms::program_at(entries, *index, title)?)),
+    };
+    // a fixed volume ignores the climb: said before an alarm is changed that nothing could bring up
+    if matches!(e.soft, Some(Some(_))) && sp.has_fixed_volume() == Some(true) {
+        return Err(msg!("fade-volume-fixed", room = clean_text(&me.room)).into());
+    }
+    let change = alarms::Change { time: e.time, days: e.days.clone(), music, soft: e.soft, with: e.with.clone(), ..Default::default() };
+    alarms::edit_under(sp, store, me, &e.id, Some(&e.seen), &change, if cfg!(target_os = "android") { soft::Where::Phone } else { soft::Where::Window })
+}
+
 /// Make an alarm that plays the chime or a favourite, and climbs when asked for. Other rooms that ring with it can't
 /// go with a climb.
 #[allow(clippy::too_many_arguments)]
@@ -187,7 +279,7 @@ impl Alarms {
             return;
         }
         let alarm = |id: &str, hour: u8, minute: u8, recurrence: &Recurrence| crate::domain::alarm::Alarm { id: id.into(), ..crate::domain::alarm::Alarm::new(TimeOfDay { hour, minute }, recurrence, "RINCON_DEMO", 20) };
-        let row = |alarm| alarms::Row { alarm, room: None, with: Vec::new() };
+        let row = |alarm| alarms::Row { alarm, room: None, with: Vec::new(), soft: None };
         let mut second = alarm("2", 8, 15, &Recurrence::Daily);
         second.enabled = false;
         let first = alarm("1", 6, 45, &Recurrence::Daily);
@@ -196,9 +288,22 @@ impl Alarms {
         // a third: a long favourite on weekdays, with two more rooms that ring with it
         let program = Program::from_entry(&Entry { title: "Sunday morning, the long mix of slow songs for a rainy day".into(), uri: "x-rincon-cpcontainer:2".into(), meta: "<DIDL-Lite><item><dc:title>Sunday morning, the long mix of slow songs for a rainy day</dc:title></item></DIDL-Lite>".into(), ..Default::default() });
         let third = crate::domain::alarm::Alarm { id: "3".into(), ..crate::domain::alarm::Alarm::new(TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, "RINCON_DEMO", 25).with_program(&program) };
-        let with_rooms = alarms::Row { alarm: third, room: None, with: vec!["Kitchen".into(), "Bedroom".into()] };
-        self.listing = Some(Listing { rows: vec![row(first), with_rooms, row(second)], unreadable: 0, rooms: vec!["Kitchen".into(), "Bedroom".into()] });
+        let with_rooms = alarms::Row { alarm: third, room: None, with: vec!["Kitchen".into(), "Bedroom".into()], soft: None };
+        self.listing = Some(Listing { rows: vec![row(first), with_rooms, row(second)], unreadable: 0, rooms: vec!["Kitchen".into(), "Bedroom".into()], ringing: None });
         self.problem = None;
+        if looks.iter().any(|l| l == "snooze") {
+            if let Some(l) = &mut self.listing {
+                l.ringing = Some("1".into());
+            }
+        }
+        // `edit` opens the form of the alarm that rings in other rooms too, `editfirst` the first one (the plain chime: at the largest text the first screen shows it)
+        if looks.iter().any(|l| l == "edit" || l == "editfirst") && self.editing.is_none() && !self.picture_asked {
+            self.picture_asked = true;
+            let row = self.listing.as_ref().and_then(|l| l.rows.get(usize::from(!looks.iter().any(|l| l == "editfirst")))).cloned();
+            if let Some(r) = row {
+                self.begin_edit(&r);
+            }
+        }
         if looks.iter().any(|l| l == "ask") && !self.removing.is_open() && !self.picture_asked {
             self.picture_asked = true;
             self.removing.ask_about("1", msg!("window-phone-alarm-remove-title"), &name, |n| msg!("window-phone-alarm-remove-question", alarm = n), egui::Id::NULL.with("picture"));
@@ -221,6 +326,7 @@ impl Alarms {
         let (job_tx, job_rx) = channel::<Job>();
         let (msg_tx, msg_rx) = channel();
         let (fav_tx, fav_rx) = channel();
+        let (edit_tx, edit_rx) = channel();
         let ctx = ctx.clone();
         let (shown, gate) = super::shown::Part::new();
         // the demo has no speaker to climb on
@@ -234,14 +340,27 @@ impl Alarms {
                     // the speaker's list as it is now, not as it was a few seconds ago
                     let fresh = match &j {
                         Job::Add(_, _, Some(_), _, _) => read_favourites(&*sp, &mut entries, &fav_tx),
+                        Job::Edit(e) if matches!(e.music, Pick::Favourite(..)) => read_favourites(&*sp, &mut entries, &fav_tx),
                         _ => Ok(()),
                     };
                     let look = matches!(j, Job::Look);
+                    let edited = matches!(j, Job::Edit(_));
                     let said = match j {
-                        _ if fresh.is_err() => Err(fresh.unwrap_err()),
+                        _ if fresh.is_err() => {
+                            if edited {
+                                let _ = edit_tx.send(false);
+                            }
+                            Err(fresh.unwrap_err())
+                        }
                         Job::Look => Ok(String::new()),
                         Job::Set(id, on) => alarms::set_enabled_under(&*sp, &*store, &me, &id, on),
                         Job::Remove(id) => soft::remove(&*sp, &*store, &me, &id),
+                        Job::Snooze => alarms::snooze(&*sp, &*store, &me, SNOOZE_MINUTES),
+                        Job::Edit(e) => {
+                            let r = edit_job(&*sp, &*store, &me, &entries, &e);
+                            let _ = edit_tx.send(r.is_ok());
+                            r
+                        }
                         Job::Add(time, days, None, soft, with) => make(&*sp, &*store, &me, time, &days, None, soft, &with),
                         Job::Add(time, days, Some((index, title)), soft, with) => alarms::program_at(&entries, index, &title).and_then(|p| make(&*sp, &*store, &me, time, &days, Some(&p), soft, &with)),
                     };
@@ -263,13 +382,7 @@ impl Alarms {
                 }
             }
         });
-        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, with: Vec::new(), picture_asked: false, soft: false, climb: climbing, removing: Default::default() }
-    }
-
-    /// The rule both add forms share: a soft start and other rooms do not go together. The room switches are offered when the house has
-    /// other rooms and the alarm repeats (not for "once"); they are dimmed while the soft start is on, and the soft start is dimmed while a room is asked for.
-    fn soft_or_rooms(&self, house_has_rooms: bool, once: bool) -> SoftOrRooms {
-        SoftOrRooms { rooms_offered: house_has_rooms && !once, rooms_enabled: !self.soft, soft_enabled: self.with.is_empty() || once }
+        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), form: Form::default(), editing: None, edit_rx, picture_asked: false, climb: climbing, removing: Default::default() }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
@@ -281,7 +394,7 @@ impl Alarms {
             match r {
                 Ok(l) => {
                     // a room that is gone from the house is not asked for
-                    self.with.retain(|w| l.rooms.contains(w));
+                    self.form.with.retain(|w| l.rooms.contains(w));
                     self.listing = Some(l);
                     self.problem = None;
                 }
@@ -289,15 +402,35 @@ impl Alarms {
                 Err(e) => self.problem = Some(e),
             }
         }
+        // the form of a changed alarm closes when the write worked, and stays open (to try again) when it did not
+        for worked in self.edit_rx.try_iter() {
+            if worked {
+                self.editing = None;
+            } else if let Some(e) = &mut self.editing {
+                e.saving = false;
+            }
+        }
         let mut said = Vec::new();
         if let Some(list) = self.fav_rx.try_iter().last() {
             // the pick follows its favourite; one that can't be found again is cleared, and that is said
-            match alarms::keep_pick(&self.favourites, self.music.checked_sub(1), &list) {
-                Ok(pick) => self.music = pick.map_or(0, |i| i + 1),
+            match alarms::keep_pick(&self.favourites, self.form.music.checked_sub(1), &list) {
+                Ok(pick) => self.form.music = pick.map_or(0, |i| i + 1),
                 Err(e) => {
-                    self.music = 0;
+                    self.form.music = 0;
                     said.push(Err(e));
                 }
+            }
+            if let Some(e) = &mut self.editing {
+                let had_keep = e.keep_music.is_some();
+                match follow_music(&self.favourites, &list, e.form.music, had_keep) {
+                    Ok(place) => e.form.music = place,
+                    // a favourite that is gone: back to what the alarm plays now, which is the choice that changes nothing
+                    Err(err) => {
+                        e.form.music = e.first.music;
+                        said.push(Err(err));
+                    }
+                }
+                e.first.music = follow_music(&self.favourites, &list, e.first.music, had_keep).unwrap_or(e.first.music);
             }
             self.favourites = list;
         }
@@ -307,15 +440,155 @@ impl Alarms {
 
     /// The new alarm the add row describes, or what is wrong with it. The time is cleared once it is taken.
     fn add_job(&mut self, presets: &[Recurrence]) -> Result<Job, String> {
-        match (TimeOfDay::parse_typed(&self.time), alarms::pick_to_add(&self.favourites, self.music.checked_sub(1))) {
+        let form = &self.form;
+        match (TimeOfDay::parse_typed(&form.time), alarms::pick_to_add(&self.favourites, form.music.checked_sub(1))) {
             (Ok(t), Ok(pick)) => {
-                let with = if presets[self.days] == Recurrence::Once { Vec::new() } else { self.with.clone() };
-                self.time.clear();
-                self.with.clear();
-                Ok(Job::Add(t, presets[self.days].clone(), pick, self.soft.then_some(SOFT_LENGTH), with))
+                let with = if form.once(presets) { Vec::new() } else { form.with.clone() };
+                let job = Job::Add(t, presets[form.days].clone(), pick, form.soft.then_some(SOFT_LENGTH), with);
+                self.form.time.clear();
+                self.form.with.clear();
+                Ok(job)
             }
             (Err(e), _) | (_, Err(e)) => Err(e),
         }
+    }
+
+    /// Open the form on this alarm, filled with what it has. What the form can't name (days that are no menu choice, music that is the chime or
+    /// not) is a choice of its own, "as it is now", and stays unless another is picked.
+    fn begin_edit(&mut self, r: &alarms::Row) {
+        let a = &r.alarm;
+        let presets = Recurrence::presets();
+        let now = a.days();
+        let (days, keep_days) = match presets.iter().position(|p| *p == now) {
+            Some(i) => (i, None),
+            None => (presets.len(), Some(now.words())),
+        };
+        let (music, keep_music) = if a.source_key() == "chime" { (0, None) } else { (self.favourites.len() + 1, Some(a.plays())) };
+        let form = Form { time: a.time().map(|t| t.words()).unwrap_or_default(), days, music, with: r.with.clone(), soft: r.soft.is_some() };
+        let name = format!("{}, {}", a.time_words(), a.days().words());
+        self.editing = Some(Editing { id: a.id.clone(), seen: a.clone(), first: form.clone(), form, keep_days, keep_music, here: r.room.is_none(), name, saving: false });
+    }
+
+    /// What the form of the changed alarm asks for, only what is different from what it was filled with. Nothing when nothing is.
+    fn save_job(&mut self, presets: &[Recurrence]) -> Result<Option<Job>, String> {
+        let Some(e) = &mut self.editing else { return Ok(None) };
+        let (f, first) = (&e.form, &e.first);
+        let time = if f.time.trim() == first.time.trim() { None } else { Some(TimeOfDay::parse_typed(&f.time)?) };
+        let days = if f.days == first.days { None } else { presets.get(f.days).cloned() };
+        let once = days == Some(Recurrence::Once);
+        let music = if f.music == first.music {
+            Pick::Keep
+        } else if f.music == 0 {
+            Pick::Chime
+        } else {
+            match alarms::pick_to_add(&self.favourites, Some(f.music - 1))? {
+                Some((i, title)) => Pick::Favourite(i, title),
+                None => Pick::Chime,
+            }
+        };
+        let sorted = |v: &[String]| {
+            let mut v = v.to_vec();
+            v.sort();
+            v
+        };
+        // an alarm that rings once has no other rooms
+        let with = if !e.here {
+            None
+        } else if once {
+            (!first.with.is_empty()).then(Vec::new)
+        } else {
+            (sorted(&f.with) != sorted(&first.with)).then(|| f.with.clone())
+        };
+        let soft = if e.here && f.soft != first.soft { Some(f.soft.then_some(SOFT_LENGTH)) } else { None };
+        if time.is_none() && days.is_none() && matches!(music, Pick::Keep) && with.is_none() && soft.is_none() {
+            return Ok(None);
+        }
+        e.saving = true;
+        Ok(Some(Job::Edit(Box::new(EditJob { id: e.id.clone(), seen: e.seen.clone(), time, days, music, soft, with }))))
+    }
+
+    /// What a press on one of a form's buttons does.
+    fn act(&mut self, act: Option<Act>, presets: &[Recurrence], job: &mut Option<Job>, said: &mut Option<Result<String, String>>) {
+        match act {
+            Some(Act::Add) => match self.add_job(presets) {
+                Ok(j) => *job = Some(j),
+                Err(e) => *said = Some(Err(e)),
+            },
+            Some(Act::Save) => match self.save_job(presets) {
+                Ok(Some(j)) => *job = Some(j),
+                Ok(None) => self.editing = None,
+                Err(e) => *said = Some(Err(e)),
+            },
+            Some(Act::Cancel) => self.editing = None,
+            None => {}
+        }
+    }
+
+    /// The form that is open (the one of the changed alarm when `id` is its number, the add row when it is None), drawn on the computer's or the phone's layout.
+    fn form_ui(&mut self, ui: &mut egui::Ui, listing: &Listing, presets: &[Recurrence], desk: bool, id: Option<&str>) -> Option<Act> {
+        let editing = id.is_some();
+        let (mut form, meta) = match (id, self.editing.take()) {
+            (Some(i), Some(mut e)) if e.id == i => {
+                let f = std::mem::take(&mut e.form);
+                (f, Some(e))
+            }
+            (_, e) => {
+                self.editing = e;
+                (std::mem::take(&mut self.form), None)
+            }
+        };
+        if editing && meta.is_none() {
+            // not this alarm's form
+            self.form = form;
+            return None;
+        }
+        let ctx = FormCtx {
+            keep_days: meta.as_ref().and_then(|e| e.keep_days.as_deref()),
+            keep_music: meta.as_ref().and_then(|e| e.keep_music.as_deref()),
+            here: meta.as_ref().is_none_or(|e| e.here),
+            editing,
+            saving: meta.as_ref().is_some_and(|e| e.saving),
+        };
+        // each form has ids of its own: the add row and the form of an alarm are on one page
+        let act = ui.push_id(("alarm-form", id), |ui| if desk { desk_form(ui, &self.favourites, listing, presets, &mut form, &ctx) } else { phone_form(ui, &self.favourites, listing, presets, &mut form, &ctx) }).inner;
+        match meta {
+            Some(mut e) => {
+                e.form = form;
+                self.editing = Some(e);
+            }
+            None => self.form = form,
+        }
+        act
+    }
+
+    /// Under an alarm: what it asks of the person (the alarm that rings now can be snoozed), the button that opens its form, and the form while it is open.
+    #[allow(clippy::too_many_arguments)]
+    fn row_extras(&mut self, ui: &mut egui::Ui, listing: &Listing, r: &alarms::Row, desk: bool, presets: &[Recurrence], job: &mut Option<Job>, said: &mut Option<Result<String, String>>) {
+        use super::phone_widgets as w;
+        let a = &r.alarm;
+        if let Some(e) = self.editing.as_ref().filter(|e| e.id == a.id) {
+            w::group_label(ui, &msg!("window-alarm-editing", alarm = e.name.as_str()));
+            let act = self.form_ui(ui, listing, presets, desk, Some(&a.id));
+            self.act(act, presets, job, said);
+            ui.add_space(12.0);
+            return;
+        }
+        let ringing = listing.ringing.as_deref() == Some(a.id.as_str());
+        ui.horizontal_wrapped(|ui| {
+            ui.push_id(("alarm-extras", &a.id), |ui| {
+                if ringing {
+                    ui.label(prose_sized(msg!("window-alarm-ringing"), 14.0).color(PAPER));
+                    let name = msg!("window-alarm-snooze", time = crate::domain::sleep::left(Duration::from_secs(u64::from(SNOOZE_MINUTES) * 60)));
+                    if w::text_action_about(ui, &name, &name).on_hover_text(msg!("window-alarm-snooze-tip")).clicked() {
+                        *job = Some(Job::Snooze);
+                    }
+                }
+                let about = msg!("window-alarm-edit-about", time = a.time_words());
+                if w::text_action_about(ui, &msg!("window-alarm-edit"), &about).on_hover_text(msg!("window-alarm-edit-tip")).clicked() {
+                    self.begin_edit(r);
+                }
+            });
+        });
     }
 
     /// The phone's page under its heading: each alarm is a switch row (its time and days, On or Off) with what it plays under it and Remove, which
@@ -333,6 +606,8 @@ impl Alarms {
             return None;
         };
         let mut job = None;
+        let mut said = None;
+        let presets = Recurrence::presets();
         if listing.rows.is_empty() {
             ui.label(prose(msg!("window-alarms-none")));
             ui.add_space(6.0);
@@ -358,6 +633,7 @@ impl Alarms {
                 if remove.on_hover_text(msg!("window-alarm-remove-tip")).clicked() {
                     self.removing.ask_about(&a.id, msg!("window-phone-alarm-remove-title"), &format!("{time}, {days}"), |n| msg!("window-phone-alarm-remove-question", alarm = n), remove_id);
                 }
+                self.row_extras(ui, &listing, r, desk, &presets, &mut job, &mut said);
                 continue;
             }
             // two alarms can read the same (the same time and days): each switch has its own id, so one never takes over the other's movement
@@ -373,6 +649,7 @@ impl Alarms {
             }
             ui.add_space(4.0);
             let about = msg!("window-phone-alarm-remove-about", time = a.time_words());
+            self.row_extras(ui, &listing, r, desk, &presets, &mut job, &mut said);
             let remove = w::text_action_about(ui, &msg!("window-alarm-remove"), &about).on_hover_text(msg!("window-alarm-remove-tip"));
             if remove.clicked() {
                 // there is no undo: the question comes first, as for a profile
@@ -385,68 +662,9 @@ impl Alarms {
             ui.label(prose_sized(unreadable_note(listing.unreadable), 12.0).color(MUTED));
         }
 
-        let mut said = None;
-        let presets = Recurrence::presets();
         w::group_label(ui, &msg!("window-phone-alarm-new"));
-        if desk {
-            self.desk_form(ui, &listing, &presets, &mut job, &mut said);
-            ui.add_space(6.0);
-            ui.label(prose_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 12.0).color(MUTED));
-            if let Some(id) = self.removing.dialog(ui.ctx()) {
-                job = Some(Job::Remove(id));
-            }
-            if let Some(j) = job {
-                let _ = self.job_tx.send(j);
-            }
-            return said;
-        }
-        w::field_label(ui, &msg!("window-phone-alarm-time"));
-        let wide = ui.available_width();
-        ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, w::Size::here(ui).touch)));
-        ui.add_space(8.0);
-        let days: Vec<String> = presets.iter().map(|p| p.words()).collect();
-        if let Some(i) = w::choices(ui, &msg!("window-phone-alarm-days"), &days, self.days) {
-            self.days = i;
-        }
-        if !self.favourites.is_empty() {
-            ui.add_space(8.0);
-            let music: Vec<String> = (0..=self.favourites.len()).map(|i| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&self.favourites[i - 1]) }).collect();
-            if let Some(i) = w::choices(ui, &msg!("window-phone-alarm-plays"), &music, self.music) {
-                self.music = i;
-            }
-        }
-        // other rooms can ring with it: the same choice as the computer's, a switch at a time (not for "once", and not with a soft start)
-        let rule = self.soft_or_rooms(!listing.rooms.is_empty(), presets[self.days] == Recurrence::Once);
-        if rule.rooms_offered {
-            ui.add_space(8.0);
-            w::field_label(ui, &msg!("window-phone-alarm-with"));
-            for room in &listing.rooms {
-                let on = self.with.contains(room);
-                let row = ui.add_enabled_ui(rule.rooms_enabled, |ui| w::switch(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
-                if row.clicked() {
-                    if on {
-                        self.with.retain(|x| x != room);
-                    } else {
-                        self.with.push(room.clone());
-                    }
-                }
-            }
-        }
-        ui.add_space(8.0);
-        let soft = ui.add_enabled_ui(rule.soft_enabled, |ui| w::switch(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), self.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
-        if soft.clicked() {
-            self.soft = !self.soft;
-        }
-        if self.soft {
-            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
-        }
-        ui.add_space(8.0);
-        if w::form_button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
-            match self.add_job(&presets) {
-                Ok(j) => job = Some(j),
-                Err(e) => said = Some(Err(e)),
-            }
-        }
+        let act = self.form_ui(ui, &listing, &presets, desk, None);
+        self.act(act, &presets, &mut job, &mut said);
         ui.add_space(6.0);
         ui.label(prose_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 12.0).color(MUTED));
         // the question over the page: the alarm goes only when it is answered Remove
@@ -457,70 +675,6 @@ impl Alarms {
             let _ = self.job_tx.send(j);
         }
         said
-    }
-
-    /// The new alarm on the computer, as compact as the design has it: the time box, the days as one joined row and what plays beside it (as far
-    /// as the line goes), the other rooms, then the soft start and Add alarm on one line. The same choices, the same job as the phone's form.
-    fn desk_form(&mut self, ui: &mut egui::Ui, listing: &alarms::Listing, presets: &[Recurrence], job: &mut Option<Job>, said: &mut Option<Result<String, String>>) {
-        use super::phone_widgets as w;
-        let touch = w::Size::here(ui).touch;
-        ui.horizontal_wrapped(|ui| {
-            // (the hint is the example, "07:30": a screen reader hears what the box is for)
-            let time = ui.add(super::theme::line_edit(&mut self.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(90.0).min_size(egui::vec2(90.0, touch))).on_hover_text(msg!("window-phone-alarm-time"));
-            let (name, enabled) = (msg!("window-alarm-time-name"), ui.is_enabled());
-            time.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::TextInput, enabled, &name));
-            let days: Vec<String> = presets.iter().map(|p| p.words()).collect();
-            if let Some(i) = w::choices_inline(ui, &msg!("window-phone-alarm-days"), &days, self.days) {
-                self.days = i;
-            }
-            if !self.favourites.is_empty() {
-                let music: Vec<String> = (0..=self.favourites.len()).map(|i| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&self.favourites[i - 1]) }).collect();
-                let shown = music.get(self.music).cloned().unwrap_or_default();
-                egui::ComboBox::from_id_salt("alarm-plays").selected_text(shown).width(200.0).show_ui(ui, |ui| {
-                    for (i, m) in music.iter().enumerate() {
-                        if ui.selectable_label(i == self.music, m).clicked() {
-                            self.music = i;
-                        }
-                    }
-                }).response.on_hover_text(msg!("window-phone-alarm-plays"));
-            }
-        });
-        // other rooms can ring with it (not for "once", and not with a soft start)
-        let rule = self.soft_or_rooms(!listing.rooms.is_empty(), presets[self.days] == Recurrence::Once);
-        if rule.rooms_offered {
-            ui.add_space(4.0);
-            w::field_label(ui, &msg!("window-phone-alarm-with"));
-            ui.horizontal_wrapped(|ui| {
-                for room in &listing.rooms {
-                    let on = self.with.contains(room);
-                    let row = ui.add_enabled_ui(rule.rooms_enabled, |ui| w::switch_inline(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
-                    if row.clicked() {
-                        if on {
-                            self.with.retain(|x| x != room);
-                        } else {
-                            self.with.push(room.clone());
-                        }
-                    }
-                }
-            });
-        }
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            let soft = ui.add_enabled_ui(rule.soft_enabled, |ui| w::switch_inline(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), self.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
-            if soft.clicked() {
-                self.soft = !self.soft;
-            }
-            ui.add_space(16.0);
-            if w::form_button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
-                match self.add_job(presets) {
-                    Ok(j) => *job = Some(j),
-                    Err(e) => *said = Some(Err(e)),
-                }
-            }
-        });
-        if self.soft {
-            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
-        }
     }
 
     /// How many alarms are on and how many there are, once they are read. Nothing when some alarms can't be read and none of the others is on.
@@ -546,6 +700,180 @@ impl Alarms {
         self.removing.close();
     }
 
+}
+
+/// What a form needs to know besides its fields: the choices that keep what an alarm has, and whether it is the add row.
+struct FormCtx<'a> {
+    keep_days: Option<&'a str>,
+    keep_music: Option<&'a str>,
+    /// A soft start and other rooms are offered (an alarm of another room has neither: they belong to its own room).
+    here: bool,
+    editing: bool,
+    saving: bool,
+}
+
+/// Where the pick of music is after the favourites were read again: the chime stays, "as it is now" stays last, a favourite is found again by its title.
+fn follow_music(old: &[String], new: &[String], music: usize, has_keep: bool) -> Result<usize, String> {
+    if music == 0 {
+        return Ok(0);
+    }
+    if has_keep && music == old.len() + 1 {
+        return Ok(new.len() + 1);
+    }
+    alarms::keep_pick(old, Some(music - 1), new).map(|p| p.map_or(0, |i| i + 1))
+}
+
+fn days_labels(presets: &[Recurrence], keep: Option<&str>) -> Vec<String> {
+    let mut v: Vec<String> = presets.iter().map(|p| p.words()).collect();
+    v.extend(keep.map(|k| msg!("window-alarm-keep", what = clean_text(k))));
+    v
+}
+
+fn music_labels(favourites: &[String], keep: Option<&str>) -> Vec<String> {
+    let mut v: Vec<String> = (0..=favourites.len()).map(|i| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&favourites[i - 1]) }).collect();
+    v.extend(keep.map(|k| msg!("window-alarm-keep", what = clean_text(k))));
+    v
+}
+
+/// The line under the form when what the alarm plays is something the form can't name (not the chime, not one of the favourites).
+fn keep_note(favourites: &[String], f: &Form, ctx: &FormCtx) -> Option<String> {
+    let keep = ctx.keep_music?;
+    (f.music == favourites.len() + 1 && !favourites.iter().any(|t| clean_text(t) == clean_text(keep))).then(|| msg!("window-alarm-keep-note"))
+}
+
+/// The new alarm, or the changed one, on the computer, as compact as the design has it: the time box, the days as one joined row and what plays beside it (as far
+/// as the line goes), the other rooms, then the soft start and the buttons on one line. The same choices, the same job as the phone's form.
+fn desk_form(ui: &mut egui::Ui, favourites: &[String], listing: &Listing, presets: &[Recurrence], f: &mut Form, ctx: &FormCtx) -> Option<Act> {
+    use super::phone_widgets as w;
+    let touch = w::Size::here(ui).touch;
+    let mut act = None;
+    ui.horizontal_wrapped(|ui| {
+        // (the hint is the example, "07:30": a screen reader hears what the box is for)
+        let time = ui.add(super::theme::line_edit(&mut f.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(90.0).min_size(egui::vec2(90.0, touch))).on_hover_text(msg!("window-phone-alarm-time"));
+        let (name, enabled) = (msg!("window-alarm-time-name"), ui.is_enabled());
+        time.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::TextInput, enabled, &name));
+        if let Some(i) = w::choices_inline(ui, &msg!("window-phone-alarm-days"), &days_labels(presets, ctx.keep_days), f.days) {
+            f.days = i;
+        }
+        if !favourites.is_empty() || ctx.keep_music.is_some() {
+            let music = music_labels(favourites, ctx.keep_music);
+            let shown = music.get(f.music).cloned().unwrap_or_default();
+            egui::ComboBox::from_id_salt(("alarm-plays", ctx.editing)).selected_text(shown).width(200.0).show_ui(ui, |ui| {
+                for (i, m) in music.iter().enumerate() {
+                    if ui.selectable_label(i == f.music, m).clicked() {
+                        f.music = i;
+                    }
+                }
+            }).response.on_hover_text(msg!("window-phone-alarm-plays"));
+        }
+    });
+    // other rooms can ring with it (not for "once", and not with a soft start)
+    let rule = f.soft_or_rooms(!listing.rooms.is_empty() && ctx.here, f.once(presets));
+    if rule.rooms_offered {
+        ui.add_space(4.0);
+        w::field_label(ui, &msg!("window-phone-alarm-with"));
+        ui.horizontal_wrapped(|ui| {
+            for room in &listing.rooms {
+                let on = f.with.contains(room);
+                let row = ui.add_enabled_ui(rule.rooms_enabled, |ui| w::switch_inline(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+                if row.clicked() {
+                    if on {
+                        f.with.retain(|x| x != room);
+                    } else {
+                        f.with.push(room.clone());
+                    }
+                }
+            }
+        });
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if ctx.here {
+            let soft = ui.add_enabled_ui(rule.soft_enabled, |ui| w::switch_inline(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), f.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+            if soft.clicked() {
+                f.soft = !f.soft;
+            }
+            ui.add_space(16.0);
+        }
+        form_buttons(ui, ctx, &mut act);
+    });
+    if f.soft && ctx.here {
+        ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
+    }
+    if let Some(note) = keep_note(favourites, f, ctx) {
+        ui.label(prose_sized(note, 12.0).color(MUTED));
+    }
+    act
+}
+
+/// The buttons of a form: Add alarm, or Save changes and Cancel.
+fn form_buttons(ui: &mut egui::Ui, ctx: &FormCtx, act: &mut Option<Act>) {
+    use super::phone_widgets as w;
+    if !ctx.editing {
+        if w::form_button(ui, &msg!("window-alarm-add")).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
+            *act = Some(Act::Add);
+        }
+        return;
+    }
+    // while the write is on its way a second press would only ask for the same again
+    if ui.add_enabled_ui(!ctx.saving, |ui| w::form_button(ui, &msg!("window-alarm-save"))).inner.on_hover_text(msg!("window-alarm-save-tip")).clicked() {
+        *act = Some(Act::Save);
+    }
+    if w::form_button(ui, &msg!("window-alarm-cancel")).clicked() {
+        *act = Some(Act::Cancel);
+    }
+}
+
+/// The same form, one choice at a time, for the phone.
+fn phone_form(ui: &mut egui::Ui, favourites: &[String], listing: &Listing, presets: &[Recurrence], f: &mut Form, ctx: &FormCtx) -> Option<Act> {
+    use super::phone_widgets as w;
+    let mut act = None;
+    w::field_label(ui, &msg!("window-phone-alarm-time"));
+    let wide = ui.available_width();
+    ui.add(super::theme::line_edit(&mut f.time).kind(super::field::Kind::Time).hint_text("07:30").desired_width(wide).min_size(egui::vec2(wide, w::Size::here(ui).touch)));
+    ui.add_space(8.0);
+    if let Some(i) = w::choices(ui, &msg!("window-phone-alarm-days"), &days_labels(presets, ctx.keep_days), f.days) {
+        f.days = i;
+    }
+    if !favourites.is_empty() || ctx.keep_music.is_some() {
+        ui.add_space(8.0);
+        if let Some(i) = w::choices(ui, &msg!("window-phone-alarm-plays"), &music_labels(favourites, ctx.keep_music), f.music) {
+            f.music = i;
+        }
+    }
+    if let Some(note) = keep_note(favourites, f, ctx) {
+        ui.label(prose_sized(note, 12.0).color(MUTED));
+    }
+    // other rooms can ring with it: the same choice as the computer's, a switch at a time (not for "once", and not with a soft start)
+    let rule = f.soft_or_rooms(!listing.rooms.is_empty() && ctx.here, f.once(presets));
+    if rule.rooms_offered {
+        ui.add_space(8.0);
+        w::field_label(ui, &msg!("window-phone-alarm-with"));
+        for room in &listing.rooms {
+            let on = f.with.contains(room);
+            let row = ui.add_enabled_ui(rule.rooms_enabled, |ui| w::switch(ui, &clean_text(room), on)).inner.on_hover_text(msg!("window-alarm-with-tip")).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+            if row.clicked() {
+                if on {
+                    f.with.retain(|x| x != room);
+                } else {
+                    f.with.push(room.clone());
+                }
+            }
+        }
+    }
+    if ctx.here {
+        ui.add_space(8.0);
+        let soft = ui.add_enabled_ui(rule.soft_enabled, |ui| w::switch(ui, &msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), f.soft)).inner.on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
+        if soft.clicked() {
+            f.soft = !f.soft;
+        }
+        if f.soft {
+            ui.label(prose_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 12.0).color(MUTED));
+        }
+    }
+    ui.add_space(8.0);
+    form_buttons(ui, ctx, &mut act);
+    act
 }
 
 /// The line under an alarm that rings in other rooms too, or nothing.
@@ -665,8 +993,8 @@ mod tests {
     #[test]
     fn the_alarm_screen_with_rooms_to_ring_in_stays_inside_the_window() {
         let (_sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
-        a.listing = Some(Listing { rows: a.listing.take().map(|l| l.rows).unwrap_or_default(), unreadable: 2, rooms: vec!["Kitchen".into(), "A room with a name that goes on and on, much longer than the screen".into()] });
-        a.days = 1;
+        a.listing = Some(Listing { rows: a.listing.take().map(|l| l.rows).unwrap_or_default(), unreadable: 2, rooms: vec!["Kitchen".into(), "A room with a name that goes on and on, much longer than the screen".into()], ringing: None });
+        a.form.days = 1;
         let problems = narrow::everywhere("alarms", &mut |ui| {
             a.phone_ui(ui);
         });
@@ -800,15 +1128,15 @@ mod tests {
             let frame = window.frame(vec![], &mut |ui| on_desk(&mut a, ui));
             focused.push(frame.tree.iter().find(|(i, _)| Some(*i) == window.focus()).map(|(_, n)| n.role()));
         }
-        assert_eq!(focused, [Some(Role::Switch), Some(Role::Button), Some(Role::Switch), Some(Role::Button)], "Tab goes along the row from the left: the switch, then Remove, then the next alarm's");
+        assert_eq!(focused, [Some(Role::Switch), Some(Role::Button), Some(Role::Button), Some(Role::Switch)], "Tab goes along the row from the left: the switch, then Remove, then the Edit under the row, then the next alarm's switch");
     }
 
     #[test]
     fn on_the_computer_a_soft_start_and_other_rooms_shut_each_other_out() {
         let (_sp, mut a) = read(vec![]);
-        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()] });
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()], ringing: None });
         // (daily: "once" has no other rooms)
-        a.days = 1;
+        a.form.days = 1;
         let window = narrow::Window::new();
         let soft = msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH));
         window.context().enable_accesskit();
@@ -819,15 +1147,15 @@ mod tests {
             window.frame(vec![], &mut |ui| on_desk(a, ui));
         };
         tap(&mut a, "Kitchen");
-        assert_eq!(a.with, ["Kitchen"], "the room is picked");
+        assert_eq!(a.form.with, ["Kitchen"], "the room is picked");
         tap(&mut a, &soft);
-        assert!(!a.soft, "with another room asked for, the soft start stays off");
+        assert!(!a.form.soft, "with another room asked for, the soft start stays off");
         tap(&mut a, "Kitchen");
-        assert!(a.with.is_empty(), "the room is taken out again");
+        assert!(a.form.with.is_empty(), "the room is taken out again");
         tap(&mut a, &soft);
-        assert!(a.soft, "the soft start is on");
+        assert!(a.form.soft, "the soft start is on");
         tap(&mut a, "Kitchen");
-        assert!(a.with.is_empty(), "with a soft start, no other room can be asked for");
+        assert!(a.form.with.is_empty(), "with a soft start, no other room can be asked for");
     }
 
     #[test]
@@ -892,14 +1220,14 @@ mod tests {
     #[test]
     fn the_phone_offers_the_other_rooms_and_they_go_with_the_new_alarm() {
         let (_sp, mut a) = read(Vec::new());
-        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()] });
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()], ringing: None });
         let window = narrow::Window::new();
         // a one-time alarm rings in this room only: no rooms
         let once = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
         assert!(!once.text.to_lowercase().contains("kitchen"));
-        a.days = 1;
+        a.form.days = 1;
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
@@ -909,21 +1237,21 @@ mod tests {
         window.tap(at(&frame, "kitchen"), &mut |ui| {
             a.phone_ui(ui);
         });
-        assert_eq!(a.with, ["Kitchen".to_string()]);
+        assert_eq!(a.form.with, ["Kitchen".to_string()]);
         let picked = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
         window.tap(at(&picked, "kitchen"), &mut |ui| {
             a.phone_ui(ui);
         });
-        assert!(a.with.is_empty());
-        a.with = vec!["Kitchen".into()];
-        a.time = "06:30".into();
+        assert!(a.form.with.is_empty());
+        a.form.with = vec!["Kitchen".into()];
+        a.form.time = "06:30".into();
         let presets = Recurrence::presets();
         assert!(matches!(a.add_job(&presets), Ok(Job::Add(_, _, _, None, with)) if with == ["Kitchen".to_string()]));
-        assert!(a.with.is_empty(), "the choice is cleared once the alarm is taken");
+        assert!(a.form.with.is_empty(), "the choice is cleared once the alarm is taken");
         // none on the speaker: no rooms
-        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: Vec::new() });
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: Vec::new(), ringing: None });
         let alone = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
@@ -933,26 +1261,26 @@ mod tests {
     #[test]
     fn the_rule_that_a_soft_start_and_other_rooms_exclude_each_other_is_one_for_both_forms() {
         let (_sp, mut a) = read(Vec::new());
-        let r = a.soft_or_rooms(true, false);
+        let r = a.form.soft_or_rooms(true, false);
         assert!(r.rooms_offered && r.rooms_enabled && r.soft_enabled, "nothing asked: both are free");
-        a.soft = true;
-        let r = a.soft_or_rooms(true, false);
+        a.form.soft = true;
+        let r = a.form.soft_or_rooms(true, false);
         assert!(r.rooms_offered && !r.rooms_enabled && r.soft_enabled, "a soft start dims the rooms");
-        a.soft = false;
-        a.with.push("Kitchen".to_string());
-        let r = a.soft_or_rooms(true, false);
+        a.form.soft = false;
+        a.form.with.push("Kitchen".to_string());
+        let r = a.form.soft_or_rooms(true, false);
         assert!(r.rooms_enabled && !r.soft_enabled, "a room asked for dims the soft start");
-        let r = a.soft_or_rooms(true, true);
+        let r = a.form.soft_or_rooms(true, true);
         assert!(!r.rooms_offered && r.soft_enabled, "a once-only alarm has no rooms, so a stale pick does not block the soft start");
-        assert!(!a.soft_or_rooms(false, false).rooms_offered, "a house with one room offers none");
+        assert!(!a.form.soft_or_rooms(false, false).rooms_offered, "a house with one room offers none");
     }
 
     #[test]
     fn a_soft_start_and_other_rooms_switch_each_other_off_and_the_dimmed_one_answers_no_tap() {
         let (_sp, mut a) = read(Vec::new());
-        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()] });
-        a.days = 1;
-        a.soft = true;
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 0, rooms: vec!["Kitchen".into()], ringing: None });
+        a.form.days = 1;
+        a.form.soft = true;
         let window = narrow::Window::new();
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
@@ -961,16 +1289,16 @@ mod tests {
         window.tap(at(&frame, "kitchen"), &mut |ui| {
             a.phone_ui(ui);
         });
-        assert!(a.with.is_empty());
-        a.soft = false;
-        a.with = vec!["Kitchen".into()];
+        assert!(a.form.with.is_empty());
+        a.form.soft = false;
+        a.form.with = vec!["Kitchen".into()];
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
         window.tap(at(&frame, "start soft"), &mut |ui| {
             a.phone_ui(ui);
         });
-        assert!(!a.soft, "the soft switch is off while a room is picked");
+        assert!(!a.form.soft, "the soft switch is off while a room is picked");
     }
 
     #[test]
@@ -980,16 +1308,16 @@ mod tests {
         let frame = window.frame(vec![], &mut |ui| {
             a.phone_ui(ui);
         });
-        assert!(!a.soft);
+        assert!(!a.form.soft);
         window.tap(at(&frame, "start soft"), &mut |ui| {
             a.phone_ui(ui);
         });
-        assert!(a.soft, "the switch is on");
-        a.time = "06:30".into();
+        assert!(a.form.soft, "the switch is on");
+        a.form.time = "06:30".into();
         let presets = Recurrence::presets();
         assert!(matches!(a.add_job(&presets), Ok(Job::Add(_, _, _, Some(len), _)) if len == SOFT_LENGTH));
-        a.soft = false;
-        a.time = "06:30".into();
+        a.form.soft = false;
+        a.form.time = "06:30".into();
         assert!(matches!(a.add_job(&presets), Ok(Job::Add(_, _, _, None, _))));
     }
 
@@ -1008,13 +1336,13 @@ mod tests {
         assert!(matches!(said, Some(Err(_))), "{said:?}");
         assert!(sp.stored_alarms().is_empty());
         // a time: added
-        a.time = "07:45".into();
+        a.form.time = "07:45".into();
         window.tap(add, &mut |ui| {
             a.phone_ui(ui);
         });
         settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.rows.len() == 1));
         assert_eq!(sp.stored_alarms().len(), 1);
-        assert!(a.time.is_empty(), "the box is cleared once the alarm is made");
+        assert!(a.form.time.is_empty(), "the box is cleared once the alarm is made");
     }
 
     #[test]
@@ -1053,13 +1381,13 @@ mod tests {
     #[test]
     fn alarms_that_cannot_be_read_stop_the_count_from_saying_none_or_all_off() {
         let (_sp, mut a) = read(Vec::new());
-        a.listing = Some(Listing { rows: Vec::new(), unreadable: 2, rooms: Vec::new() });
+        a.listing = Some(Listing { rows: Vec::new(), unreadable: 2, rooms: Vec::new(), ringing: None });
         assert_eq!(a.counts(), None, "two the phone can't show: not \"None\"");
         let mut off = alarm("1", 7);
         off.enabled = false;
-        a.listing = Some(Listing { rows: vec![crate::app::alarms::Row { alarm: off, room: None, with: Vec::new() }], unreadable: 1, rooms: Vec::new() });
+        a.listing = Some(Listing { rows: vec![crate::app::alarms::Row { alarm: off, room: None, with: Vec::new(), soft: None }], unreadable: 1, rooms: Vec::new(), ringing: None });
         assert_eq!(a.counts(), None, "one off and one unknown: not \"All off\"");
-        a.listing = Some(Listing { rows: vec![crate::app::alarms::Row { alarm: alarm("1", 7), room: None, with: Vec::new() }], unreadable: 1, rooms: Vec::new() });
+        a.listing = Some(Listing { rows: vec![crate::app::alarms::Row { alarm: alarm("1", 7), room: None, with: Vec::new(), soft: None }], unreadable: 1, rooms: Vec::new(), ringing: None });
         assert_eq!(a.counts(), Some((1, 1)), "one that is on can be counted");
     }
 
@@ -1289,5 +1617,194 @@ mod tests {
         a.job_tx.send(Job::Remove("nothing".into())).unwrap();
         let _ = a.list_rx.recv_timeout(Duration::from_secs(5)).expect("read after the change");
         assert!(a.msg_rx.try_recv().is_ok());
+    }
+
+    fn streaming(id: &str) -> crate::domain::alarm::Alarm {
+        crate::domain::alarm::Alarm {
+            recurrence: "ON_135".into(),
+            program_uri: "x-sonosapi-stream:s1234?sid=254&flags=8224&sn=0".into(),
+            program_meta: "<DIDL-Lite><item><dc:title>Morning Show</dc:title><desc>SA_RINCON65031_X_#Svc65031-0-Token</desc></item></DIDL-Lite>".into(),
+            play_mode: "SHUFFLE_REPEAT".into(),
+            duration: "00:45:00".into(),
+            ..alarm(id, 7)
+        }
+    }
+
+    fn open_form(a: &mut Alarms, index: usize) {
+        let row = a.listing.as_ref().unwrap().rows[index].clone();
+        a.begin_edit(&row);
+    }
+
+    #[test]
+    fn the_form_of_an_alarm_is_filled_with_what_it_has_and_names_what_it_cannot_pick() {
+        let (_sp, mut a) = read(vec![streaming("1"), alarm("2", 8)]);
+        open_form(&mut a, 0);
+        let e = a.editing.as_ref().unwrap();
+        assert_eq!((e.form.time.as_str(), e.form.days), ("07:30", Recurrence::presets().len()), "days that are no menu choice are their own place");
+        assert_eq!(e.keep_days.as_deref(), Some("Mon, Wed and Fri"));
+        assert_eq!(e.keep_music.as_deref(), Some("Morning Show"));
+        assert_eq!(e.form.music, a.favourites.len() + 1);
+        assert!(e.form == e.first);
+        // a plain alarm has all its choices in the menus
+        open_form(&mut a, 1);
+        let e = a.editing.as_ref().unwrap();
+        assert_eq!((e.form.days, e.form.music, e.keep_days.clone(), e.keep_music.clone()), (1, 0, None, None));
+    }
+
+    #[test]
+    fn saving_with_nothing_changed_sends_nothing_and_asks_only_for_what_differs() {
+        let (_sp, mut a) = read(vec![streaming("1")]);
+        let presets = Recurrence::presets();
+        open_form(&mut a, 0);
+        assert!(matches!(a.save_job(&presets), Ok(None)));
+        a.editing.as_mut().unwrap().form.time = "08:15".into();
+        match a.save_job(&presets).unwrap() {
+            Some(Job::Edit(e)) => {
+                assert_eq!(e.time, Some(TimeOfDay { hour: 8, minute: 15 }));
+                assert!(e.days.is_none() && e.with.is_none() && e.soft.is_none() && matches!(e.music, Pick::Keep), "everything else stays as the speaker has it");
+                assert_eq!(e.seen, streaming("1"));
+            }
+            _ => panic!("no job"),
+        }
+        // a time that can't be read is said and nothing goes
+        let (_sp, mut a) = read(vec![streaming("1")]);
+        open_form(&mut a, 0);
+        a.editing.as_mut().unwrap().form.time = "25:99".into();
+        assert!(a.save_job(&presets).is_err());
+        assert!(!a.editing.as_ref().unwrap().saving, "a form that was not sent can be sent again");
+    }
+
+    #[test]
+    fn once_takes_the_other_rooms_away_and_a_room_of_another_house_part_is_left_alone() {
+        let presets = Recurrence::presets();
+        let (_sp, mut a) = read(vec![alarm("1", 7)]);
+        a.listing.as_mut().unwrap().rows[0].with = vec!["Kitchen".into()];
+        open_form(&mut a, 0);
+        a.editing.as_mut().unwrap().form.days = 0;
+        match a.save_job(&presets).unwrap() {
+            Some(Job::Edit(e)) => assert_eq!((e.days, e.with), (Some(Recurrence::Once), Some(Vec::new())), "an alarm that rings once has no other rooms"),
+            _ => panic!("no job"),
+        }
+        // an alarm of another room is never given a soft start or rooms from here
+        let (_sp, mut a) = read(vec![alarm("1", 7)]);
+        a.listing.as_mut().unwrap().rows[0].room = Some("Kitchen".into());
+        open_form(&mut a, 0);
+        let e = a.editing.as_mut().unwrap();
+        e.form.soft = true;
+        e.form.with = vec!["Office".into()];
+        e.form.time = "06:00".into();
+        match a.save_job(&presets).unwrap() {
+            Some(Job::Edit(e)) => assert!(e.soft.is_none() && e.with.is_none() && e.time.is_some()),
+            _ => panic!("no job"),
+        }
+    }
+
+    #[test]
+    fn a_saved_form_changes_the_alarm_on_the_speaker_and_closes() {
+        let (sp, mut a) = read(vec![streaming("1")]);
+        let presets = Recurrence::presets();
+        open_form(&mut a, 0);
+        a.editing.as_mut().unwrap().form.time = "06:05".into();
+        a.editing.as_mut().unwrap().form.days = 2;
+        let job = a.save_job(&presets).unwrap().unwrap();
+        assert!(a.editing.as_ref().unwrap().saving);
+        a.job_tx.send(job).unwrap();
+        let said = settle(&mut a, |a| a.editing.is_none());
+        assert!(said.iter().any(|m| m.as_ref().is_ok_and(|t| t.contains("Changed alarm 1"))), "{said:?}");
+        let want = crate::domain::alarm::Alarm { start: "06:05:00".into(), recurrence: "WEEKDAYS".into(), ..streaming("1") };
+        assert_eq!(sp.stored_alarms(), [want], "the music, the shuffle and the length are as the speaker gave them");
+    }
+
+    #[test]
+    fn an_alarm_that_changed_while_the_form_was_open_is_not_written_over_and_the_form_stays() {
+        let (sp, mut a) = read(vec![streaming("1")]);
+        let presets = Recurrence::presets();
+        open_form(&mut a, 0);
+        a.editing.as_mut().unwrap().form.time = "06:05".into();
+        sp.edit_alarms(|l| l[0].volume = "55".into());
+        let job = a.save_job(&presets).unwrap().unwrap();
+        a.job_tx.send(job).unwrap();
+        let said = settle(&mut a, |a| a.editing.as_ref().is_some_and(|e| !e.saving));
+        let _ = said;
+        assert!(sp.alarm_calls().is_empty() || !sp.alarm_calls().iter().any(|c| c.starts_with("update")), "{:?}", sp.alarm_calls());
+        assert_eq!(sp.stored_alarms()[0].start, "07:30:00");
+        // it is said, and the form is still there to cancel or to read again
+        let said = settle(&mut a, |_| true);
+        let _ = said;
+        assert!(a.editing.is_some());
+        // an alarm that is gone is said to be gone
+        sp.edit_alarms(|l| l.clear());
+        a.editing.as_mut().unwrap().saving = true;
+        let job = a.save_job(&presets).unwrap().unwrap();
+        a.job_tx.send(job).unwrap();
+        let said = settle(&mut a, |_| true);
+        let _ = said;
+        assert!(sp.stored_alarms().is_empty(), "nothing was made again");
+    }
+
+    #[test]
+    fn the_form_follows_its_favourite_and_what_the_alarm_plays_stays_last() {
+        let old: Vec<String> = vec!["Radio".into(), "Rain".into()];
+        let new: Vec<String> = vec!["Rain".into(), "Jazz".into(), "Radio".into()];
+        assert_eq!(follow_music(&old, &new, 0, true), Ok(0));
+        assert_eq!(follow_music(&old, &new, 1, true), Ok(3), "Radio moved");
+        assert_eq!(follow_music(&old, &new, 3, true), Ok(4), "as it is now stays after the last favourite");
+        assert!(follow_music(&old, &["Rain".to_string()], 1, true).is_err(), "a favourite that is gone is said");
+        assert!(follow_music(&old, &["Radio".to_string(), "Radio".to_string()], 1, false).is_err(), "and one that is named twice");
+    }
+
+    #[test]
+    fn the_snooze_button_is_there_only_while_the_alarm_rings_and_sends_the_snooze() {
+        let (sp, mut a) = read(vec![alarm("1", 7), alarm("2", 8)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(!frame.words.iter().any(|(_, t)| t.to_lowercase().contains("snooze") || t.contains("ringing")), "{:?}", frame.words);
+        sp.set_ringing(Some("2"));
+        a.job_tx.send(Job::Look).unwrap();
+        settle(&mut a, |a| a.listing.as_ref().is_some_and(|l| l.ringing.as_deref() == Some("2")));
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert_eq!(narrow::problem(&frame), None);
+        assert!(frame.words.iter().any(|(_, t)| t.to_lowercase() == "ringing now"), "{:?}", frame.words);
+        window.tap(at(&frame, "snooze 10 min"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        settle(&mut a, |_| !sp.snoozes().is_empty());
+        assert_eq!(sp.snoozes(), [10]);
+    }
+
+    #[test]
+    fn the_edit_form_stays_inside_the_window_on_the_phone_with_the_largest_text() {
+        let (_sp, mut a) = read(vec![streaming("1"), alarm("2", 8)]);
+        a.listing.as_mut().unwrap().rooms = vec!["Kitchen".into(), "A room with a name that goes on and on, much longer than the screen".into()];
+        a.listing.as_mut().unwrap().ringing = Some("1".into());
+        open_form(&mut a, 0);
+        let problems = narrow::everywhere("alarms", &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        // the pressing of Edit opens it, from the page
+        let (_sp, mut a) = read(vec![alarm("1", 7)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        window.tap(at(&frame, "edit"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(a.editing.is_some());
+        let frame = window.frame(vec![], &mut |ui| {
+            a.phone_ui(ui);
+        });
+        for word in ["change the alarm of 07:30", "save changes", "cancel"] {
+            assert!(frame.words.iter().any(|(_, t)| t.to_lowercase().starts_with(word)), "{word}: {:?}", frame.words);
+        }
+        window.tap(at(&frame, "cancel"), &mut |ui| {
+            a.phone_ui(ui);
+        });
+        assert!(a.editing.is_none(), "cancel closes it and changes nothing");
     }
 }

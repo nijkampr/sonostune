@@ -5973,3 +5973,129 @@ launch-cant-find-program = sonostune kon zijn eigen programmabestand niet vinden
 
 # The same, when the start itself failed. { $why } is the reason.
 launch-cant-start = sonostune kon het niet starten ({ $why }). Start het zelf vanuit een terminal.
+
+# { $text } is what was typed after --length.
+alarm-length-unreadable = Kon "{ $text }" niet lezen als een duur. Gebruik iets als 30m, 1h of 1h30m.
+
+# Said for a length of zero after --length.
+alarm-length-zero = Een wekker moet minstens een minuut afgaan. Gebruik iets als 30m of 1h.
+
+# Said for a length of a whole day or more after --length.
+alarm-length-long = Een wekker kan korter dan een dag afgaan. Gebruik iets als 30m of 1h.
+
+# { $text } is what was typed after alarm snooze.
+alarm-snooze-unreadable = Kon "{ $text }" niet lezen als sluimertijd. Gebruik iets als 10m, van 1 minuut tot 1 uur.
+
+# Said for a snooze that is zero or longer than an hour.
+alarm-snooze-range = Sluimeren kan van 1 minuut tot 1 uur duren. Gebruik iets als 10m.
+
+# Said when alarm edit names nothing to change. The example is a command: keep it as it is.
+alarm-edit-nothing = Zeg wat er moet veranderen: een nieuwe tijd, of --days, --volume, --play, --chime, --length, --soft of --with. Bijvoorbeeld: sonostune alarm edit 14 07:45
+
+# Said when an alarm was removed while a person was changing it.
+alarm-edit-gone = Deze wekker is weg: hij is verwijderd terwijl je hem aanpaste. Er is niets opgeslagen. Kijk in de lijst en maak hem opnieuw aan als je hem nog wilt.
+
+# Said when an alarm was changed somewhere else (in the Sonos app, say) while a person was changing it.
+alarm-edit-changed = Deze wekker is ergens anders aangepast, bijvoorbeeld in de Sonos-app, terwijl je hem aanpaste. Er is niets opgeslagen, zodat die aanpassing niet verloren gaat. Bekijk de wekker zoals hij nu is en pas hem dan opnieuw aan.
+
+# { $id } is the number of an alarm. { $summary } says when and what it plays now.
+alarm-edit-edited = Wekker { $id } aangepast: { $summary }.
+
+# { $id } is the number of an alarm.
+alarm-edit-same = Wekker { $id } is al zo. Er is niets veranderd.
+
+# Said after a change to an alarm that is switched off. { $command } is a command, shown as it is.
+alarm-edit-is-off = De wekker staat uit, dus hij gaat niet af. Zet hem aan met: { $command }
+
+# The same, said in the window.
+alarm-edit-is-off-window = De wekker staat uit, dus hij gaat niet af. Zet hem aan in de lijst.
+
+# { $level } is the volume the alarm rings at now.
+alarm-edit-not-soft = De wekker begint niet meer zacht. Hij gaat af op volume { $level }.
+
+# { $room } is the room the alarm is in. { $command } is a command, shown as it is.
+alarm-edit-from-its-room = Een zachte start en andere kamers horen bij de kamer van de wekker, { $room }. Doe deze aanpassing voor die kamer: { $command }
+
+# { $id } is the number of an alarm.
+alarm-edit-move-linked = Wekker { $id } begint zacht of gaat ook af in andere kamers, en dat hoort bij zijn kamer, dus hij kan niet verhuisd worden. Verwijder hem en maak hem opnieuw aan in de andere kamer.
+
+# { $id } is the number of an alarm. { $rooms } are the rooms that ring with it. --no-with is an option: keep it as it is.
+alarm-edit-with-once = Wekker { $id } gaat ook af in { $rooms }, en een wekker die één keer afgaat, of op dagen die we niet kunnen lezen, kan geen andere kamers meenemen. Kies dagen die zich herhalen, of voeg --no-with toe zodat hij alleen in deze kamer afgaat.
+
+# Said when a soft start is asked for on an alarm whose volume can't be read. --volume is an option: keep it as it is.
+alarm-edit-soft-needs-volume = Het volume van deze wekker is niet te lezen, dus sonostune weet niet waar een zachte start naartoe moet klimmen. Voeg --volume toe, bijvoorbeeld --volume 30.
+
+# { $why } is the reason from the computer.
+alarm-edit-soft-unreadable = Kon de zachte wekkers niet lezen ({ $why }), dus er is niets veranderd. Zorg dat sonostune zijn instellingenmap mag lezen en probeer het opnieuw.
+
+# { $why } is the reason from the computer.
+alarm-edit-rules-unreadable = Kon de regels niet lezen ({ $why }), dus er is niets veranderd: deze wekker gaat misschien ook af in andere kamers, en hun groepering zou op de oude tijd blijven staan. Zorg dat sonostune zijn instellingenmap mag lezen en probeer het opnieuw.
+
+# { $why } is the reason from the computer.
+alarm-edit-not-kept = Er is niets veranderd, omdat sonostune de zachte start of de groepering niet kon bewaren ({ $why }). Zorg dat sonostune naar zijn instellingenmap mag schrijven en probeer het opnieuw.
+
+# Said when another sonostune held a list for too long.
+alarm-edit-busy = Er is niets veranderd, omdat een ander exemplaar van sonostune net dezelfde lijst aanpaste. Wacht even en probeer het opnieuw.
+
+# { $id } is the number of an alarm. { $command } is a command, shown as it is.
+alarm-edit-unsure = De speaker antwoordde niet, dus we weten niet of hij de aanpassing van wekker { $id } heeft overgenomen. Kijk met: { $command } Doe daarna dezelfde aanpassing opnieuw: dat zet ook de zachte start en de andere kamers goed.
+
+# { $id } is the number of an alarm. { $why } is the reason from the computer. { $command } is a command, shown as it is.
+alarm-edit-out-of-step = De zachte start of de groepering van wekker { $id } kon niet worden teruggezet zoals hij was ({ $why }), dus ze kloppen misschien niet met de wekker. Doe dezelfde aanpassing opnieuw als de speaker antwoordt, dan komt het goed, of kijk met: { $command }
+
+# Said when the speaker answers no to a snooze.
+alarm-snooze-cant = De speaker zei nee tegen het sluimeren. Om de wekker stil te krijgen, zet je de speaker op pauze of voer je sonostune pause uit.
+
+# { $room } is the room that was asked.
+alarm-snooze-nothing = Er gaat nu in { $room } geen wekker af, dus er is niets om te laten sluimeren.
+
+# { $id } is the number of an alarm. { $time } is when it rings. { $length } is how long the snooze lasts, like 10 min.
+alarm-snooze-done = Wekker { $id } ({ $time }) sluimert { $length }.
+
+# { $length } is how long the snooze lasts, like 10 min.
+alarm-snooze-done-unknown = De wekker die afging sluimert { $length }.
+
+# { $at } is a time on the speaker's own clock, like 07:19.
+alarm-snooze-again = Hij gaat weer af om ongeveer { $at }, volgens de eigen klok van de speaker.
+
+# { $start } is the volume a soft alarm starts at.
+alarm-snooze-soft = Dit is een zachte wekker: hij komt misschien terug op zijn beginvolume, { $start }, en klimt niet opnieuw, want het klimmen volgt alleen op het eerste afgaan. Zet hem zelf harder als dat nodig is.
+
+# { $rooms } are the rooms that ring with the alarm.
+alarm-snooze-with = { $rooms } deden mee met deze wekker. Ze blijven erbij tot de tijd is verstreken die de wekker mag afgaan. Gaat hij na die tijd weer af, dan alleen in deze kamer.
+
+# Window, Alarms: the button that opens the form to change an alarm.
+window-alarm-edit = aanpassen
+
+# Window, Alarms: what the edit button of an alarm does.
+window-alarm-edit-tip = Pas de tijd, dagen, muziek of kamers van deze wekker aan.
+
+# Window, Alarms: the heading of the form while an alarm is being changed. { $alarm } is its time and days.
+window-alarm-editing = wekker van { $alarm } aanpassen
+
+# Window, Alarms: the button that writes the changes to the alarm.
+window-alarm-save = wijzigingen opslaan
+
+# Window, Alarms: what the save button does.
+window-alarm-save-tip = Past deze wekker aan op de speaker. Alles wat je niet veranderde blijft zoals het was.
+
+# Window, Alarms: the button that closes the form without changing the alarm.
+window-alarm-cancel = annuleren
+
+# Window, Alarms: a choice that keeps what the alarm has now, in a menu of days or music. { $what } says what that is.
+window-alarm-keep = zoals nu: { $what }
+
+# Window, Alarms: said under the form when the alarm plays something that is not the chime or one of the favourites.
+window-alarm-keep-note = Deze wekker speelt iets wat geen van je favorieten is. Het blijft zoals het is, tenzij je iets anders kiest.
+
+# Window, Alarms: the button for the alarm that rings now. { $time } is how long, like 10 min.
+window-alarm-snooze = sluimer { $time }
+
+# Window, Alarms: what the snooze button does.
+window-alarm-snooze-tip = Maakt de wekker die afgaat stil en laat hem na een tijdje weer afgaan.
+
+# Window, Alarms: said for the alarm that rings now.
+window-alarm-ringing = gaat nu af
+
+# Window, Alarms: what a screen reader says for the edit button of an alarm. { $time } is the alarm's time.
+window-alarm-edit-about = Pas de wekker van { $time } aan

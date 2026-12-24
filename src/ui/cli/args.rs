@@ -785,6 +785,48 @@ pub(super) enum AlarmCmd {
         #[arg(long, value_name = "ROOMS", num_args = 1..)]
         with: Vec<String>,
     },
+    /// Change an alarm: only what you name changes, the rest stays as the speaker has it, for example: alarm edit 14 07:45 --days weekdays
+    Edit {
+        /// The alarm's number (see: alarm list)
+        id: String,
+        /// The new time on the speaker's own clock, 24 hours: 07:30
+        time: Option<String>,
+        /// once, daily, weekdays, weekends, or days like mon,wed,fri
+        #[arg(long)]
+        days: Option<String>,
+        /// 1 to 100
+        #[arg(long, allow_negative_numbers = true)]
+        volume: Option<String>,
+        /// Play a Sonos favourite, by its number or its name (see: sonostune favourites), instead of what it plays now
+        #[arg(long, value_name = "FAVOURITE", conflicts_with = "chime")]
+        play: Option<String>,
+        /// Play the Sonos chime instead of what it plays now
+        #[arg(long)]
+        chime: bool,
+        /// How long the alarm plays before it stops, for example --length 45m
+        #[arg(long, value_name = "LENGTH")]
+        length: Option<String>,
+        /// Start quiet and climb to the volume over this long, for example --soft 10m (see: alarm add)
+        #[arg(long, value_name = "LENGTH", conflicts_with = "no_soft")]
+        soft: Option<String>,
+        /// Stop the soft start: the alarm rings at the volume it climbed to
+        #[arg(long)]
+        no_soft: bool,
+        /// Ring in these rooms too (replaces the rooms it has). Put it last, because it takes every word after it
+        #[arg(long, value_name = "ROOMS", num_args = 1.., conflicts_with = "no_with")]
+        with: Vec<String>,
+        /// Stop ringing in other rooms
+        #[arg(long)]
+        no_with: bool,
+        /// Move the alarm to this room, by its name
+        #[arg(long = "in", value_name = "ROOM")]
+        in_room: Option<String>,
+    },
+    /// Snooze the alarm that rings in this room now, for 10 minutes or as long as you say: alarm snooze 5m
+    Snooze {
+        /// 1 minute to 1 hour, for example 10m
+        length: Option<String>,
+    },
     /// Keep sonostune open to bring soft alarms up from quiet when they ring (it stays running)
     Soft,
     /// Turn an alarm on (the number is in alarm list)
