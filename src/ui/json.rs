@@ -89,8 +89,9 @@ struct CheckSpeaker {
 
 #[derive(Serialize)]
 struct CheckLayout {
-    /// False when the speaker's map could not be read: `speakers` is then empty.
-    readable: bool,
+    /// "read" (`speakers` is filled in), "map_unreadable" (the speaker gave a map we cannot read) or "layout_not_read" (the room's
+    /// layout could not be read from the network just now, so nothing is known). `speakers` is empty unless "read".
+    state: &'static str,
     speakers: Vec<CheckPlace>,
     /// How it compares with a backup; null when no backup was given or it has nothing for this room.
     compared_with: Option<CheckCompared>,
@@ -101,8 +102,8 @@ struct CheckPlace {
     /// "front", "front-left", "front-right", "left-rear", "right-rear", "sub", "pair-left", "pair-right" or "unknown".
     job: &'static str,
     model: Option<String>,
-    /// False when the room's own map names it but the network does not show it now (off, unplugged or out of reach).
-    found: bool,
+    /// "answers", "silent" (the room lists it and it does not answer) or "not_listed" (the map names it, the room's layout does not).
+    status: &'static str,
 }
 
 #[derive(Serialize)]
@@ -173,16 +174,17 @@ struct Check {
 /// unit id, serial number, token or full address.
 fn check_layout(s: &crate::domain::check::SpeakerLine) -> Option<CheckLayout> {
     use crate::domain::channels::Layout;
-    let (readable, places) = match &s.layout {
+    let (state, places) = match &s.layout {
         Layout::Nothing => return None,
-        Layout::Unreadable => (false, Vec::new()),
-        Layout::Places(p) => (true, p.iter().map(|p| CheckPlace { job: p.job.key(), model: some(&p.model), found: p.found }).collect()),
+        Layout::Unreadable => ("map_unreadable", Vec::new()),
+        Layout::NotRead => ("layout_not_read", Vec::new()),
+        Layout::Places(p) => ("read", p.iter().map(|p| CheckPlace { job: p.job.key(), model: some(&p.model), status: p.presence.key() }).collect()),
     };
     let compared_with = s.compared.as_ref().map(|c| CheckCompared {
         backup_file: some(&c.file), backup_made: some(&c.when),
         differences: c.differences.iter().map(|d| CheckDifference { change: d.key(), job: d.jobs().0.key(), other_job: d.jobs().1.map(|j| j.key()) }).collect(),
     });
-    Some(CheckLayout { readable, speakers: places, compared_with })
+    Some(CheckLayout { state, speakers: places, compared_with })
 }
 
 pub fn check(r: &crate::domain::check::Report) -> String {

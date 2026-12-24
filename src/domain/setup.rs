@@ -434,12 +434,19 @@ pub fn track(before: Option<&Saved>, now: &Setup, at: u64, offset: i64) -> (Setu
 impl SetupReport {
     /// The lines for the report. Nothing to say when the setup is the same.
     pub fn lines(&self) -> Vec<String> {
+        self.lines_except(&[])
+    }
+
+    /// The same, without the changes of these (part, room): a sub or a surround that is gone and that another line of the report
+    /// says already. A note whose changes are all said that way is left out, and `--json` keeps all of them.
+    pub fn lines_except(&self, told: &[(Part, &str)]) -> Vec<String> {
         let mut out = match &self.state {
             SetupState::First => vec![msg!("check-setup-first")],
             SetupState::Same => Vec::new(),
             SetupState::Changed { when, changes } => {
-                let mut lines = vec![msg!("check-setup-changed", when = when.as_str())];
-                lines.extend(changes.iter().map(|c| format!("  * {}", c.text())));
+                let rest: Vec<&Change> = changes.iter().filter(|c| !(c.gone && told.iter().any(|(p, r)| *p == c.part && *r == c.room))).collect();
+                let mut lines = if rest.is_empty() { Vec::new() } else { vec![msg!("check-setup-changed", when = when.as_str())] };
+                lines.extend(rest.iter().map(|c| format!("  * {}", c.text())));
                 lines
             }
             SetupState::NotCompared { upnp_off, silent } => {

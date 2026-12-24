@@ -669,6 +669,16 @@ pub struct Described {
     pub software: String,
 }
 
+/// What one reading of a room's layout gives the system check about the speakers of the room.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mapped {
+    /// Who plays which job. `NotRead` when the layout could not be read at all.
+    pub channels: crate::domain::channels::Channels,
+    /// The units the layout lists with an address on this network (a sub, a rear, the other half of a pair): unit id and address.
+    /// A unit the map names that is not here is not listed.
+    pub listed: Vec<(String, String)>,
+}
+
 /// Looking at the speakers for "check my system". Read-only, and quiet: nothing here changes a speaker or plays a sound.
 pub trait Survey: Send + Sync {
     /// Search the network for Sonos speakers.
@@ -678,10 +688,10 @@ pub trait Survey: Send + Sync {
     /// How the speaker with id `unit` is set up with others, asked of the speaker at `address` (a control call).
     /// A speaker with UPnP switched off fails with `UpnpOff`.
     fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing>;
-    /// Which speaker does which job in the room whose main unit is `unit`, asked of the speaker at `address` (a read).
-    /// Nothing when it can't be told.
-    fn channels(&self, _address: &str, _unit: &str) -> crate::domain::channels::Channels {
-        crate::domain::channels::Channels::None
+    /// Which speaker does which job in the room whose main unit is `unit`, and where each unit of it is, from one reading of the
+    /// room layout asked of the speaker at `address` (a read). `Channels::NotRead` when the layout could not be read.
+    fn mapped(&self, _address: &str, _unit: &str) -> Mapped {
+        Mapped::default()
     }
     /// How the speaker at `address` is connected, when that can be told. Most of the time it can't be.
     fn link(&self, _address: &str) -> crate::domain::dropoff::Link {

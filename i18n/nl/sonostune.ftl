@@ -3432,8 +3432,12 @@ check-layout-heading = Wat elke speaker in deze kamer doet:
 check-layout-seat = { $title }: { $model }
 # { $title } is a label for one speaker's job. Said when the speaker did not tell its model.
 check-layout-no-model = { $title }: een Sonos-speaker
-# { $title } is a label for one speaker's job. Said when the room's own layout names this speaker but it does not answer on the network now. It may be off or unplugged.
-check-layout-missing = { $title }: nu niet gevonden. Kijk of de stekker erin zit en of de speaker op hetzelfde netwerk zit. Doe daarna de controle opnieuw.
+# { $title } is a label for one speaker's job. Said when the room's own map names this speaker but the room's layout does not list it. Something about the room changed, or the speaker was taken out of it.
+check-layout-missing = { $title }: nu niet gevonden. Kijk in de Sonos-app of hij nog bij deze kamer hoort en doe de controle dan opnieuw.
+# { $title } is a label for one speaker's job. Said when the room's layout lists this speaker with an address but it does not answer there. It may be off, unplugged or out of reach.
+check-layout-silent = { $title }: de kamer noemt hem, maar hij antwoordt niet. Kijk of hij aan staat en op hetzelfde netwerk zit als deze computer en doe de controle dan opnieuw.
+# Said when the room's layout could not be read from the network at that moment. Nothing is known about the speakers of the room.
+check-layout-not-read = Wat elke speaker in deze kamer doet, kon net niet worden gelezen, dus er wordt niets over gezegd. Doe de controle over een minuut opnieuw.
 # Said when the speaker's list of who plays what could not be understood.
 check-layout-unreadable = Wat elke speaker in deze kamer doet, kon niet worden gelezen. Doe de controle over een minuut opnieuw. Blijft het zo, kopieer dan dit rapport in je vraag om hulp.
 # { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00".

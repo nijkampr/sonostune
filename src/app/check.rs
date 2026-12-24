@@ -11,11 +11,11 @@
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::ports::{EventService, Events, Survey};
+use super::ports::{EventService, Events, Mapped, Survey};
 use super::upnp_off::is_off;
 use super::ports::Store;
 use crate::domain::backup::Backup;
-use crate::domain::channels::{self, Channels, Compared, Layout};
+use crate::domain::channels::{self, Channels, Compared, Layout, Unit};
 use crate::domain::check::{Control, Pairing, Reach, Report, SpeakerLine, Tried};
 use crate::domain::dropoff::Link;
 use crate::domain::setup::{self, Setup, SetupReport, SetupState};
@@ -34,6 +34,8 @@ struct Seen {
     partner: Option<String>,
     /// Who does which job in the room, by unit id. Used to fill the line's layout and then dropped: a unit id is never kept.
     channels: Channels,
+    /// The units the room's layout lists with an address: unit id and address.
+    listed: Vec<(String, String)>,
     line: SpeakerLine,
 }
 
@@ -67,9 +69,7 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
     let mut partners: Vec<Option<String>> = Vec::new();
     let mut units: Vec<String> = Vec::new();
     let mut halves: Vec<Half> = Vec::new();
-    let mut maps: Vec<Channels> = Vec::new();
-    // every unit the network shows (a room's main unit, a sub, a rear, the other half of a pair) and its model
-    let shown: Vec<(String, String)> = seen.iter().filter(|s| !s.unit.is_empty()).map(|s| (s.unit.clone(), s.line.model.clone())).collect();
+    let mut maps: Vec<(Channels, Vec<(String, String)>)> = Vec::new();
     for s in seen {
         if s.line.pairing.pair_half {
             halves.push(Half { unit: s.unit.clone(), link: s.line.link });
@@ -80,15 +80,40 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
         }
         units.push(s.unit);
         partners.push(s.partner);
-        maps.push(s.channels);
+        maps.push((s.channels, s.listed));
         speakers.push(s.line);
     }
-    for (s, map) in speakers.iter_mut().zip(&maps) {
-        s.layout = Layout::of(map, &|unit| shown.iter().find(|(u, _)| u == unit).map(|(_, model)| model.clone()));
+    // every unit a map names is asked for its description at the address the room's layout gives it, all at the same time:
+    // a sub or a rear does not come up in the search, so whether the search saw it does not matter
+    let asked: Vec<Vec<(String, Unit)>> = std::thread::scope(|scope| {
+        let workers: Vec<Vec<_>> = maps
+            .iter()
+            .zip(&units)
+            .zip(&speakers)
+            .map(|((map, main), s)| {
+                let seats = if s.control == Control::Answers { map.0.seats() } else { &[] };
+                seats.iter().filter(|seat| &seat.unit != main).map(|seat| {
+                    let address = map.1.iter().find(|(u, _)| *u == seat.unit).map(|(_, a)| a.as_str());
+                    (seat.unit.clone(), address.map(|a| scope.spawn(move || answers(survey, a))))
+                }).collect()
+            })
+            .collect();
+        workers.into_iter().map(|room| room.into_iter().map(|(unit, w)| (unit, match w { None => Unit::NotListed, Some(w) => w.join().unwrap_or(Unit::Silent) })).collect()).collect()
+    });
+    for (((s, (map, _)), main), asked) in speakers.iter_mut().zip(&maps).zip(&units).zip(&asked) {
+        s.layout = Layout::of(map, &|unit| {
+            if unit == main {
+                return Unit::Answers { model: s.model.clone() };
+            }
+            match asked.iter().find(|(u, _)| u == unit) {
+                Some((_, state)) => state.clone(),
+                None => Unit::NotListed,
+            }
+        });
         let kept = against.filter(|_| s.control == Control::Answers && !s.unit_key.0.is_empty());
         let then = kept.and_then(|a| a.backup.rooms.iter().find(|r| setup::unit_key(&r.id) == s.unit_key.0).map(|r| (a, &r.layout))).filter(|(_, then)| !then.is_empty());
         // a layout that could not be read is not compared: it says so already
-        if let (Some((a, then)), false) = (then, matches!(map, Channels::Unreadable)) {
+        if let (Some((a, then)), false) = (then, matches!(map, Channels::Unreadable | Channels::NotRead)) {
             s.compared = Some(Compared::new(a.backup.created, a.offset, a.file, channels::compare(map.seats(), then)));
         }
     }
@@ -131,7 +156,7 @@ fn track_setup(speakers: &[SpeakerLine], store: &dyn Store, now: u64, offset: i6
 }
 
 fn silent(address: &str) -> Seen {
-    Seen { unit: String::new(), satellite: false, partner: None, channels: Channels::None, line: SpeakerLine::new("", "", "", address, Control::NoAnswer, Reach::NotChecked, &Pairing::default()) }
+    Seen { unit: String::new(), satellite: false, partner: None, channels: Channels::None, listed: Vec::new(), line: SpeakerLine::new("", "", "", address, Control::NoAnswer, Reach::NotChecked, &Pairing::default()) }
 }
 
 fn look(survey: &dyn Survey, events: EventsFor, address: &str, reach_wait: Duration) -> Seen {
@@ -150,8 +175,17 @@ fn look(survey: &dyn Survey, events: EventsFor, address: &str, reach_wait: Durat
         line.link = survey.link(address);
         line.signal = if line.link == Link::Wifi { survey.signal(address) } else { None };
     }
-    let channels = if control == Control::Answers { survey.channels(address, &about.unit) } else { Channels::None };
-    Seen { unit: about.unit, satellite: pairing.satellite, partner: pairing.pair_partner, channels, line }
+    let mapped = if control == Control::Answers { survey.mapped(address, &about.unit) } else { Mapped::default() };
+    Seen { unit: about.unit, satellite: pairing.satellite, partner: pairing.pair_partner, channels: mapped.channels, listed: mapped.listed, line }
+}
+
+/// Does the unit at `address`, which the room's layout lists, answer? It is asked once more before it is said to be silent: one
+/// slow answer is not a speaker that is gone.
+fn answers(survey: &dyn Survey, address: &str) -> Unit {
+    match survey.describe(address).or_else(|_| survey.describe(address)) {
+        Ok(about) => Unit::Answers { model: about.model },
+        Err(_) => Unit::Silent,
+    }
 }
 
 /// Ask for a notice and see whether one comes. The subscription is let go of on every way out.

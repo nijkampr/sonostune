@@ -3251,13 +3251,23 @@ pub struct FakeSurvey {
     pub signals: BTreeMap<String, crate::domain::check::Signal>,
     /// Which speaker does which job in the room of each main unit (by address). A speaker not in the list gives no map.
     pub channels: BTreeMap<String, crate::domain::channels::Channels>,
+    /// The units the room layout lists with an address (unit id, address), like a real layout lists a sub or a rear. They
+    /// need not be in the search: a real sub or rear does not answer a search.
+    pub listed: Vec<(String, String)>,
+    /// How many of the next descriptions asked of an address fail first (a speaker that is slow to answer).
+    pub describe_fails: std::sync::Mutex<BTreeMap<String, u32>>,
 }
 
 impl FakeSurvey {
     /// A search that finds these speakers, from one connection.
     pub fn with(units: Vec<FakeUnit>) -> Self {
         let addresses = units.iter().map(|u| u.address.clone()).collect();
-        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new(), channels: BTreeMap::new() }
+        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new(), channels: BTreeMap::new(), listed: Vec::new(), describe_fails: Default::default() }
+    }
+
+    /// The addresses the search finds.
+    pub fn search_addresses(&self) -> Vec<String> {
+        self.searched.addresses.clone()
     }
 
     fn failure(&self, address: &str) -> Box<dyn std::error::Error + Send + Sync> {
@@ -3270,6 +3280,10 @@ impl Survey for FakeSurvey {
         self.searched.clone()
     }
     fn describe(&self, address: &str) -> R<Described> {
+        if let Some(n) = self.describe_fails.lock().unwrap().get_mut(address).filter(|n| **n > 0) {
+            *n -= 1;
+            return Err(self.failure(address));
+        }
         self.units.iter().find(|u| u.address == address).and_then(|u| u.described.clone()).ok_or_else(|| self.failure(address))
     }
     fn link(&self, address: &str) -> crate::domain::dropoff::Link {
@@ -3278,8 +3292,8 @@ impl Survey for FakeSurvey {
     fn signal(&self, address: &str) -> Option<crate::domain::check::Signal> {
         self.signals.get(address).copied()
     }
-    fn channels(&self, address: &str, _unit: &str) -> crate::domain::channels::Channels {
-        self.channels.get(address).cloned().unwrap_or_default()
+    fn mapped(&self, address: &str, _unit: &str) -> super::ports::Mapped {
+        super::ports::Mapped { channels: self.channels.get(address).cloned().unwrap_or_default(), listed: self.listed.clone() }
     }
     fn pairing(&self, address: &str, _unit: &str) -> R<crate::domain::check::Pairing> {
         match self.units.iter().find(|u| u.address == address).map(|u| &u.pairing) {

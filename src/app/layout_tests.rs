@@ -31,6 +31,9 @@ fn house(map: &str, parts: &[(&str, &str)]) -> FakeSurvey {
         units.push(FakeUnit { address: format!("192.168.1.{}", 51 + i), described: described(id, "Living Room", model), pairing: FakePairing::Answers(Pairing { satellite: true, ..Pairing::default() }) });
     }
     let mut survey = FakeSurvey::with(units);
+    // like a real room: the search finds the main unit only, and the layout lists the others with an address
+    survey.searched.addresses = vec!["192.168.1.50".into()];
+    survey.listed = parts.iter().enumerate().map(|(i, (id, _))| (id.to_string(), format!("192.168.1.{}", 51 + i))).collect();
     survey.channels.insert("192.168.1.50".into(), Channels::read(Some(map)));
     survey
 }
@@ -122,7 +125,7 @@ fn a_map_that_cannot_be_read_says_so_and_never_shows_a_layout() {
     assert!(text.contains("    What each speaker does in this room could not be read. Run the check again in a minute."), "{text}");
     assert!(!text.contains("Front speaker") && !text.contains("Sub:"), "{text}");
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
-    assert_eq!((v["speakers"][0]["layout"]["readable"].as_bool(), v["speakers"][0]["layout"]["speakers"].as_array().map(Vec::len)), (Some(false), Some(0)));
+    assert_eq!((v["speakers"][0]["layout"]["state"].as_str(), v["speakers"][0]["layout"]["speakers"].as_array().map(Vec::len)), (Some("map_unreadable"), Some(0)));
 }
 
 #[test]
@@ -135,13 +138,13 @@ fn a_channel_we_do_not_know_is_a_job_we_do_not_know() {
 #[test]
 fn a_speaker_the_map_names_but_the_network_does_not_show_is_not_found_now_and_never_removed() {
     let text = run(&house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One")]), None).text();
-    assert!(text.contains("      Right rear speaker: not found now. Check that it is plugged in and on the same network, then run the check again.\n"), "{text}");
+    assert!(text.contains("      Right rear speaker: not found now. Check that it is still part of this room in the Sonos app, then run the check again.\n"), "{text}");
     assert!(text.contains("      Left rear speaker: Sonos One\n"), "{text}");
     assert!(!text.contains("Compared with") && !text.contains("not part of"), "no backup, nothing is said to be removed: {text}");
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&run(&house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One")]), None))).unwrap();
     let seats = v["speakers"][0]["layout"]["speakers"].as_array().unwrap();
     let missing = seats.iter().find(|s| s["job"] == "right-rear").unwrap();
-    assert_eq!((missing["found"].as_bool(), missing["model"].is_null()), (Some(false), true));
+    assert_eq!((missing["status"].as_str(), missing["model"].is_null()), (Some("not_listed"), true));
 }
 
 #[test]
@@ -168,9 +171,13 @@ fn one_that_was_in_the_backup_and_is_not_in_the_layout_now_is_gone() {
     let same = house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One"), (RR, "Sonos One")]);
     let text = run(&same, Some(&Against { backup: &backup, file: None, offset: 0 })).text();
     assert!(text.contains("    The speakers do the same jobs as in your backup from 2025-12-08 09:43:20.\n"), "{text}");
-    // a speaker that is only off is "not found now" and is not "gone": the map still has it
-    let off = house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One")]);
+    // a speaker that is only off does not answer and is not "gone": the map still has it
+    let mut off = house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One"), (RR, "Sonos One")]);
+    off.units[3].described = None;
     let text = run(&off, Some(&Against { backup: &backup, file: None, offset: 0 })).text();
+    assert!(text.contains("does not answer") && text.contains("The speakers do the same jobs") && !text.contains("not part of it now"), "{text}");
+    // a speaker the layout does not list is not found now, and not gone either while the map has it
+    let text = run(&house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One")]), Some(&Against { backup: &backup, file: None, offset: 0 })).text();
     assert!(text.contains("not found now") && text.contains("The speakers do the same jobs") && !text.contains("not part of it now"), "{text}");
 }
 
@@ -351,4 +358,118 @@ fn one_unit_that_plays_both_rears_has_its_own_job_and_the_surround_controls_stay
     let text = run(&house(amp, &[(LR, "Sonos Amp")]), None).text();
     assert!(text.contains("Rear speakers, left and right: Sonos Amp"), "{text}");
     assert!(!text.contains("A job sonostune doesn't know"), "{text}");
+}
+
+/// The address `house` gives the part number `n` (counted from 0).
+fn part(n: usize) -> String {
+    format!("192.168.1.{}", 51 + n)
+}
+
+#[test]
+fn units_the_search_did_not_find_are_asked_at_the_address_the_layout_gives_and_each_outcome_has_its_words() {
+    let parts = [(SUB, "Sonos Sub"), (LR, "Sonos Era 300"), (RR, "Sonos Era 300")];
+    // they answer, though the search never saw them
+    let survey = house(FULL, &parts);
+    assert_eq!(survey.search_addresses(), ["192.168.1.50"]);
+    let text = run(&survey, None).text();
+    assert!(text.contains("      Sub: Sonos Sub
+") && text.contains("      Left rear speaker: Sonos Era 300
+") && text.contains("      Right rear speaker: Sonos Era 300
+"), "{text}");
+    assert!(!text.contains("not found now") && !text.contains("does not answer"), "{text}");
+    // listed with an address but silent: said so, with what to do, and not "not found"
+    let mut silent = house(FULL, &parts);
+    silent.units[1].described = None;
+    let text = run(&silent, None).text();
+    assert!(text.contains("      Sub: the room lists it, but it does not answer. Check that it is plugged in and on the same network as this computer, then run the check again.\n"), "{text}");
+    assert!(!text.contains("not found now"), "{text}");
+    // named by the map and not listed by the layout
+    let text = run(&house(FULL, &parts[..2]), None).text();
+    assert!(text.contains("      Right rear speaker: not found now."), "{text}");
+    assert!(text.contains("Sub: Sonos Sub") && !text.contains("does not answer"), "{text}");
+    // the three are told apart in the JSON, with no bool that lumps two of them
+    let mut both = house(FULL, &parts[..2]);
+    both.units[1].described = None;
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&run(&both, None))).unwrap();
+    let status = |job: &str| v["speakers"][0]["layout"]["speakers"].as_array().unwrap().iter().find(|s| s["job"] == job).unwrap()["status"].as_str().unwrap().to_string();
+    assert_eq!((status("front").as_str(), status("sub").as_str(), status("right-rear").as_str(), status("left-rear").as_str()), ("answers", "silent", "not_listed", "answers"));
+    assert!(v["speakers"][0]["layout"]["speakers"][0].get("found").is_none());
+    // nothing sent anywhere: the rest of the report has no address of those units
+    assert!(!text.contains(&part(0)), "{text}");
+}
+
+#[test]
+fn one_slow_answer_is_asked_again_before_the_unit_is_called_silent() {
+    let parts = [(SUB, "Sonos Sub"), (LR, "Sonos Era 300"), (RR, "Sonos Era 300")];
+    let slow = house(FULL, &parts);
+    slow.describe_fails.lock().unwrap().insert(part(0), 1);
+    let text = run(&slow, None).text();
+    assert!(text.contains("Sub: Sonos Sub") && !text.contains("does not answer"), "{text}");
+    // twice in a row is a unit that does not answer
+    let gone = house(FULL, &parts);
+    gone.describe_fails.lock().unwrap().insert(part(0), 2);
+    let text = run(&gone, None).text();
+    assert!(text.contains("Sub: the room lists it, but it does not answer."), "{text}");
+}
+
+#[test]
+fn a_layout_that_could_not_be_read_claims_nothing_about_any_speaker_and_is_told_apart_from_a_speaker_on_its_own() {
+    let mut survey = house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos Era 300"), (RR, "Sonos Era 300")]);
+    survey.channels.insert("192.168.1.50".into(), Channels::NotRead);
+    let r = run(&survey, Some(&Against { backup: &backup_of(FULL), file: Some("house.txt"), offset: 0 }));
+    let text = r.text();
+    assert!(text.contains("    What each speaker does in this room could not be read just now, so nothing is said about it. Run the check again in a minute.\n"), "{text}");
+    for claim in ["Sub:", "not found now", "does not answer", "Compared with", "do the same jobs"] {
+        assert!(!text.contains(claim), "{claim} in {text}");
+    }
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+    assert_eq!(v["speakers"][0]["layout"]["state"], "layout_not_read");
+    assert!(v["speakers"][0]["layout"]["speakers"].as_array().unwrap().is_empty() && v["speakers"][0]["layout"]["compared_with"].is_null());
+    // a speaker that gives no map is still a speaker on its own: no layout at all
+    let mut alone = house("", &[]);
+    alone.channels.insert("192.168.1.50".into(), Channels::None);
+    assert!(run(&alone, None).text().find("What each speaker does").is_none());
+}
+
+/// The check, and the note of the setup kept from the check before, for the same room.
+fn with_note(survey: &FakeSurvey, store: &MemStore, now: u64, against: Option<&Against>) -> String {
+    let events = FakeEvents::new(Duration::from_secs(60));
+    super::check::check_setup_against(survey, &move |_| Box::new(events.clone()), Duration::from_millis(20), store, now, 0, against).text()
+}
+
+#[test]
+fn the_setup_note_and_the_layout_do_not_say_the_same_thing_twice_when_both_rears_are_gone() {
+    let parts = [(SUB, "Sonos Sub"), (LR, "Sonos Era 300"), (RR, "Sonos Era 300")];
+    let store = MemStore::default();
+    with_note(&house(FULL, &parts), &store, 1_765_000_000, None);
+    let without_rears = house("RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW", &parts[..1]);
+    // without a backup the note is the one that says it
+    let kept = MemStore::default();
+    with_note(&house(FULL, &parts), &kept, 1_765_000_000, None);
+    let text = with_note(&without_rears, &kept, 1_765_100_000, None);
+    assert!(text.contains("The surround speakers of Living Room are gone. Check that they are plugged in and on."), "{text}");
+    // with a backup the layout names which ones, and the note leaves them out: one voice, one piece of advice
+    let backup = backup_of(FULL);
+    let text = with_note(&without_rears, &store, 1_765_100_000, Some(&Against { backup: &backup, file: Some("sonostune-backup.txt"), offset: 0 }));
+    assert!(text.contains("Left rear speaker: it was part of this room in the backup.") && text.contains("Right rear speaker: it was part of this room in the backup."), "{text}");
+    assert!(!text.contains("surround speakers of Living Room are gone") && !text.contains("Your setup has changed"), "{text}");
+    // a change the layout does not say stays in the note: the sub going as well, for a room whose backup has no layout
+    let mut no_layout = backup_of(FULL);
+    no_layout.rooms[0].layout.clear();
+    let again = MemStore::default();
+    with_note(&house(FULL, &parts), &again, 1_765_000_000, None);
+    let text = with_note(&without_rears, &again, 1_765_100_000, Some(&Against { backup: &no_layout, file: None, offset: 0 }));
+    assert!(text.contains("The surround speakers of Living Room are gone."), "{text}");
+}
+
+#[test]
+fn a_rear_that_is_listed_but_silent_changes_nothing_in_the_note() {
+    let parts = [(SUB, "Sonos Sub"), (LR, "Sonos Era 300"), (RR, "Sonos Era 300")];
+    let store = MemStore::default();
+    with_note(&house(FULL, &parts), &store, 1_765_000_000, None);
+    let mut silent = house(FULL, &parts);
+    silent.units[3].described = None;
+    let text = with_note(&silent, &store, 1_765_100_000, None);
+    assert!(text.contains("Right rear speaker: the room lists it, but it does not answer."), "{text}");
+    assert!(!text.contains("Your setup has changed") && !text.contains("are gone"), "{text}");
 }

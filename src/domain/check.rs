@@ -13,7 +13,7 @@ use std::net::Ipv4Addr;
 use super::channels::{self, Compared, Layout};
 use super::dropoff::Link;
 use super::now::clean_text;
-use super::setup::SetupReport;
+use super::setup::{self, SetupReport};
 use crate::i18n::{list_and, list_comma, msg};
 
 /// An address with its last part hidden: `192.168.1.49` and `192.168.1.49:1400` both give `192.168.1.x`. Anything that
@@ -379,7 +379,9 @@ impl Report {
             }
         }
         if let Some(setup) = &self.setup {
-            let lines = setup.lines();
+            // a Sub or a rear that the room's layout line says is gone is not said again by the setup note
+            let told: Vec<(setup::Part, &str)> = self.speakers.iter().flat_map(|s| s.compared.iter().flat_map(|c| c.differences.iter()).filter_map(|d| d.told_in_the_note()).map(|p| (p, s.room.as_str()))).collect();
+            let lines = setup.lines_except(&told);
             if !lines.is_empty() {
                 out.push(String::new());
                 out.extend(lines);

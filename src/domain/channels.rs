@@ -142,6 +142,9 @@ pub enum Channels {
     None,
     /// The speaker gives a map that cannot be read.
     Unreadable,
+    /// The room's layout could not be read from the network just now, so we do not know whether there is a map. This is not
+    /// "a speaker on its own": nothing is said about the room's speakers.
+    NotRead,
     Map(Vec<Seat>),
 }
 
@@ -175,14 +178,43 @@ impl Channels {
     }
 }
 
+/// What the network says about a speaker the map names. Three different things, never lumped into one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    /// It answers.
+    Answers,
+    /// The room's layout lists it, with an address, but it does not answer there (off, unplugged, or out of reach).
+    Silent,
+    /// The map names it but the room's layout does not list it.
+    NotListed,
+}
+
+impl Presence {
+    /// The word in the JSON. Fixed, never translated.
+    pub fn key(self) -> &'static str {
+        match self {
+            Presence::Answers => "answers",
+            Presence::Silent => "silent",
+            Presence::NotListed => "not_listed",
+        }
+    }
+}
+
+/// What the check found out about one unit the map names: its model when it answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unit {
+    Answers { model: String },
+    Silent,
+    NotListed,
+}
+
 /// One speaker of a room, as it is shown: the job, the model when the speaker told us, and whether it answers now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub job: Job,
     /// Cleaned like every name in the report. Empty when we do not know it.
     pub model: String,
-    /// False when the map names it but the network does not show it now.
-    pub found: bool,
+    pub presence: Presence,
 }
 
 /// What each speaker of a room does, ready to show.
@@ -192,21 +224,25 @@ pub enum Layout {
     #[default]
     Nothing,
     Unreadable,
+    /// The room's layout could not be read from the network just now.
+    NotRead,
     Places(Vec<Place>),
 }
 
 impl Layout {
-    /// The layout of a room from its map. `model_of` gives the model of a unit the network shows, None for one it does not.
-    pub fn of(channels: &Channels, model_of: &dyn Fn(&str) -> Option<String>) -> Layout {
+    /// The layout of a room from its map. `unit_is` says what the network shows of each unit the map names.
+    pub fn of(channels: &Channels, unit_is: &dyn Fn(&str) -> Unit) -> Layout {
         match channels {
             Channels::None => Layout::Nothing,
             Channels::Unreadable => Layout::Unreadable,
+            Channels::NotRead => Layout::NotRead,
             Channels::Map(seats) => {
                 let mut places: Vec<Place> = seats
                     .iter()
-                    .map(|s| {
-                        let model = model_of(&s.unit);
-                        Place { job: s.job, found: model.is_some(), model: model.map(|m| scrub(&m)).unwrap_or_default() }
+                    .map(|s| match unit_is(&s.unit) {
+                        Unit::Answers { model } => Place { job: s.job, presence: Presence::Answers, model: scrub(&model) },
+                        Unit::Silent => Place { job: s.job, presence: Presence::Silent, model: String::new() },
+                        Unit::NotListed => Place { job: s.job, presence: Presence::NotListed, model: String::new() },
                     })
                     .collect();
                 places.sort_by_key(|p| p.job.rank());
@@ -219,8 +255,8 @@ impl Layout {
     fn worth_saying(&self) -> bool {
         match self {
             Layout::Nothing => false,
-            Layout::Unreadable => true,
-            Layout::Places(p) => p.len() > 1 || p.iter().any(|p| !p.found || p.job != Job::Front(Side::Both)),
+            Layout::Unreadable | Layout::NotRead => true,
+            Layout::Places(p) => p.len() > 1 || p.iter().any(|p| p.presence != Presence::Answers || p.job != Job::Front(Side::Both)),
         }
     }
 }
@@ -255,6 +291,16 @@ impl Difference {
             Difference::Gone(j) | Difference::Added(j) => (j, None),
             Difference::Swapped(a, b) => (a, Some(b)),
             Difference::Changed { was, now } => (was, Some(now)),
+        }
+    }
+
+    /// The part of the setup note that this difference already says, when it is a Sub or a rear that is gone: the layout line
+    /// says which backup it is compared with and what to do, so the note does not say it a second time.
+    pub fn told_in_the_note(self) -> Option<super::setup::Part> {
+        match self {
+            Difference::Gone(Job::Sub) => Some(super::setup::Part::Sub),
+            Difference::Gone(Job::LeftRear | Job::RightRear | Job::Rears) => Some(super::setup::Part::Surrounds),
+            _ => None,
         }
     }
 
@@ -333,14 +379,16 @@ pub fn lines(layout: &Layout, compared: Option<&Compared>) -> Vec<String> {
     match layout {
         Layout::Nothing => {}
         Layout::Unreadable => out.push(msg!("check-layout-unreadable")),
+        Layout::NotRead => out.push(msg!("check-layout-not-read")),
         Layout::Places(places) => {
             out.push(msg!("check-layout-heading"));
             for p in places {
                 let title = p.job.title();
-                out.push(format!("  {}", match (p.found, p.model.is_empty()) {
-                    (false, _) => msg!("check-layout-missing", title = title),
-                    (true, true) => msg!("check-layout-no-model", title = title),
-                    (true, false) => msg!("check-layout-seat", title = title, model = p.model.as_str()),
+                out.push(format!("  {}", match (p.presence, p.model.is_empty()) {
+                    (Presence::Silent, _) => msg!("check-layout-silent", title = title),
+                    (Presence::NotListed, _) => msg!("check-layout-missing", title = title),
+                    (Presence::Answers, true) => msg!("check-layout-no-model", title = title),
+                    (Presence::Answers, false) => msg!("check-layout-seat", title = title, model = p.model.as_str()),
                 }));
             }
         }
@@ -467,6 +515,27 @@ mod tests {
         assert_eq!(compare(&seats("A:RF,RF;B:LF,LF"), &seats("A:LF,LF;B:RF,RF")), [Difference::Swapped(Job::PairLeft, Job::PairRight)]);
         // a layout that is gone altogether
         assert_eq!(compare(&[], &seats("A:LF,LF;B:RF,RF")), [Difference::Gone(Job::PairLeft), Difference::Gone(Job::PairRight)]);
+    }
+
+    #[test]
+    fn a_unit_answers_or_is_silent_or_is_not_listed_and_a_layout_not_read_has_no_places() {
+        let map = Channels::read(Some(REAL));
+        let layout = Layout::of(&map, &|unit| match unit {
+            "RINCON_A" => Unit::Answers { model: "Sonos Arc Ultra".into() },
+            "RINCON_B" => Unit::Silent,
+            "RINCON_C" => Unit::NotListed,
+            _ => Unit::Answers { model: "Sonos Era 300".into() },
+        });
+        let Layout::Places(places) = layout else { panic!("places") };
+        assert_eq!(places.iter().map(|p| (p.job, p.presence)).collect::<Vec<_>>(), [(Job::Front(Side::Both), Presence::Answers), (Job::LeftRear, Presence::NotListed), (Job::RightRear, Presence::Answers), (Job::Sub, Presence::Silent)]);
+        assert!(places.iter().filter(|p| p.presence != Presence::Answers).all(|p| p.model.is_empty()));
+        assert_eq!([Presence::Answers, Presence::Silent, Presence::NotListed].map(Presence::key), ["answers", "silent", "not_listed"]);
+        // a layout that could not be read is not a speaker on its own, and says nothing about any speaker
+        assert_eq!(Layout::of(&Channels::NotRead, &|_| Unit::Silent), Layout::NotRead);
+        assert_eq!(Layout::of(&Channels::None, &|_| Unit::Silent), Layout::Nothing);
+        assert!(Channels::NotRead.seats().is_empty());
+        let lines = lines(&Layout::NotRead, None);
+        assert_eq!(lines.len(), 1);
     }
 
     #[test]

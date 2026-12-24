@@ -3433,8 +3433,12 @@ check-layout-heading = xx: What each speaker does in this room:
 check-layout-seat = xx: { $title }: { $model }
 # { $title } is a label for one speaker's job. Said when the speaker did not tell its model.
 check-layout-no-model = xx: { $title }: a Sonos speaker
-# { $title } is a label for one speaker's job. Said when the room's own layout names this speaker but it does not answer on the network now. It may be off or unplugged.
-check-layout-missing = xx: { $title }: not found now. Check that it is plugged in and on the same network, then run the check again.
+# { $title } is a label for one speaker's job. Said when the room's own map names this speaker but the room's layout does not list it. Something about the room changed, or the speaker was taken out of it.
+check-layout-missing = xx: { $title }: not found now. Check that it is still part of this room in the Sonos app, then run the check again.
+# { $title } is a label for one speaker's job. Said when the room's layout lists this speaker with an address but it does not answer there. It may be off, unplugged or out of reach.
+check-layout-silent = xx: { $title }: the room lists it, but it does not answer. Check that it is plugged in and on the same network as this computer, then run the check again.
+# Said when the room's layout could not be read from the network at that moment. Nothing is known about the speakers of the room.
+check-layout-not-read = xx: What each speaker does in this room could not be read just now, so nothing is said about it. Run the check again in a minute.
 # Said when the speaker's list of who plays what could not be understood.
 check-layout-unreadable = xx: What each speaker does in this room could not be read. Run the check again in a minute. If it stays like this, copy this report into your question for help.
 # { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00".
