@@ -62,8 +62,25 @@ impl Network for UpnpNetwork {
     }
 }
 
+/// How long the first search goes on after the first speaker answered: one answer gives the layout of its whole
+/// household, so there is no need to wait the full time for the rest.
+const FIRST_ANSWER_GRACE: Duration = Duration::from_millis(250);
+
 /// Every room's main player: an SSDP search, then the room layout from the first speaker that answers.
 fn search_rooms() -> R<Vec<Player>> {
+    // the quick way first: the layout from the speakers that answered first. Only a layout that lists rooms ends
+    // it; anything else goes on to the full search below, which waits for every speaker.
+    if let Ok(first) = ssdp_early(Duration::from_secs(2), FIRST_ANSWER_GRACE) {
+        let end = Instant::now() + ASK_ONE;
+        for addr in &first {
+            let Some(left) = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { break };
+            if let Ok(rooms) = rooms_within(addr, left) {
+                if !rooms.is_empty() {
+                    return Ok(rooms);
+                }
+            }
+        }
+    }
     let answered = ssdp(Duration::from_secs(2))?;
     let end = Instant::now() + ASK_BUDGET;
     let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero());
@@ -139,6 +156,12 @@ pub fn msearch(st: &str, wait: Duration) -> R<Vec<Answer>> {
 /// `msearch`, from each of `sources` (none: wherever the system sends it from) to `dest`. All the searches go out
 /// first and all the answers are collected in the one `wait`.
 pub fn msearch_to(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: SocketAddr) -> R<Vec<Answer>> {
+    msearch_until(st, wait, sources, dest, None)
+}
+
+/// `msearch_to`, but with `early`: once the answers so far hold a speaker, the search goes on for that long
+/// (so the other speakers on the first answers' heels are in) and then ends, before `wait` is over.
+pub fn msearch_until(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: SocketAddr, early: Option<Duration>) -> R<Vec<Answer>> {
     crate::adapters::demo::refuse()?;
     crate::adapters::demo::refuse_off_computer(&dest.ip().to_string())?;
     let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {st}\r\n\r\n");
@@ -165,13 +188,21 @@ pub fn msearch_to(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: SocketAd
     }
     let mut found = Vec::new();
     let mut buf = [0u8; 2048];
-    let deadline = Instant::now() + wait;
+    let mut deadline = Instant::now() + wait;
+    let mut shortened = false;
     while Instant::now() < deadline && found.len() < 256 {
         let mut any = false;
         for s in &socks {
-            while let Ok((n, src)) = s.recv_from(&mut buf) {
+            while found.len() < 256 && Instant::now() < deadline {
+                let Ok((n, src)) = s.recv_from(&mut buf) else { break };
                 any = true;
                 found.push(answer(&String::from_utf8_lossy(&buf[..n]), &src.ip().to_string()));
+            }
+        }
+        if let (Some(grace), false) = (early, shortened) {
+            if !sonos_addresses(&found).is_empty() {
+                shortened = true;
+                deadline = deadline.min(Instant::now() + grace);
             }
         }
         if !any {
@@ -288,6 +319,14 @@ pub fn vpn_looks_on(connections: &[(String, Ipv4Addr)]) -> bool {
 
 /// Addresses of the Sonos speakers that answer a search. Other UPnP devices
 /// (a TV, a light bridge) answer too and are left out.
+/// `ssdp`, ending `grace` after the first speaker answered.
+fn ssdp_early(wait: Duration, grace: Duration) -> R<Vec<String>> {
+    crate::adapters::demo::refuse()?;
+    let dest: SocketAddr = SSDP_GROUP.parse()?;
+    crate::adapters::demo::refuse_off_computer(&dest.ip().to_string())?;
+    Ok(sonos_addresses(&msearch_until("urn:schemas-upnp-org:device:ZonePlayer:1", wait, &local_ipv4s(), dest, Some(grace))?))
+}
+
 fn ssdp(wait: Duration) -> R<Vec<String>> {
     Ok(sonos_addresses(&msearch("urn:schemas-upnp-org:device:ZonePlayer:1", wait)?))
 }
@@ -862,6 +901,40 @@ mod tests {
         assert!(found.iter().all(|a| a.from == "127.0.0.1" && a.location.is_some()));
         let first = heard_by_speaker.recv_timeout(Duration::from_secs(1)).unwrap();
         assert!(first.starts_with("M-SEARCH") && first.contains("ST: urn:test"), "{first}");
+    }
+
+    #[test]
+    fn a_device_that_floods_us_with_answers_gets_no_more_than_the_cap_and_no_more_time() {
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let to = sock.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            if let Ok((_, from)) = sock.recv_from(&mut buf) {
+                for _ in 0..2000 {
+                    let _ = sock.send_to(b"HTTP/1.1 200 OK\r\nLOCATION: http://127.0.0.1:1400/x\r\n\r\n", from);
+                }
+            }
+        });
+        let t = Instant::now();
+        let found = msearch_to("urn:test", Duration::from_millis(500), &[Ipv4Addr::LOCALHOST], to).unwrap();
+        assert!(found.len() <= 256, "{} answers kept", found.len());
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_search_with_an_early_end_stops_soon_after_the_first_speaker_answered() {
+        let (to, _heard) = answers_searches("HTTP/1.1 200 OK\r\nSERVER: Sonos\r\nLOCATION: http://127.0.0.1:1400/x\r\n\r\n");
+        let t = Instant::now();
+        let found = msearch_until("urn:test", Duration::from_secs(2), &[Ipv4Addr::LOCALHOST], to, Some(Duration::from_millis(100))).unwrap();
+        assert!(!found.is_empty());
+        assert!(t.elapsed() < Duration::from_millis(1000), "{:?}", t.elapsed());
+        // something that is not a speaker does not end it early
+        let (to, _heard) = answers_searches("HTTP/1.1 200 OK\r\nSERVER: A printer\r\n\r\n");
+        let t = Instant::now();
+        let found = msearch_until("urn:test", Duration::from_millis(600), &[Ipv4Addr::LOCALHOST], to, Some(Duration::from_millis(50))).unwrap();
+        assert!(!found.is_empty());
+        assert!(t.elapsed() >= Duration::from_millis(550), "{:?}", t.elapsed());
     }
 
     #[test]
