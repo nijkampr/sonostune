@@ -7,11 +7,15 @@ use super::*;
 /// one, the usual file name in this folder is used when it is there and is a backup, and left alone when it is not.
 pub(super) fn run_check(backup: Option<&std::path::Path>) -> R<crate::domain::check::Report> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let backup = match backup {
-        Some(file) => Some(crate::ui::backup::read(file)?),
-        None => crate::ui::backup::read(std::path::Path::new(crate::app::backup::DEFAULT_FILE)).ok(),
+    // the file's own name, so the report says which backup it used (the default one is used without being asked for)
+    let (path, found) = match backup {
+        Some(file) => (file, Some(crate::ui::backup::read(file)?)),
+        None => (std::path::Path::new(crate::app::backup::DEFAULT_FILE), crate::ui::backup::read(std::path::Path::new(crate::app::backup::DEFAULT_FILE)).ok()),
     };
-    Ok(crate::app::check::check_setup_against(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT, &FileStore::open(), now, crate::adapters::clock::local_offset(), backup.as_ref()))
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let offset = crate::adapters::clock::local_offset();
+    let against = found.as_ref().map(|backup| crate::app::check::Against { backup, file: name.as_deref(), offset });
+    Ok(crate::app::check::check_setup_against(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT, &FileStore::open(), now, offset, against.as_ref()))
 }
 
 /// `check --watch`: look at every speaker every little while until Ctrl-C, and write down the ones that stop answering.

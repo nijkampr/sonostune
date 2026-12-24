@@ -13,7 +13,7 @@ use super::http::{get_within, is_local_address, soap_within, PORT, TOPOLOGY};
 use super::xml::{attr, elements, tag};
 use crate::app::ports::Network;
 use crate::app::upnp_off::{is_off, UpnpOff};
-use crate::domain::channels::{Channels, Job};
+use crate::domain::channels::Channels;
 use crate::domain::check::Pairing;
 use crate::domain::dropoff::Link;
 use crate::domain::now::clean_text;
@@ -393,9 +393,11 @@ pub fn rooms_in(layout: &str) -> Vec<Player> {
 /// None when the layout doesn't list that speaker.
 pub fn satellites(layout: &str, uuid: &str) -> Option<(bool, bool)> {
     let me = elements(layout, "ZoneGroupMember").into_iter().find(|m| attr(m, "UUID").as_deref() == Some(uuid))?;
-    let channels = Channels::read(channel_map(me).as_deref());
-    let has = |wanted: fn(Job) -> bool| channels.seats().iter().any(|s| wanted(s.job));
-    Some((has(|j| j == Job::Sub), has(|j| matches!(j, Job::LeftRear | Job::RightRear))))
+    // "RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR,LTR;RINCON_D:RR,RTR". This is a plain "which channels occur" and not the
+    // strict reading of `Channels`: whether a control is shown never depends on a map being tidy.
+    let map = channel_map(me).unwrap_or_default();
+    let chans: Vec<&str> = map.split(';').filter_map(|e| e.split_once(':')).flat_map(|(_, c)| c.split(',')).collect();
+    Some((chans.contains(&"SW"), chans.contains(&"LR") || chans.contains(&"RR")))
 }
 
 /// The map of who plays which channel, as the room's main unit gives it: "RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR;RINCON_D:RR".
@@ -506,7 +508,7 @@ pub fn pairing_in(layout: &str, uuid: &str) -> Pairing {
 /// The units of a map like "RINCON_A:LF,LF;RINCON_B:RF,RF;RINCON_S:SW" that hold the left or the right channel of a
 /// pair. A sub (or anything else) in the same map is left out.
 fn pair_units(map: &str) -> Vec<&str> {
-    map.split(';').filter_map(|e| e.split_once(':')).filter(|(_, roles)| matches!(Job::of_channels(roles), Job::PairLeft | Job::PairRight)).map(|(u, _)| u).collect()
+    map.split(';').filter_map(|e| e.split_once(':')).filter(|(_, roles)| matches!(*roles, "LF,LF" | "RF,RF")).map(|(u, _)| u).collect()
 }
 
 /// How the speaker at `address` is connected, from the room layout: a cable when the layout says the network cable
@@ -564,13 +566,14 @@ mod tests {
         assert_eq!(den.group, ["Kitchen"]);
     }
 
-    /// MADE UP: the room layout the way an Arc Ultra with a Sub 4 and two Era 300 rears reports itself.
+    /// MADE UP ids, REAL shape: the room layout the way an Arc Ultra with a Sub 4 and two Era 300 rears reports itself. The
+    /// rears have an upward channel each (LTR and RTR), and each satellite carries a map of its own.
     const ARC_ROOM: &str = r#"<ZoneGroupState><ZoneGroups>
 <ZoneGroup Coordinator="RINCON_ARC01400" ID="RINCON_ARC01400:1">
-<ZoneGroupMember UUID="RINCON_ARC01400" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Living Room" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_SUB01400:SW;RINCON_ERAL01400:LR;RINCON_ERAR01400:RR">
-<Satellite UUID="RINCON_SUB01400" Location="http://192.168.1.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
-<Satellite UUID="RINCON_ERAL01400" Location="http://192.168.1.51:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
-<Satellite UUID="RINCON_ERAR01400" Location="http://192.168.1.52:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+<ZoneGroupMember UUID="RINCON_ARC01400" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Living Room" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_SUB01400:SW;RINCON_ERAL01400:LR,LTR;RINCON_ERAR01400:RR,RTR">
+<Satellite UUID="RINCON_SUB01400" Location="http://192.168.1.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_SUB01400:SW"/>
+<Satellite UUID="RINCON_ERAL01400" Location="http://192.168.1.51:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_ERAL01400:LR,LTR"/>
+<Satellite UUID="RINCON_ERAR01400" Location="http://192.168.1.52:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1" HTSatChanMapSet="RINCON_ARC01400:LF,RF;RINCON_ERAR01400:RR,RTR"/>
 </ZoneGroupMember></ZoneGroup>
 <ZoneGroup Coordinator="RINCON_K01400" ID="RINCON_K01400:2"><ZoneGroupMember UUID="RINCON_K01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>
 </ZoneGroups></ZoneGroupState>"#;
@@ -590,6 +593,69 @@ mod tests {
         assert_eq!(channels_in(bad, "A"), Channels::Unreadable);
         assert_eq!(satellites(bad, "A"), Some((false, false)));
         assert_eq!(satellites(ARC_ROOM, "RINCON_ARC01400"), Some((true, true)));
+    }
+
+    /// Whether a control is shown (a sub, surrounds, a pair, a bonded speaker's role) must never depend on the new, strict reading
+    /// of a map. This keeps the answers main gave before the layout existed, and checks every one of them against the
+    /// current code over maps of every shape, among them the real one.
+    #[test]
+    fn what_decides_the_controls_answers_what_it_answered_before_the_layout_existed() {
+        fn old_satellites(map: &str) -> (bool, bool) {
+            let chans: Vec<&str> = map.split(';').filter_map(|e| e.split_once(':')).flat_map(|(_, c)| c.split(',')).collect();
+            (chans.contains(&"SW"), chans.contains(&"LR") || chans.contains(&"RR"))
+        }
+        fn old_role(channels: &str) -> Option<Role> {
+            let has = |c: &str| channels.split(',').any(|x| x.trim() == c);
+            if has("SW") { Some(Role::Sub) } else if has("LR") { Some(Role::LeftRear) } else if has("RR") { Some(Role::RightRear) } else if has("LF") && has("RF") { Some(Role::Main) } else if has("LF") { Some(Role::Left) } else if has("RF") { Some(Role::Right) } else { None }
+        }
+        fn old_pair_units(map: &str) -> Vec<&str> {
+            map.split(';').filter_map(|e| e.split_once(':')).filter(|(_, roles)| matches!(*roles, "LF,LF" | "RF,RF")).map(|(u, _)| u).collect()
+        }
+        let maps = [
+            // the real one, and what each satellite of it carries
+            "A:LF,RF;B:SW;C:LR,LTR;D:RR,RTR",
+            "A:LF,RF;B:SW",
+            "A:LF,RF;C:LR,LTR",
+            "A:LF,RF;D:RR,RTR",
+            // an Amp driving both rears, bare rears, a pair, a pair with a sub, a bar with a sub
+            "A:LF,RF;C:LR,RR",
+            "A:LF,RF;C:LR;D:RR",
+            "A:LF,LF;B:RF,RF",
+            "A:LF,LF;B:RF,RF;S:SW",
+            "A:LF,LF;B:RF,RF;S:SW,SW",
+            "A:LF,RF,SW",
+            "A:LF,RF;S:SW",
+            // channels we have no name for, a lone top channel, spaces
+            "A:LF,RF;B:XYZ",
+            "A:LF,RF;C:LR,XYZ;D:RR",
+            "A:LF,RF;C:LTR;D:RTR",
+            "A: LF , RF ;B: SW",
+            // an entry that cannot be read, a unit twice, a lower case name, an empty entry, an empty map
+            "A:LF,RF;nonsense;B:SW",
+            "A:LF,RF;B:SW;B:SW",
+            "A:LF,RF;B:SW;B:LR",
+            "A:lf,rf;B:sw",
+            "A:LF,RF;;B:",
+            ":",
+            "",
+        ];
+        for map in maps {
+            for attribute in ["HTSatChanMapSet", "ChannelMapSet"] {
+                let layout = format!(r#"<ZoneGroups><ZoneGroup Coordinator="A"><ZoneGroupMember UUID="A" ZoneName="Den" Location="http://192.168.1.49:1400/x" {attribute}="{map}"/></ZoneGroup></ZoneGroups>"#);
+                assert_eq!(satellites(&layout, "A"), Some(old_satellites(map)), "{attribute} {map:?}");
+                assert_eq!(satellites(&layout, "NOPE"), None);
+            }
+            assert_eq!(pair_units(map), old_pair_units(map), "{map:?}");
+            for (_, channels) in map.split(';').filter_map(|e| e.split_once(':')) {
+                assert_eq!(Role::of_channels(channels), old_role(channels), "{channels:?}");
+            }
+        }
+        // the roles of the bonded speakers, from the real layout and the same map with the rears as one unit
+        let roles = |layout: &str| bonded_in(layout, "RINCON_ARC01400").iter().map(|b| b.role).collect::<Vec<_>>();
+        assert_eq!(roles(ARC_ROOM), [Role::Sub, Role::LeftRear, Role::RightRear]);
+        let amp = ARC_ROOM.replace("RINCON_ERAL01400:LR,LTR;RINCON_ERAR01400:RR,RTR", "RINCON_ERAL01400:LR,RR");
+        assert_eq!(roles(&amp), [Role::Sub, Role::LeftRear]);
+        assert_eq!(satellites(&amp, "RINCON_ARC01400"), Some((true, true)));
     }
 
     #[test]

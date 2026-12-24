@@ -30,6 +30,8 @@ pub enum Job {
     Front(Side),
     LeftRear,
     RightRear,
+    /// One unit that plays both rear channels (an Amp that drives both rear speakers).
+    Rears,
     Sub,
     /// The left speaker of a stereo pair.
     PairLeft,
@@ -40,20 +42,41 @@ pub enum Job {
 }
 
 impl Job {
-    /// The job for the channels one unit has in the map ("LF,RF", "SW", "LR", "RR", "LF,LF", "RF,RF"). Anything else is `Unknown`.
+    /// The job for the channels one unit has in the map ("LF,RF", "SW", "LR,LTR", "RR,RTR", "LF,LF", "RF,RF", "LR,RR").
+    ///
+    /// Channel names seen on a real speaker (an Arc Ultra with a Sub 4 and two Era 300 rears): LF and RF (the front), SW (a
+    /// Sub), LR and RR (the rears) and LTR and RTR (the upward, top rear channels of an Era 300, which come with LR and RR).
+    /// Not seen by us, taken from older notes and other people's reports, and so only believed: LF,LF and RF,RF for the two
+    /// halves of a stereo pair, SW,SW, and LR,RR in one unit (an Amp that drives both rears).
+    ///
+    /// A channel we have no name for does not change a job that is clear without it ("LR,XYZ" is the left rear). Channels
+    /// that name no job, or that contradict each other ("LF,RF,SW": a front that is also a Sub), are `Unknown`. Case counts.
     pub fn of_channels(channels: &str) -> Job {
-        let mut list: Vec<&str> = channels.split(',').map(str::trim).collect();
-        list.sort_unstable();
-        match list.as_slice() {
-            ["SW"] | ["SW", "SW"] => Job::Sub,
-            ["LF", "RF"] => Job::Front(Side::Both),
-            ["LF"] => Job::Front(Side::Left),
-            ["RF"] => Job::Front(Side::Right),
-            ["LF", "LF"] => Job::PairLeft,
-            ["RF", "RF"] => Job::PairRight,
-            ["LR"] => Job::LeftRear,
-            ["RR"] => Job::RightRear,
-            _ => Job::Unknown,
+        let list: Vec<&str> = channels.split(',').map(str::trim).filter(|c| !c.is_empty()).collect();
+        let count = |name: &str| list.iter().filter(|c| **c == name).count();
+        let (sub, lf, rf, lr, rr) = (count("SW") > 0, count("LF"), count("RF"), count("LR") > 0, count("RR") > 0);
+        let front = lf > 0 || rf > 0;
+        let rear = lr || rr;
+        // a job comes from one group of channels only
+        if [sub, front, rear].iter().filter(|g| **g).count() != 1 {
+            return Job::Unknown;
+        }
+        if sub {
+            Job::Sub
+        } else if rear {
+            match (lr, rr) {
+                (true, true) => Job::Rears,
+                (true, false) => Job::LeftRear,
+                _ => Job::RightRear,
+            }
+        } else {
+            match (lf, rf) {
+                (_, 0) if lf >= 2 => Job::PairLeft,
+                (0, _) if rf >= 2 => Job::PairRight,
+                (_, 0) => Job::Front(Side::Left),
+                (0, _) => Job::Front(Side::Right),
+                _ => Job::Front(Side::Both),
+            }
         }
     }
 
@@ -65,6 +88,7 @@ impl Job {
             Job::Front(Side::Right) => "front-right",
             Job::LeftRear => "left-rear",
             Job::RightRear => "right-rear",
+            Job::Rears => "rears",
             Job::Sub => "sub",
             Job::PairLeft => "pair-left",
             Job::PairRight => "pair-right",
@@ -74,7 +98,7 @@ impl Job {
 
     /// The job for a word from a backup file. A word we do not know (from a newer version) is `Unknown`.
     pub fn from_key(key: &str) -> Job {
-        [Job::Front(Side::Both), Job::Front(Side::Left), Job::Front(Side::Right), Job::LeftRear, Job::RightRear, Job::Sub, Job::PairLeft, Job::PairRight]
+        [Job::Front(Side::Both), Job::Front(Side::Left), Job::Front(Side::Right), Job::LeftRear, Job::RightRear, Job::Rears, Job::Sub, Job::PairLeft, Job::PairRight]
             .into_iter()
             .find(|j| j.key() == key)
             .unwrap_or(Job::Unknown)
@@ -85,14 +109,19 @@ impl Job {
         msg!("layout-job", job = self.key())
     }
 
-    /// Where the job comes in the list: the front first, the Sub last.
+    /// Where the job comes in the list: the front first, left before right, the Sub last.
     fn rank(self) -> u8 {
         match self {
-            Job::Front(_) => 0,
-            Job::PairLeft | Job::PairRight => 1,
-            Job::LeftRear | Job::RightRear => 2,
-            Job::Sub => 3,
-            Job::Unknown => 4,
+            Job::Front(Side::Both) => 0,
+            Job::Front(Side::Left) => 1,
+            Job::Front(Side::Right) => 2,
+            Job::PairLeft => 3,
+            Job::PairRight => 4,
+            Job::LeftRear => 5,
+            Job::RightRear => 6,
+            Job::Rears => 7,
+            Job::Sub => 8,
+            Job::Unknown => 9,
         }
     }
 }
@@ -269,14 +298,27 @@ pub fn compare(now: &[Seat], then: &[Seat]) -> Vec<Difference> {
 /// The layout of a room compared with the one in a backup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Compared {
-    /// When the backup was made, as a date and time on this computer's clock.
+    /// When the backup was made, as a date and time on this computer's clock. Empty when the backup does not say.
     pub when: String,
+    /// The name of the backup file, without its folder, cleaned like every name in the report. Empty when we do not know it.
+    pub file: String,
     pub differences: Vec<Difference>,
 }
 
 impl Compared {
-    pub fn new(made: u64, offset: i64, differences: Vec<Difference>) -> Compared {
-        Compared { when: stamp(made, offset), differences }
+    pub fn new(made: u64, offset: i64, file: Option<&str>, differences: Vec<Difference>) -> Compared {
+        let when = if made == 0 { String::new() } else { stamp(made, offset) };
+        Compared { when, file: file.map(scrub).unwrap_or_default(), differences }
+    }
+
+    /// "your backup backup.txt from 2026-12-09 19:30:00", as much of it as we know.
+    fn source(&self) -> String {
+        match (self.file.is_empty(), self.when.is_empty()) {
+            (false, false) => msg!("check-layout-source-both", file = self.file.as_str(), when = self.when.as_str()),
+            (false, true) => msg!("check-layout-source-file", file = self.file.as_str()),
+            (true, false) => msg!("check-layout-source-when", when = self.when.as_str()),
+            (true, true) => msg!("check-layout-source-none"),
+        }
     }
 }
 
@@ -305,9 +347,9 @@ pub fn lines(layout: &Layout, compared: Option<&Compared>) -> Vec<String> {
     }
     if let Some(c) = compared {
         if c.differences.is_empty() {
-            out.push(msg!("check-layout-same", when = c.when.as_str()));
+            out.push(msg!("check-layout-same", source = c.source()));
         } else {
-            out.push(msg!("check-layout-compared", when = c.when.as_str()));
+            out.push(msg!("check-layout-compared", source = c.source()));
             out.extend(c.differences.iter().map(|d| format!("  {}", d.text())));
         }
     }
@@ -333,6 +375,9 @@ pub fn restore_note(room: &str, differences: &[Difference]) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// The map of a real Arc Ultra with a Sub 4 and two Era 300 rears, with made up ids.
+    const REAL: &str = "RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR,LTR;RINCON_D:RR,RTR";
+
     fn seats(map: &str) -> Vec<Seat> {
         Channels::read(Some(map)).seats().to_vec()
     }
@@ -348,11 +393,26 @@ mod tests {
             ("RF,RF", Job::PairRight),
             ("LR", Job::LeftRear),
             ("RR", Job::RightRear),
+            // the real rears of an Era 300 have an upward channel too
+            ("LR,LTR", Job::LeftRear),
+            ("RR,RTR", Job::RightRear),
+            ("LTR,LR", Job::LeftRear),
+            // one unit for both rears (an Amp)
+            ("LR,RR", Job::Rears),
+            ("RR,LR", Job::Rears),
+            // a channel we have no name for does not change a job that is clear without it
+            ("LR,XYZ", Job::LeftRear),
+            ("XYZ,RF,LF", Job::Front(Side::Both)),
+            ("SW,XYZ", Job::Sub),
             ("SW", Job::Sub),
+            ("SW,SW", Job::Sub),
             // not guessed: a bar that plays a rear too, a unit with two rears, a word we have never seen, nothing
             ("LF,RF,SW", Job::Unknown),
-            ("LR,RR", Job::Unknown),
+            ("LR,RR,LF", Job::Unknown),
+            ("LF,LR", Job::Unknown),
             ("HF", Job::Unknown),
+            ("LTR", Job::Unknown),
+            ("LF,RF,LF", Job::Front(Side::Both)),
             ("", Job::Unknown),
             ("lf,rf", Job::Unknown),
         ] {
@@ -362,8 +422,10 @@ mod tests {
 
     #[test]
     fn a_map_is_read_in_the_order_it_is_given() {
-        let s = seats("RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR;RINCON_D:RR");
+        let s = seats(REAL);
         assert_eq!(s.iter().map(|s| (s.unit.as_str(), s.job)).collect::<Vec<_>>(), [("RINCON_A", Job::Front(Side::Both)), ("RINCON_B", Job::Sub), ("RINCON_C", Job::LeftRear), ("RINCON_D", Job::RightRear)]);
+        // the same with bare rear channels
+        assert_eq!(seats("A:LF,RF;B:SW;C:LR;D:RR").iter().map(|s| s.job).collect::<Vec<_>>(), [Job::Front(Side::Both), Job::Sub, Job::LeftRear, Job::RightRear]);
         // two Subs, and a stereo pair with a Sub
         assert_eq!(seats("A:LF,RF;S1:SW;S2:SW").iter().filter(|s| s.job == Job::Sub).count(), 2);
         assert_eq!(seats("A:LF,LF;B:RF,RF;S:SW").iter().map(|s| s.job).collect::<Vec<_>>(), [Job::PairLeft, Job::PairRight, Job::Sub]);
@@ -386,7 +448,7 @@ mod tests {
 
     #[test]
     fn the_words_for_a_job_read_back() {
-        for job in [Job::Front(Side::Both), Job::Front(Side::Left), Job::Front(Side::Right), Job::LeftRear, Job::RightRear, Job::Sub, Job::PairLeft, Job::PairRight, Job::Unknown] {
+        for job in [Job::Front(Side::Both), Job::Front(Side::Left), Job::Front(Side::Right), Job::LeftRear, Job::RightRear, Job::Rears, Job::Sub, Job::PairLeft, Job::PairRight, Job::Unknown] {
             assert_eq!(Job::from_key(job.key()), job);
         }
         assert_eq!(Job::from_key("height"), Job::Unknown);

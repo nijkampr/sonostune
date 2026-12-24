@@ -107,8 +107,10 @@ struct CheckPlace {
 
 #[derive(Serialize)]
 struct CheckCompared {
-    /// When the backup was made, as local date and time.
-    backup_made: String,
+    /// The name of the backup file used, without its folder, or null.
+    backup_file: Option<String>,
+    /// When the backup was made, as local date and time, or null when the backup does not say.
+    backup_made: Option<String>,
     differences: Vec<CheckDifference>,
 }
 
@@ -177,7 +179,7 @@ fn check_layout(s: &crate::domain::check::SpeakerLine) -> Option<CheckLayout> {
         Layout::Places(p) => (true, p.iter().map(|p| CheckPlace { job: p.job.key(), model: some(&p.model), found: p.found }).collect()),
     };
     let compared_with = s.compared.as_ref().map(|c| CheckCompared {
-        backup_made: c.when.clone(),
+        backup_file: some(&c.file), backup_made: some(&c.when),
         differences: c.differences.iter().map(|d| CheckDifference { change: d.key(), job: d.jobs().0.key(), other_job: d.jobs().1.map(|j| j.key()) }).collect(),
     });
     Some(CheckLayout { readable, speakers: places, compared_with })

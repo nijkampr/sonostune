@@ -235,9 +235,10 @@ impl Fake {
 }
 
 /// The room layout the fake reports: itself as the main unit, with a sub and
-/// two surrounds as hidden satellites nested in it, the way a speaker lists them (or none).
+/// two surrounds as hidden satellites nested in it, the way a speaker lists them (or none). The map is the real one of an
+/// Arc Ultra with a Sub 4 and two Era 300 rears (made up ids): each Era 300 has an upward channel, LTR and RTR, as well.
 fn layout(addr: &str, satellites: bool) -> String {
-    let map = if satellites { r#" HTSatChanMapSet="RINCON_FAKE01400:LF,RF;RINCON_SUB:SW;RINCON_L:LR;RINCON_R:RR""# } else { "" };
+    let map = if satellites { r#" HTSatChanMapSet="RINCON_FAKE01400:LF,RF;RINCON_SUB:SW;RINCON_L:LR,LTR;RINCON_R:RR,RTR""# } else { "" };
     let sats = if satellites {
         r#"<Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_L" Location="http://192.0.2.51:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_R" Location="http://192.0.2.52:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/>"#
     } else {
@@ -4726,6 +4727,9 @@ mod system_check {
         fn pairing(&self, address: &str, unit: &str) -> sonostune::R<Pairing> {
             UpnpSurvey.pairing(address, unit)
         }
+        fn channels(&self, address: &str, unit: &str) -> sonostune::domain::channels::Channels {
+            UpnpSurvey.channels(address, unit)
+        }
     }
 
     fn events(address: &str) -> Box<dyn Events> {
@@ -4761,6 +4765,26 @@ mod system_check {
         assert_eq!(report.speakers.len(), 1, "the sub and the rears are not speakers of their own");
         let text = report.text();
         assert!(text.contains("Has a sub.") && text.contains("Has surround speakers."), "{text}");
+        assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    #[test]
+    fn the_check_says_which_unit_plays_which_channel_on_the_real_map_and_changes_nothing() {
+        let f = Fake::start();
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(200));
+        let text = report.text();
+        // the rears have an upward channel each: they are still a left and a right rear, and the surround line stays
+        assert!(text.contains("Has a sub.") && text.contains("Has surround speakers."), "{text}");
+        assert!(text.contains("What each speaker does in this room:"), "{text}");
+        for job in ["Front speaker, left and right: Made Up Bar", "Sub: ", "Left rear speaker: ", "Right rear speaker: "] {
+            assert!(text.contains(job), "{job} in {text}");
+        }
+        assert!(!text.contains("A job sonostune doesn't know"), "{text}");
+        // no unit id and no address of a satellite in what people share
+        assert!(!text.contains("RINCON") && !text.contains("192.0.2.5"), "{text}");
+        let v: serde_json::Value = serde_json::from_str(&sonostune::ui::json::check(&report)).unwrap();
+        let jobs: Vec<&str> = v["speakers"][0]["layout"]["speakers"].as_array().unwrap().iter().map(|s| s["job"].as_str().unwrap()).collect();
+        assert_eq!(jobs, ["front", "left-rear", "right-rear", "sub"]);
         assert_eq!(f.get("Volume"), "12", "nothing was changed");
     }
 

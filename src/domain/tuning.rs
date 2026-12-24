@@ -295,15 +295,21 @@ impl Role {
     /// The role a bonded speaker has from the channels the room layout gives it ("SW", "LR", "RR", "LF,LF", "RF,RF"),
     /// or None when it names none we know.
     pub fn of_channels(channels: &str) -> Option<Role> {
-        use super::channels::{Job, Side};
-        match Job::of_channels(channels) {
-            Job::Sub => Some(Role::Sub),
-            Job::LeftRear => Some(Role::LeftRear),
-            Job::RightRear => Some(Role::RightRear),
-            Job::Front(Side::Both) => Some(Role::Main),
-            Job::Front(Side::Left) | Job::PairLeft => Some(Role::Left),
-            Job::Front(Side::Right) | Job::PairRight => Some(Role::Right),
-            Job::Unknown => None,
+        let has = |c: &str| channels.split(',').any(|x| x.trim() == c);
+        if has("SW") {
+            Some(Role::Sub)
+        } else if has("LR") {
+            Some(Role::LeftRear)
+        } else if has("RR") {
+            Some(Role::RightRear)
+        } else if has("LF") && has("RF") {
+            Some(Role::Main)
+        } else if has("LF") {
+            Some(Role::Left)
+        } else if has("RF") {
+            Some(Role::Right)
+        } else {
+            None
         }
     }
 }

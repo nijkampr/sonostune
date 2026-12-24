@@ -44,7 +44,8 @@ fn layout_part(text: &str) -> String {
     text.lines().skip_while(|l| !l.contains("What each speaker does")).take_while(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-const FULL: &str = "RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:LR;RINCON_DDDD01400:RR";
+/// The map of a real Arc Ultra with a Sub 4 and two Era 300 rears (the upward channels are LTR and RTR), with made up ids.
+const FULL: &str = "RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:LR,LTR;RINCON_DDDD01400:RR,RTR";
 
 fn backup_of(map: &str) -> Backup {
     let survey = house(map, &[]);
@@ -93,7 +94,7 @@ fn a_bar_with_rears_and_a_sub_lists_each_speaker_front_first_and_the_sub_last() 
 ";
     assert!(text.contains(want), "{text}");
     // rears alone
-    let text = run(&house("RINCON_AAAA01400:LF,RF;RINCON_CCCC01400:LR;RINCON_DDDD01400:RR", &[(LR, "Sonos One"), (RR, "Sonos One")]), None).text();
+    let text = run(&house("RINCON_AAAA01400:LF,RF;RINCON_CCCC01400:LR,LTR;RINCON_DDDD01400:RR,RTR", &[(LR, "Sonos One"), (RR, "Sonos One")]), None).text();
     assert!(text.contains("      Left rear speaker: Sonos One\n      Right rear speaker: Sonos One\n") && !text.contains("Sub:"), "{text}");
 }
 
@@ -146,9 +147,9 @@ fn a_speaker_the_map_names_but_the_network_does_not_show_is_not_found_now_and_ne
 #[test]
 fn left_and_right_swapped_since_the_backup_is_said_as_such() {
     let backup = backup_of(FULL);
-    let swapped = "RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:RR;RINCON_DDDD01400:LR";
+    let swapped = "RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:RR,RTR;RINCON_DDDD01400:LR,LTR";
     let survey = house(swapped, &[(SUB, "Sonos Sub"), (LR, "Sonos One"), (RR, "Sonos One")]);
-    let r = run(&survey, Some(&Against { backup: &backup, offset: 0 }));
+    let r = run(&survey, Some(&Against { backup: &backup, file: None, offset: 0 }));
     let text = r.text();
     assert!(text.contains("    Compared with your backup from 2025-12-08 09:43:20:\n      Left rear speaker and Right rear speaker have swapped places since the backup. If that is not what you want, swap them back in the Sonos app.\n"), "{text}");
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
@@ -160,16 +161,16 @@ fn left_and_right_swapped_since_the_backup_is_said_as_such() {
 fn one_that_was_in_the_backup_and_is_not_in_the_layout_now_is_gone() {
     let backup = backup_of(FULL);
     // the right rear is no longer in the map (taken out of the room), and the network shows the others
-    let survey = house("RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:LR", &[(SUB, "Sonos Sub"), (LR, "Sonos One")]);
-    let text = run(&survey, Some(&Against { backup: &backup, offset: 0 })).text();
+    let survey = house("RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:LR,LTR", &[(SUB, "Sonos Sub"), (LR, "Sonos One")]);
+    let text = run(&survey, Some(&Against { backup: &backup, file: None, offset: 0 })).text();
     assert!(text.contains("      Right rear speaker: it was part of this room in the backup. It is not part of it now. If you did not take it out on purpose, add it to the room again in the Sonos app.\n"), "{text}");
     // the same layout: said to be the same
     let same = house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One"), (RR, "Sonos One")]);
-    let text = run(&same, Some(&Against { backup: &backup, offset: 0 })).text();
+    let text = run(&same, Some(&Against { backup: &backup, file: None, offset: 0 })).text();
     assert!(text.contains("    The speakers do the same jobs as in your backup from 2025-12-08 09:43:20.\n"), "{text}");
     // a speaker that is only off is "not found now" and is not "gone": the map still has it
     let off = house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One")]);
-    let text = run(&off, Some(&Against { backup: &backup, offset: 0 })).text();
+    let text = run(&off, Some(&Against { backup: &backup, file: None, offset: 0 })).text();
     assert!(text.contains("not found now") && text.contains("The speakers do the same jobs") && !text.contains("not part of it now"), "{text}");
 }
 
@@ -177,25 +178,25 @@ fn one_that_was_in_the_backup_and_is_not_in_the_layout_now_is_gone() {
 fn a_new_speaker_and_a_new_job_are_told_too_and_a_backup_of_another_room_or_an_older_one_compares_nothing() {
     let backup = backup_of("RINCON_AAAA01400:LF,RF");
     let survey = house("RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW", &[(SUB, "Sonos Sub")]);
-    let text = run(&survey, Some(&Against { backup: &backup, offset: 0 })).text();
+    let text = run(&survey, Some(&Against { backup: &backup, file: None, offset: 0 })).text();
     assert!(text.contains("      Sub: this speaker was not part of this room in the backup.\n"), "{text}");
     let mut other = backup_of(FULL);
     other.rooms[0].id = "RINCON_OTHER01400".into();
     let mut older = backup_of(FULL);
     older.rooms[0].layout.clear();
     for b in [&other, &older] {
-        let text = run(&survey, Some(&Against { backup: b, offset: 0 })).text();
+        let text = run(&survey, Some(&Against { backup: b, file: None, offset: 0 })).text();
         assert!(!text.contains("Compared with") && !text.contains("do the same jobs"), "{text}");
     }
     // a layout that cannot be read is not compared
-    let text = run(&house("garbage", &[]), Some(&Against { backup: &backup_of(FULL), offset: 0 })).text();
+    let text = run(&house("garbage", &[]), Some(&Against { backup: &backup_of(FULL), file: None, offset: 0 })).text();
     assert!(!text.contains("Compared with") && !text.contains("do the same jobs") && text.contains("could not be read"), "{text}");
 }
 
 #[test]
 fn the_report_never_holds_a_unit_id() {
     let backup = backup_of(FULL);
-    let r = run(&house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One")]), Some(&Against { backup: &backup, offset: 0 }));
+    let r = run(&house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One")]), Some(&Against { backup: &backup, file: None, offset: 0 }));
     for shown in [r.text(), crate::ui::json::check(&r), format!("{r:?}")] {
         for secret in [ARC, SUB, LR, RR, "RINCON", "AAAA01400"] {
             assert!(!shown.contains(secret), "{secret} in {shown}");
@@ -210,14 +211,14 @@ fn the_report_never_holds_a_unit_id() {
 #[test]
 fn the_layout_in_the_other_languages_is_whole_sentences() {
     let backup = backup_of(FULL);
-    let survey = house("RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:RR;RINCON_DDDD01400:LR", &[(SUB, "Sonos Sub"), (LR, "Sonos One")]);
+    let survey = house("RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:RR,RTR;RINCON_DDDD01400:LR,LTR", &[(SUB, "Sonos Sub"), (LR, "Sonos One")]);
     crate::i18n::tests::in_language("nl", || {
-        let text = run(&survey, Some(&Against { backup: &backup, offset: 0 })).text();
+        let text = run(&survey, Some(&Against { backup: &backup, file: None, offset: 0 })).text();
         assert!(text.contains("Wat elke speaker in deze kamer doet:") && text.contains("Rechter achterspeaker: Sonos One") && text.contains("Linker achterspeaker: nu niet gevonden."), "{text}");
         assert!(text.contains("Vergeleken met je back-up van 2025-12-08 09:43:20:") && text.contains("zijn sinds de back-up van plaats gewisseld"), "{text}");
     });
     crate::i18n::tests::in_language("xx", || {
-        let text = run(&survey, Some(&Against { backup: &backup, offset: 0 })).text();
+        let text = run(&survey, Some(&Against { backup: &backup, file: None, offset: 0 })).text();
         let part = layout_part(&text);
         assert!(!part.is_empty());
         for line in part.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -269,7 +270,7 @@ fn a_restore_with_another_layout_says_so_and_sends_nothing_about_it() {
     let (same_writes, same_preview, same_result, same_count) = restore(&b, Channels::read(Some(FULL)));
     assert!(!same_preview.contains("never changes how speakers") && !same_result.contains("never changes how speakers"), "{same_preview}");
 
-    let swapped = "RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:RR;RINCON_DDDD01400:LR";
+    let swapped = "RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:RR,RTR;RINCON_DDDD01400:LR,LTR";
     let (writes, preview, result, count) = restore(&b, Channels::read(Some(swapped)));
     let note = "In Living room, left and right are swapped compared with the backup. A restore never changes how speakers are set up, so this stays as it is. Change it in the Sonos app if you want it back.";
     assert!(preview.contains(note), "{preview}");
@@ -278,7 +279,7 @@ fn a_restore_with_another_layout_says_so_and_sends_nothing_about_it() {
     assert_eq!((writes, count), (same_writes, same_count));
     assert!(same_result.starts_with("Done."), "{same_result}");
 
-    let gone = "RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:LR";
+    let gone = "RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:LR,LTR";
     let (_, preview, _, _) = restore(&b, Channels::read(Some(gone)));
     assert!(preview.contains("In Living room, a speaker that was in the backup is not part of the room now. A restore never changes"), "{preview}");
     // a speaker that gives no map now is a layout that is gone, said too; one that cannot be read is not said to be different
@@ -302,7 +303,7 @@ fn a_restore_in_the_other_languages_says_it_whole() {
     let sp = bar();
     sp.set_channels(Channels::read(Some(FULL)));
     let b = take(&[&sp], &sp, &MemStore::default(), 1_000).unwrap().backup;
-    let now = Channels::read(Some("RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:RR;RINCON_DDDD01400:LR"));
+    let now = Channels::read(Some("RINCON_AAAA01400:LF,RF;RINCON_BBBB01400:SW;RINCON_CCCC01400:RR,RTR;RINCON_DDDD01400:LR,LTR"));
     crate::i18n::tests::in_language("nl", || {
         let preview = restore(&b, now.clone()).1;
         assert!(preview.contains("In Living room zijn links en rechts verwisseld ten opzichte van de back-up. Een herstel verandert nooit hoe speakers zijn ingesteld"), "{preview}");
@@ -320,4 +321,34 @@ fn the_normal_check_still_works_with_no_backup() {
     let r = check(&house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One"), (RR, "Sonos One")]), &move |_| Box::new(events.clone()), Duration::from_millis(20));
     assert!(r.speakers[0].compared.is_none());
     assert_eq!(Job::from_key("sub"), Job::Sub);
+}
+
+#[test]
+fn the_report_names_the_backup_file_and_its_date_when_it_has_them() {
+    let backup = backup_of(FULL);
+    let survey = house(FULL, &[(SUB, "Sonos Sub"), (LR, "Sonos One"), (RR, "Sonos One")]);
+    let said = |b: &Backup, file| run(&survey, Some(&Against { backup: b, file, offset: 0 })).text();
+    assert!(said(&backup, Some("sonostune-backup.txt")).contains("    The speakers do the same jobs as in your backup sonostune-backup.txt from 2025-12-08 09:43:20.\n"));
+    assert!(said(&backup, None).contains("as in your backup from 2025-12-08 09:43:20.\n"));
+    // a backup that does not say when it was made, with and without a name
+    let mut undated = backup_of(FULL);
+    undated.created = 0;
+    assert!(said(&undated, Some("house.txt")).contains("as in your backup house.txt.\n"));
+    assert!(said(&undated, None).contains("as in your backup.\n"));
+    // only the name is shown, and it is cleaned like the rest of the report
+    let r = run(&survey, Some(&Against { backup: &backup, file: Some("house.txt"), offset: 0 }));
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+    let c = &v["speakers"][0]["layout"]["compared_with"];
+    assert_eq!((c["backup_file"].as_str(), c["backup_made"].as_str()), (Some("house.txt"), Some("2025-12-08 09:43:20")));
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&run(&survey, Some(&Against { backup: &undated, file: None, offset: 0 })))).unwrap();
+    let c = &v["speakers"][0]["layout"]["compared_with"];
+    assert!(c["backup_file"].is_null() && c["backup_made"].is_null(), "{c}");
+}
+
+#[test]
+fn one_unit_that_plays_both_rears_has_its_own_job_and_the_surround_controls_stay() {
+    let amp = "RINCON_AAAA01400:LF,RF;RINCON_CCCC01400:LR,RR";
+    let text = run(&house(amp, &[(LR, "Sonos Amp")]), None).text();
+    assert!(text.contains("Rear speakers, left and right: Sonos Amp"), "{text}");
+    assert!(!text.contains("A job sonostune doesn't know"), "{text}");
 }

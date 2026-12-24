@@ -46,6 +46,8 @@ struct Half {
 /// A backup to compare each room's layout with, and the offset of local time from UTC to say when it was made.
 pub struct Against<'a> {
     pub backup: &'a Backup,
+    /// The backup file's name, when it came from a file, so the report can say which one it used.
+    pub file: Option<&'a str>,
     pub offset: i64,
 }
 
@@ -87,7 +89,7 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
         let then = kept.and_then(|a| a.backup.rooms.iter().find(|r| setup::unit_key(&r.id) == s.unit_key.0).map(|r| (a, &r.layout))).filter(|(_, then)| !then.is_empty());
         // a layout that could not be read is not compared: it says so already
         if let (Some((a, then)), false) = (then, matches!(map, Channels::Unreadable)) {
-            s.compared = Some(Compared::new(a.backup.created, a.offset, channels::compare(map.seats(), then)));
+            s.compared = Some(Compared::new(a.backup.created, a.offset, a.file, channels::compare(map.seats(), then)));
         }
     }
     // a pair works best when both halves are connected the same way: say so when they are not
@@ -108,8 +110,8 @@ pub fn check_setup(survey: &dyn Survey, events: EventsFor, reach_wait: Duration,
 }
 
 /// The same, and also how each room's layout compares with a backup.
-pub fn check_setup_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duration, store: &dyn Store, now: u64, offset: i64, backup: Option<&Backup>) -> Report {
-    let mut report = check_against(survey, events, reach_wait, backup.map(|backup| Against { backup, offset }).as_ref());
+pub fn check_setup_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duration, store: &dyn Store, now: u64, offset: i64, against: Option<&Against>) -> Report {
+    let mut report = check_against(survey, events, reach_wait, against);
     report.setup = track_setup(&report.speakers, store, now, offset);
     report
 }

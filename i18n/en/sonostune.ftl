@@ -2387,6 +2387,7 @@ tuning-role = { $role ->
     [sub] Sub
     [left-rear] Left rear speaker
     [right-rear] Right rear speaker
+    [rears] Rear speakers, left and right
     [left] Left speaker
    *[right] Right speaker
   }
@@ -3423,6 +3424,7 @@ layout-job = { $job ->
     [front-right] Front speaker, right only
     [left-rear] Left rear speaker
     [right-rear] Right rear speaker
+    [rears] Rear speakers, left and right
     [sub] Sub
     [pair-left] Left speaker of the pair
     [pair-right] Right speaker of the pair
@@ -3438,10 +3440,18 @@ check-layout-no-model = { $title }: a Sonos speaker
 check-layout-missing = { $title }: not found now. Check that it is plugged in and on the same network, then run the check again.
 # Said when the speaker's list of who plays what could not be understood.
 check-layout-unreadable = What each speaker does in this room could not be read. Run the check again in a minute. If it stays like this, copy this report into your question for help.
+# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00".
+check-layout-compared = Compared with { $source }:
+# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00".
+check-layout-same = The speakers do the same jobs as in { $source }.
+# { $file } is the name of the backup file. { $when } is a date and time, for example 2026-12-09 19:30:00. It is when the backup was made.
+check-layout-source-both = your backup { $file } from { $when }
+# { $file } is the name of the backup file.
+check-layout-source-file = your backup { $file }
 # { $when } is a date and time, for example 2026-12-09 19:30:00. It is when the backup was made.
-check-layout-compared = Compared with your backup from { $when }:
-# { $when } is a date and time, for example 2026-12-09 19:30:00. It is when the backup was made.
-check-layout-same = The speakers do the same jobs as in your backup from { $when }.
+check-layout-source-when = your backup from { $when }
+# Used when we know neither the name of the backup file nor when it was made.
+check-layout-source-none = your backup
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = { $title }: it was part of this room in the backup. It is not part of it now. If you did not take it out on purpose, add it to the room again in the Sonos app.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
