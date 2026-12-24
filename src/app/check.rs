@@ -465,7 +465,7 @@ Playing a file from this computer was not tried, because that makes a sound on t
         let r = run(&survey, &leaky_events(), Duration::from_secs(5));
         let text = r.text();
         assert_eq!(text.matches("Battery:").count(), 1, "only the Move at 12 percent that is not charging:\n{text}");
-        assert!(text.contains("Battery: 12 percent and not charging. Put the speaker on its charging base soon."), "{text}");
+        assert!(text.contains("Battery: 12 percent and not charging. Charge it soon."), "{text}");
         let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
         let s = &v["speakers"];
         assert_eq!(s[0]["battery_low_percent"], 12);

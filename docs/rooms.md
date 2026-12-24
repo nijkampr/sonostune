@@ -101,9 +101,9 @@ A Sonos Move or Roam has a battery. sonostune shows how full it is and whether i
 - `sonostune status` has a **battery** line, for example `64 percent, charging`.
 - `sonostune rooms` and `rooms --json` show it next to each room that has one. See [Scripts](scripts.md) for the `battery` field.
 - The window shows it on the player, next to Trueplay, on the computer and on the phone.
-- `sonostune check` says so when the battery is under 20 percent and the speaker is not charging, and what to do: put it on its charging base.
+- `sonostune check` says so when the battery is under 20 percent and the speaker is not charging, so you can charge it in time.
 
-A speaker without a battery shows nothing, and is never asked for one. A Move or a Roam that sleeps or is switched off is a normal state, not a fault. The line then reads "not known right now", or the room is simply not there.
+A speaker without a battery shows nothing, and is never asked for one. A Move or a Roam that sleeps or is switched off is a normal state, not a fault. The line then reads "not known right now". If sonostune can't find out which model it is either, it shows no battery line, or the room is not in the list at all.
 
 **Where it comes from.** The speaker's own status page, `/status/batterystatus`. It lists `Level` and `PowerSource`, and only those two are read. SoCo's `get_battery_info` and Home Assistant's Sonos integration read the same page. A speaker without a battery answers it with an empty page, so only a speaker whose model is a Move or a Roam is asked: in a home without batteries `status` costs no extra call. `rooms` reads each room's description once to learn its model. The answer is kept for 30 seconds, so the window does not ask on every refresh. A level above 100, a negative one or one that is not a number is not shown as a level. A power source we do not know shows the level and says nothing about charging.
 

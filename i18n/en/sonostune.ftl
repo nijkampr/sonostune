@@ -5910,7 +5910,7 @@ battery-level = { $power ->
 battery-unknown = not known right now
 
 # A line in the check report about one speaker. { $percent } is a number from 0 to 100.
-check-battery-low = Battery: { $percent } percent and not charging. Put the speaker on its charging base soon.
+check-battery-low = Battery: { $percent } percent and not charging. Charge it soon.
 
 # Added to a room in the list of rooms when it has a battery. { $words } is a whole message about the battery, such as "64 percent, charging".
 cli-room-battery = battery: { $words }
@@ -5919,4 +5919,4 @@ cli-room-battery = battery: { $words }
 window-battery = battery: { $words }
 
 # What the pointer rests on when the battery is low and the speaker is not charging.
-window-battery-low-tip = The battery is low and the speaker is not charging. Put it on its charging base soon.
+window-battery-low-tip = The battery is low and the speaker is not charging. Charge it soon.

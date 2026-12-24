@@ -14,7 +14,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Battery
 
-- **A Move or a Roam shows its battery.** `sonostune status` and `sonostune rooms` say how full it is and whether it charges, `--json` has a `battery` field (only for a speaker that has one), the window shows it next to Trueplay on the computer and the phone, and `sonostune check` says when it is under 20 percent and not charging. A speaker without a battery shows nothing. A Move that sleeps shows "not known right now", not an error. For a stereo pair, the main speaker's battery is shown. **Built and tested with a fake speaker, not tried on a real Move or Roam yet.** More in [Rooms](docs/rooms.md#the-battery-of-a-move-or-a-roam).
+- **A Move or a Roam shows its battery.** `sonostune status` and `sonostune rooms` say how full it is and whether it charges, `--json` has a `battery` field (only for a speaker that has one), the window shows it next to Trueplay on the computer and the phone, and `sonostune check` says when it is under 20 percent and not charging. A speaker without a battery shows nothing. A Move that sleeps shows "not known right now" or no battery at all, never an error. For a stereo pair, the main speaker's battery is shown. **Built and tested with a fake speaker, not tried on a real Move or Roam yet.** More in [Rooms](docs/rooms.md#the-battery-of-a-move-or-a-roam).
 
 ### Expert settings
 
