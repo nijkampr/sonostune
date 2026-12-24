@@ -19,8 +19,8 @@ sudo ln -s /Applications/sonostune.app/Contents/MacOS/sonostune /usr/local/bin/s
 
 ```text
 sonostune                     open the window
-sonostune status              everything at once
-sonostune rooms               the rooms we can see, pinned ones first
+sonostune status              everything at once (a Move or a Roam also shows its battery)
+sonostune rooms               the rooms we can see, pinned ones first (with the battery of a Move or a Roam)
 sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
 sonostune use Kitchen         control this room from now on (a name or an address)
 sonostune check               what we can see on your network, as a report you can copy
