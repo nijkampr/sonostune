@@ -2686,6 +2686,9 @@ json-refused = xx: --json doesn't work with { $command }.
 # { $command } is the name of a command. Keep it exactly as it is. The commands listed at the end are command names: keep them as they are.
 json-refused-advice = xx: { $command } keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare.
 
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-once-advice = xx: { $command } prints its answer as text and has no JSON form, so run it without --json.
+
 # Said in --json output when the speaker does not report a setting.
 json-speaker-no-say = xx: The speaker doesn't say.
 
@@ -5866,8 +5869,8 @@ tray-login-on-already = xx: The small remote already starts when you sign in, so
 # Said when the sign-in item of the small remote pointed to another copy of sonostune and now points to this one.
 tray-login-on-moved = xx: The sign-in item of the small remote pointed to another copy of sonostune (the app may have moved). It now starts this one.
 
-# Said when the sign-in item of the small remote was there but switched off by the system, and is switched on again.
-tray-login-on-repaired = xx: The sign-in item of the small remote was there, but your system had it switched off. It is switched on again.
+# Said when the sign-in item of the small remote was there but switched off in the desktop's list of startup programs (Linux only), and is switched on again.
+tray-login-on-repaired = xx: The sign-in item of the small remote was there, but your desktop had it switched off in its list of startup programs. It is switched on again.
 
 # Said after the small remote was set not to start at sign-in. { $command } is a command to type: keep it exactly as it is.
 tray-login-off-done = xx: The small remote does not start at sign-in any more. An icon that is on now stays until you close it. To switch this on again, type: { $command }
@@ -5876,7 +5879,7 @@ tray-login-off-done = xx: The small remote does not start at sign-in any more. A
 tray-login-off-none = xx: The small remote did not start at sign-in, so nothing was changed.
 
 # Added when sonostune is in a place that can go away. { $command } is a command to type: keep it exactly as it is.
-tray-login-unsteady = xx: Careful: sonostune is in a place that can go away (a disk image, the Downloads folder or a build folder). Move it somewhere permanent, such as the Applications folder, then type { $command } again.
+tray-login-unsteady = xx: Careful: sonostune is in a place that can go away (a disk image, the Downloads folder or the folder it was built in). Move it somewhere permanent, such as the Applications folder, then type { $command } again.
 
 # What `tray login` says when the small remote does not start at sign-in. { $command } is a command to type: keep it exactly as it is.
 tray-login-status-off = xx: The small remote does not start when you sign in. To start it then, type: { $command }
@@ -5887,8 +5890,8 @@ tray-login-status-on = xx: The small remote starts when you sign in. To stop tha
 # What `tray login` says when the sign-in item starts another copy of sonostune. { $command } is a command to type: keep it exactly as it is.
 tray-login-status-moved = xx: The small remote starts at sign-in, but from another copy of sonostune (the app may have moved). To start this copy instead, type: { $command }
 
-# What `tray login` says when the sign-in item is there but the system has it switched off. { $command } is a command to type: keep it exactly as it is.
-tray-login-status-idle = xx: The sign-in item of the small remote is there, but your system has it switched off. To switch it on, type: { $command }
+# What `tray login` says when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only). { $command } is a command to type: keep it exactly as it is.
+tray-login-status-idle = xx: The sign-in item of the small remote is there, but your desktop has it switched off in its list of startup programs. To switch it on, type: { $command }
 
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = xx: Opening sonostune from the Dock or Finder will not open the window while only the icon runs.
@@ -5932,11 +5935,20 @@ window-more-login = xx: Start the small remote when I sign in
 # Window, More tab: under the switch when the sign-in item starts another copy of sonostune.
 window-more-login-moved = xx: The sign-in item starts sonostune from another place. The app may have moved. Press Repair to start this copy instead.
 
-# Window, More tab: under the switch when the sign-in item is there but the system has it switched off.
-window-more-login-idle = xx: The sign-in item is there, but your system has it switched off. Press Repair to switch it on.
+# Window, More tab: under the switch when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only).
+window-more-login-idle = xx: The sign-in item is there, but your desktop has it switched off in its list of startup programs. Press Repair to switch it on.
 
 # Window, More tab: the button that makes a sign-in item that is not right work again.
 window-more-login-repair = xx: Repair
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned on. { $button } is the name of the button that starts it: keep it as the window shows it.
+window-more-login-on-done = xx: The small remote will start every time you sign in. It does not start now. To start it now, press { $button }.
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned off.
+window-more-login-off-done = xx: The small remote does not start at sign-in any more. An icon that is on now stays until you close it.
+
+# Window, More tab: added when sonostune is in a place that can go away.
+window-more-login-unsteady = xx: Careful: sonostune is in a place that can go away (a disk image, the Downloads folder or the folder it was built in). Move it somewhere permanent, such as the Applications folder, then switch this off and on again.
 
 # Window, More tab: under the switch when the window could not look at the sign-in item. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 window-more-login-unknown = xx: The window could not check whether the small remote starts at sign-in ({ $why }). To check it yourself, type: { $command }

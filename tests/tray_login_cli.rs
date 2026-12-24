@@ -49,9 +49,17 @@ fn login_on_off_and_status_refuse_before_they_touch_the_login_items() {
 
 #[test]
 fn the_icon_itself_is_not_for_json() {
-    let o = Home::new("json").run(&["--json", "tray", "login", "on"]);
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stdout).contains("json") || String::from_utf8_lossy(&o.stderr).contains("json"), "{}", String::from_utf8_lossy(&o.stdout));
+    for args in [&["--json", "tray"][..], &["--json", "tray", "login", "on"], &["--json", "tray", "login"]] {
+        let o = Home::new("json").run(args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        let out = String::from_utf8_lossy(&o.stdout);
+        let v: serde_json::Value = serde_json::from_str(out.lines().next().unwrap_or("")).unwrap_or_else(|e| panic!("{args:?}: {e}: {out}"));
+        assert_eq!(v["error"]["code"], "not_for_json", "{args:?}: {out}");
+        assert!(v["error"]["message"].as_str().unwrap().starts_with("--json doesn't work with "), "{args:?}: {out}");
+        // the one that only prints a sentence is not told it keeps running
+        let advice = v["error"]["what_to_do"].as_str().unwrap();
+        assert_eq!(advice.contains("keeps running"), args.len() == 2, "{args:?}: {advice}");
+    }
 }
 
 #[test]

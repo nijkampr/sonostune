@@ -268,6 +268,26 @@ pub struct AutostartItem {
     pub config: PathBuf,
 }
 
+/// What a key of a desktop entry says, in the `[Desktop Entry]` group only (the same key in another group is another thing). The
+/// Desktop Entry Specification allows spaces around the `=`, so they are not part of the key or the value.
+fn desktop_values(text: &str, key: &str) -> Vec<String> {
+    let mut inside = false;
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            inside = line == "[Desktop Entry]";
+        } else if inside {
+            if let Some((k, v)) = line.split_once('=') {
+                if k.trim() == key {
+                    found.push(v.trim().to_string());
+                }
+            }
+        }
+    }
+    found
+}
+
 impl AutostartItem {
     fn file(&self) -> PathBuf {
         let name = match self.job.linux {
@@ -280,12 +300,13 @@ impl AutostartItem {
 
 impl LoginItem for AutostartItem {
     fn check(&self, exe: &Path) -> R<Installed> {
-        let line = desktop_exec(self.job, &text_of(exe));
+        let want = desktop_exec(self.job, &text_of(exe));
+        let want = want.strip_prefix("Exec=").unwrap_or(&want);
         Ok(match read_file(&self.file()) {
             None => Installed::No,
-            Some(t) if t.lines().any(|l| l == line) => {
+            Some(t) if desktop_values(&t, "Exec").iter().any(|v| v == want) => {
                 // switched off in the desktop's list of startup programs: the file is still right
-                let off = t.lines().map(str::trim).any(|l| l == "Hidden=true" || l == "X-GNOME-Autostart-enabled=false");
+                let off = desktop_values(&t, "Hidden").iter().any(|v| v == "true") || desktop_values(&t, "X-GNOME-Autostart-enabled").iter().any(|v| v == "false");
                 if off { Installed::Unloaded } else { Installed::Yes }
             }
             Some(_) => Installed::Stale,
@@ -728,6 +749,15 @@ mod tests {
             fs::write(&file, format!("{on}{line}\n")).unwrap();
             assert_eq!(item.check(exe).unwrap(), Installed::Yes, "{line}");
         }
+        // the specification allows spaces around the = , and the keys count only in the entry's own group
+        for line in ["Hidden = true", "  X-GNOME-Autostart-enabled  =  false  "] {
+            fs::write(&file, format!("{on}{line}\n")).unwrap();
+            assert_eq!(item.check(exe).unwrap(), Installed::Unloaded, "{line:?}");
+        }
+        fs::write(&file, format!("{on}\n[Desktop Action other]\nHidden=true\n")).unwrap();
+        assert_eq!(item.check(exe).unwrap(), Installed::Yes, "a key of another group says nothing about the entry");
+        fs::write(&file, on.replace("Exec=", "Exec = ")).unwrap();
+        assert_eq!(item.check(exe).unwrap(), Installed::Yes, "spaces around the = of Exec");
         // another program in it counts as moved, also when it is switched off
         fs::write(&file, format!("{}Hidden=true\n", on.replace("/opt/sono/sonostune", "/other/sonostune"))).unwrap();
         assert_eq!(item.check(exe).unwrap(), Installed::Stale);

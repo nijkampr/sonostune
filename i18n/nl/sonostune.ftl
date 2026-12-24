@@ -2687,6 +2687,9 @@ json-refused = --json werkt niet met { $command }.
 # { $command } is the name of a command. Keep it exactly as it is. The commands listed at the end are command names: keep them as they are.
 json-refused-advice = { $command } blijft draaien, stelt vragen of verandert de wachtrij, dus voer het uit zonder --json. Deze commando's werken wel met --json: rooms, status, now, volume en de andere instellingen, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare.
 
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-once-advice = { $command } toont zijn antwoord als tekst en heeft geen JSON-vorm, dus voer het uit zonder --json.
+
 # Said in --json output when the speaker does not report a setting.
 json-speaker-no-say = De speaker zegt het niet.
 
@@ -5947,8 +5950,8 @@ tray-login-on-already = De kleine afstandsbediening start al als je je aanmeldt,
 # Said when the sign-in item of the small remote pointed to another copy of sonostune and now points to this one.
 tray-login-on-moved = Het aanmeld-item van de kleine afstandsbediening wees naar een andere kopie van sonostune (de app is misschien verplaatst). Het start nu deze.
 
-# Said when the sign-in item of the small remote was there but switched off by the system, and is switched on again.
-tray-login-on-repaired = Het aanmeld-item van de kleine afstandsbediening was er, maar je systeem had het uitgezet. Het staat weer aan.
+# Said when the sign-in item of the small remote was there but switched off in the desktop's list of startup programs (Linux only), and is switched on again.
+tray-login-on-repaired = Het aanmeld-item van de kleine afstandsbediening was er, maar je desktop had het uitgezet in de lijst met opstartprogramma's. Het staat weer aan.
 
 # Said after the small remote was set not to start at sign-in. { $command } is a command to type: keep it exactly as it is.
 tray-login-off-done = De kleine afstandsbediening start niet meer bij het aanmelden. Een icoon dat nu aan staat, blijft staan tot je het sluit. Typ dit om het weer aan te zetten: { $command }
@@ -5957,7 +5960,7 @@ tray-login-off-done = De kleine afstandsbediening start niet meer bij het aanmel
 tray-login-off-none = De kleine afstandsbediening startte niet bij het aanmelden, dus er is niets veranderd.
 
 # Added when sonostune is in a place that can go away. { $command } is a command to type: keep it exactly as it is.
-tray-login-unsteady = Let op: sonostune staat op een plek die kan verdwijnen (een schijfkopie, de map Downloads of een buildmap). Zet het ergens blijvend neer, bijvoorbeeld in de map Programma's, en typ dan { $command } opnieuw.
+tray-login-unsteady = Let op: sonostune staat op een plek die kan verdwijnen (een schijfkopie, de map Downloads of de map waarin het gebouwd is). Zet het ergens blijvend neer, bijvoorbeeld in de map Programma's, en typ dan { $command } opnieuw.
 
 # What `tray login` says when the small remote does not start at sign-in. { $command } is a command to type: keep it exactly as it is.
 tray-login-status-off = De kleine afstandsbediening start niet als je je aanmeldt. Typ dit om dat wel te laten gebeuren: { $command }
@@ -5968,8 +5971,8 @@ tray-login-status-on = De kleine afstandsbediening start als je je aanmeldt. Typ
 # What `tray login` says when the sign-in item starts another copy of sonostune. { $command } is a command to type: keep it exactly as it is.
 tray-login-status-moved = De kleine afstandsbediening start bij het aanmelden, maar vanuit een andere kopie van sonostune (de app is misschien verplaatst). Typ dit om deze kopie te laten starten: { $command }
 
-# What `tray login` says when the sign-in item is there but the system has it switched off. { $command } is a command to type: keep it exactly as it is.
-tray-login-status-idle = Het aanmeld-item van de kleine afstandsbediening is er, maar je systeem heeft het uitgezet. Typ dit om het aan te zetten: { $command }
+# What `tray login` says when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only). { $command } is a command to type: keep it exactly as it is.
+tray-login-status-idle = Het aanmeld-item van de kleine afstandsbediening is er, maar je desktop heeft het uitgezet in de lijst met opstartprogramma's. Typ dit om het aan te zetten: { $command }
 
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster niet zolang alleen het icoon draait.
@@ -6013,11 +6016,20 @@ window-more-login = Start de kleine afstandsbediening als ik me aanmeld
 # Window, More tab: under the switch when the sign-in item starts another copy of sonostune.
 window-more-login-moved = Het aanmeld-item start sonostune vanaf een andere plek. De app is misschien verplaatst. Druk op Herstel om deze kopie te laten starten.
 
-# Window, More tab: under the switch when the sign-in item is there but the system has it switched off.
-window-more-login-idle = Het aanmeld-item is er, maar je systeem heeft het uitgezet. Druk op Herstel om het aan te zetten.
+# Window, More tab: under the switch when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only).
+window-more-login-idle = Het aanmeld-item is er, maar je desktop heeft het uitgezet in de lijst met opstartprogramma's. Druk op Herstel om het aan te zetten.
 
 # Window, More tab: the button that makes a sign-in item that is not right work again.
 window-more-login-repair = Herstel
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned on. { $button } is the name of the button that starts it: keep it as the window shows it.
+window-more-login-on-done = De kleine afstandsbediening start voortaan elke keer dat je je aanmeldt. Nu start hij niet. Druk op { $button } om hem nu te starten.
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned off.
+window-more-login-off-done = De kleine afstandsbediening start niet meer bij het aanmelden. Een icoon dat nu aan staat, blijft staan tot je het sluit.
+
+# Window, More tab: added when sonostune is in a place that can go away.
+window-more-login-unsteady = Let op: sonostune staat op een plek die kan verdwijnen (een schijfkopie, de map Downloads of de map waarin het gebouwd is). Zet het ergens blijvend neer, bijvoorbeeld in de map Programma's, en zet deze schakelaar dan uit en weer aan.
 
 # Window, More tab: under the switch when the window could not look at the sign-in item. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 window-more-login-unknown = Het venster kon niet nagaan of de kleine afstandsbediening bij het aanmelden start ({ $why }). Typ dit om het zelf te controleren: { $command }

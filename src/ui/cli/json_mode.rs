@@ -5,6 +5,19 @@ use super::*;
 /// The commands that keep running or ask questions have no one-line answer, so --json refuses them by name.
 /// A new command goes on one side here or in `json_answer` below (both name every command), and in the
 /// test `every_command_is_answered_in_json_or_refused_by_name`.
+/// A refused command that does its one job and ends (`tray login`), so it is not told that it keeps running.
+fn prints_once(cmd: &Cmd) -> bool {
+    #[cfg(feature = "tray")]
+    {
+        matches!(cmd, Cmd::More(MoreCmd::Tray { cmd: Some(_), .. }))
+    }
+    #[cfg(not(feature = "tray"))]
+    {
+        let _ = cmd;
+        false
+    }
+}
+
 pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     match cmd {
         Cmd::Room(RoomCmd::Watch { .. }) => Some("watch"),
@@ -78,6 +91,7 @@ pub(super) fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
     let out = match cmd {
         None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
+            Some(name) if prints_once(&cmd) => Err(json::not_for_json_once(name)),
             Some(name) => Err(json::not_for_json(name)),
             None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
                 // already an answer of its own, with the fields of what happened

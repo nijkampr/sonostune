@@ -1532,7 +1532,7 @@ fn the_small_remote_menu_says_everything_in_the_language() {
 #[test]
 fn the_small_remote_sign_in_item_says_everything_in_the_language() {
     use crate::app::service::{Installed, LoginItem};
-    use crate::app::tray_login;
+    use crate::app::tray_login::{self, Voice};
     use crate::R;
     use std::path::Path;
     struct Item(Installed);
@@ -1551,13 +1551,16 @@ fn the_small_remote_sign_in_item_says_everything_in_the_language() {
         let exe = Path::new("/a/sonostune");
         for was in [Installed::No, Installed::Yes, Installed::Unloaded, Installed::Stale] {
             let item = Item(was);
-            assert!(marked(&tray_login::login_on(&item, exe).unwrap()), "{was:?}");
-            assert!(marked(&tray_login::login_off(&item, exe).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_on(&item, exe, Voice::Terminal).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_off(&item, exe, Voice::Terminal).unwrap()), "{was:?}");
             assert!(marked(&tray_login::login_status(&item, exe).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_on(&item, exe, Voice::Window).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_off(&item, exe, Voice::Window).unwrap()), "{was:?}");
         }
-        let unsteady = tray_login::login_on(&Item(Installed::No), Path::new("/Volumes/x/sonostune")).unwrap();
+        assert!(marked(&tray_login::login_on(&Item(Installed::No), Path::new("/Volumes/x/sonostune"), Voice::Window).unwrap()));
+        let unsteady = tray_login::login_on(&Item(Installed::No), Path::new("/Volumes/x/sonostune"), Voice::Terminal).unwrap();
         assert!(marked(&unsteady) && unsteady.matches("xx: ").count() == 2, "{unsteady}");
-        assert!(marked(&tray_login::login_on(&Item(Installed::No), Path::new("/a/b\nc")).unwrap_err().to_string()));
+        assert!(marked(&tray_login::login_on(&Item(Installed::No), Path::new("/a/b\nc"), Voice::Terminal).unwrap_err().to_string()));
         use crate::i18n::msg;
         for said in [msg!("window-more-login"), msg!("window-more-login-moved"), msg!("window-more-login-idle"), msg!("window-more-login-repair"), msg!("window-more-remote-started-windows"), msg!("window-more-login-unknown", why = "x", command = "y"), msg!("tray-level-current", level = 5)] {
             assert!(marked(&said), "{said}");

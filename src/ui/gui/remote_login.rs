@@ -12,7 +12,7 @@ use eframe::egui;
 use super::phone_widgets::{note, switch, text_action};
 use crate::adapters::login_item;
 use crate::app::service::{Installed, LoginItem};
-use crate::app::tray_login::{self, Seen};
+use crate::app::tray_login::{self, Seen, Voice};
 use crate::domain::service::TRAY;
 use crate::i18n::msg;
 use crate::R;
@@ -147,7 +147,7 @@ impl LoginSwitch {
         let (source, tx, repaint) = (self.source.clone(), self.tx.clone(), self.repaint.clone());
         std::thread::spawn(move || {
             let said = match source() {
-                Ok((item, exe)) => if on { tray_login::login_on(&*item, &exe) } else { tray_login::login_off(&*item, &exe) },
+                Ok((item, exe)) => if on { tray_login::login_on(&*item, &exe, Voice::Window) } else { tray_login::login_off(&*item, &exe, Voice::Window) },
                 Err(e) => Err(e),
             };
             let _ = tx.send(Reply::Said(said.map_err(|e| e.to_string())));
@@ -253,12 +253,12 @@ mod tests {
         settle(&mut s);
         assert_eq!(*state.lock().unwrap(), Installed::Yes);
         assert_eq!(s.shown(), &Shown::Is(Seen::On));
-        assert_eq!(said.try_recv().unwrap(), Ok(msg!("tray-login-on-done", command = "sonostune tray")));
+        assert_eq!(said.try_recv().unwrap(), Ok(msg!("window-more-login-on-done", button = msg!("window-more-remote-start"))));
         s.change(false, Instant::now());
         settle(&mut s);
         assert_eq!(*state.lock().unwrap(), Installed::No);
         assert_eq!(s.shown(), &Shown::Is(Seen::Off));
-        assert_eq!(said.try_recv().unwrap(), Ok(msg!("tray-login-off-done", command = tray_login::ON)));
+        assert_eq!(said.try_recv().unwrap(), Ok(msg!("window-more-login-off-done")));
     }
 
     #[test]
