@@ -225,13 +225,25 @@ jobs:
           tool: cargo-audit
       - run: cargo audit
 
+  # The templates for Homebrew and winget and the script that fills them
+  # (docs/packages.md). No build, no package manager: seconds. Runs on every
+  # pull request, so a change to the templates is always checked.
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/test-packages.sh
+
   # The one required check in the ruleset: green when every job above (except the audit) passed,
   # or had nothing to check (a docs-only change). Anything else is red.
   ci-ok:
     # always(): a cancelled run must not leave a skipped ci-ok, because a
     # skipped required check counts as passed
     if: ${{ always() }}
-    needs: [changes, linux, msrv, test, android]
+    needs: [changes, linux, msrv, test, android, packages]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
