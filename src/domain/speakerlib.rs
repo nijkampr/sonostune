@@ -60,6 +60,47 @@ impl Category {
     }
 }
 
+/// `%XX` read back into text (invalid pieces stay as they are).
+pub fn unescape(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(v)) => {
+                out.push(v);
+                i += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What a folder is called when all we have is its id, for a person: the name of a group, the last step of a path
+/// (`A:ALBUM/Abbey%20Road` is "Abbey Road"), the group a search was made in. An id that fits none of these is returned as it is.
+pub fn name_of_id(id: &str) -> String {
+    if let Some(c) = Category::of(id) {
+        return c.shown();
+    }
+    // a search: named by the group it looked in
+    if let Some(at) = id.get(2..).and_then(|r| r.find(':')) {
+        return name_of_id(&id[..at + 2]);
+    }
+    if id.starts_with("A:") {
+        if let Some((_, last)) = id.rsplit_once('/') {
+            let name = unescape(last);
+            if !name.trim().is_empty() {
+                return name;
+            }
+        }
+    }
+    id.to_string()
+}
+
 /// The top of the library: the seven groups, as folders.
 pub fn top() -> Vec<Node> {
     Category::ALL.into_iter().map(|c| Node::Folder(Folder { id: c.id().into(), title: c.shown(), kind: FolderKind::Folder, count: None, art: None })).collect()
@@ -232,5 +273,15 @@ mod tests {
         assert_eq!(kind_of_id("A:PLAYLISTS/x"), FolderKind::Playlist);
         assert_eq!(kind_of_id("A:ALBUM"), FolderKind::Folder);
         assert_eq!(kind_of_id("0"), FolderKind::Folder);
+    }
+
+    #[test]
+    fn a_folder_known_only_by_its_id_is_named_for_a_person() {
+        assert_eq!(name_of_id("A:ALBUM"), "Albums");
+        assert_eq!(name_of_id("A:ALBUM:harbour"), "Albums", "a search is named by its group");
+        assert_eq!(name_of_id("A:ALBUM/Abbey%20Road"), "Abbey Road");
+        assert_eq!(name_of_id("A:ALBUMARTIST/AC%2FDC/Back%20in%20Black"), "Back in Black");
+        assert_eq!(name_of_id("A:ALBUM/"), "A:ALBUM/", "nothing to name it by: the id");
+        assert_eq!(name_of_id("57"), "57");
     }
 }

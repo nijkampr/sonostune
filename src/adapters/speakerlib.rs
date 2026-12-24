@@ -5,7 +5,7 @@ use super::upnp::speakerlib::{server_of, UpnpSpeakerLibrary};
 use crate::app::ports::{MediaServer, SaidNo};
 use crate::app::speakerlib::Opener;
 use crate::domain::musicserver::{Folder, FolderKind, Listing, Node, Server, Share, Track, Whole};
-use crate::domain::speakerlib::{self, escape, Category, Cant};
+use crate::domain::speakerlib::{self, escape, unescape, Category, Cant};
 use crate::domain::Player;
 use crate::i18n::msg;
 use crate::R;
@@ -122,26 +122,6 @@ impl DemoLibrary {
         };
         Some(nodes)
     }
-}
-
-/// `%XX` read back into text (invalid pieces stay as they are).
-fn unescape(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match (b[i], b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())) {
-            (b'%', Some(v)) => {
-                out.push(v);
-                i += 3;
-            }
-            (c, _) => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 impl MediaServer for DemoLibrary {

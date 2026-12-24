@@ -525,23 +525,23 @@ window-favourites-reload-tip = Leest de favorieten opnieuw van de speaker.
 
 # --- music servers
 
-window-section-music = muziekserver
-window-music-on-network = op je netwerk
+window-section-music = muziekbibliotheek
+window-music-on-network = in Sonos en op je netwerk
 window-music-working = bezig
-window-music-looking = zoeken naar muziekservers
+window-music-looking = zoeken naar je muziek
 window-music-explain = een muziekserver op je netwerk, zoals een NAS (een opslagkastje) of een computer die zijn muziek deelt, met mediadeling aan. De muziekbibliotheek die je in de Sonos-app hebt ingesteld staat hier ook, als de speaker er een heeft.
 window-open = openen
 # { $title } is the name of a music server or a folder.
 window-open-tip = Kijk in { $title }.
 # Same words as window-look-again, kept apart so each can be translated for where it sits.
 window-music-look-again = opnieuw zoeken
-window-music-look = servers zoeken
+window-music-look = muziek zoeken
 window-music-look-tip = Zoekt op het netwerk. Dat duurt een paar seconden.
 window-music-search = zoeken
 window-music-search-hint = wat je zoekt
 window-music-search-tip = Zoekt in deze lijst naar namen met deze woorden erin.
 window-music-back = terug
-window-music-servers = servers
+window-music-servers = bronnen
 window-music-reading-folder = de map wordt gelezen
 window-music-empty = hier staat niets in
 window-add = toevoegen
@@ -5583,7 +5583,7 @@ window-expert-list-last = { $rest } en { $last }
 window-expert-item-measure = de kamer meten
 window-expert-item-play-files = een bestand, map of link afspelen
 window-expert-item-play-link = een link afspelen
-window-expert-item-music = de muziekserver gebruiken
+window-expert-item-music = de muziekbibliotheek gebruiken
 window-expert-item-share = een profiel delen
 window-expert-item-nfc = een profiel naar een NFC-tag schrijven
 window-expert-item-light = het statuslampje in een regel instellen

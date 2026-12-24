@@ -138,7 +138,7 @@ pub(super) fn library_flow(src: &WithSpeaker, server: Option<String>, path: Opti
         return Ok(());
     }
     let target = match (&id, &path) {
-        (Some(id), _) => Target::Folder { id: id.clone(), title: id.clone() },
+        (Some(id), _) => Target::Folder { id: id.clone(), title: music::title_of_id(id) },
         (None, Some(p)) if !p.trim().trim_matches('/').is_empty() => music::resolve(&*ms, p)?,
         _ => return Err(msg!("cli-library-say-what", command = "sonostune library").into()),
     };

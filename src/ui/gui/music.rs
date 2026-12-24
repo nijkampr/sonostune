@@ -38,12 +38,14 @@ enum Nav {
     Push,
     /// Back up one.
     Pop,
+    /// Instead of the last one: a new search from a list of search results takes its place.
+    Replace,
 }
 
 enum Job {
     Search,
     /// Look for words inside a group of the speaker's own library (Albums, Artists, ...).
-    Find { server: Server, id: String, words: String },
+    Find { server: Server, id: String, words: String, nav: Nav },
     Browse { server: Server, id: String, title: String, nav: Nav },
     /// Something picked from a folder, how to play it, and whether the person already agreed to replace the queue.
     Play { server: Server, node: Box<Node>, mode: Mode, agreed: bool },
@@ -64,6 +66,8 @@ struct Listed {
     title: String,
     nav: Nav,
     children: Children,
+    /// The words of the search that made this list: they stay in the box.
+    words: Option<String>,
 }
 
 /// The server that is open and the folders we went through to get here (the first is the top).
@@ -124,17 +128,10 @@ impl Music {
                         let src = sources(&sp);
                         Said::Servers(music::servers(&src).map(|list| (list, src.note())).map_err(|e| e.to_string()))
                     }
-                    Job::Find { server, id, words } => {
-                        let ms = sources(&sp).open(&server);
-                        Said::Listed(match music::look_for(&*ms, None, Some(&id), &words) {
-                            Ok(music::View::Folder { id, title, children }) => Ok(Listed { server, id, title, nav: Nav::Push, children }),
-                            Ok(_) => Err(msg!("speakerlib-search-here", command = "sonostune library").to_string()),
-                            Err(e) => Err(e.to_string()),
-                        })
-                    }
+                    Job::Find { server, id, words, nav } => Said::Listed(find(&sources(&sp), server, &id, words, nav)),
                     Job::Browse { server, id, title, nav } => {
                         let ms = sources(&sp).open(&server);
-                        Said::Listed(music::children(&*ms, &id).map(|children| Listed { server, id, title, nav, children }).map_err(|e| e.to_string()))
+                        Said::Listed(music::children(&*ms, &id).map(|children| Listed { server, id, title, nav, children, words: None }).map_err(|e| e.to_string()))
                     }
                     Job::Play { server, node, mode, agreed } => play(&sp, &server, *node, mode, agreed),
                 };
@@ -187,7 +184,7 @@ impl Music {
                 Err(_) => return,
             }
         };
-        self.open = Some(Open { server: server.clone(), trail: vec![("0".into(), clean_text(&server.name)), (id, title)], children: Some(children), shown: SHORT, words: String::new() });
+        self.open = Some(Open { server: server.clone(), trail: { let mut t = vec![("0".to_string(), clean_text(&server.name))]; if has("musicsearch") { t.push(("A:ALBUM".into(), msg!("speakerlib-albums"))); } t.push((id, title)); t }, children: Some(children), shown: SHORT, words: if has("musicsearch") { "harbour".into() } else { String::new() } });
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
@@ -247,12 +244,16 @@ impl Music {
                     Nav::Pop => {
                         t.pop();
                     }
+                    Nav::Replace => {
+                        t.pop();
+                        t.push((l.id, l.title));
+                    }
                 }
                 t
             }
             _ => vec![(l.id, l.title)],
         };
-        self.open = Some(Open { server: l.server, trail, children: Some(l.children), shown: SHORT, words: String::new() });
+        self.open = Some(Open { server: l.server, trail, children: Some(l.children), shown: SHORT, words: l.words.unwrap_or_default() });
     }
 
     fn browse(&mut self, server: &Server, id: &str, title: &str, nav: Nav) {
@@ -341,14 +342,17 @@ impl Music {
         let here_id = o.trail.last().map(|t| t.0.clone()).unwrap_or_default();
         let speakers = crate::domain::speakerlib::is_speakers(&server.id);
         let mut find = None;
-        if speakers && here_id.starts_with("A:") && !here_id[2..].contains(':') {
+        // a list of search results has the box too, with the words in it: a new search looks in the same group again, not in the results
+        let in_results = here_id.get(2..).is_some_and(|r| r.contains(':'));
+        let group_id = group_of(&here_id);
+        if speakers && (in_results || crate::domain::speakerlib::Category::of(&here_id).is_some()) {
             ui.horizontal(|ui| {
                 let hint = msg!("window-music-search-hint");
                 let edit = ui.add(super::theme::line_edit(&mut o.words).hint_text(hint).desired_width(160.0).char_limit(crate::domain::speakerlib::LONGEST_SEARCH));
                 let pressed = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let go = ui.add_enabled(!(self.loading || self.working), egui::Button::new(mono(msg!("window-music-search")))).on_hover_text(msg!("window-music-search-tip")).clicked();
                 if (go || pressed) && !o.words.trim().is_empty() && !self.loading {
-                    find = Some(o.words.trim().to_string());
+                    find = Some((o.words.trim().to_string(), if in_results { Nav::Replace } else { Nav::Push }));
                 }
             });
         }
@@ -407,9 +411,9 @@ impl Music {
                 ui.label(prose_sized(msg!("window-music-left-out", count = (c.skipped as i64)), 12.0).color(MUTED));
             }
         }
-        if let Some(words) = find {
+        if let Some((words, nav)) = find {
             self.loading = true;
-            let _ = self.job_tx.send(Job::Find { server, id: here_id, words });
+            let _ = self.job_tx.send(Job::Find { server, id: group_id, words, nav });
         } else if back {
             if o.trail.len() > 1 {
                 let (id, title) = o.trail[o.trail.len() - 2].clone();
@@ -449,6 +453,24 @@ impl Music {
             (None, still) => self.ask = still,
             _ => {}
         }
+    }
+}
+
+/// The folder a search made in: for a list of search results (`A:ALBUM:words`) the group it looked in (`A:ALBUM`), else the folder itself.
+fn group_of(id: &str) -> String {
+    match id.get(2..).and_then(|r| r.find(':')) {
+        Some(at) => id[..at + 2].to_string(),
+        None => id.to_string(),
+    }
+}
+
+/// Look for words in a group of the speaker's library. The heading of the answer names the group, never its id.
+fn find(src: &WithSpeaker, server: Server, id: &str, words: String, nav: Nav) -> Result<Listed, String> {
+    let ms = src.open(&server);
+    match music::look_for(&*ms, None, Some(id), &words) {
+        Ok(music::View::Folder { id, title, children }) => Ok(Listed { server, id, title, nav, children, words: Some(words) }),
+        Ok(_) => Err(msg!("speakerlib-search-here", command = "sonostune library").to_string()),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -495,6 +517,10 @@ fn play(sp: &Arc<dyn Device>, server: &Server, node: Node, mode: Mode, agreed: b
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::adapters::speakerlib::DemoLibrary;
+    use crate::app::fakes::{FakeServers, FakeSpeaker};
+    use crate::app::ports::Speaker;
     use crate::i18n::msg;
     use crate::i18n::tests::in_language;
 
@@ -512,5 +538,76 @@ mod tests {
             assert_eq!(msg!("window-sleep-left", time = "20 min"), "xx: 20 min left");
             assert_eq!(msg!("window-replace-and-play-question", notice = "This replaces the queue.", title = "Mix"), "xx: This replaces the queue. playing Mix.");
         });
+    }
+
+    fn demo_sources<'a>(net: &'a FakeServers) -> WithSpeaker<'a> {
+        let player = FakeSpeaker::new().player().clone();
+        WithSpeaker::new(net, Some(Arc::new(move || Box::new(DemoLibrary::new(player.clone())) as Box<dyn crate::app::ports::MediaServer>)), "Den")
+    }
+
+    #[test]
+    fn a_search_is_made_in_the_group_again_and_never_in_the_results() {
+        assert_eq!(group_of("A:ALBUM"), "A:ALBUM");
+        assert_eq!(group_of("A:ALBUM:harbour"), "A:ALBUM");
+        assert_eq!(group_of("A:ALBUMARTIST:nina%20alder"), "A:ALBUMARTIST");
+    }
+
+    #[test]
+    fn no_title_in_the_window_starts_with_a_code() {
+        let net = FakeServers::default();
+        let src = demo_sources(&net);
+        let server = music::servers(&src).unwrap().remove(0);
+        let ms = src.open(&server);
+        let mut titles = Vec::new();
+        // a search made in a group opened by its id, and a second one made from the results
+        for id in ["A:ALBUM", "A:ARTIST", "A:GENRE", "A:COMPOSER", "A:TRACKS", "A:PLAYLISTS", "A:ALBUMARTIST"] {
+            let first = find(&src, server.clone(), id, "a".into(), Nav::Push).unwrap();
+            titles.push(first.title.clone());
+            let again = find(&src, server.clone(), &group_of(&first.id), "o".into(), Nav::Replace).unwrap();
+            titles.push(again.title);
+        }
+        // the folders of the top, and what is in a group, an album opened from search results, and the same folders asked for by id
+        for n in music::children(&*ms, "0").unwrap().nodes.iter().chain(music::children(&*ms, "A:ALBUM").unwrap().nodes.iter()) {
+            titles.push(n.title().to_string());
+        }
+        let results = find(&src, server.clone(), "A:ALBUM", "harbour".into(), Nav::Push).unwrap();
+        let Node::Folder(album) = results.children.nodes[0].clone() else { panic!("an album") };
+        titles.push(album.title.clone());
+        titles.extend(music::children(&*ms, &album.id).unwrap().nodes.iter().map(|n| n.title().to_string()));
+        for id in ["A:ALBUM", "A:ALBUM:harbour", &album.id] {
+            let music::View::Folder { title, .. } = music::look(&*ms, None, Some(id)).unwrap() else { panic!("a folder") };
+            titles.push(title);
+        }
+        assert!(titles.len() > 20);
+        for t in &titles {
+            assert!(!t.starts_with("A:") && !t.trim().is_empty(), "a code is shown to a person: {t:?} in {titles:?}");
+        }
+        assert_eq!(results.title, "Albums: results for \"harbour\"");
+    }
+
+    #[test]
+    fn a_new_search_takes_the_place_of_the_results_and_keeps_its_words_in_the_box() {
+        let ctx = egui::Context::default();
+        let sp: Arc<dyn Device> = Arc::new(FakeSpeaker::new());
+        let mut m = Music::start(&ctx, sp);
+        let net = FakeServers::default();
+        let src = demo_sources(&net);
+        let server = music::servers(&src).unwrap().remove(0);
+        let top = Listed { server: server.clone(), id: "0".into(), title: "Library".into(), nav: Nav::Push, children: Children::default(), words: None };
+        m.arrive(top);
+        let group = Listed { server: server.clone(), id: "A:ALBUM".into(), title: "Albums".into(), nav: Nav::Push, children: Children::default(), words: None };
+        m.arrive(group);
+        m.arrive(find(&src, server.clone(), "A:ALBUM", "harbour".into(), Nav::Push).unwrap());
+        let o = m.open.as_ref().unwrap();
+        assert_eq!((o.trail.len(), o.words.as_str()), (3, "harbour"), "the words stay in the box");
+        m.arrive(find(&src, server.clone(), &group_of(&o.trail[2].0), "night".into(), Nav::Replace).unwrap());
+        let o = m.open.as_ref().unwrap();
+        let names: Vec<&str> = o.trail.iter().map(|t| t.1.as_str()).collect();
+        assert_eq!(names, ["Library", "Albums", "Albums: results for \"night\""], "the new results replace the old ones");
+        assert_eq!(o.words, "night");
+        // going back to the group empties the box
+        let back = Listed { server, id: "A:ALBUM".into(), title: "Albums".into(), nav: Nav::Pop, children: Children::default(), words: None };
+        m.arrive(back);
+        assert_eq!(m.open.as_ref().unwrap().words, "");
     }
 }

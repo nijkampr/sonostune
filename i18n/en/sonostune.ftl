@@ -526,23 +526,23 @@ window-favourites-reload-tip = Reads the favourites from the speaker again.
 
 # --- music servers
 
-window-section-music = music server
-window-music-on-network = on your network
+window-section-music = music library
+window-music-on-network = in Sonos and on your network
 window-music-working = working on it
-window-music-looking = looking for music servers
+window-music-looking = looking for your music
 window-music-explain = a music server on your network, such as a NAS (a storage box) or a computer sharing its music, with media sharing turned on. The music library you set up in the Sonos app shows here too, when the speaker has one.
 window-open = open
 # { $title } is the name of a music server or a folder.
 window-open-tip = Look inside { $title }.
 # Same words as window-look-again, kept apart so each can be translated for where it sits.
 window-music-look-again = look again
-window-music-look = look for servers
+window-music-look = look for music
 window-music-look-tip = Searches the network. This takes a few seconds.
 window-music-search = search
 window-music-search-hint = words to look for
 window-music-search-tip = Looks in this list for names with these words in them.
 window-music-back = back
-window-music-servers = servers
+window-music-servers = sources
 window-music-reading-folder = reading the folder
 window-music-empty = nothing in here
 window-add = add
@@ -5506,7 +5506,7 @@ window-expert-list-last = { $rest }, and { $last }
 window-expert-item-measure = measuring the room
 window-expert-item-play-files = playing a file, a folder or a link
 window-expert-item-play-link = playing a link
-window-expert-item-music = using the music server
+window-expert-item-music = using the music library
 window-expert-item-share = sharing a profile
 window-expert-item-nfc = writing a profile to an NFC tag
 window-expert-item-light = setting the status light in a rule

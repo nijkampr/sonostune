@@ -524,23 +524,23 @@ window-favourites-reload-tip = xx: Reads the favourites from the speaker again.
 
 # --- music servers
 
-window-section-music = xx: music server
-window-music-on-network = xx: on your network
+window-section-music = xx: music library
+window-music-on-network = xx: in Sonos and on your network
 window-music-working = xx: working on it
-window-music-looking = xx: looking for music servers
+window-music-looking = xx: looking for your music
 window-music-explain = xx: a music server on your network, such as a NAS (a storage box) or a computer sharing its music, with media sharing turned on. The music library you set up in the Sonos app shows here too, when the speaker has one.
 window-open = xx: open
 # { $title } is the name of a music server or a folder.
 window-open-tip = xx: Look inside { $title }.
 # Same words as window-look-again, kept apart so each can be translated for where it sits.
 window-music-look-again = xx: look again
-window-music-look = xx: look for servers
+window-music-look = xx: look for music
 window-music-look-tip = xx: Searches the network. This takes a few seconds.
 window-music-search = xx: search
 window-music-search-hint = xx: words to look for
 window-music-search-tip = xx: Looks in this list for names with these words in them.
 window-music-back = xx: back
-window-music-servers = xx: servers
+window-music-servers = xx: sources
 window-music-reading-folder = xx: reading the folder
 window-music-empty = xx: nothing in here
 window-add = xx: add
@@ -5501,7 +5501,7 @@ window-expert-list-last = xx: { $rest }, and { $last }
 window-expert-item-measure = xx: measuring the room
 window-expert-item-play-files = xx: playing a file, a folder or a link
 window-expert-item-play-link = xx: playing a link
-window-expert-item-music = xx: using the music server
+window-expert-item-music = xx: using the music library
 window-expert-item-share = xx: sharing a profile
 window-expert-item-nfc = xx: writing a profile to an NFC tag
 window-expert-item-light = xx: setting the status light in a rule

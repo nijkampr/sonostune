@@ -168,9 +168,10 @@ pub enum View {
     Song(Track),
 }
 
-/// What a folder is called when we only have its id: the name of a group of the speaker's library, else the id.
-fn title_of_id(id: &str) -> String {
-    crate::domain::speakerlib::Category::of(id).map(|c| c.shown()).unwrap_or_else(|| id.to_string())
+/// What a folder is called when we only have its id: a group of the speaker's library, a step of its path or the group a
+/// search was made in by name, else the id. Never an internal code such as `A:ALBUM` where a name is known.
+pub fn title_of_id(id: &str) -> String {
+    crate::domain::speakerlib::name_of_id(id)
 }
 
 /// Look where a path (or a folder id) leads.
@@ -287,7 +288,7 @@ pub fn prepare(ms: &dyn MediaServer, target: Target) -> R<Playable> {
         Target::Track(t) => Ok(Playable { title: clean_text(&t.title), tracks: vec![t], one: true, left_out: 0, more: false, from, elsewhere: None, whole: None }),
         Target::Folder { id, title } => {
             if let Some(whole) = ms.whole(&id)? {
-                let title = if title == id { clean_text(&whole.title) } else { title };
+                let title = if title == id || title == title_of_id(&id) { clean_text(&whole.title) } else { title };
                 return Ok(Playable { title, tracks: Vec::new(), one: false, left_out: 0, more: false, from, elsewhere: None, whole: Some(whole) });
             }
             let s = songs(ms, &id)?;
