@@ -7,6 +7,7 @@ use super::discovery::{interfaces, local_ipv4s, msearch_to, sonos_addresses, top
 use super::http::get_within;
 use super::xml::tag;
 use crate::app::ports::{Described, Mapped, NotASpeaker, Searched, Survey};
+use crate::domain::battery::{model_may_have_battery, parse_status, Reading};
 use crate::domain::channels::Channels;
 use crate::domain::check::Pairing;
 use crate::domain::dropoff::Link;
@@ -66,6 +67,14 @@ impl Survey for UpnpSurvey {
     /// From the room layout, which any speaker of the house gives. Unknown when the speaker doesn't answer or doesn't say.
     fn link(&self, address: &str) -> Link {
         topology_within(address, ASK_ONE).map_or(Link::Unknown, |layout| link_in(&layout, address))
+    }
+
+    /// A read of the speaker's own status page, only for a model that can have a battery.
+    fn battery(&self, address: &str, model: &str) -> Reading {
+        if !model_may_have_battery(model) {
+            return Reading::Absent;
+        }
+        get_within(address, "/status/batterystatus", Duration::from_millis(1500), ASK_ONE).map_or(Reading::Unreadable, |body| parse_status(&body))
     }
 
     // The Wi-Fi signal is not in the room layout, and we do not know a read of the speaker that gives it. Until one is

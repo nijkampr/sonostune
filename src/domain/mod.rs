@@ -5,6 +5,7 @@
 pub mod atmos;
 pub mod service;
 pub mod backup;
+pub mod battery;
 pub mod auto;
 pub mod blind;
 pub mod ceiling;

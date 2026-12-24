@@ -11,6 +11,26 @@ fn marked(text: &str) -> bool {
 }
 
 #[test]
+fn the_battery_says_everything_in_the_language() {
+    use crate::domain::battery::{Battery, Power, Reading};
+    in_language("xx", || {
+        for power in [Power::Charging, Power::OnBattery, Power::Unknown] {
+            assert!(marked(&Battery { percent: 50, power }.words()));
+        }
+        assert!(marked(&Reading::Unreadable.words().unwrap()));
+        // the low-battery line of the check report
+        use crate::app::fakes::{FakeEvents, FakePairing, FakeSurvey, FakeUnit};
+        use crate::app::ports::Described;
+        let described = Described { unit: "P".into(), room: "Patio".into(), model: "Sonos Move".into(), software: "1.0".into() };
+        let mut survey = FakeSurvey::with(vec![FakeUnit { address: "192.168.1.5".into(), described: Some(described), pairing: FakePairing::Answers(Default::default()) }]);
+        survey.batteries.insert("192.168.1.5".into(), Reading::Level(Battery { percent: 5, power: Power::OnBattery }));
+        let events = FakeEvents::new(std::time::Duration::from_secs(60));
+        let report = crate::app::check::check(&survey, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20)).text();
+        assert!(report.lines().any(|l| l.contains("Battery") && marked(l.trim_start())), "{report}");
+    });
+}
+
+#[test]
 fn the_version_check_says_everything_in_the_language() {
     use crate::app::fakes::FakeReleases;
     use crate::app::version::{check, current_text};

@@ -14,6 +14,7 @@ use crate::app::alarms::Listing;
 use crate::app::coded::Code;
 use crate::app::events::Change;
 use crate::app::library::View;
+use crate::domain::battery::{Power, Reading};
 use crate::domain::dropoff::Link;
 use crate::domain::musicserver::{Node, Server};
 use crate::domain::setup::SetupState;
@@ -79,6 +80,9 @@ struct CheckSpeaker {
     signal: Option<&'static str>,
     /// Only for a stereo pair whose other half is connected in another way: that way ("wifi" or "cable").
     pair_other_connection: Option<&'static str>,
+    /// Only when the battery is low and the speaker is not charging: the level, in percent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    battery_low_percent: Option<u8>,
     stereo_pair: bool,
     sub: bool,
     surrounds: bool,
@@ -228,6 +232,7 @@ pub fn check(r: &crate::domain::check::Report) -> String {
             connection: known_link(s.link),
             signal: s.signal.filter(|_| s.link == Link::Wifi).map(|g| g.key()),
             pair_other_connection: s.pair_link.and_then(known_link),
+            battery_low_percent: s.battery.battery().filter(|b| b.is_low()).map(|b| b.percent),
             stereo_pair: s.pairing.stereo_pair,
             sub: s.pairing.sub,
             surrounds: s.pairing.surrounds,
@@ -502,6 +507,28 @@ pub fn volume_in_group(st: &State, l: &Levels) -> String {
 
 // ------------------------------------------------------------------ rooms and status
 
+/// The battery of a Move or a Roam. Only given for a speaker that can have one; `percent` and `charging` are null when
+/// the speaker did not say (a Move that sleeps often does not answer, and that is not a fault).
+#[derive(Serialize)]
+struct BatteryItem {
+    /// 0 to 100.
+    percent: Option<u8>,
+    /// true on its charging base or a USB cable, false on the battery, null when not known.
+    charging: Option<bool>,
+}
+
+fn battery_item(r: Reading) -> Option<BatteryItem> {
+    match r {
+        Reading::Absent => None,
+        Reading::Unreadable => Some(BatteryItem { percent: None, charging: None }),
+        Reading::Level(b) => Some(BatteryItem { percent: Some(b.percent), charging: match b.power {
+            Power::Charging => Some(true),
+            Power::OnBattery => Some(false),
+            Power::Unknown => None,
+        } }),
+    }
+}
+
 #[derive(Serialize)]
 struct RoomItem {
     room: String,
@@ -509,6 +536,9 @@ struct RoomItem {
     uuid: String,
     in_use: bool,
     pinned: bool,
+    /// Left out for a speaker without a battery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    battery: Option<BatteryItem>,
 }
 
 #[derive(Serialize)]
@@ -517,13 +547,14 @@ struct Rooms {
 }
 
 /// `rooms`: every room found, pinned ones first as they are listed; `in_use` marks the one sonostune
-/// controls from now on, `pinned` the ones put at the top.
-pub fn rooms(found: &[Listed], in_use_uuid: Option<&str>) -> String {
+/// controls from now on, `pinned` the ones put at the top. `batteries` goes with `found`, one for each room (a missing one is no battery).
+pub fn rooms(found: &[Listed], in_use_uuid: Option<&str>, batteries: &[Reading]) -> String {
     let rooms = found
         .iter()
-        .map(|l| {
+        .enumerate()
+        .map(|(i, l)| {
             let p = &l.player;
-            RoomItem { room: text(&p.room), address: text(&p.address), uuid: text(&p.uuid), in_use: in_use_uuid == Some(p.uuid.as_str()), pinned: l.pinned }
+            RoomItem { room: text(&p.room), address: text(&p.address), uuid: text(&p.uuid), in_use: in_use_uuid == Some(p.uuid.as_str()), pinned: l.pinned, battery: battery_item(batteries.get(i).copied().unwrap_or_default()) }
         })
         .collect();
     line(Rooms { rooms })
@@ -569,6 +600,9 @@ struct Status {
     atmos_why: Option<AtmosWhy>,
     transport: Option<&'static str>,
     now_playing: Option<String>,
+    /// Left out for a speaker without a battery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    battery: Option<BatteryItem>,
 }
 
 fn family_word(f: Family) -> &'static str {
@@ -613,6 +647,7 @@ pub fn status(p: &Player, st: &State) -> String {
         atmos_why: crate::app::atmos::why(st).map(|w| AtmosWhy { summary: w.summary, causes: w.causes }),
         transport: (!st.transport.is_empty()).then(|| Play::from_transport(&st.transport).word()),
         now_playing: some(&st.now),
+        battery: battery_item(st.battery),
     })
 }
 
@@ -1816,10 +1851,10 @@ mod tests {
         let kitchen = Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
         let den = Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den\x1b[2J".into() };
         assert_eq!(
-            rooms(&[Listed { player: kitchen.clone(), pinned: true }, Listed { player: den.clone(), pinned: false }], Some("RINCON_D")),
+            rooms(&[Listed { player: kitchen.clone(), pinned: true }, Listed { player: den.clone(), pinned: false }], Some("RINCON_D"), &[]),
             r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false,"pinned":true},{"room":"Den[2J","address":"192.0.2.8","uuid":"RINCON_D","in_use":true,"pinned":false}]}"#
         );
-        assert_eq!(rooms(&[Listed { player: kitchen, pinned: false }], None), r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false,"pinned":false}]}"#);
+        assert_eq!(rooms(&[Listed { player: kitchen, pinned: false }], None, &[]), r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false,"pinned":false}]}"#);
     }
 
     #[test]
@@ -1843,6 +1878,30 @@ mod tests {
             status(sp.player(), &sp.read().unwrap()),
             r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"surrounds_on":null,"music_surround_mode":null,"music_surround":null,"audio_delay":null,"sub_crossover_hz":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"atmos_why":null,"transport":null,"now_playing":null}"#
         );
+    }
+
+    #[test]
+    fn the_battery_is_in_status_and_rooms_only_for_a_speaker_that_can_have_one() {
+        use crate::domain::battery::{Battery, Power, Reading};
+        let sp = FakeSpeaker::new();
+        let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+        assert!(v.get("battery").is_none(), "no battery, no field");
+        for (reading, want) in [
+            (Reading::Level(Battery { percent: 64, power: Power::OnBattery }), serde_json::json!({"percent": 64, "charging": false})),
+            (Reading::Level(Battery { percent: 100, power: Power::Charging }), serde_json::json!({"percent": 100, "charging": true})),
+            (Reading::Level(Battery { percent: 0, power: Power::Unknown }), serde_json::json!({"percent": 0, "charging": null})),
+            (Reading::Unreadable, serde_json::json!({"percent": null, "charging": null})),
+        ] {
+            let sp = FakeSpeaker::new().with_battery(reading);
+            let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+            assert_eq!(v["battery"], want);
+        }
+        let kitchen = Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
+        let den = Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den".into() };
+        let listed = [Listed { player: kitchen, pinned: false }, Listed { player: den, pinned: false }];
+        let v: serde_json::Value = serde_json::from_str(&rooms(&listed, None, &[Reading::Absent, Reading::Level(Battery { percent: 5, power: Power::OnBattery })])).unwrap();
+        assert!(v["rooms"][0].get("battery").is_none());
+        assert_eq!(v["rooms"][1]["battery"], serde_json::json!({"percent": 5, "charging": false}));
     }
 
     #[test]

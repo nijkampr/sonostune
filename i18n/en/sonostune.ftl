@@ -3299,6 +3299,7 @@ cli-label = { $name ->
     [album] album
     [time] time
     [state] state
+    [battery] battery
     [controls] controls
    *[art] art
   }
@@ -5971,3 +5972,28 @@ launch-cant-find-program = sonostune could not find its own program file ({ $why
 
 # The same, when the start itself failed. { $why } is the reason.
 launch-cant-start = sonostune could not start it ({ $why }). Start it yourself from a terminal.
+
+# The battery of a portable speaker (a Move or a Roam). { $percent } is a number from 0 to 100. { $power } is a fixed key: charging, on-battery or unknown. Keep the keys.
+battery-level = { $power ->
+    [charging] { $percent } percent, charging
+    [on-battery] { $percent } percent, not charging
+   *[unknown] { $percent } percent
+  }
+
+# What is shown for the battery of a portable speaker that did not answer this time. It is not a fault: a Move that sleeps often does not answer.
+battery-unknown = not known right now
+
+# A line in the check report about one speaker. { $percent } is a number from 0 to 100.
+check-battery-low = Battery: { $percent } percent and not charging. Charge it soon.
+
+# Added to a room in the list of rooms when it has a battery. { $words } is a whole message about the battery, such as "64 percent, charging".
+cli-room-battery = battery: { $words }
+
+# A label on the card of a room with a battery (a Move or a Roam). { $words } is a whole message about the battery, such as "64 percent, charging".
+window-battery = battery: { $words }
+
+# The label on the card of a room whose battery is low and not charging, so a phone shows it too. { $words } is a whole message about the battery, such as "9 percent, not charging".
+window-battery-low = battery low: { $words }
+
+# What the pointer rests on when the battery is low and the speaker is not charging.
+window-battery-low-tip = The battery is low and the speaker is not charging. Charge it soon.
