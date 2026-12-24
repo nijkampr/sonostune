@@ -10,7 +10,11 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A button for it on More,** under **Small remote**, for anyone who never uses a terminal. A second start does not give a second icon.
 - **When the speaker does not answer, the menu says so** and what to check, and looks again by itself.
 - **On GNOME the tray needs an extension.** Without one, `sonostune tray` says so and what to install. The other Linux desktops need nothing.
-- Not in this part: media keys and starting at sign-in.
+- **A list of volume levels.** The volume line in the menu, "Volume: 33", opens levels near the present one in steps of 5, up to 20 away. The present level can't be picked, and no level goes above the limit or below 0. A fixed volume stays plain text.
+- **Start at sign-in, if you want it.** `sonostune tray login on` (or the switch **Start the small remote when I sign in** on More, next to the button) makes the icon start every time you sign in. It is off until you turn it on, and `tray login off` takes it away and leaves a running icon alone. It has its own item next to the background service's and never touches it. It does not come back after a crash, and a Linux desktop that is slow to show its tray gets 2 minutes. The switch shows what is really there and offers **Repair** when the item points to a moved app.
+- **On Windows the message after starting** says the icon may be behind the little arrow.
+- **The small remote's Dutch lines fit the menu.** One Dutch line was too long.
+- Not in this part: media keys and keyboard shortcuts.
 
 ### Expert settings
 

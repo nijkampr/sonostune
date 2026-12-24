@@ -242,7 +242,9 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             None => auto_run(room, &store)?,
         },
         #[cfg(feature = "tray")]
-        Cmd::More(MoreCmd::Tray) => crate::ui::tray::run(false)?,
+        Cmd::More(MoreCmd::Tray { cmd: None, at_sign_in }) => crate::ui::tray::run(false, at_sign_in)?,
+        #[cfg(feature = "tray")]
+        Cmd::More(MoreCmd::Tray { cmd: Some(TrayCmd::Login { cmd }), .. }) => tray_login_cmd(cmd.unwrap_or(LoginCmd::Status))?,
         Cmd::More(MoreCmd::Service { cmd }) => service_cmd(cmd.unwrap_or(ServiceCmd::Status), &store)?,
         Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }) => alarm_soft_run(room, &store)?,
         Cmd::More(MoreCmd::Alarm { action }) => {

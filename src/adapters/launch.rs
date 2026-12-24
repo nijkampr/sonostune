@@ -17,6 +17,16 @@ pub struct Started {
 }
 
 impl Started {
+    /// A program that is said to run, or not, for a test of what is done with one. Nothing is started.
+    #[cfg(all(test, feature = "tray"))]
+    pub fn pretend(running: bool) -> Started {
+        Started {
+            done: Arc::new(AtomicBool::new(!running)),
+            #[cfg(all(test, unix))]
+            id: 0,
+        }
+    }
+
     pub fn running(&self) -> bool {
         !self.done.load(Ordering::SeqCst)
     }

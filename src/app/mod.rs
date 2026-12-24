@@ -63,6 +63,7 @@ pub mod share;
 pub mod sleep;
 pub mod tag;
 pub mod tray;
+pub mod tray_login;
 pub mod tuning;
 pub mod tuning_watch;
 pub mod upnp_off;

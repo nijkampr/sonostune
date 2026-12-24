@@ -182,6 +182,28 @@ pub fn keys(sp: &dyn Speaker, store: &dyn Store, presses: i64, limit: Option<i64
     send(sp, store, &Aim::Group, &request).said.map_err(|e| e.into())
 }
 
+/// Go to a level that was picked from a list (the small remote's menu): one request, and the caller waits for it. It goes by where
+/// the speaker is now, not by what the list showed, and it never goes above `limit` (the same limit and the same group rule as a
+/// step up of the keys: no room of a group ends above it). A level at or below where the speaker is now always works, so a speaker
+/// that someone set above the limit can still be brought down. The level the speaker is at says nothing to do, with an empty message.
+/// A group keeps the balance between its rooms. No undo step is kept, as for the keys.
+pub fn level(sp: &dyn Speaker, store: &dyn Store, to: i64, limit: Option<i64>) -> R<String> {
+    let to = to.clamp(0, 100);
+    let (now, loudest) = real_levels(sp, &Aim::Group)?;
+    if to == now {
+        return Ok(String::new());
+    }
+    let mut target = to;
+    if let (true, Some(max)) = (to > now, limit) {
+        let room = if loudest > 0 { now * max / loudest } else { max };
+        target = to.min(max).min(room);
+        if loudest >= max || target <= now {
+            return Err(msg!("volume-at-key-limit", limit = max).into());
+        }
+    }
+    send(sp, store, &Aim::Group, &Request::new(Want::Level(target), false)).said.map_err(|e| e.into())
+}
+
 /// The keys outside the window act only on a speaker that is playing. When the phone's last read of the speaker is old
 /// (someone may have paused it from another app), read it again before the first key of a burst: a speaker that is not
 /// playing refuses the keys, so a press never moves the volume of a speaker that was stopped elsewhere.
@@ -1012,6 +1034,67 @@ mod tests {
         // down always works
         keys(&sp, &store, -1, Some(40)).unwrap();
         assert_eq!(sp.volume_of(&me), 55 - STEP);
+    }
+
+    #[test]
+    fn a_level_from_a_list_goes_to_that_level_whatever_the_list_showed() {
+        let sp = FakeSpeaker::new();
+        let me = sp.player().uuid.clone();
+        let store = MemStore::default();
+        sp.edit(|s| s.volume = 33);
+        level(&sp, &store, 48, None).unwrap();
+        assert_eq!(sp.volume_of(&me), 48);
+        level(&sp, &store, 13, None).unwrap();
+        assert_eq!(sp.volume_of(&me), 13);
+        assert_eq!(store.load_undo(&me).unwrap(), None, "no undo step from here");
+        // the bounds of the speaker
+        level(&sp, &store, -5, None).unwrap();
+        assert_eq!(sp.volume_of(&me), 0);
+        level(&sp, &store, 400, None).unwrap();
+        assert_eq!(sp.volume_of(&me), 100);
+    }
+
+    #[test]
+    fn the_level_the_speaker_is_at_sends_nothing() {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        sp.edit(|s| s.volume = 33);
+        assert_eq!(level(&sp, &store, 33, Some(40)).unwrap(), "");
+        assert!(sp.writes().is_empty() && sp.step_log().is_empty());
+    }
+
+    #[test]
+    fn a_level_up_stops_at_the_limit_that_holds_when_it_is_asked_and_never_lowers() {
+        let sp = FakeSpeaker::new();
+        let me = sp.player().uuid.clone();
+        let store = MemStore::default();
+        sp.edit(|s| s.volume = 33);
+        // an old list offered 48; the limit is 40 now
+        level(&sp, &store, 48, Some(40)).unwrap();
+        assert_eq!(sp.volume_of(&me), 40, "up to the limit, not past it");
+        let writes = sp.writes().len();
+        let note = level(&sp, &store, 45, Some(40)).unwrap_err().to_string();
+        assert!(note.contains("40"), "{note}");
+        assert_eq!((sp.volume_of(&me), sp.writes().len()), (40, writes), "at the limit nothing is written");
+        // someone set it above the limit: up leaves it, down brings it down
+        sp.edit(|s| s.volume = 55);
+        assert!(level(&sp, &store, 60, Some(40)).is_err());
+        assert_eq!(sp.volume_of(&me), 55);
+        level(&sp, &store, 50, Some(40)).unwrap();
+        assert_eq!(sp.volume_of(&me), 50);
+    }
+
+    #[test]
+    fn a_level_in_a_group_keeps_the_balance_and_no_room_above_the_limit() {
+        let sp = FakeSpeaker::new();
+        let (me, den) = a_group(&sp); // 20 and 40: the group is at 30
+        let store = MemStore::default();
+        level(&sp, &store, 45, None).unwrap();
+        assert_eq!((sp.volume_of(&me.uuid), sp.volume_of(&den.uuid)), (30, 60), "20:40 became 30:60");
+        sp.group_at(&me, &[(&me, 20), (&den, 40)]);
+        level(&sp, &store, 45, Some(50)).unwrap();
+        assert!(sp.volume_of(&me.uuid) <= 50 && sp.volume_of(&den.uuid) <= 50, "{} {}", sp.volume_of(&me.uuid), sp.volume_of(&den.uuid));
+        assert_eq!(sp.group_volume(&me).unwrap(), 37, "the group stops where its loudest room reaches the limit");
     }
 
     #[test]

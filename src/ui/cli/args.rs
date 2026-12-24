@@ -91,6 +91,28 @@ pub(super) enum ServiceCmd {
     Run,
 }
 
+/// What `tray` can do besides showing the icon.
+#[cfg(feature = "tray")]
+#[derive(Subcommand)]
+pub(super) enum TrayCmd {
+    /// Start the small remote at every sign-in, stop that, or say how it is. Alone, it says how it is. It starts or stops no icon now
+    Login {
+        #[command(subcommand)]
+        cmd: Option<LoginCmd>,
+    },
+}
+
+#[cfg(feature = "tray")]
+#[derive(Subcommand)]
+pub(super) enum LoginCmd {
+    /// Start the small remote at every sign-in (not now: type sonostune tray for that)
+    On,
+    /// Stop starting it at sign-in. An icon that is on stays until you close it
+    Off,
+    /// Say whether it starts at sign-in (also the default)
+    Status,
+}
+
 /// A profile for a while: `late --for 2h`.
 #[derive(clap::Args, Clone, Debug, Default)]
 pub(super) struct Hold {
@@ -677,9 +699,16 @@ pub(super) enum MoreCmd {
     #[command(alias = "gui")]
     Window,
 
-    /// A small icon in the menu bar (Mac) or the tray (Windows, Linux): what plays, play and pause, the volume and your profiles, with no window open. It runs until you close it from its menu or press Ctrl-C. The music and the rules carry on
+    /// A small icon in the menu bar (Mac) or the tray (Windows, Linux): what plays, play and pause, the volume and your profiles, with no window open. It runs until you close it from its menu or press Ctrl-C. The music and the rules carry on. "tray login on" starts it at every sign-in
     #[cfg(feature = "tray")]
-    Tray,
+    #[command(args_conflicts_with_subcommands = true)]
+    Tray {
+        #[command(subcommand)]
+        cmd: Option<TrayCmd>,
+        /// What the sign-in item passes: wait longer for the desktop's tray to appear
+        #[arg(long, hide = true)]
+        at_sign_in: bool,
+    },
 
     /// Print a script that completes commands, options, room names and profile names when you press Tab. Pick your shell: bash, zsh, fish or powershell. The README says where to put it
     Completions {

@@ -53,17 +53,23 @@ enum Msg {
 /// How the other threads reach the main thread, whichever loop it runs.
 type Tell = Arc<dyn Fn(Ev) + Send + Sync>;
 
-/// Start the icon and keep it until it is closed. `demo` shows a made-up speaker and sends nothing anywhere.
-pub fn run(demo: bool) -> R<()> {
+/// Start the icon and keep it until it is closed. `demo` shows a made-up speaker and sends nothing anywhere. `at_sign_in` is
+/// set by the login item: it has no terminal, and the desktop's tray may appear a while after it started.
+pub fn run(demo: bool, at_sign_in: bool) -> R<()> {
     let store: Arc<dyn Store> = if demo { demo::shared_store() } else { Arc::new(FileStore::open()) };
+    if at_sign_in {
+        leave_console();
+    }
+    // a tray that is not there yet is waited for before the icon's lock is taken, so a window that is asked for the icon in the
+    // meantime does not think one is on
+    if !remote::tray_ready(at_sign_in, desktop_shows_tray, std::thread::sleep) {
+        return Err(Box::new(crate::app::ports::SaidNo(msg!("tray-no-tray", command = remote::RUN))));
+    }
     // one icon at a time: a second start (the window's button, a login item) ends quietly
     let Some(lock) = remote::take_lock(&*store)? else {
         println!("{}", msg!("tray-already-running"));
         return Ok(());
     };
-    if !desktop_shows_tray() {
-        return Err(Box::new(crate::app::ports::SaidNo(msg!("tray-no-tray", command = remote::RUN))));
-    }
     let (to_worker, inbox) = channel::<Msg>();
     let stop = Arc::new(AtomicBool::new(false));
     let thread = Arc::new(Mutex::new(None));
@@ -86,6 +92,19 @@ pub fn run(demo: bool) -> R<()> {
     result
 }
 
+/// Windows: the program is a console program, so a sign-in item that starts it gets a console window that would stay as long as the
+/// icon does. It lets go of it.
+#[cfg(windows)]
+fn leave_console() {
+    // SAFETY: a plain call with no arguments; with no console it does nothing
+    unsafe {
+        windows_sys::Win32::System::Console::FreeConsole();
+    }
+}
+
+#[cfg(not(windows))]
+fn leave_console() {}
+
 /// The window's button: start the icon as a program of its own, unless one runs already (the icon refuses a second one too).
 /// `say` is called with what to show: at once "starting", then, from a thread of its own (the window's drawing never waits),
 /// whether the icon really shows. The icon shows when it holds the lock it takes once its icon is on the screen; a program that
@@ -99,22 +118,39 @@ fn remote_started() -> Result<String, String> {
     let demo = demo::active();
     // in the demo the icon has a memory of its own, so there is no lock to look at: it is taken for on once it runs
     let store: Arc<dyn Store> = if demo { demo::shared_store() } else { Arc::new(FileStore::open()) };
-    if !demo && remote::running(&*store) {
+    remote_started_with(demo, &*store, &desktop_shows_tray, &launch::start, SHOW_WAIT)
+}
+
+/// What is said when the icon shows. Windows may put a new icon behind the little arrow of the tray, so it says so.
+fn started_said(windows: bool) -> String {
+    if windows {
+        msg!("window-more-remote-started-windows")
+    } else {
+        msg!("window-more-remote-started")
+    }
+}
+
+/// How long the demo waits to see that its icon program still runs: it has no lock to look at.
+const DEMO_SETTLE: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(1) };
+
+/// `remote_started` with what it needs handed in: the settings folder, the look for a tray, the start of a program and how long to wait.
+fn remote_started_with(demo: bool, store: &dyn Store, tray_there: &dyn Fn() -> bool, start: &dyn Fn(&[&str]) -> R<launch::Started>, wait: Duration) -> Result<String, String> {
+    if !demo && remote::running(store) {
         return Ok(msg!("window-more-remote-already"));
     }
-    if !desktop_shows_tray() {
+    if !tray_there() {
         return Err(msg!("window-more-remote-no-tray"));
     }
     let args: &[&str] = if demo { &["--demo", "tray"] } else { &["tray"] };
-    let child = launch::start(args).map_err(|e| msg!("window-more-remote-failed", why = e.to_string(), command = remote::RUN))?;
+    let child = start(args).map_err(|e| msg!("window-more-remote-failed", why = e.to_string(), command = remote::RUN))?;
     if demo {
-        std::thread::sleep(Duration::from_secs(1));
-        return if child.running() { Ok(msg!("window-more-remote-started")) } else { Err(msg!("window-more-remote-ended", command = remote::RUN)) };
+        std::thread::sleep(DEMO_SETTLE);
+        return if child.running() { Ok(started_said(cfg!(windows))) } else { Err(msg!("window-more-remote-ended", command = remote::RUN)) };
     }
-    let until = Instant::now() + SHOW_WAIT;
+    let until = Instant::now() + wait;
     loop {
-        if remote::shown(&*store) {
-            return Ok(msg!("window-more-remote-started"));
+        if remote::shown(store) {
+            return Ok(started_said(cfg!(windows)));
         }
         if !child.running() {
             // it may have shown and been closed at once, or ended with its reason: either way there is no icon now
@@ -169,7 +205,7 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
         let now = Instant::now();
         for action in clicks.drain(..) {
             if action == Action::OpenWindow {
-                match open_window(&mut window, demo, &*store) {
+                match open_window(&mut window, demo, &*store, &launch::start) {
                     Ok(true) => {}
                     Ok(false) => worker.say_window_open(now),
                     Err(e) => worker.say_failed(&e.to_string(), now),
@@ -209,12 +245,12 @@ fn follow(room: &Player, demo: bool, poke: &Sender<Msg>) -> Live {
 
 /// Start the window, unless one is open.
 /// True when one is open already (the one this icon started, or any that holds the window's lock): nothing is started then.
-fn open_window(started: &mut Option<launch::Started>, demo: bool, store: &dyn Store) -> R<bool> {
+fn open_window(started: &mut Option<launch::Started>, demo: bool, store: &dyn Store, start: &dyn Fn(&[&str]) -> R<launch::Started>) -> R<bool> {
     if started.as_ref().is_some_and(|w| w.running()) || remote::window_open(store) {
         return Ok(false);
     }
     let args: &[&str] = if demo { &["--demo", "window"] } else { &["window"] };
-    match launch::start(args) {
+    match start(args) {
         Ok(window) => {
             *started = Some(window);
             Ok(true)
@@ -329,29 +365,27 @@ impl<T> Retired<T> {
     }
 }
 
-/// The icon and what its menu items do.
-struct Face {
+/// What puts the menu on the screen: the tray library, or a stand-in in a test.
+trait Drawer {
+    /// Show a menu. True when this call made the icon: it shows from now on.
+    fn draw(&mut self, entries: &[Entry]) -> R<bool>;
+}
+
+/// The tray library's icon, with the menus it replaced.
+struct Library {
     tray: Option<TrayIcon>,
-    to_worker: Sender<Msg>,
-    store: Arc<dyn Store>,
-    /// Held once the icon shows, for as long as it does: the window that started the icon looks at it.
-    _shown: Option<Box<dyn Send>>,
     retired: Retired<Menu>,
 }
 
-impl Face {
-    fn new(to_worker: Sender<Msg>, store: Arc<dyn Store>) -> Face {
-        Face { tray: None, to_worker, store, _shown: None, retired: Retired::new() }
-    }
-
-    /// Show a menu: the first one makes the icon.
-    fn show(&mut self, entries: &[Entry]) -> R<()> {
+impl Drawer for Library {
+    fn draw(&mut self, entries: &[Entry]) -> R<bool> {
         let menu = build(&plan(entries, &mut 0))?;
         match &self.tray {
             Some(t) => {
                 // the library lets go of its copy of the old menu; ours keeps it alive
                 t.set_menu(Some(Box::new(menu.clone())));
                 self.retired.keep(menu, Instant::now());
+                Ok(false)
             }
             None => {
                 let builder = TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_tooltip("sonostune");
@@ -361,9 +395,35 @@ impl Face {
                 let builder = builder.with_icon(picture()?);
                 self.tray = Some(builder.build().map_err(|e| msg!("tray-cant-show", why = e.to_string(), command = remote::RUN))?);
                 self.retired.keep(menu, Instant::now());
-                // only now does the icon show: the window that started it is told
-                self._shown = remote::hold_shown(&*self.store);
+                Ok(true)
             }
+        }
+    }
+}
+
+/// The icon and what its menu items do.
+struct Face {
+    drawer: Box<dyn Drawer>,
+    to_worker: Sender<Msg>,
+    store: Arc<dyn Store>,
+    /// Held once the icon shows, for as long as it does: the window that started the icon looks at it.
+    _shown: Option<Box<dyn Send>>,
+}
+
+impl Face {
+    fn new(to_worker: Sender<Msg>, store: Arc<dyn Store>) -> Face {
+        Face::with(Box::new(Library { tray: None, retired: Retired::new() }), to_worker, store)
+    }
+
+    fn with(drawer: Box<dyn Drawer>, to_worker: Sender<Msg>, store: Arc<dyn Store>) -> Face {
+        Face { drawer, to_worker, store, _shown: None }
+    }
+
+    /// Show a menu: the first one makes the icon.
+    fn show(&mut self, entries: &[Entry]) -> R<()> {
+        if self.drawer.draw(entries)? {
+            // only now does the icon show: the window that started it is told
+            self._shown = remote::hold_shown(&*self.store);
         }
         Ok(())
     }
@@ -678,5 +738,152 @@ mod tests {
         for (id, enabled) in &got {
             assert_eq!(Action::from_key(id).is_some(), *enabled, "{id}");
         }
+    }
+
+    /// A stand-in for the library: it makes the icon on the first menu, and keeps every menu it was given.
+    struct Fake {
+        shown: Arc<Mutex<Vec<usize>>>,
+        made: bool,
+        fail: bool,
+    }
+
+    impl Drawer for Fake {
+        fn draw(&mut self, entries: &[Entry]) -> R<bool> {
+            if self.fail {
+                return Err("no display".into());
+            }
+            self.shown.lock().unwrap().push(entries.len());
+            Ok(!std::mem::replace(&mut self.made, true))
+        }
+    }
+
+    fn face_with(store: Arc<MemStore>, fail: bool) -> (Face, Arc<Mutex<Vec<usize>>>) {
+        let (to_worker, _inbox) = channel();
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        (Face::with(Box::new(Fake { shown: shown.clone(), made: false, fail }), to_worker, store), shown)
+    }
+
+    #[test]
+    fn the_icon_says_it_shows_only_once_it_does_and_for_as_long_as_it_does() {
+        let store = Arc::new(MemStore::default());
+        let (mut face, shown) = face_with(store.clone(), false);
+        assert!(!remote::shown(&*store), "nothing shows before the first menu");
+        face.show(&[Entry::Rule]).unwrap();
+        assert!(remote::shown(&*store), "the first menu makes the icon, and the window is told");
+        face.show(&[Entry::Rule, Entry::Rule]).unwrap();
+        assert!(remote::shown(&*store));
+        assert_eq!(*shown.lock().unwrap(), [1, 2]);
+        drop(face);
+        assert!(!remote::shown(&*store), "it goes with the icon");
+    }
+
+    #[test]
+    fn an_icon_that_could_not_be_made_does_not_say_it_shows() {
+        let store = Arc::new(MemStore::default());
+        let (mut face, _) = face_with(store.clone(), true);
+        assert!(face.show(&[Entry::Rule]).is_err());
+        assert!(!remote::shown(&*store));
+    }
+
+    fn starting(seen: &Mutex<Vec<String>>, running: bool) -> impl Fn(&[&str]) -> R<launch::Started> + '_ {
+        move |args: &[&str]| {
+            seen.lock().unwrap().push(args.join(" "));
+            Ok(launch::Started::pretend(running))
+        }
+    }
+
+    #[test]
+    fn the_window_is_started_only_when_none_is_open_and_the_lock_is_what_says_so() {
+        let store = MemStore::default();
+        let seen = Mutex::new(Vec::new());
+        let mut mine = None;
+        // a window of another program holds its lock: nothing is started
+        store.foreign.lock().unwrap().push(remote::WINDOW_LOCK.to_string());
+        assert!(!open_window(&mut mine, false, &store, &starting(&seen, true)).unwrap());
+        assert!(seen.lock().unwrap().is_empty() && mine.is_none(), "{:?}", seen.lock().unwrap());
+        // no window is open: it starts one, with the right words
+        store.foreign.lock().unwrap().clear();
+        assert!(open_window(&mut mine, false, &store, &starting(&seen, true)).unwrap());
+        assert_eq!(*seen.lock().unwrap(), ["window"]);
+        // the one it started runs: no second one, even before that window has taken its lock
+        assert!(!open_window(&mut mine, false, &store, &starting(&seen, true)).unwrap());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        // that window ended: a new one starts
+        let mut ended = Some(launch::Started::pretend(false));
+        assert!(open_window(&mut ended, true, &store, &starting(&seen, true)).unwrap());
+        assert_eq!(seen.lock().unwrap().last().unwrap(), "--demo window");
+    }
+
+    #[test]
+    fn a_window_that_cannot_start_says_why_and_what_to_type() {
+        let mut mine = None;
+        let no = |_: &[&str]| -> R<launch::Started> { Err("no such file".into()) };
+        let e = open_window(&mut mine, false, &MemStore::default(), &no).unwrap_err().to_string();
+        assert!(e.contains("no such file") && e.contains("sonostune window"), "{e}");
+        assert!(mine.is_none());
+    }
+
+    const FAST: Duration = Duration::from_millis(250);
+
+    #[test]
+    fn a_running_icon_is_not_started_again_and_nothing_is_looked_at_first() {
+        let store = Arc::new(MemStore::default());
+        let _icon = remote::take_lock(&*store).unwrap().unwrap();
+        let seen = Mutex::new(Vec::new());
+        let said = remote_started_with(false, &*store, &|| panic!("a running icon needs no look at the tray"), &starting(&seen, true), FAST);
+        assert_eq!(said, Ok(msg!("window-more-remote-already")));
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_desktop_with_no_tray_starts_nothing_and_says_so() {
+        let seen = Mutex::new(Vec::new());
+        let said = remote_started_with(false, &MemStore::default(), &|| false, &starting(&seen, true), FAST);
+        assert_eq!(said, Err(msg!("window-more-remote-no-tray")));
+        assert!(seen.lock().unwrap().is_empty(), "no program was started");
+    }
+
+    #[test]
+    fn the_icon_counts_as_on_when_it_takes_its_lock_and_not_before() {
+        let store = Arc::new(MemStore::default());
+        let seen = Mutex::new(Vec::new());
+        let later = store.clone();
+        let shows = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            remote::hold_shown(&*later)
+        });
+        let said = remote_started_with(false, &*store, &|| true, &starting(&seen, true), Duration::from_secs(5));
+        assert_eq!(said, Ok(started_said(cfg!(windows))));
+        assert_eq!(*seen.lock().unwrap(), ["tray"]);
+        let _lock = shows.join().unwrap();
+        // a program that runs but never shows is slow, not on
+        let slow = remote_started_with(false, &MemStore::default(), &|| true, &starting(&Mutex::new(Vec::new()), true), FAST);
+        assert_eq!(slow, Err(msg!("window-more-remote-slow")));
+        // one that ended before it showed
+        let ended = remote_started_with(false, &MemStore::default(), &|| true, &starting(&Mutex::new(Vec::new()), false), FAST);
+        assert_eq!(ended, Err(msg!("window-more-remote-ended", command = "sonostune tray")));
+    }
+
+    #[test]
+    fn a_program_that_cannot_start_says_why_and_what_to_type() {
+        let no = |_: &[&str]| -> R<launch::Started> { Err("no such file".into()) };
+        let said = remote_started_with(false, &MemStore::default(), &|| true, &no, FAST).unwrap_err();
+        assert!(said.contains("no such file") && said.contains("sonostune tray"), "{said}");
+    }
+
+    #[test]
+    fn the_demo_starts_its_own_icon_and_has_no_lock_to_look_at() {
+        let seen = Mutex::new(Vec::new());
+        assert_eq!(remote_started_with(true, &MemStore::default(), &|| true, &starting(&seen, true), FAST), Ok(started_said(cfg!(windows))));
+        assert_eq!(*seen.lock().unwrap(), ["--demo tray"]);
+        let ended = remote_started_with(true, &MemStore::default(), &|| true, &starting(&Mutex::new(Vec::new()), false), FAST);
+        assert!(ended.is_err());
+    }
+
+    #[test]
+    fn only_windows_is_told_to_look_behind_the_little_arrow() {
+        assert_eq!(started_said(false), msg!("window-more-remote-started"));
+        assert_eq!(started_said(true), msg!("window-more-remote-started-windows"));
+        assert!(started_said(true).contains("arrow") && !started_said(false).contains("arrow"));
     }
 }
