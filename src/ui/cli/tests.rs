@@ -90,6 +90,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
         &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["remove", "mine", "--yes"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
         &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
+        &["scene"], &["scene", "list"], &["scene", "ls"], &["scene", "show", "Dinner"], &["scene", "save", "Dinner"], &["scene", "save", "Dinner", "--sound", "--favourite", "Jazz"], &["scene", "save", "Dinner", "--profile", "Music"], &["scene", "run", "Dinner"], &["scene", "run", "Dinner", "--dry-run", "--anyway", "--yes"], &["scene", "remove", "Dinner", "--yes"],
         &["auto", "on"], &["auto", "off"], &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
         &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
         #[cfg(feature = "measure")]
@@ -794,6 +795,36 @@ fn remove_takes_a_saved_profile_and_yes_and_asks_before_it_removes() {
     assert!(remove_profile_from(&store, "mine", false, false, true, &mut yes).unwrap().contains("Removed"));
     assert!(store.saved_profiles().is_empty());
     assert!(store.saved_profiles().is_empty());
+}
+
+#[test]
+fn removing_a_scene_asks_first_and_json_never_asks() {
+    use crate::app::fakes::MemStore;
+    use crate::domain::scene::{Scene, SceneRoom};
+    let store = MemStore::default();
+    let made = Scene { name: "Dinner".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }], profile: None, favourite: None };
+    store.save_scenes(&[made]).unwrap();
+    let mut yes: &[u8] = b"yes\n";
+    assert_eq!(code_of(&*remove_scene_from(&store, "Dinner", false, true, true, &mut yes).unwrap_err()), Code::NeedsYes);
+    assert_eq!(yes, b"yes\n", "the answer was never read");
+    let mut no: &[u8] = b"no\n";
+    assert_eq!(remove_scene_from(&store, "Dinner", false, false, true, &mut no).unwrap(), "Nothing was changed.");
+    let mut pipe: &[u8] = b"yes\n";
+    assert_eq!(code_of(&*remove_scene_from(&store, "Dinner", false, false, false, &mut pipe).unwrap_err()), Code::NeedsYes);
+    assert_eq!(store.load_scenes().unwrap().len(), 1);
+    // a scene that is not there is said before anyone is asked
+    let mut never: &[u8] = b"";
+    assert!(remove_scene_from(&store, "Breakfast", false, false, true, &mut never).unwrap_err().to_string().contains("Dinner"));
+    let mut yes: &[u8] = b"y\n";
+    remove_scene_from(&store, "Dinner", false, false, true, &mut yes).unwrap();
+    assert!(store.load_scenes().unwrap().is_empty());
+}
+
+#[test]
+fn scene_save_cannot_take_a_profile_and_sound_together() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    assert!(parse(&["scene", "save", "Dinner", "--profile", "Music", "--sound"]).is_err());
+    assert!(parse(&["scene", "run"]).is_err(), "a scene has to be named");
 }
 
 #[test]

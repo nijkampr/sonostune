@@ -15,6 +15,8 @@ sonostune --json volume | jq .value
 
 With `--demo` every answer also has `"demo": true`, right after the version, so a script can never take it for a real speaker.
 
+**Scenes.** `scene` and `scene show` answer with `scenes`, a list of `{"name", "rooms": [{"room", "unit", "volume"}], "profile", "favourite"}` (the first room leads; `volume` is null for a fixed volume). `scene run` answers with `ok`, `message`, `done`, `left`, `failed`, `not_done` (a sentence each), `started` (the favourite that started, or null), `asks` (a sentence when a favourite waits for `--yes`) and `undoable`; `ok` is false and the exit code 1 when anything was not done (`partly_done`). `--dry-run` answers with `ok` and the plan as `message`. `scene remove` needs `--yes` with `--json`. See [Scenes](scenes.md).
+
 `pause --all` and `resume --all` answer with `ok`, `message` and one list per outcome: `paused`, `resumed`, `left` (each `{"room": ..., "reason": "tv"}` or `"no_pause"`), `forgotten` (rooms someone changed since, so they were not started) and `failed` (a sentence each). `ok` is false and the exit code is 1 when `failed` is not empty. Rooms in `left` are not failures:
 
 ```json

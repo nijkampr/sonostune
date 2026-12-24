@@ -393,6 +393,74 @@ struct Everywhere {
 }
 
 #[derive(Serialize)]
+struct SceneRoomItem {
+    room: String,
+    unit: String,
+    /// The volume the scene sets; null when the scene keeps none (a fixed volume).
+    volume: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct SceneItem {
+    name: String,
+    /// The first room leads the group.
+    rooms: Vec<SceneRoomItem>,
+    profile: Option<String>,
+    favourite: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Scenes {
+    scenes: Vec<SceneItem>,
+}
+
+/// `scene list` and `scene show`: the scenes with their rooms.
+pub fn scenes(list: &[crate::domain::scene::Scene]) -> String {
+    let scenes = list
+        .iter()
+        .map(|s| SceneItem {
+            name: text(&s.name),
+            rooms: s.rooms.iter().map(|r| SceneRoomItem { room: text(&r.room), unit: text(&r.uuid), volume: r.volume }).collect(),
+            profile: s.profile.as_deref().and_then(some),
+            favourite: s.favourite.as_deref().and_then(some),
+        })
+        .collect();
+    line(Scenes { scenes })
+}
+
+#[derive(Serialize)]
+struct SceneRun {
+    ok: bool,
+    message: String,
+    done: Vec<String>,
+    left: Vec<String>,
+    failed: Vec<String>,
+    not_done: Vec<String>,
+    /// The title of the favourite that started; null when none did.
+    started: Option<String>,
+    /// Said when a favourite waits for a yes because it would replace the queue.
+    asks: Option<String>,
+    /// True when `undo` puts back what the scene changed.
+    undoable: bool,
+}
+
+/// `scene run`: the sentences the plain output prints, and what was done, left alone, failed and not tried.
+pub fn scene_run(r: &crate::app::scene::Report) -> String {
+    let all = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
+    line(SceneRun {
+        ok: r.ok(),
+        message: r.text().trim().to_string(),
+        done: all(&r.done),
+        left: all(&r.left),
+        failed: all(&r.failed),
+        not_done: all(&r.not_done),
+        started: r.started.as_deref().and_then(some),
+        asks: r.asks.as_deref().and_then(some),
+        undoable: r.undoable,
+    })
+}
+
+#[derive(Serialize)]
 struct Announced {
     ok: bool,
     message: String,

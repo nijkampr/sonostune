@@ -33,7 +33,7 @@ sonostune restore house.txt      shows what would change, asks, then writes it
 sonostune restore house.txt --yes   for scripts: no question
 ```
 
-**What is in it:** for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
+**What is in it:** (scenes are not in it, see [Scenes](scenes.md#your-files)) for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
 
 **What is not in it:**
 
@@ -99,7 +99,7 @@ end
 
 ## Where your settings live
 
-One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings and what `tuning watch` heard (the `tuning` folder), the room you picked and the rooms you pinned (`pinned.txt`, one name per line), the language you picked in the window (`language.txt`), whether the window's Expert settings switch is on (`expert.txt`, there only while it is on), the note `check` keeps about your rooms, pairs and subs (`setup.txt`), what the background service could not put back (`service-left`) and its lock files (the `locks` folder, so two copies don't work on one room), the rooms that `pause --all` paused and has not started again (`paused.txt`: the room, the time and a number for what played, never the music's address), and the history of what played if you turned it on (`history.txt`, and `history-on` is its switch).
+One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings and what `tuning watch` heard (the `tuning` folder), the room you picked and the rooms you pinned (`pinned.txt`, one name per line), the language you picked in the window (`language.txt`), whether the window's Expert settings switch is on (`expert.txt`, there only while it is on), the note `check` keeps about your rooms, pairs and subs (`setup.txt`), your scenes and the undo step of the last scene (`scenes.txt`, `scene-undo.txt`, see [Scenes](scenes.md)), what the background service could not put back (`service-left`) and its lock files (the `locks` folder, so two copies don't work on one room), the rooms that `pause --all` paused and has not started again (`paused.txt`: the room, the time and a number for what played, never the music's address), and the history of what played if you turned it on (`history.txt`, and `history-on` is its switch).
 
 | System | Folder |
 |---|---|

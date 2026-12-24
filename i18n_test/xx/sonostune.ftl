@@ -5892,3 +5892,258 @@ launch-cant-find-program = xx: sonostune could not find its own program file ({ 
 
 # The same, when the start itself failed. { $why } is the reason.
 launch-cant-start = xx: sonostune could not start it ({ $why }). Start it yourself from a terminal.
+
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-scenes-cant-read = xx: can't read { $file } ({ $why }). Your scenes are not used until it can be read. Delete that file, then save the scenes again.
+
+# { $file } is a path. { $number } is a line number in it.
+store-scenes-bad-line = xx: Line { $number } of { $file } isn't something sonostune wrote, so the scenes are left as they are. Fix that line, or delete the file and save the scenes again.
+
+# { $file } is a path.
+store-scenes-newer = xx: { $file } was written by a newer sonostune, so the scenes are left as they are. Update sonostune to use them.
+
+# Said when a scene's name can't be used. { $name } is what was typed. { $most } is the most characters a name may have.
+scene-name-bad = xx: '{ $name }' can't be the name of a scene. Use 1 to { $most } characters, for example "Dinner".
+
+# { $most } is how many scenes can be kept. { $command } is a command to type: keep it exactly as it is.
+scene-too-many = xx: There are already { $most } scenes. Remove one you don't use with { $command }.
+
+# Said when the scenes would not fit in their file.
+scene-too-big = xx: The scenes would not fit in their file. Remove one you don't use.
+
+# { $most } is how many rooms a scene can hold.
+scene-too-many-rooms = xx: A scene holds at most { $most } rooms.
+
+# One room of a scene in a list. { $room } is a room name. { $level } is its volume.
+scene-room-at = xx: { $room } at { $level }
+
+# One room of a scene in a list, when its volume is fixed. { $room } is a room name.
+scene-room-fixed = xx: { $room } (volume fixed)
+
+# What a scene holds. { $name } is the scene's name. { $count } is how many rooms it has. { $rooms } is a list of rooms with their volumes.
+scene-describe = { $count ->
+    [one] xx: { $name }: { $rooms }.
+   *[other] xx: { $name }: { $rooms } play together.
+  }
+
+# Said after what a scene holds. { $profile } is the name of a sound profile.
+scene-describe-profile = xx: Sound profile: { $profile }.
+
+# Said after what a scene holds. { $favourite } is the title of a Sonos favourite.
+scene-describe-favourite = xx: Music: { $favourite }.
+
+# { $name } is what was typed. { $command } is a command to type: keep it exactly as it is.
+scene-none-saved = xx: There is no scene called '{ $name }', and none are saved yet. Save one with { $command }.
+
+# { $name } is what was typed. { $scenes } is a list of the scenes there are.
+scene-none-called = xx: There is no scene called '{ $name }'. Scenes: { $scenes }
+
+# { $name } is the name of a scene.
+scene-removed = xx: Removed the scene '{ $name }'. Nothing on the speakers changed.
+
+# { $room } is a room name.
+scene-cant-see-rooms = xx: Couldn't work out which rooms there are, or how { $room } is grouped. Check that the speakers are on and on the same Wi-Fi, then try again.
+
+# { $room } is a room name. { $why } is the reason from the speaker.
+scene-cant-read-volume = xx: Couldn't read the volume of { $room } ({ $why }). Check that it is on and on the same Wi-Fi, then try again.
+
+# { $name } is the scene's name. { $sound } and { $profile } are options to type: keep them exactly as they are.
+scene-sound-name = xx: The profile that { $sound } saves would be called '{ $name }', and that name can't be used for a profile. Pick another name for the scene, or use { $profile } with a profile you have.
+
+# { $name } is the scene's name. { $sound } and { $profile } are options to type: keep them exactly as they are.
+scene-sound-exists = xx: There is already a profile called '{ $name }', and { $sound } would replace it. Use { $profile } to use that profile, or pick another name for the scene.
+
+# { $why } is the reason from the speaker.
+scene-cant-read-favourites = xx: Couldn't read the favourites ({ $why }). Check that the room is on and on the same Wi-Fi, then try again.
+
+# { $description } is what the scene holds, as one or two sentences. { $command } is a command to type: keep it exactly as it is.
+scene-saved = xx: Saved. { $description } To run it, type { $command }.
+
+# { $description } is what the scene holds, as one or two sentences.
+scene-replaced = xx: Replaced the scene that had this name. { $description }
+
+# Said before the lines of what a scene would do. { $name } is the scene's name.
+scene-plan-head = xx: Running { $name } would do this:
+
+# { $room } is a room name. { $level } is a volume.
+scene-plan-volume = xx: { $room } goes to volume { $level }.
+
+# { $room } is a room name. { $level } is the volume it goes to. { $asked } is the volume the scene has.
+scene-plan-volume-limited = xx: { $room } goes to volume { $level }, not { $asked }, because of its volume limit.
+
+# { $room } is a room name. Said when a room's volume can't be changed.
+scene-fixed = xx: { $room } has a fixed volume, so its volume is left alone.
+
+# { $profile } is the name of a sound profile. { $rooms } is a list of room names.
+scene-plan-profile = xx: The sound profile { $profile } is applied to { $rooms }.
+
+# { $room } is a room name.
+scene-plan-leaves = xx: { $room } leaves the group it plays in now.
+
+# { $count } is how many rooms join. { $rooms } is a list of room names. { $lead } is the room that leads the group.
+scene-plan-joins = { $count ->
+    [one] xx: { $rooms } joins { $lead }.
+   *[other] xx: { $rooms } join { $lead }.
+  }
+
+# { $lead } is the room that leads the group.
+scene-plan-together = xx: The rooms already play together with { $lead }.
+
+# { $title } is the title of a favourite. { $room } is a room name.
+scene-plan-favourite = xx: { $title } starts in { $room }.
+
+# { $name } is the scene's name. { $count } is how many rooms are missing. { $rooms } is a list of room names. Nothing was changed.
+scene-rooms-gone = { $count ->
+    [one] xx: Can't run { $name }. This room isn't on the network: { $rooms }. Switch it on, or save the scene again without it.
+   *[other] xx: Can't run { $name }. These rooms aren't on the network: { $rooms }. Switch them on, or save the scene again without them.
+  }
+
+# { $name } is the scene's name. { $count } is how many rooms did not answer. { $rooms } is a list of room names. Nothing was changed.
+scene-rooms-silent = { $count ->
+    [one] xx: Can't run { $name }. This room didn't answer: { $rooms }. Check that it is on and on the same Wi-Fi, then try again.
+   *[other] xx: Can't run { $name }. These rooms didn't answer: { $rooms }. Check that they are on and on the same Wi-Fi, then try again.
+  }
+
+# { $room } is a room name. { $others } is a list of the rooms that play under it. { $command } is a command to type: keep it exactly as it is. Nothing was changed.
+scene-room-leads = xx: { $room } leads a group with { $others }, and the scene would take that group apart. Nothing was changed. To take { $room } out of that group first, type { $command }, then run the scene again.
+
+# { $count } is how many rooms show the TV. { $rooms } is a list of room names. { $command } is a command to type: keep it exactly as it is.
+scene-tv = { $count ->
+    [one] xx: { $rooms } shows the TV. Joining a group switches the TV sound off in that room. Nothing was changed. To go ahead anyway, type { $command }.
+   *[other] xx: { $rooms } show the TV. Joining a group switches the TV sound off in those rooms. Nothing was changed. To go ahead anyway, type { $command }.
+  }
+
+# { $name } is the scene's name.
+scene-on = xx: Scene { $name } is on.
+
+# { $name } is the scene's name.
+scene-partly-on = xx: Scene { $name } is only partly on.
+
+# { $command } is a command to type: keep it exactly as it is.
+scene-undo-hint = xx: To take it back, type { $command }. That puts back the volumes, the sound and the groups. It can't stop music that started or bring back what played before.
+
+# { $why } is the reason.
+scene-no-undo = xx: The scene could not keep what it changed ({ $why }), so undo can't take it back.
+
+# { $room } is a room name. { $level } is a volume.
+scene-did-volume = xx: { $room } is now at volume { $level }.
+
+# { $room } is a room name. { $level } is the volume it was set to. { $asked } is the volume the scene has.
+scene-did-volume-limited = xx: { $room } is now at volume { $level }, not { $asked }, because of its volume limit.
+
+# { $room } is a room name. { $why } is the reason from the speaker.
+scene-failed-volume = xx: Couldn't set the volume of { $room } ({ $why }).
+
+# { $room } is a room name. { $now } is the volume it reads now. { $to } is the volume it was set to.
+scene-failed-volume-stayed = xx: The volume of { $room } stayed at { $now } when it was set to { $to }.
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+scene-volumes-not-set = { $count ->
+    [one] xx: The volume of { $rooms } was not set.
+   *[other] xx: The volumes of { $rooms } were not set.
+  }
+
+# A part of a scene that was not done, in a list: the sound profile.
+scene-step-sound = xx: the sound profile
+
+# A part of a scene that was not done, in a list: putting the rooms together.
+scene-step-group = xx: putting the rooms together
+
+# A part of a scene that was not done, in a list: the music.
+scene-step-music = xx: the music
+
+# { $steps } is a list of what was not done. { $why } is a sentence that says why and what to do.
+scene-not-tried = xx: Not done: { $steps }. { $why }
+
+# { $command } is a command to type: keep it exactly as it is.
+scene-why-volumes = xx: They wait until every volume is set, so nothing plays too loud. Run the scene again, or type { $command } to put back what changed.
+
+# { $command } is a command to type: keep it exactly as it is.
+scene-why-group = xx: The music only starts when every room has joined. Run the scene again, or type { $command } to put back what changed.
+
+# { $room } is a room name. { $profile } is the name of a sound profile.
+scene-did-sound = xx: { $room } now has the sound profile { $profile }.
+
+# { $room } is a room name. { $profile } is a profile name. { $why } is the reason.
+scene-failed-sound = xx: Couldn't apply the sound profile { $profile } to { $room } ({ $why }).
+
+# { $room } is a room name.
+scene-did-left = xx: { $room } left its old group.
+
+# { $room } is a room name. { $why } is the reason.
+scene-failed-leave = xx: Couldn't take { $room } out of its old group ({ $why }).
+
+# { $room } and { $lead } are room names.
+scene-did-joined = xx: { $room } now plays together with { $lead }.
+
+# { $room } and { $lead } are room names. { $why } is the reason.
+scene-failed-join = xx: { $room } did not join { $lead } ({ $why }).
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+scene-not-joined = { $count ->
+    [one] xx: { $rooms } was not asked to join, because the first room could not leave its old group.
+   *[other] xx: { $rooms } were not asked to join, because the first room could not leave its old group.
+  }
+
+# { $title } is the title of a favourite. { $room } is a room name.
+scene-did-started = xx: { $title } is playing in { $room }.
+
+# { $title } is the title of a favourite. { $room } is a room name. { $flag } is an option to type: keep it exactly as it is.
+scene-queue-asks = xx: { $title } was not started. It would replace the songs in the queue of { $room }. To allow that, run the scene again with { $flag }.
+
+# { $title } is the title of a favourite. { $room } is a room name. { $why } is the reason.
+scene-failed-start = xx: Couldn't start { $title } in { $room } ({ $why }).
+
+# { $name } is the scene's name.
+scene-undone = xx: Scene { $name } is taken back.
+
+# { $name } is the scene's name.
+scene-undone-partly = xx: Scene { $name } is only partly taken back.
+
+# Said when taking a scene back found the rooms already as they were.
+scene-undo-nothing = xx: Nothing needed to change: the rooms are already as they were.
+
+# { $room } is a room name.
+scene-undo-gone = xx: { $room } is not on the network now, so it is left as it is.
+
+# { $room } is a room name. { $level } is a volume.
+scene-undo-volume = xx: { $room } is back at volume { $level }.
+
+# { $room } is a room name. { $why } is the reason.
+scene-undo-failed-volume = xx: Couldn't put the volume of { $room } back ({ $why }).
+
+# { $room } is a room name. { $level } is the volume it has now.
+scene-undo-volume-moved = xx: The volume of { $room } was changed since, so it stays at { $level }.
+
+# { $room } is a room name.
+scene-undo-sound = xx: The sound of { $room } is back as it was.
+
+# { $room } is a room name. { $why } is the reason.
+scene-undo-failed-sound = xx: Couldn't put the sound of { $room } back ({ $why }).
+
+# { $room } is a room name.
+scene-undo-sound-moved = xx: The sound of { $room } was changed since, so it is left as it is.
+
+# { $room } is a room name.
+scene-undo-group = xx: { $room } is back where it was.
+
+# { $room } is a room name. { $why } is the reason.
+scene-undo-failed-group = xx: Couldn't put { $room } back in its group ({ $why }).
+
+# { $room } is a room name.
+scene-undo-group-moved = xx: { $room } was moved to another group since, so it stays there.
+
+# { $room } is a room name.
+scene-undo-lead-busy = xx: Other rooms still play together with { $room }, so it stays where it is.
+
+# { $title } is the title of a favourite.
+scene-undo-music = xx: { $title } keeps playing. Undo can't stop it or bring back what played before. Pause it if you don't want it.
+
+# { $command } is a command to type: keep it exactly as it is.
+cli-scene-none = xx: There are no scenes yet. Save one with { $command }.
+
+# { $run } and { $save } are commands to type: keep them exactly as they are.
+cli-scene-list-hint = xx: Run one with { $run }. Save the rooms as they are now with { $save }.
+
+# { $name } is the name of a scene. The person types yes to go ahead: keep the word yes as it is.
+cli-scene-remove-ask = xx: Remove the scene '{ $name }'? You can't get it back. Type yes to go ahead:

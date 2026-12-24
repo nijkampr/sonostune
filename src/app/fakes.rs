@@ -1769,6 +1769,14 @@ pub struct MemStore {
     pub fail_soft_loads: AtomicBool,
     /// Keeping the soft alarms fails while this is set (no settings folder).
     pub fail_soft_saves: AtomicBool,
+    scenes: Mutex<Vec<crate::domain::scene::Scene>>,
+    scene_undo: Mutex<Option<crate::domain::scene::Step>>,
+    /// Reading the scenes fails while this is set.
+    pub fail_scene_loads: AtomicBool,
+    /// Keeping the scenes fails while this is set.
+    pub fail_scene_saves: AtomicBool,
+    /// Keeping the step that undoes a scene fails while this is set.
+    pub fail_scene_undo_saves: AtomicBool,
     ceilings: Mutex<Vec<crate::domain::ceiling::Ceiling>>,
     /// Reading the ceilings fails while this is set.
     pub fail_ceiling_loads: AtomicBool,
@@ -2206,6 +2214,32 @@ impl Store for MemStore {
         }
         *self.paused.lock().unwrap() = list.to_vec();
         Ok(())
+    }
+    fn load_scenes(&self) -> R<Vec<crate::domain::scene::Scene>> {
+        if self.fail_scene_loads.load(Ordering::SeqCst) {
+            return Err("can't read scenes.txt".into());
+        }
+        Ok(self.scenes.lock().unwrap().clone())
+    }
+    fn save_scenes(&self, list: &[crate::domain::scene::Scene]) -> R<()> {
+        if self.fail_scene_saves.load(Ordering::SeqCst) {
+            return Err("can't save scenes.txt".into());
+        }
+        *self.scenes.lock().unwrap() = list.to_vec();
+        Ok(())
+    }
+    fn load_scene_undo(&self) -> R<Option<crate::domain::scene::Step>> {
+        Ok(self.scene_undo.lock().unwrap().clone())
+    }
+    fn save_scene_undo(&self, step: &crate::domain::scene::Step) -> R<()> {
+        if self.fail_scene_undo_saves.load(Ordering::SeqCst) {
+            return Err("can't save scene-undo".into());
+        }
+        *self.scene_undo.lock().unwrap() = Some(step.clone());
+        Ok(())
+    }
+    fn clear_scene_undo(&self) {
+        *self.scene_undo.lock().unwrap() = None;
     }
     fn load_ceilings(&self) -> R<Vec<crate::domain::ceiling::Ceiling>> {
         if self.fail_ceiling_loads.load(Ordering::SeqCst) {
@@ -2717,6 +2751,24 @@ impl Speaker for Arc<FakeSpeaker> {
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> { (**self).browse(id, start, count) }
+    fn play_media(&self, item: &Media) -> R<()> { (**self).play_media(item) }
+}
+
+impl QueueSpeaker for Arc<FakeSpeaker> {
+    fn queue_size(&self) -> R<usize> { (**self).queue_size() }
+    fn clear_queue(&self) -> R<()> { (**self).clear_queue() }
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> { (**self).add_to_queue(items) }
+    fn add_item_to_queue(&self, item: &Media) -> R<()> { (**self).add_item_to_queue(item) }
+    fn play_queue(&self) -> R<()> { (**self).play_queue() }
+    fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> { (**self).read_queue(start, count) }
+    fn current_track(&self) -> R<Option<usize>> { (**self).current_track() }
+    fn remove_tracks(&self, first: usize, count: usize, update_id: u64) -> R<()> { (**self).remove_tracks(first, count, update_id) }
+    fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()> { (**self).move_tracks(first, count, before, update_id) }
+    fn play_track(&self, number: usize) -> R<()> { (**self).play_track(number) }
+    fn queue_to_track(&self, number: usize) -> R<()> { (**self).queue_to_track(number) }
+    fn save_queue(&self, name: &str) -> R<()> { (**self).save_queue(name) }
+    fn add_media_to_queue(&self, items: &[Media]) -> R<()> { (**self).add_media_to_queue(items) }
 }
 
 /// A voice that says into a small file, and remembers what it was asked to say.

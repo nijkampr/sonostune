@@ -1527,3 +1527,48 @@ fn the_small_remote_menu_says_everything_in_the_language() {
         assert!(matches!(&open[0], Entry::Item { text, .. } if marked(text)), "{open:?}");
     });
 }
+
+#[test]
+fn scenes_say_everything_in_the_language() {
+    use crate::app::ports::{QueueSpeaker, Store};
+    use crate::app::scene::{self, Keep};
+    use crate::domain::scene::{Scene, SceneRoom};
+    use crate::domain::Player;
+    use std::sync::Arc;
+    in_language("xx", || {
+        let (k, l) = (Player { address: "192.0.2.1".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }, Player { address: "192.0.2.2".into(), uuid: "RINCON_L".into(), room: "Living Room".into() });
+        let sp = Arc::new(FakeSpeaker::with_player(k.clone()));
+        let living = Arc::new(FakeSpeaker::with_player(l.clone()));
+        living.plays_session("x-rincon-queue:RINCON_L#0");
+        sp.set_layout_rooms(vec![k.clone(), l.clone()]);
+        let open = |p: Player| -> Box<dyn QueueSpeaker> { if p.uuid == "RINCON_L" { Box::new(living.clone()) } else { Box::new(sp.clone()) } };
+        let store = MemStore::default();
+        // nothing saved, a name that is not allowed
+        assert!(marked(&scene::get(&store, "Dinner").unwrap_err().to_string()));
+        assert!(marked(&scene::save(&sp, &open, &store, " ", &Keep::default()).unwrap_err().to_string()));
+        let said = scene::save(&sp, &open, &store, "Dinner", &Keep::default()).unwrap();
+        assert!(marked(&said), "{said}");
+        let again = scene::save(&sp, &open, &store, "Dinner", &Keep::default()).unwrap();
+        assert!(marked(&again), "{again}");
+        let rooms = vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }, SceneRoom { uuid: "RINCON_L".into(), room: "Living Room".into(), volume: Some(25) }];
+        store.save_scenes(&[Scene { name: "Dinner".into(), rooms, profile: Some("Music".into()), favourite: None }]).unwrap();
+        assert!(scene::show(&store, "Dinner").unwrap().lines().all(marked));
+        // the plan and the report
+        let plan = scene::plan(&sp, &open, &store, "Dinner", false).unwrap();
+        assert!(plan.text().lines().filter(|l| !l.trim().is_empty()).all(|l| marked(l.trim_start())), "{}", plan.text());
+        let report = scene::run(&sp, &store, plan, false);
+        assert!(report.ok(), "{}", report.text());
+        assert!(report.text().lines().filter(|l| !l.trim().is_empty()).all(|l| marked(l.trim_start())), "{}", report.text());
+        // a failed run, and undo
+        let undone = scene::undo(&sp, &open, &store).unwrap();
+        assert!(undone.lines().filter(|l| !l.trim().is_empty()).all(|l| marked(l.trim_start())), "{undone}");
+        assert!(marked(&scene::undo(&sp, &open, &store).unwrap_err().to_string()));
+        sp.fail_volume_of("RINCON_L");
+        let failed = scene::run(&sp, &store, scene::plan(&sp, &open, &store, "Dinner", false).unwrap(), false);
+        assert!(failed.text().lines().filter(|l| !l.trim().is_empty()).all(|l| marked(l.trim_start())), "{}", failed.text());
+        assert!(marked(&scene::finish(&failed).unwrap_err().to_string()));
+        sp.set_layout_rooms(vec![k.clone()]);
+        assert!(marked(&scene::plan(&sp, &open, &store, "Dinner", false).err().unwrap().to_string()));
+        assert!(marked(&scene::remove(&store, "Dinner").unwrap()));
+    });
+}

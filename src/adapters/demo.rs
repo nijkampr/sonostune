@@ -542,6 +542,8 @@ struct Kept {
     pins: Vec<String>,
     key_limit: Option<i64>,
     ceilings: Vec<crate::domain::ceiling::Ceiling>,
+    scenes: Vec<crate::domain::scene::Scene>,
+    scene_undo: Option<crate::domain::scene::Step>,
     notes: BTreeMap<String, Note>,
     clock: ClockFile,
 }
@@ -636,6 +638,23 @@ impl Store for MemoryStore {
     fn save_pins(&self, pinned: &[String]) -> R<()> {
         self.kept().pins = pinned.to_vec();
         Ok(())
+    }
+    fn load_scenes(&self) -> R<Vec<crate::domain::scene::Scene>> {
+        Ok(self.kept().scenes.clone())
+    }
+    fn save_scenes(&self, list: &[crate::domain::scene::Scene]) -> R<()> {
+        self.kept().scenes = list.to_vec();
+        Ok(())
+    }
+    fn load_scene_undo(&self) -> R<Option<crate::domain::scene::Step>> {
+        Ok(self.kept().scene_undo.clone())
+    }
+    fn save_scene_undo(&self, step: &crate::domain::scene::Step) -> R<()> {
+        self.kept().scene_undo = Some(step.clone());
+        Ok(())
+    }
+    fn clear_scene_undo(&self) {
+        self.kept().scene_undo = None;
     }
     fn load_ceilings(&self) -> R<Vec<crate::domain::ceiling::Ceiling>> {
         Ok(self.kept().ceilings.clone())

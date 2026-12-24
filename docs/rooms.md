@@ -15,6 +15,8 @@ sonostune unpin Kitchen       back to its place among the others
 
 ## Grouping rooms
 
+To keep a group and its volumes under a name, see [Scenes](scenes.md).
+
 `sonostune group Kitchen` makes the room you control play together with Kitchen. If Kitchen is already in a group, you join that group. `sonostune ungroup` takes the room out of its group again. Each command says what the group looks like afterwards, for example "Living Room now plays together with Kitchen."
 
 ```

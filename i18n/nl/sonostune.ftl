@@ -5973,3 +5973,258 @@ launch-cant-find-program = sonostune kon zijn eigen programmabestand niet vinden
 
 # The same, when the start itself failed. { $why } is the reason.
 launch-cant-start = sonostune kon het niet starten ({ $why }). Start het zelf vanuit een terminal.
+
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-scenes-cant-read = kan { $file } niet lezen ({ $why }). Je scenes worden pas weer gebruikt als het bestand te lezen is. Verwijder dat bestand en sla de scenes opnieuw op.
+
+# { $file } is a path. { $number } is a line number in it.
+store-scenes-bad-line = Regel { $number } van { $file } is niet door sonostune geschreven, dus de scenes blijven zoals ze zijn. Herstel die regel, of verwijder het bestand en sla de scenes opnieuw op.
+
+# { $file } is a path.
+store-scenes-newer = { $file } is geschreven door een nieuwere sonostune, dus de scenes blijven zoals ze zijn. Werk sonostune bij om ze te gebruiken.
+
+# Said when a scene's name can't be used. { $name } is what was typed. { $most } is the most characters a name may have.
+scene-name-bad = '{ $name }' kan niet de naam van een scene zijn. Gebruik 1 tot { $most } tekens, bijvoorbeeld "Eten".
+
+# { $most } is how many scenes can be kept. { $command } is a command to type: keep it exactly as it is.
+scene-too-many = Er zijn al { $most } scenes. Verwijder er een die je niet gebruikt met { $command }.
+
+# Said when the scenes would not fit in their file.
+scene-too-big = De scenes passen niet in hun bestand. Verwijder er een die je niet gebruikt.
+
+# { $most } is how many rooms a scene can hold.
+scene-too-many-rooms = Een scene kan hooguit { $most } kamers bevatten.
+
+# One room of a scene in a list. { $room } is a room name. { $level } is its volume.
+scene-room-at = { $room } op { $level }
+
+# One room of a scene in a list, when its volume is fixed. { $room } is a room name.
+scene-room-fixed = { $room } (vast volume)
+
+# What a scene holds. { $name } is the scene's name. { $count } is how many rooms it has. { $rooms } is a list of rooms with their volumes.
+scene-describe = { $count ->
+    [one] { $name }: { $rooms }.
+   *[other] { $name }: { $rooms } spelen samen.
+  }
+
+# Said after what a scene holds. { $profile } is the name of a sound profile.
+scene-describe-profile = Geluidsprofiel: { $profile }.
+
+# Said after what a scene holds. { $favourite } is the title of a Sonos favourite.
+scene-describe-favourite = Muziek: { $favourite }.
+
+# { $name } is what was typed. { $command } is a command to type: keep it exactly as it is.
+scene-none-saved = Er is geen scene met de naam '{ $name }', en er zijn nog geen scenes opgeslagen. Sla er een op met { $command }.
+
+# { $name } is what was typed. { $scenes } is a list of the scenes there are.
+scene-none-called = Er is geen scene met de naam '{ $name }'. Scenes: { $scenes }
+
+# { $name } is the name of a scene.
+scene-removed = De scene '{ $name }' is verwijderd. Er is niets veranderd op de speakers.
+
+# { $room } is a room name.
+scene-cant-see-rooms = Kon niet nagaan welke kamers er zijn, of hoe { $room } gegroepeerd is. Controleer of de speakers aanstaan en op hetzelfde wifi zitten en probeer het opnieuw.
+
+# { $room } is a room name. { $why } is the reason from the speaker.
+scene-cant-read-volume = Kon het volume van { $room } niet lezen ({ $why }). Controleer of de speaker aanstaat en op hetzelfde wifi zit en probeer het opnieuw.
+
+# { $name } is the scene's name. { $sound } and { $profile } are options to type: keep them exactly as they are.
+scene-sound-name = Het profiel dat { $sound } opslaat zou '{ $name }' heten, en die naam kan niet voor een profiel worden gebruikt. Kies een andere naam voor de scene, of gebruik { $profile } met een profiel dat je al hebt.
+
+# { $name } is the scene's name. { $sound } and { $profile } are options to type: keep them exactly as they are.
+scene-sound-exists = Er is al een profiel met de naam '{ $name }', en { $sound } zou het vervangen. Gebruik { $profile } om dat profiel te gebruiken, of kies een andere naam voor de scene.
+
+# { $why } is the reason from the speaker.
+scene-cant-read-favourites = Kon de favorieten niet lezen ({ $why }). Controleer of de kamer aanstaat en op hetzelfde wifi zit en probeer het opnieuw.
+
+# { $description } is what the scene holds, as one or two sentences. { $command } is a command to type: keep it exactly as it is.
+scene-saved = Opgeslagen. { $description } Om hem uit te voeren, typ je { $command }.
+
+# { $description } is what the scene holds, as one or two sentences.
+scene-replaced = De scene met deze naam is vervangen. { $description }
+
+# Said before the lines of what a scene would do. { $name } is the scene's name.
+scene-plan-head = Als je { $name } uitvoert, gebeurt dit:
+
+# { $room } is a room name. { $level } is a volume.
+scene-plan-volume = { $room } gaat naar volume { $level }.
+
+# { $room } is a room name. { $level } is the volume it goes to. { $asked } is the volume the scene has.
+scene-plan-volume-limited = { $room } gaat naar volume { $level }, niet { $asked }, vanwege de volumegrens.
+
+# { $room } is a room name. Said when a room's volume can't be changed.
+scene-fixed = { $room } heeft een vast volume, dus het volume blijft zoals het is.
+
+# { $profile } is the name of a sound profile. { $rooms } is a list of room names.
+scene-plan-profile = Het geluidsprofiel { $profile } wordt gebruikt voor { $rooms }.
+
+# { $room } is a room name.
+scene-plan-leaves = { $room } verlaat de groep waarin het nu speelt.
+
+# { $count } is how many rooms join. { $rooms } is a list of room names. { $lead } is the room that leads the group.
+scene-plan-joins = { $count ->
+    [one] { $rooms } sluit aan bij { $lead }.
+   *[other] { $rooms } sluiten aan bij { $lead }.
+  }
+
+# { $lead } is the room that leads the group.
+scene-plan-together = De kamers spelen al samen met { $lead }.
+
+# { $title } is the title of a favourite. { $room } is a room name.
+scene-plan-favourite = { $title } start in { $room }.
+
+# { $name } is the scene's name. { $count } is how many rooms are missing. { $rooms } is a list of room names. Nothing was changed.
+scene-rooms-gone = { $count ->
+    [one] Kan { $name } niet uitvoeren. Deze kamer staat niet in het netwerk: { $rooms }. Zet de speaker aan, of sla de scene opnieuw op zonder deze kamer.
+   *[other] Kan { $name } niet uitvoeren. Deze kamers staan niet in het netwerk: { $rooms }. Zet de speakers aan, of sla de scene opnieuw op zonder deze kamers.
+  }
+
+# { $name } is the scene's name. { $count } is how many rooms did not answer. { $rooms } is a list of room names. Nothing was changed.
+scene-rooms-silent = { $count ->
+    [one] Kan { $name } niet uitvoeren. Deze kamer antwoordde niet: { $rooms }. Controleer of de speaker aanstaat en op hetzelfde wifi zit en probeer het opnieuw.
+   *[other] Kan { $name } niet uitvoeren. Deze kamers antwoordden niet: { $rooms }. Controleer of de speakers aanstaan en op hetzelfde wifi zitten en probeer het opnieuw.
+  }
+
+# { $room } is a room name. { $others } is a list of the rooms that play under it. { $command } is a command to type: keep it exactly as it is. Nothing was changed.
+scene-room-leads = { $room } leidt een groep met { $others }, en de scene zou die groep uit elkaar halen. Er is niets veranderd. Haal { $room } eerst uit die groep met { $command } en voer de scene daarna opnieuw uit.
+
+# { $count } is how many rooms show the TV. { $rooms } is a list of room names. { $command } is a command to type: keep it exactly as it is.
+scene-tv = { $count ->
+    [one] { $rooms } toont de tv. Als een kamer in een groep komt, gaat het tv-geluid daar uit. Er is niets veranderd. Wil je toch doorgaan, typ dan { $command }.
+   *[other] { $rooms } tonen de tv. Als een kamer in een groep komt, gaat het tv-geluid daar uit. Er is niets veranderd. Wil je toch doorgaan, typ dan { $command }.
+  }
+
+# { $name } is the scene's name.
+scene-on = Scene { $name } staat aan.
+
+# { $name } is the scene's name.
+scene-partly-on = Scene { $name } staat maar gedeeltelijk aan.
+
+# { $command } is a command to type: keep it exactly as it is.
+scene-undo-hint = Om het terug te draaien, typ je { $command }. Dat zet de volumes, het geluid en de groepen terug. Het kan muziek die gestart is niet stoppen en brengt niet terug wat eerder speelde.
+
+# { $why } is the reason.
+scene-no-undo = De scene kon niet bewaren wat er veranderd is ({ $why }), dus terugdraaien kan niet.
+
+# { $room } is a room name. { $level } is a volume.
+scene-did-volume = { $room } staat nu op volume { $level }.
+
+# { $room } is a room name. { $level } is the volume it was set to. { $asked } is the volume the scene has.
+scene-did-volume-limited = { $room } staat nu op volume { $level }, niet { $asked }, vanwege de volumegrens.
+
+# { $room } is a room name. { $why } is the reason from the speaker.
+scene-failed-volume = Kon het volume van { $room } niet instellen ({ $why }).
+
+# { $room } is a room name. { $now } is the volume it reads now. { $to } is the volume it was set to.
+scene-failed-volume-stayed = Het volume van { $room } bleef op { $now } staan toen het op { $to } werd gezet.
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+scene-volumes-not-set = { $count ->
+    [one] Het volume van { $rooms } is niet ingesteld.
+   *[other] De volumes van { $rooms } zijn niet ingesteld.
+  }
+
+# A part of a scene that was not done, in a list: the sound profile.
+scene-step-sound = het geluidsprofiel
+
+# A part of a scene that was not done, in a list: putting the rooms together.
+scene-step-group = de kamers samenvoegen
+
+# A part of a scene that was not done, in a list: the music.
+scene-step-music = de muziek
+
+# { $steps } is a list of what was not done. { $why } is a sentence that says why and what to do.
+scene-not-tried = Niet gedaan: { $steps }. { $why }
+
+# { $command } is a command to type: keep it exactly as it is.
+scene-why-volumes = Ze wachten tot elk volume is ingesteld, zodat niets te hard gaat spelen. Voer de scene opnieuw uit, of typ { $command } om terug te zetten wat veranderd is.
+
+# { $command } is a command to type: keep it exactly as it is.
+scene-why-group = De muziek start pas als elke kamer is aangesloten. Voer de scene opnieuw uit, of typ { $command } om terug te zetten wat veranderd is.
+
+# { $room } is a room name. { $profile } is the name of a sound profile.
+scene-did-sound = { $room } heeft nu het geluidsprofiel { $profile }.
+
+# { $room } is a room name. { $profile } is a profile name. { $why } is the reason.
+scene-failed-sound = Kon het geluidsprofiel { $profile } niet gebruiken voor { $room } ({ $why }).
+
+# { $room } is a room name.
+scene-did-left = { $room } heeft de oude groep verlaten.
+
+# { $room } is a room name. { $why } is the reason.
+scene-failed-leave = Kon { $room } niet uit de oude groep halen ({ $why }).
+
+# { $room } and { $lead } are room names.
+scene-did-joined = { $room } speelt nu samen met { $lead }.
+
+# { $room } and { $lead } are room names. { $why } is the reason.
+scene-failed-join = { $room } is niet aangesloten bij { $lead } ({ $why }).
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+scene-not-joined = { $count ->
+    [one] { $rooms } is niet gevraagd aan te sluiten, omdat de eerste kamer de oude groep niet kon verlaten.
+   *[other] { $rooms } zijn niet gevraagd aan te sluiten, omdat de eerste kamer de oude groep niet kon verlaten.
+  }
+
+# { $title } is the title of a favourite. { $room } is a room name.
+scene-did-started = { $title } speelt in { $room }.
+
+# { $title } is the title of a favourite. { $room } is a room name. { $flag } is an option to type: keep it exactly as it is.
+scene-queue-asks = { $title } is niet gestart. Het zou de nummers in de wachtrij van { $room } vervangen. Om dat toe te staan, voer je de scene opnieuw uit met { $flag }.
+
+# { $title } is the title of a favourite. { $room } is a room name. { $why } is the reason.
+scene-failed-start = Kon { $title } niet starten in { $room } ({ $why }).
+
+# { $name } is the scene's name.
+scene-undone = Scene { $name } is teruggedraaid.
+
+# { $name } is the scene's name.
+scene-undone-partly = Scene { $name } is maar gedeeltelijk teruggedraaid.
+
+# Said when taking a scene back found the rooms already as they were.
+scene-undo-nothing = Er hoefde niets te veranderen: de kamers zijn al zoals ze waren.
+
+# { $room } is a room name.
+scene-undo-gone = { $room } staat nu niet in het netwerk, dus het blijft zoals het is.
+
+# { $room } is a room name. { $level } is a volume.
+scene-undo-volume = { $room } staat weer op volume { $level }.
+
+# { $room } is a room name. { $why } is the reason.
+scene-undo-failed-volume = Kon het volume van { $room } niet terugzetten ({ $why }).
+
+# { $room } is a room name. { $level } is the volume it has now.
+scene-undo-volume-moved = Het volume van { $room } is sindsdien veranderd, dus het blijft op { $level }.
+
+# { $room } is a room name.
+scene-undo-sound = Het geluid van { $room } is teruggezet.
+
+# { $room } is a room name. { $why } is the reason.
+scene-undo-failed-sound = Kon het geluid van { $room } niet terugzetten ({ $why }).
+
+# { $room } is a room name.
+scene-undo-sound-moved = Het geluid van { $room } is sindsdien veranderd, dus het blijft zoals het is.
+
+# { $room } is a room name.
+scene-undo-group = { $room } staat weer waar het stond.
+
+# { $room } is a room name. { $why } is the reason.
+scene-undo-failed-group = Kon { $room } niet terugzetten in de groep ({ $why }).
+
+# { $room } is a room name.
+scene-undo-group-moved = { $room } is sindsdien naar een andere groep verplaatst, dus het blijft daar.
+
+# { $room } is a room name.
+scene-undo-lead-busy = Andere kamers spelen nog samen met { $room }, dus het blijft waar het is.
+
+# { $title } is the title of a favourite.
+scene-undo-music = { $title } blijft spelen. Terugdraaien kan het niet stoppen en brengt niet terug wat eerder speelde. Zet het op pauze als je het niet wilt.
+
+# { $command } is a command to type: keep it exactly as it is.
+cli-scene-none = Er zijn nog geen scenes. Sla er een op met { $command }.
+
+# { $run } and { $save } are commands to type: keep them exactly as they are.
+cli-scene-list-hint = Start een scene met { $run }. Sla de kamers zoals ze nu zijn op met { $save }.
+
+# { $name } is the name of a scene. The person types yes to go ahead: keep the word yes as it is.
+cli-scene-remove-ask = De scene '{ $name }' verwijderen? Dit kun je niet terugdraaien. Typ yes om door te gaan:
