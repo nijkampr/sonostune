@@ -1,0 +1,52 @@
+# Made by scripts/packages.sh from a template in packaging/, for one released
+# version, with the sums from its SHA256SUMS.txt. Change the template, not this
+# copy. See docs/packages.md in the sonostune repository.
+class Sonostune < Formula
+  desc "Sonos speaker settings from the command line, and a measure of what Trueplay changed"
+  homepage "https://github.com/nijkampr/sonostune"
+  version "@VERSION@"
+  license "MIT"
+
+  # :nounzip keeps the download as it is, so the steps below do not depend on
+  # how Homebrew would strip the folder inside the archive.
+  on_macos do
+    # one file for Apple Silicon and Intel
+    url "https://github.com/nijkampr/sonostune/releases/download/v@VERSION@/@MACOS_FILE@", using: :nounzip
+    sha256 "@MACOS_SHA256@"
+  end
+
+  on_linux do
+    # The release has no Linux arm64 file. Homebrew stops here on an arm64
+    # Linux machine with "requires an x86_64 architecture", before it
+    # downloads anything.
+    depends_on arch: :x86_64
+
+    url "https://github.com/nijkampr/sonostune/releases/download/v@VERSION@/@LINUX_X86_64_FILE@", using: :nounzip
+    sha256 "@LINUX_X86_64_SHA256@"
+  end
+
+  def install
+    if OS.mac?
+      # ditto keeps the app's signature whole. The command line is the program
+      # inside the app, so link to it there instead of copying it out.
+      system "/usr/bin/ditto", "-x", "-k", "@MACOS_FILE@", libexec
+      bin.install_symlink libexec/"sonostune.app/Contents/MacOS/sonostune"
+    else
+      system "tar", "-xzf", "@LINUX_X86_64_FILE@"
+      bin.install "sonostune/sonostune"
+    end
+  end
+
+  def caveats
+    return unless OS.linux?
+
+    <<~EOS
+      The window needs a few system libraries. On Debian and Ubuntu:
+        sudo apt install libasound2 libgtk-3-0 libxkbcommon0
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/sonostune --version")
+  end
+end

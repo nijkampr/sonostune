@@ -1,9 +1,10 @@
 //! Pinning rooms, and the order they are shown in (the list, the window's picker).
 
 use super::coded::{Code, Coded};
-use super::ports::Store;
+use super::ports::{Speaker, Store};
 use super::connect::several_called;
 use crate::domain::player::{find_room, Found};
+use crate::domain::battery::Reading;
 use crate::domain::{rooms, Player};
 use crate::i18n::{list_comma, msg};
 use crate::R;
@@ -25,6 +26,23 @@ pub fn list(store: &dyn Store, found: Vec<Player>) -> (Vec<Listed>, Option<Strin
     };
     let rooms = rooms::order(found, &pins).into_iter().map(|p| Listed { pinned: rooms::is_pinned(&pins, &p.room), player: p }).collect();
     (rooms, warning)
+}
+
+/// How many rooms are asked for their battery at the same time.
+const AT_ONCE: usize = 16;
+
+/// The battery of each listed room, in the order of the list, for `rooms`. A read of every room at the same time, each on a thread of its
+/// own (a room that is slow does not hold up the others). Only a Move or a Roam is asked for its status page; every other room costs one
+/// read of its description, once, and shows nothing. A room that cannot be asked shows nothing either: a Move that sleeps is normal.
+pub fn batteries(listed: &[Listed], open: &(dyn Fn(Player) -> Box<dyn Speaker> + Sync)) -> Vec<Reading> {
+    let mut out = Vec::with_capacity(listed.len());
+    for chunk in listed.chunks(AT_ONCE) {
+        std::thread::scope(|s| {
+            let tasks: Vec<_> = chunk.iter().map(|l| s.spawn(move || open(l.player.clone()).battery())).collect();
+            out.extend(tasks.into_iter().map(|t| t.join().unwrap_or(Reading::Unreadable)));
+        });
+    }
+    out
 }
 
 /// Only the order, for a list that doesn't show which are pinned.
@@ -110,6 +128,38 @@ mod tests {
 
     fn names(v: &[Listed]) -> Vec<(&str, bool)> {
         v.iter().map(|l| (l.player.room.as_str(), l.pinned)).collect()
+    }
+
+    #[test]
+    fn each_room_is_asked_for_its_battery_and_the_answers_keep_the_order_of_the_list() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::domain::battery::{Battery, Power};
+        let store = MemStore::default();
+        let (all, _) = list(&store, house());
+        // Bedroom, Den, Kitchen: a Move on the battery, a bar without one, a Roam that is charging
+        let open = |pl: Player| -> Box<dyn Speaker> {
+            let sp = FakeSpeaker::with_player(pl.clone());
+            Box::new(match pl.uuid.as_str() {
+                "RINCON_B" => sp.with_battery_level(40, false),
+                "RINCON_K" => sp.with_battery_level(100, true),
+                _ => sp,
+            })
+        };
+        assert_eq!(
+            batteries(&all, &open),
+            [Reading::Level(Battery { percent: 40, power: Power::OnBattery }), Reading::Absent, Reading::Level(Battery { percent: 100, power: Power::Charging })]
+        );
+        assert!(batteries(&[], &open).is_empty());
+    }
+
+    #[test]
+    fn more_rooms_than_fit_at_once_are_all_answered() {
+        use crate::app::fakes::FakeSpeaker;
+        let many: Vec<Listed> = (0..40).map(|i| Listed { player: p(&format!("Room {i}"), &format!("RINCON_{i}")), pinned: false }).collect();
+        let open = |pl: Player| -> Box<dyn Speaker> { Box::new(FakeSpeaker::with_player(pl).with_battery_level(7, false)) };
+        let got = batteries(&many, &open);
+        assert_eq!(got.len(), 40);
+        assert!(got.iter().all(|r| r.battery().is_some_and(|b| b.percent == 7)));
     }
 
     #[test]

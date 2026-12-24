@@ -150,7 +150,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             }
             // a pin file that can't be read only costs the order, so the warning stays out of the JSON
             let (listed, _) = rooms::list(&store, found);
-            json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref())
+            let batteries = rooms::batteries(&listed, &|p| Box::new(UpnpSpeaker::new(p)));
+            json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref(), &batteries)
         }
         Cmd::Room(RoomCmd::Check { backup, .. }) => json::check(&run_check(&open_backup(backup.as_deref())?)?),
         Cmd::Room(RoomCmd::Pin { room }) => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
