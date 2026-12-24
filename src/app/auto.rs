@@ -37,7 +37,11 @@ const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
 /// speaker is tried three times, so a slow speaker needs this long.
 pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
-/// A music start that waited for its group (another rule was moving rooms) still runs this many minutes after the rule began.
+/// A music start that came late still runs when it is at most this many minutes after the rule began: one that waited for its
+/// group (another rule was moving rooms), one that waited for a speaker that did not answer or a note that could not be kept,
+/// and one whose start minute the clock skipped (the hour that is lost in spring). Later than this, the day has no music:
+/// morning radio at ten is worse than none. Both the clock on the wall and the time that really went by count, so a clock that
+/// jumps does not make a start late, and a loop that was away for hours does not count as on time.
 const DEFERRED_MUSIC_MINUTES: u16 = 5;
 /// The lock that a rule takes while it looks at other rooms and moves them (next to the rooms' locks, and not a room's unit id).
 const GROUPING: &str = "grouping";
@@ -206,6 +210,9 @@ pub struct Auto {
     group_busy: bool,
     /// A rule that starts music begins while its group waits for the lock: the music starts when the group is made.
     music_due: Option<Rule>,
+    /// The minute of the day and the loop's own time of the last look that could read the speaker. A rule whose start
+    /// lies between that look and this one began while we could not see it.
+    looked: Option<(u16, Duration)>,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -284,6 +291,7 @@ impl Auto {
             (Ok(st), Ok(p)) => (st, p),
             _ => return Err(unreachable().into()),
         };
+        let prev = self.looked.replace((minute, now));
         // something could not be put back last time: try again, and never start over with a new snapshot
         if self.active.is_none() && self.switched() && self.retry_at.is_none_or(|t| now >= t) {
             if let Some(m) = self.put_back(sp, store, false, Some(&st), Way::Quick, now) {
@@ -338,6 +346,17 @@ impl Auto {
         match (chosen, in_charge) {
             (Some(rule), Some(cur)) if cur == *rule => {
                 self.quiet_since = None;
+                // a start that was turned away because its note could not be kept is tried again, as far as the limit allows
+                if let Some(due) = self.music_due.take_if(|d| d == rule) {
+                    if rule.window.is_some_and(|w| (minute + 1440 - w.from) % 1440 <= DEFERRED_MUSIC_MINUTES) {
+                        let said = self.start_music(sp, store, &due);
+                        // the same refusal again is said once, like any other trouble
+                        return match said {
+                            Some(m) if self.music_due.is_some() => Err(m.into()),
+                            said => Ok(said),
+                        };
+                    }
+                }
                 // a layout that could not be read says nothing: it is not a group the person changed
                 let group_changed = !st.layout_unread && self.grouped.as_ref().is_some_and(|g| plan_group(g, &st.grouped_with) != GroupPlan::Undo);
                 if let Some(a) = self.active.as_mut().filter(|a| !a.held) {
@@ -352,7 +371,7 @@ impl Auto {
                 // a rule that grouped rooms is over: its group goes back before the next rule starts. If it can't be put
                 // back yet, nothing new starts (it would take this group for the room's own and bury the old one);
                 // the undo is tried again every few seconds.
-                let begins = rule.window.is_some_and(|w| w.from == minute);
+                let begins = rule.window.is_some_and(|w| w.from == minute || start_unseen(w.from, prev, minute, now));
                 let mut gone = None;
                 // the music of a rule that is over stops first, and only when it is still what that rule started
                 if self.played.is_some() {
@@ -381,14 +400,19 @@ impl Auto {
                 // the music starts once, in the minute the rule begins: starting the loop later, or turning the rules on
                 // inside the time, makes no noise. A group that had to wait for another rule's move starts it when it is made
                 // (and not before: music with no group would be paused at the next look as the music of a rule that is over).
-                // The deferred start runs only within DEFERRED_MUSIC_MINUTES of the rule's start. Taking it here also drops it when
-                // the switch fails after a busy start: on purpose, no music is the safe outcome.
+                // The deferred start runs only within DEFERRED_MUSIC_MINUTES of the rule's start. A start whose minute passed
+                // between two looks (the speaker did not answer, or the clock skipped it) counts as the start, once, within the same limit.
                 let late_ok = rule.window.is_some_and(|w| (minute + 1440 - w.from) % 1440 <= DEFERRED_MUSIC_MINUTES);
                 let deferred = self.music_due.take().is_some() && late_ok;
                 if std::mem::take(&mut self.group_busy) {
                     if rule.play.is_some() && (begins || deferred) {
                         self.music_due = Some(rule.clone());
                     }
+                } else if rule.play.is_some() && (begins || deferred) && switched.is_err() && self.active.as_ref().is_none_or(|a| a.rule != *rule) {
+                    // the speaker did not answer, or the note could not be kept: the start is tried again at the next
+                    // look, as far as DEFERRED_MUSIC_MINUTES allow. A switch that was held (nothing written) is not tried
+                    // again, and so has no music.
+                    self.music_due = Some(rule.clone());
                 } else if rule.play.is_some() && (begins || deferred) && switched.is_ok() {
                     let music = self.start_music(sp, store, rule);
                     switched = Ok(match (switched.unwrap_or(None), music) {
@@ -841,7 +865,11 @@ impl Auto {
         let (volume, warned) = match start.volume {
             Some(level) => match self.set_start_volume(sp, store, st, rule, level) {
                 Ok(done) => done,
-                Err(e) => return Some(e),
+                Err(e) => {
+                    // nothing started: tried again at the next look, as far as the limit allows
+                    self.music_due = Some(rule.clone());
+                    return Some(e);
+                }
             },
             None => (None, None),
         };
@@ -852,6 +880,8 @@ impl Auto {
         // the note comes before the music: without it nothing is started
         if let Err(why) = self.sync_note_strict(sp, store) {
             self.played = None;
+            // tried again at the next look
+            self.music_due = Some(rule.clone());
             return Some(recover::refuse_no_note(&why));
         }
         if let Err(e) = sp.play_media(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() }) {
@@ -1208,6 +1238,19 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
         notice = wake.wait(env.tick);
     }
     Ok(())
+}
+
+/// Did the start minute `from` of a rule pass between the last look that could read the speaker (`prev`) and this one, and
+/// is that no more than DEFERRED_MUSIC_MINUTES ago, on the wall clock and in time that really went by? Not when the loop
+/// has not looked before (starting the loop inside the time makes no noise), and not when the clock went back.
+fn start_unseen(from: u16, prev: Option<(u16, Duration)>, minute: u16, now: Duration) -> bool {
+    let Some((before, then)) = prev else { return false };
+    let since = |m: u16| (minute + 1440 - m) % 1440;
+    // forward, and by hours at most: a clock that went back (autumn) looks like a day's jump forward
+    let moved = since(before);
+    let seen_start = from != before && since(from) < moved && moved <= 360;
+    let real = now.saturating_sub(then).as_secs() / 60;
+    seen_start && since(from).min(real.min(u64::from(u16::MAX)) as u16) <= DEFERRED_MUSIC_MINUTES
 }
 
 /// Say `text` unless it is what was said last.
