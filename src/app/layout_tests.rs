@@ -888,6 +888,12 @@ fn a_room_left_out_says_so_only_when_the_backup_has_the_room_or_we_cannot_tell_w
     // it does not even describe itself: we cannot say which room it is, so it is said
     assert!(den(&two_rooms(FakePairing::Silent, true, true, false)).contains(left_out));
     assert!(den(&two_rooms(FakePairing::Silent, false, true, false)).contains(left_out));
+    // UPnP off and a backup room with an empty layout: it takes no commands, which is the reason, not the missing layout
+    let r = two_rooms(FakePairing::UpnpOff, true, false, true);
+    assert!(den(&r).contains(left_out), "{}", r.text());
+    assert!(!den(&r).contains("does not say which speaker does which job"), "{}", r.text());
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+    assert_eq!(v["speakers"][1]["backup_not_compared"]["why"], "no_commands");
 }
 
 #[test]
