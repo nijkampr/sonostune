@@ -56,7 +56,9 @@ jobs:
           fi
           # indented, so a crafted file name can't start a :: workflow command
           echo "$files" | sed 's/^/  /'
-          if echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE$)'; then
+          # Tests read these two pages (include_str! in src), so they count as
+          # code. A test that reads another page adds it here.
+          if echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE$)' || echo "$files" | grep -qE '^docs/(scripts|phone)\.md$'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
