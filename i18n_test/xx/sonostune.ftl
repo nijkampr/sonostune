@@ -5405,7 +5405,7 @@ window-profile-changed = xx: Sound changed to { $name }.
 # Playing, when the speaker went away: the action next to the sentence that says so.
 window-lost-choose = xx: Choose another room
 # Playing, when the speaker went away while a measurement or a listening test runs: said after the sentence that the speaker can't be reached.
-window-lost-measuring = xx: Leaving this room stops the measurement or test that is running. sonostune puts the sound back as soon as it can reach the speaker.
+window-lost-measuring = xx: Leaving this room stops the measurement or test that is running. sonostune then tries to put the sound back. If it still can't reach the speaker, choose this room again later and it tries again.
 # Playing, on the TV page: opens what to check when the TV sends no sound or less than it could.
 window-tv-check = xx: No sound? What to check
 

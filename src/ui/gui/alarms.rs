@@ -1291,6 +1291,7 @@ mod tests {
     /// A room switch drops the alarms; a climb that waits for a speaker that does not answer must not hold the window.
     #[test]
     fn dropping_the_alarms_does_not_wait_for_a_climb_that_is_stuck_on_the_speaker() {
+        let _turn = crate::ui::gui::panel::endings_turn();
         let sp: Arc<dyn Device> = Arc::new(crate::app::fakes::FakeSpeaker::new());
         let mut a = Alarms::start_with(&egui::Context::default(), sp, Arc::new(crate::app::fakes::MemStore::default()));
         a.end_climb();
@@ -1306,10 +1307,7 @@ mod tests {
         drop(a);
         assert!(t.elapsed() < Duration::from_millis(500), "the window did not wait: {:?}", t.elapsed());
         assert!(crate::ui::gui::panel::last_loop_pending(), "the way out of the program still waits for it");
-        let t = Instant::now();
-        while crate::ui::gui::panel::last_loop_pending() && t.elapsed() < Duration::from_secs(10) {
-            thread::sleep(Duration::from_millis(20));
-        }
+        assert!(crate::ui::gui::panel::all_back_within(Duration::from_secs(10)));
         assert!(ended.load(Ordering::SeqCst), "the thread ran to its end");
     }
 

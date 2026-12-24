@@ -5486,7 +5486,7 @@ window-play-idle-hint = Start een favoriet of speel iets af in de Sonos-app. Het
 window-play-tv = Geluid van de tv
 window-profile-changed = Geluid staat nu op { $name }.
 window-lost-choose = Kies een andere kamer
-window-lost-measuring = Als je deze kamer verlaat, stopt de meting of test die loopt. sonostune zet het geluid terug zodra de speaker weer te bereiken is.
+window-lost-measuring = Als je deze kamer verlaat, stopt de meting of test die loopt. Daarna probeert sonostune het geluid terug te zetten. Is de speaker dan nog niet te bereiken, kies deze kamer dan later opnieuw: sonostune probeert het dan nog een keer.
 window-tv-check = Geen geluid? Dit kun je nakijken
 
 ## The phone's pages under More (#284)

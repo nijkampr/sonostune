@@ -1110,6 +1110,28 @@ pub(super) fn finish_in_background(thread: thread::JoinHandle<()>) {
     }
 }
 
+/// The two lists above belong to the whole process, so the tests that look at them take turns.
+#[cfg(test)]
+pub(super) fn endings_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether everything we left is back within `wait` (another test may leave something for a moment too).
+#[cfg(test)]
+pub(super) fn all_back_within(wait: Duration) -> bool {
+    let end = Instant::now() + wait;
+    loop {
+        if !last_loop_pending() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// "Close anyway" was chosen: nothing waits for the speaker any more, anywhere.
 static QUIT_ANYWAY: AtomicBool = AtomicBool::new(false);
 
@@ -6492,6 +6514,7 @@ mod tests {
     #[cfg(feature = "measure")]
     #[test]
     fn leaving_a_room_stops_a_running_measurement_and_waits_for_the_put_back_only_at_the_end() {
+        let _turn = endings_turn();
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
@@ -6505,11 +6528,7 @@ mod tests {
         wait_last_loop(Duration::from_millis(100));
         assert!(t.elapsed() >= Duration::from_millis(100), "the way out waits for it");
         tx.send(crate::ui::gui::room::Progress::Done(Ok(()), false)).unwrap();
-        let t = Instant::now();
-        while last_loop_pending() && t.elapsed() < Duration::from_secs(5) {
-            thread::sleep(Duration::from_millis(10));
-        }
-        assert!(!last_loop_pending(), "the speaker is back");
+        assert!(all_back_within(Duration::from_secs(5)), "the speaker is back");
     }
 
     /// A second question does not replace the first one without a word.
@@ -6534,12 +6553,13 @@ mod tests {
     fn the_lost_line_says_what_leaving_does_to_a_running_measurement() {
         assert_eq!(lost_line("Lost.", false), "Lost.");
         let line = lost_line("Lost.", true);
-        assert!(line.starts_with("Lost. ") && line.contains("stops") && line.contains("puts the sound back"), "{line}");
+        assert!(line.starts_with("Lost. ") && line.contains("stops") && line.contains("tries to put the sound back") && line.contains("choose this room again"), "{line}");
     }
 
     #[cfg(feature = "measure")]
     #[test]
     fn leaving_a_room_stops_a_running_blind_test_too() {
+        let _turn = endings_turn();
         let (say_tx, rx) = channel();
         let (tx, replies) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -6550,22 +6570,19 @@ mod tests {
         assert!(matches!(replies.try_recv(), Ok(crate::ui::gui::blind::Reply::Stop)), "and told so in its own words");
         assert!(last_loop_pending());
         say_tx.send(crate::ui::gui::blind::Say::Done(Err("stopped".into()))).unwrap();
-        let t = Instant::now();
-        while last_loop_pending() && t.elapsed() < Duration::from_secs(5) {
-            thread::sleep(Duration::from_millis(10));
-        }
-        assert!(!last_loop_pending());
+        assert!(all_back_within(Duration::from_secs(5)));
     }
 
     #[test]
     fn the_last_loop_of_a_room_we_left_is_waited_for_until_it_is_back() {
+        let _turn = endings_turn();
         let (tx, rx) = channel::<()>();
         *LAST_LOOP.lock().unwrap() = Some(Ending::new(rx));
         assert!(last_loop_pending(), "still putting the sound back");
         tx.send(()).unwrap();
         drop(tx);
-        assert!(!last_loop_pending(), "back");
-        assert!(!last_loop_pending(), "and it stays back");
+        assert!(all_back_within(Duration::from_secs(5)), "back");
+        assert!(all_back_within(Duration::from_secs(5)), "and it stays back");
         let (_keep, rx) = channel::<()>();
         *LAST_LOOP.lock().unwrap() = Some(Ending::new(rx));
         assert!(last_loop_pending());
@@ -6573,7 +6590,7 @@ mod tests {
         wait_last_loop(Duration::from_millis(100));
         assert!(t.elapsed() >= Duration::from_millis(100) && last_loop_pending(), "gives up at the limit");
         *LAST_LOOP.lock().unwrap() = None;
-        assert!(!last_loop_pending());
+        assert!(all_back_within(Duration::from_secs(5)));
     }
 
     #[test]
