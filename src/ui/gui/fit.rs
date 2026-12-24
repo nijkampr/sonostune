@@ -2965,6 +2965,11 @@ fn language_page() {
     if named(&frame, &dutch).is_none() || frame.text.contains(&msg!("window-phone-check-hint", device = "computer")) || !frame.text.contains(&msg!("window-language-hint")) {
         problems.push(format!("the Language page is not the language choice with its how-to: {}", frame.text));
     }
+    // the page has its title above it: the choices do not say "Language" a second time
+    let titles = frame.text.split(|c: char| c == '\n' || c == '|').filter(|t| t.trim().eq_ignore_ascii_case(&msg!("window-phone-language"))).count();
+    if titles > 1 {
+        problems.push(format!("the Language page names itself {titles} times: {}", frame.text));
+    }
     let kept = settings_here().join("language.txt");
     let _ = std::fs::remove_file(&kept);
     let frame = finger(&window, &mut app, TALL, &frame, &dutch).unwrap();
