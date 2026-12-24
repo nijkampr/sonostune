@@ -5873,7 +5873,10 @@ tray-pause = Pauzeren
 tray-volume = Volume: { $volume }
 
 # The menu line shown instead of the volume buttons when the room's volume is fixed.
-tray-volume-fixed = Het volume van deze kamer staat vast, dus je kunt het hier niet veranderen
+tray-volume-fixed = Het volume van deze kamer staat vast.
+
+# The second menu line under the fixed volume line: why there are no buttons.
+tray-volume-fixed-why = Je kunt het hier niet veranderen.
 
 # The menu item that raises the volume a little.
 tray-louder = Harder
@@ -5906,19 +5909,25 @@ tray-looking = Je speaker wordt gezocht
 tray-pick = Kies een kamer om te bedienen
 
 # The menu line when the room does not answer. { $room } is the room's name.
-tray-silent = { $room } antwoordt niet. Controleer of de speaker aanstaat en op dit netwerk zit. Dit probeert het vanzelf opnieuw.
+tray-silent = { $room } antwoordt niet.
+
+# Menu line under a room that does not answer, and under "no speaker found": what to check.
+tray-check = Controleer of de speaker aanstaat en op dit netwerk zit.
+
+# Menu line under a room that does not answer: that it is tried again without a click.
+tray-tries-again = Dit probeert het vanzelf opnieuw.
 
 # The menu line when no speaker was found at all.
-tray-no-room = Geen speaker gevonden. Controleer of de speaker aanstaat en op dit netwerk zit. Dit zoekt vanzelf opnieuw.
+tray-no-room = Geen speaker gevonden.
+
+# Menu line under "no speaker found": that the search is repeated without a click.
+tray-looks-again = Dit zoekt vanzelf opnieuw.
 
 # Said when a room picked from the menu is not known any more.
 tray-room-gone = Die kamer staat niet meer in je lijst. Open het venster om je kamers opnieuw te zoeken.
 
 # Said in the menu when the button that opens the window could not start it. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-window-failed = Het venster is niet gestart ({ $why }). Start het zelf met: { $command }
-
-# Printed when the icon starts.
-tray-running = Het icoon staat aan. Zoek het in de menubalk of het systeemvak. Sluit het via het menu, of druk hier op Ctrl-C.
 
 # Printed when a second icon was asked for. Only one runs at a time.
 tray-already-running = Het icoon staat al aan. Zoek het in de menubalk of het systeemvak.
@@ -5928,9 +5937,6 @@ tray-no-tray = Je bureaublad toont geen icoontjes in het systeemvak. Installeer 
 
 # Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-cant-show = Het icoon kon niet worden getoond ({ $why }). Controleer of je bent aangemeld op een bureaublad, en typ dan { $command } opnieuw.
-
-# Printed when the tray command is asked for in a build without it. { $command } is a command to type: keep it exactly as it is.
-cli-no-tray = Deze versie van sonostune heeft geen icoon in de menubalk. Gebruik het venster: { $command }
 
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = Kleine afstandsbediening

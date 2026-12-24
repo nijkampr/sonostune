@@ -6,7 +6,6 @@
 //! StatusNotifier service on its own thread, so the main thread only waits for messages.
 
 use std::collections::HashMap;
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -41,6 +40,8 @@ enum Ev {
     Entries(Vec<Entry>),
     /// Close the icon (Ctrl-C, or the menu).
     Quit,
+    /// The Mac was asked to open the app (the Dock, Finder, `open`): show the window.
+    Reopen,
 }
 
 /// What the thread that talks to the speaker is told.
@@ -108,25 +109,12 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
     let around = Around { ours: &ours, rooms: &rooms, open: &open_other };
     let mut worker = Worker::new(net, &*store, around, &open);
     let mut live: Option<(Live, Player)> = None;
-    let mut window: Option<Child> = None;
+    let mut window: Option<launch::Started> = None;
     let mut last: Option<Vec<Entry>> = None;
     let mut clicks: Vec<Action> = Vec::new();
+    // the icon is there at once with "looking", then the read (which may include a search of several seconds) follows
+    worker.start(Instant::now(), |entries| show(&mut last, &tell, entries));
     while !stop.load(Ordering::SeqCst) {
-        let now = Instant::now();
-        for action in clicks.drain(..) {
-            if action == Action::OpenWindow {
-                if let Err(e) = open_window(&mut window, demo) {
-                    worker.say_failed(&e.to_string(), now);
-                }
-            } else {
-                worker.click(&action, now);
-            }
-        }
-        let entries = worker.refresh(now);
-        if last.as_ref() != Some(&entries) {
-            tell(Ev::Entries(entries.clone()));
-            last = Some(entries);
-        }
         // the notices follow the room that is controlled now
         let room = worker.room();
         if live.as_ref().map(|(_, p)| p) != room.as_ref() {
@@ -150,6 +138,25 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
                 Msg::Stop => return,
             }
         }
+        let now = Instant::now();
+        for action in clicks.drain(..) {
+            if action == Action::OpenWindow {
+                if let Err(e) = open_window(&mut window, demo) {
+                    worker.say_failed(&e.to_string(), now);
+                }
+            } else {
+                worker.click(&action, now);
+            }
+        }
+        show(&mut last, &tell, worker.refresh(now));
+    }
+}
+
+/// Send a menu to the icon unless it is the one it has.
+fn show(last: &mut Option<Vec<Entry>>, tell: &Tell, entries: Vec<Entry>) {
+    if last.as_ref() != Some(&entries) {
+        tell(Ev::Entries(entries.clone()));
+        *last = Some(entries);
     }
 }
 
@@ -171,16 +178,14 @@ fn follow(room: &Player, demo: bool, poke: &Sender<Msg>) -> Live {
 }
 
 /// Start the window, unless the one this icon started is still open. A window someone started in another way is not seen.
-fn open_window(started: &mut Option<Child>, demo: bool) -> R<()> {
-    if let Some(child) = started {
-        if matches!(child.try_wait(), Ok(None)) {
-            return Ok(());
-        }
+fn open_window(started: &mut Option<launch::Started>, demo: bool) -> R<()> {
+    if started.as_ref().is_some_and(|w| w.running()) {
+        return Ok(());
     }
     let args: &[&str] = if demo { &["--demo", "window"] } else { &["window"] };
     match launch::start(args) {
-        Ok(child) => {
-            *started = Some(child);
+        Ok(window) => {
+            *started = Some(window);
             Ok(())
         }
         Err(e) => Err(msg!("tray-window-failed", why = e.to_string(), command = "sonostune window").into()),
@@ -204,31 +209,58 @@ fn picture() -> R<Icon> {
     Icon::from_rgba(rgba, SIZE, SIZE).map_err(|e| msg!("tray-cant-show", why = e.to_string(), command = remote::RUN).into())
 }
 
-/// The menu as the tray library wants it, and what each item does. An item with no action is shown dimmed.
-fn build(entries: &[Entry]) -> R<(Menu, HashMap<String, Action>)> {
-    let mut actions = HashMap::new();
-    let menu = Menu::new();
-    for item in items(entries, &mut actions)? {
-        menu.append(&*item).map_err(|e| e.to_string())?;
-    }
-    Ok((menu, actions))
+/// One line of the menu as it goes to the tray library: its text is already escaped.
+#[derive(Debug, PartialEq, Eq)]
+enum Plan {
+    Item { id: String, text: String, enabled: bool },
+    Sub { text: String, items: Vec<Plan> },
+    Rule,
 }
 
-fn items(entries: &[Entry], actions: &mut HashMap<String, Action>) -> R<Vec<Box<dyn IsMenuItem>>> {
-    let mut out: Vec<Box<dyn IsMenuItem>> = Vec::new();
-    for e in entries {
-        match e {
-            Entry::Rule => out.push(Box::new(PredefinedMenuItem::separator())),
+/// A text for the tray library. It reads a single `&` as the mark for a keyboard letter (it drops it and underlines or marks the
+/// next letter), and `&&` as a real `&`. A title like "Simon & Garfunkel" must come out as it is.
+fn escape(text: &str) -> String {
+    text.replace('&', "&&")
+}
+
+/// The menu, ready for the library: every text escaped, and an id for each line that has an action. The id starts with the number
+/// of this menu, so a click on a menu that was open while a new one was set is not taken for a click on the new one.
+fn plan(entries: &[Entry], generation: u64, actions: &mut HashMap<String, Action>, next: &mut usize) -> Vec<Plan> {
+    entries
+        .iter()
+        .map(|e| match e {
+            Entry::Rule => Plan::Rule,
             Entry::Item { text, action } => {
-                let id = actions.len().to_string();
+                let id = format!("{generation}.{next}");
+                *next += 1;
                 if let Some(a) = action {
                     actions.insert(id.clone(), a.clone());
                 }
-                out.push(Box::new(MenuItem::with_id(id, text, action.is_some(), None)));
+                Plan::Item { id, text: escape(text), enabled: action.is_some() }
             }
-            Entry::Sub { text, items: inner } => {
+            Entry::Sub { text, items } => Plan::Sub { text: escape(text), items: plan(items, generation, actions, next) },
+        })
+        .collect()
+}
+
+/// The library's menu for a plan.
+fn build(lines: &[Plan]) -> R<Menu> {
+    let menu = Menu::new();
+    for item in items(lines)? {
+        menu.append(&*item).map_err(|e| e.to_string())?;
+    }
+    Ok(menu)
+}
+
+fn items(lines: &[Plan]) -> R<Vec<Box<dyn IsMenuItem>>> {
+    let mut out: Vec<Box<dyn IsMenuItem>> = Vec::new();
+    for line in lines {
+        match line {
+            Plan::Rule => out.push(Box::new(PredefinedMenuItem::separator())),
+            Plan::Item { id, text, enabled } => out.push(Box::new(MenuItem::with_id(id.as_str(), text, *enabled, None))),
+            Plan::Sub { text, items: inner } => {
                 let sub = Submenu::new(text, true);
-                for child in items(inner, actions)? {
+                for child in items(inner)? {
                     sub.append(&*child).map_err(|e| e.to_string())?;
                 }
                 out.push(Box::new(sub));
@@ -241,19 +273,25 @@ fn items(entries: &[Entry], actions: &mut HashMap<String, Action>) -> R<Vec<Box<
 /// The icon and what its menu items do.
 struct Face {
     tray: Option<TrayIcon>,
+    /// What the lines of the menu in the icon do, and of the one before it: that one may still be open on the screen, and the
+    /// library does not close an open menu when a new one is set.
     actions: HashMap<String, Action>,
+    older: HashMap<String, Action>,
+    generation: u64,
     to_worker: Sender<Msg>,
 }
 
 impl Face {
     fn new(to_worker: Sender<Msg>) -> Face {
-        Face { tray: None, actions: HashMap::new(), to_worker }
+        Face { tray: None, actions: HashMap::new(), older: HashMap::new(), generation: 0, to_worker }
     }
 
     /// Show a menu: the first one makes the icon.
     fn show(&mut self, entries: &[Entry]) -> R<()> {
-        let (menu, actions) = build(entries)?;
-        self.actions = actions;
+        self.generation += 1;
+        let mut actions = HashMap::new();
+        let menu = build(&plan(entries, self.generation, &mut actions, &mut 0))?;
+        self.older = std::mem::replace(&mut self.actions, actions);
         match &self.tray {
             Some(t) => t.set_menu(Some(Box::new(menu))),
             None => {
@@ -272,8 +310,11 @@ impl Face {
     fn on(&mut self, ev: Ev) -> R<bool> {
         match ev {
             Ev::Quit => return Ok(true),
+            Ev::Reopen => {
+                let _ = self.to_worker.send(Msg::Act(Action::OpenWindow));
+            }
             Ev::Entries(entries) => self.show(&entries)?,
-            Ev::Menu(click) => match self.actions.get(click.id().as_ref()) {
+            Ev::Menu(click) => match self.actions.get(click.id().as_ref()).or_else(|| self.older.get(click.id().as_ref())) {
                 Some(Action::Quit) => return Ok(true),
                 Some(a) => {
                     let _ = self.to_worker.send(Msg::Act(a.clone()));
@@ -291,6 +332,52 @@ fn on_ctrl_c(tell: &Tell) {
     // a second Ctrl-C while closing must not be an error: the handler can be set once
     if ctrlc::set_handler(move || tell(Ev::Quit)).is_err() {
         // the icon still closes from its menu
+    }
+}
+
+/// Mac: this program is the app as far as the system knows (its file is inside sonostune.app), so opening sonostune from the Dock
+/// or Finder while only the icon runs would find "the app" running, and only bring it to the front, with no window. The system
+/// tells a running app with `applicationShouldHandleReopen:hasVisibleWindows:`; winit's delegate has no such method, so it is
+/// added to it here, and it opens the window.
+#[cfg(target_os = "macos")]
+mod reopen {
+    use std::sync::OnceLock;
+
+    use objc2::ffi::class_addMethod;
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
+    use objc2::{class, msg_send, sel, Encode};
+
+    static ON_REOPEN: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+    extern "C" fn should_handle_reopen(_this: &AnyObject, _sel: Sel, _app: *mut AnyObject, _visible: Bool) -> Bool {
+        if let Some(f) = ON_REOPEN.get() {
+            f();
+        }
+        // no more to do: the window (or the one that is open) is the answer
+        Bool::NO
+    }
+
+    /// Call `f` (on the main thread) when the app is asked to open. Call it after the event loop exists, as its delegate must be set.
+    pub fn on_reopen(f: impl Fn() + Send + Sync + 'static) {
+        if ON_REOPEN.set(Box::new(f)).is_err() {
+            return;
+        }
+        // SAFETY: plain Objective-C calls on the main thread with the types the methods have; the method added has the signature
+        // `BOOL applicationShouldHandleReopen:(NSApplication *) hasVisibleWindows:(BOOL)`.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if app.is_null() {
+                return;
+            }
+            let delegate: *mut AnyObject = msg_send![app, delegate];
+            if delegate.is_null() {
+                return;
+            }
+            let class: &AnyClass = (*delegate).class();
+            let types = format!("{}@:@{}\0", Bool::ENCODING, Bool::ENCODING);
+            let imp: unsafe extern "C" fn() = std::mem::transmute(should_handle_reopen as extern "C" fn(&AnyObject, Sel, *mut AnyObject, Bool) -> Bool);
+            class_addMethod(class as *const AnyClass as *mut _, sel!(applicationShouldHandleReopen:hasVisibleWindows:).as_ptr() as *const _, Some(imp), types.as_ptr().cast());
+        }
     }
 }
 
@@ -389,6 +476,11 @@ fn run_loop(to_worker: Sender<Msg>, start: impl FnOnce(Tell, Sender<Msg>)) -> R<
     let click = tell.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |e| click(Ev::Menu(e)))));
     on_ctrl_c(&tell);
+    #[cfg(target_os = "macos")]
+    {
+        let reopen = tell.clone();
+        reopen::on_reopen(move || reopen(Ev::Reopen));
+    }
     start(tell, to_worker.clone());
     let mut app = App { face: Face::new(to_worker), error: None };
     event_loop.run_app(&mut app).map_err(|e| msg!("tray-cant-show", why = e.to_string(), command = remote::RUN))?;
@@ -397,5 +489,65 @@ fn run_loop(to_worker: Sender<Msg>, start: impl FnOnce(Tell, Sender<Msg>)) -> R<
     match app.error {
         Some(e) => Err(e),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(text: &str, action: Option<Action>) -> Entry {
+        Entry::Item { text: text.into(), action }
+    }
+
+    #[test]
+    fn an_ampersand_is_doubled_so_the_library_shows_it() {
+        assert_eq!(escape("Simon & Garfunkel"), "Simon && Garfunkel");
+        assert_eq!(escape("A && B"), "A &&&& B");
+        assert_eq!(escape("no marks"), "no marks");
+        assert_eq!(escape("&"), "&&");
+    }
+
+    #[test]
+    fn every_text_of_the_menu_is_escaped_rooms_profiles_titles_notes_and_submenus() {
+        let entries = vec![
+            item("Rock & Roll", None),
+            item("Room & Board", Some(Action::Room("RINCON_A".into()))),
+            Entry::Sub { text: "Profiles & more".into(), items: vec![item("Late & quiet", Some(Action::Profile("Late & quiet".into())))] },
+            Entry::Rule,
+            item("That didn't work: R&D", None),
+        ];
+        let mut actions = HashMap::new();
+        let lines = plan(&entries, 1, &mut actions, &mut 0);
+        let mut seen = Vec::new();
+        fn walk(lines: &[Plan], seen: &mut Vec<String>) {
+            for l in lines {
+                match l {
+                    Plan::Item { text, .. } => seen.push(text.clone()),
+                    Plan::Sub { text, items } => {
+                        seen.push(text.clone());
+                        walk(items, seen);
+                    }
+                    Plan::Rule => {}
+                }
+            }
+        }
+        walk(&lines, &mut seen);
+        assert_eq!(seen, ["Rock && Roll", "Room && Board", "Profiles && more", "Late && quiet", "That didn't work: R&&D"]);
+        // what a click does still names the real room or profile, not the escaped text
+        assert_eq!(actions.get("1.2"), Some(&Action::Profile("Late & quiet".into())));
+    }
+
+    #[test]
+    fn a_line_with_no_action_is_dimmed_and_ids_differ_between_menus() {
+        let entries = vec![item("Looking", None), item("Quit", Some(Action::Quit))];
+        let (mut a, mut b) = (HashMap::new(), HashMap::new());
+        let first = plan(&entries, 1, &mut a, &mut 0);
+        let second = plan(&entries, 2, &mut b, &mut 0);
+        let Plan::Item { enabled, .. } = &first[0] else { panic!() };
+        assert!(!enabled);
+        let (Plan::Item { id: x, .. }, Plan::Item { id: y, .. }) = (&first[1], &second[1]) else { panic!() };
+        assert_ne!(x, y, "a click on an open old menu must not be taken for a click on the new one");
+        assert!(a.contains_key(x) && !a.contains_key(y));
     }
 }

@@ -3947,6 +3947,7 @@ dependencies = [
  "i18n-embed-fl",
  "image",
  "libc",
+ "objc2 0.5.3",
  "png",
  "qrcode",
  "rfd",

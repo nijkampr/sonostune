@@ -30,7 +30,7 @@ No media keys, no keyboard shortcuts, and it does not start at sign-in. Those co
 
 ## On each system
 
-**Mac.** The icon is a template: the menu bar draws it in black or white as the bar needs. There is no Dock icon.
+**Mac.** The icon is a template: the menu bar draws it in black or white as the bar needs. There is no Dock icon. The system sees the icon as the sonostune app, so opening sonostune from the Dock, Finder or `open` while only the icon runs would find the app running and show nothing. The icon answers that by opening the window.
 
 **Windows.** Windows may hide new icons behind the little arrow in the tray. Drag the icon out of that list onto the bar to keep it in view (Settings, Personalization, Taskbar, Other system tray icons).
 
@@ -49,6 +49,7 @@ This is how it is tried by hand. It runs nothing in the tests.
 6. Switch the Wi-Fi off for a minute: the menu says the room does not answer. Switch it on: the menu recovers by itself.
 7. **Close this icon**, and Ctrl-C in the terminal: both remove the icon and leave the music playing.
 8. Check light and dark menu bars.
+9. With only the icon running (the app installed in Applications), open sonostune from Finder: the window opens. Close the window and open sonostune again: the window opens again.
 
 **Windows**
 1. `sonostune tray` in a normal terminal. Expect an icon in the tray (maybe behind the arrow), no extra console window when it is started from the window's button.

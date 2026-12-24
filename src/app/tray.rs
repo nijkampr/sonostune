@@ -108,6 +108,24 @@ fn button(text: String, action: Action) -> Entry {
     Entry::Item { text, action: Some(action) }
 }
 
+/// The longest line of a note in a menu, in characters. A longer text goes over more lines, cut at spaces.
+const LINE: usize = 50;
+
+/// `text` over lines of at most `width` characters, cut at spaces. A word longer than a line stays whole on a line of its own.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
+}
+
 /// A title cut to fit a menu, with "..." in place of the rest.
 fn short(text: &str) -> String {
     if text.chars().count() <= MOST_CHARS {
@@ -140,7 +158,7 @@ pub fn menu(view: &View, note: Option<&str>) -> Vec<Entry> {
         m.push(button(msg!("tray-quit"), Action::Quit));
     };
     if let Some(n) = note {
-        m.push(say(msg!("tray-failed", why = n)));
+        m.extend(wrap(&msg!("tray-failed", why = n), LINE).into_iter().map(say));
         m.push(Entry::Rule);
     }
     match view {
@@ -154,8 +172,14 @@ pub fn menu(view: &View, note: Option<&str>) -> Vec<Entry> {
                 Some(r) => {
                     m.push(say(clean_text(&r.room)));
                     m.push(say(msg!("tray-silent", room = clean_text(&r.room))));
+                    m.push(say(msg!("tray-check")));
+                    m.push(say(msg!("tray-tries-again")));
                 }
-                None => m.push(say(msg!("tray-no-room"))),
+                None => {
+                    m.push(say(msg!("tray-no-room")));
+                    m.push(say(msg!("tray-check")));
+                    m.push(say(msg!("tray-looks-again")));
+                }
             }
             m.extend(room_choice(all, room.as_ref()));
         }
@@ -172,6 +196,7 @@ pub fn menu(view: &View, note: Option<&str>) -> Vec<Entry> {
             }
             if f.volume_fixed {
                 m.push(say(msg!("tray-volume-fixed")));
+                m.push(say(msg!("tray-volume-fixed-why")));
             } else {
                 m.push(button(msg!("tray-louder"), Action::Louder));
                 m.push(button(msg!("tray-softer"), Action::Softer));
@@ -381,6 +406,13 @@ impl<'a> Worker<'a> {
         }
     }
 
+    /// The first menus, before the speaker has been read: "looking" at once, so the icon is there and its menu opens while a
+    /// search takes its seconds, then what the read says. `show` gets each in turn.
+    pub fn start(&mut self, now: Instant, mut show: impl FnMut(Vec<Entry>)) {
+        show(menu(&View::Looking, None));
+        show(self.refresh(now));
+    }
+
     /// Show a failure that is not the speaker's (the window did not start) at the top of the menu for a while.
     pub fn say_failed(&mut self, why: &str, now: Instant) {
         self.note = Some((clean_text(why), now));
@@ -581,6 +613,58 @@ mod tests {
         let m = menu(&View::Ready(facts()), Some("it broke"));
         assert_eq!(texts(&m)[0], msg!("tray-failed", why = "it broke"));
         assert_ne!(texts(&menu(&View::Ready(facts()), None))[0], texts(&m)[0]);
+    }
+
+    #[test]
+    fn the_long_messages_are_several_short_lines_each_a_sentence() {
+        let out = View::Out { room: Some(room("Living room", "RINCON_A")), rooms: vec![] };
+        let m = texts(&menu(&out, None));
+        for line in [msg!("tray-silent", room = "Living room"), msg!("tray-check"), msg!("tray-tries-again")] {
+            assert!(m.contains(&line), "{line}");
+        }
+        let nobody = texts(&menu(&View::Out { room: None, rooms: vec![] }, None));
+        for line in [msg!("tray-no-room"), msg!("tray-check"), msg!("tray-looks-again")] {
+            assert!(nobody.contains(&line), "{line}");
+        }
+        let mut f = facts();
+        f.volume_fixed = true;
+        let fixed = texts(&menu(&View::Ready(f), None));
+        assert!(fixed.contains(&msg!("tray-volume-fixed")) && fixed.contains(&msg!("tray-volume-fixed-why")));
+        for line in m.iter().chain(&nobody).chain(&fixed) {
+            assert!(line.chars().count() <= LINE, "too long for a menu: {line}");
+        }
+    }
+
+    #[test]
+    fn a_failure_text_from_elsewhere_is_cut_over_lines_at_spaces() {
+        let why = "the speaker said no because the thing you asked for is not something that this room can do right now";
+        let m = texts(&menu(&View::Looking, Some(why)));
+        let rule = m.iter().position(|t| t == "-").unwrap();
+        assert!(rule >= 3, "{m:?}");
+        assert!(m[..rule].iter().all(|l| l.chars().count() <= LINE), "{m:?}");
+        assert_eq!(m[..rule].join(" "), msg!("tray-failed", why = why));
+    }
+
+    #[test]
+    fn wrap_keeps_a_word_longer_than_a_line_whole_and_never_makes_an_empty_line() {
+        assert_eq!(wrap("aa bb cc", 5), ["aa bb", "cc"]);
+        assert_eq!(wrap("abcdefghij kl", 5), ["abcdefghij", "kl"]);
+        assert!(wrap("   ", 5).is_empty());
+        assert_eq!(wrap("", 5), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_first_menu_is_looking_and_comes_before_the_read() {
+        let (sp, store) = worker_parts();
+        let net = Flaky(std::sync::Mutex::new(vec![sp.player().clone()]));
+        run(&net, &store, &sp, |w| {
+            let mut seen: Vec<Vec<Entry>> = Vec::new();
+            w.start(Instant::now(), |m| seen.push(m));
+            assert_eq!(seen.len(), 2);
+            assert!(texts(&seen[0]).contains(&msg!("tray-looking")));
+            assert!(find_item(&seen[0], &msg!("tray-quit")).is_some());
+            assert!(find_item(&seen[1], &msg!("tray-louder")).is_some());
+        });
     }
 
     #[test]

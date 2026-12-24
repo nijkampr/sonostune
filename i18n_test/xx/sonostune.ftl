@@ -5792,7 +5792,10 @@ tray-pause = xx: Pause
 tray-volume = xx: Volume: { $volume }
 
 # The menu line shown instead of the volume buttons when the room's volume is fixed.
-tray-volume-fixed = xx: The volume of this room is fixed, so it can't be changed here
+tray-volume-fixed = xx: The volume of this room is fixed.
+
+# The second menu line under the fixed volume line: why there are no buttons.
+tray-volume-fixed-why = xx: It can't be changed here.
 
 # The menu item that raises the volume a little.
 tray-louder = xx: Louder
@@ -5825,19 +5828,25 @@ tray-looking = xx: Looking for your speaker
 tray-pick = xx: Pick a room to control
 
 # The menu line when the room does not answer. { $room } is the room's name.
-tray-silent = xx: { $room } does not answer. Check that it is on and on this network. This tries again by itself.
+tray-silent = xx: { $room } does not answer.
+
+# Menu line under a room that does not answer, and under "no speaker found": what to check.
+tray-check = xx: Check that it is on and on this network.
+
+# Menu line under a room that does not answer: that it is tried again without a click.
+tray-tries-again = xx: This tries again by itself.
 
 # The menu line when no speaker was found at all.
-tray-no-room = xx: No speaker found. Check that it is on and on this network. This looks again by itself.
+tray-no-room = xx: No speaker found.
+
+# Menu line under "no speaker found": that the search is repeated without a click.
+tray-looks-again = xx: This looks again by itself.
 
 # Said when a room picked from the menu is not known any more.
 tray-room-gone = xx: That room is not in your list any more. Open the window to look for your rooms again.
 
 # Said in the menu when the button that opens the window could not start it. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-window-failed = xx: The window did not start ({ $why }). Start it yourself with: { $command }
-
-# Printed when the icon starts.
-tray-running = xx: The icon is on. Look for it in the menu bar or the tray. Close it from its menu, or press Ctrl-C here.
 
 # Printed when a second icon was asked for. Only one runs at a time.
 tray-already-running = xx: The icon is already on. Look for it in the menu bar or the tray.
@@ -5847,9 +5856,6 @@ tray-no-tray = xx: Your desktop shows no tray icons. On GNOME, install the AppIn
 
 # Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-cant-show = xx: The icon could not be shown ({ $why }). Check that you are signed in to a desktop, then type { $command } again.
-
-# Printed when the tray command is asked for in a build without it. { $command } is a command to type: keep it exactly as it is.
-cli-no-tray = xx: This build of sonostune has no tray icon. Use the window instead: { $command }
 
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = xx: Small remote
