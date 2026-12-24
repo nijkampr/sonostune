@@ -40,6 +40,8 @@ pub struct UpnpSpeaker {
     amp: Mutex<AmpKnown>,
     /// The last answer about the battery and when it came: a battery changes slowly, so a window that reads every few seconds asks the speaker twice a minute.
     battery: Mutex<Option<(Instant, Reading)>>,
+    /// How long a kept battery answer is believed.
+    battery_for: Duration,
     /// How long a kept answer about a fixed volume is believed (this room's and the other rooms').
     fixed_for: Duration,
 }
@@ -139,12 +141,18 @@ impl UpnpSpeaker {
     }
 
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), confirmed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown), battery: Mutex::new(None), fixed_for: FIXED_FOR }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), confirmed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown), battery: Mutex::new(None), battery_for: BATTERY_FOR, fixed_for: FIXED_FOR }
     }
 
     /// The same, believing a kept answer about a fixed volume for this long (a test does not wait a minute).
     pub fn with_fixed_age(mut self, age: Duration) -> Self {
         self.fixed_for = age;
+        self
+    }
+
+    /// The same, believing a kept battery answer for this long (a test does not wait half a minute).
+    pub fn with_battery_age(mut self, age: Duration) -> Self {
+        self.battery_for = age;
         self
     }
 
@@ -291,7 +299,7 @@ impl UpnpSpeaker {
         }
         let mut kept = self.battery.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, known)) = &*kept {
-            if at.elapsed() < BATTERY_FOR {
+            if at.elapsed() < self.battery_for {
                 return *known;
             }
         }

@@ -1142,6 +1142,21 @@ fn a_battery_answer_is_kept_for_a_while_so_a_window_that_polls_does_not_ask_ever
 }
 
 #[test]
+fn a_kept_battery_answer_expires_and_the_next_read_asks_again() {
+    let f = Fake::start();
+    f.set("Model", "Sonos Move 2");
+    f.set("Battery", &battery_page("50", "BATTERY"));
+    f.set("BatteryGets", "0");
+    let sp = UpnpSpeaker::new(f.player()).with_battery_age(Duration::from_millis(40));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(50));
+    f.set("Battery", &battery_page("45", "BATTERY"));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(50), "still the kept answer");
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(45), "a new answer after the time is up");
+    assert_eq!(f.get("BatteryGets"), "2");
+}
+
+#[test]
 fn a_description_that_fails_is_not_asked_for_again_on_every_read() {
     let f = Fake::start();
     f.set("Model", "Sonos Amp");

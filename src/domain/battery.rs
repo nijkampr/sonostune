@@ -91,8 +91,10 @@ pub fn parse_status(body: &str) -> Reading {
     let Some(root) = body.find("<ZPSupportInfo") else { return Reading::Unreadable };
     let rest = &body[root..];
     let Some(start) = rest.find("<LocalBatteryStatus") else {
-        // a well-formed answer without a battery block (`<ZPSupportInfo></ZPSupportInfo>` or `<ZPSupportInfo/>`)
-        let empty = rest.starts_with("<ZPSupportInfo/>") || rest.starts_with("<ZPSupportInfo />") || rest.trim_end().ends_with("</ZPSupportInfo>");
+        // only an empty answer (`<ZPSupportInfo></ZPSupportInfo>`, or `<ZPSupportInfo/>`) means no battery; a page with other blocks is unreadable
+        let empty = rest.starts_with("<ZPSupportInfo/>")
+            || rest.starts_with("<ZPSupportInfo />")
+            || rest["<ZPSupportInfo".len()..].strip_prefix('>').and_then(|inner| inner.trim_start().strip_prefix("</ZPSupportInfo>")).is_some();
         return if empty { Reading::Absent } else { Reading::Unreadable };
     };
     let Some(end) = rest[start..].find("</LocalBatteryStatus>") else { return Reading::Unreadable };
@@ -154,6 +156,13 @@ mod tests {
         assert_eq!(parse_status(empty), Reading::Absent);
         assert_eq!(parse_status("<ZPSupportInfo/>"), Reading::Absent);
         assert_eq!(parse_status("<ZPSupportInfo>\n</ZPSupportInfo>\n"), Reading::Absent);
+    }
+
+    #[test]
+    fn a_page_with_other_blocks_but_no_battery_block_is_unreadable() {
+        for body in ["<ZPSupportInfo><Other><Data name=\"x\">1</Data></Other></ZPSupportInfo>", "<ZPSupportInfo>text</ZPSupportInfo>", "<ZPSupportInfo><LocalBattery></LocalBattery></ZPSupportInfo>", "<ZPSupportInfo attr=\"1\"><A/></ZPSupportInfo>"] {
+            assert_eq!(parse_status(body), Reading::Unreadable, "{body}");
+        }
     }
 
     #[test]

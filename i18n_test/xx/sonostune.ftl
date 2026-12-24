@@ -5913,5 +5913,8 @@ cli-room-battery = xx: battery: { $words }
 # A label on the card of a room with a battery (a Move or a Roam). { $words } is a whole message about the battery, such as "64 percent, charging".
 window-battery = xx: battery: { $words }
 
+# The label on a low battery (made-up language).
+window-battery-low = xx: battery low: { $words }
+
 # What the pointer rests on when the battery is low and the speaker is not charging.
 window-battery-low-tip = xx: The battery is low and the speaker is not charging. Charge it soon.
