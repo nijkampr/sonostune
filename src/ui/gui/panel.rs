@@ -2054,6 +2054,20 @@ impl Session {
         self.auto_ceiling = ceiling.to_string();
     }
 
+    /// What the sharing forms already hold (tests): the shared text, whether its code is kept, and the profile a tag is being written for.
+    #[cfg(test)]
+    pub(super) fn pretend_share_form(&mut self, text: &str, tag_for: (&str, &str)) {
+        self.shared_text = text.to_string();
+        self.shared_code = crate::domain::qr::Code::of(text).ok().map(|c| (tag_for.1.to_string(), c));
+        self.tag_for = Some((tag_for.0.to_string(), tag_for.1.to_string()));
+    }
+
+    /// The sharing forms as they are now (tests).
+    #[cfg(test)]
+    pub(super) fn share_form(&self) -> (String, bool, Option<(String, String)>) {
+        (self.shared_text.clone(), self.shared_code.is_some(), self.tag_for.clone())
+    }
+
     /// The box that puts the room back in its group, ticked or not, in the form for a new rule (tests).
     #[cfg(test)]
     pub(super) fn pretend_regroup(&mut self, on: bool) {

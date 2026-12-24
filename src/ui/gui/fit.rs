@@ -6762,6 +6762,23 @@ mod desk {
         });
     }
 
+    /// The share text, its code and the tag the person was writing are cleared when the switch goes off, and kept while it stays on.
+    #[test]
+    fn turning_the_switch_off_clears_the_share_text_and_the_tag_form() {
+        in_a_copy_of_the_program("desk::turning_the_switch_off_clears_the_share_text_and_the_tag_form", || {
+            let ctx = egui::Context::default();
+            let mut app = app_with_switch(&ctx, true);
+            session_of(&mut app).pretend_share_form("sonostune-profile 1", ("Living Room", "Evening"));
+            let held = ("sonostune-profile 1".to_string(), true, Some(("Living Room".to_string(), "Evening".to_string())));
+            assert_eq!(session_of(&mut app).share_form(), held, "the test form holds something to clear");
+            // staying on clears nothing
+            session_of(&mut app).set_expert(&ctx, true);
+            assert_eq!(session_of(&mut app).share_form(), held);
+            session_of(&mut app).set_expert(&ctx, false);
+            assert_eq!(session_of(&mut app).share_form(), (String::new(), false, None));
+        });
+    }
+
     /// With the switch off no text names a part that is not there, in English and Dutch, on every screen of the phone and every tab of the
     /// computer, and the hints that point to More fit the state they are in.
     #[test]
