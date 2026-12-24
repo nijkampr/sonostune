@@ -317,8 +317,6 @@ pub fn vpn_looks_on(connections: &[(String, Ipv4Addr)]) -> bool {
     })
 }
 
-/// Addresses of the Sonos speakers that answer a search. Other UPnP devices
-/// (a TV, a light bridge) answer too and are left out.
 /// `ssdp`, ending `grace` after the first speaker answered.
 fn ssdp_early(wait: Duration, grace: Duration) -> R<Vec<String>> {
     crate::adapters::demo::refuse()?;
@@ -327,6 +325,8 @@ fn ssdp_early(wait: Duration, grace: Duration) -> R<Vec<String>> {
     Ok(sonos_addresses(&msearch_until("urn:schemas-upnp-org:device:ZonePlayer:1", wait, &local_ipv4s(), dest, Some(grace))?))
 }
 
+/// Addresses of the Sonos speakers that answer a search. Other UPnP devices
+/// (a TV, a light bridge) answer too and are left out.
 fn ssdp(wait: Duration) -> R<Vec<String>> {
     Ok(sonos_addresses(&msearch("urn:schemas-upnp-org:device:ZonePlayer:1", wait)?))
 }
