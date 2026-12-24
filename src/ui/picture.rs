@@ -120,9 +120,9 @@ pub fn save(c: &Curve, offset_s: i64, path: &Path, replace: bool) -> R<()> {
     }
     let mut out = open.open(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => msg!("picture-exists", file = file.as_str()),
-        _ => msg!("picture-write-failed", file = file.as_str(), why = e.to_string()),
+        _ => msg!("picture-write-failed", file = file.as_str(), why = crate::i18n::io_reason(&e)),
     })?;
-    std::io::Write::write_all(&mut out, &bytes).map_err(|e| msg!("picture-write-failed", file = file.as_str(), why = e.to_string()))?;
+    std::io::Write::write_all(&mut out, &bytes).map_err(|e| msg!("picture-write-failed", file = file.as_str(), why = crate::i18n::io_reason(&e)))?;
     Ok(())
 }
 

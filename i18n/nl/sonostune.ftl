@@ -1781,6 +1781,18 @@ store-cant-read-file = kan { $file } niet lezen: { $why }. Controleer of je dat 
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-pins-cant-read = kan { $file } niet lezen ({ $why }). Vastgezette kamers worden nu overgeslagen. Verwijder dat bestand om je kamers opnieuw vast te zetten, of repareer het: het is een gewoon tekstbestand met één kamernaam per regel.
 
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-not-found = het bestand of de map is er niet
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-no-permission = deze computer laat sonostune er niet bij
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-disk-full = de schijf is vol
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-busy = een ander programma gebruikt het
+
 # A short reason, used inside other messages.
 store-reason-too-big = het is te groot
 

@@ -1780,6 +1780,18 @@ store-cant-read-file = xx: can't read { $file }: { $why }. Check that you can re
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-pins-cant-read = xx: can't read { $file } ({ $why }). Pins are skipped for now. Delete that file to pin your rooms again, or fix it: it is a plain text file with one room name per line.
 
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-not-found = xx: the file or folder is not there
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-no-permission = xx: this computer does not let sonostune use it
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-disk-full = xx: the disk is full
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-busy = xx: another program is using it
+
 # A short reason, used inside other messages.
 store-reason-too-big = xx: it is too big
 
