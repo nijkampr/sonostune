@@ -38,6 +38,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
 - **Choosing another room while a measurement runs no longer leaves the speaker changed.** The measurement or listening test stops, the window stays free, and sonostune puts the sound back on its own. If you close the window before that is done, it waits for it, and the line about a speaker that can't be reached now says so.
+- **Choosing another room no longer freezes the window** when a soft alarm or a fade is running and the speaker does not answer.
 
 ### Android test build
 

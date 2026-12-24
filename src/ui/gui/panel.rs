@@ -1097,6 +1097,19 @@ static LAST_LOOP: std::sync::Mutex<Option<Ending>> = std::sync::Mutex::new(None)
 /// Measurements and blind tests of rooms we left, still putting the speaker back. Several can end at once, so a list.
 static LEFT_RUNS: std::sync::Mutex<Vec<Ending>> = std::sync::Mutex::new(Vec::new());
 
+/// A thread of a part we let go of (a fade, a climb) that is still putting the volume back: the window does not wait for it, and
+/// the way out of the program does (the same list as the measurements). Nothing on the drawing thread joins a thread.
+pub(super) fn finish_in_background(thread: thread::JoinHandle<()>) {
+    let (tx, rx) = channel();
+    thread::spawn(move || {
+        let _ = thread.join();
+        let _ = tx.send(());
+    });
+    if let Ok(mut runs) = LEFT_RUNS.lock() {
+        runs.push(Ending::new(rx));
+    }
+}
+
 /// "Close anyway" was chosen: nothing waits for the speaker any more, anywhere.
 static QUIT_ANYWAY: AtomicBool = AtomicBool::new(false);
 

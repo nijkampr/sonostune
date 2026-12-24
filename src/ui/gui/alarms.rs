@@ -121,6 +121,15 @@ impl Climb {
             let _ = t.join();
         }
     }
+
+    /// Stop it and go on at once: the window is leaving this room and must not wait for a speaker that may not answer. The way out
+    /// of the program still waits for the thread (`panel::finish_in_background`).
+    fn release(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            super::panel::finish_in_background(t);
+        }
+    }
 }
 
 /// Run the climb so that a panic in it does not take the thread down unseen: the panic is printed once by the usual hook, and
@@ -559,7 +568,10 @@ fn also_in(r: &alarms::Row) -> Option<String> {
 
 impl Drop for Alarms {
     fn drop(&mut self) {
-        self.end_climb();
+        // not `end_climb`: that joins, and a room switch must not freeze the window while the speaker is out of reach (#25)
+        if let Some(mut c) = self.climb.take() {
+            c.release();
+        }
     }
 }
 
@@ -1274,6 +1286,31 @@ mod tests {
         a.end_climb();
         assert!(a.climb.is_none());
         a.end_climb();
+    }
+
+    /// #25: a room switch drops the alarms; a climb that waits for a speaker that does not answer must not hold the window.
+    #[test]
+    fn dropping_the_alarms_does_not_wait_for_a_climb_that_is_stuck_on_the_speaker() {
+        let sp: Arc<dyn Device> = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        let mut a = Alarms::start_with(&egui::Context::default(), sp, Arc::new(crate::app::fakes::MemStore::default()));
+        a.end_climb();
+        let ended = Arc::new(AtomicBool::new(false));
+        let seen = ended.clone();
+        // a call to a speaker that is out of reach: nothing but the end of the call lets the thread go
+        let thread = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(1500));
+            seen.store(true, Ordering::SeqCst);
+        });
+        a.climb = Some(Climb { stop: Arc::new(AtomicBool::new(false)), thread: Some(thread) });
+        let t = Instant::now();
+        drop(a);
+        assert!(t.elapsed() < Duration::from_millis(500), "the window did not wait: {:?}", t.elapsed());
+        assert!(crate::ui::gui::panel::last_loop_pending(), "the way out of the program still waits for it");
+        let t = Instant::now();
+        while crate::ui::gui::panel::last_loop_pending() && t.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ended.load(Ordering::SeqCst), "the thread ran to its end");
     }
 
     #[test]
