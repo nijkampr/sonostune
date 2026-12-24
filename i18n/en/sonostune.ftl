@@ -5775,17 +5775,11 @@ tray-tv = Playing the TV sound
 # The same, for music that has no title. { $source } is the kind of source, such as radio or an internet stream.
 tray-source = Playing: { $source }
 
-# The same, for a song. { $title } is the song, { $artist } who made it.
-tray-track = { $title } by { $artist }
+# The line under the room's name when the song is paused. { $title } is the song.
+tray-track-paused = Paused: { $title }
 
-# The same, for a song that has no artist. { $title } is the song.
-tray-track-no-artist = { $title }
-
-# The same, when the song is paused. { $title } is the song, { $artist } who made it.
-tray-track-paused = Paused: { $title } by { $artist }
-
-# The same, when the song is paused and has no artist. { $title } is the song.
-tray-track-paused-no-artist = Paused: { $title }
+# The line under the song's title: who made it. { $artist } is the artist.
+tray-track-artist = by { $artist }
 
 # The menu item that starts the music again.
 tray-play = Play
@@ -5865,6 +5859,9 @@ tray-no-tray = Your desktop shows no tray icons. On GNOME, install the AppIndica
 # Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-cant-show = The icon could not be shown ({ $why }). Check that you are signed in to a desktop, then type { $command } again.
 
+# Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
+tray-reopen-failed = Opening sonostune from the Dock or Finder will not open the window while only the icon runs.
+
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = Small remote
 
@@ -5882,6 +5879,18 @@ window-more-remote-already = The small remote is already on. Look for its icon i
 
 # Said in the window when it could not start the small remote. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 window-more-remote-failed = The small remote did not start ({ $why }). Start it yourself with: { $command }
+
+# Window, More tab: said at once when the button is pressed, while the icon starts.
+window-more-remote-starting = Starting the small remote. Its icon shows in a moment.
+
+# Window, More tab: said when this desktop shows no tray icons. The button is the one on this page.
+window-more-remote-no-tray = Your desktop shows no tray icons. On GNOME, install the AppIndicator extension ("AppIndicator and KStatusNotifierItem Support"), sign out and in again, then press the button again.
+
+# Window, More tab: said when the icon program ended before the icon showed. { $command } is a command to type: keep it exactly as it is.
+window-more-remote-ended = The small remote closed again before its icon showed. To see why, type this in a terminal: { $command }
+
+# Window, More tab: said when the icon program runs but its icon did not show in a few seconds.
+window-more-remote-slow = The small remote is running but its icon has not shown yet. Wait a moment and look in the menu bar or the tray. If it stays away, press the button again.
 
 # Said when sonostune cannot start another copy of itself. { $why } is the reason.
 launch-cant-find-program = sonostune could not find its own program file ({ $why }). Start it yourself from a terminal.

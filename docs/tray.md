@@ -8,7 +8,7 @@ A small icon in the menu bar on a Mac, and in the tray on Windows and Linux. It 
 sonostune tray
 ```
 
-Or open the window, go to **More**, and press **Start the small remote**. Only one icon runs at a time: starting it again says so and changes nothing.
+Or open the window, go to **More**, and press **Start the small remote**. The window says it is starting, and says it is on only when the icon really shows. When this desktop has no tray, or the icon did not show within a few seconds, it says so and what to do. Only one icon runs at a time: starting it again says so and changes nothing.
 
 The icon is its own small program. It is not the [background service](service.md) and it is not the window. If it stops, the rules, the ceilings and your music carry on, and the other way round.
 
@@ -55,10 +55,13 @@ This is how it is tried by hand. It runs nothing in the tests.
 1. `sonostune tray` in a normal terminal. Expect an icon in the tray (maybe behind the arrow), no extra console window when it is started from the window's button.
 2. The same tries as on the Mac, steps 2 to 7.
 3. Check the icon on a light and a dark taskbar.
+4. Open the icon's menu and leave it open while the song or the volume changes (from the phone or the window). When a change comes, the menu must not close or break under the mouse, and a click on it must still do what its line says. The library destroys a replaced menu's handle on Windows; sonostune keeps replaced menus for five minutes so an open one is not destroyed. The source does not settle what the system does otherwise, so this is the thing to watch.
 
 **Linux**
 1. On KDE or a GNOME with the extension: `sonostune tray` shows an icon. The same tries as on the Mac, steps 2 to 7.
 2. On a GNOME without the extension: it says what to install and ends with an error. It does not hang.
 3. With no desktop session (a plain SSH login): it ends with an error and shows nothing.
+4. The window's **Start the small remote** on a GNOME without the extension: the window says there is no tray and what to install, and does not say the remote is on.
+5. Open the menu and leave it open while the song changes. The tray service numbers lines by position: when the number of lines changes, a click on an old line is refused, and when only the text changes the click goes to the line at that place now. Check that nothing wrong is done, for example when Play and Pause swap.
 
 Not tried on a real system yet: Windows and Linux, how the icon looks on a dark taskbar, and whether the check for a missing tray service (it asks `busctl`) is right on every desktop.

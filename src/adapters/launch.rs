@@ -12,7 +12,7 @@ use crate::R;
 /// A program started by `start`. It only says whether the program still runs; dropping it does not stop the program.
 pub struct Started {
     done: Arc<AtomicBool>,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     id: u32,
 }
 
@@ -48,7 +48,7 @@ fn spawn(program: &Path, args: &[&str]) -> R<Started> {
     let done = Arc::new(AtomicBool::new(false));
     let started = Started {
         done: done.clone(),
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         id: child.id(),
     };
     // a program that ends is collected at once, so it does not stay behind as a zombie while this one keeps running

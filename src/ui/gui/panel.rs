@@ -5303,7 +5303,12 @@ impl Session {
                 group_label(ui, &msg!("window-more-remote"));
                 note(ui, &msg!("window-more-remote-about"));
                 if text_action(ui, &msg!("window-more-remote-start")).clicked() {
-                    self.status = Some(Status::action(super::super::tray::start_remote()));
+                    // says "starting" now and the result later, from a thread: the window never waits for the icon
+                    let (say, ctx) = (self.status_fwd.clone(), ui.ctx().clone());
+                    super::super::tray::start_remote(move |m| {
+                        let _ = say.send(m);
+                        ctx.request_repaint();
+                    });
                 }
             }
             group_label(ui, &msg!("window-more-version"));

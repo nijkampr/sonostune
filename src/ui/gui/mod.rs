@@ -338,10 +338,11 @@ fn native_options() -> eframe::NativeOptions {
 fn run_with(room: Option<String>, options: eframe::NativeOptions) -> R<()> {
     // while the window is open it holds a lock, so the small remote in the menu bar can tell and does not start a second one;
     // when the lock is taken or can't be read, the window opens all the same
-    let _open = crate::app::tray::hold_window(&*store());
-    eframe::run_native("sonostune", options, Box::new(move |cc| Ok(Box::new(App::new(cc, room)))))
-        .map_err(|e| msg!("window-cant-open", why = e.to_string()))?;
-    Ok(())
+    crate::app::tray::while_open(&*store(), || -> R<()> {
+        eframe::run_native("sonostune", options, Box::new(move |cc| Ok(Box::new(App::new(cc, room)))))
+            .map_err(|e| msg!("window-cant-open", why = e.to_string()))?;
+        Ok(())
+    })
 }
 
 /// What closing does about a room we switched away from, which may still be putting its sound back.
@@ -1340,5 +1341,19 @@ mod tests {
         assert!(flag.load(Ordering::SeqCst), "the window closes the proper way, which puts the speaker back");
         assert_eq!(signal_arrived(&flag, &presses), Signal::Waiting);
         assert_eq!(signal_arrived(&flag, &presses), Signal::Quit);
+    }
+}
+
+#[cfg(test)]
+mod window_lock {
+    /// The window can't be opened in a test, so this reads the source: `run_with` must run the window inside `while_open`, which
+    /// holds the lock the small remote looks at. (`app::tray` tests what `while_open` does.)
+    #[test]
+    fn the_window_runs_inside_the_lock_that_says_it_is_open() {
+        let source = include_str!("mod.rs");
+        let body = source.split("fn run_with(").nth(1).and_then(|r| r.split("\n}\n").next()).expect("run_with");
+        let lock = body.find("while_open(").expect("run_with takes the window's lock");
+        let window = body.find("run_native(").expect("run_with opens the window");
+        assert!(lock < window, "the lock is taken before the window opens");
     }
 }

@@ -166,17 +166,19 @@ fn short(text: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-fn playing_line(p: &Playing) -> String {
+/// What plays, as lines of their own: a title and an artist together can be twice as long as a menu line should be.
+fn playing_lines(p: &Playing) -> Vec<String> {
     match p {
-        Playing::Nothing => msg!("tray-nothing"),
-        Playing::Tv => msg!("tray-tv"),
-        Playing::Source(s) => msg!("tray-source", source = s.word()),
-        Playing::Track { title, artist, paused } => match (artist.is_empty(), paused) {
-            (false, false) => msg!("tray-track", title = short(title), artist = short(artist)),
-            (true, false) => msg!("tray-track-no-artist", title = short(title)),
-            (false, true) => msg!("tray-track-paused", title = short(title), artist = short(artist)),
-            (true, true) => msg!("tray-track-paused-no-artist", title = short(title)),
-        },
+        Playing::Nothing => vec![msg!("tray-nothing")],
+        Playing::Tv => vec![msg!("tray-tv")],
+        Playing::Source(s) => vec![msg!("tray-source", source = s.word())],
+        Playing::Track { title, artist, paused } => {
+            let mut lines = vec![if *paused { msg!("tray-track-paused", title = short(title)) } else { short(title) }];
+            if !artist.is_empty() {
+                lines.push(msg!("tray-track-artist", artist = short(artist)));
+            }
+            lines
+        }
     }
 }
 
@@ -214,7 +216,6 @@ pub fn menu(view: &View, note: Option<&Note>) -> Vec<Entry> {
         View::Out { room, rooms: all } => {
             match room {
                 Some(r) => {
-                    m.push(say(clean_text(&r.room)));
                     m.push(say(msg!("tray-silent", room = clean_text(&r.room))));
                     m.push(say(msg!("tray-check")));
                     m.push(say(msg!("tray-tries-again")));
@@ -229,7 +230,7 @@ pub fn menu(view: &View, note: Option<&Note>) -> Vec<Entry> {
         }
         View::Ready(f) => {
             m.push(say(clean_text(&f.room.room)));
-            m.push(say(playing_line(&f.playing)));
+            m.extend(playing_lines(&f.playing).into_iter().map(say));
             if f.can_pause {
                 m.push(Entry::Rule);
                 m.push(if f.is_playing { button(msg!("tray-pause"), Action::Pause) } else { button(msg!("tray-play"), Action::Play) });
@@ -358,6 +359,21 @@ pub fn perform(sp: &dyn Speaker, store: &dyn Store, around: &Around, action: &Ac
         Action::Profile(name) => control::apply_profile(sp, store, name),
         // not the speaker's: the icon's own
         Action::Room(_) | Action::OpenWindow | Action::Quit => Ok(String::new()),
+    }
+}
+
+/// How often the room is read while nothing tells us it changed (a notice from the speaker wakes it at once).
+pub const EVERY: Duration = Duration::from_secs(4);
+/// How often a room that does not answer is tried again.
+pub const EVERY_WHEN_OUT: Duration = Duration::from_secs(10);
+
+/// How long to wait before the next read. A room that does not answer is tried less often; one that does is read every `EVERY`,
+/// or sooner when `paced` (the notices' own pace, asked only then) says so.
+pub fn next_read(answering: bool, paced: impl FnOnce() -> Duration) -> Duration {
+    if answering {
+        paced()
+    } else {
+        EVERY_WHEN_OUT
     }
 }
 
@@ -494,10 +510,9 @@ impl<'a> Worker<'a> {
 /// The lock a window holds while it is open, in the settings folder like the icon's and the service's. It is not a room's id.
 pub const WINDOW_LOCK: &str = "window";
 
-/// Is a window open on this computer now? A look at its lock, which goes with the process, so a window that crashed is not
-/// counted. A lock that can't be looked at says nothing: no window is claimed, and a new one opens.
-pub fn window_open(store: &dyn Store) -> bool {
-    match store.lock_raw(WINDOW_LOCK) {
+/// Is the lock called `name` held, by this or another program? A lock that can't be looked at is not claimed to be held.
+fn held(store: &dyn Store, name: &str) -> bool {
+    match store.lock_raw(name) {
         Ok(LockOutcome::Got(lock)) => {
             drop(lock);
             false
@@ -505,6 +520,39 @@ pub fn window_open(store: &dyn Store) -> bool {
         Ok(_) => true,
         Err(_) => false,
     }
+}
+
+/// The lock the icon takes once it really shows, in the settings folder. The window that started the icon looks at it: a program
+/// that runs but shows nothing (no tray on this desktop, no display) never takes it.
+pub const SHOWN_LOCK: &str = "tray-shown";
+
+/// Does an icon show on this computer now?
+pub fn shown(store: &dyn Store) -> bool {
+    held(store, SHOWN_LOCK)
+}
+
+/// Take the lock that says the icon shows, for as long as it is kept. None when it can't be taken: the icon shows all the same.
+pub fn hold_shown(store: &dyn Store) -> Option<Box<dyn Send>> {
+    store.lock_raw(SHOWN_LOCK).ok().and_then(LockOutcome::got)
+}
+
+/// Run `f` (the window) while holding the window's lock. The window opens whether or not the lock could be taken.
+pub fn while_open<T>(store: &dyn Store, f: impl FnOnce() -> T) -> T {
+    let _lock = hold_window(store);
+    f()
+}
+
+/// The icon is gone: let go of its lock first, so a new icon can start at once, and only then wait for the rest to be given up
+/// (the notices from a speaker that does not answer can take up to 10 seconds).
+pub fn end(lock: Box<dyn Send>, give_up: impl FnOnce()) {
+    drop(lock);
+    give_up();
+}
+
+/// Is a window open on this computer now? A look at its lock, which goes with the process, so a window that crashed is not
+/// counted. A lock that can't be looked at says nothing: no window is claimed, and a new one opens.
+pub fn window_open(store: &dyn Store) -> bool {
+    held(store, WINDOW_LOCK)
 }
 
 /// Take the window's lock for as long as it is kept. None when another window holds it or it can't be taken: the window opens
@@ -518,15 +566,7 @@ const LOCK_WAIT: Duration = Duration::from_secs(1);
 
 /// Does an icon run on this computer now? A look at its lock.
 pub fn running(store: &dyn Store) -> bool {
-    match store.lock_raw(LOCK) {
-        Ok(LockOutcome::Got(lock)) => {
-            drop(lock);
-            false
-        }
-        Ok(_) => true,
-        // a lock that can't be looked at says nothing about an icon: it is not claimed to run
-        Err(_) => false,
-    }
+    held(store, LOCK)
 }
 
 /// Take the icon's lock: one icon at a time. It goes when the process ends, however it ends. None when another icon runs.
@@ -595,7 +635,7 @@ mod tests {
     #[test]
     fn a_playing_room_shows_what_plays_and_a_pause_button() {
         let m = menu(&View::Ready(facts()), None);
-        assert_eq!(texts(&m)[..2], ["Living room".to_string(), msg!("tray-track", title = "Song", artist = "Band")]);
+        assert_eq!(texts(&m)[..3], ["Living room".to_string(), "Song".to_string(), msg!("tray-track-artist", artist = "Band")]);
         assert_eq!(action_of(&m, &msg!("tray-pause")), Some(Action::Pause));
         assert!(find_item(&m, &msg!("tray-play")).is_none());
     }
@@ -607,7 +647,8 @@ mod tests {
         f.playing = Playing::Track { title: "Song".into(), artist: String::new(), paused: true };
         let m = menu(&View::Ready(f), None);
         assert_eq!(action_of(&m, &msg!("tray-play")), Some(Action::Play));
-        assert!(texts(&m).contains(&msg!("tray-track-paused-no-artist", title = "Song")));
+        assert!(texts(&m).contains(&msg!("tray-track-paused", title = "Song")));
+        assert!(!texts(&m).iter().any(|t| t.contains("by ")), "no artist, no artist line");
     }
 
     #[test]
@@ -674,6 +715,7 @@ mod tests {
         let out = View::Out { room: Some(room("Living room", "RINCON_A")), rooms: vec![room("Living room", "RINCON_A"), room("Kitchen", "RINCON_B")] };
         let m = menu(&out, None);
         assert!(texts(&m).contains(&msg!("tray-silent", room = "Living room")));
+        assert_eq!(m.iter().filter(|e| matches!(e, Entry::Item { text, .. } if text.contains("Living room"))).count(), 1, "the room's name once");
         assert!(find_item(&m, &msg!("tray-pause")).is_none() && find_item(&m, &msg!("tray-louder")).is_none());
         assert!(find_item(&m, &msg!("tray-rooms")).is_some());
         assert!(texts(&menu(&View::Out { room: None, rooms: vec![] }, None)).contains(&msg!("tray-no-room")));
@@ -804,8 +846,14 @@ mod tests {
         let long = "x".repeat(200);
         let mut f = facts();
         f.playing = Playing::Track { title: long, artist: "Band".into(), paused: false };
-        let line = texts(&menu(&View::Ready(f), None))[1].clone();
-        assert!(line.contains("...") && line.chars().count() < 80, "{line}");
+        let m = texts(&menu(&View::Ready(f), None));
+        assert!(m[1].contains("...") && m[1].chars().count() <= MOST_CHARS, "{}", m[1]);
+        // a title and an artist both at their longest are two lines, not one of about 100
+        let mut f = facts();
+        f.playing = Playing::Track { title: "t".repeat(200), artist: "a".repeat(200), paused: true };
+        for line in texts(&menu(&View::Ready(f), None)) {
+            assert!(line.chars().count() <= MOST_CHARS + 12, "{line}");
+        }
         assert_eq!(short("short"), "short");
     }
 
@@ -1031,6 +1079,58 @@ mod tests {
             w.click(&Action::Softer, t0);
             assert!(!texts(&w.refresh(t0 + secs(1)))[0].starts_with(NOTE_START));
         });
+    }
+
+    #[test]
+    fn a_room_that_does_not_answer_is_read_less_often_than_one_that_does() {
+        let (sp, store) = worker_parts();
+        let net = Flaky(std::sync::Mutex::new(vec![sp.player().clone()]));
+        let t0 = Instant::now();
+        run(&net, &store, &sp, |w| {
+            w.refresh(t0);
+            assert!(w.answering());
+            assert_eq!(next_read(w.answering(), || EVERY), EVERY);
+            sp.fail_reads(true);
+            w.refresh(t0 + secs(5));
+            assert!(!w.answering(), "a room that does not answer is not answering");
+            assert_eq!(next_read(w.answering(), || panic!("the notices' pace is for a room that answers")), EVERY_WHEN_OUT);
+            sp.fail_reads(false);
+            w.refresh(t0 + secs(20));
+            assert!(w.answering());
+        });
+        assert!(EVERY_WHEN_OUT > EVERY);
+    }
+
+    #[test]
+    fn the_icon_lets_go_of_its_lock_before_it_waits_for_the_rest() {
+        let store = MemStore::default();
+        let lock = take_lock(&store).unwrap().expect("the first icon");
+        assert!(take_lock(&store).unwrap().is_none(), "one icon at a time");
+        let mut other_could_start = false;
+        end(lock, || other_could_start = take_lock(&store).unwrap().is_some());
+        assert!(other_could_start, "a new icon started while the old one gives up its notices is fine");
+    }
+
+    #[test]
+    fn the_window_lock_is_held_while_the_window_runs_and_gone_after() {
+        let store = MemStore::default();
+        let seen = while_open(&store, || window_open(&store));
+        assert!(seen);
+        assert!(!window_open(&store));
+        // a lock that is taken or can't be read does not stop the window
+        store.foreign.lock().unwrap().push(WINDOW_LOCK.to_string());
+        assert_eq!(while_open(&store, || 7), 7);
+    }
+
+    #[test]
+    fn the_shown_lock_says_the_icon_shows_and_goes_with_it() {
+        let store = MemStore::default();
+        assert!(!shown(&store));
+        let lock = hold_shown(&store).unwrap();
+        assert!(shown(&store));
+        assert!(!running(&store), "shown is not the icon's start lock");
+        drop(lock);
+        assert!(!shown(&store));
     }
 
     #[test]

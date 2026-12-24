@@ -5851,17 +5851,11 @@ tray-tv = Het tv-geluid speelt
 # The same, for music that has no title. { $source } is the kind of source, such as radio or an internet stream.
 tray-source = Er speelt: { $source }
 
-# The same, for a song. { $title } is the song, { $artist } who made it.
-tray-track = { $title } van { $artist }
+# The line under the room's name when the song is paused. { $title } is the song.
+tray-track-paused = Gepauzeerd: { $title }
 
-# The same, for a song that has no artist. { $title } is the song.
-tray-track-no-artist = { $title }
-
-# The same, when the song is paused. { $title } is the song, { $artist } who made it.
-tray-track-paused = Gepauzeerd: { $title } van { $artist }
-
-# The same, when the song is paused and has no artist. { $title } is the song.
-tray-track-paused-no-artist = Gepauzeerd: { $title }
+# The line under the song's title: who made it. { $artist } is the artist.
+tray-track-artist = van { $artist }
 
 # The menu item that starts the music again.
 tray-play = Afspelen
@@ -5941,6 +5935,9 @@ tray-no-tray = Je bureaublad toont geen icoontjes in het systeemvak. Installeer 
 # Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-cant-show = Het icoon kon niet worden getoond ({ $why }). Controleer of je bent aangemeld op een bureaublad, en typ dan { $command } opnieuw.
 
+# Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
+tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster niet zolang alleen het icoon draait.
+
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = Kleine afstandsbediening
 
@@ -5958,6 +5955,18 @@ window-more-remote-already = De kleine afstandsbediening staat al aan. Zoek het 
 
 # Said in the window when it could not start the small remote. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 window-more-remote-failed = De kleine afstandsbediening is niet gestart ({ $why }). Start hem zelf met: { $command }
+
+# Window, More tab: said at once when the button is pressed, while the icon starts.
+window-more-remote-starting = De kleine afstandsbediening wordt gestart. Het icoon verschijnt zo.
+
+# Window, More tab: said when this desktop shows no tray icons. The button is the one on this page.
+window-more-remote-no-tray = Je bureaublad toont geen icoontjes in het systeemvak. Installeer op GNOME de AppIndicator-extensie ("AppIndicator and KStatusNotifierItem Support"), meld je af en weer aan en druk dan opnieuw op de knop.
+
+# Window, More tab: said when the icon program ended before the icon showed. { $command } is a command to type: keep it exactly as it is.
+window-more-remote-ended = De kleine afstandsbediening sloot weer af voordat het icoon verscheen. Typ dit in een terminal om te zien waarom: { $command }
+
+# Window, More tab: said when the icon program runs but its icon did not show in a few seconds.
+window-more-remote-slow = De kleine afstandsbediening draait, maar het icoon is nog niet verschenen. Wacht even en kijk in de menubalk of het systeemvak. Blijft het weg, druk dan opnieuw op de knop.
 
 # Said when sonostune cannot start another copy of itself. { $why } is the reason.
 launch-cant-find-program = sonostune kon zijn eigen programmabestand niet vinden ({ $why }). Start het zelf vanuit een terminal.
