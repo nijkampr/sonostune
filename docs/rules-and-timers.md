@@ -33,7 +33,7 @@ When the rule ends, what it grouped is put back, the way a profile is: rooms it 
 
 The group is part of the note that is kept for a kill or a power cut. The next start takes apart what a rule grouped, but only while the rooms are still grouped the way the rule left them. The `+regroup` step is not in the note, because Sonos made that change, not sonostune.
 
-**The status light and the button lock.** A rule can also set the status light and lock the buttons while it is in charge. Write `+light on|off` and `+lock on|off` after the profile, or on their own. They go last, before `+regroup`, and a rule can have both.
+**The status light and the button lock.** A rule can also set the status light and lock the buttons while it is in charge. Write `+light on|off` and `+lock on|off` after the profile, or on their own. They go last, before `+regroup`, and a rule can have both. In the window the two choices are in a new rule's **More options** only with **Expert settings** on (0.5.1 showed them without the switch). A rule that has them stays in the list with the switch off, and the rule keeps working. Typing the rule on the command line works either way.
 
 ```bash
 sonostune auto add any 22:00-07:00 +light off          the light is off at night
@@ -143,7 +143,7 @@ sonostune import sonostune1:...
 
 `export` prints one line that starts with `sonostune1:`. Send it in any message. `import` saves it as a profile: it never changes the speaker, you apply it with `sonostune profile <name>` like any other. If the room you used last answers within two seconds (or the one you name with `--room`), it also says which settings the profile sets there and which it leaves out because the room doesn't have them (no sub, no TV input, no Sonos Amp). It never searches the network for this, and the whole check is given up on after two seconds: with no room that answers, it saves the profile and says the room couldn't be checked. A `--room` that matches no room you have used says so. The profile keeps all of them, so another room can use the rest. It never replaces a profile you already have: use `--name` to save it under another name.
 
-In the window, the **Profiles** part of the Sound tab has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
+In the window, with **Expert settings** on (0.5.1 showed this without the switch), the **Profiles** part of the Sound tab has a row of names under **share a profile**: click one to copy its text. To use a profile somebody sent you, open **Use a profile somebody sent you** under it, paste the text into the box, then **import**. That part is there with the switch off too.
 
 ### From a computer to a phone with a code
 
@@ -151,7 +151,7 @@ In the window, the **Profiles** part of the Sound tab has a row of names under *
 sonostune export evening --qr
 ```
 
-`--qr` prints the text and then draws a QR code in the terminal. In the window, clicking a name under **share a profile** shows the same code under the text. Point the phone's camera at it. The phone offers to open the link in sonostune. The sonostune Android test build then asks **Save this profile?** and saves it only when you say yes. Nothing is played and nothing on the speaker changes. It never replaces a profile you already have: if the name is taken, you get a message that says to import it again under another name (paste the text from the computer, with the name box in the window).
+`--qr` prints the text and then draws a QR code in the terminal. In the window (with Expert settings on), clicking a name under **share a profile** shows the same code under the text. Point the phone's camera at it. The phone offers to open the link in sonostune. The sonostune Android test build then asks **Save this profile?** and saves it only when you say yes. Nothing is played and nothing on the speaker changes. It never replaces a profile you already have: if the name is taken, you get a message that says to import it again under another name (paste the text from the computer, with the name box in the window).
 
 The code holds a link that starts with `sonostune://import?p=` and then the same text as above, so it carries nothing more than the text does. A profile pasted as that link works with `import` too. The longest profile there can be still fits in a code a phone reads from a screen. If one is ever too long, you are told, and the text still works. A terminal with colours draws the code black on white. Without colours it is drawn for a dark terminal, so use a window with a dark background. `--json` prints the text only.
 

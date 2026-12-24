@@ -12,6 +12,7 @@ mod back;
 mod blind;
 mod check;
 mod desktop;
+mod expert;
 mod favourites;
 mod history;
 mod icon;
@@ -557,9 +558,15 @@ impl App {
         App { signal, leftover_waiting: false, leftover_quit_asked: false, phase, address: String::new(), kept, checking: None, kept_notice: None, shot: Shot::from_env(), zoom_applied: 1.0, put_back_once: Once::default(), incoming_notice: None }
     }
 
-    /// The window as the tests draw it: in this phase, with nothing kept and no signal handler.
+    /// The window as the tests draw it: in this phase, with nothing kept and no signal handler. The switch "Expert settings" is on, so the
+    /// tests of the parts behind it see them; a test of the switch turns it where it wants it (`pretend_expert`), and the start state of a
+    /// session is tested on a session that did not come through here.
     #[cfg(test)]
     fn for_test(phase: Phase) -> Self {
+        let mut phase = phase;
+        if let Phase::Ready(session) = &mut phase {
+            session.pretend_expert(true);
+        }
         let mut app = App::in_phase(Arc::new(AtomicBool::new(false)), phase, Vec::new());
         app.zoom_applied = phone::wanted_scale();
         app

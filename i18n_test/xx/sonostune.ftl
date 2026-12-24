@@ -573,7 +573,11 @@ window-queue-remove-question = xx: Take { $track } out of the queue?
 window-phone-queue-empty = xx: The queue is empty.
 window-phone-queue-empty-hint = xx: Add songs in the Sonos app.
 # The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
-window-queue-empty-hint-desk = xx: Add songs from More: play a folder or add a folder to the queue. Or add them in the Sonos app.
+# { $expert } is a key the program picks: is-on or is-off, for the switch "Expert settings". Keep the keys.
+window-queue-empty-hint-desk = { $expert ->
+    [is-on] xx: Add songs from More: play a folder or add a folder to the queue. Or add them in the Sonos app.
+   *[is-off] xx: Add songs in the Sonos app. To play your own files, turn on Expert settings under More.
+}
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = xx: { $place }  { $track }
 window-queue-reload-tip = xx: Reads the queue from the speaker again.
@@ -1137,10 +1141,17 @@ auto-rule-exists = xx: That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = xx: Added rule { $number }: { $rule }. Rules are tried in this order, and the first that fits wins.
 auto-times-both = xx: Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
-auto-pick-profile = xx: Pick a profile for the rule first, or choose 'no profile' to set only the status light or the button lock.
+# { $options } is the label of the row in the window that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-pick-profile = { $more ->
+    [is-on] xx: Pick a profile for the rule first, or choose 'no profile' and set something under '{ $options }'.
+   *[is-off] xx: Pick a profile for the rule first.
+}
 auto-pick-room = xx: Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
-# { $checkbox } is the label of the box in the window.
-auto-keep-needs-regroup = xx: A rule with no profile has to do something else. Set the status light or the buttons, tick '{ $checkbox }' for a TV rule, or pick a profile.
+# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-keep-needs-regroup = { $more ->
+    [is-on] xx: A rule with no profile has to do something else. Pick a profile, tick '{ $checkbox }' for a TV rule, or set something under '{ $options }'.
+   *[is-off] xx: A rule with no profile has to do something else. Pick a profile or tick '{ $checkbox }' for a TV rule.
+}
 # { $service } is a command to type: keep it exactly as it is.
 auto-switch-on = xx: Automatic profiles are on. The rules switch the sound while sonostune is open. To keep them going without a window, install the background service with { $service }.
 auto-switch-off = xx: Automatic profiles are off. If a rule had switched the sound, it is put back.
@@ -3436,7 +3447,7 @@ check-layout-no-model = xx: { $title }: a Sonos speaker
 # { $title } is a label for one speaker's job. Said when the room's own map names this speaker but the room's layout does not list it. Something about the room changed, or the speaker was taken out of it.
 check-layout-missing = xx: { $title }: not found now. Check that it is still part of this room in the Sonos app, then run the check again.
 # { $title } is a label for one speaker's job. Said when the room's layout lists this speaker with an address but it does not answer there. It may be off, unplugged or out of reach.
-check-layout-silent = xx: { $title }: it does not answer. Check that it is plugged in and on the same network as this computer, then run the check again.
+check-layout-silent = xx: { $title }: it does not answer. Check that it is plugged in and on the same network, then run the check again.
 # Said when the room's layout could not be read from the network at that moment. Nothing is known about the speakers of the room.
 check-layout-not-read = xx: What each speaker does in this room could not be read just now, so nothing is said about it. Run the check again in a minute.
 # Said when the speaker's list of who plays what could not be understood.
@@ -3453,14 +3464,14 @@ check-layout-source-file = xx: your backup { $file }
 check-layout-source-when = xx: your backup from { $when }
 # Used when we know neither the name of the backup file nor when it was made.
 check-layout-source-none = xx: your backup
-# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read.
-check-backup-unreadable = xx: We did not compare your speakers with { $source }, because it could not be read. It may be damaged, or made by a newer sonostune. Make a new backup with `sonostune backup`, then run the check again.
+# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read. { $command } is a command to type: keep it exactly as it is.
+check-backup-unreadable = xx: We did not compare your speakers with { $source }, because it could not be read. It may be damaged, or made by a newer sonostune. Make a new backup with { $command }, then run the check again.
 # { $source } says which backup it is. Said in the report when no speaker answered, so nothing was compared.
 check-backup-no-answer = xx: We did not compare your speakers with { $source }, because no speaker answered. Check that your speakers are on and on the same network as this computer, then run the check again.
 # { $source } says which backup it is. Said in the report when none of the rooms the check sees is in the backup.
 check-backup-no-rooms = xx: We did not compare your speakers with { $source }, because none of the rooms we see now is in it. Check that it is the backup of this house.
-# { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it.
-check-backup-no-layout = xx: We did not compare your speakers with { $source }, because it does not say which speaker does which job. It was made by an older sonostune. Make a new backup with `sonostune backup`, and the next check can compare.
+# { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it. { $command } is a command to type: keep it exactly as it is.
+check-backup-no-layout = xx: We did not compare your speakers with { $source }, because it does not say which speaker does which job. It was made by an older sonostune. Make a new backup with { $command }, and the next check can compare.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = xx: { $title }: it was part of this room in the backup. It is not part of it now. Check first that it is plugged in and on. If you did not take it out on purpose, add it to the room again in the Sonos app.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
@@ -3474,7 +3485,7 @@ layout-diff-swapped = { $kind ->
   } xx: If that is not what you want, swap them back in the Sonos app.
 # { $was } and { $now } are labels for one speaker's job, before and now.
 layout-diff-changed = xx: A speaker that was "{ $was }" in the backup is now "{ $now }".
-check-file-server = xx: Playing a file from this computer was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.
+check-file-server = xx: Playing a file from this computer was not tried, because that makes a sound on the speaker. To try it on the command line, run { $command } when you are ready for the noise.
 check-tried-heading = xx: What we tried:
 check-tried-search = xx: We asked every device on the network which ones are Sonos speakers, and listened for 3 seconds.
 # { $count } is how many network connections of this computer we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
@@ -4287,6 +4298,9 @@ mic-phone-named = xx: { $what } ({ $product })
 
 # Shown in the demo window where the favourites and the music servers would be.
 window-demo-no-music = xx: Favourites and music servers are not in the demo. Your own speaker has them.
+
+# Shown in the demo window where the favourites would be, while the switch "Expert settings" is off (the music servers are not there then).
+window-demo-no-favourites = xx: Favourites are not in the demo. Your own speaker has them.
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = xx: The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
@@ -5349,6 +5363,28 @@ window-phone-group-app = xx: this app
 
 window-phone-group-measure = xx: measure
 
+# The switch at the end of the list in More that shows the extra features. Off until a person turns it on. Short: it is a label.
+window-expert-title = xx: Expert settings
+
+# The line under the switch "Expert settings": what the switch brings up on this device. { $parts } is the list of those parts, already joined, each one a message of its own.
+window-expert-help = xx: Shown when this is on: { $parts }.
+
+# Three or more parts joined, with the comma before "and". { $rest } is the parts before the last one, already joined.
+window-expert-list-last = xx: { $rest }, and { $last }
+
+# The parts the switch "Expert settings" brings up. Each one is an action that finishes the line under the switch, and is joined with the others.
+window-expert-item-measure = xx: measuring the room
+window-expert-item-play-files = xx: playing a file, a folder or a link
+window-expert-item-play-link = xx: playing a link
+window-expert-item-music = xx: using the music server
+window-expert-item-share = xx: sharing a profile
+window-expert-item-nfc = xx: writing a profile to an NFC tag
+window-expert-item-light = xx: setting the status light in a rule
+window-expert-item-lock = xx: setting the button lock in a rule
+
+# The title over the box where a person pastes a profile that somebody sent them. It stays with the switch "Expert settings" off.
+window-import-title = xx: Use a profile somebody sent you
+
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
 window-phone-more-alarms-on = { $count ->
     [0] xx: All off
@@ -5492,7 +5528,7 @@ window-phone-replace-question = xx: { $notice } Play { $title } now?
 auto-rule-changed = xx: That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.
 
 # The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
-check-file-server-phone = xx: Playing a file from this phone was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.
+check-file-server-phone = xx: Playing a file from this phone was not tried, because that makes a sound on the speaker.
 # { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
 check-tried-sources-phone = { $count ->
     [one] xx: We asked from { $count } network connection on this phone: { $sources }.

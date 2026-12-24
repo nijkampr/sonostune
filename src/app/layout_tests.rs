@@ -383,7 +383,7 @@ fn units_the_search_did_not_find_are_asked_at_the_address_the_layout_gives_and_e
     let mut silent = house(FULL, &parts);
     silent.units[1].described = None;
     let text = run(&silent, None).text();
-    assert!(text.contains("      Sub: it does not answer. Check that it is plugged in and on the same network as this computer, then run the check again.\n"), "{text}");
+    assert!(text.contains("      Sub: it does not answer. Check that it is plugged in and on the same network, then run the check again.\n"), "{text}");
     assert!(!text.contains("not found now"), "{text}");
     // named by the map and not listed by the layout
     let text = run(&house(FULL, &parts[..2]), None).text();
@@ -559,7 +559,7 @@ fn a_backup_that_nothing_was_compared_with_says_why_in_one_line() {
     let mut older = backup_of(FULL);
     older.rooms[0].layout.clear();
     let r = run(&survey, Some(&against(&older)));
-    assert!(r.text().contains("because it does not say which speaker does which job. It was made by an older sonostune. Make a new backup with `sonostune backup`, and the next check can compare."), "{}", r.text());
+    assert!(r.text().contains("because it does not say which speaker does which job. It was made by an older sonostune. Make a new backup with sonostune backup, and the next check can compare."), "{}", r.text());
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
     assert_eq!((v["backup_not_compared"]["why"].as_str(), v["backup_not_compared"]["backup_file"].as_str()), (Some("no_layout"), Some("sonostune-backup.txt")));
     // a backup that was compared says nothing of the sort, and no backup at all says nothing

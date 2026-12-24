@@ -8,17 +8,26 @@ use super::phone_widgets;
 
 /// The list: a name over each group, then its rows. The rows that need the speaker are dimmed (and answer no press) while `speaker` is false.
 /// The page that was pressed, if any.
+#[cfg(test)]
 pub fn list(ui: &mut egui::Ui, offer: Offer, facts: &Facts, speaker: bool) -> Option<Screen> {
-    list_without(ui, offer, facts, speaker, &[])
+    list_with_switch(ui, offer, facts, speaker, &[], None).0
 }
 
-/// The same without the pages in `left_out` (the computer's window has some of them as tabs). A group with no row left has no name either.
-pub fn list_without(ui: &mut egui::Ui, offer: Offer, facts: &Facts, speaker: bool, left_out: &[Screen]) -> Option<Screen> {
+/// The list with the switch "Expert settings" in it, without the pages in `left_out` (the computer's window has some of them as tabs). A group with no row left has no name either. The switch goes: after This app, and over the group of what the switch brings up (the Measure
+/// group), so the switch stays where it is when it turns that group on. `switch` is whether it is on, with the line under it. The page that
+/// was pressed, if any, and whether the switch was pressed.
+pub fn list_with_switch(ui: &mut egui::Ui, offer: Offer, facts: &Facts, speaker: bool, left_out: &[Screen], switch: Option<(bool, &str)>) -> (Option<Screen>, bool) {
     let mut opened = None;
+    let mut pressed = false;
+    let mut drawn = switch.is_none();
     for (group, rows) in phone::more_groups(offer) {
         let rows: Vec<Screen> = rows.into_iter().filter(|s| !left_out.contains(s)).collect();
         if rows.is_empty() {
             continue;
+        }
+        if !drawn && group == phone::MoreGroup::Measure {
+            pressed = expert_switch(ui, switch.is_some_and(|(on, _)| on), switch.map_or("", |(_, help)| help));
+            drawn = true;
         }
         phone_widgets::group_label(ui, &group.name());
         for screen in rows {
@@ -29,7 +38,22 @@ pub fn list_without(ui: &mut egui::Ui, offer: Offer, facts: &Facts, speaker: boo
             }
         }
     }
-    opened
+    if !drawn {
+        pressed = expert_switch(ui, switch.is_some_and(|(on, _)| on), switch.map_or("", |(_, help)| help));
+    }
+    (opened, pressed)
+}
+
+/// The switch "Expert settings", with one line under it that says what it brings up on this device (`help`, in the reading type at 14 on 20, muted).
+/// True when it was pressed (the caller turns it, keeps the choice and says nothing to the speaker).
+fn expert_switch(ui: &mut egui::Ui, on: bool, help: &str) -> bool {
+    use crate::i18n::msg;
+    let pressed = phone_widgets::switch(ui, &msg!("window-expert-title"), on).clicked();
+    ui.add_space(2.0);
+    if !help.is_empty() {
+        ui.add(egui::Label::new(super::theme::prose_sized(help, 14.0).line_height(Some(20.0)).color(super::theme::MUTED)).wrap());
+    }
+    pressed
 }
 
 #[cfg(test)]
@@ -66,9 +90,9 @@ mod tests {
             for value in ["Living room", "2 on", "3 rules", "English"] {
                 at(value);
             }
-            // no expert switch, no version
+            // the switch is drawn after the list by `expert_switch`, not as a row of it; no version
             for gone in ["expert", "version"] {
-                assert!(!frame.text.to_lowercase().contains(gone), "{gone} is not in More");
+                assert!(!frame.text.to_lowercase().contains(gone), "{gone} is not in the rows of More");
             }
             // every row is as tall as a finger needs and as wide as the page
             assert_eq!(frame.pressable.len(), 9);
@@ -77,12 +101,55 @@ mod tests {
     }
 
     #[test]
+    fn the_switch_is_right_after_this_app_with_its_help_in_the_reading_type_and_over_the_group_it_turns_on_and_a_press_is_answered() {
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let window = narrow::Window::new();
+                let help = crate::i18n::msg!("window-expert-help", parts = "one, two");
+                let title = crate::i18n::msg!("window-expert-title");
+                let mut switch_at = Vec::new();
+                for on in [false, true] {
+                    let frame = narrow::settled(&window, 400.0, &mut |ui| {
+                        list_with_switch(ui, Offer { measure: on, ..ALL }, &facts(), true, &[], Some((on, &help)));
+                    });
+                    let y = |text: &str| frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(text)).map(|(r, _)| r.center().y).unwrap_or_else(|| panic!("{language}: no {text:?} in {:?}", frame.words));
+                    switch_at.push(y(&title));
+                    // after This app (its last row, Check my system) and before the Measure group
+                    assert!(y(&Screen::Check.title()) < y(&title), "{language}: {:?}", frame.words);
+                    if on {
+                        assert!(y(&title) < y(&crate::i18n::msg!("window-phone-group-measure")) && y(&title) < y(&Screen::Measure.title()), "{language}: the group it turns on is under it");
+                    } else {
+                        assert!(!frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&Screen::Measure.title())), "{language}");
+                    }
+                    // the help is a sentence in the reading type, not capitals: the text is there as it was written
+                    assert!(frame.text.contains(&help), "{language}: one help line, {help:?}: {}", frame.text);
+                }
+                assert_eq!(switch_at[0], switch_at[1], "{language}: the switch does not move when it is turned");
+                // a press returns true, and only a press
+                let mut pressed = false;
+                let frame = narrow::settled(&window, 400.0, &mut |ui| {
+                    list_with_switch(ui, ALL, &facts(), true, &[], Some((false, &help)));
+                });
+                let at = frame.pressable.iter().find(|r| r.height() >= 48.0 && r.width() >= 399.0 && r.center().y > switch_at[0] - 30.0 && r.center().y < switch_at[0] + 30.0).expect("the switch").center();
+                let b = |down| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: down, modifiers: egui::Modifiers::NONE };
+                for events in [vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)], vec![]] {
+                    window.frame_at(400.0, events, &mut |ui| pressed |= list_with_switch(ui, ALL, &facts(), true, &[], Some((false, &help))).1);
+                }
+                assert!(pressed, "{language}: the press was answered");
+                let mut idle = false;
+                window.frame_at(400.0, vec![], &mut |ui| idle |= list_with_switch(ui, ALL, &facts(), true, &[], Some((false, &help))).1);
+                assert!(!idle, "{language}: no press, no answer");
+            });
+        }
+    }
+
+    #[test]
     fn the_computers_list_leaves_out_the_pages_that_are_tabs_and_a_group_with_no_row_has_no_name() {
         in_language("en", || {
             let window = narrow::Window::new();
             let tabs = [Screen::Rooms, Screen::Alarms, Screen::Favourites, Screen::Automatic];
             let frame = narrow::settled(&window, 400.0, &mut |ui| {
-                list_without(ui, ALL, &facts(), true, &tabs);
+                list_with_switch(ui, ALL, &facts(), true, &tabs, None);
             });
             assert_eq!(frame.pressable.len(), 5, "Say something, Language, Backup, Check my system and Measure the room");
             for gone in ["Rooms", "Alarms", "Favourites", "Automatic profiles"] {
@@ -91,7 +158,7 @@ mod tests {
             // nothing left in a group: no name over it
             let every = [Screen::Say, Screen::Language, Screen::Backup, Screen::Check, Screen::Measure];
             let frame = narrow::settled(&window, 400.0, &mut |ui| {
-                list_without(ui, ALL, &facts(), true, &[tabs.as_slice(), every.as_slice()].concat());
+                list_with_switch(ui, ALL, &facts(), true, &[tabs.as_slice(), every.as_slice()].concat(), None);
             });
             assert!(frame.pressable.is_empty() && !frame.text.to_lowercase().contains("speaker"), "{:?}", frame.words);
         });
@@ -139,7 +206,7 @@ mod tests {
                     // inside the margin the window gives its page
                     let frame = narrow::settled(&window, points, &mut |ui| {
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(narrow::PAGE_MARGIN as i8, 0)).show(ui, |ui| {
-                            list(ui, ALL, &f, true);
+                            list_with_switch(ui, ALL, &f, true, &[], Some((true, "Extra parts: a long sentence that has to wrap on a narrow screen, with many words in it, and more.")));
                         });
                     });
                     if let Some(p) = narrow::off_the_edge_within(&frame, points - narrow::PAGE_MARGIN).or_else(|| narrow::cut_label(&frame, points)) {

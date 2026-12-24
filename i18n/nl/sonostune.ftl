@@ -574,7 +574,11 @@ window-queue-remove-question = { $track } uit de wachtrij halen?
 window-phone-queue-empty = De wachtrij is leeg.
 window-phone-queue-empty-hint = Voeg nummers toe in de Sonos-app.
 # The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
-window-queue-empty-hint-desk = Voeg nummers toe bij Meer: speel een map af of voeg een map toe aan de wachtrij. Of voeg ze toe in de Sonos-app.
+# { $expert } is a key the program picks: is-on or is-off, for the switch "Expert settings". Keep the keys.
+window-queue-empty-hint-desk = { $expert ->
+    [is-on] Voeg nummers toe bij Meer: speel een map af of voeg een map toe aan de wachtrij. Of voeg ze toe in de Sonos-app.
+   *[is-off] Voeg nummers toe in de Sonos-app. Zet Expertinstellingen onder Meer aan om je eigen bestanden af te spelen.
+}
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.
@@ -1138,10 +1142,17 @@ auto-rule-exists = Die regel bestaat al: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = Regel { $number } toegevoegd: { $rule }. Regels worden in deze volgorde geprobeerd en de eerste die past, wint.
 auto-times-both = Vul beide tijden in, zoals 22:00 en 07:00, of laat ze allebei leeg om de regel op elk moment te gebruiken.
-auto-pick-profile = Kies eerst een profiel voor de regel, of kies 'geen profiel' om alleen het statuslampje of het aanraakslot in te stellen.
+# { $options } is the label of the row in the window that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-pick-profile = { $more ->
+    [is-on] Kies eerst een profiel voor de regel, of kies 'geen profiel' en stel iets in onder '{ $options }'.
+   *[is-off] Kies eerst een profiel voor de regel.
+}
 auto-pick-room = Typ eerst de naam van de kamer. Meer kamers scheid je met komma's, zoals Keuken, Kantoor.
-# { $checkbox } is the label of the box in the window.
-auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Stel het statuslampje of het aanraakslot in, vink '{ $checkbox }' aan voor een tv-regel, of kies een profiel.
+# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-keep-needs-regroup = { $more ->
+    [is-on] Een regel zonder profiel moet iets anders doen. Kies een profiel, vink '{ $checkbox }' aan voor een tv-regel, of stel iets in onder '{ $options }'.
+   *[is-off] Een regel zonder profiel moet iets anders doen. Kies een profiel of vink '{ $checkbox }' aan voor een tv-regel.
+}
 # { $service } is a command to type: keep it exactly as it is.
 auto-switch-on = De automatische profielen staan aan. De regels wisselen het geluid zolang sonostune open is. Installeer de achtergronddienst met { $service } om ze zonder venster te laten doorgaan.
 auto-switch-off = De automatische profielen staan uit. Als een regel het geluid had gewisseld, is het teruggezet.
@@ -3435,7 +3446,7 @@ check-layout-no-model = { $title }: een Sonos-speaker
 # { $title } is a label for one speaker's job. Said when the room's own map names this speaker but the room's layout does not list it. Something about the room changed, or the speaker was taken out of it.
 check-layout-missing = { $title }: nu niet gevonden. Kijk in de Sonos-app of hij nog bij deze kamer hoort en doe de controle dan opnieuw.
 # { $title } is a label for one speaker's job. Said when the room's layout lists this speaker with an address but it does not answer there. It may be off, unplugged or out of reach.
-check-layout-silent = { $title }: hij antwoordt niet. Kijk of hij aan staat en op hetzelfde netwerk zit als deze computer en doe de controle dan opnieuw.
+check-layout-silent = { $title }: hij antwoordt niet. Kijk of hij aan staat en op hetzelfde netwerk zit en doe de controle dan opnieuw.
 # Said when the room's layout could not be read from the network at that moment. Nothing is known about the speakers of the room.
 check-layout-not-read = Wat elke speaker in deze kamer doet, kon net niet worden gelezen, dus er wordt niets over gezegd. Doe de controle over een minuut opnieuw.
 # Said when the speaker's list of who plays what could not be understood.
@@ -3452,14 +3463,14 @@ check-layout-source-file = je back-up { $file }
 check-layout-source-when = je back-up van { $when }
 # Used when we know neither the name of the backup file nor when it was made.
 check-layout-source-none = je back-up
-# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read.
-check-backup-unreadable = We hebben je speakers niet vergeleken met { $source }, want het bestand kon niet worden gelezen. Het kan beschadigd zijn, of gemaakt door een nieuwere sonostune. Maak een nieuwe back-up met `sonostune backup` en doe de controle dan opnieuw.
+# { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read. { $command } is a command to type: keep it exactly as it is.
+check-backup-unreadable = We hebben je speakers niet vergeleken met { $source }, want het bestand kon niet worden gelezen. Het kan beschadigd zijn, of gemaakt door een nieuwere sonostune. Maak een nieuwe back-up met { $command } en doe de controle dan opnieuw.
 # { $source } says which backup it is. Said in the report when no speaker answered, so nothing was compared.
 check-backup-no-answer = We hebben je speakers niet vergeleken met { $source }, omdat geen enkele speaker antwoordde. Kijk of je speakers aan staan en op hetzelfde netwerk zitten als deze computer en doe de controle dan opnieuw.
 # { $source } says which backup it is. Said in the report when none of the rooms the check sees is in the backup.
 check-backup-no-rooms = We hebben je speakers niet vergeleken met { $source }, want geen van de kamers die we nu zien staat erin. Kijk of het de back-up van dit huis is.
-# { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it.
-check-backup-no-layout = We hebben je speakers niet vergeleken met { $source }, want er staat niet in welke speaker welke taak heeft. Het is gemaakt door een oudere sonostune. Maak een nieuwe back-up met `sonostune backup`, dan kan de volgende controle vergelijken.
+# { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it. { $command } is a command to type: keep it exactly as it is.
+check-backup-no-layout = We hebben je speakers niet vergeleken met { $source }, want er staat niet in welke speaker welke taak heeft. Het is gemaakt door een oudere sonostune. Maak een nieuwe back-up met { $command }, dan kan de volgende controle vergelijken.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Kijk eerst of hij is aangesloten en aanstaat. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
@@ -3473,7 +3484,7 @@ layout-diff-swapped = { $kind ->
   } Wil je dat niet, wissel ze dan in de Sonos-app terug.
 # { $was } and { $now } are labels for one speaker's job, before and now.
 layout-diff-changed = Een speaker die in de back-up "{ $was }" was, is nu "{ $now }".
-check-file-server = Een bestand van deze computer afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen, speel dan een bestand af met sonostune als je klaar bent voor het lawaai.
+check-file-server = Een bestand van deze computer afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen op de opdrachtregel, voer dan { $command } uit als je klaar bent voor het lawaai.
 check-tried-heading = Wat we probeerden:
 check-tried-search = We vroegen elk apparaat op het netwerk welke Sonos-speakers zijn en luisterden 3 seconden.
 # { $count } is how many network connections of this computer we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
@@ -4295,6 +4306,9 @@ mic-phone-named = { $what } ({ $product })
 
 # Shown in the demo window where the favourites and the music servers would be.
 window-demo-no-music = Favorieten en muziekservers zitten niet in de demo. Je eigen speaker heeft ze wel.
+
+# Shown in the demo window where the favourites would be, while the switch "Expert settings" is off (the music servers are not there then).
+window-demo-no-favourites = Favorieten zitten niet in de demo. Je eigen speaker heeft ze wel.
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = De demo heeft één kamer, dus er valt niets overal op pauze te zetten. Gebruik de pauzeknop bij het nummer.
@@ -5431,6 +5445,28 @@ window-phone-group-app = deze app
 
 window-phone-group-measure = meten
 
+# The switch at the end of the list in More that shows the extra features. Off until a person turns it on. Short: it is a label.
+window-expert-title = Expertinstellingen
+
+# The line under the switch "Expert settings": what the switch brings up on this device. { $parts } is the list of those parts, already joined, each one a message of its own.
+window-expert-help = Zichtbaar als dit aan staat: { $parts }.
+
+# Three or more parts joined, with the comma before "and". { $rest } is the parts before the last one, already joined.
+window-expert-list-last = { $rest } en { $last }
+
+# The parts the switch "Expert settings" brings up. Each one is an action that finishes the line under the switch, and is joined with the others.
+window-expert-item-measure = de kamer meten
+window-expert-item-play-files = een bestand, map of link afspelen
+window-expert-item-play-link = een link afspelen
+window-expert-item-music = de muziekserver gebruiken
+window-expert-item-share = een profiel delen
+window-expert-item-nfc = een profiel naar een NFC-tag schrijven
+window-expert-item-light = het statuslampje in een regel instellen
+window-expert-item-lock = het aanraakslot in een regel instellen
+
+# The title over the box where a person pastes a profile that somebody sent them. It stays with the switch "Expert settings" off.
+window-import-title = Een profiel gebruiken dat iemand je stuurde
+
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
 window-phone-more-alarms-on = { $count ->
     [0] Allemaal uit
@@ -5574,7 +5610,7 @@ window-phone-replace-question = { $notice } { $title } nu afspelen?
 auto-rule-changed = Die regel staat niet meer in de lijst, of hij is veranderd, dus er is niets verwijderd. Kijk in de lijst en probeer het opnieuw.
 
 # The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
-check-file-server-phone = Een bestand van deze telefoon afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen, speel dan een bestand af met sonostune als je klaar bent voor het lawaai.
+check-file-server-phone = Een bestand van deze telefoon afspelen is niet geprobeerd, want dat maakt geluid op de speaker.
 # { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
 check-tried-sources-phone = { $count ->
     [one] We vroegen vanaf { $count } netwerkverbinding van deze telefoon: { $sources }.

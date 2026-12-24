@@ -4,6 +4,12 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Expert settings
+
+- **A switch hides the rare parts of More.** **Expert settings** is on More on the phone, the tablet and the computer, right after This app, off at first. It brings up measuring the room, playing from this computer, the music server, sharing a profile and writing it to an NFC tag, and the status light and button lock in a new rule. The command line is not affected, and Say something stays where it was.
+- **If you used any of these in 0.5.1, they are gone until you turn the switch on.** Open More and switch on Expert settings.
+- **Nothing that runs stops, and what comes from outside still works.** The details are in [The window](docs/window.md#expert-settings).
+
 ### On the computer
 
 - **The system check shows which speaker plays which channel.** For a room with a bar, rear speakers, a Sub or a stereo pair, `sonostune check` and **check my system** list each speaker with its job and its model: front, left rear, right rear, both rears in one speaker, Sub, or the left or right of the pair. Each speaker is asked at the address the room gives it, because a Sub or a rear speaker does not come up in the search. One that does not answer reads "does not answer", one the room names but does not list reads "not found now", and a room whose layout could not be read says so; each comes with what to check. With `sonostune check --backup FILE` (or a `sonostune-backup.txt` in this folder, used without being asked for) it also says which backup file it used and when it was made, and says when a speaker that was in the backup is gone, or when left and right are swapped. The rears of an Era 300 are read the way they really are reported. A backup keeps the unit id of every speaker in the room, which holds its hardware address, so keep the file to yourself (an older sonostune still reads the file), and a restore says when the layout is different and never changes it. `check --json` has a new `layout` field for each speaker, and `backup_not_compared` when a backup was there but nothing could be compared with it, which the text also says in one line. A room that gives no map (a Sub taken out of a bar) is compared as the bar alone. A restore says every difference in the layout in the words of the check, and the setup note does not say again what the layout lines already say. All of this only reads.

@@ -15,6 +15,8 @@ use crate::i18n::msg;
 const MOST_SEATS: usize = 16;
 /// The longest unit id we take.
 const MOST_ID: usize = 64;
+/// The command that makes a backup, for the texts that tell a person to type it. Never translated.
+const BACKUP_COMMAND: &str = "sonostune backup";
 
 /// Which sides of the front a speaker plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -439,10 +441,10 @@ impl NotCompared {
     pub fn text(&self) -> String {
         let source = source(&self.file, &self.when);
         match self.why {
-            Why::Unreadable => msg!("check-backup-unreadable", source = source),
+            Why::Unreadable => msg!("check-backup-unreadable", source = source, command = BACKUP_COMMAND),
             Why::NoAnswer => msg!("check-backup-no-answer", source = source),
             Why::NoRooms => msg!("check-backup-no-rooms", source = source),
-            Why::NoLayout => msg!("check-backup-no-layout", source = source),
+            Why::NoLayout => msg!("check-backup-no-layout", source = source, command = BACKUP_COMMAND),
         }
     }
 }

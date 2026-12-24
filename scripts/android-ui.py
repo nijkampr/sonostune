@@ -10,6 +10,8 @@ Only the standard library; the emulator test runs it as `python3 -I scripts/andr
                                        "unknown" when the tree lists it with empty bounds [0,0][0,0] (off the page, but the
                                        tree does not say on which side). A control under the fixed area at the bottom is "down":
                                        it is hidden there until the page is scrolled
+  state <ui.xml> <package> <word>...   print "on" or "off" for the first switch named by one of the words (its checked state in the
+                                       tree: the screen reader's own answer), exit 1 when there is no such switch
   bar   <ui.xml> <package> <word>      print "x y", the middle of that place of the bar at the bottom (playing, sound, sleep or more)
   screen <ui.xml> <package>            print which screen is up (playing, sound, sleep, more, queue, rooms, favourites, alarms,
                                        automatic, measure, language, backup, check, say, seats or blind), known by its heading (a view named like the screen) and, for
@@ -328,6 +330,20 @@ def present(path, package, words):
     return 0 if any(is_wanted(n, wanted) for n in found) else 1
 
 
+def state(path, package, words):
+    """Print on or off for the first switch with one of these names: the tree has it as a toggle button that can be checked, and
+    checked="true" is what a screen reader says is on. 1 when no such switch is in the tree (also when it is out of view)."""
+    found = nodes(path, package)
+    if not found:
+        return 2
+    wanted = [w.lower() for w in words]
+    for n in found:
+        if n.get("checkable") == "true" and is_named(name_of(n), wanted):
+            print("on" if n.get("checked") == "true" else "off")
+            return 0
+    return 1
+
+
 def place(path, package, height, words):
     found = nodes(path, package)
     if not found:
@@ -579,6 +595,8 @@ def main(argv):
             return place(argv[1], argv[2], int(argv[3]), argv[4:])
         if argv[0] == "present":
             return present(argv[1], argv[2], argv[3:])
+        if argv[0] == "state":
+            return state(argv[1], argv[2], argv[3:])
         if argv[0] == "bar":
             return bar_place(argv[1], argv[2], argv[3])
         if argv[0] == "mini":

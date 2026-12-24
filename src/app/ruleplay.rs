@@ -440,7 +440,7 @@ mod tests {
         assert!(said.contains("30"), "{said}");
         assert!(add(&store, &["any", "22:00-07:00", "+ceiling", "30"]).is_err(), "the same rule as the command line writes");
         // with a light, a favourite and a volume the line still reads back whole
-        add_rule_from_form_with_music(&store, Trigger::Any, "07:00", "09:00", Choice::Nothing, false, Switches { light: Some(false), lock: None }, Music { favourite: "Radio", volume: "20", ceiling: "40" }).unwrap();
+        add_rule_from_form_with_music(&store, Trigger::Any, "07:00", "09:00", Choice::Nothing, false, Switches { light: Some(false), lock: None }, Music { favourite: "Radio", volume: "20", ceiling: "40", ..Default::default() }).unwrap();
         let rules = store.load_auto().unwrap().rules;
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[0].ceiling, Some(30));
@@ -455,6 +455,33 @@ mod tests {
             assert!(e.contains("+ceiling") && e.contains("1 to 100"), "{bad}: {e}");
         }
         assert_eq!(store.load_auto().unwrap().rules.len(), 3);
+    }
+
+    /// An error names only what the form has: with nothing under "More options" (a speaker with a fixed volume and the switch off) the two
+    /// mistakes that used to send the person there no longer do, in both languages.
+    #[test]
+    fn a_rule_mistake_points_to_more_options_only_when_the_form_has_the_row() {
+        use crate::app::auto::{add_rule_from_form_with_music, Choice, Music, Switches};
+        use crate::domain::auto::Trigger;
+        use crate::i18n::msg;
+        let store = MemStore::default();
+        for language in ["en", "nl"] {
+            crate::i18n::tests::in_language(language, || {
+                let more = msg!("window-auto-more");
+                for (no_options, there) in [(false, true), (true, false)] {
+                    let music = Music { no_options, ..Default::default() };
+                    let profile = add_rule_from_form_with_music(&store, Trigger::Any, "", "", Choice::Profile(" "), false, Switches::default(), music).unwrap_err().to_string();
+                    let keep = add_rule_from_form_with_music(&store, Trigger::Any, "", "", Choice::Nothing, false, Switches::default(), music).unwrap_err().to_string();
+                    for said in [&profile, &keep] {
+                        assert_eq!(said.contains(&more), there, "{language} no options {no_options}: {said}");
+                        assert!(!said.is_empty());
+                    }
+                    // the advice that is left is still there: pick a profile, and the TV box for the second
+                    assert!(keep.contains(&msg!("window-auto-regroup")), "{language}: {keep}");
+                }
+            });
+        }
+        assert!(store.load_auto().unwrap().rules.is_empty());
     }
 
     #[test]

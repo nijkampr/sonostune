@@ -9,7 +9,7 @@ sonostune is a small Sonos client for your computer. It talks to the speaker dir
 - **Change every sound setting** the speaker has, and undo any change. Settings for hardware you don't have stay hidden.
 - **Save the sound as a profile** (film, music, late, party, or your own), and let sonostune switch profiles by itself by time of day or by source.
 - **Play files from this computer,** web radio, Sonos favourites and music from a NAS, and control rooms, groups, alarms and a sleep timer.
-- **See what Trueplay changed.** Sonos never shows the correction it applies. We measure it with your computer's microphone and draw it.
+- **See what Trueplay changed.** Sonos never shows the correction it applies. We measure it with your computer's microphone and draw it (in the window, turn on **Expert settings** under More first).
 - **See the TV audio format** (Dolby Atmos, Dolby or PCM) live, which the Sonos app doesn't show.
 
 The full list of settings is in [What sonostune can do](docs/sound.md).
@@ -100,7 +100,7 @@ See [Rules, timers and alarms](docs/rules-and-timers.md).
 
 ## Measuring
 
-Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. `sonostune measure` (or the measure part of the window) plays steady noise, switches Trueplay on and off under it, and listens with your computer's microphone. The difference per frequency is the curve, and the chart shows which parts are real and which are noise. The same works for loudness, night sound, the sub and other settings. It also has a sub helper, a seat map, a blind listening test and suggestions, in the window too. See [Measuring](docs/measuring.md).
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. `sonostune measure` (or the measure part of the window, which shows once you turn on **Expert settings** under More) plays steady noise, switches Trueplay on and off under it, and listens with your computer's microphone. The difference per frequency is the curve, and the chart shows which parts are real and which are noise. The same works for loudness, night sound, the sub and other settings. It also has a sub helper, a seat map, a blind listening test and suggestions, in the window too. See [Measuring](docs/measuring.md).
 
 ## What sonostune puts back
 
