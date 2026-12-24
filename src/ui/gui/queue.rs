@@ -488,10 +488,26 @@ mod tests {
     fn read(n: usize) -> (Arc<FakeSpeaker>, QueuePanel) {
         let sp = Arc::new(FakeSpeaker::new());
         sp.fill_queue(n);
+        sp.refuse_modes(true);
         let mut q = QueuePanel::start(&egui::Context::default(), sp.clone());
         settle(&mut q);
         assert!(q.shown.is_some(), "the queue was read");
         (sp, q)
+    }
+
+    #[test]
+    fn crossfade_is_a_switch_above_the_queue_only_where_the_speaker_has_it_and_a_tap_changes_only_that() {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.fill_queue(2);
+        let mut q = QueuePanel::start(&egui::Context::default(), sp.clone());
+        settle(&mut q);
+        assert_eq!(q.shown.as_ref().unwrap().crossfade, Some(false));
+        q.send(Job::Crossfade(true));
+        settle(&mut q);
+        assert_eq!(sp.modes_now().crossfade, true);
+        assert_eq!(sp.mode_log(), vec!["crossfade true".to_string()]);
+        let (_, none) = read(2);
+        assert_eq!(none.shown.as_ref().unwrap().crossfade, None);
     }
 
     fn settle(q: &mut QueuePanel) {
@@ -568,6 +584,7 @@ mod tests {
     fn the_question_names_the_song_by_its_title_and_a_screen_reader_hears_the_artist_too() {
         let sp = Arc::new(FakeSpeaker::new());
         sp.fill_queue_by(3, "The Band");
+        sp.refuse_modes(true);
         let mut q = QueuePanel::start(&egui::Context::default(), sp.clone());
         settle(&mut q);
         let window = narrow::Window::new();

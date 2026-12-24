@@ -286,7 +286,7 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     ui.add_space(ABOVE_NAME);
     let value_height = galley(ui, text(*value), None).size().y;
     // a value that is a button has a touch target of the usual size: its row is that tall, up to the row below it
-    let header_height = name_galley.size().y.max(value_height).max(if mute.is_some() { touch } else if value_button.is_some() { touch - BELOW_NAME } else { 0.0 });
+    let header_height = name_galley.size().y.max(value_height).max(if value_button.is_some() { touch - BELOW_NAME } else { 0.0 });
     let (header, _) = ui.allocate_exact_size(egui::vec2(width, header_height), Sense::hover());
     ui.add_space(BELOW_NAME - ui.spacing().item_spacing.y);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, touch), Sense::hover());
@@ -439,9 +439,9 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     }
 
     if let Some(MuteButton { spoken, muted, tapped }) = mute {
-        // left of the value (and of its outline, when it has one), as tall as the header
+        // left of the value (and of its outline, when it has one), a touch target tall: it reaches a little over and under the header
         let right = value_box.left() - if value_has_outline { 8.0 + SIDE } else { SIDE };
-        let hit = Rect::from_min_max(egui::pos2(right - touch, header.top()), egui::pos2(right, header.bottom()));
+        let hit = Rect::from_center_size(egui::pos2(right - touch / 2.0, header.center().y), egui::vec2(touch, touch));
         let button = ui.interact(hit, id.with("mute-button"), Sense::click());
         let edge = if button.is_pointer_button_down_on() { PAPER } else if button.hovered() { MUTED } else { EDGE };
         let face = Rect::from_center_size(hit.center(), egui::vec2(touch.min(hit.height()) - 8.0, hit.height().min(touch) - 8.0));
