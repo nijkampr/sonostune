@@ -4056,8 +4056,8 @@ ceiling-set-above = Het staat nu op { $volume } en gaat naar { $level } zodra so
 # { $room } is a room name.
 ceiling-off = De grens voor { $room } staat uit. De speaker blijft zoals hij is.
 ceiling-none-here = { $room } had geen grens, dus er is niets veranderd.
-# { $room } is a room name. { $max } is how many rooms at most. { $command } is a command to type: keep it exactly as it is.
-ceiling-too-many = Er is geen grens ingesteld voor { $room }: { $max } kamers hebben er al een, en meer houdt sonostune niet bij. Haal eerst een grens weg (typ in die kamer { $command }) en probeer het dan opnieuw.
+# { $room } is a room name. { $max } is how many rooms at most. { $list_command } and { $command } are commands to type: keep them exactly as they are.
+ceiling-too-many = Er is geen grens ingesteld voor { $room }: { $max } kamers hebben er al een, en meer houdt sonostune niet bij. Typ { $list_command } om te zien welke kamers er een hebben. Haal er in een van die kamers een weg (typ daar { $command }) en probeer het dan opnieuw.
 # { $command } is a command to type: keep it exactly as it is.
 ceiling-none-set = Geen enkele kamer heeft een grens. Typ { $command } om er een in te stellen.
 # One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.

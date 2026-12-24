@@ -37,11 +37,11 @@ const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
 /// speaker is tried three times, so a slow speaker needs this long.
 pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
-/// A music start that came late still runs when it is at most this many minutes after the rule began: one that waited for its
-/// group (another rule was moving rooms), one that waited for a speaker that did not answer or a note that could not be kept,
-/// and one whose start minute the clock skipped (the hour that is lost in spring). Later than this, the day has no music:
-/// morning radio at ten is worse than none. Both the clock on the wall and the time that really went by count, so a clock that
-/// jumps does not make a start late, and a loop that was away for hours does not count as on time.
+/// A music start that came late still runs when it is at most this many minutes after the rule began (07:05 at the latest for
+/// a start at 07:00, the whole minute counts): one that waited for its group (another rule was moving rooms), one that waited
+/// for a speaker that did not answer or a note that could not be kept, and one whose start minute passed inside a slow look
+/// (`start_unseen`). Later than this, the day has no music: morning radio at ten is worse than none. A start whose minute a
+/// jump of the wall clock skipped (the hour that is lost in spring) never counts.
 const DEFERRED_MUSIC_MINUTES: u16 = 5;
 
 /// The longest time between two looks of a loop that is running (it looks every minute at least, and a slow speaker can
@@ -214,12 +214,19 @@ pub struct Auto {
     group_busy: bool,
     /// A rule that starts music begins while its group waits for the lock: the music starts when the group is made.
     music_due: Option<Rule>,
-    /// The minute of the day and the loop's own time of the last look that could read the speaker. A rule whose start
-    /// lies between that look and this one began while we could not see it.
-    looked: Option<(u16, Duration)>,
+    /// The last look that could read the speaker. A rule whose start lies between that look and this one began while we
+    /// could not see it (see `start_unseen`).
+    looked: Option<Look>,
     /// The loop's own time of the last look, also one the speaker did not answer. After a long gap (the computer slept)
     /// `looked` says nothing about the starts in between.
     tried: Option<Duration>,
+}
+
+/// What a look saw: the minute on the wall, the loop's own time and the rules as they were then.
+struct Look {
+    minute: u16,
+    at: Duration,
+    rules: Vec<Rule>,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -302,7 +309,7 @@ impl Auto {
             (Ok(st), Ok(p)) => (st, p),
             _ => return Err(unreachable().into()),
         };
-        let prev = self.looked.replace((minute, now));
+        let prev = self.looked.replace(Look { minute, at: now, rules: rules.to_vec() });
         // something could not be put back last time: try again, and never start over with a new snapshot
         if self.active.is_none() && self.switched() && self.retry_at.is_none_or(|t| now >= t) {
             if let Some(m) = self.put_back(sp, store, false, Some(&st), Way::Quick, now) {
@@ -382,7 +389,7 @@ impl Auto {
                 // a rule that grouped rooms is over: its group goes back before the next rule starts. If it can't be put
                 // back yet, nothing new starts (it would take this group for the room's own and bury the old one);
                 // the undo is tried again every few seconds.
-                let begins = rule.window.is_some_and(|w| w.from == minute || start_unseen(w.from, prev, minute, now));
+                let begins = rule.window.is_some_and(|w| w.from == minute || start_unseen(rule, w.from, prev.as_ref(), minute, now));
                 let mut gone = None;
                 // the music of a rule that is over stops first, and only when it is still what that rule started
                 if self.played.is_some() {
@@ -412,7 +419,7 @@ impl Auto {
                 // inside the time, makes no noise. A group that had to wait for another rule's move starts it when it is made
                 // (and not before: music with no group would be paused at the next look as the music of a rule that is over).
                 // The deferred start runs only within DEFERRED_MUSIC_MINUTES of the rule's start. A start whose minute passed
-                // between two looks (the speaker did not answer, or the clock skipped it) counts as the start, once, within the same limit.
+                // between two looks (the speaker did not answer, so one look took long) counts as the start, once, within the same limit.
                 let late_ok = rule.window.is_some_and(|w| (minute + 1440 - w.from) % 1440 <= DEFERRED_MUSIC_MINUTES);
                 let deferred = self.music_due.take().is_some() && late_ok;
                 if std::mem::take(&mut self.group_busy) {
@@ -691,8 +698,10 @@ impl Auto {
     fn sync_note_try(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Result<(), Unkept> {
         let uuid = sp.player().uuid.clone();
         let leftover = self.leftover.take();
-        let group = self.grouped.clone().or_else(|| self.leftover_group.take());
-        let played = self.played.clone().or_else(|| self.leftover_played.take());
+        let from_group = if self.grouped.is_none() { self.leftover_group.take() } else { None };
+        let from_played = if self.played.is_none() { self.leftover_played.take() } else { None };
+        let group = self.grouped.clone().or_else(|| from_group.clone());
+        let played = self.played.clone().or_else(|| from_played.clone());
         let (before, mut wrote): (Sound, Sound) = match (&leftover, &self.before) {
             (Some((before, wrote)), _) => (before.clone(), wrote.clone()),
             (None, Some(b)) => (b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), b.wrote.clone()),
@@ -712,7 +721,14 @@ impl Auto {
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| before.iter().any(|(b, _)| b == s)).copied().collect();
         // the age counts from this write: a loop that held a profile for days and is killed is still put back
         let since = recover::unix_now();
-        store.save_note(&Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group, played } }).map_err(|e| Unkept::Keep(e.to_string()))
+        let saved = store.save_note(&Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group, played } });
+        saved.map_err(|e| {
+            // what a final put back could not do stays to be kept at the next try
+            self.leftover = leftover;
+            self.leftover_group = from_group;
+            self.leftover_played = from_played;
+            Unkept::Keep(e.to_string())
+        })
     }
 
     /// The note as it must be before a switch writes: the settings it is about to write join the ones
@@ -1253,18 +1269,21 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
     Ok(())
 }
 
-/// Did the start minute `from` of a rule pass between the last look that could read the speaker (`prev`) and this one, and
-/// is that no more than DEFERRED_MUSIC_MINUTES ago, on the wall clock, or in time that really went by when the clock
-/// skipped the start? Not when the loop has not looked before or slept in between (`prev` is none then: starting the loop,
-/// waking the computer or switching the rules on inside the time makes no noise), and not when the clock went back.
-fn start_unseen(from: u16, prev: Option<(u16, Duration)>, minute: u16, now: Duration) -> bool {
-    let Some((before, then)) = prev else { return false };
+/// Did the start minute `from` of `rule` pass between the last look that could read the speaker (`prev`) and this one, no
+/// more than DEFERRED_MUSIC_MINUTES ago? Only when all of this holds:
+/// * the rule was in the list, switched on and the same (window, days and action) at the look before: a rule that was added,
+///   edited, imported or switched on since has not "begun" for a start that already passed;
+/// * the wall clock and the loop's own time moved by the same amount, give or take two minutes: a clock that jumped (time
+///   zone, set by hand, summer time) never makes a start that it jumped over. So a start in the hour that is lost in
+///   spring starts nothing, and a clock set back does not start it again;
+/// * the loop did not sleep (`prev` is none then, like at the start of the loop or when the rules were switched off and on).
+fn start_unseen(rule: &Rule, from: u16, prev: Option<&Look>, minute: u16, now: Duration) -> bool {
+    let Some(prev) = prev.filter(|p| p.rules.contains(rule)) else { return false };
     let since = |m: u16| (minute + 1440 - m) % 1440;
-    // forward, and by hours at most: a clock that went back (autumn) looks like a day's jump forward
-    let moved = since(before);
-    let seen_start = from != before && since(from) < moved && moved <= 360;
-    let real = now.saturating_sub(then).as_secs() / 60;
-    seen_start && since(from).min(real.min(u64::from(u16::MAX)) as u16) <= DEFERRED_MUSIC_MINUTES
+    let moved = since(prev.minute);
+    let real = now.saturating_sub(prev.at).as_secs() / 60;
+    let agree = u64::from(moved).abs_diff(real) <= 2;
+    agree && since(from) < moved && since(from) <= DEFERRED_MUSIC_MINUTES
 }
 
 /// Say `text` unless it is what was said last.
@@ -3055,6 +3074,20 @@ mod tests {
         store.fail_note_saves.store(false, std::sync::atomic::Ordering::SeqCst);
         assert!(auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(2)).unwrap().is_some());
         assert!(!sp.writes().is_empty() && store.note_count() == 1);
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_saved_keeps_what_a_final_put_back_left_over() {
+        use crate::domain::setting::Value;
+        use std::sync::atomic::Ordering;
+        let (sp, store) = rig();
+        let mut auto = Auto { leftover: Some((vec![(Setting::Volume, Value::Level(20))], vec![(Setting::Volume, Value::Level(30))])), leftover_played: Some("abc".into()), ..Auto::default() };
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        assert!(auto.sync_note_try(&sp, &store).is_err());
+        assert!(auto.leftover.is_some() && auto.leftover_played.as_deref() == Some("abc"), "still there for the next try");
+        store.fail_note_saves.store(false, Ordering::SeqCst);
+        assert!(auto.sync_note_try(&sp, &store).is_ok());
+        assert_eq!(store.note_count(), 1, "the next try keeps it");
     }
 
     #[test]

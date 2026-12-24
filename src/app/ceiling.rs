@@ -42,7 +42,7 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>, via: Via) ->
     let kept = store.load_ceilings()?;
     // a ceiling that would not fit is said, never dropped after "ceiling set"
     if level.is_some() && ceiling::full_for(&kept, &me.uuid) {
-        return Err(msg!("ceiling-too-many", room = room.as_str(), max = (ceiling::MAX_KEPT as i64), command = "sonostune ceiling off").into());
+        return Err(msg!("ceiling-too-many", room = room.as_str(), max = (ceiling::MAX_KEPT as i64), list_command = "sonostune ceiling", command = "sonostune ceiling off").into());
     }
     let had = ceiling::of(&kept, &me.uuid).is_some();
     store.save_ceilings(&ceiling::with(&kept, &me.uuid, &me.room, level))?;

@@ -4050,8 +4050,8 @@ ceiling-set-above = xx: It is at { $volume } now and comes down to { $level } as
 # { $room } is a room name.
 ceiling-off = xx: The ceiling for { $room } is off. The speaker is left as it is.
 ceiling-none-here = xx: { $room } had no ceiling, so nothing changed.
-# { $room } is a room name. { $max } is how many rooms at most. { $command } is a command to type: keep it exactly as it is.
-ceiling-too-many = xx: No ceiling was set for { $room }: { $max } rooms have one already, and that is the most sonostune keeps. Take one away first (in that room, run { $command }), then try again.
+# { $room } is a room name. { $max } is how many rooms at most. { $list_command } and { $command } are commands to type: keep them exactly as they are.
+ceiling-too-many = xx: No ceiling was set for { $room }: { $max } rooms have one already, and that is the most sonostune keeps. To see which rooms have one, type { $list_command }. Take one away in one of those rooms (type { $command } there), then try again.
 # { $command } is a command to type: keep it exactly as it is.
 ceiling-none-set = xx: No room has a ceiling. To set one, type { $command }.
 # One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.

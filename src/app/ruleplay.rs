@@ -316,18 +316,39 @@ mod tests {
         assert_eq!(plays(&sp), 0);
     }
 
-    #[test]
-    fn a_start_minute_the_clock_skipped_starts_the_music_at_the_first_look_after_it_and_only_once() {
-        // spring: 01:59 is followed by 03:00 (a wall clock that loses the hour from 02:00)
+    /// Two looks of a loop, one before the start and one after it: does the music start?
+    fn starts_between(first: &[&str], second: &[&str], (m1, s1): (u16, u64), (m2, s2): (u16, u64)) -> bool {
         let (sp, store) = rig();
-        let (mut auto, r) = (Auto::default(), rules(&["any 02:30-04:00 +play \"Morning radio\""]));
-        auto.tick(&sp, &store, &r, 119, at(0)).unwrap();
-        let said = auto.tick(&sp, &store, &r, 180, at(2)).unwrap().unwrap();
-        assert!(said.contains("Started Morning radio"), "{said}");
-        for (s, m) in [(4, 180), (62, 181), (3000, 200)] {
-            assert_eq!(auto.tick(&sp, &store, &r, m, at(s)).unwrap(), None);
-        }
-        assert_eq!(plays(&sp), 1);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(first), m1, at(s1)).unwrap();
+        auto.tick(&sp, &store, &rules(second), m2, at(s2)).unwrap();
+        plays(&sp) == 1
+    }
+
+    #[test]
+    fn a_look_that_took_two_minutes_still_starts_the_rule_and_a_changed_rule_does_not() {
+        let late = ((SEVEN - 1, 0), (SEVEN + 1, 120));
+        assert!(starts_between(&[LINE], &[LINE], late.0, late.1), "the same rule, seen before and after");
+        // added, switched on or edited since the look before: its start has passed, and nothing starts
+        assert!(!starts_between(&[], &[LINE], late.0, late.1), "added");
+        assert!(!starts_between(&["any 07:00-09:00 +play \"Morning radio\" +volume 15 +off"], &[LINE], late.0, late.1), "switched on");
+        assert!(!starts_between(&["any 07:00-09:00 +play \"Morning radio\" +volume 20"], &[LINE], late.0, late.1), "edited");
+        assert!(!starts_between(&["any 06:00-09:00 +play \"Morning radio\" +volume 15"], &[LINE], late.0, late.1), "window edited");
+        // a gap of three minutes between two looks is a computer that was awake
+        assert!(starts_between(&[LINE], &[LINE], (SEVEN - 1, 0), (SEVEN + 2, 180)));
+        // a rule added with the current minute as its start still starts
+        assert!(starts_between(&[], &[LINE], (SEVEN - 1, 0), (SEVEN, 60)));
+    }
+
+    #[test]
+    fn a_wall_clock_that_jumps_starts_nothing() {
+        // two hours forward on the wall (time zone, set by hand) with a minute of real time gone
+        assert!(!starts_between(&[LINE], &[LINE], (5 * 60, 0), (SEVEN + 3, 60)));
+        // spring: 01:59 is followed by 03:00 and the start at 02:30 does not exist: nothing starts
+        let spring = ["any 02:30-04:00 +play \"Morning radio\""];
+        assert!(!starts_between(&spring, &spring, (119, 0), (180, 2)));
+        // the clock set back is no start either
+        assert!(!starts_between(&[LINE], &[LINE], (SEVEN + 30, 0), (SEVEN + 1, 60)));
     }
 
     #[test]
@@ -342,6 +363,18 @@ mod tests {
         auto.tick(&sp, &store, &r, 120, at(1802)).unwrap();
         auto.tick(&sp, &store, &r, 150, at(1802 + 1800)).unwrap();
         assert_eq!(plays(&sp), 1);
+    }
+
+    #[test]
+    fn music_only_whose_note_cannot_be_kept_does_not_play() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&["any 07:00-09:00 +play \"Morning radio\""]);
+        auto.tick(&sp, &store, &r, SEVEN - 1, at(0)).unwrap();
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        auto.tick(&sp, &store, &r, SEVEN, at(60)).unwrap();
+        assert_eq!(plays(&sp), 0);
+        assert_eq!(store.note_count(), 0);
     }
 
     #[test]
