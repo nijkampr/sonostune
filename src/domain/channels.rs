@@ -408,6 +408,8 @@ pub enum Why {
     NoRooms,
     /// The rooms are there, but the backup does not say which speaker does which job (it is from an older sonostune).
     NoLayout,
+    /// One speaker's room is not in the backup at all, while other rooms were compared.
+    NotInBackup,
 }
 
 impl Why {
@@ -419,6 +421,7 @@ impl Why {
             Why::NoCommands => "no_commands",
             Why::NoRooms => "no_rooms",
             Why::NoLayout => "no_layout",
+            Why::NotInBackup => "not_in_backup",
         }
     }
 }
@@ -446,6 +449,7 @@ impl NotCompared {
             Why::NoCommands => msg!("check-backup-no-commands", known = known, file = file, when = when),
             Why::NoRooms => msg!("check-backup-no-rooms", known = known, file = file, when = when),
             Why::NoLayout => msg!("check-backup-no-layout", known = known, file = file, when = when, command = BACKUP_COMMAND),
+            Why::NotInBackup => msg!("check-room-not-in-backup", known = known, file = file, when = when),
         }
     }
 
@@ -455,6 +459,7 @@ impl NotCompared {
         let (known, file, when) = (known(&self.file, &self.when), self.file.as_str(), self.when.as_str());
         match self.why {
             Why::NoLayout => msg!("check-room-no-layout", known = known, file = file, when = when, command = BACKUP_COMMAND),
+            Why::NotInBackup => msg!("check-room-not-in-backup", known = known, file = file, when = when),
             _ => msg!("check-room-not-compared", known = known, file = file, when = when),
         }
     }

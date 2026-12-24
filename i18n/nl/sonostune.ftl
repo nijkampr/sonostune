@@ -3520,6 +3520,13 @@ check-room-no-layout = Deze speaker is niet vergeleken met { $known ->
     [when] je back-up van { $when }
    *[none] je back-up
   }, omdat er in de back-up niet staat welke speaker welke taak heeft in deze kamer. Maak een nieuwe back-up met { $command }, dan kan de volgende controle vergelijken.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said under a speaker when other rooms were compared but this speaker's room is not in the backup at all.
+check-room-not-in-backup = De kamer van deze speaker staat niet in { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, dus er was niets om mee te vergelijken.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Kijk eerst of hij is aangesloten en aanstaat. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
