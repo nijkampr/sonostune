@@ -85,7 +85,8 @@ struct CheckSpeaker {
     grouped_with: Vec<String>,
     /// What each speaker of the room does; null when the speaker gives no map of its room.
     layout: Option<CheckLayout>,
-    /// Set when a backup was compared with other rooms and this speaker was left out because it takes no commands: `why` is `no_commands`.
+    /// Set when a backup was compared with other rooms and this speaker was left out: `why` is `no_commands` (it takes no commands)
+    /// or `no_layout` (the backup does not say which speaker does which job in its room).
     backup_not_compared: Option<CheckNotCompared>,
 }
 

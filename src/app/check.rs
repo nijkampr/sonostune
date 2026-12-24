@@ -135,6 +135,12 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
                 s.not_compared = Some(NotCompared::new(Why::NoCommands, a.backup.created, a.offset, a.file));
             }
         }
+        // a speaker that answers, in a room the backup has but without a layout: nothing was compared for it, and it says so
+        for s in speakers.iter_mut().filter(|s| s.control == Control::Answers && s.compared.is_none() && !s.unit_key.0.is_empty()) {
+            if a.backup.rooms.iter().any(|r| setup::unit_key(&r.id) == s.unit_key.0 && r.layout.is_empty()) {
+                s.not_compared = Some(NotCompared::new(Why::NoLayout, a.backup.created, a.offset, a.file));
+            }
+        }
     }
     // a pair works best when both halves are connected the same way: say so when they are not
     for (s, partner) in speakers.iter_mut().zip(&partners).filter(|(s, _)| s.pairing.stereo_pair && s.link != Link::Unknown) {

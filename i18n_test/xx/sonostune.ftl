@@ -3514,6 +3514,13 @@ check-room-not-compared = xx: This speaker was not compared with { $known ->
     [when] xx: your backup from { $when }
    *[none] xx: your backup
   } xx: , because it takes no commands. Follow the advice above, then run the check again.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said under a speaker that answers when other rooms were compared but the backup does not say who plays which job in this room. { $command } is a command to type: keep it exactly as it is.
+check-room-no-layout = xx: This speaker was not compared with { $known ->
+    [both] xx: your backup { $file } from { $when }
+    [file] xx: your backup { $file }
+    [when] xx: your backup from { $when }
+   *[none] xx: your backup
+  } xx: , because the backup does not say which speaker does which job in this room. Make a new backup with { $command }, and the next check can compare.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = xx: { $title }: it was part of this room in the backup. It is not part of it now. Check first that it is plugged in and on. If you did not take it out on purpose, add it to the room again in the Sonos app.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.

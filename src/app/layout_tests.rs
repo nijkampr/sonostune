@@ -830,3 +830,87 @@ fn a_backup_that_cannot_read_a_rooms_layout_says_so_when_it_is_made() {
     let taken = take(&[&sp], &sp, &MemStore::default(), 1_000).unwrap();
     assert!(taken.problems.iter().any(|p| p.starts_with("Living room: which speaker does which job could not be read")), "{:?}", taken.problems);
 }
+
+#[test]
+fn a_speaker_that_answered_is_never_called_gone_when_its_map_leaves_it_out_in_the_check_and_in_the_restore() {
+    // the map names only the Sub, but the bar answered this check
+    let only_sub = "RINCON_BBBB01400:SW";
+    let backup = backup_of(BAR_SUB);
+    let r = run(&house(only_sub, &[(SUB, "Sonos Sub")]), Some(&against(&backup)));
+    assert!(r.speakers[0].compared.as_ref().is_some_and(|c| c.differences.is_empty()), "{}", r.text());
+    assert!(!r.text().contains("it was part of this room in the backup"), "{}", r.text());
+    assert_eq!(json_compared(&r).1, Vec::<(String, String)>::new());
+    // the restore preview says the same
+    let sp = bar();
+    sp.set_channels(Channels::read(Some(BAR_SUB)));
+    let taken = take(&[&sp], &sp, &MemStore::default(), 1_000).unwrap().backup;
+    let (_, preview, result, _) = restore(&taken, Channels::read(Some(only_sub)));
+    assert!(!preview.contains("it was part of this room in the backup") && !preview.contains("never changes how speakers"), "{preview}");
+    assert!(!result.contains("it was part of this room in the backup"), "{result}");
+    // a unit other than the one that answered is still gone
+    let (_, preview, _, _) = restore(&taken, Channels::read(Some(BAR)));
+    assert!(preview.contains("Sub: it was part of this room in the backup."), "{preview}");
+}
+
+/// Two rooms: the bar, which is in the backup with a layout, and a second room (`den`) that is in it with `den_layout`.
+fn two_rooms(den: FakePairing, den_in_backup: bool, den_layout: bool, knows_itself: bool) -> crate::domain::check::Report {
+    two_rooms_with(den, den_in_backup, den_layout, knows_itself, None)
+}
+
+fn two_rooms_with(den: FakePairing, den_in_backup: bool, den_layout: bool, knows_itself: bool, den_map: Option<Channels>) -> crate::domain::check::Report {
+    let mut survey = house(BAR_SUB, &[(SUB, "Sonos Sub")]);
+    survey.units.push(FakeUnit { address: "192.168.1.60".into(), described: if knows_itself { described("RINCON_FFFF01400", "Den", "Sonos One") } else { None }, pairing: den });
+    survey.searched.addresses.push("192.168.1.60".into());
+    if let Some(m) = den_map {
+        survey.channels.insert("192.168.1.60".into(), m);
+    }
+    let mut backup = backup_of(BAR_SUB);
+    if den_in_backup {
+        let mut room = backup.rooms[0].clone();
+        room.id = "RINCON_FFFF01400".into();
+        room.name = "Den".into();
+        if !den_layout {
+            room.layout.clear();
+        }
+        backup.rooms.push(room);
+    }
+    run(&survey, Some(&against(&backup)))
+}
+
+#[test]
+fn a_room_left_out_says_so_only_when_the_backup_has_the_room_or_we_cannot_tell_which_room_it_is() {
+    let left_out = "This speaker was not compared with your backup sonostune-backup.txt from 2025-12-08 09:43:20, because it takes no commands.";
+    let den = |r: &crate::domain::check::Report| r.text().split("Speaker 2 of 2").nth(1).unwrap_or_default().to_string();
+    // its room is in the backup: left out, and said
+    assert!(den(&two_rooms(FakePairing::UpnpOff, true, true, true)).contains(left_out));
+    // its room is not in the backup: it was never going to be compared, so nothing is said
+    assert!(!den(&two_rooms(FakePairing::UpnpOff, false, true, true)).contains("was not compared"));
+    // it does not even describe itself: we cannot say which room it is, so it is said
+    assert!(den(&two_rooms(FakePairing::Silent, true, true, false)).contains(left_out));
+    assert!(den(&two_rooms(FakePairing::Silent, false, true, false)).contains(left_out));
+}
+
+#[test]
+fn a_room_whose_speaker_answers_but_whose_layout_is_not_in_the_backup_says_so_when_others_were_compared() {
+    let r = two_rooms(FakePairing::Answers(Pairing::default()), true, false, true);
+    let den = r.text().split("Speaker 2 of 2").nth(1).unwrap().to_string();
+    assert!(den.contains("This speaker was not compared with your backup sonostune-backup.txt from 2025-12-08 09:43:20, because the backup does not say which speaker does which job in this room. Make a new backup with sonostune backup, and the next check can compare."), "{den}");
+    assert!(r.not_compared.is_none() && r.speakers[0].compared.is_some() && !r.speakers[0].not_compared.is_some());
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+    assert_eq!(v["speakers"][1]["backup_not_compared"]["why"], "no_layout");
+    assert!(v["speakers"][0]["backup_not_compared"].is_null() && v["backup_not_compared"].is_null());
+    // a room whose layout the backup has is compared, and says nothing of the kind
+    let r = two_rooms(FakePairing::Answers(Pairing::default()), true, true, true);
+    assert!(!r.text().contains("was not compared"), "{}", r.text());
+    // the other language says it whole
+    let nl = crate::i18n::tests::in_language("nl", || two_rooms(FakePairing::Answers(Pairing::default()), true, false, true).text());
+    assert!(nl.contains("Deze speaker is niet vergeleken met je back-up sonostune-backup.txt van 2025-12-08 09:43:20, omdat er in de back-up niet staat welke speaker welke taak heeft in deze kamer."), "{nl}");
+}
+
+#[test]
+fn a_room_whose_layout_could_not_be_read_is_not_blamed_on_the_backup() {
+    // the backup has the layout of the Den, but reading it now failed: the backup is not the one that lacks it
+    let r = two_rooms_with(FakePairing::Answers(Pairing::default()), true, true, true, Some(Channels::NotRead));
+    assert!(r.speakers[1].not_compared.is_none() && r.speakers[1].compared.is_none(), "{}", r.text());
+    assert!(!r.text().contains("does not say which speaker does which job in this room"), "{}", r.text());
+}

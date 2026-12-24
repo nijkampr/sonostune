@@ -449,9 +449,14 @@ impl NotCompared {
         }
     }
 
-    /// The same for one speaker in a report that did compare the others: this one was left out.
+    /// The same for one speaker in a report that did compare the others: this one was left out, because it takes no commands
+    /// or because the backup has no layout for its room.
     pub fn text_for_the_speaker(&self) -> String {
-        msg!("check-room-not-compared", known = known(&self.file, &self.when), file = self.file.as_str(), when = self.when.as_str())
+        let (known, file, when) = (known(&self.file, &self.when), self.file.as_str(), self.when.as_str());
+        match self.why {
+            Why::NoLayout => msg!("check-room-no-layout", known = known, file = file, when = when, command = BACKUP_COMMAND),
+            _ => msg!("check-room-not-compared", known = known, file = file, when = when),
+        }
     }
 }
 
