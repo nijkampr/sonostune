@@ -678,6 +678,9 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
                 if set.is_ok() && !needs_play(&target.uri) {
                     info.push(source_not_started(&target.uri));
                 }
+                if set.is_ok() && target.uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:") {
+                    info.push(msg!("playmode-recover-check"));
+                }
                 step(msg!("recover-item-source", label = label), set)
             }
         }
@@ -743,7 +746,13 @@ fn announce_back(sp: &dyn Speaker, a: &Announce, uri: &str) -> Outcome {
                 let item = msg!("recover-item-source", label = label);
                 let media = Media { uri: uri.clone(), meta: String::new() };
                 match put_source_back(sp, &media, *track, position.map(Duration::from_secs), a.playing) {
-                    Ok(()) => restored.push(item),
+                    Ok(()) => {
+                        restored.push(item);
+                        // the note does not keep them: the person is told to look
+                        if uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:") {
+                            info.push(msg!("playmode-recover-check"));
+                        }
+                    }
                     Err(_) => failed.push(item),
                 }
             }
@@ -969,6 +978,8 @@ mod tests {
         assert!(said.contains("announcement in Fake Room ended before it finished") && said.contains("volume in Fake Room 20"), "{said}");
         assert_eq!((sp.state().volume, sp.media().unwrap().uri, sp.current_track().unwrap(), store.note_count()), (20, queue, Some(3), 0));
         assert_eq!(sp.actions().iter().rev().take(2).cloned().collect::<Vec<_>>(), ["play", "seek 95"]);
+        // the note does not keep shuffle, repeat or crossfade, so the person is told to look
+        assert!(said.contains(&msg!("playmode-recover-check")), "{said}");
     }
 
     #[test]
@@ -979,6 +990,7 @@ mod tests {
         store.save_note(&announce_note(Back::Named("Radio".into()))).unwrap();
         let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("should be done") };
         assert!(said.contains("Radio was playing before the announcement") && said.contains("Start it again in the Sonos app"), "{said}");
+        assert!(!said.contains(&msg!("playmode-recover-check")), "no queue came back, so nothing to check: {said}");
         assert_eq!((sp.state().volume, store.note_count()), (20, 0));
     }
 

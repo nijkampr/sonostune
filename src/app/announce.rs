@@ -163,6 +163,8 @@ struct Before {
     playing: bool,
     /// The rooms that play with this one, this room not among them.
     members: Vec<Player>,
+    /// Shuffle, repeat and crossfade of the queue, when a queue played.
+    modes: Option<crate::domain::playmode::Modes>,
 }
 
 /// How the playing ended.
@@ -237,7 +239,8 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
     let (heard, members) = who_hears(sp);
     // the place in what plays is only worth going back to when it has a length or is a queue
     let position = now.position.filter(|_| track.is_some() || now.duration.is_some());
-    let before = Before { media, track, position, playing: matches!(now.state, Play::Playing | Play::Busy), members };
+    let modes = super::playmode::keep(sp, &media.uri);
+    let before = Before { media, track, position, playing: matches!(now.state, Play::Playing | Play::Busy), members, modes };
     let mut raised: Vec<Raised> = Vec::new();
     // A room's volume ceiling holds for an announcement too: it plays at the ceiling at most, with the volume asked or
     // with the volume the room has. A ceiling that can't be read must not read as "no ceiling", so nothing is played.
@@ -474,7 +477,7 @@ fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Ra
                 Err(e) => r.problems.push(msg!("announce-not-back-source", room = room, label = label.as_str(), why = e.to_string())),
                 Ok(()) => match sp.media().map(|m| m.uri) {
                     Ok(u) if is_ours(&u, url, ours) => r.problems.push(msg!("announce-still-ours", room = room)),
-                    Ok(_) => {}
+                    Ok(_) => r.problems.extend(super::playmode::restore(sp, before.modes.as_ref(), room)),
                     Err(_) => r.problems.push(msg!("announce-cant-check-source", room = room)),
                 },
             }
@@ -517,6 +520,7 @@ pub fn say(voice: &dyn Voice, folder: &Path, text: &str, rooms: &[&dyn QueueSpea
 mod tests {
     use super::*;
     use crate::app::fakes::{FakeHost, FakeSpeaker, FakeVoice, MemStore};
+    use crate::domain::playmode::{Mode, Modes};
     use crate::domain::{NowPlaying, Source};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicUsize;
@@ -654,6 +658,49 @@ mod tests {
         assert_eq!(r.heard, ["Fake Room"]);
         assert_eq!(*during.lock().unwrap(), [(50, 1)], "it was loud and a note was kept while it played");
         back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn shuffle_repeat_and_crossfade_come_back_with_the_queue_after_an_announcement() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.have_modes("SHUFFLE_REPEAT_ONE", true);
+        sp.modes_reset_by_media(true);
+        let host = {
+            let sp = sp.clone();
+            Hooked { hook: Arc::new(move |_, n| if n >= 2 { sp.stop().unwrap() }), silent: false }
+        };
+        let song = song("modes.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed() && r.problems.is_empty(), "{}", r.text());
+        assert_eq!(sp.modes_now(), Modes { mode: Mode::from_speaker("SHUFFLE_REPEAT_ONE"), crossfade: true });
+    }
+
+    #[test]
+    fn a_queue_that_would_not_take_shuffle_back_is_said_and_a_radio_station_gets_no_mode_written() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.have_modes("SHUFFLE", false);
+        sp.modes_reset_by_media(true);
+        let host = {
+            let sp = sp.clone();
+            Hooked { hook: Arc::new(move |_, n| if n >= 2 { sp.stop().unwrap(); sp.fail_mode_writes(9) }), silent: false }
+        };
+        let file = song("modes-fail.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &file, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&file);
+        assert!(r.problems.iter().any(|p| p.contains(&msg!("playmode-not-back", room = "Fake Room"))), "{}", r.text());
+        // a radio station: no queue, so nothing is kept and nothing is written
+        let radio = music();
+        radio.set_media(&Media { uri: "x-sonosapi-stream:s1?sid=254".into(), meta: String::new() }).unwrap();
+        radio.set_now(NowPlaying { title: "Radio".into(), state: Play::Playing, ..Default::default() }.with_source(Source::Radio));
+        let host = {
+            let radio = radio.clone();
+            Hooked { hook: Arc::new(move |_, n| if n >= 2 { radio.stop().unwrap() }), silent: false }
+        };
+        let file = song("modes-radio.mp3");
+        let _ = announce(&rooms(&radio), &host, &MemStore::default(), &file, &quick(Some(50), &AtomicBool::new(false)));
+        let _ = std::fs::remove_file(&file);
+        assert!(radio.mode_log().is_empty(), "{:?}", radio.mode_log());
     }
 
     #[test]

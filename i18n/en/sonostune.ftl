@@ -3338,6 +3338,57 @@ playback-seeked = jumped to { $time } on { $room }
 # { $said } is a short answer without a full stop. { $room } is a room name.
 playback-with-leader = { $said }. { $room } plays together with it.
 
+# { $room } is a room name.
+playmode-shuffle-on = shuffle is on in { $room }
+
+# { $room } is a room name.
+playmode-shuffle-off = shuffle is off in { $room }
+
+# { $repeat } is a key the program picks: off, all or one. Keep the keys and translate only the text after them. { $room } is a room name.
+playmode-repeat = { $repeat ->
+    [off] repeat is off
+    [all] repeat is on for the whole queue
+   *[one] repeat is on for the same track
+  } in { $room }
+
+# { $room } is a room name.
+playmode-crossfade-on = crossfade is on in { $room }
+
+# { $room } is a room name.
+playmode-crossfade-off = crossfade is off in { $room }
+
+# { $source } is a key the program picks: tv, line-in, radio, file, stream or spotify. Keep the keys and translate only the text after them.
+playmode-not-here = { $source ->
+    [tv] The TV input
+    [line-in] The line-in
+    [radio] Radio
+    [file] A file from this computer
+    [stream] An internet stream
+   *[spotify] Spotify
+  } has no queue, so it has no shuffle, repeat or crossfade. Start something from the queue (a playlist or an album), then try again.
+
+# { $command } is a command to type. Keep it exactly as it is.
+playmode-no-queue = There is nothing in the queue to shuffle or repeat. Put songs in the queue first (run { $command } to see it), then try again.
+
+playmode-following = This room plays what another room plays, and that room didn't answer. Check that it is on and on your network, then try again.
+
+# { $word } is the speaker's own name for its play mode. Keep it exactly as it is.
+playmode-odd = The speaker is in a play mode sonostune doesn't know ({ $word }), so it leaves shuffle and repeat alone. Change them in the Sonos app instead.
+
+playmode-refused = The speaker said no. Shuffle, repeat and crossfade only work while the speaker's own queue plays. Start a playlist or an album from the queue, then try again.
+
+playmode-stuck = The speaker said yes but nothing changed. Check the Sonos app, then try again.
+
+# { $word } is what was typed after the command, { $command } is the command to type again. Keep { $command } as it is.
+playmode-bad-switch = Couldn't read "{ $word }". Type on or off, for example: { $command } on
+# { $word } is what was typed after the command.
+playmode-bad-repeat = Couldn't read "{ $word }". Type off, all or one, for example: sonostune repeat all
+
+# { $room } is a room name.
+playmode-not-back = { $room } is back on its queue, but shuffle, repeat or crossfade may not be as they were. Check them and set them again.
+
+playmode-recover-check = Shuffle, repeat and crossfade may be different from before. Check them and set them again.
+
 events-closed = closed while subscribing
 
 events-no-id = the speaker gave no subscription id
@@ -5624,6 +5675,33 @@ mute-failed-off = Couldn't turn the sound back on ({ $why }). Check that the spe
 window-unmute-name = Turn the sound back on
 # The same, for a room that plays in a group: the button turns the sound on in every room of the group.
 window-unmute-name-group = Turn the sound back on in every room of the group
+
+# --- shuffle, repeat, crossfade and mute in the player
+# The name of the shuffle button in the player.
+window-shuffle = shuffle
+# The tip on the shuffle button, which a screen reader also says. { $state } is a key the program picks: is-on or is-off. Keep the keys.
+window-shuffle-tip = { $state ->
+    [is-on] Shuffle is on. Press to turn it off.
+   *[is-off] Shuffle is off. Press to turn it on.
+  }
+# The name of the repeat button in the player.
+window-repeat = repeat
+# The tip on the repeat button, which a screen reader also says. { $repeat } is a key the program picks: off, all or one. Keep the keys.
+window-repeat-tip = { $repeat ->
+    [off] Repeat is off. Press to repeat the whole queue.
+    [all] Repeat is on for the whole queue. Press to repeat this track.
+   *[one] Repeat is on for this track. Press to turn repeat off.
+  }
+# The tip on a shuffle or repeat button that can't be pressed, because the speaker is in a play mode sonostune does not know.
+window-modes-odd = The speaker is in a play mode sonostune leaves alone. Change shuffle and repeat in the Sonos app.
+# The name of the crossfade switch above the queue.
+window-crossfade = crossfade
+# The tip on the crossfade switch.
+window-crossfade-tip = Fades one track into the next.
+# The name a screen reader says for the button next to the volume that turns the sound off.
+window-mute-name = Turn the sound off
+# The same, for a room that plays in a group: the button turns the sound off in every room of the group.
+window-mute-name-group = Turn the sound off in every room of the group
 
 # --- the menu after a long press in a text box on a phone
 window-text-cut = Cut

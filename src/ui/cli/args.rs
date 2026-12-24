@@ -476,6 +476,21 @@ pub(super) enum PlaybackCmd {
     /// Go back to the previous track
     #[command(alias = "prev")]
     Previous,
+    /// Shuffle the speaker's own queue: "shuffle on", "shuffle off", or alone to see it. Applies to the whole group; not for radio, TV or line-in
+    Shuffle {
+        #[arg(value_name = "on|off")]
+        value: Option<String>,
+    },
+    /// Repeat the speaker's own queue: "repeat all" goes round again, "repeat one" plays the same track again, "repeat off" stops at the end. Alone it shows it
+    Repeat {
+        #[arg(value_name = "off|all|one")]
+        value: Option<String>,
+    },
+    /// Fade one track into the next on the speaker's own queue: "crossfade on", "crossfade off", or alone to see it
+    Crossfade {
+        #[arg(value_name = "on|off")]
+        value: Option<String>,
+    },
     /// Jump to a time in the track: seconds (83) or minutes and seconds (1:23)
     Seek {
         #[arg(allow_hyphen_values = true)]

@@ -243,3 +243,24 @@ fn every_way_to_the_network_is_refused_in_the_demo() {
         Ok(_) => panic!("must not listen"),
     });
 }
+
+#[test]
+fn shuffle_repeat_and_crossfade_show_and_change_in_the_demo() {
+    let home = Home::new("playmode");
+    let o = home.run(&["shuffle"]);
+    assert!(o.status.success() && out(&o).contains("shuffle is off in"), "{} {}", out(&o), err(&o));
+    let o = home.run(&["repeat"]);
+    assert!(out(&o).contains("repeat is on for the whole queue"), "{}", out(&o));
+    // each run is a new demo, so a change shows in its own answer
+    let o = home.run(&["repeat", "one"]);
+    assert!(out(&o).contains("repeat is on for the same track"), "{}", out(&o));
+    let o = home.run(&["--json", "shuffle", "on"]);
+    let v: serde_json::Value = serde_json::from_str(out(&o).trim()).unwrap();
+    assert_eq!((v["ok"].clone(), v["shuffle"].clone(), v["repeat"].clone(), v["crossfade"].clone()), (true.into(), true.into(), "all".into(), true.into()), "{v}");
+    let o = home.run(&["crossfade", "off"]);
+    assert!(out(&o).contains("crossfade is off"), "{}", out(&o));
+    // a word it does not know says what to type, and nothing changes
+    let o = home.run(&["shuffle", "sideways"]);
+    assert!(!o.status.success() && err(&o).contains("Type on or off"), "{} {}", out(&o), err(&o));
+    assert!(home.untouched());
+}

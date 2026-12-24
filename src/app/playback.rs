@@ -108,10 +108,16 @@ pub fn now_following(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Playe
 
 /// Like `now_following`, and the name of the room whose music it shows when that is the leader.
 pub fn now_with_leader(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player>, open: Open) -> R<(NowPlaying, Option<String>)> {
+    let (n, leader) = now_led(sp, ours, rooms, open)?;
+    Ok((n, leader.map(|l| clean_text(&l.player().room))))
+}
+
+/// Like `now_following`, and the leader's speaker when what is shown is the leader's.
+pub fn now_led(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player>, open: Open) -> R<(NowPlaying, Option<Box<dyn Speaker>>)> {
     let mine = now(sp, ours(sp).as_deref())?;
     let Some(l) = leader_of(sp, &mine, rooms, open) else { return Ok((mine, None)) };
     Ok(match now(&*l, ours(&*l).as_deref()) {
-        Ok(n) => (n, Some(clean_text(&l.player().room))),
+        Ok(n) => (n, Some(l)),
         Err(_) => (mine, None),
     })
 }

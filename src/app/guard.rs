@@ -189,6 +189,9 @@ impl Speaker for Guarded {
     fn hand_over(&self, l: &Player, n: &str) -> R<()> { self.inner.hand_over(&self.room(l)?, n) }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { self.may_write()?; self.inner.set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { self.may_read()?; self.inner.sleep_timer() }
+    fn play_modes(&self) -> R<crate::domain::playmode::Modes> { self.may_read()?; self.inner.play_modes() }
+    fn set_play_mode(&self, mode: &crate::domain::playmode::Mode) -> R<()> { self.may_write()?; self.inner.set_play_mode(mode) }
+    fn set_crossfade(&self, on: bool) -> R<()> { self.may_write()?; self.inner.set_crossfade(on) }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<Page> { self.inner.browse(id, start, count) }
     fn play_media(&self, item: &Media) -> R<()> { self.may_write()?; self.inner.play_media(item) }
 }
@@ -223,14 +226,14 @@ mod tests {
 
     /// Every method of `Speaker` that changes something, by name, with a call of it. A new method of the trait that is not in
     /// one of the two lists makes `every_method_of_the_speaker_is_decided_here` fail, so it can't be forgotten.
-    const WRITES: [&str; 29] = [
+    const WRITES: [&str; 31] = [
         "write", "set_media", "play_url", "play_web", "play", "resume", "stop", "pause", "next", "previous", "seek", "seek_track", "join", "leave", "set_room_volume",
-        "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "set_room_mute", "set_group_mute", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media",
+        "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "set_room_mute", "set_group_mute", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media", "set_play_mode", "set_crossfade",
         "create", "update", "destroy",
     ];
-    const READS: [&str; 22] = [
+    const READS: [&str; 23] = [
         "player", "read", "software", "input_format", "has_line_in", "has_fixed_volume", "last_known_fixed", "media", "transport", "now_playing", "grouped_with",
-        "coordinator_of", "channels", "layout_rooms", "identify", "identity", "room_volume", "room_has_fixed_volume", "room_last_known_fixed", "group_volume", "sleep_timer", "browse",
+        "coordinator_of", "channels", "layout_rooms", "identify", "identity", "room_volume", "room_has_fixed_volume", "room_last_known_fixed", "group_volume", "sleep_timer", "browse", "play_modes",
     ];
 
     fn alarm() -> crate::domain::alarm::Alarm {
@@ -268,6 +271,8 @@ mod tests {
             "hand_over" => g.hand_over(&me, "RINCON_OFFICE"),
             "set_sleep_timer" => g.set_sleep_timer(None),
             "play_media" => g.play_media(&media),
+            "set_play_mode" => g.set_play_mode(&crate::domain::playmode::Mode::from_speaker("SHUFFLE")),
+            "set_crossfade" => g.set_crossfade(true),
             "create" => g.create(&alarm()).map(|_| ()),
             "update" => g.update(&alarm()),
             "destroy" => g.destroy("1"),

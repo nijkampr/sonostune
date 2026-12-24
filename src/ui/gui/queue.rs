@@ -33,6 +33,8 @@ enum Job {
     Clear(String),
     /// The room the list was read from, the name, and whether the person agreed to a second playlist with it.
     Save(String, String, bool),
+    /// Crossfade on or off, on the speaker that holds the queue.
+    Crossfade(bool),
 }
 
 /// The queue as read, and what to tell about whose it is.
@@ -40,6 +42,8 @@ struct Shown {
     snap: Snapshot,
     /// Set when this room follows another one: whose queue this is.
     lead: Option<String>,
+    /// Crossfade as the speaker has it; None when it has none to show (a queue that is not there, or a speaker that says no).
+    crossfade: Option<bool>,
 }
 
 enum Said {
@@ -121,6 +125,7 @@ impl QueuePanel {
                     Job::Remove(s, n) => Some(queue_edit::remove(&*q, &s, Block { first: n, last: n })),
                     Job::Move(s, from, to) => Some(queue_edit::move_track(&*q, &s, from, to)),
                     Job::Clear(room) => Some(queue_edit::clear(&*q, &room)),
+                    Job::Crossfade(on) => Some(crate::app::playmode::change_at(&*q, crate::domain::playmode::Change::Crossfade(on)).map(|d| d.said)),
                     Job::Save(room, name, agreed) => match queue_edit::save_checked(&*q, &room, &name, agreed) {
                         Ok(queue_edit::Saved::Done(said)) => Some(Ok(said)),
                         Ok(queue_edit::Saved::NameTaken(_)) => {
@@ -134,7 +139,7 @@ impl QueuePanel {
                     let _ = said_tx.send(Said::Done(r.map_err(in_words)));
                 }
                 // the list is read again after every change: its update id is old now
-                let read = queue_edit::read(&*q).map(|snap| Shown { snap, lead }).map_err(in_words);
+                let read = queue_edit::read(&*q).map(|snap| Shown { crossfade: q.play_modes().ok().map(|m| m.crossfade), snap, lead }).map_err(in_words);
                 if said_tx.send(Said::Read(read)).is_err() {
                     break;
                 }
@@ -246,6 +251,7 @@ impl QueuePanel {
             return;
         };
         let snap = shown.snap.clone();
+        let crossfade = shown.crossfade;
         if let Some(lead) = &shown.lead {
             ui.label(prose_sized(lead, 12.0).color(MUTED));
         }
@@ -258,6 +264,12 @@ impl QueuePanel {
                 ui.add_space(8.0);
                 ui.label(prose_sized(if desk { msg!("window-queue-empty-hint-desk", expert = super::expert::key(super::expert::on_in(ui.ctx()))) } else { msg!("window-phone-queue-empty-hint") }, 14.0).color(MUTED));
                 ui.add_space(16.0);
+            }
+            // crossfade belongs to the queue, so it stands above it, and only where the speaker has one
+            if let Some(on) = crossfade {
+                if super::phone_widgets::switch(ui, &msg!("window-crossfade"), on).on_hover_text(msg!("window-crossfade-tip")).clicked() {
+                    job = Some(Job::Crossfade(!on));
+                }
             }
             for (i, t) in snap.tracks.iter().enumerate() {
                 let n = i + 1;

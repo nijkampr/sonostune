@@ -293,7 +293,7 @@ impl UpnpSpeaker {
         *self.wired.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    fn call(&self, svc: Service, action: &str, args: &str) -> R<String> {
+    pub(super) fn call(&self, svc: Service, action: &str, args: &str) -> R<String> {
         soap(&self.player.address, svc, action, args)
     }
 
@@ -769,6 +769,18 @@ impl Speaker for UpnpSpeaker {
             Ok(sleep::from_speaker(&left))
         };
         read().map_err(plain_sleep_read)
+    }
+
+    fn play_modes(&self) -> R<crate::domain::playmode::Modes> {
+        self.read_play_modes()
+    }
+
+    fn set_play_mode(&self, mode: &crate::domain::playmode::Mode) -> R<()> {
+        self.write_play_mode(mode)
+    }
+
+    fn set_crossfade(&self, on: bool) -> R<()> {
+        self.write_crossfade(on)
     }
 
     fn browse(&self, id: &str, start: usize, count: usize) -> R<Page> {

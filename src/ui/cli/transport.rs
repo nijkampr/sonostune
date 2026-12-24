@@ -1,6 +1,8 @@
 //! Play, pause, skip, grouping and moving music between rooms.
 
 use super::*;
+use crate::app::playmode;
+use crate::domain::playmode::Change as ModeChange;
 
 /// The time `seek` was given, or a sentence on what to type instead.
 pub(super) fn seek_time(text: &str) -> R<Duration> {
@@ -51,6 +53,56 @@ pub(super) fn act(room: Option<&str>, action: Action) -> R<String> {
     let sp = speaker(room)?;
     let rooms = || UpnpNetwork.find().unwrap_or_default();
     playback::act_following(&sp, &ours, &rooms, &open, action)
+}
+
+/// Which of the three `shuffle`, `repeat` and `crossfade` is meant.
+#[derive(Clone, Copy)]
+pub(super) enum Mode3 {
+    Shuffle,
+    Repeat,
+    Crossfade,
+}
+
+/// What was typed after `shuffle`, `repeat` or `crossfade`: nothing is a look, a word is a change (or our own message on what to type).
+pub(super) fn playmode_change(which: Mode3, value: Option<&str>) -> R<ModeChange> {
+    use crate::domain::playmode::Repeat;
+    let word = value.unwrap_or_default().trim().to_ascii_lowercase();
+    let switch = |command: &str| -> R<bool> {
+        match word.as_str() {
+            "on" | "1" | "true" | "yes" => Ok(true),
+            "off" | "0" | "false" | "no" => Ok(false),
+            _ => Err(msg!("playmode-bad-switch", word = clean_text(&word), command = command).into()),
+        }
+    };
+    Ok(match which {
+        Mode3::Shuffle => ModeChange::Shuffle(switch("sonostune shuffle")?),
+        Mode3::Crossfade => ModeChange::Crossfade(switch("sonostune crossfade")?),
+        Mode3::Repeat => ModeChange::Repeat(Repeat::from_word(&word).ok_or_else(|| msg!("playmode-bad-repeat", word = clean_text(&word)))?),
+    })
+}
+
+/// `shuffle`, `repeat` and `crossfade`: show the value, or change just that one. The call goes to the room that leads the group.
+pub(super) fn playmode_cmd(room: Option<&str>, which: Mode3, value: Option<&str>) -> R<playmode::Done> {
+    // the words are read before any speaker is looked for, so a typo needs no network
+    let change = value.map(|_| playmode_change(which, value)).transpose()?;
+    let sp = speaker(room)?;
+    let rooms = || UpnpNetwork.find().unwrap_or_default();
+    playmode_on(&sp, which, change, &rooms, &open)
+}
+
+/// The same on a speaker already found (the demo has its own).
+pub(super) fn playmode_on(sp: &dyn Speaker, which: Mode3, change: Option<ModeChange>, rooms: &dyn Fn() -> Vec<Player>, open: crate::app::playback::Open) -> R<playmode::Done> {
+    match change {
+        Some(c) => playmode::change(sp, &ours, rooms, open, c),
+        None => {
+            let like = match which {
+                Mode3::Shuffle => ModeChange::Shuffle(false),
+                Mode3::Repeat => ModeChange::Repeat(crate::domain::playmode::Repeat::Off),
+                Mode3::Crossfade => ModeChange::Crossfade(false),
+            };
+            playmode::show(sp, &ours, rooms, open, like)
+        }
+    }
 }
 
 /// Switch the room to a line-in. Rooms are only looked up when another room's line-in is asked for.

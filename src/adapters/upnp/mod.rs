@@ -9,6 +9,7 @@ pub mod http;
 pub mod library;
 pub mod mediaserver;
 pub mod now;
+pub mod playmode;
 pub mod queue;
 pub mod roaming;
 pub mod speaker;

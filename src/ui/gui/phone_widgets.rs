@@ -175,6 +175,22 @@ pub(super) fn galley(ui: &egui::Ui, text: RichText, wrap: Option<f32>) -> Arc<eg
 }
 
 /// A ring around what has the keyboard focus (not after a tap: only when it got there with Tab or the arrow keys).
+/// A speaker: with two waves when the sound is on, with a slash through it when it is off.
+fn paint_speaker(p: &egui::Painter, c: Pos2, muted: bool, ink: Color32) {
+    let line = Stroke::new(2.0, ink);
+    p.rect_filled(Rect::from_min_max(egui::pos2(c.x - 9.0, c.y - 3.0), egui::pos2(c.x - 4.0, c.y + 3.0)), 0, ink);
+    p.add(egui::Shape::convex_polygon(vec![egui::pos2(c.x - 4.0, c.y - 3.0), egui::pos2(c.x + 2.0, c.y - 8.0), egui::pos2(c.x + 2.0, c.y + 8.0), egui::pos2(c.x - 4.0, c.y + 3.0)], ink, Stroke::NONE));
+    if muted {
+        p.line_segment([egui::pos2(c.x + 5.0, c.y - 4.0), egui::pos2(c.x + 12.0, c.y + 4.0)], line);
+        p.line_segment([egui::pos2(c.x + 12.0, c.y - 4.0), egui::pos2(c.x + 5.0, c.y + 4.0)], line);
+    } else {
+        p.line_segment([egui::pos2(c.x + 5.0, c.y - 3.0), egui::pos2(c.x + 7.0, c.y)], line);
+        p.line_segment([egui::pos2(c.x + 7.0, c.y), egui::pos2(c.x + 5.0, c.y + 3.0)], line);
+        p.line_segment([egui::pos2(c.x + 8.0, c.y - 6.0), egui::pos2(c.x + 11.0, c.y)], line);
+        p.line_segment([egui::pos2(c.x + 11.0, c.y), egui::pos2(c.x + 8.0, c.y + 6.0)], line);
+    }
+}
+
 pub(super) fn focus_ring(ui: &egui::Ui, response: &Response, around: Rect) {
     if response.has_focus() && response.focused_via().is_some_and(|via| via != FocusDirection::None) {
         ui.painter().rect_stroke(around.expand(2.0), 2, Stroke::new(2.0, PAPER), StrokeKind::Outside);
@@ -224,10 +240,18 @@ pub fn rail_ends(left: f32, right: f32, x: f32, thumb: f32) -> (f32, f32) {
 /// volume's key limit), and the value follows when the caller has moved it. `size` is the look. `button` makes the value a button, for a value that is a word and not a number (a muted volume says "muted"): a tap on it
 /// sets the flag, and the text is the name a screen reader gives the button. The header row is as tall as a touch target while it shows.
 #[allow(clippy::too_many_arguments)]
-pub fn slider_stepping_sized(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, size: Size, button: Option<(&str, &mut bool)>) -> (Response, Option<i64>) {
+pub fn slider_stepping_sized(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, size: Size, button: Option<(&str, &mut bool)>, mute: Option<MuteButton>) -> (Response, Option<i64>) {
     let mut step = None;
-    let r = slider_core(ui, name, value, min, max, show, Extras { stepping: Some(&mut step), value_button: button, size });
+    let r = slider_core(ui, name, value, min, max, show, Extras { stepping: Some(&mut step), value_button: button, size, mute });
     (r, step)
+}
+
+/// The button beside the volume's value that turns the sound off, or back on when it is off. `spoken` is its name for a screen reader,
+/// `muted` says which it is now (shown with a slash through the speaker, not with a colour), and a tap sets `tapped`.
+pub struct MuteButton<'a> {
+    pub spoken: &'a str,
+    pub muted: bool,
+    pub tapped: &'a mut bool,
 }
 
 /// What only some sliders have: the minus and the plus handed back as steps, and a value that is a button.
@@ -235,16 +259,17 @@ struct Extras<'a> {
     stepping: Option<&'a mut Option<i64>>,
     value_button: Option<(&'a str, &'a mut bool)>,
     size: Size,
+    mute: Option<MuteButton<'a>>,
 }
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Extras { stepping: None, value_button: None, size: Size::PHONE }
+        Extras { stepping: None, value_button: None, size: Size::PHONE, mute: None }
     }
 }
 
 fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i64, show: &dyn Fn(i64) -> String, extras: Extras) -> Response {
-    let Extras { mut stepping, value_button, size } = extras;
+    let Extras { mut stepping, value_button, size, mute } = extras;
     let touch = size.touch;
     let id = ui.make_persistent_id(("phone-slider", name));
     let width = ui.available_width();
@@ -254,12 +279,14 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     };
     // the name takes what the widest value leaves, and wraps; the value is at the right end
     let widest = [min, max, *value].into_iter().map(|v| width_of(ui, text(v))).fold(0.0, f32::max);
-    let name_galley = galley(ui, mono_sized(name, 12.0), Some((width - widest - 2.0 * SIDE).max(24.0)));
+    // the button that mutes sits left of the value and takes its place from the name
+    let mute_room = if mute.is_some() { touch + SIDE } else { 0.0 };
+    let name_galley = galley(ui, mono_sized(name, 12.0), Some((width - widest - 2.0 * SIDE - mute_room).max(24.0)));
     // the name belongs to its own row: twice the room above it that there is below it
     ui.add_space(ABOVE_NAME);
     let value_height = galley(ui, text(*value), None).size().y;
     // a value that is a button has a touch target of the usual size: its row is that tall, up to the row below it
-    let header_height = name_galley.size().y.max(value_height).max(if value_button.is_some() { touch - BELOW_NAME } else { 0.0 });
+    let header_height = name_galley.size().y.max(value_height).max(if mute.is_some() { touch } else if value_button.is_some() { touch - BELOW_NAME } else { 0.0 });
     let (header, _) = ui.allocate_exact_size(egui::vec2(width, header_height), Sense::hover());
     ui.add_space(BELOW_NAME - ui.spacing().item_spacing.y);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, touch), Sense::hover());
@@ -396,6 +423,7 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
     let inset = if value_button.is_some() && size.big_value.is_some() { 8.0 } else { 0.0 };
     let value_box = Rect::from_center_size(egui::pos2(header.right() - inset - value_galley.size().x / 2.0, header.center().y), value_galley.size());
     painter.galley(egui::pos2(header.right() - inset - value_galley.size().x, header.center().y - value_galley.size().y / 2.0), value_galley, PAPER);
+    let value_has_outline = value_button.is_some();
     if let Some((spoken, tapped)) = value_button {
         // the outline round the word says it can be tapped; the place that senses a tap reaches the sides and the whole row's height
         let hit = Rect::from_min_max(egui::pos2(value_box.left() - SIDE, header.top()), egui::pos2(header.right(), header.bottom()));
@@ -406,6 +434,23 @@ fn slider_core(ui: &mut egui::Ui, name: &str, value: &mut i64, min: i64, max: i6
         let enabled = ui.is_enabled();
         button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, spoken));
         if button.clicked() {
+            *tapped = true;
+        }
+    }
+
+    if let Some(MuteButton { spoken, muted, tapped }) = mute {
+        // left of the value (and of its outline, when it has one), as tall as the header
+        let right = value_box.left() - if value_has_outline { 8.0 + SIDE } else { SIDE };
+        let hit = Rect::from_min_max(egui::pos2(right - touch, header.top()), egui::pos2(right, header.bottom()));
+        let button = ui.interact(hit, id.with("mute-button"), Sense::click());
+        let edge = if button.is_pointer_button_down_on() { PAPER } else if button.hovered() { MUTED } else { EDGE };
+        let face = Rect::from_center_size(hit.center(), egui::vec2(touch.min(hit.height()) - 8.0, hit.height().min(touch) - 8.0));
+        ui.painter().rect_stroke(face, 2, Stroke::new(1.0, edge), StrokeKind::Outside);
+        paint_speaker(ui.painter(), hit.center(), muted, if ui.is_enabled() { PAPER } else { MUTED });
+        focus_ring(ui, &button, face);
+        let enabled = ui.is_enabled();
+        button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, spoken));
+        if button.clone().on_hover_text(spoken).clicked() {
             *tapped = true;
         }
     }

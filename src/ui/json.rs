@@ -376,6 +376,28 @@ pub fn ok(message: &str) -> String {
 }
 
 #[derive(Serialize)]
+struct PlayModes {
+    ok: bool,
+    message: String,
+    /// null: a play mode sonostune does not know
+    shuffle: Option<bool>,
+    /// "off", "all" or "one"; null for a play mode sonostune does not know
+    repeat: Option<&'static str>,
+    crossfade: bool,
+}
+
+/// Shuffle, repeat and crossfade as the speaker has them now, after a change or a look.
+pub fn playmode(done: &crate::app::playmode::Done) -> String {
+    line(PlayModes {
+        ok: true,
+        message: done.said.trim().to_string(),
+        shuffle: done.modes.mode.shuffle(),
+        repeat: done.modes.mode.repeat().map(|r| r.word()),
+        crossfade: done.modes.crossfade,
+    })
+}
+
+#[derive(Serialize)]
 struct LeftRoom {
     room: String,
     reason: &'static str,

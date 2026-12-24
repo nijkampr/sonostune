@@ -89,7 +89,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["rooms"], &["check"], &["version"], &["version", "--check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
         &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
         &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["remove", "mine", "--yes"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
-        &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
+        &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["shuffle"], &["shuffle", "on"], &["repeat", "one"], &["repeat"], &["crossfade", "off"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
         &["auto", "on"], &["auto", "off"], &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
         &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
         #[cfg(feature = "measure")]
@@ -1177,4 +1177,36 @@ fn every_room_that_plays_a_session_is_named_when_nobody_can_be_asked() {
     assert_eq!(code_of(&*e), Code::CantPutBack);
     let said = e.to_string();
     assert!(said.contains("Spotify in Den and Spotify in Kitchen") && said.contains("--anyway"), "{said}");
+}
+
+#[test]
+fn shuffle_repeat_and_crossfade_read_their_words_before_any_speaker_is_looked_for() {
+    use crate::domain::playmode::{Change as C, Repeat};
+    use transport::{playmode_change as read, Mode3};
+    assert_eq!(read(Mode3::Shuffle, Some("on")).unwrap(), C::Shuffle(true));
+    assert_eq!(read(Mode3::Shuffle, Some(" OFF ")).unwrap(), C::Shuffle(false));
+    assert_eq!(read(Mode3::Crossfade, Some("yes")).unwrap(), C::Crossfade(true));
+    assert_eq!(read(Mode3::Repeat, Some("all")).unwrap(), C::Repeat(Repeat::All));
+    assert_eq!(read(Mode3::Repeat, Some("One")).unwrap(), C::Repeat(Repeat::One));
+    assert_eq!(read(Mode3::Repeat, Some("off")).unwrap(), C::Repeat(Repeat::Off));
+    // on and off mean nothing for repeat, and all or one mean nothing for shuffle
+    let e = read(Mode3::Repeat, Some("on")).unwrap_err().to_string();
+    assert!(e.contains("\"on\"") && e.contains("off, all or one"), "{e}");
+    let e = read(Mode3::Shuffle, Some("all")).unwrap_err().to_string();
+    assert!(e.contains("\"all\"") && e.contains("sonostune shuffle on"), "{e}");
+    let e = read(Mode3::Crossfade, Some("")).unwrap_err().to_string();
+    assert!(e.contains("sonostune crossfade on"), "{e}");
+}
+
+#[test]
+fn shuffle_repeat_and_crossfade_parse_with_or_without_a_word() {
+    for (args, want) in [(&["shuffle"][..], None), (&["shuffle", "on"], Some("on")), (&["repeat", "one"], Some("one")), (&["crossfade", "off"], Some("off"))] {
+        let mut all = vec!["sonostune"];
+        all.extend_from_slice(args);
+        let got = match Cli::try_parse_from(all).unwrap().command {
+            Some(Cmd::Playback(PlaybackCmd::Shuffle { value })) | Some(Cmd::Playback(PlaybackCmd::Repeat { value })) | Some(Cmd::Playback(PlaybackCmd::Crossfade { value })) => value,
+            _ => panic!("not a play mode command: {args:?}"),
+        };
+        assert_eq!(got.as_deref(), want);
+    }
 }

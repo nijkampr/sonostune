@@ -201,6 +201,8 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             return Err(fail(&mut undo, e.to_string()));
         }
     }
+    // the queue goes along with the lead; whether its shuffle, repeat and crossfade do is looked at after
+    let modes = sp.media().ok().and_then(|m| super::playmode::keep(sp, &m.uri));
     let handed = sp.hand_over(me, &to.uuid);
     // trust the layout, not the answer: it takes a moment to show the change, and a refusal may have come after it
     let seen = settle(sp, me, &to, wait, if handed.is_ok() { wait.tries } else { 1 });
@@ -242,6 +244,10 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             let command = format!("sonostune --room \"{theirs}\" volume {level}");
             msg!("move-done-volume", room = mine.as_str(), other = theirs.as_str(), volume = now_at, why = why, command = command)
         }
+    };
+    let said = match super::playmode::restore(&*open(to.clone()), modes.as_ref(), &theirs) {
+        Some(not_back) => format!("{said} {not_back}"),
+        None => said,
     };
     let said = format!("{said} {}", if quiet { msg!("move-quiet", room = mine.as_str()) } else { msg!("move-quiet-maybe", room = mine.as_str()) });
     Ok(if mates.is_empty() { said } else { format!("{said} {}", msg!("move-done-with", rooms = names(&mates), other = theirs.as_str())) })
@@ -394,6 +400,42 @@ mod tests {
 
     fn lead_of(sp: &FakeSpeaker, uuid: &str) -> String {
         sp.coordinator_of(uuid).unwrap()
+    }
+
+    #[test]
+    fn the_queue_keeps_shuffle_repeat_and_crossfade_when_the_music_moves() {
+        let sp = house(Source::Queue);
+        sp.set_media(&crate::domain::Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
+        sp.have_modes("SHUFFLE_REPEAT_ONE", true);
+        // the other room's queue comes up in its own play mode, as if the speaker dropped them with the hand-over
+        let other = std::sync::Arc::new(FakeSpeaker::with_player(kitchen()));
+        other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
+        let handle = other.clone();
+        let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
+        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false).unwrap();
+        assert!(!said.contains(&msg!("playmode-not-back", room = "Kitchen")), "{said}");
+        assert_eq!(other.modes_now(), sp.modes_now(), "the room that has the music has the modes");
+        assert_eq!(other.mode_log(), ["mode SHUFFLE_REPEAT_ONE", "crossfade true"]);
+        // a room that will not take them is said, and the move still happened
+        let sp = house(Source::Queue);
+        sp.set_media(&crate::domain::Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
+        sp.have_modes("SHUFFLE", false);
+        let other = std::sync::Arc::new(FakeSpeaker::with_player(kitchen()));
+        other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
+        other.fail_mode_writes(9);
+        let handle = other.clone();
+        let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
+        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false).unwrap();
+        assert!(said.starts_with("The music moved") && said.contains(&msg!("playmode-not-back", room = "Kitchen")), "{said}");
+        // a radio station has none to keep
+        let sp = house(Source::Radio);
+        sp.set_media(&crate::domain::Media { uri: "x-sonosapi-stream:s1?sid=254".into(), meta: String::new() }).unwrap();
+        let other = std::sync::Arc::new(FakeSpeaker::with_player(kitchen()));
+        other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
+        let handle = other.clone();
+        let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
+        let _ = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false);
+        assert!(other.mode_log().is_empty());
     }
 
     #[test]

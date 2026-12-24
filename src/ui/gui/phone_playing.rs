@@ -230,6 +230,9 @@ pub fn gate(mut reply: Reply, held: bool) -> Reply {
         reply.profile = None;
         reply.volume = None;
         reply.step = None;
+        // an announcement puts the sound and the queue back when it ends
+        reply.mute = false;
+        reply.mode = None;
     }
     reply
 }
@@ -312,6 +315,15 @@ pub struct Transport {
     pub previous: bool,
     pub next: bool,
     pub playing: bool,
+    /// Shuffle and repeat of the speaker's own queue: None for a source that has none (radio, a line-in, a file).
+    pub modes: Option<ModeButtons>,
+}
+
+/// What the shuffle and repeat buttons show. A play mode sonostune does not know shows both off and takes no tap (None).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeButtons {
+    pub shuffle: Option<bool>,
+    pub repeat: Option<crate::domain::playmode::Repeat>,
 }
 
 pub struct Progress {
@@ -378,6 +390,10 @@ pub struct Reply {
     pub step: Option<i64>,
     /// A tap on the word muted: turn the sound back on.
     pub unmute: bool,
+    /// A tap on the speaker beside the volume: turn the sound off, or back on when it is off.
+    pub mute: bool,
+    /// A tap on shuffle or repeat: the change to ask the speaker for.
+    pub mode: Option<crate::domain::playmode::Change>,
     pub profile: Option<String>,
     pub undo: bool,
     pub favourites: bool,
@@ -854,10 +870,100 @@ pub(super) fn transport_sized(ui: &mut egui::Ui, t: &Transport, (side, main, gap
     if icon_button(ui, pos2(mid + step, cy), side, &msg!("window-strip-next"), Icon::Next, false, enabled && t.next) {
         r.next = true;
     }
+    if let Some(modes) = &t.modes {
+        // shuffle at the left of the row and repeat at the right when the column is wide enough; else a row of their own under it
+        let (left, right, cy) = if modes_beside(width, step, side) {
+            (pos2(mid - step - side - MODE_GAP, cy), pos2(mid + step + side + MODE_GAP, cy), cy)
+        } else {
+            ui.add_space(4.0);
+            let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
+            let at = row.center().y;
+            let off = side / 2.0 + MODE_GAP;
+            (pos2(mid - off, at), pos2(mid + off, at), at)
+        };
+        let _ = cy;
+        use crate::domain::playmode::Change;
+        let known = modes.shuffle.is_some() && modes.repeat.is_some();
+        let on = modes.shuffle.unwrap_or(false);
+        let tip = if known { msg!("window-shuffle-tip", state = if on { "is-on" } else { "is-off" }) } else { msg!("window-modes-odd") };
+        if mode_button(ui, left, side, "shuffle", &msg!("window-shuffle"), &tip, ModeIcon::Shuffle, on, enabled && known) {
+            r.mode = Some(Change::Shuffle(!on));
+        }
+        let repeat = modes.repeat.unwrap_or_default();
+        let tip = if known { msg!("window-repeat-tip", repeat = repeat.word()) } else { msg!("window-modes-odd") };
+        if mode_button(ui, right, side, "repeat", &msg!("window-repeat"), &tip, ModeIcon::Repeat(repeat), repeat != crate::domain::playmode::Repeat::Off, enabled && known) {
+            r.mode = Some(Change::Repeat(repeat.next()));
+        }
+    }
+}
+
+/// The gap between the buttons of the transport and shuffle or repeat.
+const MODE_GAP: f32 = 8.0;
+
+/// Do shuffle and repeat fit at the two ends of the transport's row? `step` is how far previous and next are from the middle.
+pub(super) fn modes_beside(width: f32, step: f32, side: f32) -> bool {
+    width >= 2.0 * (step + 1.5 * side + MODE_GAP)
+}
+
+#[derive(Clone, Copy)]
+enum ModeIcon {
+    Shuffle,
+    Repeat(crate::domain::playmode::Repeat),
+}
+
+/// A shuffle or repeat button. On is a filled button with a dot under the glyph, never colour alone; repeat for one track has a 1 in its
+/// loop. Shuffle is a switch for a screen reader (its name and whether it is on); repeat is a button whose name says where it is and what a
+/// press does. `tip` is that sentence.
+#[allow(clippy::too_many_arguments)]
+fn mode_button(ui: &mut egui::Ui, centre: egui::Pos2, side: f32, key: &str, name: &str, tip: &str, kind: ModeIcon, on: bool, enabled: bool) -> bool {
+    let rect = Rect::from_center_size(centre, vec2(side, side));
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let r = ui.interact(rect, ui.make_persistent_id(("player-mode", key)), sense);
+    let (fill, edge, ink) = match (enabled, on) {
+        (false, _) => (INK, DIM, MUTED),
+        (true, true) => (ACCENT, ACCENT, INK),
+        (true, false) => (if r.is_pointer_button_down_on() { LINE } else { INK }, EDGE, PAPER),
+    };
+    let p = ui.painter();
+    p.rect(rect, 2, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let c = rect.center() - vec2(0.0, 2.0);
+    let line = Stroke::new(2.0, ink);
+    let head = |x: f32, y: f32, right: bool| {
+        let d = if right { 1.0 } else { -1.0 };
+        p.add(egui::Shape::convex_polygon(vec![pos2(x, y - 3.5), pos2(x, y + 3.5), pos2(x + 4.5 * d, y)], ink, Stroke::NONE));
+    };
+    match kind {
+        ModeIcon::Shuffle => {
+            p.add(egui::Shape::line(vec![pos2(c.x - 9.0, c.y + 5.0), pos2(c.x - 4.0, c.y + 5.0), pos2(c.x + 3.0, c.y - 5.0), pos2(c.x + 6.0, c.y - 5.0)], line));
+            p.add(egui::Shape::line(vec![pos2(c.x - 9.0, c.y - 5.0), pos2(c.x - 4.0, c.y - 5.0), pos2(c.x + 3.0, c.y + 5.0), pos2(c.x + 6.0, c.y + 5.0)], line));
+            head(c.x + 6.0, c.y - 5.0, true);
+            head(c.x + 6.0, c.y + 5.0, true);
+        }
+        ModeIcon::Repeat(repeat) => {
+            p.add(egui::Shape::line(vec![pos2(c.x - 8.0, c.y + 1.0), pos2(c.x - 8.0, c.y - 5.0), pos2(c.x + 4.0, c.y - 5.0)], line));
+            head(c.x + 4.0, c.y - 5.0, true);
+            p.add(egui::Shape::line(vec![pos2(c.x + 8.0, c.y - 1.0), pos2(c.x + 8.0, c.y + 5.0), pos2(c.x - 4.0, c.y + 5.0)], line));
+            head(c.x - 4.0, c.y + 5.0, false);
+            if repeat == crate::domain::playmode::Repeat::One {
+                p.text(c, egui::Align2::CENTER_CENTER, "1", egui::FontId::monospace(9.0), ink);
+            }
+        }
+    }
+    if on && enabled {
+        p.circle_filled(pos2(rect.center().x, rect.bottom() - 5.0), 2.0, ink);
+    }
+    if r.has_focus() && r.focused_via().is_some_and(|v| v != egui::FocusDirection::None) {
+        p.rect_stroke(rect.expand(2.0), 2, Stroke::new(2.0, PAPER), StrokeKind::Outside);
+    }
+    match kind {
+        ModeIcon::Shuffle => r.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, name)),
+        ModeIcon::Repeat(_) => r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tip)),
+    }
+    r.clone().on_hover_text(tip).clicked()
 }
 
 fn below_key(m: &Model, compact: bool, rows: usize) -> egui::Id {
-    egui::Id::NULL.with(("player-below", m.look as u8, compact, rows, m.progress.is_some(), m.transport.is_some(), m.volume.is_ok()))
+    egui::Id::NULL.with(("player-below", m.look as u8, compact, rows, m.progress.is_some(), m.transport.is_some(), m.volume.is_ok(), m.transport.as_ref().is_some_and(|t| t.modes.is_some())))
 }
 
 /// The volume: one slider with a minus and a plus (a word that says why when the volume is fixed). What was pressed goes into `r`.
@@ -873,8 +979,12 @@ pub(super) fn volume_block(ui: &mut egui::Ui, m: &Model, size: phone_widgets::Si
             let spoken = if v.grouped { msg!("window-unmute-name-group") } else { msg!("window-unmute-name") };
             let mut unmute = false;
             let button = shown_muted.then_some((spoken.as_str(), &mut unmute));
-            let (changed, step) = phone_widgets::slider_stepping_sized(ui, &v.name, &mut value, 0, 100, &show, size, button);
+            let mut mute = false;
+            let spoken_mute = if muted { spoken.clone() } else if v.grouped { msg!("window-mute-name-group") } else { msg!("window-mute-name") };
+            let mute_button = (!gone && m.look != Look::Loading).then_some(phone_widgets::MuteButton { spoken: &spoken_mute, muted, tapped: &mut mute });
+            let (changed, step) = phone_widgets::slider_stepping_sized(ui, &v.name, &mut value, 0, 100, &show, size, button, mute_button);
             r.unmute = unmute;
+            r.mute = mute;
             if changed.changed() {
                 r.volume = Some(value);
             }
@@ -1171,7 +1281,7 @@ mod tests {
             source_line: "Spotify".into(),
             cover: None,
             progress: Some(Progress { fraction: 0.3, position: "1:04".into(), length: "3:12".into(), seek: true }),
-            transport: Some(Transport { previous: true, next: true, playing: true }),
+            transport: Some(Transport { previous: true, next: true, playing: true, modes: None }),
             volume: Ok(Volume { name: "Volume".into(), value: 22, muted: false, grouped: false }),
             profiles: ["Film", "Music", "Late", "Party"].map(String::from).to_vec(),
             moving: true,

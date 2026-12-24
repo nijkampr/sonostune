@@ -183,6 +183,9 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Playback(PlaybackCmd::Resume { .. }) => do_action(room, Action::Resume)?,
         Cmd::Playback(PlaybackCmd::Next) => do_action(room, Action::Next)?,
         Cmd::Playback(PlaybackCmd::Previous) => do_action(room, Action::Previous)?,
+        Cmd::Playback(PlaybackCmd::Shuffle { value }) => println!("{}", playmode_cmd(room, Mode3::Shuffle, value.as_deref())?.said),
+        Cmd::Playback(PlaybackCmd::Repeat { value }) => println!("{}", playmode_cmd(room, Mode3::Repeat, value.as_deref())?.said),
+        Cmd::Playback(PlaybackCmd::Crossfade { value }) => println!("{}", playmode_cmd(room, Mode3::Crossfade, value.as_deref())?.said),
         Cmd::Playback(PlaybackCmd::Seek { time }) => {
             do_action(room, Action::Seek(seek_time(&time)?))?
         }

@@ -21,6 +21,7 @@ mod field;
 mod ime;
 mod incoming;
 mod keys;
+mod modes;
 mod music;
 mod panel;
 mod phone;

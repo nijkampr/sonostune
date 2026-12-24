@@ -180,6 +180,19 @@ pub trait Speaker: Send + Sync {
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.
     fn sleep_timer(&self) -> R<Option<Duration>>;
+    /// Shuffle, repeat and crossfade as the speaker has them, asked fresh. They belong to the queue of the speaker that leads the
+    /// group: ask that one. A refusal is a `SaidNo`.
+    fn play_modes(&self) -> R<crate::domain::playmode::Modes> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// Put the speaker in this play mode (shuffle and repeat together). A mode we don't know goes back as it came.
+    fn set_play_mode(&self, _mode: &crate::domain::playmode::Mode) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// Turn crossfade on or off.
+    fn set_crossfade(&self, _on: bool) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
     /// A list the speaker keeps itself, one page at a time: "FV:2" (the Sonos
     /// favourites), "SQ:" (the Sonos playlists) or "Q:0" (the queue).
     fn browse(&self, _id: &str, _start: usize, _count: usize) -> R<Page> {

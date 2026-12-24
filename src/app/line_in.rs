@@ -103,6 +103,7 @@ pub fn select_line_in_with(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, 
     let state = sp.transport().map_err(|_| cant())?;
     let was_playing = ["PLAYING", "TRANSITIONING"].iter().any(|s| state.eq_ignore_ascii_case(s));
     let track = if before.uri == me.queue_uri() { sp.current_track().ok().flatten() } else { None };
+    let modes = super::playmode::keep(sp, &before.uri);
     // the speaker's answer to the switch may have been lost on its way: it can have switched all the same
     sp.set_media(&Media { uri: line_in_uri(&source.uuid), meta: String::new() }).map_err(|e| msg!("line-in-refused", room = mine.as_str(), why = e.to_string()))?;
     let mut guard = PutBack { sp, before: Some(before.clone()) };
@@ -112,18 +113,23 @@ pub fn select_line_in_with(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, 
         let why = e.to_string();
         let room = mine.as_str();
         // the source first, then the place in the queue, then play again when it played before
+        // the queue is back: so are its shuffle, repeat and crossfade, or the person is told they may not be
+        let with_modes = |said: String| match super::playmode::restore(sp, modes.as_ref(), room) {
+            Some(not_back) => format!("{said} {not_back}"),
+            None => said,
+        };
         let text = if sp.set_media(&before).is_err() {
             msg!("line-in-not-started-stuck", room = room, why = why)
         } else if track.is_some_and(|n| sp.queue_to_track(n).is_err()) {
             msg!("line-in-not-started-track", room = room, why = why)
         } else if !was_playing && !is_tv(&before.uri) {
-            msg!("line-in-not-started-back", room = room, why = why)
+            with_modes(msg!("line-in-not-started-back", room = room, why = why))
         } else if sp.play().is_ok() {
             // a TV input is played again even when it read as stopped: it only gets back to the TV by playing, and it is
             // silent until the TV talks (measure puts it back the same way)
-            msg!("line-in-not-started-playing", room = room, why = why)
+            with_modes(msg!("line-in-not-started-playing", room = room, why = why))
         } else {
-            msg!("line-in-not-started-stopped", room = room, why = why)
+            with_modes(msg!("line-in-not-started-stopped", room = room, why = why))
         };
         return Err(text.into());
     }
@@ -186,6 +192,29 @@ mod tests {
         assert_eq!(said, "source -> line-in");
         assert_eq!(sp.media().unwrap().uri, "x-rincon-stream:RINCON_FAKE01400");
         assert_eq!(sp.actions(), ["play"]);
+    }
+
+    #[test]
+    fn a_line_in_that_does_not_start_puts_the_queue_back_with_its_shuffle_repeat_and_crossfade() {
+        let sp = FakeSpeaker::with_room("Den");
+        sp.set_media(&crate::domain::Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
+        sp.have_modes("SHUFFLE_REPEAT_ONE", true);
+        sp.modes_reset_by_media(true);
+        sp.fail_next_plays(1);
+        let e = select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string();
+        assert!(e.contains("could not start it") && !e.contains(&msg!("playmode-not-back", room = "Den")), "{e}");
+        assert_eq!(sp.media().unwrap().uri, sp.player().queue_uri());
+        assert_eq!(sp.modes_now().mode.for_speaker(), "SHUFFLE_REPEAT_ONE");
+        assert!(sp.modes_now().crossfade);
+        // a speaker that will not take them back is told to the person, who is told to check
+        let sp = FakeSpeaker::with_room("Den");
+        sp.set_media(&crate::domain::Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
+        sp.have_modes("SHUFFLE", false);
+        sp.modes_reset_by_media(true);
+        sp.fail_next_plays(1);
+        sp.fail_mode_writes(9);
+        let e = select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string();
+        assert!(e.contains(&msg!("playmode-not-back", room = "Den")), "{e}");
     }
 
     #[test]

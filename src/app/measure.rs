@@ -312,6 +312,8 @@ pub fn measure_staged(
             return Err(said.into());
         }
     };
+    // shuffle, repeat and crossfade of the queue go in memory only: the noise replaces the queue and they may not come back with it
+    let modes = super::playmode::keep(sp, &prev.uri);
     if let Job::Measure(m) = &mut note.job {
         // what the announcement note keeps and no more: the speaker's description of the music can hold account data
         match back_of(&prev, "", None, None) {
@@ -399,6 +401,9 @@ pub fn measure_staged(
     } else {
         label.clone()
     };
+    if !source_problem {
+        problems.extend(super::playmode::restore(sp, modes.as_ref(), room));
+    }
     let after = sp.read().ok();
     // `what` is the name of the setting, for the measure-item messages
     let mut check = |what: String, want: String, got: Option<String>, differs: &dyn Fn(&str, &str) -> String| match got {
@@ -1911,6 +1916,28 @@ mod tests {
             assert_eq!(sp.media().unwrap().uri, QUEUE, "the queue is back");
             assert_eq!((sp.state().volume, store.note_count()), (30, 0));
         }
+    }
+
+    #[test]
+    fn a_queue_comes_back_from_a_measurement_with_its_shuffle_repeat_and_crossfade() {
+        let sp = music_room();
+        sp.have_modes("SHUFFLE_REPEAT_ONE", true);
+        sp.modes_reset_by_media(true);
+        let (host, store, seen) = (FakeHost::default(), MemStore::default(), Arc::new(Mutex::new(Vec::new())));
+        let mut open = spy(&sp, &seen, false);
+        let mut lines = Vec::new();
+        measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+        assert_eq!(sp.media().unwrap().uri, QUEUE);
+        assert_eq!(sp.modes_now(), crate::domain::playmode::Modes { mode: crate::domain::playmode::Mode::from_speaker("SHUFFLE_REPEAT_ONE"), crossfade: true });
+        // when the speaker will not take them back the person is told, and the run says so rather than "all back"
+        let sp = music_room();
+        sp.have_modes("SHUFFLE", false);
+        sp.modes_reset_by_media(true);
+        sp.fail_mode_writes(9);
+        let mut open = spy(&sp, &seen, false);
+        let e = measure(&sp, &host, &store, &mut open, &forced(), &AtomicBool::new(false), &mut |_| {});
+        let said = match e { Ok(_) => String::new(), Err(e) => e.to_string() };
+        assert!(said.contains(&msg!("playmode-not-back", room = "Fake Room")), "{said}");
     }
 
     /// A room on the TV input, which idles in PLAYING, with the TV sending this format (0 is no sound at all).
