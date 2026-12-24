@@ -1164,7 +1164,10 @@ impl Store for FileStore {
             return Err(cant(&msg!("store-reason-too-big")).into());
         }
         match fs::read_to_string(&path) {
-            Ok(t) => ceiling::from_text(&t).map_err(|line| msg!("store-ceilings-bad-line", file = path.display().to_string(), number = (line as i64)).into()),
+            Ok(t) => ceiling::from_text(&t).map_err(|bad| match bad {
+                ceiling::Bad::Line(line) => msg!("store-ceilings-bad-line", file = path.display().to_string(), number = (line as i64)).into(),
+                ceiling::Bad::TooMany => msg!("store-ceilings-too-many", file = path.display().to_string(), max = (ceiling::MAX_KEPT as i64)).into(),
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(cant(&e.to_string()).into()),
         }

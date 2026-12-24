@@ -4056,6 +4056,8 @@ ceiling-set-above = Het staat nu op { $volume } en gaat naar { $level } zodra so
 # { $room } is a room name.
 ceiling-off = De grens voor { $room } staat uit. De speaker blijft zoals hij is.
 ceiling-none-here = { $room } had geen grens, dus er is niets veranderd.
+# { $room } is a room name. { $max } is how many rooms at most. { $command } is a command to type: keep it exactly as it is.
+ceiling-too-many = Er is geen grens ingesteld voor { $room }: { $max } kamers hebben er al een, en meer houdt sonostune niet bij. Haal eerst een grens weg (typ in die kamer { $command }) en probeer het dan opnieuw.
 # { $command } is a command to type: keep it exactly as it is.
 ceiling-none-set = Geen enkele kamer heeft een grens. Typ { $command } om er een in te stellen.
 # One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.
@@ -4546,6 +4548,8 @@ ceiling-set-window = Het volume in { $room } blijft niet boven { $level } staan 
 ceiling-set-phone = Het volume in { $room } blijft niet boven { $level } staan zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Regel { $number } van { $file } is geen grens. Het hoort een volume van 1 tot 100 te zijn, het id van de kamer en zijn naam. Herstel die regel, of verwijder het bestand en stel de grenzen opnieuw in.
+# { $file } is a path. { $max } is how many rooms at most.
+store-ceilings-too-many = { $file } bevat meer dan { $max } grenzen, en zoveel houdt sonostune niet bij. Verwijder uit dat bestand de grenzen van kamers die je niet meer gebruikt, of verwijder het bestand en stel de grenzen opnieuw in.
 # { $why } is the reason the ceilings could not be read, with what to do.
 auto-volume-kept = Het volume blijft zoals het is, omdat de volumegrenzen niet gelezen kunnen worden. { $why }
 # { $room } is a room name.

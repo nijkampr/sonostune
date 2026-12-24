@@ -46,7 +46,22 @@ pub fn of(list: &[Ceiling], uuid: &str) -> Option<i64> {
     list.iter().find(|c| c.uuid == uuid).map(|c| c.level)
 }
 
-/// The list with this room's ceiling set, or taken away with None. At most one entry per room.
+/// Would setting a ceiling for this room go over `MAX_KEPT`? Only a room that has none yet adds an entry.
+pub fn full_for(list: &[Ceiling], uuid: &str) -> bool {
+    list.len() >= MAX_KEPT && !list.iter().any(|c| c.uuid == uuid)
+}
+
+/// Why a ceilings file can't be used.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Bad {
+    /// This line (counted from 1) isn't a ceiling.
+    Line(usize),
+    /// More than `MAX_KEPT` rooms.
+    TooMany,
+}
+
+/// The list with this room's ceiling set, or taken away with None. At most one entry per room. A caller checks `full_for`
+/// first: a ceiling that would be the 65th is not added.
 pub fn with(list: &[Ceiling], uuid: &str, room: &str, level: Option<i64>) -> Vec<Ceiling> {
     let mut out: Vec<Ceiling> = list.iter().filter(|c| c.uuid != uuid).cloned().collect();
     if let Some(level) = level {
@@ -63,25 +78,28 @@ pub fn to_text(list: &[Ceiling]) -> String {
 
 /// The list from the file. A line that can't be read is an error with its number (counted from 1, comments and
 /// empty lines too), so a hand-edited level of 0 or 101 is never dropped without a word. A room named twice keeps its first line.
-pub fn from_text(text: &str) -> Result<Vec<Ceiling>, usize> {
+/// More than `MAX_KEPT` rooms is an error too, not a list that quietly loses the rest.
+pub fn from_text(text: &str) -> Result<Vec<Ceiling>, Bad> {
     let mut out: Vec<Ceiling> = Vec::new();
     for (i, line) in text.lines().enumerate() {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
             continue;
         }
         let mut parts = line.splitn(3, '\t');
-        let (Some(level), Some(uuid)) = (parts.next(), parts.next()) else { return Err(i + 1) };
-        let Some(level) = level.trim().parse::<i64>().ok().filter(|n| (1..=100).contains(n)) else { return Err(i + 1) };
+        let (Some(level), Some(uuid)) = (parts.next(), parts.next()) else { return Err(Bad::Line(i + 1)) };
+        let Some(level) = level.trim().parse::<i64>().ok().filter(|n| (1..=100).contains(n)) else { return Err(Bad::Line(i + 1)) };
         let uuid = uuid.trim();
         if uuid.is_empty() {
-            return Err(i + 1);
+            return Err(Bad::Line(i + 1));
         }
         if out.iter().any(|c| c.uuid == uuid) {
             continue;
         }
+        if out.len() >= MAX_KEPT {
+            return Err(Bad::TooMany);
+        }
         out.push(Ceiling { uuid: uuid.to_string(), room: clean_text(parts.next().unwrap_or("")), level });
     }
-    out.truncate(MAX_KEPT);
     Ok(out)
 }
 
@@ -138,7 +156,19 @@ mod tests {
         assert_eq!(from_text(&to_text(&list)).unwrap(), list);
         assert_eq!(from_text("# mine\n\n30\tRINCON_6\n30\tRINCON_6\tAgain\n").unwrap().len(), 1, "a room named twice keeps its first line");
         for (bad, line) in [("garbage\n", 1), ("40\tRINCON_1\tA\n0\tRINCON_3\tX\n", 2), ("101\tRINCON_4\tX\n", 1), ("40\tRINCON_1\tA\n\nloud\tRINCON_5\tX\n", 3), ("30\t\tNo id\n", 1), ("-5\tRINCON_7\tX\n", 1)] {
-            assert_eq!(from_text(bad), Err(line), "{bad:?}");
+            assert_eq!(from_text(bad), Err(Bad::Line(line)), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_ceiling_for_a_room_past_the_limit_is_not_added_and_a_file_past_it_is_an_error() {
+        let full: Vec<Ceiling> = (0..MAX_KEPT).map(|i| Ceiling { uuid: format!("RINCON_{i}"), room: "R".into(), level: 10 }).collect();
+        assert!(full_for(&full, "RINCON_NEW"));
+        assert!(!full_for(&full, "RINCON_3"), "a room that has one already can change it");
+        assert!(!full_for(&full[..MAX_KEPT - 1], "RINCON_NEW"));
+        assert_eq!(of(&with(&full, "RINCON_3", "R", Some(30)), "RINCON_3"), Some(30));
+        let text: String = (0..MAX_KEPT + 1).map(|i| format!("30\tRINCON_{i}\tR\n")).collect();
+        assert_eq!(from_text(&text), Err(Bad::TooMany));
+        assert_eq!(from_text(&text.lines().take(MAX_KEPT).collect::<Vec<_>>().join("\n")).unwrap().len(), MAX_KEPT);
     }
 }

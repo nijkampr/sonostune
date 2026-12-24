@@ -40,6 +40,10 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>, via: Via) ->
         return Err(Box::new(VolumeFixed { room: room.clone() }));
     }
     let kept = store.load_ceilings()?;
+    // a ceiling that would not fit is said, never dropped after "ceiling set"
+    if level.is_some() && ceiling::full_for(&kept, &me.uuid) {
+        return Err(msg!("ceiling-too-many", room = room.as_str(), max = (ceiling::MAX_KEPT as i64), command = "sonostune ceiling off").into());
+    }
     let had = ceiling::of(&kept, &me.uuid).is_some();
     store.save_ceilings(&ceiling::with(&kept, &me.uuid, &me.room, level))?;
     Ok(match level {
@@ -363,6 +367,18 @@ mod tests {
         sp.edit(|s| s.volume = 90);
         let (a, b) = (Guard::default().look(&sp, &store, None), Guard::default().look(&sp, &store, None));
         assert_eq!((a.len(), b.len(), sp.state().volume), (1, 0, 40));
+    }
+
+    #[test]
+    fn a_ceiling_for_a_room_past_the_limit_is_refused_and_says_what_to_do() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let full: Vec<crate::domain::ceiling::Ceiling> = (0..crate::domain::ceiling::MAX_KEPT).map(|i| crate::domain::ceiling::Ceiling { uuid: format!("RINCON_{i}"), room: "R".into(), level: 10 }).collect();
+        store.save_ceilings(&full).unwrap();
+        let e = set(&sp, &store, Some(30), Via::Terminal).unwrap_err().to_string();
+        assert!(e.contains("No ceiling was set") && e.contains("64") && e.contains("sonostune ceiling off"), "{e}");
+        assert_eq!(store.load_ceilings().unwrap(), full, "the list is as it was");
+        // "off" is never refused
+        set(&FakeSpeaker::new(), &store, None, Via::Terminal).unwrap();
     }
 
     #[test]

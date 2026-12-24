@@ -4054,6 +4054,8 @@ ceiling-set-above = It is at { $volume } now and comes down to { $level } as soo
 # { $room } is a room name.
 ceiling-off = The ceiling for { $room } is off. The speaker is left as it is.
 ceiling-none-here = { $room } had no ceiling, so nothing changed.
+# { $room } is a room name. { $max } is how many rooms at most. { $command } is a command to type: keep it exactly as it is.
+ceiling-too-many = No ceiling was set for { $room }: { $max } rooms have one already, and that is the most sonostune keeps. Take one away first (in that room, run { $command }), then try again.
 # { $command } is a command to type: keep it exactly as it is.
 ceiling-none-set = No room has a ceiling. To set one, type { $command }.
 # One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.
@@ -4537,6 +4539,8 @@ ceiling-set-window = The volume in { $room } will not stay above { $level } whil
 ceiling-set-phone = The volume in { $room } will not stay above { $level } while sonostune is open. With it closed, nothing keeps it.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Line { $number } of { $file } isn't a ceiling. It should be a volume from 1 to 100, the room's id and its name. Fix that line, or delete the file and set the ceilings again.
+# { $file } is a path. { $max } is how many rooms at most.
+store-ceilings-too-many = { $file } holds more than { $max } ceilings, which is more than sonostune keeps. Delete the ceilings of rooms you no longer use from that file, or delete the file and set the ceilings again.
 # { $why } is the reason the ceilings could not be read, with what to do.
 auto-volume-kept = The volume stays as it is, because the volume ceilings can't be read. { $why }
 # { $room } is a room name.
