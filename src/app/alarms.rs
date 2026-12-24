@@ -16,7 +16,7 @@ use crate::domain::Player;
 use crate::i18n::{list_and, list_comma, msg, sentence};
 use crate::R;
 
-use super::ports::{change_auto, AUTO_LIST};
+use super::ports::change_auto;
 
 /// What a person is told when the speaker answers no to the list.
 pub fn cant_list() -> String {
@@ -370,7 +370,7 @@ fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
 mod tests {
     use super::*;
     use crate::app::fakes::FakeSpeaker;
-    use crate::app::ports::Speaker;
+    use crate::app::ports::{Speaker, AUTO_LIST};
     use crate::domain::library::Kind;
 
     fn at(h: u8, m: u8) -> TimeOfDay {
