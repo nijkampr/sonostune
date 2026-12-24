@@ -1247,6 +1247,10 @@ adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did n
 sleep 10
 tap_id permission_allow_button || echo "no notification question on the screen"
 sleep 3
+# the app's own question about the lock screen player comes back too, because the reset above took the notification permission away again. It
+# lies over the window, so the bar cannot be reached until it is answered (Not now). The app then shows a short message at the bottom: let it go first.
+wait_for 60 "the app's own question about the lock screen player is answered with Not now" tap_id android:id/button2
+sleep 5
 # the choice made in step 6c was written to the app's folder: it holds after the app's processes ended and the window started again
 wait_for 60 "the More place of the bar is tapped after the restart" tap_bar more
 wait_for 60 "the More screen is up after the restart" on_screen more
