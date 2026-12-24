@@ -42,7 +42,7 @@ const RESTART_AFTER: Duration = Duration::from_secs(3);
 const START_WITHIN: Duration = Duration::from_secs(20);
 /// A speaker still showing another address this many polls after a track
 /// started may just be slow to update; after that it is a takeover.
-const LAG_POLLS: u32 = 3;
+pub(crate) const LAG_POLLS: u32 = 3;
 /// This many failed questions in a row and we stop.
 const GIVE_UP_AFTER: u32 = 5;
 
@@ -181,7 +181,7 @@ struct Retry {
 /// The address without its scheme: a speaker may show our http address as
 /// x-rincon-mp3radio://... and it is still the same file on the same server.
 /// Both sides are percent-decoded first, so "%C3%AB" and "%c3%ab" and "ë" are one name.
-fn same_address(a: &str, b: &str) -> bool {
+pub(crate) fn same_address(a: &str, b: &str) -> bool {
     fn rest(s: &str) -> String {
         let s = s.split_once("://").map(|(_, r)| r).unwrap_or(s);
         percent_decode(s)
