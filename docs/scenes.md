@@ -58,9 +58,7 @@ It only puts back what is still as the scene left it. A volume you moved since, 
 
 **What undo cannot put back:** what played before the scene, and the music the scene started. The favourite keeps playing, and the answer says so. Pause it yourself. If a room has a newer change of its own (you changed its bass after the scene), `undo` takes that change back first, as it always did, and the scene's step stays for the other rooms. The next scene replaces the step. One scene keeps one undo step.
 
-## The window and the phone
-
-The Rooms tab (and the Rooms page on the phone) has a short list of scenes. **Run** starts one, **save as a scene** keeps the rooms as they are now under a name, and **remove** asks first. There is no editor: save again with the same name to change a scene.
+The window and the phone do not have scenes yet. For now they are a command line feature.
 
 ## Scripts
 
