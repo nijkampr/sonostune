@@ -109,6 +109,12 @@ pub fn save(c: &Curve, offset_s: i64, path: &Path, replace: bool) -> R<()> {
         return Err(msg!("picture-needs-png", example = "room.png").into());
     }
     let bytes = png(c, offset_s)?;
+    write_file(path, &bytes, replace, |out, bytes| std::io::Write::write_all(out, bytes))
+}
+
+/// Write `bytes` to `path`, with `write` doing the writing (a test makes it fail halfway). A file that is only partly written is taken
+/// away again, so the person is never left with a picture that does not open.
+fn write_file(path: &Path, bytes: &[u8], replace: bool, write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>) -> R<()> {
     let file = path.display().to_string();
     let mut open = std::fs::OpenOptions::new();
     open.write(true);
@@ -122,7 +128,12 @@ pub fn save(c: &Curve, offset_s: i64, path: &Path, replace: bool) -> R<()> {
         std::io::ErrorKind::AlreadyExists => msg!("picture-exists", file = file.as_str()),
         _ => msg!("picture-write-failed", file = file.as_str(), why = crate::i18n::io_reason(&e)),
     })?;
-    std::io::Write::write_all(&mut out, &bytes).map_err(|e| msg!("picture-write-failed", file = file.as_str(), why = crate::i18n::io_reason(&e)))?;
+    if let Err(e) = write(&mut out, bytes) {
+        drop(out);
+        // the file is ours here: made new, or emptied to be replaced
+        let _ = std::fs::remove_file(path);
+        return Err(msg!("picture-write-failed", file = file.as_str(), why = crate::i18n::io_reason(&e)).into());
+    }
     Ok(())
 }
 
@@ -333,6 +344,31 @@ mod tests {
     use super::*;
     use crate::domain::{Change, Setting};
     use crate::i18n::tests::in_language;
+
+    #[test]
+    fn a_picture_that_fails_halfway_leaves_no_file_behind() {
+        let dir = std::env::temp_dir().join(format!("sonostune-picture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let half = |out: &mut std::fs::File, bytes: &[u8]| -> std::io::Result<()> {
+            std::io::Write::write_all(out, &bytes[..bytes.len() / 2])?;
+            Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
+        };
+        for replace in [false, true] {
+            let path = dir.join(format!("half-{replace}.png"));
+            let said = write_file(&path, b"not a whole picture", replace, half).unwrap_err().to_string();
+            assert!(said.contains("Could not save the picture") && said.contains("the disk is full"), "{said}");
+            assert!(!path.exists(), "a half written picture stayed (replace {replace})");
+        }
+        // a write that works leaves the whole file, and a file that is already there is left alone when it may not be replaced
+        let path = dir.join("whole.png");
+        write_file(&path, b"whole", false, |out, b| std::io::Write::write_all(out, b)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"whole");
+        let said = write_file(&path, b"other", false, half).unwrap_err().to_string();
+        assert!(said.contains("already") || said.contains("exists"), "{said}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"whole", "the file that was there stays when it may not be replaced");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_count_that_luck_gives_is_not_called_a_change() {
