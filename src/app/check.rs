@@ -199,6 +199,7 @@ fn look(survey: &dyn Survey, events: EventsFor, address: &str, reach_wait: Durat
     if control == Control::Answers {
         line.link = survey.link(address);
         line.signal = if line.link == Link::Wifi { survey.signal(address) } else { None };
+        line.battery = survey.battery(address, &about.model);
     }
     let mapped = if control == Control::Answers { survey.mapped(address, &about.unit) } else { Mapped::default() };
     Seen { unit: about.unit, satellite: pairing.satellite, partner: pairing.pair_partner, channels: mapped.channels, listed: mapped.listed, line }
@@ -442,6 +443,44 @@ Playing a file from this computer was not tried, because that makes a sound on t
     fn with_links(mut survey: FakeSurvey, links: &[(&str, Link)]) -> FakeSurvey {
         survey.links = links.iter().map(|(a, l)| (a.to_string(), *l)).collect();
         survey
+    }
+
+    #[test]
+    fn a_low_battery_that_is_not_charging_is_said_and_nothing_else_about_batteries() {
+        use crate::domain::battery::{Battery, Power, Reading};
+        let on = |percent, power| Reading::Level(Battery { percent, power });
+        let mut survey = FakeSurvey::with(vec![
+            unit("192.168.1.60", "Patio", "Sonos Move", answers()),
+            unit("192.168.1.61", "Porch", "Sonos Roam", answers()),
+            unit("192.168.1.62", "Shed", "Sonos Move 2", answers()),
+            unit("192.168.1.63", "Den", "Sonos Beam", answers()),
+            unit("192.168.1.64", "Loft", "Sonos Roam 2", answers()),
+            unit("192.168.1.65", "Deck", "Sonos Move", answers()),
+        ]);
+        survey.batteries.insert("192.168.1.60".into(), on(12, Power::OnBattery));
+        survey.batteries.insert("192.168.1.61".into(), on(12, Power::Charging));
+        survey.batteries.insert("192.168.1.62".into(), on(80, Power::OnBattery));
+        survey.batteries.insert("192.168.1.64".into(), Reading::Unreadable);
+        survey.batteries.insert("192.168.1.65".into(), on(3, Power::Unknown));
+        let r = run(&survey, &leaky_events(), Duration::from_secs(5));
+        let text = r.text();
+        assert_eq!(text.matches("Battery:").count(), 1, "only the Move at 12 percent that is not charging:\n{text}");
+        assert!(text.contains("Battery: 12 percent and not charging. Put the speaker on its charging base soon."), "{text}");
+        let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+        let s = &v["speakers"];
+        assert_eq!(s[0]["battery_low_percent"], 12);
+        for i in 1..6 {
+            assert!(s[i].get("battery_low_percent").is_none(), "speaker {i} has no low battery");
+        }
+    }
+
+    #[test]
+    fn a_speaker_that_takes_no_commands_is_not_asked_for_its_battery() {
+        use crate::domain::battery::{Battery, Power, Reading};
+        let mut survey = FakeSurvey::with(vec![unit("192.168.1.60", "Patio", "Sonos Move", FakePairing::UpnpOff)]);
+        survey.batteries.insert("192.168.1.60".into(), Reading::Level(Battery { percent: 4, power: Power::OnBattery }));
+        let text = run(&survey, &leaky_events(), Duration::from_secs(5)).text();
+        assert!(!text.contains("Battery:"), "{text}");
     }
 
     #[test]

@@ -42,6 +42,7 @@
 - **Back up the whole system and put it back.** `backup` and `restore` ([#122](https://github.com/nijkampr/sonostune/issues/122)), also on the phone's Backup page with its own file picker ([#280](https://github.com/nijkampr/sonostune/issues/280)).
 - **Share a profile.** `export` and `import` turn a profile into a short text ([#146](https://github.com/nijkampr/sonostune/issues/146)).
 - **Rules.** Rules can group rooms ([#91](https://github.com/nijkampr/sonostune/issues/91)), follow the sound format of the TV ([#123](https://github.com/nijkampr/sonostune/issues/123)) and switch the status light and the button lock ([#137](https://github.com/nijkampr/sonostune/issues/137)).
+- **Battery level for Move and Roam.** In `status`, `rooms`, the window and `check` ([#139](https://github.com/nijkampr/sonostune/issues/139)). Built from what SoCo and Home Assistant read, tested with a fake speaker only, and not tried on a real Move or Roam yet (see [Rooms](rooms.md#the-battery-of-a-move-or-a-roam)).
 - **Move the music to another room.** `move Kitchen` ([#135](https://github.com/nijkampr/sonostune/issues/135)).
 - **Check my system.** A report you can copy, and `check --watch` for speakers that drop off ([#86](https://github.com/nijkampr/sonostune/issues/86), [#140](https://github.com/nijkampr/sonostune/issues/140)).
 - **Try it without a speaker.** `--demo` and a button in the window ([#142](https://github.com/nijkampr/sonostune/issues/142)).
@@ -71,7 +72,6 @@
 - **Check on a real speaker** ([#197](https://github.com/nijkampr/sonostune/issues/197)). Much of 0.5.0 and 0.5.1 is tested against a fake speaker only: the **muted** button, `mute` and `unmute`, the check for rooms with the same name, the background service, rules that start music, the soft alarm, the sleep fade, the blind test, the sub helper in the window, a fixed volume, Spotify art and the phone's Backup page. The release notes say which.
 - **Homebrew and winget packages** ([#211](https://github.com/nijkampr/sonostune/issues/211)). This waits for a go-ahead.
 - **A small remote in the tray or menu bar, and the media keys** ([#144](https://github.com/nijkampr/sonostune/issues/144)). The icon is built (see [The small remote](tray.md)) and not tried on Windows and Linux yet. Starting it at sign-in and the media keys come next.
-- **Battery level for Move and Roam** ([#139](https://github.com/nijkampr/sonostune/issues/139)).
 - **Front left and right speakers** ([#92](https://github.com/nijkampr/sonostune/issues/92)). Research first, to see what the speaker lets us read and set.
 - **A signed Android release file** on GitHub Releases ([#42](https://github.com/nijkampr/sonostune/issues/42)), and a spike on a GameActivity build and TalkBack ([#33](https://github.com/nijkampr/sonostune/issues/33)).
 

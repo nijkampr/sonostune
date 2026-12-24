@@ -3843,6 +3843,7 @@ impl Session {
             if tv && st.night {
                 chips.insert(0, msg!("window-mode-night"));
             }
+            chips.extend(battery_chip(st));
         }
         let first = match (&track, &st) {
             (Some(t), Some(st)) if t.is_tv => {
@@ -5462,6 +5463,11 @@ pub fn on_tv_input(st: &State) -> bool {
     st.caps.tv && st.now_is_tv
 }
 
+/// The battery of a Move or a Roam as a label next to the room's status, on the computer and on the phone. None for a speaker without one.
+fn battery_chip(st: &State) -> Option<String> {
+    st.battery.words().map(|words| msg!("window-battery", words = words.as_str()))
+}
+
 /// The labels on the card: whether Trueplay is on, and whether the speaker is muted.
 fn status_words(st: &State) -> Vec<Chip> {
     let (text, colour) = match st.trueplay {
@@ -5473,6 +5479,12 @@ fn status_words(st: &State) -> Vec<Chip> {
     if st.mute {
         let grouped = !st.grouped_with.is_empty();
         out.push(Chip { text: msg!("window-muted"), colour: PAPER, tip: Some(if grouped { msg!("window-muted-tip-group") } else { msg!("window-muted-tip") }), unmute: true, grouped });
+    }
+    // only a Move or a Roam has one; a speaker without a battery shows nothing, and one that did not answer says so quietly
+    if let Some(text) = battery_chip(st) {
+        let low = st.battery.battery().is_some_and(|b| b.is_low());
+        let colour = if st.battery == crate::domain::battery::Reading::Unreadable { MUTED } else { PAPER };
+        out.push(Chip { text, colour, tip: low.then(|| msg!("window-battery-low-tip")), unmute: false, grouped: false });
     }
     out
 }
@@ -6596,6 +6608,28 @@ mod tests {
         crate::i18n::tests::in_language("xx", || {
             assert!(status_words(&st).iter().all(|c| c.text.starts_with("xx: ")));
         });
+    }
+
+    #[test]
+    fn a_battery_chip_comes_last_and_only_for_a_speaker_with_a_battery() {
+        use crate::domain::battery::{Battery, Power, Reading};
+        let mut st = State { trueplay: Trueplay::On, mute: true, ..Default::default() };
+        assert_eq!(status_words(&st).len(), 2, "no battery, no chip");
+        st.battery = Reading::Level(Battery { percent: 64, power: Power::Charging });
+        let words = status_words(&st);
+        assert_eq!(words.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["trueplay on", "muted", "battery: 64 percent, charging"]);
+        assert_eq!(words[2].tip, None);
+        st.battery = Reading::Level(Battery { percent: 9, power: Power::OnBattery });
+        let low = status_words(&st);
+        assert_eq!((low[2].text.as_str(), low[2].tip.clone()), ("battery: 9 percent, not charging", Some(msg!("window-battery-low-tip"))));
+        st.battery = Reading::Level(Battery { percent: 9, power: Power::Charging });
+        assert_eq!(status_words(&st)[2].tip, None, "low but charging is fine");
+        assert_eq!(battery_chip(&st), Some("battery: 9 percent, charging".to_string()));
+        assert_eq!(battery_chip(&State::default()), None);
+        st.battery = Reading::Unreadable;
+        let asleep = status_words(&st);
+        assert_eq!((asleep[2].text.as_str(), asleep[2].colour, asleep[2].tip.clone()), ("battery: not known right now", MUTED, None));
+        crate::i18n::tests::in_language("xx", || assert!(status_words(&st).iter().all(|c| c.text.starts_with("xx: "))));
     }
 
     #[test]
