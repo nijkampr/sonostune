@@ -305,6 +305,15 @@ cd android && ./gradlew assembleDebug
 The desktop commands (`cargo build`, `cargo test`, `cargo clippy`) in the
 repository root do not touch this folder.
 
+## The release build ([#42])
+
+`./gradlew assembleRelease` makes `app-release-unsigned.apk`: id `nl.itsrene.tune`, not debuggable, with code shrinking (R8). It is not signed on a computer; the release workflow aligns it to 16 KB pages and signs it with a key that only a tag's release can read. [docs/android-release.md](../docs/android-release.md) says how that works and what the owner sets up.
+
+- **Version.** `versionName` and `versionCode` come from the version in `Cargo.toml` through `scripts/android-release.py` (0.5.1 is code 5001), so it needs `python3` when Gradle runs. `-PsonostuneVersion=X.Y.Z` sets another version for test builds; the emulator job in `android-e2e.yml` uses it to build rising versions.
+- **Shrinking.** `app/proguard-rules.pro` keeps what Rust finds by name: the `Bridge` class (native methods and the static methods Rust calls) and `com.google.androidgamesdk.**` (the screen reader bridge reads GameActivity's `mSurfaceView`). If Rust looks up another class or method by name, add a rule; `python3 -I scripts/android-release-test.py` fails for the cases it can see.
+- **16 KB pages.** Build the library for release with `RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"`, as the workflows do. `python3 -I scripts/android-release.py check <apk>` tests the libraries in an APK, the id, the version and that it is not debuggable.
+- **Checks.** `python3 -I scripts/android-release-test.py` runs in CI; the `release-apk` job of `android-e2e.yml` builds, signs with a throwaway key, installs one build over the other on an emulator and starts the shrunk build. Not run on a pull request, only on main and by hand (`gh workflow run android-e2e.yml --ref <branch>`).
+
 ## The widget and the quick settings tile ([#40])
 
 A home screen widget and a quick settings tile for the **favourite room**, which is the room last used: the one the window keeps in the settings folder (`speaker`, next to `house`). Pick a room in the window once and both follow it. They work with the window closed.
@@ -333,6 +342,7 @@ Check on a phone (write pass or fail on [#40]):
 
 [#37]: https://github.com/nijkampr/sonostune/issues/37
 [#40]: https://github.com/nijkampr/sonostune/issues/40
+[#42]: https://github.com/nijkampr/sonostune/issues/42
 
 ## Measuring with the phone's microphone ([#38])
 

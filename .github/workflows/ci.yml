@@ -210,6 +210,8 @@ jobs:
           done
           exit 1
       - run: cargo ndk -P 26 -t arm64-v8a check --locked -p sonostune-android
+      # the version code, the 16 KB check, the release rules (scripts/android-release.py); under a second
+      - run: python3 -I scripts/android-release-test.py
 
   # known security holes in the crates we use (RustSec). Not a required check:
   # an advisory can land any day, and shouldn't block an unrelated change.

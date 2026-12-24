@@ -2,6 +2,17 @@ plugins {
     id("com.android.application")
 }
 
+// "<versionName> <versionCode>" from scripts/android-release.py, the one place that does the sum
+// (major * 1,000,000 + minor * 1,000 + patch, with a test). -PsonostuneVersion=X.Y.Z is for the test builds in CI
+// that need rising versions; a release never sets it, and the release workflow checks the APK against Cargo.toml.
+val releaseVersion: Pair<String, Int> = run {
+    val args = mutableListOf("python3", "-I", rootProject.file("../scripts/android-release.py").path, "version")
+    providers.gradleProperty("sonostuneVersion").orNull?.let { args += listOf("--from", it) }
+    val out = providers.exec { commandLine(args) }.standardOutput.asText.get().trim().split(" ")
+    if (out.size != 2) throw GradleException("scripts/android-release.py version printed something unexpected: $out")
+    Pair(out[0], out[1].toInt())
+}
+
 android {
     // the id is permanent once people install the app
     namespace = "nl.itsrene.tune"
@@ -12,8 +23,9 @@ android {
         minSdk = 26
         // 37: Android 17, with the local network permission (#43)
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.0.0-spike"
+        // from Cargo.toml, so every release installs over the one before it (see releaseVersion below)
+        versionCode = releaseVersion.second
+        versionName = releaseVersion.first
     }
 
     // lint runs in the android-spike workflow and prints to the log; it does not fail the build yet (#43)
@@ -37,6 +49,22 @@ android {
         // debug builds install next to a release build
         debug {
             applicationIdSuffix = ".debug"
+        }
+        // The release id is plain nl.itsrene.tune. This build is not signed here: the release workflow aligns it and signs it
+        // with apksigner, with a key that only that job can read. A build on a computer gives app-release-unsigned.apk.
+        release {
+            isDebuggable = false
+            // code shrinking: proguard-rules.pro keeps what Rust and the system look up by name
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // libraries stay stored in the APK and are used from it, which also keeps them aligned to 16 KB pages
+            useLegacyPackaging = false
         }
     }
 
