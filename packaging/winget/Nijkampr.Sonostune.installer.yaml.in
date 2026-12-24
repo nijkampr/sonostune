@@ -1,0 +1,20 @@
+# Made by scripts/packages.sh from a template in packaging/, for one released
+# version. Change the template, not this copy. See docs/packages.md in the
+# sonostune repository.
+# The zip holds sonostune.exe next to the README, the licence and the docs.
+# winget unpacks it and puts the "sonostune" command on the PATH.
+PackageIdentifier: Nijkampr.Sonostune
+PackageVersion: "@VERSION@"
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: sonostune.exe
+    PortableCommandAlias: sonostune
+Commands:
+  - sonostune
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/nijkampr/sonostune/releases/download/v@VERSION@/@WINDOWS_FILE@
+    InstallerSha256: "@WINDOWS_SHA256@"
+ManifestType: installer
+ManifestVersion: 1.28.0
