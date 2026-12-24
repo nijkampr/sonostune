@@ -870,30 +870,43 @@ pub(super) fn transport_sized(ui: &mut egui::Ui, t: &Transport, (side, main, gap
     if icon_button(ui, pos2(mid + step, cy), side, &msg!("window-strip-next"), Icon::Next, false, enabled && t.next) {
         r.next = true;
     }
-    if let Some(modes) = &t.modes {
-        // shuffle at the left of the row and repeat at the right when the column is wide enough; else a row of their own under it
-        let (left, right, cy) = if modes_beside(width, step, side) {
-            (pos2(mid - step - side - MODE_GAP, cy), pos2(mid + step + side + MODE_GAP, cy), cy)
-        } else {
-            ui.add_space(4.0);
-            let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
-            let at = row.center().y;
-            let off = side / 2.0 + MODE_GAP;
-            (pos2(mid - off, at), pos2(mid + off, at), at)
-        };
-        let _ = cy;
-        use crate::domain::playmode::Change;
-        let known = modes.shuffle.is_some() && modes.repeat.is_some();
-        let on = modes.shuffle.unwrap_or(false);
-        let tip = if known { msg!("window-shuffle-tip", state = if on { "is-on" } else { "is-off" }) } else { msg!("window-modes-odd") };
-        if mode_button(ui, left, side, "shuffle", &msg!("window-shuffle"), &tip, ModeIcon::Shuffle, on, enabled && known) {
-            r.mode = Some(Change::Shuffle(!on));
-        }
-        let repeat = modes.repeat.unwrap_or_default();
-        let tip = if known { msg!("window-repeat-tip", repeat = repeat.word()) } else { msg!("window-modes-odd") };
-        if mode_button(ui, right, side, "repeat", &msg!("window-repeat"), &tip, ModeIcon::Repeat(repeat), repeat != crate::domain::playmode::Repeat::Off, enabled && known) {
-            r.mode = Some(Change::Repeat(repeat.next()));
-        }
+    if t.modes.is_some() && modes_beside(width, step, side) {
+        let off = step + side / 2.0 + MODE_GAP + mode_side(side) / 2.0;
+        draw_modes(ui, t, (pos2(mid - off, cy), pos2(mid + off, cy)), side, r);
+    }
+}
+
+/// Shuffle and repeat in a row of their own, for a column too narrow to hold them at the ends of the transport (the largest text on a small
+/// phone). It comes after the volume, so pause and the volume stay in view; the page scrolls to it.
+pub(super) fn modes_below(ui: &mut egui::Ui, t: &Transport, (side, main, gap): (f32, f32, f32), r: &mut Reply) {
+    let width = ui.available_width();
+    let step = main / 2.0 + gap + side / 2.0;
+    if t.modes.is_none() || modes_beside(width, step, side) {
+        return;
+    }
+    let m = mode_side(side);
+    ui.add_space(4.0);
+    let (row, _) = ui.allocate_exact_size(vec2(width, m.max(side)), Sense::hover());
+    let off = m / 2.0 + MODE_GAP;
+    draw_modes(ui, t, (pos2(row.center().x - off, row.center().y), pos2(row.center().x + off, row.center().y)), side, r);
+}
+
+/// The two buttons, shuffle at `left` and repeat at `right` (their centres).
+fn draw_modes(ui: &mut egui::Ui, t: &Transport, (left, right): (egui::Pos2, egui::Pos2), side: f32, r: &mut Reply) {
+    let Some(modes) = &t.modes else { return };
+    let enabled = ui.is_enabled();
+    let m = mode_side(side);
+    use crate::domain::playmode::Change;
+    let known = modes.shuffle.is_some() && modes.repeat.is_some();
+    let on = modes.shuffle.unwrap_or(false);
+    let tip = if known { msg!("window-shuffle-tip", state = if on { "is-on" } else { "is-off" }) } else { msg!("window-modes-odd") };
+    if mode_button(ui, left, (m, side, -1.0), "shuffle", &msg!("window-shuffle"), &tip, ModeIcon::Shuffle, on, enabled && known) {
+        r.mode = Some(Change::Shuffle(!on));
+    }
+    let repeat = modes.repeat.unwrap_or_default();
+    let tip = if known { msg!("window-repeat-tip", repeat = repeat.word()) } else { msg!("window-modes-odd") };
+    if mode_button(ui, right, (m, side, 1.0), "repeat", &msg!("window-repeat"), &tip, ModeIcon::Repeat(repeat), repeat != crate::domain::playmode::Repeat::Off, enabled && known) {
+        r.mode = Some(Change::Repeat(repeat.next()));
     }
 }
 
@@ -902,7 +915,17 @@ const MODE_GAP: f32 = 8.0;
 
 /// Do shuffle and repeat fit at the two ends of the transport's row? `step` is how far previous and next are from the middle.
 pub(super) fn modes_beside(width: f32, step: f32, side: f32) -> bool {
-    width >= 2.0 * (step + 1.5 * side + MODE_GAP)
+    width >= 2.0 * (step + side / 2.0 + MODE_GAP + mode_side(side))
+}
+
+/// How wide the transport's row is: previous, play or pause and next, and shuffle and repeat at its ends when there are any.
+pub(super) fn transport_width((side, main, gap): (f32, f32, f32), modes: bool) -> f32 {
+    2.0 * side + main + 2.0 * gap + if modes { 2.0 * (MODE_GAP + mode_side(side)) } else { 0.0 }
+}
+
+/// The side of a shuffle or repeat button: as large as previous and next, but not over 40 points, so that they stay beside the transport.
+fn mode_side(side: f32) -> f32 {
+    side.min(40.0)
 }
 
 #[derive(Clone, Copy)]
@@ -915,10 +938,13 @@ enum ModeIcon {
 /// loop. Shuffle is a switch for a screen reader (its name and whether it is on); repeat is a button whose name says where it is and what a
 /// press does. `tip` is that sentence.
 #[allow(clippy::too_many_arguments)]
-fn mode_button(ui: &mut egui::Ui, centre: egui::Pos2, side: f32, key: &str, name: &str, tip: &str, kind: ModeIcon, on: bool, enabled: bool) -> bool {
+fn mode_button(ui: &mut egui::Ui, centre: egui::Pos2, (side, touch, outward): (f32, f32, f32), key: &str, name: &str, tip: &str, kind: ModeIcon, on: bool, enabled: bool) -> bool {
     let rect = Rect::from_center_size(centre, vec2(side, side));
+    // the tap area is as large as a touch target: the button grows it away from the transport, up and down
+    let reach = vec2(touch, touch).max(rect.size());
+    let hit = Rect::from_center_size(rect.center() + vec2(outward * (reach.x - side) / 2.0, 0.0), reach);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let r = ui.interact(rect, ui.make_persistent_id(("player-mode", key)), sense);
+    let r = ui.interact(hit, ui.make_persistent_id(("player-mode", key)), sense);
     let (fill, edge, ink) = match (enabled, on) {
         (false, _) => (INK, DIM, MUTED),
         (true, true) => (ACCENT, ACCENT, INK),
@@ -980,7 +1006,12 @@ pub(super) fn volume_block(ui: &mut egui::Ui, m: &Model, size: phone_widgets::Si
             let mut unmute = false;
             let button = shown_muted.then_some((spoken.as_str(), &mut unmute));
             let mut mute = false;
-            let spoken_mute = if muted { spoken.clone() } else if v.grouped { msg!("window-mute-name-group") } else { msg!("window-mute-name") };
+            let spoken_mute = match (muted, v.grouped) {
+                (true, true) => msg!("window-mute-button-on-group"),
+                (true, false) => msg!("window-mute-button-on"),
+                (false, true) => msg!("window-mute-name-group"),
+                (false, false) => msg!("window-mute-name"),
+            };
             let mute_button = (!gone && m.look != Look::Loading).then_some(phone_widgets::MuteButton { spoken: &spoken_mute, muted, tapped: &mut mute });
             let (changed, step) = phone_widgets::slider_stepping_sized(ui, &v.name, &mut value, 0, 100, &show, size, button, mute_button);
             r.unmute = unmute;
@@ -1098,6 +1129,9 @@ pub(super) fn show_in(ui: &mut egui::Ui, m: &Model, env: Env, geo: Geo) -> Reply
             }
             volume_block(ui, m, geo.size, &mut r);
             controls.1 = ui.cursor().top();
+            if let Some(t) = &m.transport {
+                modes_below(ui, t, geo.transport[compact as usize], &mut r);
+            }
             // where the page's first screenful ends must not be in the middle of a row: the space above the rows is what puts it between two
             let pad_key = egui::Id::NULL.with("player-fold-pad");
             let was: f32 = ui.data(|d| d.get_temp(pad_key)).unwrap_or(0.0);

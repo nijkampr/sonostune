@@ -249,7 +249,7 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
         // short and sideways: the transport stands at the right of the title, and the volume and the progress side by side under it
         let tight = geo.tight && m.transport.is_some();
         let (side_w, main_w, gap) = geo.transport[compact as usize];
-        let transport_w = 2.0 * side_w + main_w + 2.0 * gap;
+        let transport_w = pp::transport_width((side_w, main_w, gap), m.transport.as_ref().is_some_and(|t| t.modes.is_some()));
         // the text goes first: the cover is as tall as it turns out to be
         let side = if compact { geo.strip_cover.1 } else { geo.strip_cover.0 };
         let text_left = left + side + 16.0;
@@ -340,6 +340,9 @@ pub(super) fn strip(ui: &mut egui::Ui, m: &pp::Model, env: pp::Env, geo: pp::Geo
                     ui.add_space(8.0);
                 }
                 pp::volume_block(ui, m, geo.size, &mut r);
+                if let Some(t) = &m.transport {
+                    pp::modes_below(ui, t, geo.transport[compact as usize], &mut r);
+                }
             }
             if let Some(p) = m.progress.as_ref().filter(|_| geo.progress_last && !tight) {
                 ui.add_space(8.0);

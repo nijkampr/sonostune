@@ -5697,6 +5697,10 @@ window-crossfade-tip = xx: Fades one track into the next.
 window-mute-name = xx: Turn the sound off
 # The same, for a room that plays in a group: the button turns the sound off in every room of the group.
 window-mute-name-group = xx: Turn the sound off in every room of the group
+# The name a screen reader says for the same button while the room is muted: it says where things are and what a press does.
+window-mute-button-on = xx: The sound is off. Press to turn it on.
+# The same, for a room that plays in a group.
+window-mute-button-on-group = xx: The sound is off in every room of the group. Press to turn it on.
 
 # --- the menu after a long press in a text box on a phone
 window-text-cut = xx: Cut

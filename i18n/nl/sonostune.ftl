@@ -5779,6 +5779,10 @@ window-crossfade-tip = Laat een nummer overlopen in het volgende.
 window-mute-name = Zet het geluid uit
 # The same, for a room that plays in a group: the button turns the sound off in every room of the group.
 window-mute-name-group = Zet het geluid uit in alle kamers van de groep
+# The name a screen reader says for the same button while the room is muted: it says where things are and what a press does.
+window-mute-button-on = Het geluid staat uit. Druk om het aan te zetten.
+# The same, for a room that plays in a group.
+window-mute-button-on-group = Het geluid staat uit in alle kamers van de groep. Druk om het aan te zetten.
 
 # --- the menu after a long press in a text box on a phone
 window-text-cut = Knippen

@@ -2260,6 +2260,7 @@ impl Session {
     /// The window has read the room as muted or not (tests).
     #[cfg(test)]
     pub(super) fn pretend_muted(&mut self, on: bool) {
+        self.mute_hold = None;
         if let Some(st) = self.state.as_mut() {
             st.mute = on;
         }
