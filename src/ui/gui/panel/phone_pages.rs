@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::domain::auto::Rule;
+use crate::ui::gui::expert::Extra;
 
 /// The line above More while the speaker is gone: a note like the others, muted.
 fn more_lost_note(ui: &mut egui::Ui) {
@@ -29,15 +30,20 @@ impl Session {
         // Favourites is left out only in the demo, which has none; Automatic profiles is always there, its page says what they are for
         // (a picture of a real phone, `phone`, shows them too)
         let demo = crate::adapters::demo::active() && !self.looks.iter().any(|l| l == "phone");
-        let offer = phone::Offer { favourites: !demo, automatic: true, measure: cfg!(feature = "measure"), language: !demo, backup: !demo && (crate::app::phone_backup::phone().is_some() || crate::adapters::demo::active()) };
+        let offer = phone::Offer { favourites: !demo, automatic: true, measure: cfg!(feature = "measure") && self.shows(Extra::Measure), language: !demo, backup: !demo && (crate::app::phone_backup::phone().is_some() || crate::adapters::demo::active()) };
         let facts = self.more_facts();
         // the speaker is gone: the line above the page says so (`window-lost`); this one says that the dimmed rows come back with it
         if self.lost.is_some() {
             more_lost_note(ui);
             ui.add_space(8.0);
         }
-        if let Some(screen) = super::super::phone_more::list(ui, offer, &facts, self.lost.is_none()) {
+        let help = self.expert_help(true);
+        let (opened, pressed) = super::super::phone_more::list_with_switch(ui, offer, &facts, self.lost.is_none(), &[], Some((self.expert, &help)));
+        if let Some(screen) = opened {
             self.nav.open(screen);
+        }
+        if pressed {
+            self.set_expert(ui.ctx(), !self.expert);
         }
     }
 

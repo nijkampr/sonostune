@@ -575,7 +575,11 @@ window-queue-remove-question = Take { $track } out of the queue?
 window-phone-queue-empty = The queue is empty.
 window-phone-queue-empty-hint = Add songs in the Sonos app.
 # The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
-window-queue-empty-hint-desk = Add songs from More: play a folder or add a folder to the queue. Or add them in the Sonos app.
+# { $expert } is a key the program picks: is-on or is-off, for the switch "Expert settings". Keep the keys.
+window-queue-empty-hint-desk = { $expert ->
+    [is-on] Add songs from More: play a folder or add a folder to the queue. Or add them in the Sonos app.
+   *[is-off] Add songs in the Sonos app. To play your own files, turn on Expert settings under More.
+}
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Reads the queue from the speaker again.
@@ -1139,10 +1143,17 @@ auto-rule-exists = That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = Added rule { $number }: { $rule }. Rules are tried in this order, and the first that fits wins.
 auto-times-both = Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
-auto-pick-profile = Pick a profile for the rule first, or choose 'no profile' to set only the status light or the button lock.
+# { $options } is the label of the row in the window that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-pick-profile = { $more ->
+    [is-on] Pick a profile for the rule first, or choose 'no profile' and set something under '{ $options }'.
+   *[is-off] Pick a profile for the rule first.
+}
 auto-pick-room = Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
-# { $checkbox } is the label of the box in the window.
-auto-keep-needs-regroup = A rule with no profile has to do something else. Set the status light or the buttons, tick '{ $checkbox }' for a TV rule, or pick a profile.
+# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule. { $more } is a key the program picks: keep the keys (is-on when the form has that row, is-off when it has none).
+auto-keep-needs-regroup = { $more ->
+    [is-on] A rule with no profile has to do something else. Pick a profile, tick '{ $checkbox }' for a TV rule, or set something under '{ $options }'.
+   *[is-off] A rule with no profile has to do something else. Pick a profile or tick '{ $checkbox }' for a TV rule.
+}
 # { $service } is a command to type: keep it exactly as it is.
 auto-switch-on = Automatic profiles are on. The rules switch the sound while sonostune is open. To keep them going without a window, install the background service with { $service }.
 auto-switch-off = Automatic profiles are off. If a rule had switched the sound, it is put back.
@@ -3416,7 +3427,7 @@ check-pair-sub = Has a sub.
 check-pair-surrounds = Has surround speakers.
 # { $rooms } is the names of the other rooms in the same group, for example "Kitchen and Den".
 check-pair-group = Plays together with { $rooms }.
-check-file-server = Playing a file from this computer was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.
+check-file-server = Playing a file from this computer was not tried, because that makes a sound on the speaker. To try it on the command line, run { $command } when you are ready for the noise.
 check-tried-heading = What we tried:
 check-tried-search = We asked every device on the network which ones are Sonos speakers, and listened for 3 seconds.
 # { $count } is how many network connections of this computer we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
@@ -4229,6 +4240,9 @@ mic-phone-named = { $what } ({ $product })
 
 # Shown in the demo window where the favourites and the music servers would be.
 window-demo-no-music = Favourites and music servers are not in the demo. Your own speaker has them.
+
+# Shown in the demo window where the favourites would be, while the switch "Expert settings" is off (the music servers are not there then).
+window-demo-no-favourites = Favourites are not in the demo. Your own speaker has them.
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
@@ -5291,6 +5305,28 @@ window-phone-group-app = this app
 
 window-phone-group-measure = measure
 
+# The switch at the end of the list in More that shows the extra features. Off until a person turns it on. Short: it is a label.
+window-expert-title = Expert settings
+
+# The line under the switch "Expert settings": what the switch brings up on this device. { $parts } is the list of those parts, already joined, each one a message of its own.
+window-expert-help = Shown when this is on: { $parts }.
+
+# Three or more parts joined, with the comma before "and". { $rest } is the parts before the last one, already joined.
+window-expert-list-last = { $rest }, and { $last }
+
+# The parts the switch "Expert settings" brings up. Each one is an action that finishes the line under the switch, and is joined with the others.
+window-expert-item-measure = measuring the room
+window-expert-item-play-files = playing a file, a folder or a link
+window-expert-item-play-link = playing a link
+window-expert-item-music = using the music server
+window-expert-item-share = sharing a profile
+window-expert-item-nfc = writing a profile to an NFC tag
+window-expert-item-light = setting the status light in a rule
+window-expert-item-lock = setting the button lock in a rule
+
+# The title over the box where a person pastes a profile that somebody sent them. It stays with the switch "Expert settings" off.
+window-import-title = Use a profile somebody sent you
+
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
 window-phone-more-alarms-on = { $count ->
     [0] All off
@@ -5434,7 +5470,7 @@ window-phone-replace-question = { $notice } Play { $title } now?
 auto-rule-changed = That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.
 
 # The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
-check-file-server-phone = Playing a file from this phone was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.
+check-file-server-phone = Playing a file from this phone was not tried, because that makes a sound on the speaker.
 # { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
 check-tried-sources-phone = { $count ->
     [one] We asked from { $count } network connection on this phone: { $sources }.

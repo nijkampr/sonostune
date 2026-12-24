@@ -380,7 +380,7 @@ impl Report {
         }
         out.push(String::new());
         out.push(match self.device {
-            Device::Computer => msg!("check-file-server"),
+            Device::Computer => msg!("check-file-server", command = "sonostune play song.mp3"),
             Device::Phone => msg!("check-file-server-phone"),
         });
         if let Some(t) = &self.tried {
