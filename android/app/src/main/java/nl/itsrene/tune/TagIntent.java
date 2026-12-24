@@ -25,6 +25,23 @@ final class TagIntent {
     }
 
     /**
+     * Whether a tag with no NDEF message at all is empty, as far as we can tell: the pages that formatting writes over (the capability page and the
+     * start of the data) were read and every byte is zero. Nothing read, or anything but zero, is somebody's data. A tag that can't be read at
+     * all (a MIFARE Classic card keeps its blocks behind keys we don't have) is never called blank, so it is never formatted.
+     */
+    static boolean blankPages(byte[] pages) {
+        if (pages == null || pages.length == 0) {
+            return false;
+        }
+        for (byte b : pages) {
+            if (b != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * The link on the tag, or null when this is not a tag of ours. {@code uris} are the links of the tag's first message's records,
      * in order, with null for a record that is not a link; only the first record is read (the app record that opens the app comes last).
      */

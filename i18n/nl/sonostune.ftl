@@ -4915,7 +4915,7 @@ window-tag-cancel = annuleren
 # Said when the room's name or the profile's name is too long to put on a tag.
 window-tag-name-too-long = Die kamer- of profielnaam is te lang voor een tag. Gebruik een kortere naam en probeer het opnieuw.
 # Said when the tag already holds something that is not from sonostune. Nothing was written.
-window-tag-occupied = Op die tag staat al iets anders, dus er is niets geschreven. Gebruik een lege tag, of een die je met sonostune hebt geschreven.
+window-tag-occupied = Op die tag staat iets anders, of sonostune kan niet zien dat hij leeg is, dus er is niets geschreven. Gebruik een lege NTAG, of een tag die je met sonostune hebt geschreven.
 
 # Soft alarms (src/app/soft.rs) and the sleep timer with a fade (src/app/sleep.rs).
 # { $length } and { $time } are times, made by the sleep-left messages.
