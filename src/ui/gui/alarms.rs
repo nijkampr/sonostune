@@ -568,7 +568,7 @@ fn also_in(r: &alarms::Row) -> Option<String> {
 
 impl Drop for Alarms {
     fn drop(&mut self) {
-        // not `end_climb`: that joins, and a room switch must not freeze the window while the speaker is out of reach (#25)
+        // not `end_climb`: that joins, and a room switch must not freeze the window while the speaker is out of reach
         if let Some(mut c) = self.climb.take() {
             c.release();
         }
@@ -1288,7 +1288,7 @@ mod tests {
         a.end_climb();
     }
 
-    /// #25: a room switch drops the alarms; a climb that waits for a speaker that does not answer must not hold the window.
+    /// A room switch drops the alarms; a climb that waits for a speaker that does not answer must not hold the window.
     #[test]
     fn dropping_the_alarms_does_not_wait_for_a_climb_that_is_stuck_on_the_speaker() {
         let sp: Arc<dyn Device> = Arc::new(crate::app::fakes::FakeSpeaker::new());

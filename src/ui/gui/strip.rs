@@ -153,7 +153,7 @@ impl Strip {
 
 impl Drop for Strip {
     fn drop(&mut self) {
-        // not `end_fade`: that joins, and a room switch must not freeze the window while the speaker is out of reach (#25)
+        // not `end_fade`: that joins, and a room switch must not freeze the window while the speaker is out of reach
         if let Some(f) = self.fade.take() {
             f.release();
         }

@@ -5145,7 +5145,7 @@ impl Session {
         }
     }
 
-    /// A question about replacing the queue comes in. One that is open stays; the new one is not asked, and the status line says so (#26).
+    /// A question about replacing the queue comes in. One that is open stays; the new one is not asked, and the status line says so.
     fn offer_replace(&mut self, ask: QueueAsk) {
         if keep_first(&mut self.asking, ask) {
             self.status = Some(Status::action(Err(msg!("window-question-open"))));
@@ -6488,7 +6488,7 @@ mod tests {
         assert!(check_by_hand(Waiting::Measuring).contains("the sound settings") && check_by_hand(Waiting::Sound).contains("bass") && check_by_hand(Waiting::Restoring).contains("backup"));
     }
 
-    /// #24: leaving a room while a measurement or a blind test runs stops it and lets it put the speaker back; the window does not wait.
+    /// Leaving a room while a measurement or a blind test runs stops it and lets it put the speaker back; the window does not wait.
     #[cfg(feature = "measure")]
     #[test]
     fn leaving_a_room_stops_a_running_measurement_and_waits_for_the_put_back_only_at_the_end() {
@@ -6512,7 +6512,7 @@ mod tests {
         assert!(!last_loop_pending(), "the speaker is back");
     }
 
-    /// #26: a second question does not replace the first one without a word.
+    /// A second question does not replace the first one without a word.
     #[test]
     fn a_second_question_leaves_the_first_open_and_says_so() {
         let mut open = Some(1);
