@@ -1143,10 +1143,11 @@ auto-rule-exists = That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = Added rule { $number }: { $rule }. Rules are tried in this order, and the first that fits wins.
 auto-times-both = Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
-auto-pick-profile = Pick a profile for the rule first, or choose 'no profile' and set something else in the rule.
+# { $options } is the label of the row in the window that holds the rare choices of a rule.
+auto-pick-profile = Pick a profile for the rule first, or choose 'no profile' and set something under '{ $options }'.
 auto-pick-room = Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
-# { $checkbox } is the label of the box in the window.
-auto-keep-needs-regroup = A rule with no profile has to do something else. Pick a profile, tick '{ $checkbox }' for a TV rule, or set a volume ceiling.
+# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule.
+auto-keep-needs-regroup = A rule with no profile has to do something else. Pick a profile, tick '{ $checkbox }' for a TV rule, or set something under '{ $options }'.
 # { $service } is a command to type: keep it exactly as it is.
 auto-switch-on = Automatic profiles are on. The rules switch the sound while sonostune is open. To keep them going without a window, install the background service with { $service }.
 auto-switch-off = Automatic profiles are off. If a rule had switched the sound, it is put back.
@@ -5301,12 +5302,25 @@ window-phone-group-measure = measure
 # The switch at the end of the list in More that shows the extra features. Off until a person turns it on. Short: it is a label.
 window-expert-title = Expert settings
 
-# The line under the switch "Expert settings": what it shows. { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
-window-expert-help = { $device ->
-    [computer] Shows measuring the room, playing a file, a folder or a link, the music server, sharing a profile, and the status light and button lock in a rule.
-    [tablet] Shows measuring the room, playing a link, the music server, sharing a profile, writing a profile to an NFC tag, and the status light and button lock in a rule.
-   *[phone] Shows measuring the room, sharing a profile, writing a profile to an NFC tag, and the status light and button lock in a rule.
-}
+# The line under the switch "Expert settings": what the switch brings up on this device. { $parts } is the list of those parts, already joined, each one a message of its own.
+window-expert-help = Extra parts: { $parts }.
+
+# Three or more parts joined, with the comma before "and". { $rest } is the parts before the last one, already joined.
+window-expert-list-last = { $rest }, and { $last }
+
+# The parts the switch "Expert settings" brings up. Each one finishes the sentence "Extra parts: ..." and is joined with the others.
+window-expert-item-measure = measure the room
+window-expert-item-play-files = play a file, a folder or a link
+window-expert-item-play-link = play a link
+window-expert-item-music = the music server
+window-expert-item-share = share a profile
+window-expert-item-nfc = write a profile to an NFC tag
+window-expert-item-rule = the status light and button lock in a rule
+window-expert-item-light = the status light in a rule
+window-expert-item-lock = the button lock in a rule
+
+# The title over the box where a person pastes a profile that somebody sent them. It stays with the switch "Expert settings" off.
+window-import-title = Use a profile somebody sent you
 
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
 window-phone-more-alarms-on = { $count ->

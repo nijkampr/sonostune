@@ -1550,9 +1550,9 @@ pub fn add_rule_from_form_with_music(store: &dyn Store, trigger: Trigger, from: 
     let mut words = vec![trigger.word()];
     words.extend(window.as_deref());
     match what {
-        Choice::Profile(p) if p.trim().is_empty() => return Err(msg!("auto-pick-profile").into()),
+        Choice::Profile(p) if p.trim().is_empty() => return Err(msg!("auto-pick-profile", options = msg!("window-auto-more")).into()),
         Choice::Join(r) | Choice::Lead(r) if r.trim().is_empty() => return Err(msg!("auto-pick-room").into()),
-        Choice::Nothing if !regroup && switches == Switches::default() && music.favourite.trim().is_empty() && music.ceiling.trim().is_empty() => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
+        Choice::Nothing if !regroup && switches == Switches::default() && music.favourite.trim().is_empty() && music.ceiling.trim().is_empty() => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup"), options = msg!("window-auto-more")).into()),
         Choice::Nothing => {}
         Choice::Profile(p) => words.push(p.trim()),
         Choice::Join(r) => words.extend(["+join", r.trim()]),

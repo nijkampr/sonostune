@@ -6389,7 +6389,8 @@ mod desk {
     // ---- the switch "Expert settings" (#269)
 
     /// The layouts the switch is checked in: the phone's screens, the computer's window and a tablet (the computer's window, touch, controls 48 high).
-    const LAYOUTS: [(&str, (f32, f32, f32), bool); 3] = [("phone", (400.0, 1400.0, 1.0), false), ("computer", (1000.0, 1800.0, 1.0), false), ("tablet", (800.0, 1800.0, 1.0), true)];
+    /// The phone shell at its own width, the same shell in a narrow window (a computer's, under 600 points), the computer's window and a tablet.
+    const LAYOUTS: [(&str, (f32, f32, f32), bool); 4] = [("phone", (400.0, 2400.0, 1.0), false), ("narrow", (500.0, 2400.0, 1.0), false), ("computer", (1000.0, 1800.0, 1.0), false), ("tablet", (800.0, 1800.0, 1.0), true)];
 
     /// A room that is not the demo (the demo has no history, language or backup, and says so), read, with the switch as given.
     fn app_with_switch(ctx: &egui::Context, on: bool) -> super::super::App {
@@ -6400,24 +6401,34 @@ mod desk {
     }
 
     fn open_more(app: &mut super::super::App, layout: &str) {
-        if layout == "phone" {
+        if is_phone(layout) {
             session_of(app).open_screen(Screen::More);
         } else {
             session_of(app).open_tab(Tab::More);
         }
     }
 
+    /// The layouts that are the phone's screens, one at a time (the computer's window and the tablet have the tabs).
+    fn is_phone(layout: &str) -> bool {
+        layout == "phone" || layout == "narrow"
+    }
+
     fn says(frame: &narrow::Frame, word: &str) -> bool {
         text_without_the_help(frame).contains(&word.to_lowercase())
     }
 
-    /// The text of a frame in lower case, without the help line under the switch: that line names what the switch shows, by design.
+    /// The text of a frame in lower case, without the help line under the switch: that line names what the switch brings up, by design.
     fn text_without_the_help(frame: &narrow::Frame) -> String {
-        let mut text = frame.text.to_lowercase();
-        for device in ["phone", "tablet", "computer"] {
-            text = text.replace(&msg!("window-expert-help", device = device).to_lowercase(), "");
+        let text = frame.text.to_lowercase();
+        // from the words that start the line to the full stop that ends it (the parts have none inside)
+        let start = msg!("window-expert-help", parts = "").split(':').next().unwrap_or_default().to_lowercase();
+        match text.find(&start) {
+            Some(at) => match text[at..].find('.') {
+                Some(end) => format!("{}{}", &text[..at], &text[at + end + 1..]),
+                None => text[..at].to_string(),
+            },
+            None => text,
         }
-        text
     }
 
     /// Where the words are on the page, from the top (the first place that has exactly them).
@@ -6431,7 +6442,7 @@ mod desk {
         if cfg!(feature = "measure") {
             words.push(Screen::Measure.title());
         }
-        if layout != "phone" {
+        if !is_phone(layout) {
             words.extend([msg!("window-more-play"), msg!("window-play-link"), msg!("window-queue-add-folder"), msg!("window-section-music")]);
         }
         words
@@ -6465,27 +6476,35 @@ mod desk {
                                 }
                             }
                             // the version check is not behind it
-                            if layout != "phone" && !says(&frame, &msg!("window-more-version")) {
+                            if !is_phone(layout) && !says(&frame, &msg!("window-more-version")) {
                                 problems.push(format!("{what}: no version check"));
                             }
-                            // the switch is the last row of the list: under every page of the list, over what the computer adds under it
+                            // the switch is right after This app: under the pages of the list, and over everything it brings up (so it does not move
+                            // when it is turned)
                             let at = |name: &str| y_of(&frame, name);
                             let switch = at(&msg!("window-expert-title"));
-                            let mut above = vec![Screen::Say.title(), Screen::Check.title()];
-                            if cfg!(feature = "measure") && on {
-                                above.push(Screen::Measure.title());
-                            }
-                            for row in above {
+                            for row in [Screen::Say.title(), Screen::Check.title()] {
                                 if !matches!((at(&row), switch), (Some(r), Some(s)) if r < s) {
                                     problems.push(format!("{what}: the switch is not under {row:?}: {:?} {switch:?}", at(&row)));
                                 }
                             }
-                            if layout != "phone" && on && !matches!((switch, at(&msg!("window-more-play"))), (Some(s), Some(p)) if s < p) {
-                                problems.push(format!("{what}: the buttons that play are not under the switch"));
+                            if on {
+                                let mut below = Vec::new();
+                                if cfg!(feature = "measure") {
+                                    below.push(Screen::Measure.title());
+                                }
+                                if !is_phone(layout) {
+                                    below.extend([msg!("window-more-play"), msg!("window-section-music"), msg!("window-more-version")]);
+                                }
+                                for row in below {
+                                    if !matches!((switch, at(&row)), (Some(s), Some(r)) if s < r) {
+                                        problems.push(format!("{what}: {row:?} is not under the switch: {switch:?} {:?}", at(&row)));
+                                    }
+                                }
                             }
-                            // one help line under it that says what it shows, for this kind of device
-                            let help = msg!("window-expert-help", device = super::super::expert::device_key(layout == "phone"));
-                            if !frame.text.to_lowercase().contains(&help.to_lowercase()) {
+                            // one help line under it, in the reading type, for what this layout brings up
+                            let help = session_of(&mut app).expert_help(is_phone(layout));
+                            if !frame.text.contains(&help) {
                                 problems.push(format!("{what}: no help line {help:?}"));
                             }
                         }
@@ -6581,7 +6600,7 @@ mod desk {
                             }
                         }
                         // songs being shared: the label and Stop sharing are on the More tab (the phone has no way to share songs)
-                        if layout != "phone" {
+                        if !is_phone(layout) {
                             let ctx = egui::Context::default();
                             let mut app = app_with_switch(&ctx, false);
                             open_more(&mut app, layout);
@@ -6603,7 +6622,7 @@ mod desk {
                         let ctx = egui::Context::default();
                         let mut app = app_with_switch(&ctx, false);
                         session_of(&mut app).pretend_rules(&[&["any", "22:00-07:00", "+light", "off", "+lock", "on"]]);
-                        if layout == "phone" {
+                        if is_phone(layout) {
                             session_of(&mut app).open_screen(Screen::Automatic);
                         } else {
                             session_of(&mut app).open_tab(Tab::Automatic);
@@ -6736,6 +6755,175 @@ mod desk {
                     }
                 });
             }
+        });
+    }
+
+    fn open_sound(app: &mut super::super::App, layout: &str) {
+        if is_phone(layout) {
+            session_of(app).open_screen(Screen::Sound);
+        } else {
+            session_of(app).open_tab(Tab::Sound);
+        }
+    }
+
+    fn word_at(frame: &narrow::Frame, text: &str) -> Option<egui::Pos2> {
+        frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(text)).map(|(r, _)| r.center())
+    }
+
+    /// The switch stays where it is when it is pressed, in every layout and both languages: what it brings up is under it, so a finger on it
+    /// is still on it.
+    #[test]
+    fn the_switch_does_not_move_when_it_is_pressed_in_any_layout() {
+        in_a_copy_of_the_program("desk::the_switch_does_not_move_when_it_is_pressed_in_any_layout", || {
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (layout, size, touch) in LAYOUTS {
+                        super::super::phone::set_touch_picture(touch);
+                        let (window, points) = window_for(size);
+                        let ctx = egui::Context::default();
+                        let mut app = app_with_switch(&ctx, false);
+                        open_more(&mut app, layout);
+                        let title = msg!("window-expert-title");
+                        let mut frame = draw(&window, &mut app, points, vec![]);
+                        let first = word_at(&frame, &title).expect("the switch");
+                        let version = msg!("window-more-version");
+                        if !is_phone(layout) && !says(&frame, &version) {
+                            problems.push(format!("{language} {layout}: no version check with the switch off"));
+                        }
+                        // a press at its row turns it on, then off again: each time the switch is where it was
+                        for on in [true, false, true] {
+                            let at = egui::pos2(points.0 - 60.0, first.y);
+                            tap_at(&window, &mut app, points, at);
+                            frame = draw(&window, &mut app, points, vec![]);
+                            if session_of(&mut app).expert() != on {
+                                problems.push(format!("{language} {layout}: the press did not turn it {}", if on { "on" } else { "off" }));
+                            }
+                            match word_at(&frame, &title) {
+                                Some(now) if (now.y - first.y).abs() < 0.5 => {}
+                                now => problems.push(format!("{language} {layout}: the switch moved from {first:?} to {now:?} (on: {on})")),
+                            }
+                            if !is_phone(layout) && !says(&frame, &version) {
+                                problems.push(format!("{language} {layout}: no version check (on: {on})"));
+                            }
+                        }
+                    }
+                });
+            }
+            super::super::phone::set_touch_picture(false);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The line under the switch names exactly what this layout brings up (this build, this speaker): each part it names is drawn, and each
+    /// part that is drawn only with the switch on is named.
+    #[test]
+    fn the_line_under_the_switch_names_exactly_what_the_layout_brings_up() {
+        in_a_copy_of_the_program("desk::the_line_under_the_switch_names_exactly_what_the_layout_brings_up", || {
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (layout, size, touch) in LAYOUTS {
+                        super::super::phone::set_touch_picture(touch);
+                        let (window, points) = window_for(size);
+                        let ctx = egui::Context::default();
+                        let mut app = app_with_switch(&ctx, true);
+                        session_of(&mut app).pretend_state(|st| {
+                            st.light = Some(true);
+                            st.lock = Some(false);
+                        });
+                        // More, Sound and Automatic as this layout draws them, with the switch on and then off
+                        let pages = |on: bool, app: &mut super::super::App| -> Vec<narrow::Frame> {
+                            session_of(app).pretend_expert(on);
+                            let mut frames = Vec::new();
+                            for page in 0..3 {
+                                match page {
+                                    0 => open_more(app, layout),
+                                    1 => open_sound(app, layout),
+                                    _ => {
+                                        if is_phone(layout) {
+                                            session_of(app).open_screen(Screen::Automatic);
+                                        } else {
+                                            session_of(app).open_tab(Tab::Automatic);
+                                        }
+                                        // a form that holds a light and a lock comes open, so the rows can be seen
+                                        session_of(app).pretend_rule_form(Some(true), Some(false), "");
+                                    }
+                                }
+                                frames.push(draw(&window, app, points, vec![]));
+                            }
+                            frames
+                        };
+                        let on_frames = pages(true, &mut app);
+                        let off_frames = pages(false, &mut app);
+                        let help = session_of(&mut app).expert_help(is_phone(layout)).to_lowercase();
+                        let claims = |item: String| help.contains(&item.to_lowercase());
+                        // (the part, what the layout draws only with the switch on, from the frames with it on and off)
+                        let drawn_only_on = |word: &str, page: usize| says(&on_frames[page], word) && !says(&off_frames[page], word);
+                        let parts: Vec<(&str, bool, bool)> = vec![
+                            ("measure", claims(msg!("window-expert-item-measure")), cfg!(feature = "measure") && drawn_only_on(&Screen::Measure.title(), 0)),
+                            ("play a file or a link", claims(msg!("window-expert-item-play-files")) || claims(msg!("window-expert-item-play-link")), drawn_only_on(&msg!("window-play-link"), 0)),
+                            ("the music server", claims(msg!("window-expert-item-music")), drawn_only_on(&msg!("window-section-music"), 0)),
+                            ("share a profile", claims(msg!("window-expert-item-share")), drawn_only_on(&if is_phone(layout) { msg!("window-phone-share-title") } else { msg!("window-share-title") }, 1)),
+                            ("the status light", claims(msg!("window-expert-item-rule")) || claims(msg!("window-expert-item-light")), drawn_only_on(&msg!("window-auto-light"), 2)),
+                            ("the button lock", claims(msg!("window-expert-item-rule")) || claims(msg!("window-expert-item-lock")), drawn_only_on(&msg!("window-auto-lock"), 2)),
+                        ];
+                        for (part, named, drawn) in parts {
+                            if named != drawn {
+                                problems.push(format!("{language} {layout}: {part}: named {named}, brought up {drawn}: {help:?}"));
+                            }
+                        }
+                        // an NFC tag is Android's: this build has none to write
+                        if claims(msg!("window-expert-item-nfc")) {
+                            problems.push(format!("{language} {layout}: names the NFC tag without NFC: {help:?}"));
+                        }
+                    }
+                });
+            }
+            super::super::phone::set_touch_picture(false);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// Pasting a profile somebody sent stays with the switch off, under a title of its own. Sharing one is behind it.
+    #[test]
+    fn the_box_for_a_profile_somebody_sent_stays_with_the_switch_off_and_only_sharing_goes() {
+        in_a_copy_of_the_program("desk::the_box_for_a_profile_somebody_sent_stays_with_the_switch_off_and_only_sharing_goes", || {
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for (layout, size, touch) in LAYOUTS {
+                        super::super::phone::set_touch_picture(touch);
+                        for on in [false, true] {
+                            // (a window of its own each time: what is folded open is kept by the window)
+                            let (window, points) = window_for(size);
+                            let ctx = egui::Context::default();
+                            let mut app = app_with_switch(&ctx, on);
+                            open_sound(&mut app, layout);
+                            let mut frame = draw(&window, &mut app, points, vec![]);
+                            let what = format!("{language} {layout} switch {}", if on { "on" } else { "off" });
+                            let share = if is_phone(layout) { msg!("window-phone-share-title") } else { msg!("window-share-title") };
+                            if says(&frame, &share) != on {
+                                problems.push(format!("{what}: sharing should be {}", if on { "there" } else { "gone" }));
+                            }
+                            let Some(at) = word_at(&frame, &msg!("window-import-title")) else {
+                                problems.push(format!("{what}: no title for the box to paste a profile: {}", frame.text.replace('\n', " | ")));
+                                continue;
+                            };
+                            // it opens, and the box and the button to take the profile are there
+                            tap_at(&window, &mut app, points, at);
+                            frame = draw(&window, &mut app, points, vec![]);
+                            for word in [msg!("window-share-paste-hint"), msg!("window-share-import")] {
+                                if !says(&frame, &word) {
+                                    problems.push(format!("{what}: no {word:?} after opening it: {}", frame.text.replace('\n', " | ")));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            super::super::phone::set_touch_picture(false);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
         });
     }
 

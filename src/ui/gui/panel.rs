@@ -1942,8 +1942,6 @@ impl Session {
             self.auto_lock = None;
             self.shared_text.clear();
             self.shared_code = None;
-            self.import_text.clear();
-            self.import_name.clear();
         }
         if !crate::adapters::demo::active() {
             if let Err(e) = self.settings.save_expert(on) {
@@ -3469,12 +3467,42 @@ impl Session {
         let offer = phone::Offer { favourites: false, automatic: false, measure: cfg!(feature = "measure") && self.shows(Extra::Measure), language: !demo, backup: !demo };
         let facts = self.more_facts();
         let tabs = [phone::Screen::Rooms, phone::Screen::Alarms, phone::Screen::Favourites, phone::Screen::Automatic];
-        if let Some(screen) = super::phone_more::list_without(ui, offer, &facts, self.lost.is_none(), &tabs) {
+        let help = self.expert_help(false);
+        let (opened, pressed) = super::phone_more::list_with_switch(ui, offer, &facts, self.lost.is_none(), &tabs, Some((self.expert, &help)));
+        if let Some(screen) = opened {
             self.nav.open(screen);
         }
-        if super::phone_more::expert_switch(ui, self.expert, false) {
+        if pressed {
             self.set_expert(ui.ctx(), !self.expert);
         }
+    }
+
+    /// The line under the switch: what the switch brings up in this layout (`phone`: the phone's screens, also in a narrow window on a computer),
+    /// from what is drawn there and what this device and this speaker have. A part this layout never draws is not named.
+    pub(super) fn expert_help(&self, phone: bool) -> String {
+        use crate::i18n::msg;
+        let mut items = Vec::new();
+        if cfg!(feature = "measure") {
+            items.push(msg!("window-expert-item-measure"));
+        }
+        if !phone {
+            // a phone or tablet has no file picker: it plays a link only
+            items.push(if cfg!(target_os = "android") { msg!("window-expert-item-play-link") } else { msg!("window-expert-item-play-files") });
+            items.push(msg!("window-expert-item-music"));
+        }
+        items.push(msg!("window-expert-item-share"));
+        if crate::app::tag::phone().is_some_and(|p| crate::app::tag::Writing::from_code(p.state()) != crate::app::tag::Writing::Missing) {
+            items.push(msg!("window-expert-item-nfc"));
+        }
+        if !phone {
+            match (self.mirror.value(Setting::Light).is_some(), self.mirror.value(Setting::Lock).is_some()) {
+                (true, true) => items.push(msg!("window-expert-item-rule")),
+                (true, false) => items.push(msg!("window-expert-item-light")),
+                (false, true) => items.push(msg!("window-expert-item-lock")),
+                (false, false) => {}
+            }
+        }
+        super::expert::help(&items)
     }
 
     /// The equaliser and the modes, side by side when the page is wide enough for both (the equaliser first), else one under the other: the
@@ -4252,6 +4280,8 @@ impl Session {
         if self.shows(Extra::NfcTag) {
             self.tag(ui);
         }
+        // a profile somebody sent you can always be pasted: only sharing one is behind the switch
+        self.import_box(ui);
     }
 
     /// The computer's "Switch for a while": a link that opens the length and the profile. While a hold runs there is no link (the line under
@@ -4460,6 +4490,13 @@ impl Session {
             } else {
                 ui.label(msg!("window-share-code-small"));
             }
+        }
+    }
+
+    /// The box to paste a profile that somebody sent, under a title of its own (it stays with the switch off).
+    fn import_box(&mut self, ui: &mut egui::Ui) {
+        if !folded_line(ui, "import", &msg!("window-import-title")) {
+            return;
         }
         ui.horizontal_wrapped(|ui| {
             // each box is wide enough for its hint, and goes on a line of its own when the row has no room for it

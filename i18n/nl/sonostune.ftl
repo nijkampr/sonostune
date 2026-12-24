@@ -1142,10 +1142,11 @@ auto-rule-exists = Die regel bestaat al: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = Regel { $number } toegevoegd: { $rule }. Regels worden in deze volgorde geprobeerd en de eerste die past, wint.
 auto-times-both = Vul beide tijden in, zoals 22:00 en 07:00, of laat ze allebei leeg om de regel op elk moment te gebruiken.
-auto-pick-profile = Kies eerst een profiel voor de regel, of kies 'geen profiel' en stel iets anders in voor de regel.
+# { $options } is the label of the row in the window that holds the rare choices of a rule.
+auto-pick-profile = Kies eerst een profiel voor de regel, of kies 'geen profiel' en stel iets in onder '{ $options }'.
 auto-pick-room = Typ eerst de naam van de kamer. Meer kamers scheid je met komma's, zoals Keuken, Kantoor.
-# { $checkbox } is the label of the box in the window.
-auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Kies een profiel, vink '{ $checkbox }' aan voor een tv-regel, of stel een volumeplafond in.
+# { $checkbox } is the label of the box in the window. { $options } is the label of the row that holds the rare choices of a rule.
+auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Kies een profiel, vink '{ $checkbox }' aan voor een tv-regel, of stel iets in onder '{ $options }'.
 # { $service } is a command to type: keep it exactly as it is.
 auto-switch-on = De automatische profielen staan aan. De regels wisselen het geluid zolang sonostune open is. Installeer de achtergronddienst met { $service } om ze zonder venster te laten doorgaan.
 auto-switch-off = De automatische profielen staan uit. Als een regel het geluid had gewisseld, is het teruggezet.
@@ -5378,12 +5379,25 @@ window-phone-group-measure = meten
 # The switch at the end of the list in More that shows the extra features. Off until a person turns it on. Short: it is a label.
 window-expert-title = Expertinstellingen
 
-# The line under the switch "Expert settings": what it shows. { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
-window-expert-help = { $device ->
-    [computer] Laat de kamer meten zien, een bestand, een map of een link afspelen, de muziekserver, een profiel delen, en het statuslampje en het aanraakslot in een regel.
-    [tablet] Laat de kamer meten zien, een link afspelen, de muziekserver, een profiel delen, een profiel naar een NFC-tag schrijven, en het statuslampje en het aanraakslot in een regel.
-   *[phone] Laat de kamer meten zien, een profiel delen, een profiel naar een NFC-tag schrijven, en het statuslampje en het aanraakslot in een regel.
-}
+# The line under the switch "Expert settings": what the switch brings up on this device. { $parts } is the list of those parts, already joined, each one a message of its own.
+window-expert-help = Extra onderdelen: { $parts }.
+
+# Three or more parts joined, with the comma before "and". { $rest } is the parts before the last one, already joined.
+window-expert-list-last = { $rest } en { $last }
+
+# The parts the switch "Expert settings" brings up. Each one finishes the sentence "Extra parts: ..." and is joined with the others.
+window-expert-item-measure = de kamer meten
+window-expert-item-play-files = een bestand, map of link afspelen
+window-expert-item-play-link = een link afspelen
+window-expert-item-music = de muziekserver
+window-expert-item-share = een profiel delen
+window-expert-item-nfc = een profiel naar een NFC-tag schrijven
+window-expert-item-rule = het statuslampje en het aanraakslot in een regel
+window-expert-item-light = het statuslampje in een regel
+window-expert-item-lock = het aanraakslot in een regel
+
+# The title over the box where a person pastes a profile that somebody sent them. It stays with the switch "Expert settings" off.
+window-import-title = Een profiel gebruiken dat iemand je stuurde
 
 # The word at the right of the Alarms row in More. { $count } is how many alarms are on.
 window-phone-more-alarms-on = { $count ->

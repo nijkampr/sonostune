@@ -46,15 +46,20 @@ pub fn extra_of(screen: Screen) -> Option<Extra> {
     }
 }
 
-/// The fixed key the messages choose the help line under the switch by: `phone`, `tablet` or `computer`.
-pub fn device_key(phone: bool) -> &'static str {
-    if phone {
-        "phone"
-    } else if cfg!(target_os = "android") {
-        "tablet"
-    } else {
-        "computer"
+/// The line under the switch: the parts it brings up on this device, each a message of its own, joined as a list ("a, b, and c").
+pub fn help(items: &[String]) -> String {
+    use crate::i18n::{list_and, list_comma, msg};
+    if items.is_empty() {
+        return String::new();
     }
+    let parts = match items {
+        [.., _, _, _] => {
+            let (last, rest) = items.split_last().expect("three or more");
+            msg!("window-expert-list-last", rest = list_comma(rest), last = last.as_str())
+        }
+        _ => list_and(items),
+    };
+    msg!("window-expert-help", parts = parts)
 }
 
 /// The switch as the window last drew it, for the parts that are drawn deep in the window and have no session to ask (the empty queue's hint).

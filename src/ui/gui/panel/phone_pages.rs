@@ -37,10 +37,12 @@ impl Session {
             more_lost_note(ui);
             ui.add_space(8.0);
         }
-        if let Some(screen) = super::super::phone_more::list(ui, offer, &facts, self.lost.is_none()) {
+        let help = self.expert_help(true);
+        let (opened, pressed) = super::super::phone_more::list_with_switch(ui, offer, &facts, self.lost.is_none(), &[], Some((self.expert, &help)));
+        if let Some(screen) = opened {
             self.nav.open(screen);
         }
-        if super::super::phone_more::expert_switch(ui, self.expert, true) {
+        if pressed {
             self.set_expert(ui.ctx(), !self.expert);
         }
     }

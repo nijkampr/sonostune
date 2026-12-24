@@ -143,7 +143,7 @@ sonostune import sonostune1:...
 
 `export` prints one line that starts with `sonostune1:`. Send it in any message. `import` saves it as a profile: it never changes the speaker, you apply it with `sonostune profile <name>` like any other. If the room you used last answers within two seconds (or the one you name with `--room`), it also says which settings the profile sets there and which it leaves out because the room doesn't have them (no sub, no TV input, no Sonos Amp). It never searches the network for this, and the whole check is given up on after two seconds: with no room that answers, it saves the profile and says the room couldn't be checked. A `--room` that matches no room you have used says so. The profile keeps all of them, so another room can use the rest. It never replaces a profile you already have: use `--name` to save it under another name.
 
-In the window, with **Expert settings** on (0.5.1 showed this without the switch), the **Profiles** part of the Sound tab has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
+In the window, with **Expert settings** on (0.5.1 showed this without the switch), the **Profiles** part of the Sound tab has a row of names under **share a profile**: click one to copy its text. To use a profile somebody sent you, open **Use a profile somebody sent you** under it, paste the text into the box, then **import**. That part is there with the switch off too.
 
 ### From a computer to a phone with a code
 
