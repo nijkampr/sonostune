@@ -458,6 +458,7 @@ window-playing-name = { $name } wordt afgespeeld
 window-session-title = Onderbreken?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = doorgaan
+window-question-open = Er staat nog een vraag open. Beantwoord die eerst en probeer het daarna opnieuw.
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
 window-measure-session = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 window-measure-session-box = Toch doorgaan. Ik start het zelf opnieuw in de app.

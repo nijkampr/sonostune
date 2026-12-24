@@ -459,6 +459,8 @@ window-playing-name = playing { $name }
 window-session-title = Interrupt it?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = go on
+# Said under the controls when a second question comes while one is still open: the first one stays, the new one is not asked.
+window-question-open = Another question is still open. Answer it first, then try again.
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
 window-measure-session = { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. If it does not start, choose the speaker again in that app.
 window-measure-session-box = Go on anyway. I start it again in the app myself.

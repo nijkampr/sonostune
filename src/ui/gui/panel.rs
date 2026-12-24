@@ -1169,6 +1169,15 @@ impl Drop for Session {
     }
 }
 
+/// A second question never replaces the first: the first stays, and the new one is dropped. True when it was dropped.
+fn keep_first<T>(open: &mut Option<T>, new: T) -> bool {
+    if open.is_some() {
+        return true;
+    }
+    *open = Some(new);
+    false
+}
+
 /// The line shown while the speaker can't be reached. When a measurement or a test is running, it also says what leaving the room does to it.
 fn lost_line(lost: &str, measuring: bool) -> String {
     if measuring {
@@ -2967,7 +2976,7 @@ impl Session {
             self.status = Some(Status::action(m));
         }
         if let Some(question) = self.announcer.take_ask() {
-            self.session_asking = Some(SessionAsk { question, then: Then::Announce });
+            self.offer_session(SessionAsk { question, then: Then::Announce });
         }
         for m in self.history.drain() {
             self.status = Some(Status::action(m));
@@ -3013,14 +3022,14 @@ impl Session {
 
         self.rooms_for_a_picture();
         while let Ok(ask) = self.ask_rx.try_recv() {
-            self.asking = Some(ask);
+            self.offer_replace(ask);
         }
         self.replace_dialog(&ctx);
         if let Some(name) = self.removing.dialog(&ctx) {
             self.send(Cmd::Remove(name));
         }
         while let Ok(ask) = self.session_rx.try_recv() {
-            self.session_asking = Some(ask);
+            self.offer_session(ask);
         }
         self.session_dialog(&ctx);
         while let Ok(ask) = self.restore_rx.try_recv() {
@@ -5136,6 +5145,20 @@ impl Session {
         }
     }
 
+    /// A question about replacing the queue comes in. One that is open stays; the new one is not asked, and the status line says so (#26).
+    fn offer_replace(&mut self, ask: QueueAsk) {
+        if keep_first(&mut self.asking, ask) {
+            self.status = Some(Status::action(Err(msg!("window-question-open"))));
+        }
+    }
+
+    /// A question about another app's session comes in. The same rule as for the queue.
+    fn offer_session(&mut self, ask: SessionAsk) {
+        if keep_first(&mut self.session_asking, ask) {
+            self.status = Some(Status::action(Err(msg!("window-question-open"))));
+        }
+    }
+
     /// The question before a session another app started is interrupted: it can't be put back afterwards.
     fn session_dialog(&mut self, ctx: &egui::Context) {
         let Some(ask) = &self.session_asking else { return };
@@ -6487,6 +6510,24 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(!last_loop_pending(), "the speaker is back");
+    }
+
+    /// #26: a second question does not replace the first one without a word.
+    #[test]
+    fn a_second_question_leaves_the_first_open_and_says_so() {
+        let mut open = Some(1);
+        assert!(keep_first(&mut open, 2), "dropped");
+        assert_eq!(open, Some(1));
+        let mut none = None;
+        assert!(!keep_first(&mut none, 3));
+        assert_eq!(none, Some(3));
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.offer_session(SessionAsk { question: "First?".into(), then: Then::Announce });
+        assert!(session.status_for_test().is_none(), "the first one is asked without a word");
+        session.offer_session(SessionAsk { question: "Second?".into(), then: Then::Announce });
+        assert_eq!(session.session_asking.as_ref().map(|a| a.question.as_str()), Some("First?"), "the first one stays");
+        let (line, problem) = session.status_for_test().expect("a line says it");
+        assert!(problem && line.contains("question") && line.contains("Answer"), "{line}");
     }
 
     #[test]
