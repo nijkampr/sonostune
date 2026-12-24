@@ -28,6 +28,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 | `gui` | the window | yes |
 | `measure` | `sonostune measure` and the measure section in the window | yes |
 | `tags` | song titles, artists and lengths from the files, for the speaker's queue (without it the Sonos app shows file names) | yes |
+| `tray` | `sonostune tray`, the small remote in the menu bar and the tray (not built for Android) | yes |
 | `spectrum` | `sonostune spectrum <file>`, a scrolling spectrum in the terminal (shows the first 13 seconds or so of the file) | no |
 
 `cargo install --path . --no-default-features` gives a command-line-only build with no window or audio libraries.

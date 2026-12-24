@@ -5839,3 +5839,119 @@ phone-backup-not-ours = Dat bestand is geen sonostune-back-up. Kies het bestand 
 
 # Said when the person left the page or the app while the question was open, so the question went away.
 window-phone-backup-left = Je bent weggegaan voordat je ja zei, dus er is niets veranderd. Kies het bestand opnieuw.
+
+# --- the small remote in the menu bar and the tray (sonostune tray)
+
+# The line under the room's name in the icon's menu when nothing plays.
+tray-nothing = Er speelt niets
+
+# The same, when the room plays the sound of the TV.
+tray-tv = Het tv-geluid speelt
+
+# The same, for music that has no title. { $source } is the kind of source, such as radio or an internet stream.
+tray-source = Er speelt: { $source }
+
+# The same, for a song. { $title } is the song, { $artist } who made it.
+tray-track = { $title } van { $artist }
+
+# The same, for a song that has no artist. { $title } is the song.
+tray-track-no-artist = { $title }
+
+# The same, when the song is paused. { $title } is the song, { $artist } who made it.
+tray-track-paused = Gepauzeerd: { $title } van { $artist }
+
+# The same, when the song is paused and has no artist. { $title } is the song.
+tray-track-paused-no-artist = Gepauzeerd: { $title }
+
+# The menu item that starts the music again.
+tray-play = Afspelen
+
+# The menu item that pauses the music.
+tray-pause = Pauzeren
+
+# The menu line that shows how loud it is. { $volume } is a number from 0 to 100.
+tray-volume = Volume: { $volume }
+
+# The menu line shown instead of the volume buttons when the room's volume is fixed.
+tray-volume-fixed = Het volume van deze kamer staat vast, dus je kunt het hier niet veranderen
+
+# The menu item that raises the volume a little.
+tray-louder = Harder
+
+# The menu item that lowers the volume a little.
+tray-softer = Zachter
+
+# The menu part that lists the profiles to apply.
+tray-profiles = Profielen
+
+# The menu part that lists the rooms, shown only when there is more than one.
+tray-rooms = Kamer om te bedienen
+
+# A room in that list that is the one controlled now. { $room } is the room's name.
+tray-room-current = { $room } (in gebruik)
+
+# The menu item that opens the big sonostune window.
+tray-open = Open het venster
+
+# The menu item that removes the icon. The music and the rules carry on.
+tray-quit = Sluit dit icoon
+
+# The first line of the menu after a click that failed. { $why } says what went wrong, as a sentence.
+tray-failed = Dat is niet gelukt: { $why }
+
+# The menu line shown while the first look for a speaker runs.
+tray-looking = Je speaker wordt gezocht
+
+# The menu line over the rooms when there are several and none was chosen yet.
+tray-pick = Kies een kamer om te bedienen
+
+# The menu line when the room does not answer. { $room } is the room's name.
+tray-silent = { $room } antwoordt niet. Controleer of de speaker aanstaat en op dit netwerk zit. Dit probeert het vanzelf opnieuw.
+
+# The menu line when no speaker was found at all.
+tray-no-room = Geen speaker gevonden. Controleer of de speaker aanstaat en op dit netwerk zit. Dit zoekt vanzelf opnieuw.
+
+# Said when a room picked from the menu is not known any more.
+tray-room-gone = Die kamer staat niet meer in je lijst. Open het venster om je kamers opnieuw te zoeken.
+
+# Said in the menu when the button that opens the window could not start it. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+tray-window-failed = Het venster is niet gestart ({ $why }). Start het zelf met: { $command }
+
+# Printed when the icon starts.
+tray-running = Het icoon staat aan. Zoek het in de menubalk of het systeemvak. Sluit het via het menu, of druk hier op Ctrl-C.
+
+# Printed when a second icon was asked for. Only one runs at a time.
+tray-already-running = Het icoon staat al aan. Zoek het in de menubalk of het systeemvak.
+
+# Printed on Linux when nothing on the desktop can show a tray icon. { $command } is a command to type: keep it exactly as it is.
+tray-no-tray = Je bureaublad toont geen icoontjes in het systeemvak. Installeer op GNOME de AppIndicator-extensie ("AppIndicator and KStatusNotifierItem Support"), meld je af en weer aan, en typ dan { $command } opnieuw.
+
+# Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+tray-cant-show = Het icoon kon niet worden getoond ({ $why }). Controleer of je bent aangemeld op een bureaublad, en typ dan { $command } opnieuw.
+
+# Printed when the tray command is asked for in a build without it. { $command } is a command to type: keep it exactly as it is.
+cli-no-tray = Deze versie van sonostune heeft geen icoon in de menubalk. Gebruik het venster: { $command }
+
+# Window, More tab: the name over the button that starts the small remote.
+window-more-remote = Kleine afstandsbediening
+
+# Window, More tab: one sentence under that name.
+window-more-remote-about = Een klein icoon in de menubalk of het systeemvak dat laat zien wat er speelt en afspelen, pauzeren, volume en je profielen heeft, ook als dit venster dicht is.
+
+# Window, More tab: the button that starts the small remote.
+window-more-remote-start = Start de kleine afstandsbediening
+
+# Said in the window after the button was pressed.
+window-more-remote-started = De kleine afstandsbediening staat aan. Zoek het icoon in de menubalk of het systeemvak.
+
+# Said in the window when the small remote was on already.
+window-more-remote-already = De kleine afstandsbediening staat al aan. Zoek het icoon in de menubalk of het systeemvak.
+
+# Said in the window when it could not start the small remote. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+window-more-remote-failed = De kleine afstandsbediening is niet gestart ({ $why }). Start hem zelf met: { $command }
+
+# Said when sonostune cannot start another copy of itself. { $why } is the reason.
+launch-cant-find-program = sonostune kon zijn eigen programmabestand niet vinden ({ $why }). Start het zelf vanuit een terminal.
+
+# The same, when the start itself failed. { $why } is the reason.
+launch-cant-start = sonostune kon het niet starten ({ $why }). Start het zelf vanuit een terminal.

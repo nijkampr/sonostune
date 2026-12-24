@@ -54,6 +54,15 @@ When nothing is found, the report says what we tried: how many network connectio
 
 `sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](scripts.md)). **A known limit:** we have not found where a speaker reports its Wi-Fi signal, so for now `signal` is always null. The connection kind comes from the speaker's room layout, so it needs the speaker to take commands.
 
+## The small remote shows no icon
+
+- **Windows.** New icons start behind the little arrow in the tray. Drag the sonostune icon out of that list onto the bar (Settings, Personalization, Taskbar, Other system tray icons).
+- **GNOME on Linux.** GNOME shows no tray icons without an extension. Install **AppIndicator and KStatusNotifierItem Support**, sign out and in, then run `sonostune tray` again. Without it, `sonostune tray` says so and ends with an error. KDE Plasma, XFCE, Cinnamon and MATE need nothing.
+- **The menu says the room does not answer.** The speaker is off, asleep or on another network. The icon looks again by itself.
+- **Two icons.** Only one runs at a time. A second `sonostune tray` says it runs already.
+
+More in [The small remote](tray.md).
+
 ## Does a speaker keep dropping off?
 
 Run `sonostune check --watch` and leave it for a day. It asks every speaker for its description every 30 seconds (`--interval 60` for slower, 5 seconds is the least) and writes one line when a speaker stops answering and one when it is back, with both times and how long it was gone:

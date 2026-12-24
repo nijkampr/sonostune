@@ -10,9 +10,9 @@ Ports and adapters. Dependencies point inwards only.
 - `src/app`: use cases (`connect`, `control`, `play`, `measure`), the ports in `ports.rs`, and in-memory stand-ins in `fakes.rs`.
 - `src/adapters`: the real world. UPnP in `upnp/`, the settings folder (`store.rs`), the file server, the microphone (`mic.rs`), the clock and time zone (`clock.rs`), the terminal's colours (`console.rs`), song tags, web links and album art.
 - `android/`: the Android test build (a Cargo workspace member next to the main crate: Rust core as a library, Java app in `android/app`). Not part of the default build; `android/README.md` says how to build and check it.
-- `src/ui`: `cli.rs` and `cli/` (clap in `cli/args.rs`, the grouped `--help` in `cli/help.rs`, the commands in groups so no one function builds the whole list; one module per area), `json.rs` (the `--json` output: small serde structs, the field names are a documented contract), `gui/` (egui) and `spectrum.rs` (the terminal spectrum). No logic here beyond showing things and calling use cases.
+- `src/ui`: `tray.rs` (the small remote's icon: it draws the menu that `app/tray.rs` makes and passes the clicks back; all speaker work runs on a thread of its own), `cli.rs` and `cli/` (clap in `cli/args.rs`, the grouped `--help` in `cli/help.rs`, the commands in groups so no one function builds the whole list; one module per area), `json.rs` (the `--json` output: small serde structs, the field names are a documented contract), `gui/` (egui) and `spectrum.rs` (the terminal spectrum). No logic here beyond showing things and calling use cases.
 
-Features: `gui`, `measure` and `tags` are on by default, `spectrum` is optional (it needs `tags`). Code behind a feature must build with that feature off.
+Features: `gui`, `measure`, `tags` and `tray` (`sonostune tray`, the menu bar and tray icon; not built for Android) are on by default, `spectrum` is optional (it needs `tags`). Code behind a feature must build with that feature off.
 
 The oldest Rust version we build on is the `rust-version` in `Cargo.toml`; don't use newer language or library features without raising it.
 

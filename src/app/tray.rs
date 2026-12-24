@@ -1,0 +1,830 @@
+//! The small remote in the menu bar (Mac) and the tray (Windows, Linux). This is its logic: what is read from
+//! the room, the menu that follows from it as plain data (`Entry`), and what a click does (`perform`).
+//! The icon itself is drawn by `ui::tray`, which only shows the menu and hands the clicks back.
+//!
+//! Nothing here changes a speaker unless `perform` is called for a click. Titles are only held in a `View`,
+//! in memory, and never written anywhere.
+
+use std::time::{Duration, Instant};
+
+use super::connect::{self, Connected};
+use super::control;
+use super::fast_volume;
+use super::playback::{self, Open, Ours};
+use super::ports::{LockOutcome, Network, Speaker, Store};
+use super::rooms;
+use super::volume;
+use crate::domain::now::clean_text;
+use crate::domain::{NowPlaying, Play, Player, Source};
+use crate::i18n::msg;
+use crate::R;
+
+/// The name of the icon's lock, next to the rooms' locks and the service's. It can't be a room's unit id.
+pub const LOCK: &str = "tray";
+
+/// The command that starts the icon.
+pub const RUN: &str = "sonostune tray";
+
+/// How many presses of a volume key one click on Louder or Softer is worth (each press is one step of the speaker's 0 to 100).
+/// The same steps and the same limit as the phone's volume keys.
+pub const PRESSES: i64 = 2;
+
+/// How long a title may be in the menu before it is cut short.
+const MOST_CHARS: usize = 48;
+
+/// What the icon can be asked to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Play,
+    Pause,
+    Louder,
+    Softer,
+    /// A profile, by name.
+    Profile(String),
+    /// Control another room, by unit id.
+    Room(String),
+    OpenWindow,
+    Quit,
+}
+
+impl Action {
+    /// Does this go to the speaker? The window and quitting are the icon's own.
+    pub fn on_speaker(&self) -> bool {
+        !matches!(self, Action::OpenWindow | Action::Quit | Action::Room(_))
+    }
+}
+
+/// What plays, as the menu shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Playing {
+    Nothing,
+    Tv,
+    Track { title: String, artist: String, paused: bool },
+    /// A source with no title (radio, a line-in): named by its kind.
+    Source(Source),
+}
+
+/// Everything the menu shows about a room that answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Facts {
+    pub room: Player,
+    pub playing: Playing,
+    /// Does the source have a pause button?
+    pub can_pause: bool,
+    pub is_playing: bool,
+    pub volume: Option<i64>,
+    pub volume_fixed: bool,
+    pub profiles: Vec<String>,
+    /// Every room we know, this one included.
+    pub rooms: Vec<Player>,
+}
+
+/// What the icon knows now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum View {
+    /// Nothing read yet.
+    Looking,
+    /// Several rooms and none chosen yet.
+    Pick(Vec<Player>),
+    /// The room does not answer (`room` is None when no speaker was found at all).
+    Out { room: Option<Player>, rooms: Vec<Player> },
+    Ready(Facts),
+}
+
+/// One line of the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// A line of text. With no action it is shown dimmed and does nothing.
+    Item { text: String, action: Option<Action> },
+    Sub { text: String, items: Vec<Entry> },
+    Rule,
+}
+
+fn say(text: String) -> Entry {
+    Entry::Item { text, action: None }
+}
+
+fn button(text: String, action: Action) -> Entry {
+    Entry::Item { text, action: Some(action) }
+}
+
+/// A title cut to fit a menu, with "..." in place of the rest.
+fn short(text: &str) -> String {
+    if text.chars().count() <= MOST_CHARS {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(MOST_CHARS - 3).collect();
+    format!("{}...", cut.trim_end())
+}
+
+fn playing_line(p: &Playing) -> String {
+    match p {
+        Playing::Nothing => msg!("tray-nothing"),
+        Playing::Tv => msg!("tray-tv"),
+        Playing::Source(s) => msg!("tray-source", source = s.word()),
+        Playing::Track { title, artist, paused } => match (artist.is_empty(), paused) {
+            (false, false) => msg!("tray-track", title = short(title), artist = short(artist)),
+            (true, false) => msg!("tray-track-no-artist", title = short(title)),
+            (false, true) => msg!("tray-track-paused", title = short(title), artist = short(artist)),
+            (true, true) => msg!("tray-track-paused-no-artist", title = short(title)),
+        },
+    }
+}
+
+/// The menu for what is known. `note` is what the last click said when it did not work: it stays on top until the next read.
+pub fn menu(view: &View, note: Option<&str>) -> Vec<Entry> {
+    let mut m = Vec::new();
+    let tail = |m: &mut Vec<Entry>| {
+        m.push(Entry::Rule);
+        m.push(button(msg!("tray-open"), Action::OpenWindow));
+        m.push(button(msg!("tray-quit"), Action::Quit));
+    };
+    if let Some(n) = note {
+        m.push(say(msg!("tray-failed", why = n)));
+        m.push(Entry::Rule);
+    }
+    match view {
+        View::Looking => m.push(say(msg!("tray-looking"))),
+        View::Pick(list) => {
+            m.push(say(msg!("tray-pick")));
+            m.extend(list.iter().map(|p| button(clean_text(&p.room), Action::Room(p.uuid.clone()))));
+        }
+        View::Out { room, rooms: all } => {
+            match room {
+                Some(r) => {
+                    m.push(say(clean_text(&r.room)));
+                    m.push(say(msg!("tray-silent", room = clean_text(&r.room))));
+                }
+                None => m.push(say(msg!("tray-no-room"))),
+            }
+            m.extend(room_choice(all, room.as_ref()));
+        }
+        View::Ready(f) => {
+            m.push(say(clean_text(&f.room.room)));
+            m.push(say(playing_line(&f.playing)));
+            if f.can_pause {
+                m.push(Entry::Rule);
+                m.push(if f.is_playing { button(msg!("tray-pause"), Action::Pause) } else { button(msg!("tray-play"), Action::Play) });
+            }
+            m.push(Entry::Rule);
+            if let Some(v) = f.volume {
+                m.push(say(msg!("tray-volume", volume = v)));
+            }
+            if f.volume_fixed {
+                m.push(say(msg!("tray-volume-fixed")));
+            } else {
+                m.push(button(msg!("tray-louder"), Action::Louder));
+                m.push(button(msg!("tray-softer"), Action::Softer));
+            }
+            if !f.profiles.is_empty() {
+                m.push(Entry::Rule);
+                let items = f.profiles.iter().map(|n| button(n.clone(), Action::Profile(n.clone()))).collect();
+                m.push(Entry::Sub { text: msg!("tray-profiles"), items });
+            }
+            m.extend(room_choice(&f.rooms, Some(&f.room)));
+        }
+    }
+    tail(&mut m);
+    m
+}
+
+/// The choice of room: only when there is more than one, and the one in use is shown but can't be picked.
+fn room_choice(all: &[Player], current: Option<&Player>) -> Option<Entry> {
+    if all.len() < 2 {
+        return None;
+    }
+    let items = all
+        .iter()
+        .map(|p| match current {
+            Some(c) if c.uuid == p.uuid => say(msg!("tray-room-current", room = clean_text(&p.room))),
+            _ => button(clean_text(&p.room), Action::Room(p.uuid.clone())),
+        })
+        .collect();
+    Some(Entry::Sub { text: msg!("tray-rooms"), items })
+}
+
+/// What the icon needs besides the speaker to follow a room that plays together with another.
+pub struct Around<'a> {
+    pub ours: Ours<'a>,
+    pub rooms: &'a dyn Fn() -> Vec<Player>,
+    pub open: Open<'a>,
+}
+
+fn playing_of(n: &NowPlaying) -> Playing {
+    if n.state == Play::Stopped && !matches!(n.source, Source::Tv) {
+        return Playing::Nothing;
+    }
+    if !n.title.is_empty() {
+        return Playing::Track { title: n.title.clone(), artist: n.artist.clone(), paused: n.state == Play::Paused };
+    }
+    match &n.source {
+        Source::Nothing => Playing::Nothing,
+        Source::Tv => Playing::Tv,
+        other => Playing::Source(other.clone()),
+    }
+}
+
+/// Read the room. A room that does not answer is a view of its own, never an error: the icon says so and reads again later.
+pub fn look(sp: &dyn Speaker, store: &dyn Store, around: &Around) -> View {
+    let all = || rooms::ordered(store, store.remembered_house());
+    let Ok(n) = playback::now_following(sp, around.ours, around.rooms, around.open) else {
+        return View::Out { room: Some(sp.player().clone()), rooms: all() };
+    };
+    let state = sp.read().ok();
+    let levels = volume::levels(sp);
+    let volume = levels.as_ref().map(|l| l.group).or(state.as_ref().map(|s| s.volume));
+    let volume_fixed = match (&levels, &state) {
+        (Some(l), _) => !l.group_can_change(),
+        (None, Some(s)) => s.caps.fixed_volume,
+        (None, None) => false,
+    };
+    View::Ready(Facts {
+        room: sp.player().clone(),
+        playing: playing_of(&n),
+        can_pause: n.controls.pause,
+        is_playing: matches!(n.state, Play::Playing | Play::Busy),
+        volume,
+        volume_fixed,
+        profiles: control::profiles(store).into_iter().map(|(name, _)| name).collect(),
+        rooms: all(),
+    })
+}
+
+/// What the icon starts with.
+pub enum Found {
+    Room(Player),
+    Pick(Vec<Player>),
+    /// No speaker answered: the icon says so and looks again.
+    Nobody,
+}
+
+/// The room to control: the one the program remembers, else the only one, else a list to pick from.
+pub fn find(net: &dyn Network, store: &dyn Store) -> Found {
+    match connect::connect(net, store, None) {
+        Ok(Connected::Ready(p)) => Found::Room(p),
+        Ok(Connected::Pick(list)) => Found::Pick(list),
+        Err(_) => Found::Nobody,
+    }
+}
+
+/// Control another room from now on; it is remembered like a pick in the window.
+pub fn choose(store: &dyn Store, uuid: &str) -> R<Player> {
+    let known = rooms::ordered(store, store.remembered_house());
+    match known.into_iter().find(|p| p.uuid == uuid) {
+        Some(p) => Ok(connect::pick(store, p)),
+        None => Err(msg!("tray-room-gone").into()),
+    }
+}
+
+/// Carry out a click that goes to the speaker, and say what happened. Playing and pausing press nothing when the room already is
+/// in that state; a room that plays together with another is pressed on its leader.
+pub fn perform(sp: &dyn Speaker, store: &dyn Store, around: &Around, action: &Action) -> R<String> {
+    match action {
+        Action::Play | Action::Pause => {
+            let play = *action == Action::Play;
+            Ok(playback::act_to_state(sp, around.ours, around.rooms, around.open, play)?.unwrap_or_default())
+        }
+        Action::Louder => fast_volume::keys(sp, store, PRESSES, store.load_key_limit()),
+        Action::Softer => fast_volume::keys(sp, store, -PRESSES, store.load_key_limit()),
+        Action::Profile(name) => control::apply_profile(sp, store, name),
+        // not the speaker's: the icon's own
+        Action::Room(_) | Action::OpenWindow | Action::Quit => Ok(String::new()),
+    }
+}
+
+/// How long what a click said when it did not work stays at the top of the menu.
+const NOTE_FOR: Duration = Duration::from_secs(20);
+
+/// How long a room that does not answer is read again at its own address before the rooms are looked for again (the speaker may have a new address).
+const FIND_AGAIN: Duration = Duration::from_secs(30);
+
+/// The icon's own state between reads: which speaker it controls, and what the last failed click said. One thread owns it, so
+/// it never runs on the icon's event loop.
+pub struct Worker<'a> {
+    net: &'a dyn Network,
+    store: &'a dyn Store,
+    around: Around<'a>,
+    open: &'a dyn Fn(Player) -> std::sync::Arc<dyn Speaker>,
+    sp: Option<std::sync::Arc<dyn Speaker>>,
+    /// What the last look for a room said when it found none to control (a list to pick from, or nobody).
+    waiting: Option<View>,
+    note: Option<(String, Instant)>,
+    answering: bool,
+    found_at: Option<Instant>,
+}
+
+impl<'a> Worker<'a> {
+    pub fn new(net: &'a dyn Network, store: &'a dyn Store, around: Around<'a>, open: &'a dyn Fn(Player) -> std::sync::Arc<dyn Speaker>) -> Worker<'a> {
+        Worker { net, store, around, open, sp: None, waiting: None, note: None, answering: false, found_at: None }
+    }
+
+    /// The room being controlled now, None while there is none (looking, or a list to pick from).
+    pub fn room(&self) -> Option<Player> {
+        self.sp.as_ref().map(|s| s.player().clone())
+    }
+
+    fn known(&self) -> Vec<Player> {
+        rooms::ordered(self.store, self.store.remembered_house())
+    }
+
+    /// Look for the room to control, at most once in `FIND_AGAIN`; in between it says what the last look said.
+    /// None when there is a room to read.
+    fn find_room(&mut self, now: Instant) -> Option<View> {
+        if self.found_at.is_some_and(|at| now.saturating_duration_since(at) < FIND_AGAIN) {
+            return self.waiting.clone();
+        }
+        self.found_at = Some(now);
+        self.waiting = match find(self.net, self.store) {
+            Found::Room(p) => {
+                if self.room().is_none_or(|r| r != p) {
+                    self.sp = Some((self.open)(p));
+                }
+                None
+            }
+            Found::Pick(list) => {
+                self.sp = None;
+                Some(View::Pick(list))
+            }
+            Found::Nobody => Some(View::Out { room: self.room(), rooms: self.known() }),
+        };
+        self.waiting.clone()
+    }
+
+    /// Read the room and make the menu for it. A room that does not answer gives the menu that says so; the next call tries it again.
+    pub fn refresh(&mut self, now: Instant) -> Vec<Entry> {
+        let view = self.view(now);
+        self.answering = matches!(view, View::Ready(_));
+        if self.note.as_ref().is_some_and(|(_, at)| now.saturating_duration_since(*at) >= NOTE_FOR) {
+            self.note = None;
+        }
+        menu(&view, self.note.as_ref().map(|(n, _)| n.as_str()))
+    }
+
+    fn view(&mut self, now: Instant) -> View {
+        if self.sp.is_none() {
+            if let Some(v) = self.find_room(now) {
+                return v;
+            }
+        }
+        let Some(sp) = self.sp.clone() else { return View::Looking };
+        let seen = look(&*sp, self.store, &self.around);
+        if matches!(seen, View::Ready(_)) {
+            return seen;
+        }
+        // the same address is read each time (it is cheap); the rooms are looked for again only now and then, as the speaker may have a new address
+        match self.find_room(now) {
+            Some(View::Pick(list)) => View::Pick(list),
+            _ => match &self.sp {
+                Some(found) if !std::sync::Arc::ptr_eq(found, &sp) => look(&**found, self.store, &self.around),
+                _ => seen,
+            },
+        }
+    }
+
+    /// Show a failure that is not the speaker's (the window did not start) at the top of the menu for a while.
+    pub fn say_failed(&mut self, why: &str, now: Instant) {
+        self.note = Some((clean_text(why), now));
+    }
+
+    /// Does the last look say the room answered? The icon reads less often when it did not.
+    pub fn answering(&self) -> bool {
+        self.answering
+    }
+
+    /// Carry out a click on the speaker or the choice of a room. What went wrong is kept as a note for the menu.
+    pub fn click(&mut self, action: &Action, now: Instant) {
+        let done = match (action, self.sp.clone()) {
+            (Action::Room(uuid), _) => choose(self.store, uuid).map(|p| {
+                self.sp = Some((self.open)(p));
+                self.waiting = None;
+                self.found_at = Some(now);
+                String::new()
+            }),
+            (a, Some(sp)) if a.on_speaker() => perform(&*sp, self.store, &self.around, a),
+            _ => return,
+        };
+        match done {
+            Ok(_) => self.note = None,
+            Err(e) => self.note = Some((clean_text(&e.to_string()), now)),
+        }
+    }
+}
+
+/// How long the icon waits for the lock of another icon that is just starting or looking.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// Does an icon run on this computer now? A look at its lock.
+pub fn running(store: &dyn Store) -> bool {
+    match store.lock_raw(LOCK) {
+        Ok(LockOutcome::Got(lock)) => {
+            drop(lock);
+            false
+        }
+        Ok(_) => true,
+        // a lock that can't be looked at says nothing about an icon: it is not claimed to run
+        Err(_) => false,
+    }
+}
+
+/// Take the icon's lock: one icon at a time. It goes when the process ends, however it ends. None when another icon runs.
+pub fn take_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
+    let until = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match store.lock_raw(LOCK)? {
+            LockOutcome::Got(lock) => return Ok(Some(lock)),
+            _ if std::time::Instant::now() >= until => return Ok(None),
+            _ => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::{FakeSpeaker, MemStore};
+    use crate::domain::Controls;
+    use std::sync::Arc;
+
+    fn room(name: &str, uuid: &str) -> Player {
+        Player { address: "192.0.2.49".into(), uuid: uuid.into(), room: name.into() }
+    }
+
+    fn texts(m: &[Entry]) -> Vec<String> {
+        m.iter()
+            .map(|e| match e {
+                Entry::Item { text, .. } | Entry::Sub { text, .. } => text.clone(),
+                Entry::Rule => "-".into(),
+            })
+            .collect()
+    }
+
+    fn find_item<'a>(m: &'a [Entry], text: &str) -> Option<&'a Entry> {
+        m.iter().find(|e| matches!(e, Entry::Item { text: t, .. } | Entry::Sub { text: t, .. } if t == text))
+    }
+
+    fn action_of(m: &[Entry], text: &str) -> Option<Action> {
+        match find_item(m, text) {
+            Some(Entry::Item { action, .. }) => action.clone(),
+            _ => None,
+        }
+    }
+
+    fn facts() -> Facts {
+        Facts {
+            room: room("Living room", "RINCON_A"),
+            playing: Playing::Track { title: "Song".into(), artist: "Band".into(), paused: false },
+            can_pause: true,
+            is_playing: true,
+            volume: Some(33),
+            volume_fixed: false,
+            profiles: vec!["film".into(), "music".into()],
+            rooms: vec![room("Living room", "RINCON_A")],
+        }
+    }
+
+    fn with_around<T>(f: impl FnOnce(&Around) -> T) -> T {
+        let ours = |_: &dyn Speaker| None;
+        let none = Vec::new;
+        let open = |p: Player| -> Box<dyn Speaker> { Box::new(FakeSpeaker::with_player(p)) };
+        f(&Around { ours: &ours, rooms: &none, open: &open })
+    }
+
+    #[test]
+    fn a_playing_room_shows_what_plays_and_a_pause_button() {
+        let m = menu(&View::Ready(facts()), None);
+        assert_eq!(texts(&m)[..2], ["Living room".to_string(), msg!("tray-track", title = "Song", artist = "Band")]);
+        assert_eq!(action_of(&m, &msg!("tray-pause")), Some(Action::Pause));
+        assert!(find_item(&m, &msg!("tray-play")).is_none());
+    }
+
+    #[test]
+    fn a_paused_room_offers_play_and_says_it_is_paused() {
+        let mut f = facts();
+        f.is_playing = false;
+        f.playing = Playing::Track { title: "Song".into(), artist: String::new(), paused: true };
+        let m = menu(&View::Ready(f), None);
+        assert_eq!(action_of(&m, &msg!("tray-play")), Some(Action::Play));
+        assert!(texts(&m).contains(&msg!("tray-track-paused-no-artist", title = "Song")));
+    }
+
+    #[test]
+    fn a_source_that_cannot_pause_has_no_play_or_pause() {
+        let mut f = facts();
+        f.can_pause = false;
+        f.playing = Playing::Tv;
+        let m = menu(&View::Ready(f), None);
+        assert!(find_item(&m, &msg!("tray-pause")).is_none() && find_item(&m, &msg!("tray-play")).is_none());
+        assert!(texts(&m).contains(&msg!("tray-tv")));
+        // the rest is still there
+        assert_eq!(action_of(&m, &msg!("tray-louder")), Some(Action::Louder));
+    }
+
+    #[test]
+    fn volume_is_shown_with_louder_and_softer() {
+        let m = menu(&View::Ready(facts()), None);
+        assert!(texts(&m).contains(&msg!("tray-volume", volume = 33)));
+        assert_eq!(action_of(&m, &msg!("tray-louder")), Some(Action::Louder));
+        assert_eq!(action_of(&m, &msg!("tray-softer")), Some(Action::Softer));
+    }
+
+    #[test]
+    fn a_fixed_volume_has_no_buttons_and_says_why() {
+        let mut f = facts();
+        f.volume_fixed = true;
+        let m = menu(&View::Ready(f), None);
+        assert!(find_item(&m, &msg!("tray-louder")).is_none() && find_item(&m, &msg!("tray-softer")).is_none());
+        assert!(texts(&m).contains(&msg!("tray-volume-fixed")));
+    }
+
+    #[test]
+    fn profiles_are_a_submenu_that_applies_them_and_is_left_out_when_there_are_none() {
+        let m = menu(&View::Ready(facts()), None);
+        let Some(Entry::Sub { items, .. }) = find_item(&m, &msg!("tray-profiles")) else { panic!("no profiles part") };
+        assert_eq!(items[0], Entry::Item { text: "film".into(), action: Some(Action::Profile("film".into())) });
+        let mut f = facts();
+        f.profiles.clear();
+        assert!(find_item(&menu(&View::Ready(f), None), &msg!("tray-profiles")).is_none());
+    }
+
+    #[test]
+    fn rooms_to_control_show_only_with_more_than_one_and_the_one_in_use_cannot_be_picked() {
+        assert!(find_item(&menu(&View::Ready(facts()), None), &msg!("tray-rooms")).is_none());
+        let mut f = facts();
+        f.rooms.push(room("Kitchen", "RINCON_B"));
+        let m = menu(&View::Ready(f), None);
+        let Some(Entry::Sub { items, .. }) = find_item(&m, &msg!("tray-rooms")) else { panic!("no rooms part") };
+        assert_eq!(items[0], Entry::Item { text: msg!("tray-room-current", room = "Living room"), action: None });
+        assert_eq!(items[1], Entry::Item { text: "Kitchen".into(), action: Some(Action::Room("RINCON_B".into())) });
+    }
+
+    #[test]
+    fn open_and_quit_are_always_last() {
+        for view in [View::Looking, View::Ready(facts()), View::Out { room: None, rooms: vec![] }, View::Pick(vec![room("A", "a"), room("B", "b")])] {
+            let m = menu(&view, None);
+            assert_eq!(m[m.len() - 2], button(msg!("tray-open"), Action::OpenWindow));
+            assert_eq!(m[m.len() - 1], button(msg!("tray-quit"), Action::Quit));
+        }
+    }
+
+    #[test]
+    fn a_room_that_does_not_answer_says_so_and_still_lets_you_pick_another() {
+        let out = View::Out { room: Some(room("Living room", "RINCON_A")), rooms: vec![room("Living room", "RINCON_A"), room("Kitchen", "RINCON_B")] };
+        let m = menu(&out, None);
+        assert!(texts(&m).contains(&msg!("tray-silent", room = "Living room")));
+        assert!(find_item(&m, &msg!("tray-pause")).is_none() && find_item(&m, &msg!("tray-louder")).is_none());
+        assert!(find_item(&m, &msg!("tray-rooms")).is_some());
+        assert!(texts(&menu(&View::Out { room: None, rooms: vec![] }, None)).contains(&msg!("tray-no-room")));
+    }
+
+    #[test]
+    fn a_note_about_a_failed_click_comes_first_and_goes_with_the_next_read() {
+        let m = menu(&View::Ready(facts()), Some("it broke"));
+        assert_eq!(texts(&m)[0], msg!("tray-failed", why = "it broke"));
+        assert_ne!(texts(&menu(&View::Ready(facts()), None))[0], texts(&m)[0]);
+    }
+
+    #[test]
+    fn a_long_title_is_cut_for_the_menu() {
+        let long = "x".repeat(200);
+        let mut f = facts();
+        f.playing = Playing::Track { title: long, artist: "Band".into(), paused: false };
+        let line = texts(&menu(&View::Ready(f), None))[1].clone();
+        assert!(line.contains("...") && line.chars().count() < 80, "{line}");
+        assert_eq!(short("short"), "short");
+    }
+
+    #[test]
+    fn looking_at_a_playing_room_reads_title_volume_profiles_and_rooms() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.set_now(NowPlaying {
+            title: "Song".into(),
+            artist: "Band".into(),
+            source: Source::Queue,
+            state: Play::Playing,
+            controls: Source::Queue.controls(),
+            ..NowPlaying::default()
+        });
+        store.remember_house(&[sp.player().clone(), room("Kitchen", "RINCON_B")]);
+        let View::Ready(f) = with_around(|a| look(&sp, &store, a)) else { panic!("not ready") };
+        assert_eq!(f.playing, Playing::Track { title: "Song".into(), artist: "Band".into(), paused: false });
+        assert!(f.can_pause && f.is_playing);
+        assert_eq!(f.volume, Some(12));
+        assert!(f.profiles.contains(&"film".to_string()));
+        assert_eq!(f.rooms.len(), 2);
+    }
+
+    #[test]
+    fn a_stopped_room_shows_nothing_playing_and_the_tv_shows_the_tv() {
+        let sp = FakeSpeaker::new();
+        sp.set_now(NowPlaying { title: "Old".into(), source: Source::Queue, state: Play::Stopped, ..NowPlaying::default() });
+        let View::Ready(f) = with_around(|a| look(&sp, &MemStore::default(), a)) else { panic!() };
+        assert_eq!(f.playing, Playing::Nothing);
+        assert!(!f.can_pause);
+        sp.set_now(NowPlaying { source: Source::Tv, state: Play::Playing, controls: Controls::default(), ..NowPlaying::default() });
+        let View::Ready(f) = with_around(|a| look(&sp, &MemStore::default(), a)) else { panic!() };
+        assert_eq!(f.playing, Playing::Tv);
+    }
+
+    #[test]
+    fn a_speaker_that_goes_quiet_is_out_and_comes_back_by_itself() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.fail_reads(true);
+        let gone = with_around(|a| look(&sp, &store, a));
+        assert!(matches!(&gone, View::Out { room: Some(r), .. } if r.room == sp.player().room), "{gone:?}");
+        assert!(texts(&menu(&gone, None)).contains(&msg!("tray-silent", room = sp.player().room.as_str())));
+        sp.fail_reads(false);
+        assert!(matches!(with_around(|a| look(&sp, &store, a)), View::Ready(_)));
+    }
+
+    #[test]
+    fn pause_and_play_press_only_when_the_room_is_not_in_that_state() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.set_now(NowPlaying { title: "Song".into(), source: Source::Queue, state: Play::Playing, controls: Source::Queue.controls(), ..NowPlaying::default() });
+        with_around(|a| {
+            perform(&sp, &store, a, &Action::Play).unwrap();
+            assert!(sp.actions().is_empty(), "already playing");
+            perform(&sp, &store, a, &Action::Pause).unwrap();
+        });
+        assert_eq!(sp.actions(), ["pause"]);
+    }
+
+    #[test]
+    fn pausing_a_source_that_cannot_pause_is_refused_and_presses_nothing() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.set_now(NowPlaying { source: Source::Tv, state: Play::Playing, ..NowPlaying::default() });
+        assert!(with_around(|a| perform(&sp, &store, a, &Action::Pause)).is_err());
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn louder_and_softer_move_the_volume_a_little_and_never_past_the_key_limit() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let me = sp.player().uuid.clone();
+        with_around(|a| {
+            perform(&sp, &store, a, &Action::Louder).unwrap();
+            assert_eq!(sp.volume_of(&me), 12 + PRESSES);
+            perform(&sp, &store, a, &Action::Softer).unwrap();
+            perform(&sp, &store, a, &Action::Softer).unwrap();
+            assert_eq!(sp.volume_of(&me), 12 - PRESSES);
+        });
+        store.save_key_limit(Some(sp.volume_of(&me))).unwrap();
+        let before = sp.volume_of(&me);
+        assert!(with_around(|a| perform(&sp, &store, a, &Action::Louder)).is_err());
+        assert_eq!(sp.volume_of(&me), before);
+    }
+
+    #[test]
+    fn a_profile_is_applied_through_the_profile_use_case_and_a_missing_one_is_said() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let said = with_around(|a| perform(&sp, &store, a, &Action::Profile("late".into()))).unwrap();
+        assert_eq!(said, control::apply_profile(&FakeSpeaker::new(), &MemStore::default(), "late").unwrap());
+        assert!(with_around(|a| perform(&sp, &store, a, &Action::Profile("nope".into()))).is_err());
+    }
+
+    #[test]
+    fn nothing_reaches_the_speaker_for_the_icons_own_actions() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        for a in [Action::OpenWindow, Action::Quit, Action::Room("x".into())] {
+            assert!(!a.on_speaker());
+            with_around(|ar| perform(&sp, &store, ar, &a)).unwrap();
+        }
+        assert!(sp.reached().is_empty() && sp.actions().is_empty() && sp.volumes_written().is_empty());
+    }
+
+    #[test]
+    fn choosing_a_room_remembers_it_and_a_room_that_is_gone_is_refused() {
+        let store = MemStore::default();
+        store.remember_house(&[room("Living room", "RINCON_A"), room("Kitchen", "RINCON_B")]);
+        let p = choose(&store, "RINCON_B").unwrap();
+        assert_eq!(p.room, "Kitchen");
+        assert_eq!(store.remembered().unwrap().uuid, "RINCON_B");
+        assert!(choose(&store, "RINCON_Z").is_err());
+        assert_eq!(store.remembered().unwrap().uuid, "RINCON_B");
+    }
+
+    #[test]
+    fn one_icon_at_a_time() {
+        let store = MemStore::default();
+        assert!(!running(&store));
+        let first = take_lock(&store).unwrap();
+        assert!(first.is_some());
+        assert!(running(&store));
+        drop(first);
+        assert!(!running(&store));
+    }
+
+    /// A network whose speakers can come and go.
+    struct Flaky(std::sync::Mutex<Vec<Player>>);
+
+    impl Network for Flaky {
+        fn find(&self) -> R<Vec<Player>> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn resolve(&self, address: &str) -> R<Player> {
+            self.0.lock().unwrap().iter().find(|p| p.address == address).cloned().ok_or_else(|| "connection refused".into())
+        }
+        fn house(&self, address: &str) -> R<Vec<Player>> {
+            self.resolve(address).map(|_| self.0.lock().unwrap().clone())
+        }
+    }
+
+    fn worker_parts() -> (Arc<FakeSpeaker>, MemStore) {
+        (Arc::new(FakeSpeaker::new()), MemStore::default())
+    }
+
+    fn run<T>(net: &dyn Network, store: &MemStore, sp: &Arc<FakeSpeaker>, f: impl FnOnce(&mut Worker) -> T) -> T {
+        let (ours, none) = (|_: &dyn Speaker| None, Vec::new);
+        let open_other = |p: Player| -> Box<dyn Speaker> { Box::new(FakeSpeaker::with_player(p)) };
+        let around = Around { ours: &ours, rooms: &none, open: &open_other };
+        let mine = sp.clone();
+        let open = move |p: Player| -> Arc<dyn Speaker> {
+            if p.uuid == mine.player().uuid {
+                mine.clone()
+            } else {
+                Arc::new(FakeSpeaker::with_player(p))
+            }
+        };
+        f(&mut Worker::new(net, store, around, &open))
+    }
+
+    const NOTE_START: &str = "That didn't work";
+
+    fn secs(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    #[test]
+    fn with_no_speaker_found_it_says_so_and_looks_again_later_and_finds_it() {
+        let (sp, store) = worker_parts();
+        let net = Flaky(Default::default());
+        let t0 = Instant::now();
+        run(&net, &store, &sp, |w| {
+            assert!(texts(&w.refresh(t0)).contains(&msg!("tray-no-room")));
+            *net.0.lock().unwrap() = vec![sp.player().clone()];
+            // not looked for again at once: a search is not made every few seconds
+            assert!(texts(&w.refresh(t0 + secs(5))).contains(&msg!("tray-no-room")));
+            let m = w.refresh(t0 + FIND_AGAIN + secs(1));
+            assert!(find_item(&m, &msg!("tray-louder")).is_some(), "{:?}", texts(&m));
+            assert_eq!(w.room().unwrap().uuid, sp.player().uuid);
+        });
+    }
+
+    #[test]
+    fn several_rooms_and_none_chosen_ask_which_and_a_click_picks_one() {
+        let (sp, store) = worker_parts();
+        let other = room("Kitchen", "RINCON_B");
+        let net = Flaky(std::sync::Mutex::new(vec![sp.player().clone(), other.clone()]));
+        let t0 = Instant::now();
+        run(&net, &store, &sp, |w| {
+            let m = w.refresh(t0);
+            assert!(texts(&m).contains(&msg!("tray-pick")));
+            assert!(w.room().is_none());
+            w.click(&Action::Room(sp.player().uuid.clone()), t0);
+            assert!(find_item(&w.refresh(t0 + secs(1)), &msg!("tray-louder")).is_some());
+        });
+        assert_eq!(store.remembered().unwrap().uuid, sp.player().uuid);
+    }
+
+    #[test]
+    fn a_speaker_that_disappears_is_said_and_the_icon_recovers_by_itself() {
+        let (sp, store) = worker_parts();
+        let net = Flaky(std::sync::Mutex::new(vec![sp.player().clone()]));
+        let t0 = Instant::now();
+        run(&net, &store, &sp, |w| {
+            assert!(find_item(&w.refresh(t0), &msg!("tray-louder")).is_some());
+            sp.fail_reads(true);
+            let m = w.refresh(t0 + secs(5));
+            assert!(texts(&m).contains(&msg!("tray-silent", room = sp.player().room.as_str())), "{:?}", texts(&m));
+            assert!(find_item(&m, &msg!("tray-louder")).is_none());
+            sp.fail_reads(false);
+            assert!(find_item(&w.refresh(t0 + secs(10)), &msg!("tray-louder")).is_some());
+        });
+    }
+
+    #[test]
+    fn a_click_that_fails_leaves_a_note_that_goes_after_a_while_and_a_good_click_clears_it() {
+        let (sp, store) = worker_parts();
+        let net = Flaky(std::sync::Mutex::new(vec![sp.player().clone()]));
+        let t0 = Instant::now();
+        run(&net, &store, &sp, |w| {
+            w.refresh(t0);
+            w.click(&Action::Profile("nope".into()), t0);
+            assert!(texts(&w.refresh(t0 + secs(1)))[0].starts_with(NOTE_START));
+            assert!(!texts(&w.refresh(t0 + NOTE_FOR + secs(1)))[0].starts_with(NOTE_START));
+            w.click(&Action::Profile("nope".into()), t0);
+            w.click(&Action::Softer, t0);
+            assert!(!texts(&w.refresh(t0 + secs(1)))[0].starts_with(NOTE_START));
+        });
+    }
+
+    #[test]
+    fn a_click_with_no_room_does_nothing() {
+        let (sp, store) = worker_parts();
+        let net = Flaky(Default::default());
+        run(&net, &store, &sp, |w| {
+            w.refresh(Instant::now());
+            w.click(&Action::Louder, Instant::now());
+        });
+        assert!(sp.volumes_written().is_empty() && sp.reached().is_empty());
+    }
+}

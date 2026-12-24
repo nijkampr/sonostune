@@ -131,6 +131,7 @@ sonostune ceiling 40          a highest volume for this room, turned down to it 
 sonostune auto                switch profiles by themselves, following your rules (see Rules and timers)
 sonostune auto on             switch the rules on (the window's switch); auto off switches them off
 sonostune service install     start sonostune at every sign-in with no window (also: remove, status, pause, resume, run)
+sonostune tray                a small icon in the menu bar or the tray: what plays, play and pause, volume, profiles (see The small remote)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
 ```
 

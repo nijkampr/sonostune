@@ -1492,3 +1492,36 @@ fn the_phones_voice_says_everything_in_the_language() {
         assert!(marked(&crate::i18n::msg!("window-phone-say-no-voice", device = "phone")));
     });
 }
+
+#[test]
+fn the_small_remote_menu_says_everything_in_the_language() {
+    use crate::app::tray::{menu, Entry, Facts, Playing, View};
+    use crate::domain::Player;
+    in_language("xx", || {
+        let room = |name: &str, uuid: &str| Player { address: "192.0.2.49".into(), uuid: uuid.into(), room: name.into() };
+        let facts = Facts {
+            room: room("Living room", "A"),
+            playing: Playing::Track { title: "Song".into(), artist: "Band".into(), paused: true },
+            can_pause: true,
+            is_playing: false,
+            volume: Some(30),
+            volume_fixed: false,
+            profiles: vec!["film".into()],
+            rooms: vec![room("Living room", "A"), room("Kitchen", "B")],
+        };
+        let views = [View::Looking, View::Pick(vec![room("A", "a")]), View::Out { room: None, rooms: vec![] }, View::Out { room: Some(room("Living room", "A")), rooms: vec![] }, View::Ready(facts)];
+        for view in views {
+            // every line that is not a name the person gave (a room, a profile) comes from the language file
+            let mut seen = 0;
+            for e in menu(&view, Some("it broke")) {
+                if let Entry::Item { text, action: None } | Entry::Sub { text, .. } = &e {
+                    if !["Living room", "A"].contains(&text.as_str()) {
+                        assert!(marked(text), "not in the language: {text}");
+                        seen += 1;
+                    }
+                }
+            }
+            assert!(seen > 0);
+        }
+    });
+}

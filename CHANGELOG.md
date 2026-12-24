@@ -4,6 +4,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### The small remote
+
+- **A small icon in the menu bar on a Mac, and in the tray on Windows and Linux.** `sonostune tray` shows what plays in the room, and has play or pause, louder and softer, your profiles, a choice of room when you have more than one, and a button that opens the window. It works with the window closed. Close it from its menu and nothing changes: the music and the rules carry on. More in [The small remote](docs/tray.md).
+- **A button for it on More,** under **Small remote**, for anyone who never uses a terminal. A second start does not give a second icon.
+- **When the speaker does not answer, the menu says so** and what to check, and looks again by itself.
+- **On GNOME the tray needs an extension.** Without one, `sonostune tray` says so and what to install. The other Linux desktops need nothing.
+- Not in this part: media keys and starting at sign-in.
+
 ### Expert settings
 
 - **A switch hides the rare parts of More.** **Expert settings** is on More on the phone, the tablet and the computer, right after This app, off at first. It brings up measuring the room, playing from this computer, the music server, sharing a profile and writing it to an NFC tag, and the status light and button lock in a new rule. The command line is not affected, and Say something stays where it was.
