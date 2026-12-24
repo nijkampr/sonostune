@@ -48,6 +48,37 @@ pub enum Action {
 }
 
 impl Action {
+    /// A text that says what this does, for the id of a menu line: any menu, however old, still means what it said when it is
+    /// clicked. The kind comes first, then (for a profile or a room) its name or id as it is.
+    pub fn key(&self) -> String {
+        match self {
+            Action::Play => "play".into(),
+            Action::Pause => "pause".into(),
+            Action::Louder => "louder".into(),
+            Action::Softer => "softer".into(),
+            Action::Profile(name) => format!("profile:{name}"),
+            Action::Room(uuid) => format!("room:{uuid}"),
+            Action::OpenWindow => "window".into(),
+            Action::Quit => "quit".into(),
+        }
+    }
+
+    /// The action a menu line's id says, None for an id that says none (a dimmed line).
+    pub fn from_key(key: &str) -> Option<Action> {
+        let (kind, rest) = key.split_once(':').map_or((key, None), |(k, r)| (k, Some(r)));
+        Some(match (kind, rest) {
+            ("play", None) => Action::Play,
+            ("pause", None) => Action::Pause,
+            ("louder", None) => Action::Louder,
+            ("softer", None) => Action::Softer,
+            ("window", None) => Action::OpenWindow,
+            ("quit", None) => Action::Quit,
+            ("profile", Some(name)) => Action::Profile(name.to_string()),
+            ("room", Some(uuid)) => Action::Room(uuid.to_string()),
+            _ => return None,
+        })
+    }
+
     /// Does this go to the speaker? The window and quitting are the icon's own.
     pub fn on_speaker(&self) -> bool {
         !matches!(self, Action::OpenWindow | Action::Quit | Action::Room(_))
@@ -149,8 +180,17 @@ fn playing_line(p: &Playing) -> String {
     }
 }
 
-/// The menu for what is known. `note` is what the last click said when it did not work: it stays on top until the next read.
-pub fn menu(view: &View, note: Option<&str>) -> Vec<Entry> {
+/// What the top of the menu says besides the room, for a while.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// A click that did not work, with what went wrong.
+    Failed(String),
+    /// Something to know that is not a failure: the window is open already.
+    WindowOpen,
+}
+
+/// The menu for what is known. `note` is what the last click said: it stays on top until the next read.
+pub fn menu(view: &View, note: Option<&Note>) -> Vec<Entry> {
     let mut m = Vec::new();
     let tail = |m: &mut Vec<Entry>| {
         m.push(Entry::Rule);
@@ -158,7 +198,11 @@ pub fn menu(view: &View, note: Option<&str>) -> Vec<Entry> {
         m.push(button(msg!("tray-quit"), Action::Quit));
     };
     if let Some(n) = note {
-        m.extend(wrap(&msg!("tray-failed", why = n), LINE).into_iter().map(say));
+        let text = match n {
+            Note::Failed(why) => msg!("tray-failed", why = why.as_str()),
+            Note::WindowOpen => msg!("tray-window-open"),
+        };
+        m.extend(wrap(&text, LINE).into_iter().map(say));
         m.push(Entry::Rule);
     }
     match view {
@@ -333,7 +377,7 @@ pub struct Worker<'a> {
     sp: Option<std::sync::Arc<dyn Speaker>>,
     /// What the last look for a room said when it found none to control (a list to pick from, or nobody).
     waiting: Option<View>,
-    note: Option<(String, Instant)>,
+    note: Option<(Note, Instant)>,
     answering: bool,
     found_at: Option<Instant>,
 }
@@ -382,7 +426,7 @@ impl<'a> Worker<'a> {
         if self.note.as_ref().is_some_and(|(_, at)| now.saturating_duration_since(*at) >= NOTE_FOR) {
             self.note = None;
         }
-        menu(&view, self.note.as_ref().map(|(n, _)| n.as_str()))
+        menu(&view, self.note.as_ref().map(|(n, _)| n))
     }
 
     fn view(&mut self, now: Instant) -> View {
@@ -415,7 +459,12 @@ impl<'a> Worker<'a> {
 
     /// Show a failure that is not the speaker's (the window did not start) at the top of the menu for a while.
     pub fn say_failed(&mut self, why: &str, now: Instant) {
-        self.note = Some((clean_text(why), now));
+        self.note = Some((Note::Failed(clean_text(why)), now));
+    }
+
+    /// Say that the window is open already (a click on "Open the window" while one is).
+    pub fn say_window_open(&mut self, now: Instant) {
+        self.note = Some((Note::WindowOpen, now));
     }
 
     /// Does the last look say the room answered? The icon reads less often when it did not.
@@ -437,9 +486,31 @@ impl<'a> Worker<'a> {
         };
         match done {
             Ok(_) => self.note = None,
-            Err(e) => self.note = Some((clean_text(&e.to_string()), now)),
+            Err(e) => self.note = Some((Note::Failed(clean_text(&e.to_string())), now)),
         }
     }
+}
+
+/// The lock a window holds while it is open, in the settings folder like the icon's and the service's. It is not a room's id.
+pub const WINDOW_LOCK: &str = "window";
+
+/// Is a window open on this computer now? A look at its lock, which goes with the process, so a window that crashed is not
+/// counted. A lock that can't be looked at says nothing: no window is claimed, and a new one opens.
+pub fn window_open(store: &dyn Store) -> bool {
+    match store.lock_raw(WINDOW_LOCK) {
+        Ok(LockOutcome::Got(lock)) => {
+            drop(lock);
+            false
+        }
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// Take the window's lock for as long as it is kept. None when another window holds it or it can't be taken: the window opens
+/// all the same, it only can't be seen from outside.
+pub fn hold_window(store: &dyn Store) -> Option<Box<dyn Send>> {
+    store.lock_raw(WINDOW_LOCK).ok().and_then(LockOutcome::got)
 }
 
 /// How long the icon waits for the lock of another icon that is just starting or looking.
@@ -610,7 +681,7 @@ mod tests {
 
     #[test]
     fn a_note_about_a_failed_click_comes_first_and_goes_with_the_next_read() {
-        let m = menu(&View::Ready(facts()), Some("it broke"));
+        let m = menu(&View::Ready(facts()), Some(&Note::Failed("it broke".into())));
         assert_eq!(texts(&m)[0], msg!("tray-failed", why = "it broke"));
         assert_ne!(texts(&menu(&View::Ready(facts()), None))[0], texts(&m)[0]);
     }
@@ -638,7 +709,7 @@ mod tests {
     #[test]
     fn a_failure_text_from_elsewhere_is_cut_over_lines_at_spaces() {
         let why = "the speaker said no because the thing you asked for is not something that this room can do right now";
-        let m = texts(&menu(&View::Looking, Some(why)));
+        let m = texts(&menu(&View::Looking, Some(&Note::Failed(why.into()))));
         let rule = m.iter().position(|t| t == "-").unwrap();
         assert!(rule >= 3, "{m:?}");
         assert!(m[..rule].iter().all(|l| l.chars().count() <= LINE), "{m:?}");
@@ -651,6 +722,67 @@ mod tests {
         assert_eq!(wrap("abcdefghij kl", 5), ["abcdefghij", "kl"]);
         assert!(wrap("   ", 5).is_empty());
         assert_eq!(wrap("", 5), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_a_line_does_is_in_its_id_and_comes_back_for_odd_names_too() {
+        let odd = ["film", "Late & quiet", "a:b:c", " spaces  here ", "ünï", "", "room:x", "&&"];
+        let mut all = vec![Action::Play, Action::Pause, Action::Louder, Action::Softer, Action::OpenWindow, Action::Quit];
+        all.extend(odd.iter().flat_map(|n| [Action::Profile(n.to_string()), Action::Room(n.to_string())]));
+        for a in &all {
+            assert_eq!(Action::from_key(&a.key()).as_ref(), Some(a), "{}", a.key());
+        }
+        let mut keys: Vec<String> = all.iter().map(Action::key).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), all.len(), "two actions with one id");
+    }
+
+    #[test]
+    fn an_id_that_says_no_action_gives_none() {
+        for k in ["", "-3", "unknown", "louder:1", "profile", "room", "play:x", "Quit"] {
+            assert_eq!(Action::from_key(k), None, "{k}");
+        }
+    }
+
+    #[test]
+    fn the_window_lock_says_open_closed_and_crashed() {
+        let store = MemStore::default();
+        assert!(!window_open(&store), "no window: nothing held");
+        let held = hold_window(&store).expect("the window takes its lock");
+        assert!(window_open(&store), "open: the lock is held");
+        assert!(hold_window(&store).is_none(), "a second window gets no lock, and still opens");
+        // closed or crashed: the lock goes with the process, which the fake does by dropping it
+        drop(held);
+        assert!(!window_open(&store));
+        assert!(hold_window(&store).is_some());
+    }
+
+    #[test]
+    fn a_window_held_by_another_program_counts_and_a_lock_that_cannot_be_read_does_not() {
+        let store = MemStore::default();
+        store.foreign.lock().unwrap().push(WINDOW_LOCK.to_string());
+        assert!(window_open(&store));
+        assert!(hold_window(&store).is_none());
+        let broken = MemStore::default();
+        broken.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(!window_open(&broken), "no window is claimed when the lock can't be looked at");
+        assert!(hold_window(&broken).is_none());
+    }
+
+    #[test]
+    fn a_click_on_a_window_that_is_open_says_so_for_a_while() {
+        let (sp, store) = worker_parts();
+        let net = Flaky(std::sync::Mutex::new(vec![sp.player().clone()]));
+        let t0 = Instant::now();
+        run(&net, &store, &sp, |w| {
+            w.refresh(t0);
+            w.say_window_open(t0);
+            let m = texts(&w.refresh(t0 + secs(1)));
+            assert_eq!(m[0], wrap(&msg!("tray-window-open"), LINE)[0]);
+            assert!(!m[0].starts_with(NOTE_START));
+            assert!(!texts(&w.refresh(t0 + NOTE_FOR + secs(1))).contains(&m[0]));
+        });
     }
 
     #[test]

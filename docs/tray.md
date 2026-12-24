@@ -19,7 +19,7 @@ The icon is its own small program. It is not the [background service](service.md
 - **Volume,** with **Louder** and **Softer**. One click moves it 2 steps, the same step as the phone's volume keys, and it stops at the limit you set for those keys. A room with a fixed volume says so and has no buttons.
 - **Profiles,** the four built-in ones and your own. Applying one can be undone from the window, as always.
 - **Room to control,** when you have more than one. It starts with the room sonostune remembers (the one `use` or the window last picked).
-- **Open the window.** Starts the window. While the window this icon started is still open, it does not start a second one. A window you opened some other way is not noticed.
+- **Open the window.** Starts the window. While a window is open, however it was started (the app, the command line, this icon), it does not start a second one: the menu says the window is open already. An open window holds a lock in the settings folder that goes with it, so a window that crashed does not count. If that lock can't be read, a window opens anyway.
 - **Close this icon.** Takes the icon away. Nothing on the speaker changes.
 
 When the speaker does not answer, the menu says so and what to check, and the icon looks again by itself. Nothing changes on a speaker until you click.
@@ -45,11 +45,11 @@ This is how it is tried by hand. It runs nothing in the tests.
 2. With a speaker: the room and the title show. Pause and Play work, and Louder and Softer move the volume by 2.
 3. Apply a profile, then check the window's undo undoes it.
 4. Start it a second time (also from More in the window): it says it runs already, and there is still one icon.
-5. **Open the window** twice in a row: one window.
+5. **Open the window** twice in a row: one window, and the second click says it is open already. Open a window with `sonostune window` in a terminal, then click **Open the window**: no second window.
 6. Switch the Wi-Fi off for a minute: the menu says the room does not answer. Switch it on: the menu recovers by itself.
 7. **Close this icon**, and Ctrl-C in the terminal: both remove the icon and leave the music playing.
 8. Check light and dark menu bars.
-9. With only the icon running (the app installed in Applications), open sonostune from Finder: the window opens. Close the window and open sonostune again: the window opens again.
+9. With only the icon running (the app installed in Applications), open sonostune from Finder: the window opens. Close the window and open sonostune again: the window opens again. With the window open, open sonostune again: no second window.
 
 **Windows**
 1. `sonostune tray` in a normal terminal. Expect an icon in the tray (maybe behind the arrow), no extra console window when it is started from the window's button.

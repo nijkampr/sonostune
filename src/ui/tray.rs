@@ -5,7 +5,6 @@
 //! Mac and Windows need an event loop on the main thread for the icon (winit's). Linux does not: the icon talks to the desktop's
 //! StatusNotifier service on its own thread, so the main thread only waits for messages.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -141,8 +140,10 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
         let now = Instant::now();
         for action in clicks.drain(..) {
             if action == Action::OpenWindow {
-                if let Err(e) = open_window(&mut window, demo) {
-                    worker.say_failed(&e.to_string(), now);
+                match open_window(&mut window, demo, &*store) {
+                    Ok(true) => {}
+                    Ok(false) => worker.say_window_open(now),
+                    Err(e) => worker.say_failed(&e.to_string(), now),
                 }
             } else {
                 worker.click(&action, now);
@@ -177,16 +178,17 @@ fn follow(room: &Player, demo: bool, poke: &Sender<Msg>) -> Live {
     live
 }
 
-/// Start the window, unless the one this icon started is still open. A window someone started in another way is not seen.
-fn open_window(started: &mut Option<launch::Started>, demo: bool) -> R<()> {
-    if started.as_ref().is_some_and(|w| w.running()) {
-        return Ok(());
+/// Start the window, unless one is open.
+/// True when one is open already (the one this icon started, or any that holds the window's lock): nothing is started then.
+fn open_window(started: &mut Option<launch::Started>, demo: bool, store: &dyn Store) -> R<bool> {
+    if started.as_ref().is_some_and(|w| w.running()) || remote::window_open(store) {
+        return Ok(false);
     }
     let args: &[&str] = if demo { &["--demo", "window"] } else { &["window"] };
     match launch::start(args) {
         Ok(window) => {
             *started = Some(window);
-            Ok(())
+            Ok(true)
         }
         Err(e) => Err(msg!("tray-window-failed", why = e.to_string(), command = "sonostune window").into()),
     }
@@ -223,22 +225,23 @@ fn escape(text: &str) -> String {
     text.replace('&', "&&")
 }
 
-/// The menu, ready for the library: every text escaped, and an id for each line that has an action. The id starts with the number
-/// of this menu, so a click on a menu that was open while a new one was set is not taken for a click on the new one.
-fn plan(entries: &[Entry], generation: u64, actions: &mut HashMap<String, Action>, next: &mut usize) -> Vec<Plan> {
+/// The menu, ready for the library: every text escaped, and an id for each line. The id of a line with an action says what it does
+/// (`Action::key`), so a click on a menu that was open while newer ones were set still does what it said. A line with no action gets
+/// an id of its own that no action reads.
+fn plan(entries: &[Entry], next: &mut usize) -> Vec<Plan> {
     entries
         .iter()
         .map(|e| match e {
             Entry::Rule => Plan::Rule,
             Entry::Item { text, action } => {
-                let id = format!("{generation}.{next}");
                 *next += 1;
-                if let Some(a) = action {
-                    actions.insert(id.clone(), a.clone());
-                }
+                let id = match action {
+                    Some(a) => a.key(),
+                    None => format!("-{next}"),
+                };
                 Plan::Item { id, text: escape(text), enabled: action.is_some() }
             }
-            Entry::Sub { text, items } => Plan::Sub { text: escape(text), items: plan(items, generation, actions, next) },
+            Entry::Sub { text, items } => Plan::Sub { text: escape(text), items: plan(items, next) },
         })
         .collect()
 }
@@ -273,25 +276,17 @@ fn items(lines: &[Plan]) -> R<Vec<Box<dyn IsMenuItem>>> {
 /// The icon and what its menu items do.
 struct Face {
     tray: Option<TrayIcon>,
-    /// What the lines of the menu in the icon do, and of the one before it: that one may still be open on the screen, and the
-    /// library does not close an open menu when a new one is set.
-    actions: HashMap<String, Action>,
-    older: HashMap<String, Action>,
-    generation: u64,
     to_worker: Sender<Msg>,
 }
 
 impl Face {
     fn new(to_worker: Sender<Msg>) -> Face {
-        Face { tray: None, actions: HashMap::new(), older: HashMap::new(), generation: 0, to_worker }
+        Face { tray: None, to_worker }
     }
 
     /// Show a menu: the first one makes the icon.
     fn show(&mut self, entries: &[Entry]) -> R<()> {
-        self.generation += 1;
-        let mut actions = HashMap::new();
-        let menu = build(&plan(entries, self.generation, &mut actions, &mut 0))?;
-        self.older = std::mem::replace(&mut self.actions, actions);
+        let menu = build(&plan(entries, &mut 0))?;
         match &self.tray {
             Some(t) => t.set_menu(Some(Box::new(menu))),
             None => {
@@ -314,10 +309,10 @@ impl Face {
                 let _ = self.to_worker.send(Msg::Act(Action::OpenWindow));
             }
             Ev::Entries(entries) => self.show(&entries)?,
-            Ev::Menu(click) => match self.actions.get(click.id().as_ref()).or_else(|| self.older.get(click.id().as_ref())) {
+            Ev::Menu(click) => match Action::from_key(click.id().as_ref()) {
                 Some(Action::Quit) => return Ok(true),
                 Some(a) => {
-                    let _ = self.to_worker.send(Msg::Act(a.clone()));
+                    let _ = self.to_worker.send(Msg::Act(a));
                 }
                 None => {}
             },
@@ -517,8 +512,7 @@ mod tests {
             Entry::Rule,
             item("That didn't work: R&D", None),
         ];
-        let mut actions = HashMap::new();
-        let lines = plan(&entries, 1, &mut actions, &mut 0);
+        let lines = plan(&entries, &mut 0);
         let mut seen = Vec::new();
         fn walk(lines: &[Plan], seen: &mut Vec<String>) {
             for l in lines {
@@ -534,20 +528,44 @@ mod tests {
         }
         walk(&lines, &mut seen);
         assert_eq!(seen, ["Rock && Roll", "Room && Board", "Profiles && more", "Late && quiet", "That didn't work: R&&D"]);
-        // what a click does still names the real room or profile, not the escaped text
-        assert_eq!(actions.get("1.2"), Some(&Action::Profile("Late & quiet".into())));
+    }
+
+    fn ids(lines: &[Plan], out: &mut Vec<(String, bool)>) {
+        for l in lines {
+            match l {
+                Plan::Item { id, enabled, .. } => out.push((id.clone(), *enabled)),
+                Plan::Sub { items, .. } => ids(items, out),
+                Plan::Rule => {}
+            }
+        }
     }
 
     #[test]
-    fn a_line_with_no_action_is_dimmed_and_ids_differ_between_menus() {
-        let entries = vec![item("Looking", None), item("Quit", Some(Action::Quit))];
-        let (mut a, mut b) = (HashMap::new(), HashMap::new());
-        let first = plan(&entries, 1, &mut a, &mut 0);
-        let second = plan(&entries, 2, &mut b, &mut 0);
-        let Plan::Item { enabled, .. } = &first[0] else { panic!() };
-        assert!(!enabled);
-        let (Plan::Item { id: x, .. }, Plan::Item { id: y, .. }) = (&first[1], &second[1]) else { panic!() };
-        assert_ne!(x, y, "a click on an open old menu must not be taken for a click on the new one");
-        assert!(a.contains_key(x) && !a.contains_key(y));
+    fn a_click_on_a_menu_that_is_three_menus_old_still_does_what_it_said() {
+        let odd = "Late: film & quiet  night";
+        let old = vec![item("Quit", Some(Action::Quit)), Entry::Sub { text: "Profiles".into(), items: vec![item(odd, Some(Action::Profile(odd.into())))] }, item("Kitchen", Some(Action::Room("RINCON_B".into())))];
+        let mut old_ids = Vec::new();
+        ids(&plan(&old, &mut 0), &mut old_ids);
+        // three newer menus come and go with other lines in other places
+        for n in 0..3 {
+            let newer = vec![item(&format!("Song {n}"), None), item("Louder", Some(Action::Louder)), Entry::Rule, item("Quit", Some(Action::Quit))];
+            ids(&plan(&newer, &mut 0), &mut Vec::new());
+        }
+        let said: Vec<Option<Action>> = old_ids.iter().map(|(id, _)| Action::from_key(id)).collect();
+        assert_eq!(said, [Some(Action::Quit), Some(Action::Profile(odd.into())), Some(Action::Room("RINCON_B".into()))]);
+    }
+
+    #[test]
+    fn ids_are_unique_in_a_menu_and_a_dimmed_line_has_no_action() {
+        let entries = vec![item("Looking", None), item("Song", None), item("Louder", Some(Action::Louder)), item("Quit", Some(Action::Quit))];
+        let mut got = Vec::new();
+        ids(&plan(&entries, &mut 0), &mut got);
+        let mut names: Vec<&String> = got.iter().map(|(i, _)| i).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), got.len());
+        for (id, enabled) in &got {
+            assert_eq!(Action::from_key(id).is_some(), *enabled, "{id}");
+        }
     }
 }

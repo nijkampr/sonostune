@@ -5929,6 +5929,9 @@ tray-room-gone = Die kamer staat niet meer in je lijst. Open het venster om je k
 # Said in the menu when the button that opens the window could not start it. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-window-failed = Het venster is niet gestart ({ $why }). Start het zelf met: { $command }
 
+# Menu line, for a while, when "Open the window" is clicked and a window is open already.
+tray-window-open = Het venster is al open. Zoek het op je scherm.
+
 # Printed when a second icon was asked for. Only one runs at a time.
 tray-already-running = Het icoon staat al aan. Zoek het in de menubalk of het systeemvak.
 

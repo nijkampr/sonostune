@@ -336,6 +336,9 @@ fn native_options() -> eframe::NativeOptions {
 }
 
 fn run_with(room: Option<String>, options: eframe::NativeOptions) -> R<()> {
+    // while the window is open it holds a lock, so the small remote in the menu bar can tell and does not start a second one;
+    // when the lock is taken or can't be read, the window opens all the same
+    let _open = crate::app::tray::hold_window(&*store());
     eframe::run_native("sonostune", options, Box::new(move |cc| Ok(Box::new(App::new(cc, room)))))
         .map_err(|e| msg!("window-cant-open", why = e.to_string()))?;
     Ok(())

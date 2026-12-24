@@ -5853,6 +5853,9 @@ tray-room-gone = That room is not in your list any more. Open the window to look
 # Said in the menu when the button that opens the window could not start it. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-window-failed = The window did not start ({ $why }). Start it yourself with: { $command }
 
+# Menu line, for a while, when "Open the window" is clicked and a window is open already.
+tray-window-open = The window is open already. Look for it on your screen.
+
 # Printed when a second icon was asked for. Only one runs at a time.
 tray-already-running = The icon is already on. Look for it in the menu bar or the tray.
 

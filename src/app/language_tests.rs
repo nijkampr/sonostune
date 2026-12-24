@@ -1513,7 +1513,7 @@ fn the_small_remote_menu_says_everything_in_the_language() {
         for view in views {
             // every line that is not a name the person gave (a room, a profile) comes from the language file
             let mut seen = 0;
-            for e in menu(&view, Some("it broke")) {
+            for e in menu(&view, Some(&crate::app::tray::Note::Failed("it broke".into()))) {
                 if let Entry::Item { text, action: None } | Entry::Sub { text, .. } = &e {
                     if !["Living room", "A"].contains(&text.as_str()) {
                         assert!(marked(text), "not in the language: {text}");
@@ -1523,5 +1523,7 @@ fn the_small_remote_menu_says_everything_in_the_language() {
             }
             assert!(seen > 0);
         }
+        let open = menu(&View::Looking, Some(&crate::app::tray::Note::WindowOpen));
+        assert!(matches!(&open[0], Entry::Item { text, .. } if marked(text)), "{open:?}");
     });
 }
