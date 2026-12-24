@@ -609,6 +609,26 @@ mod tests {
         }
     }
 
+    /// The server looks for connections without blocking. On a Mac a new connection takes that over, and a file that
+    /// doesn't fit in the network buffers would then break off.
+    #[test]
+    fn a_big_file_arrives_whole_at_a_speaker_that_reads_slowly() {
+        let big: Vec<u8> = (0..24 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+        let files = Files::new("slow-reader", &[("big.flac", &big)]);
+        let srv = start_list_server(&files.0, "127.0.0.1").unwrap();
+        let mut s = TcpStream::connect((srv.ip, srv.port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        // the request comes a moment after the connection, and the reading a moment after that
+        thread::sleep(Duration::from_millis(100));
+        s.write_all(format!("GET {} HTTP/1.1\r\nHost: x\r\n\r\n", path_of(&srv.url)).as_bytes()).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        let at = out.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4).expect("an answer");
+        assert_eq!(out.len() - at, big.len(), "the whole file");
+        assert!(out[at..] == big[..], "the same bytes");
+    }
+
     #[test]
     fn a_list_serves_each_file_at_its_own_secret_address() {
         let files = Files::new("each", &[("One Song.FLAC", b"first file"), ("two.mp3", b"second")]);

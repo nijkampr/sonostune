@@ -388,6 +388,7 @@ fn play(sp: &dyn QueueSpeaker, served: &dyn Served, title: &str, room: &str, rai
         if o.stop.load(Ordering::SeqCst) {
             return Ok(Ended::Stopped);
         }
+        let mut old_source = false;
         // someone started something else (from the Sonos app, say): it is theirs, and we stop waiting
         if let Ok(m) = sp.media() {
             if m.uri.is_empty() {
@@ -397,12 +398,14 @@ fn play(sp: &dyn QueueSpeaker, served: &dyn Served, title: &str, room: &str, rai
                 return Ok(Ended::Taken);
             } else {
                 foreign_polls += 1;
+                old_source = true;
             }
         }
         let state = sp.transport().unwrap_or_default();
         // the speaker asked for the file: it played, even if it was over between two looks
         started |= served.first_fetch_ms() > 0;
-        let over = matches!(state.as_str(), "STOPPED" | "PAUSED_PLAYBACK" | "NO_MEDIA_PRESENT");
+        // while it still shows the old source, its state and its place are those of the old source too
+        let over = !old_source && matches!(state.as_str(), "STOPPED" | "PAUSED_PLAYBACK" | "NO_MEDIA_PRESENT");
         // or the place in it moved
         if !started && over && sp.now_playing().is_ok_and(|n| n.position.is_some_and(|p| !p.is_zero())) {
             started = true;
@@ -899,6 +902,29 @@ mod tests {
         assert!(!r.any_failed(), "{}", r.text());
         let early_stops = early_stops.lock().unwrap();
         assert!(early_stops.len() >= 2 && early_stops.iter().all(|stopped| !stopped), "the speech was not cut while the speaker caught up: {early_stops:?}");
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn the_old_source_that_still_shows_as_stopped_does_not_end_the_announcement() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.lag_after_play_url(2);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let host = {
+            let (sp, asked) = (sp.clone(), asked.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                asked.store(n, Ordering::SeqCst);
+                // this runs at the end of a look, so it sets what the next look sees. The second look sees the old source, and
+                // that one stands still. The third sees the announcement play, and the fourth sees it over.
+                let state = if n == 2 { "PLAYING" } else { "STOPPED" };
+                sp.edit(|s| s.transport = state.into());
+            }), silent: false }
+        };
+        let song = song("lag-stopped.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert!(asked.load(Ordering::SeqCst) >= 4, "it was cut after {} looks", asked.load(Ordering::SeqCst));
         back_on_the_music(&sp, &store);
     }
 

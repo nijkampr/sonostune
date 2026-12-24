@@ -68,40 +68,54 @@ const FIRST_ANSWER_GRACE: Duration = Duration::from_millis(250);
 
 /// Every room's main player: an SSDP search, then the room layout from the first speaker that answers.
 fn search_rooms() -> R<Vec<Player>> {
-    // the quick way first: the layout from the speakers that answered first. Only a layout that lists rooms ends
-    // it; anything else goes on to the full search below, which waits for every speaker.
-    if let Ok(first) = ssdp_early(Duration::from_secs(2), FIRST_ANSWER_GRACE) {
-        let end = Instant::now() + ASK_ONE;
-        for addr in &first {
-            let Some(left) = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { break };
-            if let Ok(rooms) = rooms_within(addr, left) {
-                if !rooms.is_empty() {
-                    return Ok(rooms);
-                }
+    let wait = Duration::from_secs(2);
+    search_with(|| ssdp_early(wait, FIRST_ANSWER_GRACE), || ssdp(wait), rooms_within, describe_within)
+}
+
+/// `search_rooms`, with the two searches and the two questions to a speaker passed in. `first` ends soon after the
+/// first speaker answered. `full` waits for every speaker, and only runs when a speaker did answer `first` and none
+/// of those gave a room layout. No speaker is asked for the layout twice.
+fn search_with(
+    first: impl FnOnce() -> R<Vec<String>>,
+    full: impl FnOnce() -> R<Vec<String>>,
+    rooms: impl Fn(&str, Duration) -> R<Vec<Player>>,
+    describe: impl Fn(&str, Duration) -> R<Player>,
+) -> R<Vec<Player>> {
+    let mut answered = first()?;
+    // nobody answered in the whole time, so there is nothing a second search would add but more waiting
+    if answered.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut off = false;
+    let mut layout = |addrs: &[String], end: Instant| -> Option<Vec<Player>> {
+        for addr in addrs {
+            let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+            match rooms(addr, left.min(ASK_ONE)) {
+                Ok(rooms) if !rooms.is_empty() => return Some(rooms),
+                Err(e) => off |= is_off(&*e),
+                Ok(_) => {}
             }
         }
+        None
+    };
+    if let Some(rooms) = layout(&answered, Instant::now() + ASK_BUDGET) {
+        return Ok(rooms);
     }
-    let answered = ssdp(Duration::from_secs(2))?;
+    let more: Vec<String> = full()?.into_iter().filter(|a| !answered.contains(a)).collect();
     let end = Instant::now() + ASK_BUDGET;
-    let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero());
-    let mut off = false;
-    for addr in &answered {
-        let Some(left) = left() else { break };
-        match rooms_within(addr, left.min(ASK_ONE)) {
-            Ok(rooms) if !rooms.is_empty() => return Ok(rooms),
-            Err(e) => off |= is_off(&*e),
-            Ok(_) => {}
-        }
+    if let Some(rooms) = layout(&more, end) {
+        return Ok(rooms);
     }
     // found, and it won't take a control call: not "no speaker", and not a room we could list
     if off {
         return Err(Box::new(UpnpOff));
     }
     // no room layout to go on: every speaker that answered, as itself
+    answered.extend(more);
     let mut alone = Vec::new();
     for addr in &answered {
-        let Some(left) = left() else { break };
-        if let Ok(p) = describe_within(addr, left.min(ASK_ONE)) {
+        let Some(left) = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { break };
+        if let Ok(p) = describe(addr, left.min(ASK_ONE)) {
             alone.push(p);
         }
     }
@@ -581,6 +595,50 @@ mod tests {
 <ZoneGroupMember UUID="RINCON_L01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" ChannelMapSet="RINCON_L01400:LF,LF;RINCON_R01400:RF,RF"/>
 <ZoneGroupMember UUID="RINCON_R01400" Location="http://192.168.1.61:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" Invisible="1"/>
 </ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+
+    fn addrs(list: &[&str]) -> R<Vec<String>> {
+        Ok(list.iter().map(|a| a.to_string()).collect())
+    }
+
+    fn no_describe(_: &str, _: Duration) -> R<Player> {
+        panic!("a speaker was asked for its own description")
+    }
+
+    #[test]
+    fn a_search_that_nobody_answers_is_not_done_twice() {
+        let found = search_with(|| addrs(&[]), || panic!("a second search"), |_, _| panic!("nobody to ask"), no_describe).unwrap();
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn the_layout_of_a_speaker_that_answered_first_ends_the_search() {
+        let found = search_with(|| addrs(&["192.0.2.1"]), || panic!("a second search"), |a, _| Ok(vec![Player::new(a, "RINCON_1", "Kitchen")]), no_describe).unwrap();
+        assert_eq!(found[0].room, "Kitchen");
+    }
+
+    #[test]
+    fn a_first_speaker_without_a_layout_leads_to_the_full_search_and_is_not_asked_again() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let rooms = |a: &str, _: Duration| {
+            asked.borrow_mut().push(a.to_string());
+            Ok(if a == "192.0.2.2" { vec![Player::new(a, "RINCON_2", "Office")] } else { Vec::new() })
+        };
+        let found = search_with(|| addrs(&["192.0.2.1"]), || addrs(&["192.0.2.1", "192.0.2.2"]), rooms, no_describe).unwrap();
+        assert_eq!(found[0].room, "Office");
+        assert_eq!(*asked.borrow(), ["192.0.2.1", "192.0.2.2"]);
+    }
+
+    #[test]
+    fn without_any_layout_every_speaker_that_answered_is_listed_as_itself() {
+        let found = search_with(|| addrs(&["192.0.2.1"]), || addrs(&["192.0.2.2", "192.0.2.1"]), |_, _| Err("no".into()), |a, _| Ok(Player::new(a, a, a))).unwrap();
+        assert_eq!(found.iter().map(|p| p.address.as_str()).collect::<Vec<_>>(), ["192.0.2.1", "192.0.2.2"]);
+    }
+
+    #[test]
+    fn a_speaker_that_takes_no_control_calls_is_said_even_when_only_the_first_search_found_it() {
+        let e = search_with(|| addrs(&["192.0.2.1"]), || addrs(&[]), |_, _| Err(Box::new(UpnpOff)), no_describe).unwrap_err();
+        assert!(is_off(&*e));
+    }
 
     #[test]
     fn pairing_is_read_from_the_layout() {
