@@ -1,0 +1,2 @@
+# The service files are compared byte for byte, so Windows must not turn their line ends into CRLF.
+*.golden.txt text eol=lf
