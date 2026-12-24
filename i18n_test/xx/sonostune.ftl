@@ -1091,6 +1091,7 @@ auto-set-by-hand = xx: Set { $list } by hand, or run sonostune undo.
 # { $name } is the name of a setting, { $value } the value it had.
 setting-set-to = xx: { $name } to { $value }
 auto-put-back-done = xx: Put the sound back as it was before the automatic switch.
+auto-put-back-nothing = xx: The automatic switch is over. It left no note of a change, so nothing was put back and the sound is as it is now.
 
 # Rules that group rooms (src/app/rulegroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 # { $rule } is the rule in a sentence. { $why } is a whole sentence that says what is wrong.

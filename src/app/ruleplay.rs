@@ -183,6 +183,17 @@ mod tests {
     }
 
     #[test]
+    fn music_whose_note_cannot_be_kept_does_not_start_and_changes_nothing() {
+        let (sp, store) = rig();
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &rules(&[LINE]), SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.contains("nothing was changed"), "{said}");
+        assert!(sp.writes().is_empty() && sp.actions().iter().all(|a| a != "play"), "{:?} {:?}", sp.writes(), sp.actions());
+        assert_eq!((sp.state().volume, store.note_count()), (33, 0));
+    }
+
+    #[test]
     fn starting_the_loop_inside_the_time_makes_no_noise() {
         let (sp, store) = rig();
         let mut auto = Auto::default();

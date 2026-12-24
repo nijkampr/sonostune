@@ -215,6 +215,12 @@ pub const NOTE_REFRESH: Duration = Duration::from_secs(60 * 60);
 /// How long to wait before trying again to put back what could not be put back.
 pub const RETRY: Duration = Duration::from_secs(5);
 
+/// Why a note could not be kept (`Keep`) or taken away (`Clear`), as the store said it.
+enum Unkept {
+    Keep(String),
+    Clear(String),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Way {
     /// One try; what fails stays to be tried again.
@@ -507,7 +513,11 @@ impl Auto {
             }
         };
         self.grouped = Some(plan.job.clone());
-        let warned = self.sync_note(sp, store);
+        // the note comes before the first move; without it nothing is moved, and the next look tries again
+        if let Err(why) = self.sync_note_strict(sp, store) {
+            self.grouped = None;
+            return Err(recover::refuse_no_note(&why).into());
+        }
         let ran = match rulegroup::run(sp, rule, plan) {
             Ok(r) => r,
             Err(e) => {
@@ -518,7 +528,7 @@ impl Auto {
             }
         };
         self.grouped = ran.job;
-        let warned = self.sync_note(sp, store).or(warned);
+        let warned = self.sync_note(sp, store);
         self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: false, since: now });
         let rooms = self.grouped.as_ref().map(|g| g.ours.clone()).unwrap_or_default();
         let mut said = msg!("auto-grouped", room = room.as_str(), rooms = list_and(&rooms), because = rule.because());
@@ -576,7 +586,8 @@ impl Auto {
         let snapshot = st.sound();
         let _ = store.save_undo(&sp.player().uuid, &snapshot);
         // the note comes before the first write: if we are killed from here on, the next start knows what to put back
-        let warned = self.note_before_switch(sp, store, &snapshot, &profile);
+        // a note that can't be kept means no write: a change nobody could put back after a crash is not made, and it is tried again at the next look
+        self.note_before_switch(sp, store, &snapshot, &profile).map_err(|why| recover::refuse_no_note(&why))?;
         let (mut written, mut failed): (Sound, Vec<String>) = (Vec::new(), Vec::new());
         for &(s, v) in &profile {
             match sp.write(s, v) {
@@ -613,7 +624,7 @@ impl Auto {
         let done: Vec<String> = left.iter().filter_map(|&(s, v)| Rule::did(s, v)).collect();
         self.active = Some(Active { rule: rule.clone(), left, held: false, since: now });
         // what we really left in each setting is what the next start compares with
-        let warned = self.sync_note(sp, store).or(warned);
+        let warned = self.sync_note(sp, store);
         let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
         let no_note = if volume_fixed { format!("{no_note} {}", msg!("auto-volume-fixed")) } else { no_note };
@@ -628,6 +639,21 @@ impl Auto {
     /// Keep the note for what the switches have changed, or take it away when nothing is left to put back.
     /// Says once if it can't be kept.
     fn sync_note(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
+        match self.sync_note_try(sp, store) {
+            Ok(()) => None,
+            Err(Unkept::Clear(why)) => Some(msg!("auto-note-clear-failed", why = why)),
+            Err(Unkept::Keep(why)) => self.warn_once(&why),
+        }
+    }
+
+    /// Like `sync_note`, for a change that is not made when its note can't be kept: Err is the reason.
+    fn sync_note_strict(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Result<(), String> {
+        self.sync_note_try(sp, store).map_err(|e| match e {
+            Unkept::Keep(why) | Unkept::Clear(why) => why,
+        })
+    }
+
+    fn sync_note_try(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Result<(), Unkept> {
         let uuid = sp.player().uuid.clone();
         let leftover = self.leftover.take();
         let group = self.grouped.clone().or_else(|| self.leftover_group.take());
@@ -639,7 +665,7 @@ impl Auto {
             (None, None) if group.is_some() || played.is_some() => (Vec::new(), Vec::new()),
             (None, None) => {
                 self.wrote_all.clear();
-                return store.clear_note(&uuid).err().map(|e| msg!("auto-note-clear-failed", why = e.to_string()));
+                return store.clear_note(&uuid).map_err(|e| Unkept::Clear(e.to_string()));
             }
         };
         // every value we ever left in a setting stays in the note: a kill between two switches may find any of them
@@ -651,13 +677,14 @@ impl Auto {
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| before.iter().any(|(b, _)| b == s)).copied().collect();
         // the age counts from this write: a loop that held a profile for days and is killed is still put back
         let since = recover::unix_now();
-        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group, played } })
+        store.save_note(&Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group, played } }).map_err(|e| Unkept::Keep(e.to_string()))
     }
 
     /// The note as it must be before a switch writes: the settings it is about to write join the ones
     /// already touched, and the value we plan to leave in each joins the values left before (a kill between the
     /// note and the write finds the speaker with the older one).
-    fn note_before_switch(&mut self, sp: &dyn Speaker, store: &dyn Store, snapshot: &Sound, profile: &Sound) -> Option<String> {
+    fn note_before_switch(&mut self, sp: &dyn Speaker, store: &dyn Store, snapshot: &Sound, profile: &Sound) -> Result<(), String> {
+        let kept_all = self.wrote_all.clone();
         if self.before.is_none() {
             self.wrote_all.clear();
         }
@@ -683,14 +710,17 @@ impl Auto {
         let before: Sound = base.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let since = recover::unix_now();
-        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group: self.grouped.clone(), played: self.played.clone() } })
+        let note = Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group: self.grouped.clone(), played: self.played.clone() } };
+        store.save_note(&note).map_err(|e| {
+            // nothing is written: the values we planned to leave are not ones we left
+            self.wrote_all = kept_all;
+            e.to_string()
+        })
     }
 
-    fn keep(&mut self, store: &dyn Store, note: Note) -> Option<String> {
-        match store.save_note(&note) {
-            Ok(()) => None,
-            Err(e) => (!std::mem::replace(&mut self.note_warned, true)).then(|| recover::no_note(&e.to_string())),
-        }
+    /// Said once: the note can't be kept, so a crash would leave the sound as it is.
+    fn warn_once(&mut self, why: &str) -> Option<String> {
+        (!std::mem::replace(&mut self.note_warned, true)).then(|| recover::no_note(why))
     }
 
     /// Put back what the automatic switches changed. `undo`: also keep the sound from just
@@ -774,7 +804,7 @@ impl Auto {
         }
         let snapshot = st.sound();
         let _ = store.save_undo(&sp.player().uuid, &snapshot);
-        let warned = self.note_before_switch(sp, store, &snapshot, &want);
+        self.note_before_switch(sp, store, &snapshot, &want).map_err(|why| recover::refuse_no_note(&why))?;
         if sp.write(setting, value).is_err() {
             self.sync_note(sp, store);
             return Err(msg!("auto-couldnt-set", list = setting.name()));
@@ -786,8 +816,7 @@ impl Auto {
         let left = sp.read().ok().and_then(|after| after.value(setting)).unwrap_or(value);
         before.wrote.retain(|(w, _)| *w != setting);
         before.wrote.push((setting, left));
-        let warned = self.sync_note(sp, store).or(warned);
-        Ok((Some(used), warned))
+        Ok((Some(used), self.sync_note(sp, store)))
     }
 
     /// Start the favourite a clock rule names, once, when its time begins. Says what happened, in every case. A room
@@ -809,7 +838,7 @@ impl Auto {
             Ok(Found::Missing) => return Some(msg!("auto-play-missing", name = name, command = "sonostune favourites")),
             Err(e) => return Some(msg!("auto-play-list-failed", why = crate::i18n::sentence(&e.to_string()))),
         };
-        let (volume, mut warned) = match start.volume {
+        let (volume, warned) = match start.volume {
             Some(level) => match self.set_start_volume(sp, store, st, rule, level) {
                 Ok(done) => done,
                 Err(e) => return Some(e),
@@ -820,7 +849,11 @@ impl Auto {
         let name = clean_text(&entry.title);
         let name = name.as_str();
         self.played = Some(music_digest(&entry.uri));
-        warned = self.sync_note(sp, store).or(warned);
+        // the note comes before the music: without it nothing is started
+        if let Err(why) = self.sync_note_strict(sp, store) {
+            self.played = None;
+            return Some(recover::refuse_no_note(&why));
+        }
         if let Err(e) = sp.play_media(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() }) {
             self.played = None;
             self.sync_note(sp, store);
@@ -2908,6 +2941,31 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_whose_note_cannot_be_kept_writes_nothing_and_is_tried_again_at_the_next_look() {
+        let (sp, store) = rig();
+        store.fail_note_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut auto = Auto::default();
+        let e = auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap_err().to_string();
+        assert!(e.contains("we didn't start, and nothing was changed") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty(), "{:?}", sp.writes());
+        assert!(!auto.switched() && store.note_count() == 0);
+        // the folder can be written again: the next look switches
+        store.fail_note_saves.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(2)).unwrap().is_some());
+        assert!(!sp.writes().is_empty() && store.note_count() == 1);
+    }
+
+    #[test]
+    fn a_hold_whose_note_cannot_be_kept_does_not_start() {
+        let (sp, store) = rig();
+        store.fail_note_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut auto = Auto::default();
+        let e = auto.hold_profile(&sp, &store, "late").unwrap_err().to_string();
+        assert!(e.contains("nothing was changed"), "{e}");
+        assert!(sp.writes().is_empty() && !auto.switched());
+    }
+
+    #[test]
     fn a_stopped_loop_that_could_not_put_everything_back_keeps_the_note() {
         let (sp, store) = rig();
         let mut auto = Auto::default();
@@ -3072,7 +3130,7 @@ mod tests {
         // the next switch (late: sub 0) saves its note first, and the process dies before it writes
         let late = crate::domain::profile::built_in("late").unwrap();
         let snapshot = sp.state().sound();
-        auto.note_before_switch(&sp, &store, &snapshot, &late);
+        auto.note_before_switch(&sp, &store, &snapshot, &late).unwrap();
         drop(auto);
         assert_eq!(sp.state().sub, 5, "the speaker still has film's value");
         match store.load_note(ME).unwrap().unwrap().job {
