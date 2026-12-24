@@ -47,6 +47,8 @@ pub struct FakeSpeaker {
     fail_group_change: AtomicBool,
     /// Only joining fails; leaving works.
     fail_join: AtomicBool,
+    /// Kinds of call ('volume', 'write', 'join', 'leave') that make their change and then answer with an error, like a time-out.
+    late_errors: Mutex<Vec<String>>,
     fail_leave_room: AtomicBool,
     /// Handing the lead over fails.
     fail_hand_over: AtomicBool,
@@ -295,6 +297,7 @@ impl FakeSpeaker {
             changes: Mutex::new(Vec::new()),
             fail_group_change: AtomicBool::new(false),
             fail_join: AtomicBool::new(false),
+            late_errors: Mutex::new(Vec::new()),
             fail_leave_room: AtomicBool::new(false),
             fail_hand_over: AtomicBool::new(false),
             ignore_hand_over: AtomicBool::new(false),
@@ -663,6 +666,22 @@ impl FakeSpeaker {
         self.fail_group_change.store(on, Ordering::SeqCst)
     }
     /// Joining fails (this room and the rooms it joins for), leaving works.
+    /// Every call of this kind ('volume', 'write', 'join' or 'leave') makes its change and then answers with an error.
+    pub fn error_after_landing(&self, kind: &str) {
+        self.late_errors.lock().unwrap().push(kind.into());
+    }
+    /// The speaker answers properly again.
+    pub fn answer_again(&self) {
+        self.late_errors.lock().unwrap().clear();
+    }
+    /// Make the call of this kind for real, then answer with an error.
+    fn landing_then_error(&self, kind: &str, call: impl FnOnce() -> R<()>) -> Option<R<()>> {
+        let at = self.late_errors.lock().unwrap().iter().position(|x| x == kind)?;
+        let took = self.late_errors.lock().unwrap().remove(at);
+        let done = call();
+        self.late_errors.lock().unwrap().push(took);
+        Some(done.and_then(|()| Err("the speaker did not answer in time".into())))
+    }
     pub fn fail_join(&self, on: bool) {
         self.fail_join.store(on, Ordering::SeqCst)
     }
@@ -1007,6 +1026,9 @@ impl Speaker for FakeSpeaker {
         Ok(st)
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        if let Some(r) = self.landing_then_error("write", || self.write(setting, value)) {
+            return r;
+        }
         if let Some(f) = self.on_write.lock().unwrap().as_ref() {
             f();
         }
@@ -1328,6 +1350,9 @@ impl Speaker for FakeSpeaker {
         Some(if room.uuid == self.player.uuid { self.state.lock().unwrap().caps.fixed_volume } else { self.fixed_rooms.lock().unwrap().contains(&room.uuid) })
     }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        if let Some(r) = self.landing_then_error("volume", || self.set_room_volume(room, volume)) {
+            return r;
+        }
         self.reached.lock().unwrap().push(format!("set_room_volume {}", room.address));
         let _running = self.running();
         self.check_upnp()?;
@@ -1434,6 +1459,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        if let Some(r) = self.landing_then_error("join", || self.join_room(room, coordinator_uuid)) {
+            return r;
+        }
         self.reached.lock().unwrap().push(format!("join_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
@@ -1456,6 +1484,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn leave_room(&self, room: &Player) -> R<()> {
+        if let Some(r) = self.landing_then_error("leave", || self.leave_room(room)) {
+            return r;
+        }
         self.reached.lock().unwrap().push(format!("leave_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_leave_room.load(Ordering::SeqCst) {
             return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());

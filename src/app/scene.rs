@@ -615,9 +615,15 @@ fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, r: &mut Report, did: &mut 
         let Vol::Set { to, asked } = m.volume else { continue };
         let room = clean_text(&m.player.room);
         let set = sp.set_room_volume(&m.player, to);
-        if let (Ok(()), Some(was), Some(n)) = (&set, m.was, at(did, &m.player.uuid)) {
+        // a write that answered with an error can still have landed (a time-out): unless the room reads as it was, it counts as changed
+        let landed = match (&set, m.was) {
+            (Ok(()), Some(_)) => true,
+            (Err(_), Some(was)) => sp.room_volume(&m.player).map_or(true, |now| now != was),
+            _ => false,
+        };
+        if let (true, Some(was), Some(n)) = (landed, m.was, at(did, &m.player.uuid)) {
             did.rooms[n].volume = Some((was, to));
-            *changed |= was != to;
+            *changed |= was != to || set.is_err();
         }
         let said = match set {
             Err(e) => Err(msg!("scene-failed-volume", room = room.as_str(), why = e.to_string())),
@@ -669,16 +675,32 @@ fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, r: &mut Report, did: &mut 
         for m in plan.members.iter().filter(|m| !m.sound.is_empty()) {
             let room = clean_text(&m.player.room);
             let mut bad: Vec<String> = Vec::new();
+            let mut unsure: Vec<(Setting, crate::domain::Value)> = Vec::new();
+            let note = |did: &mut Step, changed: &mut bool, s: Setting, v: crate::domain::Value| {
+                if let (Some(before), Some(n)) = (m.state.value(s), at(did, &m.player.uuid)) {
+                    did.rooms[n].sound.push((s, before.plain()));
+                    did.rooms[n].wrote.push((s, v.plain()));
+                    *changed |= before.plain() != v.plain();
+                }
+            };
             for &(s, v) in &m.sound {
                 match m.sp.write(s, v) {
-                    Ok(()) => {
-                        if let (Some(before), Some(n)) = (m.state.value(s), at(did, &m.player.uuid)) {
-                            did.rooms[n].sound.push((s, before.plain()));
-                            did.rooms[n].wrote.push((s, v.plain()));
-                            *changed |= before.plain() != v.plain();
-                        }
+                    Ok(()) => note(did, changed, s, v),
+                    Err(e) => {
+                        unsure.push((s, v));
+                        bad.push(msg!("control-write-failed", name = s.name(), why = e.to_string()));
                     }
-                    Err(e) => bad.push(msg!("control-write-failed", name = s.name(), why = e.to_string())),
+                }
+            }
+            // a write that answered with an error can still have landed: read the room once, and what is not as it was counts as changed
+            if !unsure.is_empty() {
+                let now = m.sp.read().ok();
+                for (s, v) in unsure {
+                    let as_before = now.as_ref().is_some_and(|n| n.value(s).map(|x| x.plain()) == m.state.value(s).map(|x| x.plain()));
+                    if !as_before {
+                        note(did, changed, s, v);
+                        *changed = true;
+                    }
                 }
             }
             if bad.is_empty() {
@@ -699,6 +721,11 @@ fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, r: &mut Report, did: &mut 
                     r.done.push(msg!("scene-did-left", room = clean_text(&lead.room)));
                 }
                 Err(e) => {
+                    // it may have left all the same: it counts as moved when it leads itself now, or when that can't be told
+                    if sp.coordinator_of(&lead.uuid).map_or(true, |c| c == lead.uuid) {
+                        did.lead_followed = plan.lead_followed.clone();
+                        *changed = true;
+                    }
                     group_ok = false;
                     r.failed.push(msg!("scene-failed-leave", room = clean_text(&lead.room), why = e.to_string()));
                 }
@@ -724,6 +751,13 @@ fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, r: &mut Report, did: &mut 
                         r.done.push(msg!("scene-did-joined", room = room.as_str(), lead = clean_text(&lead.room)));
                     }
                     Err(e) => {
+                        // it may have joined all the same: it counts as moved when it is under the lead now, or when that can't be told
+                        if sp.coordinator_of(&m.player.uuid).map_or(true, |c| c == lead.uuid) {
+                            if let Some(n) = at(did, &m.player.uuid) {
+                                did.rooms[n].followed = Some(m.follows.clone());
+                            }
+                            *changed = true;
+                        }
                         group_ok = false;
                         r.failed.push(msg!("scene-failed-join", room = room.as_str(), lead = clean_text(&lead.room), why = e.to_string()));
                     }
@@ -1534,5 +1568,60 @@ mod tests {
         let keep = Keep { sound: true, ..Keep::default() };
         assert!(save(&h.sp, &h.open(), &h.store, "Extra", &keep).is_err());
         assert!(!h.store.saved_profiles().iter().any(|p| p == "Extra"));
+    }
+
+    // a write that answers with an error can still have landed
+
+    #[test]
+    fn a_volume_that_lands_and_answers_with_an_error_can_still_be_undone() {
+        let h = House::new();
+        h.dinner(None, None);
+        h.sp.error_after_landing("volume");
+        let r = h.run();
+        h.sp.answer_again();
+        assert!(!r.ok());
+        assert_eq!(h.sp.volume_of("RINCON_K"), 20, "it did land");
+        assert!(r.undoable, "{}", r.text());
+        h.undo().unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10);
+    }
+
+    #[test]
+    fn a_sound_write_that_lands_and_answers_with_an_error_can_still_be_undone() {
+        let h = House::new();
+        h.dinner(Some("Music"), None);
+        h.living.error_after_landing("write");
+        let r = h.run();
+        h.living.answer_again();
+        assert!(r.failed.iter().any(|f| f.contains("Living Room")), "{}", r.text());
+        assert_eq!(h.living.read().unwrap().sub, 3, "it did land");
+        h.undo().unwrap();
+        assert_eq!(h.living.read().unwrap().sub, 4);
+    }
+
+    #[test]
+    fn a_join_that_lands_and_answers_with_an_error_can_still_be_undone() {
+        let h = House::new();
+        h.dinner(None, None);
+        h.sp.error_after_landing("join");
+        assert!(!h.run().ok());
+        h.sp.answer_again();
+        assert_eq!(h.lead_of(&h.l), "RINCON_K", "it did land");
+        h.undo().unwrap();
+        assert_eq!(h.lead_of(&h.l), "RINCON_L");
+    }
+
+    #[test]
+    fn a_leave_that_lands_and_answers_with_an_error_can_still_be_undone() {
+        let h = House::new();
+        h.dinner(None, None);
+        h.sp.group_at(&h.o, &[(&h.o, 30), (&h.k, 10)]);
+        h.sp.set_layout_rooms(vec![h.k.clone(), h.l.clone(), h.o.clone()]);
+        h.sp.error_after_landing("leave");
+        assert!(!h.run().ok());
+        h.sp.answer_again();
+        assert_eq!(h.lead_of(&h.k), "RINCON_K", "it did leave");
+        h.undo().unwrap();
+        assert_eq!(h.lead_of(&h.k), "RINCON_O");
     }
 }
