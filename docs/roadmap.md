@@ -72,7 +72,7 @@
 - **Homebrew and winget packages** ([#211](https://github.com/nijkampr/sonostune/issues/211)). This waits for a go-ahead.
 - **A small remote in the tray or menu bar, and the media keys** ([#144](https://github.com/nijkampr/sonostune/issues/144)). The icon is built (see [The small remote](tray.md)) and not tried on Windows and Linux yet. Starting it at sign-in and the media keys come next.
 - **Battery level for Move and Roam** ([#139](https://github.com/nijkampr/sonostune/issues/139)).
-- **Front left and right speakers** ([#92](https://github.com/nijkampr/sonostune/issues/92)). Research first, to see what the speaker lets us read and set.
+- **Front left and right speakers** ([#92](https://github.com/nijkampr/sonostune/issues/92)). Research first, to see what the speaker lets us read and set. See [the research](fronts-research.md).
 - **A signed Android release file** on GitHub Releases ([#42](https://github.com/nijkampr/sonostune/issues/42)), and a spike on a GameActivity build and TalkBack ([#33](https://github.com/nijkampr/sonostune/issues/33)).
 
 **Known limitations**
