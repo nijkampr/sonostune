@@ -109,7 +109,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             let found = DemoNetwork.find()?;
             let (listed, _) = rooms::list(store, found);
             if json {
-                say_line(&mark_json(&json::rooms(&listed, Some(sp.player().uuid.as_str()))));
+                say_line(&mark_json(&json::rooms(&listed, Some(sp.player().uuid.as_str()), &[])));
             } else {
                 let p = sp.player();
                 println!("  {}  {}  ({})", p.room, paint.dim(&p.address), msg!("cli-room-in-use"));

@@ -37,7 +37,7 @@ use sonostune::R;
 static PINS: LazyLock<Pins> = LazyLock::new(Pins::new);
 
 /// The window picked this speaker: this address means this unit from now on, so a button or a key never acts on another
-/// speaker that got the address later. Without it, the first speaker seen at an address is the one.
+/// speaker that got the address later. Without it, nothing acts on that address until the window has named the speaker (see `player_guard.rs`).
 pub fn expect(address: &str, unit: &str) {
     PINS.expect(address, unit);
 }

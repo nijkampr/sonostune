@@ -121,6 +121,15 @@ impl RunningFade {
             let _ = t.join();
         }
     }
+
+    /// Stop it and go on at once (the window is leaving the room): the thread puts the volume back by itself, and the way out of the
+    /// program waits for it (`panel::finish_in_background`).
+    fn release(mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            super::panel::finish_in_background(t);
+        }
+    }
 }
 
 impl Strip {
@@ -144,7 +153,10 @@ impl Strip {
 
 impl Drop for Strip {
     fn drop(&mut self) {
-        self.end_fade();
+        // not `end_fade`: that joins, and a room switch must not freeze the window while the speaker is out of reach
+        if let Some(f) = self.fade.take() {
+            f.release();
+        }
     }
 }
 

@@ -22,6 +22,8 @@ pub const PAPER: Color32 = rgb(0xF2, 0xF3, 0xF5);
 pub const MUTED: Color32 = rgb(0x8A, 0x90, 0x99);
 /// The accent. Scarce on purpose: live state, the thing you can press, a real measurement.
 pub const ACCENT: Color32 = rgb(0x4D, 0xD6, 0xFF);
+/// A warning: the amber the plots already use for a curve. Always with words, never the colour alone (a low battery that is not charging).
+pub const WARN: Color32 = rgb(0xFF, 0xB4, 0x4D);
 /// The accent for large fills.
 pub const ACCENT_DEEP: Color32 = rgb(0x1E, 0x7F, 0xA6);
 /// Between LINE and MUTED: hover rails, old curves.

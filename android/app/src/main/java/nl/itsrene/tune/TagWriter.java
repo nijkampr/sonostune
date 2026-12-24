@@ -7,6 +7,7 @@ import android.nfc.NdefRecord;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
 import android.nfc.tech.Ndef;
+import android.nfc.tech.MifareUltralight;
 import android.nfc.tech.NdefFormatable;
 import android.util.Log;
 
@@ -130,10 +131,12 @@ final class TagWriter {
                     result = DONE;
                 }
             } else {
-                // a blank tag has no message yet: format it with ours
+                // a tag with no message yet: it is formatted with ours only when it can be seen to be empty (a card used for something else has no message either)
                 formatable = NdefFormatable.get(tag);
                 if (formatable == null) {
                     result = LOCKED;
+                } else if (!TagIntent.blankPages(userPages(tag))) {
+                    result = OCCUPIED;
                 } else {
                     formatable.connect();
                     formatable.format(message);
@@ -149,6 +152,35 @@ final class TagWriter {
         }
         state = result;
         stopReading(a);
+    }
+
+    /**
+     * The pages that formatting writes over on a MIFARE Ultralight or NTAG (page 3, the capability page, to page 10), or null when they can't be read.
+     * Android connects one technology of a tag at a time, so this one is closed again before the formatter connects. A MIFARE Classic card keeps its
+     * blocks behind keys we don't have, so it has no Ultralight technology and gives null: it is never formatted.
+     */
+    private static byte[] userPages(Tag tag) {
+        MifareUltralight ultralight = MifareUltralight.get(tag);
+        if (ultralight == null) {
+            return null;
+        }
+        try {
+            ultralight.connect();
+            byte[] first = ultralight.readPages(3);
+            byte[] second = ultralight.readPages(7);
+            byte[] both = new byte[first.length + second.length];
+            System.arraycopy(first, 0, both, 0, first.length);
+            System.arraycopy(second, 0, both, first.length, second.length);
+            return both;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        } finally {
+            try {
+                ultralight.close();
+            } catch (IOException | RuntimeException e) {
+                // closing a tag that is gone is fine
+            }
+        }
     }
 
     /** A blank tag, or one that holds a link of ours, may be written. Anything else is somebody's data. */
