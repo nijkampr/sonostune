@@ -13,6 +13,7 @@ use super::http::{get_within, is_local_address, soap_within, PORT, TOPOLOGY};
 use super::xml::{attr, elements, tag};
 use crate::app::ports::Network;
 use crate::app::upnp_off::{is_off, UpnpOff};
+use crate::domain::channels::{Channels, Job};
 use crate::domain::check::Pairing;
 use crate::domain::dropoff::Link;
 use crate::domain::now::clean_text;
@@ -392,10 +393,21 @@ pub fn rooms_in(layout: &str) -> Vec<Player> {
 /// None when the layout doesn't list that speaker.
 pub fn satellites(layout: &str, uuid: &str) -> Option<(bool, bool)> {
     let me = elements(layout, "ZoneGroupMember").into_iter().find(|m| attr(m, "UUID").as_deref() == Some(uuid))?;
-    // "RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR;RINCON_D:RR"
-    let map = attr(me, "HTSatChanMapSet").or_else(|| attr(me, "ChannelMapSet")).unwrap_or_default();
-    let chans: Vec<&str> = map.split(';').filter_map(|e| e.split_once(':')).flat_map(|(_, c)| c.split(',')).collect();
-    Some((chans.contains(&"SW"), chans.contains(&"LR") || chans.contains(&"RR")))
+    let channels = Channels::read(channel_map(me).as_deref());
+    let has = |wanted: fn(Job) -> bool| channels.seats().iter().any(|s| wanted(s.job));
+    Some((has(|j| j == Job::Sub), has(|j| matches!(j, Job::LeftRear | Job::RightRear))))
+}
+
+/// The map of who plays which channel, as the room's main unit gives it: "RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR;RINCON_D:RR".
+fn channel_map(member: &str) -> Option<String> {
+    attr(member, "HTSatChanMapSet").or_else(|| attr(member, "ChannelMapSet"))
+}
+
+/// Which speaker does which job in the room whose main unit has `uuid`, from the room layout. Nothing when the layout does not
+/// list that speaker or it gives no map; a map that cannot be read says so.
+pub fn channels_in(layout: &str, uuid: &str) -> Channels {
+    let me = elements(layout, "ZoneGroupMember").into_iter().find(|m| attr(m, "UUID").as_deref() == Some(uuid));
+    me.map_or(Channels::None, |m| Channels::read(channel_map(m).as_deref()))
 }
 
 /// Where the unit `uuid` is, by the room layout (a main unit, a hidden member or a satellite). None when the layout does
@@ -420,7 +432,7 @@ pub struct Bonded {
 pub fn bonded_in(layout: &str, uuid: &str) -> Vec<Bonded> {
     let members = elements(layout, "ZoneGroupMember");
     let Some(me) = members.iter().copied().find(|m| attr(m, "UUID").as_deref() == Some(uuid)) else { return Vec::new() };
-    let map = attr(me, "HTSatChanMapSet").or_else(|| attr(me, "ChannelMapSet")).unwrap_or_default();
+    let map = channel_map(me).unwrap_or_default();
     let units: Vec<&str> = members.iter().copied().chain(elements(layout, "Satellite")).collect();
     let (mut out, mut used, mut others): (Vec<Bonded>, Vec<Role>, u8) = (Vec::new(), vec![Role::Main], 0);
     for (unit, channels) in map.split(';').filter_map(|e| e.split_once(':')) {
@@ -494,7 +506,7 @@ pub fn pairing_in(layout: &str, uuid: &str) -> Pairing {
 /// The units of a map like "RINCON_A:LF,LF;RINCON_B:RF,RF;RINCON_S:SW" that hold the left or the right channel of a
 /// pair. A sub (or anything else) in the same map is left out.
 fn pair_units(map: &str) -> Vec<&str> {
-    map.split(';').filter_map(|e| e.split_once(':')).filter(|(_, roles)| matches!(*roles, "LF,LF" | "RF,RF")).map(|(u, _)| u).collect()
+    map.split(';').filter_map(|e| e.split_once(':')).filter(|(_, roles)| matches!(Job::of_channels(roles), Job::PairLeft | Job::PairRight)).map(|(u, _)| u).collect()
 }
 
 /// How the speaker at `address` is connected, from the room layout: a cable when the layout says the network cable
@@ -562,6 +574,23 @@ mod tests {
 </ZoneGroupMember></ZoneGroup>
 <ZoneGroup Coordinator="RINCON_K01400" ID="RINCON_K01400:2"><ZoneGroupMember UUID="RINCON_K01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>
 </ZoneGroups></ZoneGroupState>"#;
+
+    #[test]
+    fn the_layout_gives_each_unit_of_a_room_its_job_and_never_changes_anything() {
+        let seats = |layout: &str, uuid: &str| channels_in(layout, uuid).seats().iter().map(|s| (s.unit.clone(), s.job.key())).collect::<Vec<_>>();
+        assert_eq!(seats(ARC_ROOM, "RINCON_ARC01400"), [("RINCON_ARC01400".to_string(), "front"), ("RINCON_SUB01400".to_string(), "sub"), ("RINCON_ERAL01400".to_string(), "left-rear"), ("RINCON_ERAR01400".to_string(), "right-rear")]);
+        // a room with no map, a unit the layout does not list
+        assert_eq!(channels_in(ARC_ROOM, "RINCON_K01400"), Channels::None);
+        assert_eq!(channels_in(ARC_ROOM, "RINCON_NOPE"), Channels::None);
+        // a stereo pair with a sub keeps its map in the other attribute
+        let pair = r#"<ZoneGroups><ZoneGroup Coordinator="A"><ZoneGroupMember UUID="A" ZoneName="Den" ChannelMapSet="A:LF,LF;B:RF,RF;S:SW"/></ZoneGroup></ZoneGroups>"#;
+        assert_eq!(seats(pair, "A").iter().map(|(_, j)| *j).collect::<Vec<_>>(), ["pair-left", "pair-right", "sub"]);
+        // a map that makes no sense is said to be unreadable, and the old readers see no sub and no surrounds in it
+        let bad = r#"<ZoneGroups><ZoneGroup Coordinator="A"><ZoneGroupMember UUID="A" ZoneName="Den" HTSatChanMapSet="A:LF,RF;nonsense"/></ZoneGroup></ZoneGroups>"#;
+        assert_eq!(channels_in(bad, "A"), Channels::Unreadable);
+        assert_eq!(satellites(bad, "A"), Some((false, false)));
+        assert_eq!(satellites(ARC_ROOM, "RINCON_ARC01400"), Some((true, true)));
+    }
 
     #[test]
     fn the_speakers_bonded_to_a_room_are_listed_with_their_role_and_address() {

@@ -795,6 +795,10 @@ impl Speaker for UpnpSpeaker {
         coordinator_of(&layout, uuid).ok_or_else(|| msg!("speaker-other-not-in-layout").into())
     }
 
+    fn channels(&self) -> R<crate::domain::channels::Channels> {
+        Ok(super::discovery::channels_in(&topology(&self.player.address)?, &self.player.uuid))
+    }
+
     fn layout_rooms(&self) -> R<Vec<Player>> {
         Ok(rooms_in(&topology(&self.player.address)?))
     }

@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use super::discovery::{interfaces, local_ipv4s, msearch_to, sonos_addresses, topology_within, vpn_looks_on, pairing_in, link_in};
+use super::discovery::{interfaces, local_ipv4s, msearch_to, sonos_addresses, topology_within, vpn_looks_on, pairing_in, link_in, channels_in};
 use super::http::get_within;
 use super::xml::tag;
 use crate::app::ports::{Described, NotASpeaker, Searched, Survey};
+use crate::domain::channels::Channels;
 use crate::domain::check::Pairing;
 use crate::domain::dropoff::Link;
 use crate::R;
@@ -49,6 +50,10 @@ impl Survey for UpnpSurvey {
 
     fn pairing(&self, address: &str, unit: &str) -> R<Pairing> {
         Ok(pairing_in(&topology_within(address, ASK_ONE)?, unit))
+    }
+
+    fn channels(&self, address: &str, unit: &str) -> Channels {
+        topology_within(address, ASK_ONE).map_or(Channels::None, |layout| channels_in(&layout, unit))
     }
 
     /// From the room layout, which any speaker of the house gives. Unknown when the speaker doesn't answer or doesn't say.

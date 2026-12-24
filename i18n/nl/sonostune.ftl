@@ -3412,6 +3412,40 @@ check-pair-sub = Heeft een sub.
 check-pair-surrounds = Heeft surroundspeakers.
 # { $rooms } is the names of the other rooms in the same group, for example "Kitchen and Den".
 check-pair-group = Speelt samen met { $rooms }.
+# { $job } is a key the program picks: front, front-left, front-right, left-rear, right-rear, sub, pair-left, pair-right or unknown. Keep the keys and translate only the text after them. Each is a label for one speaker's job in its room, shown before a colon. "front" is a speaker that plays both the left and the right of the front, such as a soundbar. "unknown" is a job we have no name for.
+layout-job = { $job ->
+    [front] Voorspeaker, links en rechts
+    [front-left] Voorspeaker, alleen links
+    [front-right] Voorspeaker, alleen rechts
+    [left-rear] Linker achterspeaker
+    [right-rear] Rechter achterspeaker
+    [sub] Sub
+    [pair-left] Linkerspeaker van het paar
+    [pair-right] Rechterspeaker van het paar
+   *[unknown] Een taak die sonostune niet kent
+  }
+# Heading over the list of speakers in a room, in the system check. Each speaker follows on its own line.
+check-layout-heading = Wat elke speaker in deze kamer doet:
+# { $title } is a label for one speaker's job. { $model } is the speaker's model name, for example "Sonos Sub".
+check-layout-seat = { $title }: { $model }
+# { $title } is a label for one speaker's job. Said when the speaker did not tell its model.
+check-layout-no-model = { $title }: een Sonos-speaker
+# { $title } is a label for one speaker's job. Said when the room's own layout names this speaker but it does not answer on the network now. It may be off or unplugged.
+check-layout-missing = { $title }: nu niet gevonden. Kijk of de stekker erin zit en of de speaker op hetzelfde netwerk zit. Doe daarna de controle opnieuw.
+# Said when the speaker's list of who plays what could not be understood.
+check-layout-unreadable = Wat elke speaker in deze kamer doet, kon niet worden gelezen. Doe de controle over een minuut opnieuw. Blijft het zo, kopieer dan dit rapport in je vraag om hulp.
+# { $when } is a date and time, for example 2026-12-09 19:30:00. It is when the backup was made.
+check-layout-compared = Vergeleken met je back-up van { $when }:
+# { $when } is a date and time, for example 2026-12-09 19:30:00. It is when the backup was made.
+check-layout-same = De speakers doen dezelfde taken als in je back-up van { $when }.
+# { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
+layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
+# { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
+layout-diff-added = { $title }: deze speaker hoorde in de back-up niet bij deze kamer.
+# { $first } and { $second } are labels for two speakers' jobs, for example the left and the right rear speaker.
+layout-diff-swapped = { $first } en { $second } zijn sinds de back-up van plaats gewisseld. Wil je dat niet, wissel ze dan in de Sonos-app terug.
+# { $was } and { $now } are labels for one speaker's job, before and now.
+layout-diff-changed = Een speaker die in de back-up "{ $was }" was, is nu "{ $now }".
 check-file-server = Een bestand van deze computer afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen, speel dan een bestand af met sonostune als je klaar bent voor het lawaai.
 check-tried-heading = Wat we probeerden:
 check-tried-search = We vroegen elk apparaat op het netwerk welke Sonos-speakers zijn en luisterden 3 seconden.
@@ -4024,6 +4058,12 @@ backup-none = geen
 backup-line-rules = Automatische regels: { $count } terugzetten (je hebt er nu { $old })
 # Said when the backup had automatic profiles on and they are off now. A restore never changes that switch.
 backup-rules-were-on = In de back-up stonden de automatische profielen aan. De schakelaar blijft zoals hij nu staat. Zet ze zelf aan als je ze wilt.
+# { $room } is a room name. { $what } is a key the program picks: swapped, gone or other. Keep the keys and translate only the text after them. Said in the preview and after a restore when the speakers of a room do not do the same jobs as in the backup.
+backup-layout-differs = { $what ->
+    [swapped] In { $room } zijn links en rechts verwisseld ten opzichte van de back-up.
+    [gone] In { $room } hoort een speaker uit de back-up nu niet meer bij de kamer.
+   *[other] In { $room } doen de speakers niet dezelfde taken als in de back-up.
+  } Een herstel verandert nooit hoe speakers zijn ingesteld, dus dit blijft zoals het is. Pas het aan in de Sonos-app als je het terug wilt.
 backup-nothing-else-to-change = Er wordt verder niets teruggezet.
 backup-line-join = { $room } sluit aan bij { $lead }
 backup-line-leave = { $room } verlaat zijn groep en speelt alleen

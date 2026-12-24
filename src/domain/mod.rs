@@ -10,6 +10,7 @@ pub mod blind;
 pub mod ceiling;
 pub mod chance;
 pub mod change;
+pub mod channels;
 pub mod check;
 pub mod setup;
 pub mod clock;

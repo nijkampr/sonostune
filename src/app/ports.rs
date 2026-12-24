@@ -88,6 +88,11 @@ pub trait Speaker: Send + Sync {
     /// (that room's own unit when it is alone), asked fresh. Any speaker can
     /// answer: every one reports the layout of the whole house.
     fn coordinator_of(&self, uuid: &str) -> R<String>;
+    /// Which speaker does which job in this room (front, rears, a Sub, the two halves of a pair), asked fresh. A read:
+    /// nothing is ever sent to change it. Nothing when it can't be told.
+    fn channels(&self) -> R<crate::domain::channels::Channels> {
+        Ok(crate::domain::channels::Channels::None)
+    }
     /// Every room's main player, from the room layout this speaker reports,
     /// asked fresh. Much quicker than searching the network. Fails when it can't tell.
     fn layout_rooms(&self) -> R<Vec<Player>> {
@@ -673,6 +678,11 @@ pub trait Survey: Send + Sync {
     /// How the speaker with id `unit` is set up with others, asked of the speaker at `address` (a control call).
     /// A speaker with UPnP switched off fails with `UpnpOff`.
     fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing>;
+    /// Which speaker does which job in the room whose main unit is `unit`, asked of the speaker at `address` (a read).
+    /// Nothing when it can't be told.
+    fn channels(&self, _address: &str, _unit: &str) -> crate::domain::channels::Channels {
+        crate::domain::channels::Channels::None
+    }
     /// How the speaker at `address` is connected, when that can be told. Most of the time it can't be.
     fn link(&self, _address: &str) -> crate::domain::dropoff::Link {
         crate::domain::dropoff::Link::Unknown

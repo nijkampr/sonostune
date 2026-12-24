@@ -3,9 +3,15 @@
 use super::*;
 
 /// Look at the speakers and report. Reads only: nothing changes and nothing plays.
-pub(super) fn run_check() -> crate::domain::check::Report {
+/// `backup` is a backup file to compare each room's speaker layout with. A file named here must be a backup we can read. Without
+/// one, the usual file name in this folder is used when it is there and is a backup, and left alone when it is not.
+pub(super) fn run_check(backup: Option<&std::path::Path>) -> R<crate::domain::check::Report> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    crate::app::check::check_setup(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT, &FileStore::open(), now, crate::adapters::clock::local_offset())
+    let backup = match backup {
+        Some(file) => Some(crate::ui::backup::read(file)?),
+        None => crate::ui::backup::read(std::path::Path::new(crate::app::backup::DEFAULT_FILE)).ok(),
+    };
+    Ok(crate::app::check::check_setup_against(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT, &FileStore::open(), now, crate::adapters::clock::local_offset(), backup.as_ref()))
 }
 
 /// `check --watch`: look at every speaker every little while until Ctrl-C, and write down the ones that stop answering.

@@ -10,6 +10,7 @@
 
 use std::net::Ipv4Addr;
 
+use super::channels::{self, Compared, Layout};
 use super::dropoff::Link;
 use super::now::clean_text;
 use super::setup::SetupReport;
@@ -276,6 +277,10 @@ pub struct SpeakerLine {
     pub signal: Option<Signal>,
     /// The other half of its stereo pair, when that half is connected in another way than this one.
     pub pair_link: Option<Link>,
+    /// What each speaker of its room does, with models only (no unit ids). Nothing when the speaker gives no map.
+    pub layout: Layout,
+    /// How that compares with a backup, when one was given and it has this room's layout.
+    pub compared: Option<Compared>,
     /// A fingerprint of the unit id (`setup::unit_key`), to tell two rooms with one name apart in the setup note. Never
     /// shown, not in the debug print either, and the unit id itself is not kept.
     pub unit_key: super::setup::UnitKey,
@@ -297,6 +302,8 @@ impl SpeakerLine {
             link: Link::Unknown,
             signal: None,
             pair_link: None,
+            layout: Layout::default(),
+            compared: None,
             unit_key: Default::default(),
             address_end: super::setup::AddressEnd(last_number(address)),
         }
@@ -439,6 +446,9 @@ fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
     }
     if !s.pairing.group.is_empty() {
         add(msg!("check-pair-group", rooms = list_and(&s.pairing.group)));
+    }
+    for line in channels::lines(&s.layout, s.compared.as_ref()) {
+        add(line);
     }
     out
 }

@@ -33,6 +33,7 @@
 
 use super::alarm::{Recurrence, TimeOfDay};
 use super::auto::AutoFile;
+use super::channels::{Job, Seat};
 use super::now::clean_text;
 use super::profile::{check_name, Sound};
 use super::setting::{Setting, Value};
@@ -46,6 +47,7 @@ pub const VERSION: u32 = 1;
 pub const MAX_BYTES: usize = 1024 * 1024;
 
 const MAX_ROOMS: usize = 64;
+const MAX_SEATS: usize = 16;
 const MAX_ALARMS: usize = 500;
 const MAX_PROFILES: usize = 200;
 const MAX_PINS: usize = 100;
@@ -103,6 +105,9 @@ pub struct RoomEntry {
     pub has: Has,
     pub settings: Sound,
     pub group: Grouping,
+    /// Which speaker did which job in the room when the backup was made, by unit id. Empty when the speaker gave no map
+    /// and in a file from before this was kept. Only read, never written back to a speaker.
+    pub layout: Vec<Seat>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +206,10 @@ pub fn encode(b: &Backup) -> String {
             Grouping::Alone => "group = alone\n".to_string(),
             Grouping::Follows(lead) => format!("group = {}\n", plain(lead)),
         });
+        // one line for each speaker of the room: a line an older version does not know is skipped by it
+        for seat in &r.layout {
+            t.push_str(&format!("seat = {} {}\n", plain(&seat.unit), seat.job.key()));
+        }
         sets(&mut t, &r.settings, true);
     }
     for (name, sound) in &b.profiles {
@@ -289,7 +298,7 @@ pub fn decode(text: &str) -> Result<Backup, String> {
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             close(&mut b, std::mem::replace(&mut section, Section::Other)).map_err(|_| bad())?;
             section = match name.trim() {
-                "room" => Section::Room(RoomEntry { id: String::new(), name: String::new(), model: String::new(), has: Has::default(), settings: Vec::new(), group: Grouping::Alone }),
+                "room" => Section::Room(RoomEntry { id: String::new(), name: String::new(), model: String::new(), has: Has::default(), settings: Vec::new(), group: Grouping::Alone, layout: Vec::new() }),
                 "profile" => Section::Profile(None, Vec::new()),
                 "alarm" => Section::Alarm(AlarmEntry { room: String::new(), start: String::new(), duration: String::new(), recurrence: String::new(), enabled: true, play_mode: "NORMAL".into(), volume: "20".into(), include_linked: "0".into(), chime: false, plays: String::new() }),
                 "pins" => {
@@ -319,6 +328,14 @@ pub fn decode(text: &str) -> Result<Backup, String> {
                 "name" => r.name = value.into(),
                 "model" => r.model = value.into(),
                 "has" => r.has = Has::parse(value),
+                "seat" => {
+                    // "RINCON_A front": a unit and its job. A job from a newer version reads as one we do not know.
+                    let (unit, job) = value.split_once(' ').map(|(u, j)| (u.trim(), j.trim())).unwrap_or((value, ""));
+                    if unit.is_empty() || r.layout.len() >= MAX_SEATS || r.layout.iter().any(|s| s.unit == unit) {
+                        return Err(bad());
+                    }
+                    r.layout.push(Seat { unit: unit.into(), job: Job::from_key(job) });
+                }
                 "group" => {
                     r.group = match value {
                         "unknown" => Grouping::Unknown,
@@ -441,14 +458,55 @@ mod tests {
                     has: Has { sub: true, surrounds: false, height: true, tv: true, amp: false },
                     settings: vec![(Setting::Volume, Value::Level(33)), (Setting::Sub, Value::Level(2)), (Setting::Speech, Value::Speech(Speech::High)), (Setting::Night, Value::On(true))],
                     group: Grouping::Alone,
+                    layout: Vec::new(),
                 },
-                RoomEntry { id: "RINCON_K".into(), name: "Kitchen".into(), model: String::new(), has: Has::default(), settings: vec![(Setting::Bass, Value::Level(-1))], group: Grouping::Follows("RINCON_L".into()) },
+                RoomEntry { id: "RINCON_K".into(), name: "Kitchen".into(), model: String::new(), has: Has::default(), settings: vec![(Setting::Bass, Value::Level(-1))], group: Grouping::Follows("RINCON_L".into()), layout: Vec::new() },
             ],
             profiles: vec![("evening".into(), vec![(Setting::Bass, Value::Level(2))])],
             alarms: vec![AlarmEntry { room: "RINCON_L".into(), start: "07:30:00".into(), duration: "01:00:00".into(), recurrence: "WEEKDAYS".into(), enabled: true, play_mode: "NORMAL".into(), volume: "25".into(), include_linked: "0".into(), chime: true, plays: String::new() }],
             pins: Some(vec!["Kitchen".into()]),
             rules: Some(RulesEntry { on: true, lines: vec!["tv 22:00-07:00 late".into()] }),
         }
+    }
+
+    fn with_layout() -> Backup {
+        let mut b = small();
+        let seat = |unit: &str, job| Seat { unit: unit.into(), job };
+        b.rooms[0].layout = vec![seat("RINCON_000E58FE3AEA01400", Job::Front(super::super::channels::Side::Both)), seat("RINCON_000E58FE3AEB01400", Job::Sub), seat("RINCON_000E58FE3AEC01400", Job::LeftRear), seat("RINCON_000E58FE3AED01400", Job::RightRear)];
+        b
+    }
+
+    #[test]
+    fn the_layout_of_a_room_is_kept_one_line_for_each_speaker_and_read_back() {
+        let b = with_layout();
+        let text = encode(&b);
+        assert!(text.contains("seat = RINCON_000E58FE3AEA01400 front\nseat = RINCON_000E58FE3AEB01400 sub\nseat = RINCON_000E58FE3AEC01400 left-rear\nseat = RINCON_000E58FE3AED01400 right-rear\n"), "{text}");
+        assert_eq!(decode(&text).unwrap(), b);
+        // the version is the same, and an older version reads the file: it skips a key it does not know, as long as the line is
+        // a "key = value" no longer than a text value may be and the key does not start a setting ("set ")
+        assert!(text.starts_with("sonostune-backup 1\n"));
+        for line in text.lines().filter(|l| l.starts_with("seat")) {
+            let (key, value) = line.split_once('=').unwrap();
+            assert!(value.trim().chars().count() <= MAX_TEXT && !key.trim().starts_with("set "), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_backup_from_before_the_layout_was_kept_is_read_with_no_layout() {
+        let b = decode(SNAPSHOT).unwrap();
+        assert!(b.rooms.iter().all(|r| r.layout.is_empty()));
+        assert!(!encode(&b).contains("seat"), "a room with no layout writes no line");
+    }
+
+    #[test]
+    fn a_job_from_a_newer_version_reads_as_one_we_do_not_know_and_a_bad_seat_line_is_refused() {
+        let with = |lines: &str| SNAPSHOT.replacen("group = alone\n", &format!("group = alone\n{lines}"), 1);
+        let b = decode(&with("seat = RINCON_A height\n")).unwrap();
+        assert_eq!(b.rooms[0].layout, [Seat { unit: "RINCON_A".into(), job: Job::Unknown }]);
+        assert!(decode(&with("seat = RINCON_A sub\nseat = RINCON_A front\n")).is_err(), "a unit twice");
+        assert!(decode(&with("seat = \n")).is_err());
+        let many: String = (0..17).map(|i| format!("seat = U{i} sub\n")).collect();
+        assert!(decode(&with(&many)).is_err(), "more speakers than a room has");
     }
 
     #[test]

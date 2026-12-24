@@ -6,6 +6,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### On the computer
 
+- **The system check shows which speaker plays which channel.** For a room with a bar, rear speakers, a Sub or a stereo pair, `sonostune check` and **check my system** list each speaker with its job and its model: front, left rear, right rear, Sub, or the left or right of the pair. A speaker the room still names but the network does not show now reads "not found now", with what to check. With `sonostune check --backup FILE` (or a `sonostune-backup.txt` in this folder) it also says when a speaker that was in the backup is gone, or when left and right are swapped. A backup keeps the layout (an older sonostune still reads the file), and a restore says when the layout is different and never changes it. `check --json` has a new `layout` field for each speaker. All of this only reads.
 - **The window has tabs.** The player (room, what plays, progress, volume, the profile buttons) stays in view (in a short window the cover shrinks and goes, and then the column scrolls): a column on the left in a wide window, a strip on top in a narrower one. Under it a row of tabs holds the rest: Sound, Queue, Favourites, Alarms, Sleep, Automatic, Rooms and More. Each tab keeps its own place when you scroll.
   - Nothing was taken away. Pause everywhere is now in the menu under the room's name, and the volume limits are on the Sound tab under the profiles.
   - Tab and the arrow keys move through the tabs, and Space plays and pauses.

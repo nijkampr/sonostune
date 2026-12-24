@@ -89,3 +89,5 @@ pub mod update_notice;
 pub(crate) mod fakes;
 #[cfg(test)]
 mod language_tests;
+#[cfg(test)]
+mod layout_tests;

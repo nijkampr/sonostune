@@ -24,6 +24,7 @@ sonostune rooms               the rooms we can see, pinned ones first
 sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
 sonostune use Kitchen         control this room from now on (a name or an address)
 sonostune check               what we can see on your network, as a report you can copy
+sonostune check --backup house.txt   also compare which speaker does which job with that backup (only reads)
 sonostune check --watch       write down when a speaker stops answering and when it is back (Ctrl-C stops it)
 sonostune --room Kitchen ...  one command for another room
 ```

@@ -14,6 +14,8 @@ use std::time::Duration;
 use super::ports::{EventService, Events, Survey};
 use super::upnp_off::is_off;
 use super::ports::Store;
+use crate::domain::backup::Backup;
+use crate::domain::channels::{self, Channels, Compared, Layout};
 use crate::domain::check::{Control, Pairing, Reach, Report, SpeakerLine, Tried};
 use crate::domain::dropoff::Link;
 use crate::domain::setup::{self, Setup, SetupReport, SetupState};
@@ -30,6 +32,8 @@ struct Seen {
     satellite: bool,
     /// The unit id of the other half, for the main unit of a stereo pair.
     partner: Option<String>,
+    /// Who does which job in the room, by unit id. Used to fill the line's layout and then dropped: a unit id is never kept.
+    channels: Channels,
     line: SpeakerLine,
 }
 
@@ -39,8 +43,19 @@ struct Half {
     link: Link,
 }
 
+/// A backup to compare each room's layout with, and the offset of local time from UTC to say when it was made.
+pub struct Against<'a> {
+    pub backup: &'a Backup,
+    pub offset: i64,
+}
+
 /// Look at every speaker that answers a search, at the same time, and report.
 pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Report {
+    check_against(survey, events, reach_wait, None)
+}
+
+/// The same check, and for each room that is in the backup, how its layout compares with the one in the backup. Reads only.
+pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duration, against: Option<&Against>) -> Report {
     let searched = survey.search();
     let seen: Vec<Seen> = std::thread::scope(|scope| {
         let workers: Vec<_> = searched.addresses.iter().map(|address| scope.spawn(move || look(survey, events, address, reach_wait))).collect();
@@ -50,6 +65,9 @@ pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Re
     let mut partners: Vec<Option<String>> = Vec::new();
     let mut units: Vec<String> = Vec::new();
     let mut halves: Vec<Half> = Vec::new();
+    let mut maps: Vec<Channels> = Vec::new();
+    // every unit the network shows (a room's main unit, a sub, a rear, the other half of a pair) and its model
+    let shown: Vec<(String, String)> = seen.iter().filter(|s| !s.unit.is_empty()).map(|s| (s.unit.clone(), s.line.model.clone())).collect();
     for s in seen {
         if s.line.pairing.pair_half {
             halves.push(Half { unit: s.unit.clone(), link: s.line.link });
@@ -60,7 +78,17 @@ pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Re
         }
         units.push(s.unit);
         partners.push(s.partner);
+        maps.push(s.channels);
         speakers.push(s.line);
+    }
+    for (s, map) in speakers.iter_mut().zip(&maps) {
+        s.layout = Layout::of(map, &|unit| shown.iter().find(|(u, _)| u == unit).map(|(_, model)| model.clone()));
+        let kept = against.filter(|_| s.control == Control::Answers && !s.unit_key.0.is_empty());
+        let then = kept.and_then(|a| a.backup.rooms.iter().find(|r| setup::unit_key(&r.id) == s.unit_key.0).map(|r| (a, &r.layout))).filter(|(_, then)| !then.is_empty());
+        // a layout that could not be read is not compared: it says so already
+        if let (Some((a, then)), false) = (then, matches!(map, Channels::Unreadable)) {
+            s.compared = Some(Compared::new(a.backup.created, a.offset, channels::compare(map.seats(), then)));
+        }
     }
     // a pair works best when both halves are connected the same way: say so when they are not
     for (s, partner) in speakers.iter_mut().zip(&partners).filter(|(s, _)| s.pairing.stereo_pair && s.link != Link::Unknown) {
@@ -76,7 +104,12 @@ pub fn check(survey: &dyn Survey, events: EventsFor, reach_wait: Duration) -> Re
 /// compared (and nothing kept) when a speaker did not answer, because its part of the setup is not known.
 /// `now` is seconds since 1970 and `offset` the offset of local time from UTC.
 pub fn check_setup(survey: &dyn Survey, events: EventsFor, reach_wait: Duration, store: &dyn Store, now: u64, offset: i64) -> Report {
-    let mut report = check(survey, events, reach_wait);
+    check_setup_against(survey, events, reach_wait, store, now, offset, None)
+}
+
+/// The same, and also how each room's layout compares with a backup.
+pub fn check_setup_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duration, store: &dyn Store, now: u64, offset: i64, backup: Option<&Backup>) -> Report {
+    let mut report = check_against(survey, events, reach_wait, backup.map(|backup| Against { backup, offset }).as_ref());
     report.setup = track_setup(&report.speakers, store, now, offset);
     report
 }
@@ -96,7 +129,7 @@ fn track_setup(speakers: &[SpeakerLine], store: &dyn Store, now: u64, offset: i6
 }
 
 fn silent(address: &str) -> Seen {
-    Seen { unit: String::new(), satellite: false, partner: None, line: SpeakerLine::new("", "", "", address, Control::NoAnswer, Reach::NotChecked, &Pairing::default()) }
+    Seen { unit: String::new(), satellite: false, partner: None, channels: Channels::None, line: SpeakerLine::new("", "", "", address, Control::NoAnswer, Reach::NotChecked, &Pairing::default()) }
 }
 
 fn look(survey: &dyn Survey, events: EventsFor, address: &str, reach_wait: Duration) -> Seen {
@@ -115,7 +148,8 @@ fn look(survey: &dyn Survey, events: EventsFor, address: &str, reach_wait: Durat
         line.link = survey.link(address);
         line.signal = if line.link == Link::Wifi { survey.signal(address) } else { None };
     }
-    Seen { unit: about.unit, satellite: pairing.satellite, partner: pairing.pair_partner, line }
+    let channels = if control == Control::Answers { survey.channels(address, &about.unit) } else { Channels::None };
+    Seen { unit: about.unit, satellite: pairing.satellite, partner: pairing.pair_partner, channels, line }
 }
 
 /// Ask for a notice and see whether one comes. The subscription is let go of on every way out.

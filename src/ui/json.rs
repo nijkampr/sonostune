@@ -83,6 +83,43 @@ struct CheckSpeaker {
     sub: bool,
     surrounds: bool,
     grouped_with: Vec<String>,
+    /// What each speaker of the room does; null when the speaker gives no map of its room.
+    layout: Option<CheckLayout>,
+}
+
+#[derive(Serialize)]
+struct CheckLayout {
+    /// False when the speaker's map could not be read: `speakers` is then empty.
+    readable: bool,
+    speakers: Vec<CheckPlace>,
+    /// How it compares with a backup; null when no backup was given or it has nothing for this room.
+    compared_with: Option<CheckCompared>,
+}
+
+#[derive(Serialize)]
+struct CheckPlace {
+    /// "front", "front-left", "front-right", "left-rear", "right-rear", "sub", "pair-left", "pair-right" or "unknown".
+    job: &'static str,
+    model: Option<String>,
+    /// False when the room's own map names it but the network does not show it now (off, unplugged or out of reach).
+    found: bool,
+}
+
+#[derive(Serialize)]
+struct CheckCompared {
+    /// When the backup was made, as local date and time.
+    backup_made: String,
+    differences: Vec<CheckDifference>,
+}
+
+#[derive(Serialize)]
+struct CheckDifference {
+    /// "gone", "added", "swapped" or "changed".
+    change: &'static str,
+    /// The job it is about. For "swapped" the first of the two, for "changed" the job in the backup.
+    job: &'static str,
+    /// For "swapped" the other of the two, for "changed" the job now. Null for the others.
+    other_job: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -132,6 +169,20 @@ struct Check {
 
 /// `check`: what we see of the speakers, as the report shows it. It holds the same masked values and never a
 /// unit id, serial number, token or full address.
+fn check_layout(s: &crate::domain::check::SpeakerLine) -> Option<CheckLayout> {
+    use crate::domain::channels::Layout;
+    let (readable, places) = match &s.layout {
+        Layout::Nothing => return None,
+        Layout::Unreadable => (false, Vec::new()),
+        Layout::Places(p) => (true, p.iter().map(|p| CheckPlace { job: p.job.key(), model: some(&p.model), found: p.found }).collect()),
+    };
+    let compared_with = s.compared.as_ref().map(|c| CheckCompared {
+        backup_made: c.when.clone(),
+        differences: c.differences.iter().map(|d| CheckDifference { change: d.key(), job: d.jobs().0.key(), other_job: d.jobs().1.map(|j| j.key()) }).collect(),
+    });
+    Some(CheckLayout { readable, speakers: places, compared_with })
+}
+
 pub fn check(r: &crate::domain::check::Report) -> String {
     let speakers = r
         .speakers
@@ -152,6 +203,7 @@ pub fn check(r: &crate::domain::check::Report) -> String {
             sub: s.pairing.sub,
             surrounds: s.pairing.surrounds,
             grouped_with: s.pairing.group.iter().map(|n| text(n)).collect(),
+            layout: check_layout(s),
         })
         .collect();
     let tried = r.tried.as_ref().map(|t| CheckTried { searched_from: t.sources.clone(), connections_known: t.sources_known, vpn_may_be_on: t.vpn_may_be_on, search_failed: t.search_failed, sonos_answered: t.answered });
