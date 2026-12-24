@@ -6,11 +6,15 @@
   certificate [FILE]                print "unset" when android/signing-certificate.txt says "not set yet", or the
                                     fingerprint (64 lower case hex) when it has one. A file that is neither fails (exit 1),
                                     so a typo can never turn into a release without an APK
-  check APK [options]               check a built APK: package id, version, not debuggable, 16 KB pages, signature
+  build-tools                       print the newest release build-tools folder of the Android SDK (a preview such as
+                                    36.1.0-rc1 is skipped)
+  check APK [options]               check a built APK: package id, version, not debuggable, 16 KB pages, signature.
+                                    Unless --skip-signature is given, --fingerprint is required: an APK signed with
+                                    some other key must never pass
       --package ID                  the id it must have (default nl.itsrene.tune)
       --version X.Y.Z               the version it must have (default: Cargo.toml's)
       --fingerprint HEX|FILE        the certificate it must be signed with; FILE is the signing-certificate.txt format
-      --skip-signature              the APK is not signed yet: leave out the signature checks
+      --skip-signature              the APK is not signed yet: leave out the signature checks (and the fingerprint)
       --build-tools DIR             where aapt2 and apksigner are (default: the newest in $ANDROID_HOME/build-tools)
 
 Exit codes: 0 fine, 1 a real problem (every problem is printed), 2 wrong use.
@@ -174,9 +178,11 @@ def build_tools(given=None):
     home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
     if not home or not os.path.isdir(os.path.join(home, "build-tools")):
         raise Problem("No Android build-tools: set ANDROID_HOME or pass --build-tools DIR.")
-    versions = os.listdir(os.path.join(home, "build-tools"))
-    key = lambda v: [int(p) if p.isdigit() else 0 for p in re.split(r"[.\-]", v)]
-    return os.path.join(home, "build-tools", max(versions, key=key))
+    # only plain numbers (35.0.0): a preview such as 36.1.0-rc1 may lack a tool or behave differently
+    versions = [v for v in os.listdir(os.path.join(home, "build-tools")) if re.fullmatch(r"\d+(\.\d+)*", v)]
+    if not versions:
+        raise Problem(f"No release build-tools folder in {home}/build-tools. Install one with sdkmanager.")
+    return os.path.join(home, "build-tools", max(versions, key=lambda v: [int(p) for p in v.split(".")]))
 
 
 def run(tool, *args):
@@ -187,6 +193,8 @@ def run(tool, *args):
 def check(apk, package, version, fingerprint, skip_signature, tools):
     """The problems of the APK: an empty list is a pass."""
     problems = []
+    if not skip_signature and not fingerprint:
+        raise Problem("A signed APK is checked against a certificate: give --fingerprint (or --skip-signature for one that is not signed yet).")
     if not os.path.isfile(apk):
         return [f"There is no file {apk}."]
     code, out = run(os.path.join(tools, "aapt2"), "dump", "badging", apk)
@@ -240,10 +248,22 @@ def main(argv):
             return 2
         cmd, rest = argv[0], argv[1:]
         if cmd == "version":
-            version = rest[1] if rest[:1] == ["--from"] and len(rest) > 1 else cargo_version()
+            if rest and not (len(rest) == 2 and rest[0] == "--from"):
+                print(__doc__)
+                return 2
+            version = rest[1] if rest else cargo_version()
             print(f"{version} {version_code(version)}")
             return 0
+        if cmd == "build-tools":
+            if rest:
+                print(__doc__)
+                return 2
+            print(build_tools())
+            return 0
         if cmd == "certificate":
+            if len(rest) > 1 or (rest and rest[0].startswith("--")):
+                print(__doc__)
+                return 2
             path = rest[0] if rest else CERTIFICATE_FILE
             with open(path) as f:
                 found = read_certificate(f.read())

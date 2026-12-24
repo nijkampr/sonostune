@@ -228,7 +228,7 @@ jobs:
       - name: Align, sign with throwaway keys and check
         run: |
           set -euo pipefail
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          tools=$(python3 -I scripts/android-release.py build-tools)
           cd apks
           pw=$(openssl rand -hex 16)
           echo "::add-mask::$pw"

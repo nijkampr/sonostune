@@ -12,6 +12,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      android_rehearsal:
+        description: "Build and check the unsigned Android APK even though android/signing-certificate.txt says 'not set yet' (nothing is signed or published)"
+        type: boolean
+        default: false
 
 # the builds only read; publish alone may write the release
 permissions:
@@ -38,6 +43,8 @@ jobs:
     outputs:
       # "true" when the repo names the certificate of the Android signing key
       apk: ${{ steps.apk.outputs.build }}
+      # "true" only for a run by hand that asked to rehearse the unsigned build while no certificate is set
+      rehearsal: ${{ steps.apk.outputs.rehearsal }}
     steps:
       # only the changelog, its script and the version; the full history (no
       # file contents) is there to check that the tag is on main
@@ -84,17 +91,28 @@ jobs:
       # code can't hold (such as 1.2.3-rc.1) fails here too, when an APK is wanted.
       - name: Android APK or not
         id: apk
+        env:
+          # only a run by hand has the input; a tag push never rehearses
+          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.android_rehearsal && 'true' || 'false' }}
         run: |
           set -euo pipefail
           state=$(python3 -I scripts/android-release.py certificate)
-          if [ "$state" = unset ]; then
-            echo "build=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=No Android APK in this release::android/signing-certificate.txt says 'not set yet', so no APK is built or signed. The other downloads are made as always. docs/android-release.md says how to set up the key."
-            echo "No Android APK: the certificate file says 'not set yet'."
-          else
+          if [ "$state" != unset ]; then
             python3 -I scripts/android-release.py version
             echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "rehearsal=false" >> "$GITHUB_OUTPUT"
             echo "An Android APK is built and signed. It must carry the certificate $state."
+          elif [ "$REHEARSAL" = true ]; then
+            python3 -I scripts/android-release.py version
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "rehearsal=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Android APK rehearsal::The certificate file says 'not set yet'. The unsigned APK is built and checked, and nothing is signed or published."
+            echo "Android rehearsal: the unsigned APK is built and checked, nothing is signed or published."
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "rehearsal=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=No Android APK in this release::android/signing-certificate.txt says 'not set yet', so no APK is built or signed. The other downloads are made as always. docs/android-release.md says how to set up the key."
+            echo "No Android APK: the certificate file says 'not set yet'."
           fi
 
   macos:
@@ -191,7 +209,7 @@ jobs:
   # the signing job below checks it again.
   android:
     needs: check
-    if: needs.check.outputs.apk == 'true'
+    if: needs.check.outputs.apk == 'true' || needs.check.outputs.rehearsal == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -231,7 +249,7 @@ jobs:
       - name: Align and check
         run: |
           set -euo pipefail
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          tools=$(python3 -I scripts/android-release.py build-tools)
           echo "build-tools: $tools"
           mkdir unsigned
           "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk unsigned/sonostune-android-unsigned.apk
@@ -251,7 +269,7 @@ jobs:
   # an artifact (only the signed APK is uploaded), and deleted at the end even when signing fails.
   android-sign:
     needs: [check, android]
-    if: needs.check.outputs.apk == 'true' && startsWith(github.ref, 'refs/tags/')
+    if: needs.check.outputs.apk == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: android-release
@@ -281,7 +299,7 @@ jobs:
           fi
           keystore="$RUNNER_TEMP/release-key.p12"
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          tools=$(python3 -I scripts/android-release.py build-tools)
           mkdir dist
           # the password comes from the environment ("env:"), so it is in no command line
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias sonostune --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
@@ -295,8 +313,7 @@ jobs:
       - name: Check the signed APK
         run: |
           set -euo pipefail
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          python3 -I scripts/android-release.py check dist/sonostune-android.apk --fingerprint android/signing-certificate.txt --build-tools "$tools"
+          python3 -I scripts/android-release.py check dist/sonostune-android.apk --fingerprint android/signing-certificate.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-android
@@ -309,7 +326,7 @@ jobs:
   # skipped on purpose and the release goes ahead without it.
   publish:
     if: >-
-      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/')
+      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
       && needs.check.result == 'success' && needs.macos.result == 'success'
       && needs.windows.result == 'success' && needs.linux.result == 'success'
       && (needs.android-sign.result == 'success' || (needs.check.outputs.apk == 'false' && needs.android-sign.result == 'skipped')) }}

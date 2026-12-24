@@ -311,7 +311,7 @@ repository root do not touch this folder.
 
 - **Version.** `versionName` and `versionCode` come from the version in `Cargo.toml` through `scripts/android-release.py` (0.5.1 is code 5001), so it needs `python3` when Gradle runs. `-PsonostuneVersion=X.Y.Z` sets another version for test builds; the emulator job in `android-e2e.yml` uses it to build rising versions.
 - **Shrinking.** `app/proguard-rules.pro` keeps what Rust finds by name: the `Bridge` class (native methods and the static methods Rust calls) and `com.google.androidgamesdk.**` (the screen reader bridge reads GameActivity's `mSurfaceView`). If Rust looks up another class or method by name, add a rule; `python3 -I scripts/android-release-test.py` fails for the cases it can see.
-- **16 KB pages.** Build the library for release with `RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"`, as the workflows do. `python3 -I scripts/android-release.py check <apk>` tests the libraries in an APK, the id, the version and that it is not debuggable.
+- **16 KB pages.** Build the library for release with `RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"`, as the workflows do. `python3 -I scripts/android-release.py check <apk> --fingerprint <hex or file>` (or `--skip-signature` for an unsigned APK) tests the libraries in an APK, the id, the version, that it is not debuggable and who signed it.
 - **Checks.** `python3 -I scripts/android-release-test.py` runs in CI; the `release-apk` job of `android-e2e.yml` builds, signs with a throwaway key, installs one build over the other on an emulator and starts the shrunk build. Not run on a pull request, only on main and by hand (`gh workflow run android-e2e.yml --ref <branch>`).
 
 ## The widget and the quick settings tile ([#40])

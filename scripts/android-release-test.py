@@ -277,16 +277,550 @@ class JavaSide(unittest.TestCase):
         self.assertIn("<device-transfer>", rules)
 
 
+GOOD_FP = "ab" * 32
+OTHER_FP = "cd" * 32
+
+BADGING_FOR = """package: name='{package}' versionCode='{code}' versionName='{name}' platformBuildVersionName='17'
+sdkVersion:'26'
+application-label:'sonostune'
+{debuggable}native-code: 'arm64-v8a' 'x86_64'
+"""
+
+
+def signers(*digests):
+    """What `apksigner verify --print-certs` prints, one block per signer."""
+    out = ""
+    for n, d in enumerate(digests, 1):
+        out += (f"Signer #{n} certificate DN: CN=sonostune release\n"
+                f"Signer #{n} certificate SHA-256 digest: {d}\n"
+                f"Signer #{n} certificate SHA-1 digest: {'12' * 20}\n"
+                f"Signer #{n} certificate MD5 digest: {'34' * 16}\n"
+                f"Signer #{n} key algorithm: RSA\n"
+                f"Signer #{n} key size (bits): 4096\n"
+                f"Signer #{n} public key SHA-256 digest: {'56' * 32}\n"
+                f"Signer #{n} public key SHA-1 digest: {'78' * 20}\n")
+    return out
+
+
+class FakeTools:
+    """A folder with an aapt2 and an apksigner that print what the real ones print, for check()."""
+
+    def __init__(self, badging=None, signed=None, signer_exit=0):
+        self.dir = tempfile.mkdtemp()
+        badging = BADGING_FOR.format(package="nl.itsrene.tune", code="5001", name="0.5.1", debuggable="") if badging is None else badging
+        signed = signers(GOOD_FP) if signed is None else signed
+        for name, text, code in (("aapt2", badging, 0), ("apksigner", signed, signer_exit)):
+            with open(os.path.join(self.dir, name + ".txt"), "w") as f:
+                f.write(text)
+            path = os.path.join(self.dir, name)
+            with open(path, "w") as f:
+                f.write(f'#!/bin/sh\ncat "{path}.txt"\nexit {code}\n')
+            os.chmod(path, 0o755)
+
+
+def run_check(apk_path=None, fingerprint=GOOD_FP, skip=False, version="0.5.1", package="nl.itsrene.tune", **fake):
+    tools = FakeTools(**fake)
+    apk_path = apk_path or apk({"lib/arm64-v8a/libx.so": elf(), "lib/x86_64/libx.so": elf()})
+    import contextlib
+    with contextlib.redirect_stdout(io.StringIO()):
+        return rel.check(apk_path, package, version, fingerprint, skip, tools.dir)
+
+
+def badging(**kw):
+    values = dict(package="nl.itsrene.tune", code="5001", name="0.5.1", debuggable="")
+    values.update(kw)
+    return BADGING_FOR.format(**values)
+
+
+class Check(unittest.TestCase):
+    """check() end to end with a fake aapt2 and apksigner: each condition on its own."""
+
+    def says(self, problems, word):
+        self.assertTrue(any(word in p for p in problems), f"no problem mentions {word!r}: {problems}")
+
+    def test_the_good_apk_passes(self):
+        self.assertEqual(run_check(), [])
+
+    def test_a_certificate_that_is_not_the_one_in_the_repo_fails(self):
+        problems = run_check(signed=signers(OTHER_FP))
+        self.says(problems, "the one in the repo")
+        self.assertEqual(len(problems), 1)
+
+    def test_two_signers_fail_even_when_one_is_right(self):
+        self.says(run_check(signed=signers(GOOD_FP, OTHER_FP)), "2 signers")
+
+    def test_no_signer_listed_fails(self):
+        self.says(run_check(signed="Verifies\n"), "0 signers")
+
+    def test_a_signature_apksigner_refuses_fails(self):
+        self.says(run_check(signed="DOES NOT VERIFY\n", signer_exit=1), "does not accept")
+
+    def test_a_right_name_with_a_wrong_version_code_fails(self):
+        problems = run_check(badging=badging(code="5002"))
+        self.says(problems, "version code is 5002")
+        self.assertEqual(len(problems), 1)
+
+    def test_a_right_code_with_a_wrong_name_fails(self):
+        self.says(run_check(badging=badging(name="0.5.2")), "version name is 0.5.2")
+
+    def test_a_debuggable_app_fails(self):
+        problems = run_check(badging=badging(debuggable="application-debuggable\n"))
+        self.says(problems, "debuggable")
+        self.assertEqual(len(problems), 1)
+
+    def test_a_wrong_package_id_fails(self):
+        problems = run_check(badging=badging(package="nl.itsrene.tune.debug"))
+        self.says(problems, "package id is nl.itsrene.tune.debug")
+        self.assertEqual(len(problems), 1)
+
+    def test_a_4k_library_fails_through_check_too(self):
+        path = apk({"lib/arm64-v8a/libx.so": elf(64, (4096,)), "lib/x86_64/libx.so": elf()})
+        self.says(run_check(apk_path=path), "4096")
+
+    def test_a_missing_file_fails(self):
+        self.says(run_check(apk_path="/nonexistent/x.apk"), "no file")
+
+    def test_a_signed_apk_without_a_fingerprint_is_refused_not_accepted(self):
+        with self.assertRaises(rel.Problem):
+            run_check(fingerprint=None)
+
+    def test_skip_signature_needs_no_fingerprint_and_does_not_run_apksigner(self):
+        # an apksigner that would fail the APK is not asked
+        self.assertEqual(run_check(fingerprint=None, skip=True, signed=signers(OTHER_FP, GOOD_FP), signer_exit=1), [])
+
+    def test_the_command_line_refuses_a_signed_check_without_a_fingerprint(self):
+        import contextlib
+        tools = FakeTools()
+        path = apk({"lib/arm64-v8a/libx.so": elf()})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(rel.main(["check", path, "--build-tools", tools.dir]), 1)
+        self.assertIn("--fingerprint", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(rel.main(["check", path, "--build-tools", tools.dir, "--fingerprint", GOOD_FP]), 0)
+
+    def test_the_command_line_fails_on_a_wrong_certificate(self):
+        import contextlib
+        tools = FakeTools(signed=signers(OTHER_FP))
+        path = apk({"lib/arm64-v8a/libx.so": elf()})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rel.main(["check", path, "--build-tools", tools.dir, "--fingerprint", GOOD_FP]), 1)
+
+
+class CommandLine(unittest.TestCase):
+    def run_main(self, *argv):
+        import contextlib
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = rel.main(list(argv))
+        return code, out.getvalue()
+
+    def test_a_misspelled_option_is_refused_not_ignored(self):
+        for argv in (["version", "--frm", "1.2.3"], ["version", "--from"], ["version", "1.2.3"], ["version", "--from", "1.2.3", "x"],
+                     ["certificate", "--file"], ["certificate", "a", "b"], ["build-tools", "x"], ["nothing"], []):
+            code, _ = self.run_main(*argv)
+            self.assertEqual(code, 2, argv)
+
+    def test_check_refuses_an_unknown_option(self):
+        for argv in (["check", "a.apk", "--fingerprnt", GOOD_FP], ["check", "--skip-sig", "a.apk"], ["check"]):
+            code, _ = self.run_main(*argv)
+            self.assertEqual(code, 2, argv)
+
+    def test_a_version_with_a_suffix_has_no_code(self):
+        code, out = self.run_main("version", "--from", "0.6.0-rc.1")
+        self.assertEqual(code, 1)
+        self.assertIn("-rc.1", out)
+
+
+class BuildTools(unittest.TestCase):
+    def test_the_newest_release_folder_wins_and_a_preview_is_skipped(self):
+        home = tempfile.mkdtemp()
+        for v in ("34.0.0", "35.0.1", "36.0.0", "36.1.0-rc1", "37.0.0-preview", "9.0.0", "notes"):
+            os.makedirs(os.path.join(home, "build-tools", v))
+        old = os.environ.get("ANDROID_HOME")
+        os.environ["ANDROID_HOME"] = home
+        try:
+            self.assertEqual(rel.build_tools(), os.path.join(home, "build-tools", "36.0.0"))
+            os.makedirs(os.path.join(home, "build-tools", "10.0.0"))
+            self.assertEqual(rel.build_tools(), os.path.join(home, "build-tools", "36.0.0"), "10 is not above 36")
+        finally:
+            if old is None:
+                del os.environ["ANDROID_HOME"]
+            else:
+                os.environ["ANDROID_HOME"] = old
+
+    def test_only_previews_is_an_error(self):
+        home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(home, "build-tools", "36.1.0-rc1"))
+        old = os.environ.get("ANDROID_HOME")
+        os.environ["ANDROID_HOME"] = home
+        try:
+            with self.assertRaises(rel.Problem):
+                rel.build_tools()
+        finally:
+            if old is None:
+                del os.environ["ANDROID_HOME"]
+            else:
+                os.environ["ANDROID_HOME"] = old
+
+    def test_the_workflows_never_pick_a_folder_with_ls_and_sort(self):
+        for name in ("release.yml", "android-e2e.yml"):
+            self.assertNotIn("sort -V", read(".github", "workflows", name), name)
+
+
+class Gradle(unittest.TestCase):
+    def test_the_version_is_asked_lazily_and_only_a_release_may_fail(self):
+        gradle = read("android", "app", "build.gradle.kts")
+        self.assertIn("onVariants", gradle)
+        self.assertIn("providers.provider { versionFor(release) }", gradle)
+        self.assertRegex(gradle, r'if \(release\) throw GradleException')
+        self.assertIn('Pair("0.0.0-debug", 1)', gradle)
+        # nothing at the top level of the file runs the script
+        self.assertEqual(gradle.count("providers.exec"), 1)
+        self.assertLess(gradle.index("fun versionFor"), gradle.index("providers.exec"))
+        self.assertLess(gradle.index("providers.exec"), gradle.index("android {"))
+
+
+# ---- the release workflow, read without a YAML library (the script runs with -I on a bare runner) ---------------------
+
+def jobs_of(text):
+    """{job name: its lines}: every line indented two spaces and ending in a colon under `jobs:` starts a job."""
+    lines = text.split("\n")
+    start = lines.index("jobs:") + 1
+    out, name = {}, None
+    for line in lines[start:]:
+        m = re.fullmatch(r"  ([\w-]+):\s*", line)
+        if m:
+            name = m.group(1)
+            out[name] = []
+        elif name is not None:
+            out[name].append(line)
+    return out
+
+
+def steps_of(job_lines):
+    """[(step name, its lines)]: a step starts at a line indented six spaces with a dash."""
+    steps, cur = [], None
+    in_steps = False
+    for line in job_lines:
+        if line.startswith("    steps:"):
+            in_steps = True
+            continue
+        if not in_steps:
+            continue
+        if line.startswith("      - "):
+            cur = [line]
+            steps.append(cur)
+        elif cur is not None:
+            cur.append(line)
+    named = []
+    for st in steps:
+        m = re.search(r"name:\s*(.+)", "\n".join(st))
+        named.append((m.group(1).strip() if m else st[0].strip(), st))
+    return named
+
+
+def job_if(job_lines):
+    """The text of the job's own `if:` (a folded or one line value), or None."""
+    for n, line in enumerate(job_lines):
+        if line.startswith("    if:"):
+            value = line.split(":", 1)[1].strip()
+            if value in (">-", ">", "|", "|-"):
+                parts = []
+                for more in job_lines[n + 1:]:
+                    if more.startswith("      "):
+                        parts.append(more.strip())
+                    else:
+                        break
+                return " ".join(parts)
+            return value
+        if line.startswith("    steps:"):
+            break
+    return None
+
+
+def job_needs(job_lines):
+    for line in job_lines:
+        m = re.fullmatch(r"    needs:\s*(.+)", line)
+        if m:
+            v = m.group(1).strip()
+            return [x.strip() for x in v.strip("[]").split(",")]
+    return []
+
+
+TOKEN = re.compile(r"\s*(\|\||&&|==|!=|!|\(|\)|,|'(?:[^']|'')*'|[\w.\-]+\(?)")
+
+
+def evaluate(expr, ctx):
+    """A small evaluator of the GitHub expression subset the release workflow uses: ! && || == != parentheses, 'strings',
+    context names (missing ones are ''), cancelled(), always(), success(), startsWith(a, b). `ctx` maps a dotted name to a value."""
+    expr = expr.strip()
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", expr, re.S)
+    if m:
+        expr = m.group(1)
+    tokens, pos = [], 0
+    expr = expr.strip()
+    while pos < len(expr):
+        t = TOKEN.match(expr, pos)
+        if not t:
+            raise ValueError(f"cannot read {expr[pos:pos + 20]!r}")
+        tokens.append(t.group(1))
+        pos = t.end()
+        while pos < len(expr) and expr[pos].isspace():
+            pos += 1
+    i = [0]
+
+    def peek():
+        return tokens[i[0]] if i[0] < len(tokens) else None
+
+    def take():
+        i[0] += 1
+        return tokens[i[0] - 1]
+
+    def truthy(v):
+        return v not in ("", None, False, 0)
+
+    def parse_or():
+        v = parse_and()
+        while peek() == "||":
+            take()
+            r = parse_and()
+            v = v if truthy(v) else r
+        return v
+
+    def parse_and():
+        v = parse_eq()
+        while peek() == "&&":
+            take()
+            r = parse_eq()
+            v = r if truthy(v) else v
+        return v
+
+    def parse_eq():
+        v = parse_unary()
+        while peek() in ("==", "!="):
+            op = take()
+            r = parse_unary()
+            same = str(v).lower() == str(r).lower()
+            v = same if op == "==" else not same
+        return v
+
+    def parse_unary():
+        if peek() == "!":
+            take()
+            return not truthy(parse_unary())
+        return parse_primary()
+
+    def parse_primary():
+        t = take()
+        if t == "(":
+            v = parse_or()
+            assert take() == ")"
+            return v
+        if t.startswith("'"):
+            return t[1:-1].replace("''", "'")
+        if t.endswith("("):
+            name = t[:-1]
+            args = []
+            if peek() != ")":
+                args.append(parse_or())
+                while peek() == ",":
+                    take()
+                    args.append(parse_or())
+            assert take() == ")"
+            if name == "cancelled":
+                return bool(ctx.get("__cancelled"))
+            if name == "always":
+                return True
+            if name == "success":
+                return bool(ctx.get("__success", True))
+            if name == "startsWith":
+                return str(args[0]).lower().startswith(str(args[1]).lower())
+            raise ValueError(f"unknown function {name}")
+        if t in ("true", "false"):
+            return t == "true"
+        return ctx.get(t, "")
+
+    v = parse_or()
+    if i[0] != len(tokens):
+        raise ValueError(f"left over: {tokens[i[0]:]}")
+    return v
+
+
+def runs(job_lines, ctx):
+    """Whether GitHub starts the job: its `if`, and, when that has no status function, an implicit success() of every need."""
+    cond = job_if(job_lines)
+    needs = job_needs(job_lines)
+    has_status = cond is not None and re.search(r"\b(always|cancelled|success|failure)\(\)", cond)
+    if not has_status:
+        if any(ctx.get(f"needs.{n}.result") != "success" for n in needs) or ctx.get("__cancelled"):
+            return False
+    if cond is None:
+        return True
+    return bool(evaluate(cond, ctx))
+
+
+def world(event="push", ref="refs/tags/v0.6.0", apk="false", rehearsal="false", cancelled=False, **results):
+    """The context of a run. `results` are the results of the jobs: macos=..., windows=..., linux=..., android=..., android_sign=...
+    By default every platform build succeeded and the APK jobs were skipped."""
+    base = dict(check="success", macos="success", windows="success", linux="success", android="skipped", android_sign="skipped")
+    base.update(results)
+    ctx = {"github.event_name": event, "github.ref": ref, "needs.check.outputs.apk": apk, "needs.check.outputs.rehearsal": rehearsal, "__cancelled": cancelled}
+    for k, v in base.items():
+        ctx[f"needs.{k.replace('_', '-')}.result"] = v
+    return ctx
+
+
 class Workflow(unittest.TestCase):
-    """Things about the release workflow that must not change quietly."""
+    """What the release workflow must keep doing: who may reach the key, and when a release is published."""
 
-    def setUp(self):
-        self.text = read(".github", "workflows", "release.yml")
+    @classmethod
+    def setUpClass(cls):
+        cls.text = read(".github", "workflows", "release.yml")
+        cls.jobs = jobs_of(cls.text)
 
-    def test_no_secret_is_written_inside_a_script(self):
-        # secrets reach a script through env only, so they cannot end up in the shell's command line or a trace
-        for m in re.finditer(r"(?ms)^\s+run: \|?\n?(.*?)(?=^\s+- |\Z)", self.text):
-            self.assertNotIn("secrets.", m.group(1))
+    def job_text(self, name):
+        return "\n".join(self.jobs[name])
+
+    def test_the_jobs_are_read_the_way_the_other_tests_assume(self):
+        self.assertEqual(set(self.jobs), {"check", "macos", "windows", "linux", "android", "android-sign", "publish"})
+        self.assertEqual(job_needs(self.jobs["publish"]), ["check", "macos", "windows", "linux", "android", "android-sign"])
+        self.assertEqual(job_needs(self.jobs["android-sign"]), ["check", "android"])
+
+    # ---- the key
+
+    def test_only_the_signing_job_names_the_environment_that_holds_the_key(self):
+        for name, lines in self.jobs.items():
+            has = any(re.match(r"    environment:", l) for l in lines)
+            self.assertEqual(has, name == "android-sign", name)
+        self.assertRegex(self.job_text("android-sign"), r"(?m)^    environment: android-release\s*$")
+        self.assertEqual(len(re.findall(r"(?m)^\s*environment:", self.text)), 1)
+
+    def test_secrets_appear_only_in_the_env_of_the_sign_step(self):
+        found = [(n, l.strip()) for n, l in enumerate(self.text.split("\n")) if "secrets." in l or "secrets:" in l or "secrets[" in l]
+        self.assertEqual([l for _, l in found], ["KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}", "KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"])
+        sign = dict(steps_of(self.jobs["android-sign"]))["Sign"]
+        sign_text = "\n".join(sign)
+        env_part = sign_text.split("env:", 1)[1].split("run:", 1)[0]
+        for _, l in found:
+            self.assertIn(l, env_part)
+        self.assertNotIn("secrets", sign_text.split("run:", 1)[1])
+        self.assertNotIn("secrets", self.text.split("jobs:", 1)[0], "a workflow level env or output holds a secret")
+        self.assertNotIn("inherit", self.text)
+
+    def test_no_job_output_carries_anything_but_the_two_check_flags(self):
+        for name, lines in self.jobs.items():
+            outs = [l.strip() for l in lines if re.match(r"      (apk|rehearsal):", l)]
+            if name != "check":
+                self.assertEqual(outs, [], name)
+        self.assertEqual(len(re.findall(r"(?m)^    outputs:", self.text)), 1)
+
+    def test_the_github_token_is_only_in_publish(self):
+        for name, lines in self.jobs.items():
+            has = any("github.token" in l or "GITHUB_TOKEN" in l or "secrets.GITHUB_TOKEN" in l for l in lines)
+            self.assertEqual(has, name == "publish", name)
+
+    def test_write_permissions_are_only_in_publish(self):
+        for name, lines in self.jobs.items():
+            has = any(re.search(r": write\b", l) for l in lines)
+            self.assertEqual(has, name == "publish", name)
+        self.assertNotRegex(self.text.split("jobs:", 1)[0], r": write\b")
+
+    def test_the_key_file_is_deleted_whatever_the_signing_did(self):
+        steps = dict(steps_of(self.jobs["android-sign"]))
+        step = "\n".join(steps["Delete the key"])
+        self.assertRegex(step, r"(?m)^\s+if: always\(\)\s*$")
+        self.assertIn("release-key.p12", step)
+        order = [n for n, _ in steps_of(self.jobs["android-sign"])]
+        self.assertLess(order.index("Sign"), order.index("Delete the key"))
+        self.assertLess(order.index("Delete the key"), order.index("Check the signed APK"))
+
+    def test_the_passwords_are_read_from_the_environment_and_only_the_apk_is_uploaded(self):
+        sign = "\n".join(dict(steps_of(self.jobs["android-sign"]))["Sign"])
+        self.assertIn("--ks-pass env:KEYSTORE_PASSWORD", sign)
+        self.assertIn("--key-pass env:KEYSTORE_PASSWORD", sign)
+        self.assertNotRegex(sign, r"(--ks-pass|--key-pass) pass:")
+        self.assertIn("umask 077", sign)
+        for name, lines in self.jobs.items():
+            text = "\n".join(lines)
+            for m in re.finditer(r"upload-artifact@[^\n]*\n(?:\s+(?:with|name|path|if-no-files-found|retention-days):[^\n]*\n)+", text):
+                path = re.search(r"path:\s*(\S+)", m.group(0)).group(1)
+                self.assertNotIn("RUNNER_TEMP", path)
+                self.assertNotIn(".p12", path)
+                if name == "android-sign":
+                    self.assertEqual(path, "dist/sonostune-android.apk")
+        self.assertNotIn("actions/cache", self.text)
+        self.assertNotIn("GITHUB_ENV", self.text)
+        self.assertNotIn("GITHUB_OUTPUT", "\n".join(dict(steps_of(self.jobs["android-sign"]))["Sign"]))
+
+    def test_every_check_of_a_signed_apk_names_the_certificate_file(self):
+        calls = re.findall(r"android-release\.py check [^\n]*", self.text)
+        self.assertEqual(len(calls), 3, calls)
+        for c in calls:
+            self.assertTrue("--skip-signature" in c or "--fingerprint android/signing-certificate.txt" in c, c)
+        self.assertEqual(sum("--skip-signature" in c for c in calls), 1)
+        publish = self.job_text("publish")
+        self.assertIn("check dist/sonostune-android.apk --fingerprint android/signing-certificate.txt", publish)
+
+    # ---- who runs when
+
+    def test_the_signing_job_runs_only_for_a_pushed_tag_that_wants_an_apk_after_the_build_worked(self):
+        sign = self.jobs["android-sign"]
+        good = world(apk="true", android="success")
+        self.assertTrue(runs(sign, good))
+        self.assertFalse(runs(sign, world(apk="true", android="success", ref="refs/heads/main")), "a branch")
+        self.assertFalse(runs(sign, world(apk="true", android="success", event="workflow_dispatch", ref="refs/heads/main")), "a run by hand")
+        self.assertFalse(runs(sign, world(apk="true", android="success", event="workflow_dispatch")), "a run by hand on a tag")
+        self.assertFalse(runs(sign, world(apk="false", android="success")), "no APK wanted")
+        self.assertFalse(runs(sign, world(apk="false", rehearsal="true", android="success", event="workflow_dispatch")), "a rehearsal")
+        self.assertFalse(runs(sign, world(apk="true", android="failure")), "the build failed")
+        self.assertFalse(runs(sign, world(apk="true", android="skipped")), "the build did not run")
+        self.assertFalse(runs(sign, world(apk="true", android="success", check="failure")), "the check failed")
+        self.assertFalse(runs(sign, world(apk="true", android="success", cancelled=True)), "cancelled")
+
+    def test_the_unsigned_build_runs_when_an_apk_is_wanted_or_rehearsed(self):
+        android = self.jobs["android"]
+        self.assertFalse(runs(android, world()))
+        self.assertTrue(runs(android, world(apk="true")))
+        self.assertTrue(runs(android, world(rehearsal="true", event="workflow_dispatch")))
+        self.assertFalse(runs(android, world(apk="true", check="failure")))
+
+    def test_publish_runs_for_each_situation_as_it_should(self):
+        pub = self.jobs["publish"]
+        cases = [
+            ("no certificate set: the release goes ahead without an APK", world(), True),
+            ("certificate set, APK built and signed", world(apk="true", android="success", android_sign="success"), True),
+            ("the APK build failed", world(apk="true", android="failure", android_sign="skipped"), False),
+            ("the signing failed", world(apk="true", android="success", android_sign="failure"), False),
+            ("the signing job was left out although an APK is wanted", world(apk="true", android="success", android_sign="skipped"), False),
+            ("the signing was cancelled", world(apk="true", android="success", android_sign="cancelled"), False),
+            ("the Mac build failed", world(macos="failure"), False),
+            ("the Windows build failed", world(windows="failure"), False),
+            ("the Linux build failed", world(linux="failure"), False),
+            ("another platform failed while the APK is fine", world(apk="true", android="success", android_sign="success", linux="failure"), False),
+            ("a platform was skipped", world(windows="skipped"), False),
+            ("the check failed", world(check="failure"), False),
+            ("the run was cancelled", world(cancelled=True), False),
+            ("the run was cancelled with an APK", world(apk="true", android="success", android_sign="success", cancelled=True), False),
+            ("a run by hand on a branch", world(event="workflow_dispatch", ref="refs/heads/main"), False),
+            ("a run by hand on a tag", world(event="workflow_dispatch"), False),
+            ("a push to a branch", world(ref="refs/heads/main"), False),
+            ("a rehearsal never publishes", world(event="workflow_dispatch", rehearsal="true", android="success"), False),
+            ("not even when a rehearsal looks like a finished release", world(event="workflow_dispatch", rehearsal="true", android="success", android_sign="success", apk="true"), False),
+        ]
+        for what, ctx, want in cases:
+            self.assertEqual(runs(pub, ctx), want, what)
+
+    def test_the_rehearsal_input_exists_and_is_off_by_default(self):
+        head = self.text.split("jobs:", 1)[0]
+        self.assertRegex(head, r"android_rehearsal:\s*\n(?:\s+.*\n)*?\s+type: boolean\s*\n\s+default: false")
+        check = self.job_text("check")
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.android_rehearsal", check)
+
+    def test_the_expression_reader_itself(self):
+        c = {"a": "x", "needs.j.result": "success", "__cancelled": False}
+        self.assertTrue(evaluate("${{ !cancelled() && a == 'x' && (needs.j.result == 'success' || false) }}", c))
+        self.assertFalse(evaluate("a == 'y' || needs.j.result == 'failure'", c))
+        self.assertTrue(evaluate("startsWith(github.ref, 'refs/tags/')", {"github.ref": "refs/tags/v1"}))
+        self.assertFalse(evaluate("!cancelled()", {"__cancelled": True}))
 
     def test_no_shell_trace(self):
         self.assertNotRegex(self.text, r"set -[a-z]*x|bash -x")
