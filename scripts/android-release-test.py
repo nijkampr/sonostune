@@ -221,6 +221,8 @@ class Badging(unittest.TestCase):
         text = "Signer #1 certificate DN: CN=x\nSigner #1 certificate SHA-256 digest: " + "AB" * 32 + "\n"
         self.assertEqual(rel.parse_signers(text), ["ab" * 32])
         self.assertEqual(rel.parse_signers("Verifies\n"), [])
+        nested = "Signer (minSdkVersion=33 (dev release=true), maxSdkVersion=2147483647) certificate SHA-256 digest: " + "cd" * 32 + "\n"
+        self.assertEqual(rel.parse_signers(nested + signers("ab" * 32, form="v3")), ["cd" * 32, "ab" * 32], "a signer with brackets in its name counts")
         self.assertEqual(rel.parse_signers(signers("AB" * 32, form="v3")), ["ab" * 32])
         self.assertEqual(rel.parse_signers("Signer certificate SHA-256 digest: " + "ab" * 32 + "\n"), ["ab" * 32])
 

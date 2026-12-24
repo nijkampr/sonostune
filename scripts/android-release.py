@@ -172,7 +172,7 @@ def parse_signers(text):
     maxSdkVersion=2147483647)" (v3.1 may add " (dev release=true)" after the number). The same certificate can be printed more
     than once, so the distinct ones are returned. A "Source Stamp Signer" is not the app's signer and is left out."""
     seen = []
-    for d in re.findall(r"^Signer(?: #\d+| \([^)]*\))? certificate SHA-256 digest: ([0-9a-fA-F]{64})", text, re.M):
+    for d in re.findall(r"^Signer(?: #\d+| \(.*\))? certificate SHA-256 digest: ([0-9a-fA-F]{64})", text, re.M):
         if d.lower() not in seen:
             seen.append(d.lower())
     return seen
