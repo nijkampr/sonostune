@@ -2908,12 +2908,20 @@ fn running_pages() {
     if frame.text.contains(&below) {
         problems.push("the result points to the answers with normal text".into());
     }
-    super::phone::set_text_scale(2.0);
-    let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.contains(&below));
-    super::phone::set_text_scale(1.0);
-    if !frame.text.contains(&below) {
-        problems.push("the result does not point to the answers with the largest text".into());
+    // both sides of the line at 1.3: just under it says nothing, the line itself and the largest text say it
+    super::phone::set_text_scale(1.29);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &msg!("window-blind-keep", value = "on")).is_some());
+    if frame.text.contains(&below) {
+        problems.push("the result points to the answers just under the large text size".into());
     }
+    for scale in [super::phone::LARGE_TEXT, 2.0] {
+        super::phone::set_text_scale(scale);
+        let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.contains(&below));
+        if !frame.text.contains(&below) {
+            problems.push(format!("the result does not point to the answers at text size {scale}"));
+        }
+    }
+    super::phone::set_text_scale(1.0);
     // a measurement that runs shows no blind part
     session_of(&mut app).pretend_looks(&["plain"]);
     session_of(&mut app).pretend_measuring(true);

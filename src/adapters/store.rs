@@ -838,7 +838,7 @@ impl Store for FileStore {
             // strict: a line that is not exactly ours is left out (see ClockFile::from_text)
             Ok(bytes) => Ok(ClockFile::from_text(&String::from_utf8_lossy(&bytes))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ClockFile::default()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -880,7 +880,7 @@ impl Store for FileStore {
         match fs::read_to_string(&path) {
             Ok(t) => Ok(rooms::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -897,7 +897,7 @@ impl Store for FileStore {
         match fs::read_to_string(&path) {
             Ok(t) => Ok(crate::domain::soft::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -950,7 +950,7 @@ impl Store for FileStore {
         match fs::read_to_string(&path) {
             Ok(t) => Ok(paused::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -1093,7 +1093,7 @@ impl Store for FileStore {
         match fs::read(&path) {
             Ok(bytes) => Ok(history::from_text(&String::from_utf8_lossy(&bytes))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -1114,7 +1114,7 @@ impl Store for FileStore {
             Ok(f.metadata()?.len())
         };
         crate::app::ports::locked_change(self, "history", || {
-            let size = add().map_err(|e| cant(e.to_string()))?;
+            let size = add().map_err(|e| cant(crate::i18n::io_reason(&e)))?;
             if size > history::MAX_FILE {
                 // cut it back to the newest; a file that can't be read is left as it is, not overwritten
                 let all = self.load_history()?;
@@ -1154,7 +1154,7 @@ impl Store for FileStore {
         match fs::read_to_string(&path) {
             Ok(t) => ceiling::from_text(&t).map_err(|line| msg!("store-ceilings-bad-line", file = path.display().to_string(), number = (line as i64)).into()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -1941,6 +1941,40 @@ mod tests {
     fn some_tuning(at: u64) -> Tuning {
         // MADE UP values
         Tuning { saved_unix: at, room: "Den".into(), event: vec![crate::domain::tuning::Field { name: "RoomCalibrationID".into(), value: "MADE-UP".into(), raw: "MADE-UP".into() }], ..Tuning::default() }
+    }
+
+    /// Where the computer's reason is the system's own text ("No such file or directory (os error 2)"), the person gets our words instead.
+    #[test]
+    fn a_file_the_computer_cannot_use_is_said_without_the_system_text() {
+        use crate::app::ports::Store;
+        let store = temp_store("no-os-text");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        let mut said: Vec<(&str, String)> = vec![
+            ("playlist, missing file", crate::app::playlist::load(&dir.join("none.m3u"), None).map(|_| String::new()).unwrap_err().to_string()),
+            ("backup, missing file", BackupDisk.read(&dir.join("none.txt")).unwrap_err().to_string()),
+        ];
+        // a folder the person may not write in (Mac and Linux)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shut = dir.join("shut");
+            fs::create_dir_all(&shut).unwrap();
+            fs::set_permissions(&shut, fs::Permissions::from_mode(0o500)).unwrap();
+            // a user who may write anyway (root) has nothing to refuse
+            if fs::write(shut.join("probe"), "x").is_err() {
+                let inside = FileStore::at(shut.clone());
+                said.push(("write, no permission", inside.write(shut.join("x.txt"), "x").unwrap_err().to_string()));
+                said.push(("history, no permission", inside.append_history(&played(1, "Song")).unwrap_err().to_string()));
+                said.push(("lock, no permission", crate::adapters::lock::take(&shut, "RINCON_X").map(|_| ()).unwrap_err().to_string()));
+            }
+            fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        for (what, text) in &said {
+            assert!(!text.contains("os error") && !text.contains("No such file") && !text.contains("Permission denied") && !text.contains("entity not found"), "{what}: {text}");
+            assert!(text.contains("the file or folder is not there") || text.contains("this computer does not let sonostune use it"), "{what}: {text}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -900,7 +900,7 @@ fn a_room_left_out_says_so_only_when_the_backup_has_the_room_or_we_cannot_tell_w
 fn a_room_that_is_not_in_the_backup_at_all_says_so_when_other_rooms_were_compared() {
     let r = two_rooms(FakePairing::Answers(Pairing::default()), false, true, true);
     let den = r.text().split("Speaker 2 of 2").nth(1).unwrap().to_string();
-    assert!(den.contains("The room of this speaker is not in your backup sonostune-backup.txt from 2025-12-08 09:43:20, so there was nothing to compare it with."), "{den}");
+    assert!(den.contains("The room of this speaker is not in your backup sonostune-backup.txt from 2025-12-08 09:43:20, so there was nothing to compare it with. To include this room next time, make a new backup with sonostune backup."), "{den}");
     assert!(r.not_compared.is_none() && r.speakers[0].compared.is_some() && r.speakers[0].not_compared.is_none());
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
     assert_eq!(v["speakers"][1]["backup_not_compared"]["why"], "not_in_backup");
