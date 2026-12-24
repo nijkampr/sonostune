@@ -44,15 +44,19 @@ The item is its own and sits next to the service's one without touching it. Turn
 | System | What is made | Where |
 |---|---|---|
 | Mac | a login item (LaunchAgent) | `~/Library/LaunchAgents/io.github.nijkampr.sonostune.tray.plist` |
-| Linux | a systemd user service | `~/.config/systemd/user/sonostune-tray.service` (or under `$XDG_CONFIG_HOME`) |
+| Linux | an autostart entry of the desktop | `~/.config/autostart/sonostune-tray.desktop` (or under `$XDG_CONFIG_HOME`) |
 | Windows | a task that runs when you sign in | the Task Scheduler, named `sonostune-tray` |
 
 It runs `sonostune tray --at-sign-in`. That flag is hidden and is only for the item. It differs from a start by hand in four ways:
 
 - **It does not come back after a crash.** The item has no restart rule on any system, so a bug can't make a loop. Closing the icon from its menu keeps it closed until the next sign-in.
+- **On Linux it is the desktop's own autostart entry,** not a systemd service (the background service is one). The desktop starts it with the session, in the session's own environment, so **Open the window** finds the screen. A systemd unit would start before the desktop has set that up, would start for a sign-in with no desktop (SSH), and would end every program the icon started, a window included, when the icon ends. Your desktop's list of startup programs shows the entry, and switching it off there is seen as "switched off" by `sonostune tray login` and the window, as is `Hidden=true` or `X-GNOME-Autostart-enabled=false` in the file. No tool runs for it: the file is written or deleted.
 - **Linux waits for the tray.** At sign-in the desktop may not show tray icons yet. The icon waits up to 2 minutes for it, and then ends with the usual error.
 - **Windows shows no console window.**
 - **The Mac item does not change how the app reopens.** Opening sonostune while only the icon runs still opens the window.
+- **A window the icon opened stays when the icon ends.** On a Mac the window has a process group of its own, and launchd only ends the processes in the job's own group (`AbandonProcessGroup` in `man launchd.plist` is the key that turns even that off). On Windows the window is started outside the task's job object when the job allows it. On Linux the entry is no unit, so there is no group to end.
+
+On a Mac the item can also be switched off in System Settings, General, Login Items. sonostune does not see that: the switch and `sonostune tray login` still say it is on.
 
 Installing the item moves nothing on the speaker, so it takes no room back and puts nothing back.
 
@@ -83,7 +87,7 @@ This is how it is tried by hand. It runs nothing in the tests.
 8. Check light and dark menu bars.
 9. With only the icon running (the app installed in Applications), open sonostune from Finder: the window opens. Close the window and open sonostune again: the window opens again. With the window open, open sonostune again: no second window.
 10. Open the volume line: levels near the present one, the present one can't be picked. Pick one: the volume goes there. Set the limit lower from the phone's keys limit, open a menu before and click a level above it after: it stops at the limit.
-11. `sonostune tray login on`, then look in `~/Library/LaunchAgents`: the `.tray.plist` is there, the service's file (if you have the service) is unchanged, and no icon started. Sign out and in: one icon. Kill the icon from Activity Monitor: it does not come back. Close it from its menu and sign in again: it is back.
+11. `sonostune tray login on`, then look in `~/Library/LaunchAgents`: the `.tray.plist` is there, the service's file (if you have the service) is unchanged, and no icon started. Sign out and in: one icon. Open the window from the icon, then close the icon from its menu: the window stays. Kill the icon from Activity Monitor: it does not come back. Close it from its menu and sign in again: it is back.
 12. With the item on, repeat step 9. Then `sonostune tray login off`: the file is gone and a running icon stays.
 13. Switch on **Start the small remote when I sign in** in the window. Remove the file by hand: the switch is off after a moment. Move the app and look again: the window says it points elsewhere, and **Repair** fixes it.
 
@@ -91,7 +95,7 @@ This is how it is tried by hand. It runs nothing in the tests.
 1. `sonostune tray` in a normal terminal. Expect an icon in the tray (maybe behind the arrow), no extra console window when it is started from the window's button.
 2. The same tries as on the Mac, steps 2 to 7.
 3. Check the icon on a light and a dark taskbar.
-4. `sonostune tray login on`: the `sonostune-tray` task is in Task Scheduler, and the `sonostune` one (if you have the service) is unchanged. Sign out and in: one icon and no console window. End the icon from the Task Manager: no restart. `login off` removes the task and leaves a running icon. The message after the window's button says the icon may be behind the little arrow.
+4. `sonostune tray login on`: the `sonostune-tray` task is in Task Scheduler, and the `sonostune` one (if you have the service) is unchanged. Sign out and in: one icon and no console window. Open the window from the icon, then close the icon: the window stays. End the icon from the Task Manager: no restart. `login off` removes the task and leaves a running icon. The message after the window's button says the icon may be behind the little arrow.
 5. Open the icon's menu and leave it open while the song or the volume changes (from the phone or the window). When a change comes, the menu must not close or break under the mouse, and a click on it must still do what its line says. The library destroys a replaced menu's handle on Windows; sonostune keeps replaced menus for five minutes so an open one is not destroyed. The source does not settle what the system does otherwise, so this is the thing to watch.
 
 **Linux**
@@ -99,7 +103,7 @@ This is how it is tried by hand. It runs nothing in the tests.
 2. On a GNOME without the extension: it says what to install and ends with an error. It does not hang.
 3. With no desktop session (a plain SSH login): it ends with an error and shows nothing.
 4. The window's **Start the small remote** on a GNOME without the extension: the window says there is no tray and what to install, and does not say the remote is on.
-5. `sonostune tray login on`, then `systemctl --user status sonostune-tray.service`: enabled, not started. Sign in with a desktop that is slow to show its tray (KDE after a cold boot): the icon waits and then shows, with no error. Kill it: it stays gone. `login off` disables it and leaves a running icon.
+5. `sonostune tray login on`: `~/.config/autostart/sonostune-tray.desktop` is there, the service's unit (if you have the service) is unchanged, and nothing started. The desktop's list of startup programs (GNOME Tweaks, KDE System Settings, `xfce4-session-settings`) shows "sonostune small remote". Sign out and in: one icon. Slow desktops (KDE after a cold boot): the icon waits and then shows, with no error. **Open the window** from the icon, then **Close this icon**: the window stays. Kill the icon: it stays gone. Switch the entry off in the desktop's list: the window's switch and `sonostune tray login` say it is switched off. `login off` deletes the file and leaves a running icon.
 6. Open the menu and leave it open while the song changes. The tray service numbers lines by position: when the number of lines changes, a click on an old line is refused, and when only the text changes the click goes to the line at that place now. Check that nothing wrong is done, for example when Play and Pause swap.
 
 Not tried on a real system yet: Windows and Linux (including the sign-in item on both), how the icon looks on a dark taskbar, and whether the check for a missing tray service (it asks `busctl`) is right on every desktop.
@@ -111,6 +115,6 @@ Not tried on a real system yet: Windows and Linux (including the sign-in item on
 ## When something is wrong
 
 - **The switch says the item points to another place.** The app moved. Press **Repair**, or type `sonostune tray login on` from the new place.
-- **The switch says the system has it switched off.** On a Mac this is System Settings, General, Login Items. Press **Repair**, or type `sonostune tray login on`.
-- **It does not start at sign-in on Linux.** Run `systemctl --user status sonostune-tray.service`. On GNOME without the extension it ends with the error about the missing tray, and does not start again.
+- **The switch says the system has it switched off.** On Linux the entry is switched off in the desktop's list of startup programs. Press **Repair**, or type `sonostune tray login on`, which writes the entry again, switched on.
+- **It does not start at sign-in on Linux.** Look for the entry in your desktop's list of startup programs. Some small window managers read no autostart entries. On GNOME without the extension it ends with the error about the missing tray, and does not start again.
 - **It started once and is gone.** A crash does not restart it, on purpose. Start it again from the window or `sonostune tray`.

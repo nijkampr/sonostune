@@ -1,7 +1,8 @@
 //! The login item of each system: what makes a sonostune job start at sign-in (the background service, or the small remote's
 //! icon: see `domain::service::Job`), written where the system looks for it and, for a job that starts now, started with the
 //! system's own tool. A Mac gets a LaunchAgent in the person's own
-//! `~/Library/LaunchAgents`, Linux a user unit in `~/.config/systemd/user`, Windows a task that runs when this
+//! `~/Library/LaunchAgents`, Linux a user unit in `~/.config/systemd/user` (the service) or an autostart entry of the desktop in
+//! `~/.config/autostart` (the icon, which needs the desktop's environment), Windows a task that runs when this
 //! person signs in. None of them needs admin rights, and removing one takes away everything it made.
 //!
 //! The text is made in `domain::service`. The system's tools (`launchctl`, `systemctl`, `schtasks`) are called
@@ -14,7 +15,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use crate::app::service::{Installed, LoginItem};
-use crate::domain::service::{mac_plist, systemd_unit, systemd_word, task_command, windows_task_xml, xml_escape, Job};
+use crate::domain::service::{desktop_entry, desktop_exec, mac_plist, systemd_unit, systemd_word, task_command, windows_task_xml, xml_escape, Job, Linux};
 use crate::i18n::msg;
 use crate::R;
 
@@ -184,7 +185,7 @@ impl LoginItem for MacItem {
     }
 }
 
-/// Linux: a systemd user unit.
+/// Linux: a systemd user unit (a job with no screen: the service).
 pub struct LinuxItem {
     pub job: &'static Job,
     /// The person's config folder (`$XDG_CONFIG_HOME`, or `~/.config`).
@@ -193,8 +194,16 @@ pub struct LinuxItem {
 }
 
 impl LinuxItem {
+    /// The name of the unit (a job that is not a unit never gets here: `for_this_system` picks the item by the job).
+    fn unit(&self) -> &'static str {
+        match self.job.linux {
+            Linux::Unit { name, .. } => name,
+            Linux::Autostart { file, .. } => file,
+        }
+    }
+
     fn file(&self) -> PathBuf {
-        self.config.join("systemd").join("user").join(self.job.unit)
+        self.config.join("systemd").join("user").join(self.unit())
     }
 
     fn ctl(&self, rest: &[&str]) -> R<Ran> {
@@ -210,7 +219,7 @@ impl LoginItem for LinuxItem {
         Ok(match read_file(&self.file()) {
             None => Installed::No,
             Some(t) if t.lines().any(|l| l == line) => {
-                let enabled = self.ctl(&["is-enabled", self.job.unit]).map_or(true, |ran| ran.ok);
+                let enabled = self.ctl(&["is-enabled", self.unit()]).map_or(true, |ran| ran.ok);
                 if enabled { Installed::Yes } else { Installed::Unloaded }
             }
             Some(_) => Installed::Stale,
@@ -221,8 +230,8 @@ impl LoginItem for LinuxItem {
         let file = self.file();
         let was = read_file(&file);
         write_file(&file, systemd_unit(self.job, &text_of(exe)).as_bytes())?;
-        // `--now` starts it too; without it the unit starts at the next sign-in
-        let enable: &[&str] = if self.job.now { &["enable", "--now", self.job.unit] } else { &["enable", self.job.unit] };
+        // `--now` starts it too
+        let enable: &[&str] = &["enable", "--now", self.unit()];
         let done = self.ctl(&["daemon-reload"]).and_then(|ran| if ran.ok { self.ctl(enable) } else { Ok(ran) });
         match done {
             Ok(ran) if ran.ok => Ok(()),
@@ -242,11 +251,55 @@ impl LoginItem for LinuxItem {
 
     fn remove(&self) -> R<()> {
         // a failure here only means it was not enabled
-        // without `--now` a running icon is left alone
-        let _ = if self.job.now { self.ctl(&["disable", "--now", self.job.unit]) } else { self.ctl(&["disable", self.job.unit]) };
+        let _ = self.ctl(&["disable", "--now", self.unit()]);
         delete_file(&self.file())?;
         let _ = self.ctl(&["daemon-reload"]);
         Ok(())
+    }
+}
+
+/// Linux: an autostart entry of the desktop (a job with an icon: the small remote). The desktop starts it when the session starts,
+/// in the session's own environment, so a window the icon opens finds the display. A unit would start before that and, when the
+/// icon ends, the system would end everything it started. No tool runs for it: it is a file that is written or deleted, and that the
+/// desktop's own list of startup programs shows and can switch off (`Hidden=true`, or `X-GNOME-Autostart-enabled=false`).
+pub struct AutostartItem {
+    pub job: &'static Job,
+    /// The person's config folder (`$XDG_CONFIG_HOME`, or `~/.config`).
+    pub config: PathBuf,
+}
+
+impl AutostartItem {
+    fn file(&self) -> PathBuf {
+        let name = match self.job.linux {
+            Linux::Autostart { file, .. } => file,
+            Linux::Unit { name, .. } => name,
+        };
+        self.config.join("autostart").join(name)
+    }
+}
+
+impl LoginItem for AutostartItem {
+    fn check(&self, exe: &Path) -> R<Installed> {
+        let line = desktop_exec(self.job, &text_of(exe));
+        Ok(match read_file(&self.file()) {
+            None => Installed::No,
+            Some(t) if t.lines().any(|l| l == line) => {
+                // switched off in the desktop's list of startup programs: the file is still right
+                let off = t.lines().map(str::trim).any(|l| l == "Hidden=true" || l == "X-GNOME-Autostart-enabled=false");
+                if off { Installed::Unloaded } else { Installed::Yes }
+            }
+            Some(_) => Installed::Stale,
+        })
+    }
+
+    fn install(&self, exe: &Path) -> R<()> {
+        // nothing is started now: the desktop starts it with the next session
+        write_file(&self.file(), desktop_entry(self.job, &text_of(exe)).as_bytes())
+    }
+
+    fn remove(&self) -> R<()> {
+        // a running icon is left alone
+        delete_file(&self.file())
     }
 }
 
@@ -337,7 +390,10 @@ pub fn for_this_system(job: &'static Job) -> R<Box<dyn LoginItem>> {
         Ok(Box::new(WindowsItem { job, user, scratch: std::env::temp_dir().join(format!("sonostune-task-{}-{}.xml", std::process::id(), unique())), runner }))
     } else if cfg!(target_os = "linux") {
         let config = env("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).or_else(|| env("HOME").map(|h| h.join(".config"))).ok_or_else(|| msg!("service-no-home"))?;
-        Ok(Box::new(LinuxItem { job, config, runner }))
+        Ok(match job.linux {
+            Linux::Unit { .. } => Box::new(LinuxItem { job, config, runner }),
+            Linux::Autostart { .. } => Box::new(AutostartItem { job, config }),
+        })
     } else {
         Err(msg!("service-unsupported", command = crate::app::service::RUN).into())
     }
@@ -626,34 +682,66 @@ mod tests {
     }
 
     #[test]
-    fn the_icons_unit_on_linux_is_enabled_for_the_next_sign_in_and_disabled_without_stopping_it() {
+    fn the_icons_item_on_linux_is_an_autostart_file_and_runs_no_tool() {
         let config = temp("linux-tray");
         let exe = Path::new("/opt/sono/sonostune");
-        let service = LinuxItem { job: &SERVICE, config: config.clone(), runner: Fake::new() };
+        let run = Fake::new();
+        let service = LinuxItem { job: &SERVICE, config: config.clone(), runner: run.clone() };
         service.install(exe).unwrap();
         let service_unit = config.join("systemd/user/sonostune.service");
         let before = fs::read(&service_unit).unwrap();
-        let run = Fake::new();
-        let item = LinuxItem { job: &TRAY, config: config.clone(), runner: run.clone() };
+        let calls_before = run.calls();
+        let item = AutostartItem { job: &TRAY, config: config.clone() };
+        assert_eq!(item.check(exe).unwrap(), Installed::No);
         item.install(exe).unwrap();
-        let unit = config.join("systemd/user/sonostune-tray.service");
-        assert!(fs::read_to_string(&unit).unwrap().contains("ExecStart=\"/opt/sono/sonostune\" tray --at-sign-in\n"));
+        let file = config.join("autostart/sonostune-tray.desktop");
+        assert!(fs::read_to_string(&file).unwrap().contains("\nExec=\"/opt/sono/sonostune\" tray --at-sign-in\n"));
         assert_eq!(item.check(exe).unwrap(), Installed::Yes);
+        // the app moved: told apart
         assert_eq!(item.check(Path::new("/elsewhere/sonostune")).unwrap(), Installed::Stale);
-        let calls = run.calls();
-        assert!(calls.contains(&"systemctl --user enable sonostune-tray.service".to_string()), "{calls:?}");
-        assert!(calls.iter().all(|c| !c.contains("--now") && !c.contains("sonostune.service")), "{calls:?}");
+        // no tool ran for the icon (the fake is the service's too, and saw nothing new)
+        assert_eq!(run.calls(), calls_before);
         item.remove().unwrap();
-        let calls = run.calls();
-        assert!(calls.contains(&"systemctl --user disable sonostune-tray.service".to_string()), "{calls:?}");
-        assert!(calls.iter().all(|c| !c.contains("--now") && !c.contains(" stop ")), "a running icon stays: {calls:?}");
+        assert_eq!(item.check(exe).unwrap(), Installed::No);
         assert_eq!(files_under(&config), vec![service_unit.clone()]);
         assert_eq!(fs::read(&service_unit).unwrap(), before);
-        // a unit that is there but not enabled is told apart
-        item.install(exe).unwrap();
-        let off = LinuxItem { job: &TRAY, config: config.clone(), runner: Fake::failing("is-enabled") };
-        assert_eq!(off.check(exe).unwrap(), Installed::Unloaded);
+        assert_eq!(run.calls(), calls_before);
+        // taking away what is not there is fine
+        item.remove().unwrap();
         let _ = fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn an_autostart_entry_the_desktop_switched_off_is_told_apart_either_way_it_does_it() {
+        let config = temp("linux-tray-off");
+        let exe = Path::new("/opt/sono/sonostune");
+        let item = AutostartItem { job: &TRAY, config: config.clone() };
+        item.install(exe).unwrap();
+        let file = config.join("autostart/sonostune-tray.desktop");
+        let on = fs::read_to_string(&file).unwrap();
+        for line in ["Hidden=true", "X-GNOME-Autostart-enabled=false"] {
+            fs::write(&file, format!("{on}{line}\n")).unwrap();
+            assert_eq!(item.check(exe).unwrap(), Installed::Unloaded, "{line}");
+        }
+        // switched on explicitly, or Hidden=false: still on
+        for line in ["Hidden=false", "X-GNOME-Autostart-enabled=true"] {
+            fs::write(&file, format!("{on}{line}\n")).unwrap();
+            assert_eq!(item.check(exe).unwrap(), Installed::Yes, "{line}");
+        }
+        // another program in it counts as moved, also when it is switched off
+        fs::write(&file, format!("{}Hidden=true\n", on.replace("/opt/sono/sonostune", "/other/sonostune"))).unwrap();
+        assert_eq!(item.check(exe).unwrap(), Installed::Stale);
+        // one install makes it right and on again
+        item.install(exe).unwrap();
+        assert_eq!(item.check(exe).unwrap(), Installed::Yes);
+        assert_eq!(fs::read_to_string(&file).unwrap(), on);
+        let _ = fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn the_icon_gets_an_autostart_entry_and_the_service_a_unit() {
+        // `for_this_system` picks the item by this
+        assert!(matches!(SERVICE.linux, Linux::Unit { .. }) && matches!(TRAY.linux, Linux::Autostart { .. }));
     }
 
     #[test]
@@ -676,11 +764,11 @@ mod tests {
 
     #[test]
     fn a_refusal_of_the_icons_item_points_at_the_icons_own_status_command() {
-        let home = temp("mac-tray-no");
-        let item = LinuxItem { job: &TRAY, config: home.clone(), runner: Fake::failing("enable") };
-        let e = item.install(Path::new("/x/sonostune")).unwrap_err().to_string();
+        let dir = temp("win-tray-no");
+        let item = WindowsItem { job: &TRAY, user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::failing("/Create") };
+        let e = item.install(Path::new("C:\\x\\sonostune.exe")).unwrap_err().to_string();
         assert!(e.contains("sonostune tray login") && !e.contains("service status"), "{e}");
-        assert!(files_under(&home).is_empty());
-        let _ = fs::remove_dir_all(&home);
+        assert!(files_under(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

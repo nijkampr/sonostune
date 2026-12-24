@@ -40,6 +40,11 @@ pub fn start(args: &[&str]) -> R<Started> {
     spawn(&exe, args)
 }
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
 fn spawn(program: &Path, args: &[&str]) -> R<Started> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -51,10 +56,20 @@ fn spawn(program: &Path, args: &[&str]) -> R<Started> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: the program is a console program, and a console window must not flash up beside the icon
-        command.creation_flags(0x0800_0000);
+        // CREATE_NO_WINDOW: the program is a console program, and a console window must not flash up beside the icon.
+        // CREATE_BREAKAWAY_FROM_JOB: an icon that Task Scheduler started is in the task's job object, and a program in a job
+        // can be ended with it. A job that does not allow a breakaway refuses this flag, so it is tried without below.
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
     }
-    let mut child = command.spawn().map_err(|e| msg!("launch-cant-start", why = e.to_string()))?;
+    #[cfg(windows)]
+    let spawned = command.spawn().or_else(|_| {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+        command.spawn()
+    });
+    #[cfg(not(windows))]
+    let spawned = command.spawn();
+    let mut child = spawned.map_err(|e| msg!("launch-cant-start", why = e.to_string()))?;
     let done = Arc::new(AtomicBool::new(false));
     let started = Started {
         done: done.clone(),

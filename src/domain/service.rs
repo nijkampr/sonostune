@@ -8,18 +8,16 @@
 pub struct Job {
     /// The name of the login item on a Mac (the same kind of id as the app's).
     pub label: &'static str,
-    /// The name of the user service on Linux.
-    pub unit: &'static str,
+    /// How Linux starts it.
+    pub linux: Linux,
     /// The name of the task on Windows.
     pub task: &'static str,
     /// The words after the program that start the job.
     pub args: [&'static str; 2],
-    /// What a person reads about the Linux unit.
-    pub description: &'static str,
     /// Does the system start it again after a crash? The service does. The icon does not: a fault must not make it start over and
     /// over, and an icon closed from its menu stays closed until the next sign-in.
     pub restarts: bool,
-    /// How long the system waits for it to end by itself before it stops it the hard way, in seconds.
+    /// How long the system waits for it to end by itself before it stops it the hard way, in seconds (a Mac and a systemd unit).
     pub stop: u32,
     /// Is it a program with an icon on the screen? A Mac then runs it as an interactive program of the person's desktop session.
     pub interactive: bool,
@@ -30,13 +28,22 @@ pub struct Job {
     pub status: &'static str,
 }
 
+/// How Linux starts a job at sign-in.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Linux {
+    /// A systemd user service, started now and kept running: for a program with no screen.
+    Unit { name: &'static str, description: &'static str },
+    /// An autostart entry of the desktop (a `.desktop` file in `autostart`): for a program with an icon, which needs the desktop's
+    /// own environment (the display), and which must not be a child of a unit, because the system ends a unit's whole group with it.
+    Autostart { file: &'static str, name: &'static str, name_nl: &'static str, comment: &'static str, comment_nl: &'static str },
+}
+
 /// The background service.
 pub const SERVICE: Job = Job {
     label: "io.github.nijkampr.sonostune.service",
-    unit: "sonostune.service",
+    linux: Linux::Unit { name: "sonostune.service", description: "sonostune: rules, volume ceilings and soft alarms for your speakers" },
     task: "sonostune",
     args: ["service", "run"],
-    description: "sonostune: rules, volume ceilings and soft alarms for your speakers",
     restarts: true,
     stop: STOP_SECONDS,
     interactive: false,
@@ -47,10 +54,15 @@ pub const SERVICE: Job = Job {
 /// The small remote in the menu bar and the tray.
 pub const TRAY: Job = Job {
     label: "io.github.nijkampr.sonostune.tray",
-    unit: "sonostune-tray.service",
+    linux: Linux::Autostart {
+        file: "sonostune-tray.desktop",
+        name: "sonostune small remote",
+        name_nl: "sonostune kleine afstandsbediening",
+        comment: "A small icon with what plays and the volume",
+        comment_nl: "Een klein icoon met wat er speelt en het volume",
+    },
     task: "sonostune-tray",
     args: ["tray", "--at-sign-in"],
-    description: "sonostune: the small remote in the menu bar or the tray",
     restarts: false,
     stop: 20,
     interactive: true,
@@ -185,8 +197,9 @@ pub fn systemd_word(path: &str) -> String {
 }
 
 /// The Linux user service: starts with the person's session (`default.target` of the user manager), writes to no file of its own,
-/// and restarts after a failure when the job `restarts`.
+/// and restarts after a failure when the job `restarts`. Only for a job that is a `Linux::Unit`.
 pub fn systemd_unit(job: &Job, exe: &str) -> String {
+    let Linux::Unit { description, .. } = job.linux else { return String::new() };
     let restart = if job.restarts { "Restart=on-failure\nRestartSec=30\n" } else { "Restart=no\n" };
     format!(
         "[Unit]\n\
@@ -200,12 +213,57 @@ TimeoutStopSec={stop}\n\
 \n\
 [Install]\n\
 WantedBy=default.target\n",
-        description = job.description,
+        description = description,
         exe = systemd_word(exe),
         stop = job.stop,
         a = job.args[0],
         b = job.args[1],
         restart = restart
+    )
+}
+
+/// A path as the program in the `Exec` of a desktop entry. The Desktop Entry Specification (the Exec key) wants a word with a
+/// reserved character in double quotes, with the double quote, the backtick, the dollar sign and the backslash given one more
+/// backslash; and a value of type string reads `\\` as one backslash, so each of those takes two backslashes in the file (a
+/// backslash itself four). A percent sign starts a field code, and `%%` is a real one. A line break can't be in a path here.
+pub fn desktop_word(path: &str) -> String {
+    let mut out = String::from("\"");
+    for c in path.chars() {
+        match c {
+            '\\' => out.push_str("\\\\\\\\"),
+            '"' | '`' | '$' => {
+                out.push_str("\\\\");
+                out.push(c);
+            }
+            '%' => out.push_str("%%"),
+            '\n' | '\r' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The line of a desktop entry that starts the job.
+pub fn desktop_exec(job: &Job, exe: &str) -> String {
+    format!("Exec={} {} {}", desktop_word(exe), job.args[0], job.args[1])
+}
+
+/// The Linux autostart entry (`~/.config/autostart/<file>`, the Autostart Specification): the desktop starts it with the
+/// session, in its environment. No tool runs for it: it is a file. The desktop's own list of startup programs shows it and can
+/// switch it off. Only for a job that is a `Linux::Autostart`.
+pub fn desktop_entry(job: &Job, exe: &str) -> String {
+    let Linux::Autostart { name, name_nl, comment, comment_nl, .. } = job.linux else { return String::new() };
+    format!(
+        "[Desktop Entry]\n\
+Type=Application\n\
+Name={name}\n\
+Name[nl]={name_nl}\n\
+Comment={comment}\n\
+Comment[nl]={comment_nl}\n\
+{exec}\n\
+Terminal=false\n",
+        exec = desktop_exec(job, exe)
     )
 }
 
@@ -218,7 +276,7 @@ pub fn windows_word(path: &str) -> String {
 /// this person with the least rights (no admin), is not stopped on battery, has no time limit and starts again after a
 /// failure when the job `restarts`. `user` is `DOMAIN\\name`.
 pub fn windows_task_xml(job: &Job, exe: &str, user: &str) -> String {
-    let restart = if job.restarts { "    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>\n" } else { "" };
+    let restart = if job.restarts { "<RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>\n" } else { "" };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n\
 <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n\
@@ -325,7 +383,7 @@ mod tests {
     #[test]
     fn the_two_jobs_never_share_a_name() {
         assert_ne!(SERVICE.label, TRAY.label);
-        assert_ne!(SERVICE.unit, TRAY.unit);
+        assert_ne!(SERVICE.linux, TRAY.linux);
         assert_ne!(SERVICE.task, TRAY.task);
         assert_ne!(SERVICE.args, TRAY.args);
         // a name is not the start of the other's, so no search by prefix finds both
@@ -339,8 +397,6 @@ mod tests {
         assert!(!tray.contains("KeepAlive") && !tray.contains("ThrottleInterval"), "{tray}");
         assert!(tray.contains("<key>RunAtLoad</key><true/>"));
         assert!(systemd_unit(&SERVICE, "/x").contains("Restart=on-failure\n"));
-        let unit = systemd_unit(&TRAY, "/x");
-        assert!(unit.contains("Restart=no\n") && !unit.contains("on-failure") && !unit.contains("RestartSec"), "{unit}");
         assert!(windows_task_xml(&SERVICE, "C:\\x.exe", "PC\\a").contains("<RestartOnFailure>"));
         assert!(!windows_task_xml(&TRAY, "C:\\x.exe", "PC\\a").contains("Restart"));
     }
@@ -352,9 +408,59 @@ mod tests {
         assert!(plist.contains("<key>Label</key><string>io.github.nijkampr.sonostune.tray</string>"), "{plist}");
         assert!(plist.contains("<string>Interactive</string>") && plist.contains("<string>Aqua</string>"), "{plist}");
         assert!(!plist.contains("service"), "{plist}");
-        assert!(systemd_unit(&TRAY, "/x").contains("ExecStart=\"/x\" tray --at-sign-in\n"));
+        assert!(desktop_entry(&TRAY, "/x").contains("Exec=\"/x\" tray --at-sign-in\n"));
         assert!(windows_task_xml(&TRAY, "C:\\x.exe", "PC\\a").contains("<Arguments>tray --at-sign-in</Arguments>"));
         // the service keeps its own words and a screenless process type
         assert!(mac_plist(&SERVICE, "/x").contains("<string>Background</string>") && !mac_plist(&SERVICE, "/x").contains("Aqua"));
+    }
+
+    /// What `beaf58d3` (before the icon had a login item) made for the service, for the path
+    /// `/Applications/My "sonostune"/%a$b\c.app/Contents/MacOS/sonostune` and the user `PC\me & co`: the plist, the unit and the task.
+    #[test]
+    fn the_service_files_are_byte_for_byte_what_they_were() {
+        let exe = "/Applications/My \"sonostune\"/%a$b\\c.app/Contents/MacOS/sonostune";
+        let now = format!("=====PLIST\n{}=====UNIT\n{}=====TASK\n{}=====END\n", mac_plist(&SERVICE, exe), systemd_unit(&SERVICE, exe), windows_task_xml(&SERVICE, exe, "PC\\me & co"));
+        assert_eq!(now, include_str!("service_main.golden.txt"));
+    }
+
+    #[test]
+    fn a_path_is_quoted_for_the_desktop_the_way_the_specification_says() {
+        assert_eq!(desktop_word("/opt/sonostune"), "\"/opt/sonostune\"");
+        assert_eq!(desktop_word("/opt/my app/sonostune"), "\"/opt/my app/sonostune\"");
+        // a double quote, a backtick and a dollar sign take two backslashes in the file, a backslash four, a percent sign doubles
+        assert_eq!(desktop_word("/a\"b`c$d"), "\"/a\\\\\"b\\\\`c\\\\$d\"");
+        assert_eq!(desktop_word("C:\\x"), "\"C:\\\\\\\\x\"");
+        assert_eq!(desktop_word("/50%/x"), "\"/50%%/x\"");
+        // a single quote is fine inside double quotes
+        assert_eq!(desktop_word("/it's"), "\"/it's\"");
+    }
+
+    #[test]
+    fn a_path_with_a_line_break_cannot_start_a_new_line_in_the_entry() {
+        let text = desktop_entry(&TRAY, "/x/a\nExec=/bin/evil\rb");
+        assert_eq!(text.lines().filter(|l| l.starts_with("Exec=")).count(), 1, "{text}");
+    }
+
+    #[test]
+    fn the_icons_autostart_entry_is_a_plain_application_with_no_terminal() {
+        let text = desktop_entry(&TRAY, "/Apps/sono tune");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "[Desktop Entry]");
+        for line in ["Type=Application", "Terminal=false", "Name=sonostune small remote", "Exec=\"/Apps/sono tune\" tray --at-sign-in"] {
+            assert!(lines.contains(&line), "{line}: {text}");
+        }
+        assert!(lines.iter().any(|l| l.starts_with("Name[nl]=") && l.len() > "Name[nl]=".len()), "{text}");
+        assert!(lines.iter().any(|l| l.starts_with("Comment=")) && lines.iter().any(|l| l.starts_with("Comment[nl]=")), "{text}");
+        // not switched off, and no other program's words
+        assert!(!text.contains("Hidden") && !text.contains("Autostart-enabled") && !text.contains("service"), "{text}");
+        assert!(!text.contains('\u{2013}') && !text.contains('\u{2014}'), "no dashes in what a person reads in the list of startup programs");
+    }
+
+    #[test]
+    fn the_service_stays_a_unit_and_the_icon_an_autostart_entry() {
+        assert!(matches!(SERVICE.linux, Linux::Unit { name: "sonostune.service", .. }));
+        assert!(matches!(TRAY.linux, Linux::Autostart { file: "sonostune-tray.desktop", .. }));
+        assert_eq!(systemd_unit(&TRAY, "/x"), "");
+        assert_eq!(desktop_entry(&SERVICE, "/x"), "");
     }
 }
