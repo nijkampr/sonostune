@@ -23,7 +23,7 @@ android {
         minSdk = 26
         // 37: Android 17, with the local network permission (#43)
         targetSdk = 37
-        // from Cargo.toml, so every release installs over the one before it (see releaseVersion below)
+        // from Cargo.toml, so every release installs over the one before it (see releaseVersion above)
         versionCode = releaseVersion.second
         versionName = releaseVersion.first
     }
