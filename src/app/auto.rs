@@ -4006,7 +4006,8 @@ mod tests {
         let note = store.note_text(&uuid).unwrap();
         // a job asks, the loop lets go and waits: the lock is free for a moment but the room is lent
         let ask = store.ask_for_room(&uuid).unwrap().unwrap();
-        wait_until(|| store.room_lent(&uuid));
+        // the loop marks the room lent first and lets go of its lock right after: wait for both
+        wait_until(|| store.room_lent(&uuid) && !store.lock_held(&uuid));
         let e = measure_guard(&*store, &uuid, "Fake Room").err().expect("refused").to_string();
         assert!(e.contains("Another sonostune"), "{e}");
         let said = Arc::new(std::sync::Mutex::new(Vec::new()));

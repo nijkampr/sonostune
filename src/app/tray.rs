@@ -431,9 +431,9 @@ pub fn perform(sp: &dyn Speaker, store: &dyn Store, around: &Around, action: &Ac
         // the limit is read now, at the click: a menu that was open when the limit changed never goes above the new one
         Action::Level(to) => fast_volume::level(sp, store, *to, store.load_key_limit()),
         Action::Profile(name) => control::apply_profile(sp, store, name),
-        // not the speaker's: the icon's own
         Action::Next => playback::act_following(sp, around.ours, around.rooms, around.open, playback::Action::Next),
         Action::Previous => playback::act_following(sp, around.ours, around.rooms, around.open, playback::Action::Previous),
+        // not the speaker's: the icon's own
         Action::Room(_) | Action::OpenWindow | Action::Keys(_) | Action::Quit => Ok(String::new()),
     }
 }
