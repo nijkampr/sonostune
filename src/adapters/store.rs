@@ -1950,6 +1950,7 @@ mod tests {
         let store = temp_store("no-os-text");
         let dir = store.dir().unwrap().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut said: Vec<(&str, String)> = vec![
             ("playlist, missing file", crate::app::playlist::load(&dir.join("none.m3u"), None).map(|_| String::new()).unwrap_err().to_string()),
             ("backup, missing file", BackupDisk.read(&dir.join("none.txt")).unwrap_err().to_string()),
