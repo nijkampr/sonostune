@@ -85,6 +85,7 @@ pub struct FakeSpeaker {
     fail_coordinator: AtomicBool,
     /// The rooms this speaker's layout lists; None: it can't say.
     layout: Mutex<Option<Vec<Player>>>,
+    channels: Mutex<crate::domain::channels::Channels>,
     stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
@@ -311,6 +312,7 @@ impl FakeSpeaker {
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
+            channels: Mutex::new(Default::default()),
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
@@ -631,6 +633,10 @@ impl FakeSpeaker {
             return Err("GetGroupVolume failed (HTTP 500, UPnP 701)".into());
         }
         Ok(())
+    }
+    /// Which speaker does which job in this room, as the speaker's own layout gives it.
+    pub fn set_channels(&self, channels: crate::domain::channels::Channels) {
+        *self.channels.lock().unwrap() = channels;
     }
     /// The rooms this speaker's own layout lists.
     pub fn set_layout_rooms(&self, rooms: Vec<Player>) {
@@ -1223,6 +1229,12 @@ impl Speaker for FakeSpeaker {
     }
     fn identify(&self, address: &str) -> R<String> {
         self.identities.lock().unwrap().get(address).cloned().ok_or_else(|| format!("nothing answered at {address}").into())
+    }
+    fn channels(&self) -> R<crate::domain::channels::Channels> {
+        if self.fail_group_check.load(Ordering::SeqCst) {
+            return Err("GetZoneGroupState failed (HTTP 500)".into());
+        }
+        Ok(self.channels.lock().unwrap().clone())
     }
     fn layout_rooms(&self) -> R<Vec<Player>> {
         self.layout.lock().unwrap().clone().ok_or_else(|| "GetZoneGroupState failed (HTTP 500)".into())
@@ -2683,6 +2695,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn seek_track(&self, n: usize) -> R<()> { (**self).seek_track(n) }
     fn grouped_with(&self) -> R<Vec<String>> { (**self).grouped_with() }
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
+    fn channels(&self) -> R<crate::domain::channels::Channels> { (**self).channels() }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
     fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
     fn identity(&self) -> super::ports::Identity { (**self).identity() }
@@ -3236,13 +3249,25 @@ pub struct FakeSurvey {
     pub links: BTreeMap<String, crate::domain::dropoff::Link>,
     /// The Wi-Fi signal each speaker (by address) reports.
     pub signals: BTreeMap<String, crate::domain::check::Signal>,
+    /// Which speaker does which job in the room of each main unit (by address). A speaker not in the list gives no map.
+    pub channels: BTreeMap<String, crate::domain::channels::Channels>,
+    /// The units the room layout lists with an address (unit id, address), like a real layout lists a sub or a rear. They
+    /// need not be in the search: a real sub or rear does not answer a search.
+    pub listed: Vec<(String, String)>,
+    /// How many of the next descriptions asked of an address fail first (a speaker that is slow to answer).
+    pub describe_fails: std::sync::Mutex<BTreeMap<String, u32>>,
 }
 
 impl FakeSurvey {
     /// A search that finds these speakers, from one connection.
     pub fn with(units: Vec<FakeUnit>) -> Self {
         let addresses = units.iter().map(|u| u.address.clone()).collect();
-        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new() }
+        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new(), channels: BTreeMap::new(), listed: Vec::new(), describe_fails: Default::default() }
+    }
+
+    /// The addresses the search finds.
+    pub fn search_addresses(&self) -> Vec<String> {
+        self.searched.addresses.clone()
     }
 
     fn failure(&self, address: &str) -> Box<dyn std::error::Error + Send + Sync> {
@@ -3255,6 +3280,10 @@ impl Survey for FakeSurvey {
         self.searched.clone()
     }
     fn describe(&self, address: &str) -> R<Described> {
+        if let Some(n) = self.describe_fails.lock().unwrap().get_mut(address).filter(|n| **n > 0) {
+            *n -= 1;
+            return Err(self.failure(address));
+        }
         self.units.iter().find(|u| u.address == address).and_then(|u| u.described.clone()).ok_or_else(|| self.failure(address))
     }
     fn link(&self, address: &str) -> crate::domain::dropoff::Link {
@@ -3262,6 +3291,9 @@ impl Survey for FakeSurvey {
     }
     fn signal(&self, address: &str) -> Option<crate::domain::check::Signal> {
         self.signals.get(address).copied()
+    }
+    fn mapped(&self, address: &str, _unit: &str) -> super::ports::Mapped {
+        super::ports::Mapped { channels: self.channels.get(address).cloned().unwrap_or_default(), listed: self.listed.clone() }
     }
     fn pairing(&self, address: &str, _unit: &str) -> R<crate::domain::check::Pairing> {
         match self.units.iter().find(|u| u.address == address).map(|u| &u.pairing) {

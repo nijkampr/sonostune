@@ -95,11 +95,16 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// The key a room of the speaker lines has in the setup: the fingerprint of its unit id, or its name when the id is not known.
+    pub fn key_of(s: &SpeakerLine) -> UnitKey {
+        if s.unit_key.0.is_empty() { name_key(&s.room) } else { s.unit_key.clone() }
+    }
+
     /// The setup the speaker lines show.
     pub fn of(speakers: &[SpeakerLine]) -> Setup {
         let mut setup = Setup::default();
         for s in speakers.iter().filter(|s| !s.room.is_empty()) {
-            let key = if s.unit_key.0.is_empty() { name_key(&s.room) } else { s.unit_key.clone() };
+            let key = Setup::key_of(s);
             setup.rooms.insert(key.clone(), Room { name: s.room.clone(), address: s.address.clone(), end: s.address_end.clone() });
             if s.pairing.stereo_pair {
                 setup.pairs.insert(key.clone());
@@ -294,11 +299,20 @@ impl Part {
 }
 
 /// One thing that is not as it was: gone, or new.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub struct Change {
     pub part: Part,
     pub room: String,
     pub gone: bool,
+    /// The room's key, to tell two rooms with one name apart. It says nothing more than `room` does, so it is left out when
+    /// two changes are compared.
+    pub key: UnitKey,
+}
+
+impl PartialEq for Change {
+    fn eq(&self, other: &Change) -> bool {
+        (self.part, &self.room, self.gone) == (other.part, &other.room, other.gone)
+    }
 }
 
 impl Change {
@@ -353,12 +367,12 @@ pub fn compare(before: &Setup, now: &Setup) -> Vec<Change> {
     for (gone, from, to) in [(true, before, now), (false, now, before)] {
         for key in from.rooms.keys() {
             if !to.rooms.contains_key(key) {
-                out.push(Change { part: Part::Room, room: label(key), gone });
+                out.push(Change { part: Part::Room, room: label(key), gone, key: key.clone() });
             }
         }
         for (part, a, b) in [(Part::Pair, &from.pairs, &to.pairs), (Part::Surrounds, &from.surrounds, &to.surrounds), (Part::Sub, &from.subs, &to.subs)] {
             for key in a.difference(b).filter(|k| to.rooms.contains_key(*k) && from.rooms.contains_key(*k)) {
-                out.push(Change { part, room: label(key), gone });
+                out.push(Change { part, room: label(key), gone, key: key.clone() });
             }
         }
     }
@@ -434,12 +448,18 @@ pub fn track(before: Option<&Saved>, now: &Setup, at: u64, offset: i64) -> (Setu
 impl SetupReport {
     /// The lines for the report. Nothing to say when the setup is the same.
     pub fn lines(&self) -> Vec<String> {
+        self.lines_except(&[])
+    }
+
+    /// The same, without the changes of these (part, gone or new, room) that another line of the report says already. A note whose changes are all said that way is left out, and `--json` keeps all of them.
+    pub fn lines_except(&self, told: &[(Part, bool, UnitKey)]) -> Vec<String> {
         let mut out = match &self.state {
             SetupState::First => vec![msg!("check-setup-first")],
             SetupState::Same => Vec::new(),
             SetupState::Changed { when, changes } => {
-                let mut lines = vec![msg!("check-setup-changed", when = when.as_str())];
-                lines.extend(changes.iter().map(|c| format!("  * {}", c.text())));
+                let rest: Vec<&Change> = changes.iter().filter(|c| !told.iter().any(|(p, gone, k)| *p == c.part && *gone == c.gone && *k == c.key)).collect();
+                let mut lines = if rest.is_empty() { Vec::new() } else { vec![msg!("check-setup-changed", when = when.as_str())] };
+                lines.extend(rest.iter().map(|c| format!("  * {}", c.text())));
                 lines
             }
             SetupState::NotCompared { upnp_off, silent } => {
@@ -541,7 +561,7 @@ mod tests {
         // the check now sees the same rooms, with their ids
         let (state, kept) = track(Some(&note), &den(), 200, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("Attic is still missing, so it is gone now") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Attic".into(), gone: true }], "only the room that was already missing");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Attic".into(), gone: true, key: UnitKey(String::new()) }], "only the room that was already missing");
         assert_eq!(kept.setup.rooms.keys().map(|k| k.0.as_str()).collect::<Vec<_>>(), vec!["a1", "b2"], "the rooms have their ids now");
         assert_eq!((kept.setup.pairs, kept.setup.surrounds, kept.setup.subs), (keys(&["b2"]), keys(&["a1"]), keys(&["a1"])), "and what they had");
         // without that room it is plainly the same
@@ -552,7 +572,7 @@ mod tests {
         // a thing that was lost before the update is still found
         let (state, _) = track(Some(&plain), &Setup { subs: BTreeSet::new(), ..den() }, 200, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Den".into(), gone: true }]);
+        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Den".into(), gone: true, key: UnitKey(String::new()) }]);
     }
 
     #[test]
@@ -598,7 +618,7 @@ mod tests {
         now.pairs.clear();
         now.subs.clear();
         let changes = compare(&den(), &now);
-        assert_eq!(changes, vec![Change { part: Part::Pair, room: "Kitchen".into(), gone: true }, Change { part: Part::Sub, room: "Den".into(), gone: true }]);
+        assert_eq!(changes, vec![Change { part: Part::Pair, room: "Kitchen".into(), gone: true, key: UnitKey(String::new()) }, Change { part: Part::Sub, room: "Den".into(), gone: true, key: UnitKey(String::new()) }]);
         // and the other way round
         let back = compare(&now, &den());
         assert!(back.iter().all(|c| !c.gone) && back.len() == 2);
@@ -606,7 +626,7 @@ mod tests {
 
     #[test]
     fn a_room_that_is_gone_is_one_change_and_not_one_for_each_thing_in_it() {
-        assert_eq!(compare(&den(), &without(&den(), "a1")), vec![Change { part: Part::Room, room: "Den".into(), gone: true }]);
+        assert_eq!(compare(&den(), &without(&den(), "a1")), vec![Change { part: Part::Room, room: "Den".into(), gone: true, key: UnitKey(String::new()) }]);
         assert!(compare(&den(), &den()).is_empty());
     }
 
@@ -621,16 +641,16 @@ mod tests {
         assert_eq!(held.missing.get("k1"), Some(&1), "held, as any room that is missing once");
         let (state, kept) = track(Some(&held), &lost, 300, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (last known address 192.168.1.k1)".into(), gone: true }], "a room that is gone is named by its last known address");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (last known address 192.168.1.k1)".into(), gone: true, key: UnitKey(String::new()) }], "a room that is gone is named by its last known address");
         assert_eq!(kept.setup, lost);
         // the sub of one of them is lost
         let (state, _) = track(Some(&before), &Setup { subs: BTreeSet::new(), ..one.clone() }, 200, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Kitchen (address ending in k2)".into(), gone: true }]);
+        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Kitchen (address ending in k2)".into(), gone: true, key: UnitKey(String::new()) }]);
         // a pair or surrounds of one of them is new
         let mut more = one.clone();
         more.pairs.insert("k1".into());
-        assert_eq!(compare(&one, &more), vec![Change { part: Part::Pair, room: "Kitchen (address ending in k1)".into(), gone: false }]);
+        assert_eq!(compare(&one, &more), vec![Change { part: Part::Pair, room: "Kitchen (address ending in k1)".into(), gone: false, key: UnitKey(String::new()) }]);
         // on two networks the masked address is enough
         let mut apart = one.clone();
         apart.rooms.get_mut("k2").unwrap().address = "192.168.2.x".into();
@@ -643,7 +663,7 @@ mod tests {
         same.rooms.get_mut("k2").unwrap().end = AddressEnd::default();
         assert_eq!(compare(&same, &without(&same, "k2"))[0].room, "Kitchen");
         // a room alone with its name is named plainly
-        assert_eq!(compare(&twins(), &without(&twins(), "d1")), vec![Change { part: Part::Room, room: "Den".into(), gone: true }]);
+        assert_eq!(compare(&twins(), &without(&twins(), "d1")), vec![Change { part: Part::Room, room: "Den".into(), gone: true, key: UnitKey(String::new()) }]);
     }
 
     #[test]
@@ -660,10 +680,10 @@ mod tests {
         replaced.rooms.insert("a9".into(), Room { name: "Den".into(), address: "192.168.1.x".into(), end: "a9".into() });
         let (state, held) = track(Some(&note), &replaced, 200, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (address ending in a9)".into(), gone: false }], "the new one is said at once");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (address ending in a9)".into(), gone: false, key: UnitKey(String::new()) }], "the new one is said at once");
         let (state, _) = track(Some(&held), &replaced, 300, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (last known address 192.168.1.a1)".into(), gone: true }], "the old one after two checks, by the address it had");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den (last known address 192.168.1.a1)".into(), gone: true, key: UnitKey(String::new()) }], "the old one after two checks, by the address it had");
     }
 
     #[test]
@@ -696,7 +716,7 @@ mod tests {
         let (state, twice) = track(Some(&once), &without_den, 300, 0);
         let SetupState::Changed { when, changes } = state else { panic!("changed") };
         assert_eq!(when, "1970-01-01 00:01:40");
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den".into(), gone: true }]);
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den".into(), gone: true, key: UnitKey(String::new()) }]);
         assert!(!twice.setup.rooms.contains_key("a1") && twice.missing.is_empty() && twice.seen == 300);
         assert_eq!(track(Some(&twice), &without_den, 400, 0).0, SetupState::Same);
         // a held room still shows another change that is real
@@ -704,7 +724,7 @@ mod tests {
         other.pairs.clear();
         let (state, _) = track(Some(&saved), &other, 300, 0);
         let SetupState::Changed { changes, .. } = state else { panic!("changed") };
-        assert_eq!(changes, vec![Change { part: Part::Pair, room: "Kitchen".into(), gone: true }]);
+        assert_eq!(changes, vec![Change { part: Part::Pair, room: "Kitchen".into(), gone: true, key: UnitKey(String::new()) }]);
     }
 
     /// Two Kitchens on one network, k1 and k2, at the given last numbers (k2 has a sub).
@@ -723,7 +743,7 @@ mod tests {
         let mut now = kitchens("7", "5");
         now.subs.clear();
         let changes = compare(&before, &now);
-        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Kitchen (address ending in 5)".into(), gone: true }], "k2 is at 5 now");
+        assert_eq!(changes, vec![Change { part: Part::Sub, room: "Kitchen (address ending in 5)".into(), gone: true, key: UnitKey(String::new()) }], "k2 is at 5 now");
     }
 
     #[test]
@@ -731,11 +751,11 @@ mod tests {
         let before = kitchens("5", "7");
         let mut now = kitchens("5", "9");
         now.subs.clear();
-        assert_eq!(compare(&before, &now), vec![Change { part: Part::Sub, room: "Kitchen (address ending in 9)".into(), gone: true }]);
+        assert_eq!(compare(&before, &now), vec![Change { part: Part::Sub, room: "Kitchen (address ending in 9)".into(), gone: true, key: UnitKey(String::new()) }]);
         // a pair that is new in the one that stayed
         let mut pair = kitchens("5", "9");
         pair.pairs.insert("k1".into());
-        assert_eq!(compare(&kitchens("5", "9"), &pair), vec![Change { part: Part::Pair, room: "Kitchen (address ending in 5)".into(), gone: false }]);
+        assert_eq!(compare(&kitchens("5", "9"), &pair), vec![Change { part: Part::Pair, room: "Kitchen (address ending in 5)".into(), gone: false, key: UnitKey(String::new()) }]);
     }
 
     #[test]
@@ -744,12 +764,12 @@ mod tests {
         // k2 is gone, and k1 took over its number
         let now = without(&kitchens("7", "7"), "k2");
         let changes = compare(&before, &now);
-        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (last known address 192.168.1.7)".into(), gone: true }]);
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Kitchen (last known address 192.168.1.7)".into(), gone: true, key: UnitKey(String::new()) }]);
         // a room that is new is named by its address now, and the one it shares a name with by its own
         let mut with_new = kitchens("5", "7");
         with_new.rooms.get_mut("k2").unwrap().end = "8".into();
         let seen = compare(&without(&kitchens("5", "7"), "k2"), &with_new);
-        assert_eq!(seen, vec![Change { part: Part::Room, room: "Kitchen (address ending in 8)".into(), gone: false }]);
+        assert_eq!(seen, vec![Change { part: Part::Room, room: "Kitchen (address ending in 8)".into(), gone: false, key: UnitKey(String::new()) }]);
         // with no number to give, the name is all there is
         let mut unknown = before.clone();
         unknown.rooms.get_mut("k2").unwrap().end = AddressEnd::default();
@@ -788,5 +808,33 @@ mod tests {
         let empty = Saved { setup: Setup::default(), seen: 3, missing: BTreeMap::new() };
         assert_eq!(empty.to_text(), "seen\t3\n");
         assert_eq!(Saved::from_text(&empty.to_text()), Some(empty));
+    }
+
+    #[test]
+    fn a_change_is_left_out_only_for_the_same_room_by_its_key_and_only_when_it_is_gone() {
+        let key = |k: &str| UnitKey(k.to_string());
+        let change = |part, gone, k: &str| Change { part, room: "Den".into(), gone, key: key(k) };
+        let report = SetupReport {
+            state: SetupState::Changed { when: "then".into(), changes: vec![change(Part::Sub, true, "a"), change(Part::Sub, true, "b"), change(Part::Sub, false, "a"), change(Part::Surrounds, true, "a")] },
+            not_kept: None,
+        };
+        let lines = |told: &[(Part, bool, UnitKey)]| report.lines_except(told);
+        assert_eq!(lines(&[]).len(), 5);
+        // two rooms with one name: telling the sub of one leaves the other's, and a new sub of the same room is not "gone"
+        let rest = lines(&[(Part::Sub, true, key("a"))]);
+        assert_eq!(rest.len(), 4, "{rest:?}");
+        assert!(rest.iter().filter(|l| l.contains("The sub of Den is gone")).count() == 1 && rest.iter().any(|l| l.contains("Den has a sub now")), "{rest:?}");
+        // another part of the same room is not covered by a told sub
+        assert!(rest.iter().any(|l| l.contains("The surround speakers of Den are gone")), "{rest:?}");
+        // every change told: no heading either
+        let all = lines(&[(Part::Sub, true, key("a")), (Part::Sub, true, key("b")), (Part::Surrounds, true, key("a"))]);
+        assert_eq!(all.len(), 2, "heading and the new sub are left: {all:?}");
+        let only_gone = SetupReport { state: SetupState::Changed { when: "then".into(), changes: vec![change(Part::Sub, true, "a")] }, not_kept: None };
+        // a new sub is left out only when it is told as new, and a gone one only when told as gone
+        assert_eq!(lines(&[(Part::Sub, false, key("a"))]).len(), 5 - 1, "the new sub of room a only");
+        assert!(!lines(&[(Part::Sub, false, key("a"))]).iter().any(|l| l.contains("has a sub now")));
+        assert!(only_gone.lines_except(&[(Part::Sub, false, key("a"))]).len() == 2, "told as new does not hide a gone sub");
+        assert!(only_gone.lines_except(&[(Part::Sub, true, key("a"))]).is_empty());
+        assert_eq!(only_gone.lines_except(&[(Part::Sub, true, key("b"))]).len(), 2, "another room's key covers nothing");
     }
 }

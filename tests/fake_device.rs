@@ -235,9 +235,10 @@ impl Fake {
 }
 
 /// The room layout the fake reports: itself as the main unit, with a sub and
-/// two surrounds as hidden satellites nested in it, the way a speaker lists them (or none).
+/// two surrounds as hidden satellites nested in it, the way a speaker lists them (or none). The map is the real one of an
+/// Arc Ultra with a Sub 4 and two Era 300 rears (made up ids): each Era 300 has an upward channel, LTR and RTR, as well.
 fn layout(addr: &str, satellites: bool) -> String {
-    let map = if satellites { r#" HTSatChanMapSet="RINCON_FAKE01400:LF,RF;RINCON_SUB:SW;RINCON_L:LR;RINCON_R:RR""# } else { "" };
+    let map = if satellites { r#" HTSatChanMapSet="RINCON_FAKE01400:LF,RF;RINCON_SUB:SW;RINCON_L:LR,LTR;RINCON_R:RR,RTR""# } else { "" };
     let sats = if satellites {
         r#"<Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_L" Location="http://192.0.2.51:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_R" Location="http://192.0.2.52:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/>"#
     } else {
@@ -4726,6 +4727,9 @@ mod system_check {
         fn pairing(&self, address: &str, unit: &str) -> sonostune::R<Pairing> {
             UpnpSurvey.pairing(address, unit)
         }
+        fn mapped(&self, address: &str, unit: &str) -> sonostune::app::ports::Mapped {
+            UpnpSurvey.mapped(address, unit)
+        }
     }
 
     fn events(address: &str) -> Box<dyn Events> {
@@ -4762,6 +4766,93 @@ mod system_check {
         let text = report.text();
         assert!(text.contains("Has a sub.") && text.contains("Has surround speakers."), "{text}");
         assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    /// The real room: the main unit's layout lists a Sub and two Era 300 as satellites with addresses, and none of them comes up
+    /// in the search (`At` only knows the main unit). Each one is a fake speaker of its own on this computer.
+    fn real_room(f: &Fake) -> (Fake, Fake, Fake) {
+        let unit = |id: &str, model: &str| {
+            let u = Fake::start();
+            u.set("UDN", id);
+            u.set("Model", model);
+            u
+        };
+        let (sub, left, right) = (unit("RINCON_SUB", "Sonos Sub"), unit("RINCON_L", "Sonos Era 300"), unit("RINCON_R", "Sonos Era 300"));
+        let at = |u: &Fake| format!("http://{}/xml/device_description.xml", u.addr);
+        f.set("Layout", &format!(
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{}/xml/device_description.xml" ZoneName="Fake Room" WifiEnabled="0" EthLink="1" HTSatChanMapSet="RINCON_FAKE01400:LF,RF;RINCON_SUB:SW;RINCON_L:LR,LTR;RINCON_R:RR,RTR"><Satellite UUID="RINCON_SUB" Location="{}" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_L" Location="{}" ZoneName="Fake Room" Invisible="1"/><Satellite UUID="RINCON_R" Location="{}" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#,
+            f.addr, at(&sub), at(&left), at(&right)
+        ));
+        (sub, left, right)
+    }
+
+    #[test]
+    fn the_check_says_which_unit_plays_which_channel_on_the_real_map_and_changes_nothing() {
+        let f = Fake::start();
+        let _room = real_room(&f);
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(200));
+        let text = report.text();
+        // the rears have an upward channel each: they are still a left and a right rear, and the surround line stays
+        assert!(text.contains("Has a sub.") && text.contains("Has surround speakers."), "{text}");
+        assert!(text.contains("What each speaker does in this room:"), "{text}");
+        for job in ["Front speaker, left and right: Made Up Bar", "Left rear speaker: Sonos Era 300", "Right rear speaker: Sonos Era 300", "Sub: Sonos Sub"] {
+            assert!(text.contains(job), "{job} in {text}");
+        }
+        // they answer, though the search never saw them: nothing says "not found" or "does not answer"
+        assert!(!text.contains("not found now") && !text.contains("does not answer") && !text.contains("A job sonostune doesn't know"), "{text}");
+        // no unit id and no address in what people share
+        assert!(!text.contains("RINCON") && !text.contains("127.0.0.1"), "{text}");
+        let v: serde_json::Value = serde_json::from_str(&sonostune::ui::json::check(&report)).unwrap();
+        let l = &v["speakers"][0]["layout"];
+        let jobs: Vec<(&str, &str)> = l["speakers"].as_array().unwrap().iter().map(|s| (s["job"].as_str().unwrap(), s["status"].as_str().unwrap())).collect();
+        assert_eq!(l["state"], "read");
+        assert_eq!(jobs, [("front", "answers"), ("left-rear", "answers"), ("right-rear", "answers"), ("sub", "answers")]);
+        assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    #[test]
+    fn a_unit_the_room_lists_that_does_not_answer_is_said_so_and_one_it_does_not_list_is_not_found() {
+        let f = Fake::start();
+        let (_sub, left, _right) = real_room(&f);
+        // the left rear is listed but answers nothing (a broken description)
+        left.set("DescFail", "1");
+        let text = check(&At(f.addr.clone()), &events, Duration::from_millis(200)).text();
+        assert!(text.contains("Left rear speaker: it does not answer."), "{text}");
+        assert!(text.contains("Right rear speaker: Sonos Era 300") && text.contains("Sub: Sonos Sub"), "{text}");
+        // a unit the map names and the layout does not list
+        let layout = f.get("Layout").replace(r#"<Satellite UUID="RINCON_SUB""#, r#"<Satellite UUID="RINCON_ELSEWHERE""#);
+        f.set("Layout", &layout);
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(200));
+        let text = report.text();
+        assert!(text.contains("Sub: not found now."), "{text}");
+        let v: serde_json::Value = serde_json::from_str(&sonostune::ui::json::check(&report)).unwrap();
+        let status = |job: &str| v["speakers"][0]["layout"]["speakers"].as_array().unwrap().iter().find(|s| s["job"] == job).unwrap()["status"].as_str().unwrap().to_string();
+        assert_eq!((status("sub"), status("left-rear"), status("right-rear")), ("not_listed".to_string(), "silent".to_string(), "answers".to_string()));
+    }
+
+    #[test]
+    fn a_layout_that_cannot_be_read_says_nothing_about_the_speakers() {
+        let f = Fake::start();
+        let _room = real_room(&f);
+        // the layout call fails for the whole check: the speaker still describes itself
+        f.set("fail:GetZoneGroupState", "1");
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(200));
+        let text = report.text();
+        assert!(!text.contains("not found now") && !text.contains("does not answer") && !text.contains("Sub:"), "{text}");
+        let v: serde_json::Value = serde_json::from_str(&sonostune::ui::json::check(&report)).unwrap();
+        assert!(v["speakers"][0]["layout"].is_null() || v["speakers"][0]["layout"]["state"] == "layout_not_read", "{v}");
+    }
+
+    #[test]
+    fn the_other_half_of_a_pair_that_the_search_did_not_find_is_asked_at_its_address() {
+        let f = Fake::start();
+        let right = Fake::start();
+        right.set("UDN", "RINCON_ERA_R");
+        right.set("Model", "Sonos Era 300");
+        f.set("Layout", &format!(r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{}/xml/device_description.xml" ZoneName="Fake Room" ChannelMapSet="RINCON_FAKE01400:LF,LF;RINCON_ERA_R:RF,RF" EthLink="1"/><ZoneGroupMember UUID="RINCON_ERA_R" Location="http://{}/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#, f.addr, right.addr));
+        let text = check(&At(f.addr.clone()), &events, Duration::from_millis(200)).text();
+        assert!(text.contains("Left speaker of the pair: Made Up Bar") && text.contains("Right speaker of the pair: Sonos Era 300"), "{text}");
+        assert!(!text.contains("not found now"), "{text}");
     }
 
     #[test]

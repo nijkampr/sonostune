@@ -10,9 +10,10 @@
 
 use std::net::Ipv4Addr;
 
+use super::channels::{self, Compared, Layout};
 use super::dropoff::Link;
 use super::now::clean_text;
-use super::setup::SetupReport;
+use super::setup::{self, SetupReport};
 use crate::i18n::{list_and, list_comma, msg};
 
 /// An address with its last part hidden: `192.168.1.49` and `192.168.1.49:1400` both give `192.168.1.x`. Anything that
@@ -76,7 +77,7 @@ fn hidden_at(c: &[char], i: usize) -> Option<(usize, String)> {
     if let Some(len) = unit_id_len(c, i) {
         return Some((len, msg!("check-id-hidden")));
     }
-    if is_hardware_address_at(c, i) {
+    if is_hardware_address_at(c, i) && !is_date_and_time_at(c, i) {
         return Some((17, msg!("check-id-hidden")));
     }
     if is_dotted_hardware_address_at(c, i) {
@@ -85,6 +86,9 @@ fn hidden_at(c: &[char], i: usize) -> Option<(usize, String)> {
     if let Some((len, ip)) = ipv4_at(c, i) {
         let shown = ip.map_or_else(|| msg!("check-id-hidden"), |ip| mask_address(&ip));
         return Some((len, shown));
+    }
+    if let Some((len, ip)) = dashed_ipv4_at(c, i) {
+        return Some((len, mask_address(&ip)));
     }
     if let Some(len) = long_hex_len(c, i) {
         return Some((len, msg!("check-id-hidden")));
@@ -106,6 +110,23 @@ fn is_hardware_address_at(c: &[char], i: usize) -> bool {
     let Some(w) = c.get(i..i + 17) else { return false };
     let sep = w[2];
     (sep == ':' || sep == '-') && (0..6).all(|k| w[k * 3].is_ascii_hexdigit() && w[k * 3 + 1].is_ascii_hexdigit() && (k == 5 || w[k * 3 + 2] == sep))
+}
+
+/// Six dashed pairs of plain digits that are the end of a date and time in a file name (`2026-12-24-10-30-45`): the pair before
+/// them is the rest of a four digit year (19 or 20, not stuck to more digits), and month, day, hour, minute and second are
+/// possible. Anything else that looks like a hardware address is one, and is hidden.
+fn is_date_and_time_at(c: &[char], i: usize) -> bool {
+    let num = |at: usize| -> Option<u32> {
+        let (a, b) = (c.get(at)?.to_digit(10)?, c.get(at + 1)?.to_digit(10)?);
+        Some(a * 10 + b)
+    };
+    let year_before = i >= 2 && matches!(num(i - 2), Some(19) | Some(20)) && !(i >= 3 && c[i - 3].is_ascii_digit());
+    if !year_before || c.get(i + 2) != Some(&'-') {
+        return false;
+    }
+    let part = |k: usize| num(i + k * 3);
+    let ok = |k: usize, lo: u32, hi: u32| part(k).is_some_and(|n| (lo..=hi).contains(&n));
+    part(0).is_some() && ok(1, 1, 12) && ok(2, 1, 31) && ok(3, 0, 23) && ok(4, 0, 59) && ok(5, 0, 59)
 }
 
 /// A run of numbers with dots between them that holds an address: four numbers up to 255 are a network address
@@ -140,6 +161,49 @@ fn ipv4_at(c: &[char], i: usize) -> Option<(usize, Option<String>)> {
     }
     let port = c.get(at..).filter(|r| r.first() == Some(&':')).map_or(0, |r| 1 + r[1..].iter().take_while(|ch| ch.is_ascii_digit()).count());
     Some((at - i + if port > 1 { port } else { 0 }, Some(groups.join("."))))
+}
+
+/// An address written with dashes (`192-168-1-49`, as a file or a room can be named): four numbers up to 255 with a dash
+/// between them that start like a home network (192-168, or 172-16 to 172-31), and that are not part of a longer run of digits
+/// and dashes. A date or a time (`2026-12-24-10-30`) is never taken for one. Returns how many characters it takes and the
+/// address with dots.
+fn dashed_ipv4_at(c: &[char], i: usize) -> Option<(usize, String)> {
+    if !c[i].is_ascii_digit() || (i > 0 && c[i - 1].is_ascii_digit()) {
+        return None;
+    }
+    // after a dash that follows a digit it is part of a longer run (`5-192-168-1-49`), unless that digit ends a unit id, which
+    // is hidden on its own (`RINCON_..01400-192-168-1-49.txt`)
+    if i > 1 && c[i - 1] == '-' && c[i - 2].is_ascii_digit() {
+        let start = (0..i - 1).rev().find(|k| !(c[*k].is_ascii_alphanumeric() || c[*k] == '_')).map_or(0, |k| k + 1);
+        if unit_id_len(c, start).is_none_or(|len| start + len != i - 1) {
+            return None;
+        }
+    }
+    let mut at = i;
+    let mut numbers: Vec<String> = Vec::new();
+    for k in 0..4 {
+        let digits = c[at..].iter().take_while(|ch| ch.is_ascii_digit()).count();
+        if digits == 0 || digits > 3 || c[at..at + digits].iter().collect::<String>().parse::<u16>().map_or(true, |n| n > 255) {
+            return None;
+        }
+        numbers.push(c[at..at + digits].iter().collect());
+        at += digits;
+        if k < 3 {
+            if c.get(at) != Some(&'-') {
+                return None;
+            }
+            at += 1;
+        }
+    }
+    // a fifth number or more digits after it is not an address
+    if c.get(at).is_some_and(|ch| ch.is_ascii_digit()) || (c.get(at) == Some(&'-') && c.get(at + 1).is_some_and(|ch| ch.is_ascii_digit())) {
+        return None;
+    }
+    let n = |k: usize| numbers[k].parse::<u16>().unwrap_or(0);
+    if !((n(0) == 192 && n(1) == 168) || (n(0) == 172 && (16..=31).contains(&n(1)))) {
+        return None;
+    }
+    Some((at - i, numbers.join(".")))
 }
 
 /// Twelve hex digits or more in a row: a hardware address without separators (`5caafd1a2b3c`), or a longer id.
@@ -276,6 +340,12 @@ pub struct SpeakerLine {
     pub signal: Option<Signal>,
     /// The other half of its stereo pair, when that half is connected in another way than this one.
     pub pair_link: Option<Link>,
+    /// What each speaker of its room does, with models only (no unit ids). Nothing when the speaker gives no map.
+    pub layout: Layout,
+    /// How that compares with a backup, when one was given and it has this room's layout.
+    pub compared: Option<Compared>,
+    /// Set when a backup was compared with other rooms and this speaker was left out because it takes no commands.
+    pub not_compared: Option<channels::NotCompared>,
     /// A fingerprint of the unit id (`setup::unit_key`), to tell two rooms with one name apart in the setup note. Never
     /// shown, not in the debug print either, and the unit id itself is not kept.
     pub unit_key: super::setup::UnitKey,
@@ -297,6 +367,9 @@ impl SpeakerLine {
             link: Link::Unknown,
             signal: None,
             pair_link: None,
+            layout: Layout::default(),
+            compared: None,
+            not_compared: None,
             unit_key: Default::default(),
             address_end: super::setup::AddressEnd(last_number(address)),
         }
@@ -356,6 +429,8 @@ pub struct Report {
     /// Whether the setup (rooms, pairs, subs, surrounds) is still what it was at the last check. None where no
     /// note is kept or no speaker was found.
     pub setup: Option<SetupReport>,
+    /// A backup that was given and that nothing was compared with, and why.
+    pub not_compared: Option<channels::NotCompared>,
 }
 
 impl Report {
@@ -371,8 +446,14 @@ impl Report {
                 out.extend(speaker_lines(s, i + 1, self.speakers.len()));
             }
         }
+        if let Some(n) = &self.not_compared {
+            out.push(String::new());
+            out.push(n.text());
+        }
         if let Some(setup) = &self.setup {
-            let lines = setup.lines();
+            // a Sub or a rear that the room's layout line says is gone is not said again by the setup note
+            let told: Vec<(setup::Part, bool, setup::UnitKey)> = self.speakers.iter().flat_map(|s| s.compared.iter().flat_map(|c| channels::told_in_the_note(&c.differences)).map(|(p, gone)| (p, gone, setup::Setup::key_of(s)))).collect();
+            let lines = setup.lines_except(&told);
             if !lines.is_empty() {
                 out.push(String::new());
                 out.extend(lines);
@@ -440,6 +521,12 @@ fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
     if !s.pairing.group.is_empty() {
         add(msg!("check-pair-group", rooms = list_and(&s.pairing.group)));
     }
+    for line in channels::lines(&s.layout, s.compared.as_ref()) {
+        add(line);
+    }
+    if let Some(n) = &s.not_compared {
+        add(n.text_for_the_speaker());
+    }
     out
 }
 
@@ -487,6 +574,40 @@ mod tests {
     fn what_is_not_a_plain_address_is_hidden_whole() {
         for odd in ["", "   ", "fe80::1", "[fe80::1]:1400", "speaker.local", "speaker.local:1400", "192.168.1", "192.168.1.300", "192.168.1.49:", "192.168.1.49:port", "1.2.3.4.5"] {
             assert_eq!(mask_address(odd), "(hidden)", "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn an_address_written_with_dashes_is_masked_like_one_with_dots() {
+        assert_eq!(scrub("192-168-1-49"), "192.168.1.x");
+        assert_eq!(scrub("house-192-168-1-49.txt"), "house-192.168.1.x.txt");
+        // not stuck to other digits, not above 255, not five numbers, and a date is not an address
+        assert_eq!(scrub("2025-12-08"), "2025-12-08");
+        assert_eq!(scrub("1-2-3"), "1-2-3");
+        assert_eq!(scrub("300-1-1-1"), "300-1-1-1");
+        assert_eq!(scrub("sonostune-backup-2.txt"), "sonostune-backup-2.txt");
+        // only a home network starts an address: 192-168 and 172-16 to 172-31
+        assert_eq!(scrub("172-16-0-9"), "172.16.0.x");
+        assert_eq!(scrub("172-31-0-9"), "172.31.0.x");
+        assert_eq!(scrub("172-32-0-9"), "172-32-0-9");
+        assert_eq!(scrub("10-0-0-9"), "10-0-0-9");
+        // and not when it is part of a longer run of digits and dashes
+        assert_eq!(scrub("5-192-168-1-49"), "5-192-168-1-49");
+        assert_eq!(scrub("192-168-1-49-7"), "192-168-1-49-7");
+        // right after a unit id, which is hidden on its own, it is still an address; after other digits and dates it is not
+        assert_eq!(scrub("RINCON_000E58FE3AEA01400-192-168-1-49.txt"), "(hidden)-192.168.1.x.txt");
+        assert_eq!(scrub("RINCON_000E58FE3AEA01400-2026-12-24-10-30.txt"), "(hidden)-2026-12-24-10-30.txt");
+        assert_eq!(scrub("abc123-192-168-1-49"), "abc123-192-168-1-49");
+    }
+
+    #[test]
+    fn a_backup_named_with_a_date_and_a_time_is_left_alone_and_a_hardware_address_is_not() {
+        for name in ["sonostune-backup-2026-12-24.txt", "sonostune-backup-2026-12-24-10-30.txt", "sonostune-backup-2026-12-24-10-30-45.txt", "backup-1999-01-31-23-59-59.txt"] {
+            assert_eq!(scrub(name), name, "{name}");
+        }
+        // a hardware address is hidden, also when its digits are all decimal and could be taken for a time (when in doubt, mask)
+        for real in ["5c-aa-fd-1a-2b-3c", "00-12-34-56-78-90", "x-2026-13-24-10-30-45", "2026-12-24-10-30-61", "12-12-24-10-30-45"] {
+            assert!(scrub(real).contains("(hidden)"), "{real}: {}", scrub(real));
         }
     }
 
@@ -599,7 +720,7 @@ mod tests {
     }
     fn nothing_found(device: Device, sources_known: bool, failed: bool) -> String {
         let tried = Tried::new(&["192.168.1.49".to_string()], sources_known, true, failed, 0);
-        Report { version: "1".into(), system: "x".into(), device, speakers: Vec::new(), tried: Some(tried), setup: None }.text()
+        Report { version: "1".into(), system: "x".into(), device, speakers: Vec::new(), tried: Some(tried), setup: None, not_compared: None }.text()
     }
 
     #[test]

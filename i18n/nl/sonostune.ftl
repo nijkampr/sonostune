@@ -3423,6 +3423,116 @@ check-pair-sub = Heeft een sub.
 check-pair-surrounds = Heeft surroundspeakers.
 # { $rooms } is the names of the other rooms in the same group, for example "Kitchen and Den".
 check-pair-group = Speelt samen met { $rooms }.
+# { $job } is a key the program picks: front, front-left, front-right, left-rear, right-rear, rears, sub, pair-left, pair-right or unknown. Keep the keys and translate only the text after them. Each is a label for one speaker's job in its room, shown before a colon. "front" is a speaker that plays both the left and the right of the front, such as a soundbar. "unknown" is a job we have no name for.
+layout-job = { $job ->
+    [front] Voorspeaker, links en rechts
+    [front-left] Voorspeaker, alleen links
+    [front-right] Voorspeaker, alleen rechts
+    [left-rear] Linker achterspeaker
+    [right-rear] Rechter achterspeaker
+    [rears] Achterspeakers, links en rechts
+    [sub] Sub
+    [pair-left] Linkerspeaker van het paar
+    [pair-right] Rechterspeaker van het paar
+   *[unknown] Een taak die sonostune niet kent
+  }
+# Heading over the list of speakers in a room, in the system check. Each speaker follows on its own line.
+check-layout-heading = Wat elke speaker in deze kamer doet:
+# { $title } is a label for one speaker's job. { $model } is the speaker's model name, for example "Sonos Sub".
+check-layout-seat = { $title }: { $model }
+# { $title } is a label for one speaker's job. Said when the speaker did not tell its model.
+check-layout-no-model = { $title }: een Sonos-speaker
+# { $title } is a label for one speaker's job. Said when the room's own map names this speaker but the room's layout does not list it. Something about the room changed, or the speaker was taken out of it.
+check-layout-missing = { $title }: nu niet gevonden. Kijk in de Sonos-app of hij nog bij deze kamer hoort en doe de controle dan opnieuw.
+# { $title } is a label for one speaker's job. Said when the room's layout lists this speaker with an address but it does not answer there. It may be off, unplugged or out of reach.
+check-layout-silent = { $title }: hij antwoordt niet. Kijk of hij aan staat en op hetzelfde netwerk zit en doe de controle dan opnieuw.
+# Said when the room's layout could not be read from the network at that moment. Nothing is known about the speakers of the room.
+check-layout-not-read = Wat elke speaker in deze kamer doet, kon net niet worden gelezen, dus er wordt niets over gezegd. Doe de controle over een minuut opnieuw.
+# Said when the speaker's list of who plays what could not be understood.
+check-layout-unreadable = Wat elke speaker in deze kamer doet, kon niet worden gelezen. Doe de controle over een minuut opnieuw. Blijft het zo, kopieer dan dit rapport in je vraag om hulp.
+# { $known } is a key the program picks: both, file, when or none. Keep the keys and translate only the text after them. { $file } is the name of the backup file and { $when } is when it was made, for example 2026-12-09 19:30:00. Said before the list of what is different from the backup.
+check-layout-compared = Vergeleken met { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }:
+# { $known } is a key the program picks: both, file, when or none. Keep the keys and translate only the text after them. { $file } is the name of the backup file and { $when } is when it was made. Said when a room with more than one speaker matches the backup.
+check-layout-same = De speakers doen dezelfde taken als in { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }.
+# The same as the message above, for a speaker that is alone in its room. { $known } is a key the program picks: both, file, when or none. Keep the keys and translate only the text after them.
+check-layout-same-alone = Deze speaker doet dezelfde taak als in { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }.
+# { $known } is a key the program picks: both, file, when or none. Keep the keys and translate only the text after them. { $file } is the name of the backup file and { $when } is when it was made. Said when the backup could not be read. { $command } is a command to type: keep it exactly as it is.
+check-backup-unreadable = We hebben je speakers niet vergeleken met { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, want het bestand kon niet worden gelezen. Het kan beschadigd zijn, of gemaakt door een nieuwere sonostune. Maak een nieuwe back-up met { $command } en doe de controle dan opnieuw.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said when no speaker was found or none answered, so nothing was compared.
+check-backup-no-answer = We hebben je speakers niet vergeleken met { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, omdat geen enkele speaker antwoordde. Kijk of je speakers aan staan en op hetzelfde netwerk zitten als deze computer en doe de controle dan opnieuw.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said when speakers were found but none takes commands (for example their UPnP setting is off). The advice for each speaker is in the report above this line.
+check-backup-no-commands = We hebben je speakers niet vergeleken met { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, omdat geen van de speakers die we vonden opdrachten aanneemt. Volg het advies hierboven bij elke speaker en doe de controle dan opnieuw.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said when none of the rooms the check sees is in the backup.
+check-backup-no-rooms = We hebben je speakers niet vergeleken met { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, want geen van de kamers die we nu zien staat erin. Kijk of het de back-up van dit huis is.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said when the backup does not say who plays which job. { $command } is a command to type: keep it exactly as it is.
+check-backup-no-layout = We hebben je speakers niet vergeleken met { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, want er staat niet in welke speaker welke taak heeft. Maak een nieuwe back-up met { $command }, dan kan de volgende controle vergelijken.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said under a speaker that takes no commands when the other rooms were compared with the backup. The advice for the speaker is above this line.
+check-room-not-compared = Deze speaker is niet vergeleken met { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, omdat hij geen opdrachten aanneemt. Volg het advies hierboven en doe de controle dan opnieuw.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said under a speaker that answers when other rooms were compared but the backup does not say who plays which job in this room. { $command } is a command to type: keep it exactly as it is.
+check-room-no-layout = Deze speaker is niet vergeleken met { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, omdat er in de back-up niet staat welke speaker welke taak heeft in deze kamer. Maak een nieuwe back-up met { $command }, dan kan de volgende controle vergelijken.
+# { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
+layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Kijk eerst of hij is aangesloten en aanstaat. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
+# { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
+layout-diff-added = { $title }: deze speaker hoorde in de back-up niet bij deze kamer.
+# { $kind } is a key the program picks: rears, pair, front or other. Keep the keys and translate only the text after them. Said when two speakers traded jobs since the backup.
+layout-diff-swapped = { $kind ->
+    [rears] De linker en de rechter achterspeaker zijn sinds de back-up van plaats gewisseld.
+    [pair] De linker en de rechter speaker van het paar zijn sinds de back-up van plaats gewisseld.
+    [front] De linker en de rechter voorspeaker zijn sinds de back-up van plaats gewisseld.
+   *[other] Twee speakers hebben sinds de back-up van taak gewisseld.
+  } Wil je dat niet, wissel ze dan in de Sonos-app terug.
+# { $was } and { $now } are labels for one speaker's job, before and now.
+layout-diff-changed = Een speaker die in de back-up "{ $was }" was, is nu "{ $now }".
 check-file-server = Een bestand van deze computer afspelen is niet geprobeerd, want dat maakt geluid op de speaker. Wil je dat proberen op de opdrachtregel, voer dan { $command } uit als je klaar bent voor het lawaai.
 check-tried-heading = Wat we probeerden:
 check-tried-search = We vroegen elk apparaat op het netwerk welke Sonos-speakers zijn en luisterden 3 seconden.
@@ -3998,6 +4108,8 @@ backup-cant-write = Kon { $file } niet schrijven ({ $why }). Controleer of de ma
 backup-cant-read = Kon { $file } niet lezen ({ $why }). Controleer de naam en probeer het opnieuw.
 backup-no-rooms = Geen enkele kamer kon worden gelezen, dus er valt niets te back-uppen. Controleer of de speakers aanstaan en op dit netwerk zitten en probeer het opnieuw.
 backup-room-unread = { $room } kon niet worden gelezen, dus hij zit niet in de back-up. Controleer of hij aanstaat en maak de back-up opnieuw.
+# { $room } is a room name. Said when a backup is made and the room's list of who plays what could not be read, so the backup does not have it for this room.
+backup-layout-unread = { $room }: welke speaker welke taak heeft kon net niet worden gelezen, dus de back-up heeft dat niet voor deze kamer. Kijk of de speakers van de kamer aan staan en maak de back-up dan opnieuw als je wilt dat de controle deze kamer vergelijkt.
 backup-groups-unread = De groepen konden niet worden gelezen, dus ze zitten niet in de back-up. Terugzetten laat groepen zoals ze zijn.
 backup-profile-unread = Het profiel '{ $name }' kon niet worden gelezen, dus het zit niet in de back-up.
 backup-alarms-odd = Wekkers die niet gelezen konden worden, of die een schema hebben dat sonostune niet kent, zijn weggelaten uit de back-up: { $count }.
@@ -4035,6 +4147,8 @@ backup-none = geen
 backup-line-rules = Automatische regels: { $count } terugzetten (je hebt er nu { $old })
 # Said when the backup had automatic profiles on and they are off now. A restore never changes that switch.
 backup-rules-were-on = In de back-up stonden de automatische profielen aan. De schakelaar blijft zoals hij nu staat. Zet ze zelf aan als je ze wilt.
+# { $room } is a room name. Said in the preview and after a restore when the speakers of a room do not do the same jobs as in the backup. The differences follow, one line each.
+backup-layout-differs = In { $room } zijn de speakers niet ingesteld zoals in de back-up. Een herstel verandert nooit hoe speakers zijn ingesteld, dus dit blijft zoals het is.
 backup-nothing-else-to-change = Er wordt verder niets teruggezet.
 backup-line-join = { $room } sluit aan bij { $lead }
 backup-line-leave = { $room } verlaat zijn groep en speelt alleen

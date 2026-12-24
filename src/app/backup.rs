@@ -77,6 +77,15 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
                 Job::Announce(_) => problems.push(msg!("backup-room-announcing", room = name.as_str())),
             }
         }
+        // read only: a failed read leaves it out, as the groups are. Not an empty room: its layout could not be read now, so
+        // the backup does not hold it, and that is said now
+        let layout = match sp.channels().ok().and_then(|c| c.seats_for(&p.uuid)) {
+            Some(seats) => seats,
+            None => {
+                problems.push(msg!("backup-layout-unread", room = name.as_str()));
+                Vec::new()
+            }
+        };
         b.rooms.push(RoomEntry {
             id: p.uuid.clone(),
             name,
@@ -84,6 +93,7 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
             has: Has { sub: st.caps.sub, surrounds: st.caps.surrounds, height: st.caps.height, tv: st.caps.tv, amp: st.crossover.is_some() },
             settings,
             group,
+            layout,
         });
     }
     if b.rooms.is_empty() {
@@ -277,6 +287,8 @@ pub struct Plan {
     alarms_unplaced: Vec<String>,
     /// Things that could not be checked.
     warnings: Vec<String>,
+    /// Per room, that its speakers do not do the same jobs as in the backup. Only said: a restore never changes this.
+    layout_notes: Vec<String>,
     /// How many rooms the backup has.
     rooms_in_backup: usize,
     /// Why nothing may be written: automatic profiles hold a value in a room of the plan.
@@ -332,6 +344,7 @@ impl Plan {
         for (room, left) in &self.left_out {
             lines.push(msg!("backup-left-out", room = room.as_str(), settings = list_comma(left)));
         }
+        lines.extend(self.layout_notes.iter().cloned());
         for (room, why) in &self.skipped {
             let room = room.as_str();
             lines.push(match why {
@@ -350,7 +363,7 @@ impl Plan {
         lines.extend(self.warnings.iter().cloned());
         if self.nothing_restorable() {
             lines.push(msg!("backup-nothing-restorable", command = "sonostune rooms"));
-        } else if self.steps.is_empty() && self.skipped.is_empty() && self.alarms_unplaced.is_empty() && self.warnings.is_empty() && self.left_out.is_empty() {
+        } else if self.steps.is_empty() && self.skipped.is_empty() && self.alarms_unplaced.is_empty() && self.warnings.is_empty() && self.left_out.is_empty() && self.layout_notes.is_empty() {
             lines.push(msg!("backup-nothing-to-change"));
         } else if self.steps.is_empty() {
             lines.push(msg!("backup-nothing-else-to-change"));
@@ -399,6 +412,14 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
             match st.value(s) {
                 Some(from) if from != to || matches!((from, to), (Value::Speech(a), Value::Speech(b)) if a.keeps_other_level(b)) => sets.push(Step::Set { room: index, name: name.clone(), setting: s, from, to }),
                 _ => {}
+            }
+        }
+        // which speaker does which job is only compared: nothing here ever writes it, and a difference does not stop a restore
+        if !entry.layout.is_empty() {
+            // no map is the main unit alone; a map that cannot be read, or a read that fails, says nothing
+            if let Some(now) = rooms[index].channels().ok().and_then(|c| c.seats_for(&entry.id)) {
+                let differences = crate::domain::channels::compare_in_room(&entry.id, &now, &entry.layout);
+                plan.layout_notes.extend(crate::domain::channels::restore_note(&name, &differences));
             }
         }
         if !left.is_empty() {
@@ -807,6 +828,8 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         report.failed = Some(why);
         return report;
     }
+    // said again with the result: the preview may be long gone
+    report.notes.extend(plan.layout_notes.iter().cloned());
     let mut guard = Guard { log: Vec::new(), attempt: None, rooms, clock, store };
     // a room's sound read fresh before the first write to it (the preview may be minutes old): `undo` and the
     // put-back use it. A room that can't be read is put back to what the plan saw.

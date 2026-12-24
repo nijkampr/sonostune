@@ -145,6 +145,9 @@ pub(super) enum RoomCmd {
         /// With --watch: seconds between looks, 5 to 3600. Less than 5 becomes 5 and more than 3600 becomes 3600
         #[arg(long, default_value_t = crate::domain::dropoff::DEFAULT_EVERY, requires = "watch")]
         interval: u64,
+        /// Compare which speaker does which job in each room with this backup file. Without it, the file sonostune-backup.txt in this folder is used when it is there. Only reads
+        #[arg(long, value_name = "FILE", conflicts_with = "watch")]
+        backup: Option<std::path::PathBuf>,
     },
     /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
     Watch {

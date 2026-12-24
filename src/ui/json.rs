@@ -83,6 +83,53 @@ struct CheckSpeaker {
     sub: bool,
     surrounds: bool,
     grouped_with: Vec<String>,
+    /// What each speaker of the room does; null when the speaker gives no map of its room.
+    layout: Option<CheckLayout>,
+    /// Set when a backup was compared with other rooms and this speaker was left out: `why` is `no_commands` (it takes no commands)
+    /// or `no_layout` (the backup does not say which speaker does which job in its room).
+    backup_not_compared: Option<CheckNotCompared>,
+}
+
+#[derive(Serialize)]
+struct CheckLayout {
+    /// "read" (`speakers` is filled in; a map with one speaker in it is one place), "no_map" (the speaker gave no map of its room,
+    /// which counts as the speaker alone in it: `speakers` is empty and `compared_with` is given; with no backup the whole
+    /// `layout` is null),
+    /// "map_unreadable" (the speaker gave a map we cannot read) or "layout_not_read" (the room's
+    /// layout could not be read from the network just now, so nothing is known). `speakers` is empty unless "read".
+    state: &'static str,
+    speakers: Vec<CheckPlace>,
+    /// How it compares with a backup; null when no backup was given or it has nothing for this room.
+    compared_with: Option<CheckCompared>,
+}
+
+#[derive(Serialize)]
+struct CheckPlace {
+    /// "front", "front-left", "front-right", "left-rear", "right-rear", "rears" (one unit that plays both rears), "sub",
+    /// "pair-left", "pair-right" or "unknown".
+    job: &'static str,
+    model: Option<String>,
+    /// "answers", "silent" (the room lists it and it does not answer) or "not_listed" (the map names it, the room's layout does not).
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct CheckCompared {
+    /// The name of the backup file used, without its folder, or null.
+    backup_file: Option<String>,
+    /// When the backup was made, as local date and time, or null when the backup does not say.
+    backup_made: Option<String>,
+    differences: Vec<CheckDifference>,
+}
+
+#[derive(Serialize)]
+struct CheckDifference {
+    /// "gone", "added", "swapped" or "changed".
+    change: &'static str,
+    /// The job it is about. For "swapped" the first of the two, for "changed" the job in the backup.
+    job: &'static str,
+    /// For "swapped" the other of the two, for "changed" the job now. Null for the others.
+    other_job: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -118,6 +165,14 @@ struct CheckTried {
 }
 
 #[derive(Serialize)]
+struct CheckNotCompared {
+    why: &'static str,
+    /// The backup file's name without its folder, or null.
+    backup_file: Option<String>,
+    backup_made: Option<String>,
+}
+
+#[derive(Serialize)]
 struct Check {
     sonostune: String,
     system: String,
@@ -126,8 +181,33 @@ struct Check {
     tried: Option<CheckTried>,
     /// Whether the setup is still what it was at the last check. Left out when no speaker was found.
     setup: Option<CheckSetup>,
+    /// Set when a backup was given and nothing was compared with it: `why` is `unreadable`, `no_answer`, `no_commands`, `no_rooms` or `no_layout`.
+    backup_not_compared: Option<CheckNotCompared>,
     /// The same report as plain text, in the language of this run.
     text: String,
+}
+
+/// What each speaker of the room does, and how that compares with a backup. Null when the speaker is on its own and no backup
+/// was compared.
+fn check_layout(s: &crate::domain::check::SpeakerLine) -> Option<CheckLayout> {
+    use crate::domain::channels::Layout;
+    let (state, places) = match &s.layout {
+        // a speaker with no map is alone in its room; its comparison with a backup is still given
+        Layout::Nothing if s.compared.is_none() => return None,
+        Layout::Nothing => ("no_map", Vec::new()),
+        Layout::Unreadable => ("map_unreadable", Vec::new()),
+        Layout::NotRead => ("layout_not_read", Vec::new()),
+        Layout::Places(p) => ("read", p.iter().map(|p| CheckPlace { job: p.job.key(), model: some(&p.model), status: p.presence.key() }).collect()),
+    };
+    let compared_with = s.compared.as_ref().map(|c| CheckCompared {
+        backup_file: some(&c.file), backup_made: some(&c.when),
+        differences: c.differences.iter().map(|d| CheckDifference { change: d.key(), job: d.jobs().0.key(), other_job: d.jobs().1.map(|j| j.key()) }).collect(),
+    });
+    Some(CheckLayout { state, speakers: places, compared_with })
+}
+
+fn not_compared(n: &crate::domain::channels::NotCompared) -> CheckNotCompared {
+    CheckNotCompared { why: n.why.key(), backup_file: some(&n.file), backup_made: some(&n.when) }
 }
 
 /// `check`: what we see of the speakers, as the report shows it. It holds the same masked values and never a
@@ -152,6 +232,8 @@ pub fn check(r: &crate::domain::check::Report) -> String {
             sub: s.pairing.sub,
             surrounds: s.pairing.surrounds,
             grouped_with: s.pairing.group.iter().map(|n| text(n)).collect(),
+            layout: check_layout(s),
+            backup_not_compared: s.not_compared.as_ref().map(not_compared),
         })
         .collect();
     let tried = r.tried.as_ref().map(|t| CheckTried { searched_from: t.sources.clone(), connections_known: t.sources_known, vpn_may_be_on: t.vpn_may_be_on, search_failed: t.search_failed, sonos_answered: t.answered });
@@ -166,7 +248,7 @@ pub fn check(r: &crate::domain::check::Report) -> String {
         };
         CheckSetup { state: s.state.key(), last_whole, changes, upnp_off_rooms, not_kept: s.not_kept.is_some() }
     });
-    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, text: r.text() })
+    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, backup_not_compared: r.not_compared.as_ref().map(not_compared), text: r.text() })
 }
 
 #[derive(Serialize)]
