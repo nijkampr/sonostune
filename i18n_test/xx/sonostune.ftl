@@ -3455,12 +3455,14 @@ check-layout-source-when = xx: your backup from { $when }
 check-layout-source-none = xx: your backup
 # { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read.
 check-backup-unreadable = xx: We did not compare your speakers with { $source }, because it could not be read. It may be damaged, or made by a newer sonostune. Make a new backup with `sonostune backup`, then run the check again.
+# { $source } says which backup it is. Said in the report when no speaker answered, so nothing was compared.
+check-backup-no-answer = xx: We did not compare your speakers with { $source }, because no speaker answered. Check that your speakers are on and on the same network as this computer, then run the check again.
 # { $source } says which backup it is. Said in the report when none of the rooms the check sees is in the backup.
 check-backup-no-rooms = xx: We did not compare your speakers with { $source }, because none of the rooms we see now is in it. Check that it is the backup of this house.
 # { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it.
 check-backup-no-layout = xx: We did not compare your speakers with { $source }, because it does not say which speaker does which job. It was made by an older sonostune. Make a new backup with `sonostune backup`, and the next check can compare.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
-layout-diff-gone = xx: { $title }: it was part of this room in the backup. It is not part of it now. If you did not take it out on purpose, add it to the room again in the Sonos app.
+layout-diff-gone = xx: { $title }: it was part of this room in the backup. It is not part of it now. Check first that it is plugged in and on. If you did not take it out on purpose, add it to the room again in the Sonos app.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
 layout-diff-added = xx: { $title }: this speaker was not part of this room in the backup.
 # { $kind } is a key the program picks: rears, pair, front or other. Keep the keys and translate only the text after them. Said when two speakers traded jobs since the backup.
@@ -4076,12 +4078,8 @@ backup-none = xx: none
 backup-line-rules = xx: Automatic rules: put back { $count } (you have { $old } now)
 # Said when the backup had automatic profiles on and they are off now. A restore never changes that switch.
 backup-rules-were-on = xx: The backup had automatic profiles on. The switch is left as it is now. Turn them on yourself if you want them.
-# { $room } is a room name. { $what } is a key the program picks: swapped, gone or other. Keep the keys and translate only the text after them. Said in the preview and after a restore when the speakers of a room do not do the same jobs as in the backup.
-backup-layout-differs = { $what ->
-    [swapped] xx: In { $room }, left and right are swapped compared with the backup.
-    [gone] xx: In { $room }, a speaker that was in the backup is not part of the room now.
-   *[other] xx: In { $room }, the speakers do not have the same jobs as in the backup.
-  } xx: A restore never changes how speakers are set up, so this stays as it is. Change it in the Sonos app if you want it back.
+# { $room } is a room name. Said in the preview and after a restore when the speakers of a room do not do the same jobs as in the backup. The differences follow, one line each.
+backup-layout-differs = xx: In { $room }, the speakers are not set up the way they were in the backup. A restore never changes how speakers are set up, so this stays as it is.
 backup-nothing-else-to-change = xx: Nothing else is put back.
 backup-line-join = xx: { $room } joins { $lead }
 backup-line-leave = xx: { $room } leaves its group and plays on its own

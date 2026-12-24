@@ -123,8 +123,8 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
         }
     }
     // a backup was given and nothing was compared with it: say why, in one line
-    let not_compared = against.filter(|_| speakers.iter().any(|s| s.control == Control::Answers) && speakers.iter().all(|s| s.compared.is_none())).and_then(|a| {
-        let why = if !in_a_backup { Why::NoRooms } else if !has_layout { Why::NoLayout } else { return None };
+    let not_compared = against.filter(|_| speakers.iter().all(|s| s.compared.is_none())).and_then(|a| {
+        let why = if !speakers.iter().any(|s| s.control == Control::Answers) { Why::NoAnswer } else if !in_a_backup { Why::NoRooms } else if !has_layout { Why::NoLayout } else { return None };
         Some(NotCompared::new(why, a.backup.created, a.offset, a.file))
     });
     // a pair works best when both halves are connected the same way: say so when they are not

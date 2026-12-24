@@ -89,7 +89,9 @@ struct CheckSpeaker {
 
 #[derive(Serialize)]
 struct CheckLayout {
-    /// "read" (`speakers` is filled in), "no_map" (the speaker is alone in its room, and only `compared_with` is given),
+    /// "read" (`speakers` is filled in; a map with one speaker in it is one place), "no_map" (the speaker gave no map of its room,
+    /// which counts as the speaker alone in it: `speakers` is empty and `compared_with` is given; with no backup the whole
+    /// `layout` is null),
     /// "map_unreadable" (the speaker gave a map we cannot read) or "layout_not_read" (the room's
     /// layout could not be read from the network just now, so nothing is known). `speakers` is empty unless "read".
     state: &'static str,
@@ -100,7 +102,8 @@ struct CheckLayout {
 
 #[derive(Serialize)]
 struct CheckPlace {
-    /// "front", "front-left", "front-right", "left-rear", "right-rear", "sub", "pair-left", "pair-right" or "unknown".
+    /// "front", "front-left", "front-right", "left-rear", "right-rear", "rears" (one unit that plays both rears), "sub",
+    /// "pair-left", "pair-right" or "unknown".
     job: &'static str,
     model: Option<String>,
     /// "answers", "silent" (the room lists it and it does not answer) or "not_listed" (the map names it, the room's layout does not).
@@ -175,7 +178,7 @@ struct Check {
     tried: Option<CheckTried>,
     /// Whether the setup is still what it was at the last check. Left out when no speaker was found.
     setup: Option<CheckSetup>,
-    /// Set when a backup was given and nothing was compared with it: `why` is `unreadable`, `no_rooms` or `no_layout`.
+    /// Set when a backup was given and nothing was compared with it: `why` is `unreadable`, `no_answer`, `no_rooms` or `no_layout`.
     backup_not_compared: Option<CheckNotCompared>,
     /// The same report as plain text, in the language of this run.
     text: String,

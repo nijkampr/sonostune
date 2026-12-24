@@ -451,14 +451,13 @@ impl SetupReport {
         self.lines_except(&[])
     }
 
-    /// The same, without the changes of these (part, room): a sub or a surround that is gone and that another line of the report
-    /// says already. A note whose changes are all said that way is left out, and `--json` keeps all of them.
-    pub fn lines_except(&self, told: &[(Part, UnitKey)]) -> Vec<String> {
+    /// The same, without the changes of these (part, gone or new, room) that another line of the report says already. A note whose changes are all said that way is left out, and `--json` keeps all of them.
+    pub fn lines_except(&self, told: &[(Part, bool, UnitKey)]) -> Vec<String> {
         let mut out = match &self.state {
             SetupState::First => vec![msg!("check-setup-first")],
             SetupState::Same => Vec::new(),
             SetupState::Changed { when, changes } => {
-                let rest: Vec<&Change> = changes.iter().filter(|c| !(c.gone && told.iter().any(|(p, k)| *p == c.part && *k == c.key))).collect();
+                let rest: Vec<&Change> = changes.iter().filter(|c| !told.iter().any(|(p, gone, k)| *p == c.part && *gone == c.gone && *k == c.key)).collect();
                 let mut lines = if rest.is_empty() { Vec::new() } else { vec![msg!("check-setup-changed", when = when.as_str())] };
                 lines.extend(rest.iter().map(|c| format!("  * {}", c.text())));
                 lines
@@ -819,19 +818,23 @@ mod tests {
             state: SetupState::Changed { when: "then".into(), changes: vec![change(Part::Sub, true, "a"), change(Part::Sub, true, "b"), change(Part::Sub, false, "a"), change(Part::Surrounds, true, "a")] },
             not_kept: None,
         };
-        let lines = |told: &[(Part, UnitKey)]| report.lines_except(told);
+        let lines = |told: &[(Part, bool, UnitKey)]| report.lines_except(told);
         assert_eq!(lines(&[]).len(), 5);
         // two rooms with one name: telling the sub of one leaves the other's, and a new sub of the same room is not "gone"
-        let rest = lines(&[(Part::Sub, key("a"))]);
+        let rest = lines(&[(Part::Sub, true, key("a"))]);
         assert_eq!(rest.len(), 4, "{rest:?}");
         assert!(rest.iter().filter(|l| l.contains("The sub of Den is gone")).count() == 1 && rest.iter().any(|l| l.contains("Den has a sub now")), "{rest:?}");
         // another part of the same room is not covered by a told sub
         assert!(rest.iter().any(|l| l.contains("The surround speakers of Den are gone")), "{rest:?}");
         // every change told: no heading either
-        let all = lines(&[(Part::Sub, key("a")), (Part::Sub, key("b")), (Part::Surrounds, key("a"))]);
+        let all = lines(&[(Part::Sub, true, key("a")), (Part::Sub, true, key("b")), (Part::Surrounds, true, key("a"))]);
         assert_eq!(all.len(), 2, "heading and the new sub are left: {all:?}");
         let only_gone = SetupReport { state: SetupState::Changed { when: "then".into(), changes: vec![change(Part::Sub, true, "a")] }, not_kept: None };
-        assert!(only_gone.lines_except(&[(Part::Sub, key("a"))]).is_empty());
-        assert_eq!(only_gone.lines_except(&[(Part::Sub, key("b"))]).len(), 2, "another room's key covers nothing");
+        // a new sub is left out only when it is told as new, and a gone one only when told as gone
+        assert_eq!(lines(&[(Part::Sub, false, key("a"))]).len(), 5 - 1, "the new sub of room a only");
+        assert!(!lines(&[(Part::Sub, false, key("a"))]).iter().any(|l| l.contains("has a sub now")));
+        assert!(only_gone.lines_except(&[(Part::Sub, false, key("a"))]).len() == 2, "told as new does not hide a gone sub");
+        assert!(only_gone.lines_except(&[(Part::Sub, true, key("a"))]).is_empty());
+        assert_eq!(only_gone.lines_except(&[(Part::Sub, true, key("b"))]).len(), 2, "another room's key covers nothing");
     }
 }

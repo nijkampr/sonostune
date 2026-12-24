@@ -401,6 +401,8 @@ impl Compared {
 pub enum Why {
     /// The file could not be read: damaged, or made by a newer sonostune.
     Unreadable,
+    /// No speaker answered, so there was nothing to compare.
+    NoAnswer,
     /// None of the rooms we see is in the backup.
     NoRooms,
     /// The rooms are there, but the backup does not say which speaker does which job (it is from an older sonostune).
@@ -412,6 +414,7 @@ impl Why {
     pub fn key(self) -> &'static str {
         match self {
             Why::Unreadable => "unreadable",
+            Why::NoAnswer => "no_answer",
             Why::NoRooms => "no_rooms",
             Why::NoLayout => "no_layout",
         }
@@ -437,25 +440,36 @@ impl NotCompared {
         let source = source(&self.file, &self.when);
         match self.why {
             Why::Unreadable => msg!("check-backup-unreadable", source = source),
+            Why::NoAnswer => msg!("check-backup-no-answer", source = source),
             Why::NoRooms => msg!("check-backup-no-rooms", source = source),
             Why::NoLayout => msg!("check-backup-no-layout", source = source),
         }
     }
 }
 
-/// Which parts of the setup note a set of differences says completely, so the note does not say them a second time. A Sub that
-/// is gone is said by its line. Surround speakers that are gone are said when the backup had them all: the left and the right
-/// rear, or the one speaker that plays both. When the backup knew only one of two, the other is told by nobody, and the note
-/// still says it.
-pub fn told_in_the_note(differences: &[Difference]) -> Vec<super::setup::Part> {
+/// Which changes of the setup note a set of differences says completely, so the note does not say them a second time, as
+/// (part, whether it is gone). A Sub that is gone is said by its line, and so is a Sub that is new when it is the only one. Surround
+/// speakers that are gone are said when the backup had them all: the left and the right rear, or the one speaker that plays
+/// both. A stereo pair that came apart is said when both its halves are in the lines (one gone or changed, and the other too).
+/// When the backup knew only one of two rears, the other is told by nobody, and the note still says it.
+pub fn told_in_the_note(differences: &[Difference]) -> Vec<(super::setup::Part, bool)> {
     use super::setup::Part;
     let gone = |job: Job| differences.contains(&Difference::Gone(job));
+    // the pair halves the backup had that are not halves now: gone, or doing another job
+    let was_half = |job: Job| gone(job) || differences.iter().any(|d| matches!(d, Difference::Changed { was, .. } if *was == job));
     let mut out = Vec::new();
     if gone(Job::Sub) {
-        out.push(Part::Sub);
+        out.push((Part::Sub, true));
+    }
+    // one Sub that is new and none that went: with another Sub gone it is a replaced Sub, and the note says something else
+    if !gone(Job::Sub) && differences.iter().filter(|d| **d == Difference::Added(Job::Sub)).count() == 1 {
+        out.push((Part::Sub, false));
     }
     if gone(Job::Rears) || (gone(Job::LeftRear) && gone(Job::RightRear)) {
-        out.push(Part::Surrounds);
+        out.push((Part::Surrounds, true));
+    }
+    if was_half(Job::PairLeft) && was_half(Job::PairRight) {
+        out.push((Part::Pair, true));
     }
     out
 }
@@ -496,19 +510,15 @@ pub fn lines(layout: &Layout, compared: Option<&Compared>) -> Vec<String> {
     out
 }
 
-/// For a restore: the one note about a room whose layout is not the one in the backup, or None when it is the same. It says
-/// nothing is changed. Swapped sides come first, then a speaker that is not part of the room, then anything else.
-pub fn restore_note(room: &str, differences: &[Difference]) -> Option<String> {
-    let what = if differences.iter().any(|d| matches!(d, Difference::Swapped(..))) {
-        "swapped"
-    } else if differences.iter().any(|d| matches!(d, Difference::Gone(_))) {
-        "gone"
-    } else if !differences.is_empty() {
-        "other"
-    } else {
-        return None;
-    };
-    Some(msg!("backup-layout-differs", room = room, what = what))
+/// For a restore: the lines about a room whose layout is not the one in the backup, or none when it is the same. The first says
+/// nothing is changed, once; the rest are the differences, in the same words as the check uses.
+pub fn restore_note(room: &str, differences: &[Difference]) -> Vec<String> {
+    if differences.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![msg!("backup-layout-differs", room = room)];
+    out.extend(differences.iter().map(|d| format!("  {}", d.text())));
+    out
 }
 
 #[cfg(test)]
@@ -631,13 +641,29 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_note_says_swapped_before_gone_before_the_rest_and_nothing_when_the_same() {
-        assert_eq!(restore_note("Den", &[]), None);
-        let swapped = restore_note("Den", &[Difference::Gone(Job::Sub), Difference::Swapped(Job::LeftRear, Job::RightRear)]).unwrap();
-        assert!(swapped.contains("left and right are swapped"), "{swapped}");
-        assert!(restore_note("Den", &[Difference::Gone(Job::Sub)]).unwrap().contains("is not part of the room now"));
-        assert!(restore_note("Den", &[Difference::Added(Job::Sub)]).unwrap().contains("do not have the same jobs"));
-        assert!(swapped.contains("never changes"), "{swapped}");
+    fn a_restore_note_says_every_difference_in_the_words_of_the_check_and_that_nothing_is_changed_once() {
+        assert!(restore_note("Den", &[]).is_empty());
+        let said = |d: &[Difference]| restore_note("Den", d);
+        // each difference on its own line, the same text the check gives
+        for d in [
+            Difference::Gone(Job::Sub),
+            Difference::Added(Job::Sub),
+            Difference::Swapped(Job::LeftRear, Job::RightRear),
+            Difference::Swapped(Job::Sub, Job::LeftRear),
+            Difference::Changed { was: Job::PairLeft, now: Job::Front(Side::Both) },
+        ] {
+            let lines = said(&[d]);
+            assert_eq!(lines.len(), 2, "{lines:?}");
+            assert!(lines[0].starts_with("In Den, the speakers are not set up the way they were in the backup.") && lines[0].contains("never changes"), "{lines:?}");
+            assert_eq!(lines[1], format!("  {}", d.text()));
+        }
+        // a swap and a missing speaker are both told, and the Sub trading with a rear is not "left and right"
+        let lines = said(&[Difference::Swapped(Job::LeftRear, Job::RightRear), Difference::Gone(Job::Sub), Difference::Swapped(Job::Sub, Job::LeftRear)]);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[1].contains("left and the right rear speaker"), "{lines:?}");
+        assert!(lines[2].starts_with("  Sub: it was part of this room"), "{lines:?}");
+        assert!(lines[3].contains("Two speakers have swapped jobs"), "{lines:?}");
+        assert_eq!(lines.iter().filter(|l| l.contains("never changes")).count(), 1, "said once");
     }
 
     #[test]
@@ -653,7 +679,6 @@ mod tests {
         assert!(says(vec![place(Job::Front(Side::Left), Presence::Answers)]), "not a plain front");
         assert!(says(vec![place(Job::Unknown, Presence::Answers)]), "a job we do not know");
         // nothing at all, and the layouts that say they are not known
-        assert!(!says(Vec::new()) || true);
         assert!(lines(&Layout::Nothing, None).is_empty());
         assert!(!lines(&Layout::Unreadable, None).is_empty() && !lines(&Layout::NotRead, None).is_empty());
     }
@@ -662,15 +687,25 @@ mod tests {
     fn only_a_sub_or_all_the_rears_the_backup_had_are_told_by_the_layout_lines() {
         use crate::domain::setup::Part;
         let gone = |jobs: &[Job]| jobs.iter().map(|j| Difference::Gone(*j)).collect::<Vec<_>>();
-        assert_eq!(told_in_the_note(&gone(&[Job::Sub])), [Part::Sub]);
-        assert_eq!(told_in_the_note(&gone(&[Job::LeftRear, Job::RightRear])), [Part::Surrounds]);
-        assert_eq!(told_in_the_note(&gone(&[Job::Rears])), [Part::Surrounds]);
-        assert_eq!(told_in_the_note(&gone(&[Job::Sub, Job::Rears])), [Part::Sub, Part::Surrounds]);
-        // one of two rears, a front, something added or changed: the note still says its part
+        assert_eq!(told_in_the_note(&gone(&[Job::Sub])), [(Part::Sub, true)]);
+        assert_eq!(told_in_the_note(&gone(&[Job::LeftRear, Job::RightRear])), [(Part::Surrounds, true)]);
+        assert_eq!(told_in_the_note(&gone(&[Job::Rears])), [(Part::Surrounds, true)]);
+        assert_eq!(told_in_the_note(&gone(&[Job::Sub, Job::Rears])), [(Part::Sub, true), (Part::Surrounds, true)]);
+        // one of two rears, a front, or one half of a pair: the note still says its part
         assert!(told_in_the_note(&gone(&[Job::LeftRear])).is_empty());
         assert!(told_in_the_note(&gone(&[Job::RightRear])).is_empty());
         assert!(told_in_the_note(&gone(&[Job::PairRight])).is_empty());
-        assert!(told_in_the_note(&[Difference::Added(Job::Sub), Difference::Changed { was: Job::Sub, now: Job::LeftRear }]).is_empty());
+        assert!(told_in_the_note(&[Difference::Changed { was: Job::PairLeft, now: Job::Front(Side::Both) }]).is_empty());
+        // a pair that came apart: each half gone, or one gone and the other alone now
+        assert_eq!(told_in_the_note(&gone(&[Job::PairLeft, Job::PairRight])), [(Part::Pair, true)]);
+        assert_eq!(told_in_the_note(&[Difference::Gone(Job::PairRight), Difference::Changed { was: Job::PairLeft, now: Job::Front(Side::Both) }]), [(Part::Pair, true)]);
+        // swapped halves are not a pair that came apart
+        assert!(told_in_the_note(&[Difference::Swapped(Job::PairLeft, Job::PairRight)]).is_empty());
+        // one new Sub is said by its line; with a Sub gone, or two new ones, the note is not covered
+        assert_eq!(told_in_the_note(&[Difference::Added(Job::Sub)]), [(Part::Sub, false)]);
+        assert!(told_in_the_note(&[Difference::Added(Job::Sub), Difference::Added(Job::Sub)]).is_empty());
+        assert_eq!(told_in_the_note(&[Difference::Added(Job::Sub), Difference::Gone(Job::Sub)]), [(Part::Sub, true)]);
+        assert!(told_in_the_note(&[Difference::Added(Job::LeftRear), Difference::Changed { was: Job::Sub, now: Job::LeftRear }]).is_empty());
     }
 
     #[test]

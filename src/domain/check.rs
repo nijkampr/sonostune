@@ -77,7 +77,7 @@ fn hidden_at(c: &[char], i: usize) -> Option<(usize, String)> {
     if let Some(len) = unit_id_len(c, i) {
         return Some((len, msg!("check-id-hidden")));
     }
-    if is_hardware_address_at(c, i) {
+    if is_hardware_address_at(c, i) && !is_date_and_time_at(c, i) {
         return Some((17, msg!("check-id-hidden")));
     }
     if is_dotted_hardware_address_at(c, i) {
@@ -110,6 +110,23 @@ fn is_hardware_address_at(c: &[char], i: usize) -> bool {
     let Some(w) = c.get(i..i + 17) else { return false };
     let sep = w[2];
     (sep == ':' || sep == '-') && (0..6).all(|k| w[k * 3].is_ascii_hexdigit() && w[k * 3 + 1].is_ascii_hexdigit() && (k == 5 || w[k * 3 + 2] == sep))
+}
+
+/// Six dashed pairs of plain digits that are the end of a date and time in a file name (`2026-12-24-10-30-45`): the pair before
+/// them is the rest of a four digit year (19 or 20, not stuck to more digits), and month, day, hour, minute and second are
+/// possible. Anything else that looks like a hardware address is one, and is hidden.
+fn is_date_and_time_at(c: &[char], i: usize) -> bool {
+    let num = |at: usize| -> Option<u32> {
+        let (a, b) = (c.get(at)?.to_digit(10)?, c.get(at + 1)?.to_digit(10)?);
+        Some(a * 10 + b)
+    };
+    let year_before = i >= 2 && matches!(num(i - 2), Some(19) | Some(20)) && !(i >= 3 && c[i - 3].is_ascii_digit());
+    if !year_before || c.get(i + 2) != Some(&'-') {
+        return false;
+    }
+    let part = |k: usize| num(i + k * 3);
+    let ok = |k: usize, lo: u32, hi: u32| part(k).is_some_and(|n| (lo..=hi).contains(&n));
+    part(0).is_some() && ok(1, 1, 12) && ok(2, 1, 31) && ok(3, 0, 23) && ok(4, 0, 59) && ok(5, 0, 59)
 }
 
 /// A run of numbers with dots between them that holds an address: four numbers up to 255 are a network address
@@ -147,9 +164,11 @@ fn ipv4_at(c: &[char], i: usize) -> Option<(usize, Option<String>)> {
 }
 
 /// An address written with dashes (`192-168-1-49`, as a file or a room can be named): four numbers up to 255 with a dash
-/// between them, not stuck to other digits. Returns how many characters it takes and the address with dots.
+/// between them that start like a home network (192-168, or 172-16 to 172-31), and that are not part of a longer run of digits
+/// and dashes. A date or a time (`2026-12-24-10-30`) is never taken for one. Returns how many characters it takes and the
+/// address with dots.
 fn dashed_ipv4_at(c: &[char], i: usize) -> Option<(usize, String)> {
-    if !c[i].is_ascii_digit() || (i > 0 && c[i - 1].is_ascii_digit()) {
+    if !c[i].is_ascii_digit() || (i > 0 && c[i - 1].is_ascii_digit()) || (i > 1 && c[i - 1] == '-' && c[i - 2].is_ascii_digit()) {
         return None;
     }
     let mut at = i;
@@ -169,7 +188,11 @@ fn dashed_ipv4_at(c: &[char], i: usize) -> Option<(usize, String)> {
         }
     }
     // a fifth number or more digits after it is not an address
-    if c.get(at).is_some_and(|ch| ch.is_ascii_digit()) {
+    if c.get(at).is_some_and(|ch| ch.is_ascii_digit()) || (c.get(at) == Some(&'-') && c.get(at + 1).is_some_and(|ch| ch.is_ascii_digit())) {
+        return None;
+    }
+    let n = |k: usize| numbers[k].parse::<u16>().unwrap_or(0);
+    if !((n(0) == 192 && n(1) == 168) || (n(0) == 172 && (16..=31).contains(&n(1)))) {
         return None;
     }
     Some((at - i, numbers.join(".")))
@@ -418,7 +441,7 @@ impl Report {
         }
         if let Some(setup) = &self.setup {
             // a Sub or a rear that the room's layout line says is gone is not said again by the setup note
-            let told: Vec<(setup::Part, setup::UnitKey)> = self.speakers.iter().flat_map(|s| s.compared.iter().flat_map(|c| channels::told_in_the_note(&c.differences)).map(|p| (p, setup::Setup::key_of(s)))).collect();
+            let told: Vec<(setup::Part, bool, setup::UnitKey)> = self.speakers.iter().flat_map(|s| s.compared.iter().flat_map(|c| channels::told_in_the_note(&c.differences)).map(|(p, gone)| (p, gone, setup::Setup::key_of(s)))).collect();
             let lines = setup.lines_except(&told);
             if !lines.is_empty() {
                 out.push(String::new());
@@ -549,6 +572,25 @@ mod tests {
         assert_eq!(scrub("1-2-3"), "1-2-3");
         assert_eq!(scrub("300-1-1-1"), "300-1-1-1");
         assert_eq!(scrub("sonostune-backup-2.txt"), "sonostune-backup-2.txt");
+        // only a home network starts an address: 192-168 and 172-16 to 172-31
+        assert_eq!(scrub("172-16-0-9"), "172.16.0.x");
+        assert_eq!(scrub("172-31-0-9"), "172.31.0.x");
+        assert_eq!(scrub("172-32-0-9"), "172-32-0-9");
+        assert_eq!(scrub("10-0-0-9"), "10-0-0-9");
+        // and not when it is part of a longer run of digits and dashes
+        assert_eq!(scrub("5-192-168-1-49"), "5-192-168-1-49");
+        assert_eq!(scrub("192-168-1-49-7"), "192-168-1-49-7");
+    }
+
+    #[test]
+    fn a_backup_named_with_a_date_and_a_time_is_left_alone_and_a_hardware_address_is_not() {
+        for name in ["sonostune-backup-2026-12-24.txt", "sonostune-backup-2026-12-24-10-30.txt", "sonostune-backup-2026-12-24-10-30-45.txt", "backup-1999-01-31-23-59-59.txt"] {
+            assert_eq!(scrub(name), name, "{name}");
+        }
+        // a hardware address is hidden, also when its digits are all decimal and could be taken for a time (when in doubt, mask)
+        for real in ["5c-aa-fd-1a-2b-3c", "00-12-34-56-78-90", "x-2026-13-24-10-30-45", "2026-12-24-10-30-61", "12-12-24-10-30-45"] {
+            assert!(scrub(real).contains("(hidden)"), "{real}: {}", scrub(real));
+        }
     }
 
     #[test]

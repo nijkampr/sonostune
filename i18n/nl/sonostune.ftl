@@ -3454,12 +3454,14 @@ check-layout-source-when = je back-up van { $when }
 check-layout-source-none = je back-up
 # { $source } says which backup it is, for example "your backup backup.txt from 2026-12-09 19:30:00". Said in the report when the backup could not be read.
 check-backup-unreadable = We hebben je speakers niet vergeleken met { $source }, want het bestand kon niet worden gelezen. Het kan beschadigd zijn, of gemaakt door een nieuwere sonostune. Maak een nieuwe back-up met `sonostune backup` en doe de controle dan opnieuw.
+# { $source } says which backup it is. Said in the report when no speaker answered, so nothing was compared.
+check-backup-no-answer = We hebben je speakers niet vergeleken met { $source }, omdat geen enkele speaker antwoordde. Kijk of je speakers aan staan en op hetzelfde netwerk zitten als deze computer en doe de controle dan opnieuw.
 # { $source } says which backup it is. Said in the report when none of the rooms the check sees is in the backup.
 check-backup-no-rooms = We hebben je speakers niet vergeleken met { $source }, want geen van de kamers die we nu zien staat erin. Kijk of het de back-up van dit huis is.
 # { $source } says which backup it is. Said in the report when the backup does not say who plays which job, because an older sonostune made it.
 check-backup-no-layout = We hebben je speakers niet vergeleken met { $source }, want er staat niet in welke speaker welke taak heeft. Het is gemaakt door een oudere sonostune. Maak een nieuwe back-up met `sonostune backup`, dan kan de volgende controle vergelijken.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
-layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
+layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Kijk eerst of hij is aangesloten en aanstaat. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
 layout-diff-added = { $title }: deze speaker hoorde in de back-up niet bij deze kamer.
 # { $kind } is a key the program picks: rears, pair, front or other. Keep the keys and translate only the text after them. Said when two speakers traded jobs since the backup.
@@ -4083,12 +4085,8 @@ backup-none = geen
 backup-line-rules = Automatische regels: { $count } terugzetten (je hebt er nu { $old })
 # Said when the backup had automatic profiles on and they are off now. A restore never changes that switch.
 backup-rules-were-on = In de back-up stonden de automatische profielen aan. De schakelaar blijft zoals hij nu staat. Zet ze zelf aan als je ze wilt.
-# { $room } is a room name. { $what } is a key the program picks: swapped, gone or other. Keep the keys and translate only the text after them. Said in the preview and after a restore when the speakers of a room do not do the same jobs as in the backup.
-backup-layout-differs = { $what ->
-    [swapped] In { $room } zijn links en rechts verwisseld ten opzichte van de back-up.
-    [gone] In { $room } hoort een speaker uit de back-up nu niet meer bij de kamer.
-   *[other] In { $room } doen de speakers niet dezelfde taken als in de back-up.
-  } Een herstel verandert nooit hoe speakers zijn ingesteld, dus dit blijft zoals het is. Pas het aan in de Sonos-app als je het terug wilt.
+# { $room } is a room name. Said in the preview and after a restore when the speakers of a room do not do the same jobs as in the backup. The differences follow, one line each.
+backup-layout-differs = In { $room } zijn de speakers niet ingesteld zoals in de back-up. Een herstel verandert nooit hoe speakers zijn ingesteld, dus dit blijft zoals het is.
 backup-nothing-else-to-change = Er wordt verder niets teruggezet.
 backup-line-join = { $room } sluit aan bij { $lead }
 backup-line-leave = { $room } verlaat zijn groep en speelt alleen
