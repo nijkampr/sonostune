@@ -221,6 +221,8 @@ class Badging(unittest.TestCase):
         text = "Signer #1 certificate DN: CN=x\nSigner #1 certificate SHA-256 digest: " + "AB" * 32 + "\n"
         self.assertEqual(rel.parse_signers(text), ["ab" * 32])
         self.assertEqual(rel.parse_signers("Verifies\n"), [])
+        self.assertEqual(rel.parse_signers(signers("AB" * 32, form="v3")), ["ab" * 32])
+        self.assertEqual(rel.parse_signers("Signer certificate SHA-256 digest: " + "ab" * 32 + "\n"), ["ab" * 32])
 
 
 class JavaSide(unittest.TestCase):
@@ -287,18 +289,31 @@ application-label:'sonostune'
 """
 
 
-def signers(*digests):
-    """What `apksigner verify --print-certs` prints, one block per signer."""
+def signers(*digests, form="v2"):
+    """What `apksigner verify --print-certs` prints, one block per signer. The two forms are the ones ApkSignerTool.java
+    (apksig) builds: "Signer #N" when the v1 or v2 scheme verified, and "Signer (minSdkVersion=..., maxSdkVersion=...)" for v3
+    and v3.1 (an APK signed with the three schemes lists the certificate once per scheme). "v3" lists each digest once under
+    the v3 name, "v3+v3.1" lists it under the v3.1 name and again under the v3 name, as the tool does."""
+    def block(name, d):
+        return (f"{name} certificate DN: CN=sonostune release\n"
+                f"{name} certificate SHA-256 digest: {d}\n"
+                f"{name} certificate SHA-1 digest: {'12' * 20}\n"
+                f"{name} certificate MD5 digest: {'34' * 16}\n"
+                f"{name} key algorithm: RSA\n"
+                f"{name} key size (bits): 4096\n"
+                f"{name} public key SHA-256 digest: {'56' * 32}\n"
+                f"{name} public key SHA-1 digest: {'78' * 20}\n")
     out = ""
     for n, d in enumerate(digests, 1):
-        out += (f"Signer #{n} certificate DN: CN=sonostune release\n"
-                f"Signer #{n} certificate SHA-256 digest: {d}\n"
-                f"Signer #{n} certificate SHA-1 digest: {'12' * 20}\n"
-                f"Signer #{n} certificate MD5 digest: {'34' * 16}\n"
-                f"Signer #{n} key algorithm: RSA\n"
-                f"Signer #{n} key size (bits): 4096\n"
-                f"Signer #{n} public key SHA-256 digest: {'56' * 32}\n"
-                f"Signer #{n} public key SHA-1 digest: {'78' * 20}\n")
+        if form == "v2":
+            out += block(f"Signer #{n}", d)
+        elif form == "v3":
+            out += block("Signer (minSdkVersion=26, maxSdkVersion=2147483647)", d)
+        elif form == "v3+v3.1":
+            out += block("Signer (minSdkVersion=33, maxSdkVersion=2147483647)", d)
+            out += block("Signer (minSdkVersion=26, maxSdkVersion=2147483647)", d)
+        else:
+            raise ValueError(form)
     return out
 
 
@@ -341,16 +356,37 @@ class Check(unittest.TestCase):
     def test_the_good_apk_passes(self):
         self.assertEqual(run_check(), [])
 
+    def test_the_good_apk_passes_in_every_format_apksigner_prints(self):
+        for form in ("v2", "v3", "v3+v3.1"):
+            self.assertEqual(run_check(signed=signers(GOOD_FP, form=form)), [], form)
+
+    def test_the_same_certificate_printed_once_per_scheme_is_one_signer(self):
+        self.assertEqual(run_check(signed=signers(GOOD_FP, form="v3+v3.1") + signers(GOOD_FP, form="v2")), [])
+
+    def test_two_different_certificates_fail_in_every_format(self):
+        for form in ("v2", "v3", "v3+v3.1"):
+            self.says(run_check(signed=signers(GOOD_FP, OTHER_FP, form=form)), "2 different signer certificates")
+
+    def test_a_wrong_certificate_fails_in_every_format(self):
+        for form in ("v2", "v3", "v3+v3.1"):
+            self.says(run_check(signed=signers(OTHER_FP, form=form)), "the one in the repo")
+
+    def test_a_source_stamp_is_not_a_signer(self):
+        stamp = signers(GOOD_FP, form="v3").replace("Signer (minSdkVersion=26, maxSdkVersion=2147483647)", "Source Stamp Signer").replace(GOOD_FP, OTHER_FP)
+        self.assertEqual(run_check(signed=signers(GOOD_FP, form="v3") + stamp), [])
+
     def test_a_certificate_that_is_not_the_one_in_the_repo_fails(self):
         problems = run_check(signed=signers(OTHER_FP))
         self.says(problems, "the one in the repo")
         self.assertEqual(len(problems), 1)
 
     def test_two_signers_fail_even_when_one_is_right(self):
-        self.says(run_check(signed=signers(GOOD_FP, OTHER_FP)), "2 signers")
+        self.says(run_check(signed=signers(GOOD_FP, OTHER_FP)), "2 different signer certificates")
 
-    def test_no_signer_listed_fails(self):
-        self.says(run_check(signed="Verifies\n"), "0 signers")
+    def test_no_signer_listed_fails_and_the_output_is_shown_to_read_the_format(self):
+        problems = run_check(signed="Verifies\nSomething new: abc\n")
+        self.says(problems, "No signer certificate was recognised")
+        self.says(problems, "Something new: abc")
 
     def test_a_signature_apksigner_refuses_fails(self):
         self.says(run_check(signed="DOES NOT VERIFY\n", signer_exit=1), "does not accept")

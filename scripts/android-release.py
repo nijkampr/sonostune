@@ -165,9 +165,17 @@ def native_problems(apk):
 
 
 def parse_signers(text):
-    """The SHA-256 digests of the certificates `apksigner verify --print-certs` lists, and whether it says the signature holds."""
-    digests = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", text, re.M)
-    return [d.lower() for d in digests]
+    """The distinct SHA-256 digests of the signer certificates `apksigner verify --print-certs` prints, in order.
+
+    ApkSignerTool.java (apksig) prints the digest as "<name> certificate SHA-256 digest: <hex>" with a name that depends on
+    the signature scheme that verified: "Signer #1" for v1 and v2, and for v3 and v3.1 "Signer (minSdkVersion=24,
+    maxSdkVersion=2147483647)" (v3.1 may add " (dev release=true)" after the number). The same certificate can be printed more
+    than once, so the distinct ones are returned. A "Source Stamp Signer" is not the app's signer and is left out."""
+    seen = []
+    for d in re.findall(r"^Signer(?: #\d+| \([^)]*\))? certificate SHA-256 digest: ([0-9a-fA-F]{64})", text, re.M):
+        if d.lower() not in seen:
+            seen.append(d.lower())
+    return seen
 
 
 # ---- the tools ---------------------------------------------------------------------------------------------------
@@ -217,8 +225,10 @@ def check(apk, package, version, fingerprint, skip_signature, tools):
             problems.append(f"apksigner does not accept the signature: {out.strip()}")
         else:
             signers = parse_signers(out)
-            if len(signers) != 1:
-                problems.append(f"The APK has {len(signers)} signers, it must have one.")
+            if not signers:
+                problems.append("No signer certificate was recognised in what apksigner printed (it is pasted here, to read the format):\n" + out.strip())
+            elif len(signers) != 1:
+                problems.append(f"The APK has {len(signers)} different signer certificates, it must have one: " + ", ".join(signers))
             elif fingerprint and signers[0] != fingerprint:
                 problems.append(f"The certificate is {signers[0]}, the one in the repo is {fingerprint}.")
             elif signers:
