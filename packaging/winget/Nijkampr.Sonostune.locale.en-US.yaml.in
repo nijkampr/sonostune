@@ -1,0 +1,24 @@
+# Made by scripts/packages.sh from a template in packaging/, for one released
+# version. Change the template, not this copy. See docs/packages.md in the
+# sonostune repository.
+PackageIdentifier: Nijkampr.Sonostune
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: Nijkampr
+PublisherUrl: https://github.com/nijkampr
+PublisherSupportUrl: https://github.com/nijkampr/sonostune/issues
+PackageName: sonostune
+PackageUrl: https://github.com/nijkampr/sonostune
+License: MIT
+LicenseUrl: https://github.com/nijkampr/sonostune/blob/v@VERSION@/LICENSE
+ShortDescription: Sonos speaker settings from your computer, and a measure of what Trueplay changed in your room.
+Description: A command line and a window for the settings the Sonos app hides, for playing files from your computer, and for measuring what Trueplay changed with your computer's microphone.
+Tags:
+  - sonos
+  - speaker
+  - audio
+  - trueplay
+  - cli
+ReleaseNotesUrl: https://github.com/nijkampr/sonostune/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.28.0

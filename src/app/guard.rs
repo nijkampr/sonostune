@@ -149,6 +149,7 @@ impl Speaker for Guarded {
     fn software(&self) -> Option<String> { self.inner.software() }
     fn input_format(&self) -> R<AudioFormat> { self.may_read()?; self.inner.input_format() }
     fn has_line_in(&self) -> Option<bool> { self.inner.has_line_in() }
+    fn battery(&self) -> crate::domain::battery::Reading { if self.may_read().is_err() { return crate::domain::battery::Reading::Unreadable; } self.inner.battery() }
     fn has_fixed_volume(&self) -> Option<bool> { self.inner.has_fixed_volume() }
     fn last_known_fixed(&self) -> Option<bool> { self.inner.last_known_fixed() }
     fn media(&self) -> R<Media> { self.may_read()?; self.inner.media() }
@@ -230,8 +231,8 @@ mod tests {
         "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "set_room_mute", "set_group_mute", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media",
         "create", "update", "destroy",
     ];
-    const READS: [&str; 22] = [
-        "player", "read", "software", "input_format", "has_line_in", "has_fixed_volume", "last_known_fixed", "media", "transport", "now_playing", "grouped_with",
+    const READS: [&str; 23] = [
+        "player", "read", "software", "input_format", "has_line_in", "battery", "has_fixed_volume", "last_known_fixed", "media", "transport", "now_playing", "grouped_with",
         "coordinator_of", "channels", "layout_rooms", "identify", "identity", "room_volume", "room_has_fixed_volume", "room_last_known_fixed", "group_volume", "sleep_timer", "browse",
     ];
 

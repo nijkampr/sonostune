@@ -462,6 +462,18 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
         };
         let broken = store.lock().unwrap().contains_key("DescFail");
         (if broken { 500 } else { 200 }, format!("<root><device><roomName>Fake Room</roomName><modelName>{model}</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
+    } else if line.starts_with("GET /status/batterystatus") {
+        // a speaker's own status page: what a test put in "Battery" (the whole body), counted in "BatteryGets" when a test set
+        // that to 0, and an empty ZPSupportInfo (what a speaker without a battery answers) otherwise
+        let mut s = store.lock().unwrap();
+        if let Some(n) = s.get("BatteryGets").and_then(|n| n.parse::<u32>().ok()) {
+            s.insert("BatteryGets".into(), (n + 1).to_string());
+        }
+        if let Some(code) = s.get("BatteryCode").and_then(|c| c.parse::<u16>().ok()) {
+            (code, String::new())
+        } else {
+            (200, s.get("Battery").cloned().unwrap_or_else(|| "<?xml version=\"1.0\" ?>\n<ZPSupportInfo></ZPSupportInfo>".into()))
+        }
     } else if line.starts_with("GET /xml/RenderingControl1.xml") {
         // the service description: the names of its actions (a test can change them), arguments and all
         let names = store.lock().unwrap().get("Actions").cloned().unwrap_or_else(|| "GetVolume,GetRoomCalibrationStatus,SetRoomCalibrationStatus".into());
@@ -1069,6 +1081,89 @@ fn the_crossover_is_only_for_a_sonos_amp_that_says_a_value_in_range() {
     let bare = Fake::start();
     bare.set("Model", "Sonos Amp");
     assert_eq!(bare.speaker().read().unwrap().crossover, None);
+}
+
+fn battery_page(level: &str, power: &str) -> String {
+    format!("<?xml version=\"1.0\" ?>\n<ZPSupportInfo><LocalBatteryStatus>\n<Data name=\"Health\">GREEN</Data>\n<Data name=\"Level\">{level}</Data>\n<Data name=\"Temperature\">NORMAL</Data>\n<Data name=\"PowerSource\">{power}</Data>\n</LocalBatteryStatus></ZPSupportInfo>")
+}
+
+#[test]
+fn a_move_shows_its_battery_and_whether_it_charges() {
+    use sonostune::domain::battery::{Battery, Power, Reading};
+    let f = Fake::start();
+    f.set("Model", "Sonos Move");
+    f.set("Battery", &battery_page("64", "BATTERY"));
+    let sp = f.speaker();
+    assert_eq!(sp.read().unwrap().battery, Reading::Level(Battery { percent: 64, power: Power::OnBattery }));
+    assert_eq!(sp.battery(), Reading::Level(Battery { percent: 64, power: Power::OnBattery }));
+    // on its charging base (a new speaker object: the answer is kept for half a minute)
+    f.set("Battery", &battery_page("65", "SONOS_CHARGING_RING"));
+    assert_eq!(f.speaker().read().unwrap().battery, Reading::Level(Battery { percent: 65, power: Power::Charging }));
+}
+
+#[test]
+fn a_speaker_without_a_battery_shows_nothing_and_is_never_asked() {
+    use sonostune::domain::battery::Reading;
+    // an Arc Ultra: the model says so, and the status page is not even asked
+    let f = Fake::start();
+    f.set("Model", "Sonos Arc Ultra");
+    f.set("BatteryGets", "0");
+    let sp = f.speaker();
+    for _ in 0..3 {
+        assert_eq!(sp.read().unwrap().battery, Reading::Absent);
+    }
+    assert_eq!(sp.battery(), Reading::Absent);
+    assert_eq!(f.get("BatteryGets"), "0", "a model that has no battery costs no extra call");
+    // a Roam that answers with the empty page of a speaker without a battery is not a fault either
+    let roam = Fake::start();
+    roam.set("Model", "Sonos Roam");
+    assert_eq!(roam.speaker().read().unwrap().battery, Reading::Absent);
+}
+
+#[test]
+fn an_answer_that_cannot_be_read_is_unreadable_not_a_failed_read_and_not_a_wrong_number() {
+    use sonostune::domain::battery::Reading;
+    for bad in [battery_page("101", "BATTERY"), battery_page("-5", "BATTERY"), battery_page("full", "BATTERY"), "<html>oops</html>".to_string(), String::new()] {
+        let f = Fake::start();
+        f.set("Model", "Sonos Roam 2");
+        f.set("Battery", &bad);
+        let st = f.speaker().read().expect("an odd battery answer never fails the read");
+        assert_eq!(st.battery, Reading::Unreadable, "{bad:?}");
+        assert_eq!(st.volume, f.speaker().read().unwrap().volume, "the rest is still read");
+    }
+    // a speaker that turns the page away (an old software version, a Move that is waking up)
+    let f = Fake::start();
+    f.set("Model", "Sonos Move");
+    f.set("BatteryCode", "404");
+    assert_eq!(f.speaker().read().unwrap().battery, Reading::Unreadable);
+}
+
+#[test]
+fn a_battery_answer_is_kept_for_a_while_so_a_window_that_polls_does_not_ask_every_time() {
+    let f = Fake::start();
+    f.set("Model", "Sonos Move 2");
+    f.set("Battery", &battery_page("50", "BATTERY"));
+    f.set("BatteryGets", "0");
+    let sp = f.speaker();
+    for _ in 0..4 {
+        sp.read().unwrap();
+    }
+    assert_eq!(f.get("BatteryGets"), "1");
+}
+
+#[test]
+fn a_kept_battery_answer_expires_and_the_next_read_asks_again() {
+    let f = Fake::start();
+    f.set("Model", "Sonos Move 2");
+    f.set("Battery", &battery_page("50", "BATTERY"));
+    f.set("BatteryGets", "0");
+    let sp = UpnpSpeaker::new(f.player()).with_battery_age(Duration::from_millis(1500));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(50));
+    f.set("Battery", &battery_page("45", "BATTERY"));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(50), "still the kept answer");
+    std::thread::sleep(Duration::from_millis(1700));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(45), "a new answer after the time is up");
+    assert_eq!(f.get("BatteryGets"), "2");
 }
 
 #[test]

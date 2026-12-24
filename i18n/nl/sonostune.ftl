@@ -2835,7 +2835,6 @@ cli-events-group-none = speelt alleen
 # { $format } is the name of an audio format.
 cli-events-format = tv-audioformaat: { $format }
 
-
 # { $what } says how one thing is when it starts, for example "volume 20".
 cli-events-initial = nu: { $what }
 
@@ -3221,6 +3220,7 @@ cli-label = { $name ->
     [album] album
     [time] tijd
     [state] status
+    [battery] batterij
     [controls] bediening
    *[art] hoes
   }
@@ -5281,7 +5281,6 @@ window-sleep-fade-now = wordt nu langzaam zachter
 # Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
 window-soft-climb-stopped = Een zachte wekker is gestopt met stijgen door een probleem in sonostune. Sluit het venster en open het opnieuw om hem weer te starten. Tot dan gaat een zachte wekker af op zijn stille beginvolume.
 
-
 # The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
 version-newer = Er is een nieuwere versie van sonostune: { $latest }. Jij hebt { $current }.
 
@@ -5973,6 +5972,31 @@ launch-cant-find-program = sonostune kon zijn eigen programmabestand niet vinden
 
 # The same, when the start itself failed. { $why } is the reason.
 launch-cant-start = sonostune kon het niet starten ({ $why }). Start het zelf vanuit een terminal.
+
+# The battery of a portable speaker (a Move or a Roam). { $percent } is a number from 0 to 100. { $power } is a fixed key: charging, on-battery or unknown. Keep the keys.
+battery-level = { $power ->
+    [charging] { $percent } procent, aan het opladen
+    [on-battery] { $percent } procent, niet aan het opladen
+   *[unknown] { $percent } procent
+  }
+
+# What is shown for the battery of a portable speaker that did not answer this time. It is not a fault: a Move that sleeps often does not answer.
+battery-unknown = nu niet bekend
+
+# A line in the check report about one speaker. { $percent } is a number from 0 to 100.
+check-battery-low = Batterij: { $percent } procent en de speaker laadt niet op. Laad hem snel op.
+
+# Added to a room in the list of rooms when it has a battery. { $words } is a whole message about the battery, such as "64 percent, charging".
+cli-room-battery = batterij: { $words }
+
+# A label on the card of a room with a battery (a Move or a Roam). { $words } is a whole message about the battery, such as "64 percent, charging".
+window-battery = batterij: { $words }
+
+# Het label op de kaart van een kamer met een lege batterij die niet oplaadt. { $words } is een hele zin over de batterij.
+window-battery-low = batterij bijna leeg: { $words }
+
+# What the pointer rests on when the battery is low and the speaker is not charging.
+window-battery-low-tip = De batterij is bijna leeg en de speaker laadt niet op. Laad hem snel op.
 
 # { $text } is what was typed after --length.
 alarm-length-unreadable = Kon "{ $text }" niet lezen als een duur. Gebruik iets als 30m, 1h of 1h30m.
