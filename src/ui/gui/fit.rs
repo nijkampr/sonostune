@@ -2669,6 +2669,178 @@ fn the_backup_question_goes() {
     assert_eq!(session_of(&mut app).restore_stopper_for_test(), stopper, "no restore was started: a yes was not taken");
 }
 
+#[test]
+fn a_restore_question_in_a_narrow_computer_window_is_the_windows_own_and_can_be_answered() {
+    in_a_copy_of_the_program("a_restore_question_in_a_narrow_computer_window_is_the_windows_own_and_can_be_answered", || the_restore_question_is_asked_once(false));
+}
+
+#[test]
+fn a_restore_question_on_a_phone_with_a_file_picker_is_on_its_page_and_can_be_answered() {
+    in_a_copy_of_the_program("a_restore_question_on_a_phone_with_a_file_picker_is_on_its_page_and_can_be_answered", || the_restore_question_is_asked_once(true));
+}
+
+/// With the phone's file picker the question is on the Backup page (the phone's words), without it in a window over the computer's, whatever the
+/// width: in both it is there once, and No drops it and Yes starts the restore.
+fn the_restore_question_is_asked_once(picker: bool) {
+    if picker {
+        crate::app::phone_backup::install(std::sync::Arc::new(crate::app::fakes::FakePhoneFiles::default()));
+    }
+    let (_ctx, mut app) = more_app(Screen::Backup);
+    let window = seen_window();
+    // a phone is 400 wide; a computer window under 600 draws the phone's layout too
+    let width = if picker { 400.0 } else { 500.0 };
+    let frame_with = |app: &mut super::App, events: Vec<egui::Event>| window.frame_in(width, 860.0, events, &mut |ui| app.draw(ui));
+    let until = Instant::now() + Duration::from_secs(30);
+    while !session_of(&mut app).has_read() {
+        assert!(Instant::now() < until, "the demo's room was not read within 30 seconds");
+        frame_with(&mut app, vec![]);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (page_yes, page_no, window_yes, window_no) = (msg!("window-phone-backup-yes"), msg!("window-phone-backup-no"), msg!("window-restore-yes"), msg!("window-restore-no"));
+    let (yes, no, other_yes) = if picker { (&page_yes, &page_no, &window_yes) } else { (&window_yes, &window_no, &page_yes) };
+    let count = |frame: &narrow::Frame, name: &str| frame.nodes.iter().filter(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name))).count();
+    let ask = |app: &mut super::App| {
+        session_of(app).pretend_question();
+        let mut frame = frame_with(app, vec![]);
+        for _ in 0..3 {
+            frame = frame_with(app, vec![]);
+        }
+        frame
+    };
+    let press = |app: &mut super::App, frame: &narrow::Frame, name: &str| {
+        let at = named_or_case(frame, name).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).unwrap_or_else(|| panic!("no {name:?}: {}", frame.text));
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            frame_with(app, events);
+        }
+        frame_with(app, vec![])
+    };
+    let stopper = session_of(&mut app).restore_stopper_for_test();
+    let frame = ask(&mut app);
+    assert!(session_of(&mut app).question_up_for_test(), "picker {picker}: the question is up");
+    assert_eq!((count(&frame, yes), count(&frame, no), count(&frame, other_yes)), (1, 1, 0), "picker {picker}: the question is there once, in its own place: {}", frame.text);
+    // No drops it and starts nothing
+    press(&mut app, &frame, no);
+    assert!(!session_of(&mut app).question_up_for_test(), "picker {picker}: No drops the question");
+    assert_eq!(session_of(&mut app).restore_stopper_for_test(), stopper, "picker {picker}: No started a restore");
+    // Yes starts the restore
+    let frame = ask(&mut app);
+    assert_eq!(count(&frame, yes), 1, "picker {picker}: asked again: {}", frame.text);
+    press(&mut app, &frame, yes);
+    assert!(!session_of(&mut app).question_up_for_test(), "picker {picker}: Yes closes the question");
+    assert_ne!(session_of(&mut app).restore_stopper_for_test(), stopper, "picker {picker}: Yes did not start the restore");
+}
+
+#[test]
+fn a_narrow_computer_window_with_no_rules_says_to_make_it_wider_and_a_wider_one_has_the_form() {
+    in_a_copy_of_the_program("a_narrow_computer_window_with_no_rules_says_to_make_it_wider_and_a_wider_one_has_the_form", || {
+        let (_ctx, mut app) = more_app(Screen::Automatic);
+        let window = seen_window();
+        let until = Instant::now() + Duration::from_secs(30);
+        let frame_at = |app: &mut super::App, width: f32| window.frame_in(width, 900.0, vec![], &mut |ui| app.draw(ui));
+        while !session_of(&mut app).has_read() {
+            assert!(Instant::now() < until, "the demo's room was not read within 30 seconds");
+            frame_at(&mut app, 500.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for language in ["en", "nl", "xx"] {
+            in_language(language, || {
+                let (computer, phone) = (msg!("window-phone-auto-none", device = "computer"), msg!("window-phone-auto-none", device = "phone"));
+                assert_ne!(computer, phone, "{language}: the words follow the device");
+                // 500 points is under the least width of the computer's layout: the page has no form, and says how to get one
+                let mut narrow = frame_at(&mut app, 500.0);
+                for _ in 0..3 {
+                    narrow = frame_at(&mut app, 500.0);
+                }
+                assert!(narrow.text.to_lowercase().contains(&computer.to_lowercase()), "{language}: {}", narrow.text);
+                assert!(!narrow.text.to_lowercase().contains(&phone.to_lowercase()), "{language}: a computer is told about a computer: {}", narrow.text);
+                assert!(!narrow.text.to_lowercase().contains(&msg!("window-auto-new-rule").to_lowercase()), "{language}: the form is there in a narrow window: {}", narrow.text);
+                // and a window of the width the line asks for has the form for a new rule
+                let mut wide = frame_at(&mut app, crate::ui::gui::phone::PHONE_MAX_WIDTH);
+                for _ in 0..3 {
+                    wide = frame_at(&mut app, crate::ui::gui::phone::PHONE_MAX_WIDTH);
+                }
+                assert!(wide.text.to_lowercase().contains(&msg!("window-auto-new-rule").to_lowercase()), "{language}: no form at the width of the least wide window: {}", wide.text);
+                assert!(!wide.text.to_lowercase().contains(&computer.to_lowercase()), "{language}: still says to make it wider: {}", wide.text);
+            });
+        }
+    });
+}
+
+#[test]
+fn replacing_the_queue_with_a_folder_asks_first_and_the_answer_no_sends_nothing() {
+    in_a_copy_of_the_program("replacing_the_queue_with_a_folder_asks_first_and_the_answer_no_sends_nothing", || {
+        let (_ctx, mut app) = more_app(Screen::Playing);
+        let window = seen_window();
+        let frame_with = |app: &mut super::App, events: Vec<egui::Event>| window.frame_in(400.0, 860.0, events, &mut |ui| app.draw(ui));
+        let until = Instant::now() + Duration::from_secs(30);
+        while !session_of(&mut app).has_read() {
+            assert!(Instant::now() < until, "the demo's room was not read within 30 seconds");
+            frame_with(&mut app, vec![]);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (title, yes, no) = (msg!("window-replace-title"), msg!("window-replace-it"), msg!("window-cancel"));
+        let settle = |app: &mut super::App| {
+            let mut frame = frame_with(app, vec![]);
+            for _ in 0..3 {
+                frame = frame_with(app, vec![]);
+            }
+            frame
+        };
+        let press = |app: &mut super::App, frame: &narrow::Frame, name: &str| {
+            let at = named_or_case(frame, name).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).unwrap_or_else(|| panic!("no {name:?}: {}", frame.text));
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                frame_with(app, events);
+            }
+            settle(app)
+        };
+        // up: the question says what goes, and nothing was said by the worker before the answer
+        session_of(&mut app).pretend_replace_question();
+        let frame = settle(&mut app);
+        assert!(named_or_case(&frame, &title).is_some() && frame.text.contains("This replaces the queue in Den (3 tracks)."), "{}", frame.text);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(session_of(&mut app).status_for_test(), None, "nothing happened while the question is up");
+        // no: the question goes and still nothing happens
+        press(&mut app, &frame, &no);
+        std::thread::sleep(Duration::from_millis(300));
+        settle(&mut app);
+        assert!(!session_of(&mut app).replace_question_up(), "No drops the question");
+        assert_eq!(session_of(&mut app).status_for_test(), None, "No sent nothing");
+        // yes: the folder goes to the worker, which answers (the folder here is not there: it says so, the speaker is not asked)
+        session_of(&mut app).pretend_replace_question();
+        let frame = settle(&mut app);
+        press(&mut app, &frame, &yes);
+        let until = Instant::now() + Duration::from_secs(10);
+        while session_of(&mut app).status_for_test().is_none() && Instant::now() < until {
+            settle(&mut app);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!session_of(&mut app).replace_question_up(), "Yes closes the question");
+        assert!(session_of(&mut app).status_for_test().is_some(), "Yes sent the folder to the worker");
+    });
+}
+
+#[test]
+fn more_offers_adding_a_folder_before_the_button_that_replaces_the_queue_and_names_it_so() {
+    in_a_copy_of_the_program("more_offers_adding_a_folder_before_the_button_that_replaces_the_queue_and_names_it_so", || {
+        let ctx = egui::Context::default();
+        let mut app = desk::demo_app(&ctx);
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let (window, points) = desk::window_for((1000.0, 1400.0, 1.0));
+                session_of(&mut app).open_tab(crate::ui::gui::desktop::Tab::More);
+                let frame = desk::draw(&window, &mut app, points, vec![]);
+                let place = |name: &str| frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(name)).map(|(r, _)| (r.top(), r.left())).unwrap_or_else(|| panic!("{language}: no {name:?}: {}", frame.text));
+                let (add, replace) = (place(&msg!("window-queue-add-folder")), place(&msg!("window-queue-folder")));
+                assert!(add.0 < replace.0 - 4.0 || ((add.0 - replace.0).abs() <= 4.0 && add.1 < replace.1), "{language}: the harmless button is first: {add:?} {replace:?}");
+                let replace_word = msg!("window-queue-folder").to_lowercase();
+                assert!(replace_word.contains(if language == "en" { "replace" } else { "vervangen" }), "{language}: the button says what it does: {replace_word}");
+            });
+        }
+    });
+}
+
 /// The control with this name, whatever the case (the page draws its buttons in capitals).
 fn named_or_case<'a>(frame: &'a narrow::Frame, name: &str) -> Option<&'a egui::accesskit::Node> {
     frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)))
@@ -3557,7 +3729,7 @@ fn the_pages_of_the_phone_have_no_scroll_bar_and_still_scroll() {
 
 mod desk {
     use super::*;
-    use crate::ui::gui::desktop::Tab;
+    use crate::ui::gui::desktop::{Place, Tab};
     use egui::accesskit::Role;
 
     /// The window sizes the computer's layout is checked at: `(width, height, text size)`. 640 wide has the player as a strip, 1000 as a column; the
@@ -3565,7 +3737,7 @@ mod desk {
     const SIZES: [(f32, f32, f32); 7] = [(1000.0, 720.0, 1.0), (640.0, 860.0, 1.0), (640.0, 560.0, 1.0), (1000.0, 560.0, 1.0), (900.0, 560.0, 1.0), (1000.0, 720.0, 2.0), (1000.0, 560.0, 2.0)];
 
     /// A window for `size`: its points, and the layout zoom that makes them.
-    fn window_for((width, height, zoom): (f32, f32, f32)) -> (narrow::Window, (f32, f32)) {
+    pub(super) fn window_for((width, height, zoom): (f32, f32, f32)) -> (narrow::Window, (f32, f32)) {
         let window = narrow::Window::sized(zoom);
         let layout = super::super::phone::layout_zoom_for(zoom);
         window.context().set_zoom_factor(layout);
@@ -3574,7 +3746,7 @@ mod desk {
     }
 
     /// The room drawn through the app, with `events` in the first frame, until it is read and the tabs are there, and then settled.
-    fn draw(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), events: Vec<egui::Event>) -> narrow::Frame {
+    pub(super) fn draw(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32), events: Vec<egui::Event>) -> narrow::Frame {
         let mut frame = window.frame_in(points.0, points.1, events, &mut |ui| app.draw(ui));
         let until = Instant::now() + Duration::from_secs(10);
         while !(session_of(app).has_read() && frame.nodes.iter().any(|n| n.role() == Role::Tab)) && Instant::now() < until {
@@ -3617,7 +3789,7 @@ mod desk {
         found
     }
 
-    fn demo_app(ctx: &egui::Context) -> super::super::App {
+    pub(super) fn demo_app(ctx: &egui::Context) -> super::super::App {
         crate::adapters::demo::enter();
         demo_app_once_read(ctx)
     }
@@ -6070,6 +6242,56 @@ mod desk {
         });
     }
 
+    /// A row the form does not offer keeps no value: a speaker with no status light, no button lock or a fixed volume has no such row, and what was
+    /// set before does not end up in the rule that is added. Rooms to bring in take no light or lock, and the value is gone when the person
+    /// goes back to a profile.
+    #[test]
+    fn a_row_of_the_new_rule_that_is_not_offered_leaves_no_value_in_the_rule_that_is_added() {
+        in_a_copy_of_the_program("desk::a_row_of_the_new_rule_that_is_not_offered_leaves_no_value_in_the_rule_that_is_added", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let store = super::super::store();
+            let (window, points) = window_for((1000.0, 1400.0, 1.0));
+            let add = super::super::theme::capitalised(&msg!("window-auto-add"));
+            let added = |app: &mut super::super::App| {
+                store.save_auto(&Default::default()).unwrap();
+                press_word(&window, app, points, &add, false);
+                store.load_auto().unwrap().rules
+            };
+            // (what the speaker lacks, the rule that comes out: light, lock, ceiling)
+            type Lacks = fn(&mut crate::domain::State);
+            type Made = (Option<bool>, Option<bool>, Option<i64>);
+            let cases: [(&str, Lacks, Made); 3] = [
+                ("no status light", |s| s.light = None, (None, Some(false), Some(30))),
+                ("no button lock", |s| s.lock = None, (Some(true), None, Some(30))),
+                ("a fixed volume", |s| s.caps.fixed_volume = true, (Some(true), Some(false), None)),
+            ];
+            for (what, lacks, (light, lock, ceiling)) in cases {
+                let ctx = egui::Context::default();
+                let mut app = demo_app(&ctx);
+                session_of(&mut app).pretend(lacks);
+                session_of(&mut app).pretend_rule_form(Some(true), Some(false), "30");
+                session_of(&mut app).open_tab(Tab::Automatic);
+                let rules = added(&mut app);
+                let got = rules.first().map(|r| (r.light, r.lock, r.ceiling));
+                assert_eq!(got, Some((light, lock, ceiling)), "{what}: {rules:?}");
+            }
+            // rooms to bring in: the form has no light or lock row, the values that were set are gone, and so is the rule's
+            session_of(&mut app).pretend_rule_form(Some(true), Some(false), "30");
+            session_of(&mut app).pretend_rule_rooms("Kitchen");
+            session_of(&mut app).open_tab(Tab::Automatic);
+            press_word(&window, &mut app, points, &msg!("window-auto-lead"), false);
+            assert_eq!(session_of(&mut app).rule_form(), (None, None, "30".to_string()), "the light and the lock are cleared when the rule brings in rooms");
+            let rules = added(&mut app);
+            assert_eq!(rules.first().map(|r| (r.light, r.lock, r.ceiling)), Some((None, None, Some(30))), "{rules:?}");
+            // and back to a profile, they do not come back
+            session_of(&mut app).pretend_rule_form(Some(true), Some(false), "30");
+            press_word(&window, &mut app, points, &msg!("window-auto-lead"), false);
+            press_word(&window, &mut app, points, &msg!("window-auto-use"), false);
+            assert_eq!(session_of(&mut app).rule_form(), (None, None, "30".to_string()), "back on a profile, nothing was kept");
+        });
+    }
+
     /// The button that finishes a form on the computer is bordered and in the window's reading type, with the first letter raised ("Add alarm"), not
     /// in mono capitals; the phone's form keeps its capitals.
     #[test]
@@ -6143,8 +6365,10 @@ mod desk {
             let mut problems = Vec::new();
             for language in ["en", "nl"] {
                 in_language(language, || {
-                    for (size, scrolls) in [((640.0, 560.0, 1.5), true), ((640.0, 560.0, 2.0), true), ((640.0, 480.0, 1.0), true), ((640.0, 560.0, 1.0), false), ((640.0, 860.0, 1.0), false), ((1000.0, 720.0, 1.0), false)] {
+                    // (a text of 1.5 or 2 grows the layout by 1.5: 1000 wide is 667 points, still a strip, where 640 wide would be the phone's layout)
+                    for (size, place, scrolls) in [((1000.0, 560.0, 1.5), Place::Strip, true), ((1000.0, 600.0, 2.0), Place::Strip, true), ((640.0, 480.0, 1.0), Place::Strip, true), ((640.0, 560.0, 1.0), Place::Strip, false), ((640.0, 860.0, 1.0), Place::Strip, false), ((1000.0, 720.0, 1.0), Place::Column, false)] {
                         let (window, points) = window_for(size);
+                        assert_eq!((super::super::phone::shell_for(points.0), super::super::desktop::place_for(points.0)), (super::super::phone::Shell::Wide, place), "{size:?} is {} points wide: the computer's layout, with its player as asked", points.0);
                         session_of(&mut app).open_tab(Tab::Sound);
                         let frame = draw(&window, &mut app, points, vec![]);
                         let row = tabs(&frame).first().and_then(|t| t.bounds()).map(|b| b.y0 as f32);

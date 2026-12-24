@@ -61,7 +61,7 @@ impl Session {
         phone_widgets::group_label(ui, &msg!("window-phone-auto-rules"));
         if self.auto_file.rules.is_empty() {
             // (the computer's window makes its rules under this list, on the same tab)
-            ui.label(prose(if phone::shell_in(ui.ctx()) != Shell::Phone { msg!("window-auto-no-rules-yet") } else if clock::may_be_late().is_some() { msg!("window-clock-none") } else { msg!("window-phone-auto-none") }));
+            ui.label(prose(if phone::shell_in(ui.ctx()) != Shell::Phone { msg!("window-auto-no-rules-yet") } else if clock::may_be_late().is_some() { msg!("window-clock-none") } else { msg!("window-phone-auto-none", device = phone_widgets::Size::device_key(ui)) }));
         }
         let caps = self.mirror.caps;
         let rules: Vec<(Rule, String, Option<String>)> = self.auto_file.rules.iter().map(|r| (r.clone(), r.says(), r.not_applicable(&caps))).collect();

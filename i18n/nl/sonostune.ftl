@@ -483,10 +483,10 @@ window-more-version = Nieuwe versie
 window-link-hint = plak een radiostream of audiolink (http:// of https://)
 window-play-link = Link afspelen
 window-play-link-tip = Speel een webradiostream of een audiolink af op deze speaker. De speaker speelt het af vanaf internet.
-window-queue-folder = Map in de wachtrij zetten
-window-queue-folder-tip = Zet alle nummers in een map in de eigen wachtrij van de speaker, zodat de Sonos-app ze toont. Vervangt de wachtrij.
 window-queue-add-folder = Map aan wachtrij toevoegen
 window-queue-add-folder-tip = Zet alle nummers in een map achteraan in de wachtrij van de speaker. Wat nu speelt, gaat door.
+window-queue-folder = Wachtrij vervangen door een map
+window-queue-folder-tip = Zet alle nummers in een map in de eigen wachtrij van de speaker, zodat de Sonos-app ze toont. De wachtrij die er nu staat verdwijnt, en als er nummers in staan, wordt eerst gevraagd of dat mag.
 window-sharing-label = je nummers delen voor de wachtrij: laat dit venster open
 window-stop-sharing = Stop met delen
 window-stop-sharing-tip = Stop met het delen van je nummers met de speaker. Wat speelt, gaat door, maar de nummers in de wachtrij worden niet afgespeeld.
@@ -574,7 +574,7 @@ window-queue-remove-question = { $track } uit de wachtrij halen?
 window-phone-queue-empty = De wachtrij is leeg.
 window-phone-queue-empty-hint = Voeg nummers toe in de Sonos-app.
 # The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
-window-queue-empty-hint-desk = Voeg nummers toe bij Meer: speel een map af of zet een map in de wachtrij. Of voeg ze toe in de Sonos-app.
+window-queue-empty-hint-desk = Voeg nummers toe bij Meer: speel een map af of voeg een map toe aan de wachtrij. Of voeg ze toe in de Sonos-app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Leest de wachtrij opnieuw van de speaker.
@@ -3665,7 +3665,7 @@ share-imported-nothing = '{ $name }' is bewaard. Deze kamer heeft geen van de in
 
 qr-too-long = Dat profiel is te lang voor een code. Stuur de tekst ervan.
 
-window-share-title = profiel delen (kopieert de tekst ervan)
+window-share-title = profiel delen (kopieert de tekst en toont een code)
 window-phone-share-title = Een profiel delen
 window-share-tip = Kopieer dit profiel als tekst die je naar iemand kunt sturen
 # { $name } is the name of a profile.
@@ -4165,6 +4165,10 @@ history-cleared = { $count ->
     [one] De geschiedenis is nu leeg. Eén onderdeel is verwijderd.
    *[other] De geschiedenis is nu leeg. { $count } onderdelen zijn verwijderd.
   }
+# Said when the history was not added to because another copy of sonostune was using it. Nothing is lost for good: the next song is kept as usual.
+history-busy-adding = Een nummer is niet aan de geschiedenis toegevoegd, omdat een andere kopie van sonostune hem op dat moment gebruikte. Je hoeft niets te doen: sonostune bewaart het volgende nummer gewoon.
+# Said when the history was not emptied because another copy of sonostune was using it. Nothing was emptied.
+history-busy-emptying = De geschiedenis is niet leeggemaakt, omdat een andere kopie van sonostune hem op dat moment gebruikte. Er is niets verwijderd. Wacht even en probeer het opnieuw.
 # { $query } is the words the person looked for.
 history-no-match = Niets in de geschiedenis past bij "{ $query }". Probeer minder woorden, of laat de woorden weg om alles te zien.
 # { $command } is a command to type.
@@ -5430,8 +5434,13 @@ window-phone-auto-rules = regels
 # The automatic profiles tab of the computer's window when there are no rules yet. The form for a new rule is under the list.
 window-auto-no-rules-yet = Nog geen regels. Kies bij nieuwe regel waar je naar luistert en een profiel, en druk op regel toevoegen.
 
-# The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
-window-phone-auto-none = Nog geen regels. Regels voor de tv en voor muziek maak je in het venster op een computer.
+# The automatic profiles page on the phone when there are no rules and this device can't make clock rules. On a computer this is a window narrower than the form needs.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-auto-none = { $device ->
+    [computer] Nog geen regels. Maak het venster breder om een regel voor de tv of voor muziek toe te voegen.
+    [tablet] Nog geen regels. Maak het venster breder om een regel voor de tv of voor muziek toe te voegen.
+   *[phone] Nog geen regels. Regels voor de tv en voor muziek maak je in het venster op een computer.
+}
 
 # A rule of the automatic profiles that this speaker can never fire. { $rule } is the rule in words.
 window-phone-auto-rule-never = { $rule } (wordt nooit uitgevoerd)

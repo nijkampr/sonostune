@@ -196,6 +196,23 @@ enum Cmd {
     Ceiling(Option<i64>),
 }
 
+/// The two folder buttons of the More tab and what each one sends once a folder is picked: adding puts the folder at the end of the queue,
+/// replacing empties the queue first (and asks, if it has songs, before anything is sent to the speaker). `pick` is the file picker.
+#[cfg(not(target_os = "android"))]
+fn folder_buttons(ui: &mut egui::Ui, pick: &mut dyn FnMut() -> Option<PathBuf>) -> Option<Cmd> {
+    let mut sends = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 20.0;
+        if super::phone_widgets::text_action(ui, &msg!("window-queue-add-folder")).on_hover_text(msg!("window-queue-add-folder-tip")).clicked() {
+            sends = pick().map(|path| Cmd::Queue(path, Mode::Add, false));
+        }
+        if super::phone_widgets::text_action(ui, &msg!("window-queue-folder")).on_hover_text(msg!("window-queue-folder-tip")).clicked() {
+            sends = pick().map(|path| Cmd::Queue(path, Mode::Replace, false));
+        }
+    });
+    sends
+}
+
 /// Pause or resume every room of the house from the window: the use case over the rooms found now, said in one line.
 fn everywhere(sp: &dyn Device, which: pause_all::Which) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     // the demo has one room and no network: nothing to pause everywhere
@@ -1791,6 +1808,18 @@ impl Session {
         self.nav.screen()
     }
 
+    /// The question before the queue is replaced with a folder is up, as the worker asks it when the queue has songs (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_replace_question(&mut self) {
+        self.asking = Some(QueueAsk { path: PathBuf::from("/no/such/folder"), notice: "This replaces the queue in Den (3 tracks).".into() });
+    }
+
+    /// Is the question before the queue is replaced up (tests)?
+    #[cfg(test)]
+    pub(super) fn replace_question_up(&self) -> bool {
+        self.asking.is_some()
+    }
+
     /// A question from another app's session is up (tests).
     #[cfg(test)]
     pub(super) fn pretend_asking(&mut self) {
@@ -1938,6 +1967,12 @@ impl Session {
         self.auto_light = light;
         self.auto_lock = lock;
         self.auto_ceiling = ceiling.to_string();
+    }
+
+    /// The rooms typed in the form for a new rule (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_rule_rooms(&mut self, rooms: &str) {
+        self.auto_rooms = rooms.to_string();
     }
 
     /// The form's values as they are now (tests).
@@ -5079,19 +5114,9 @@ impl Session {
             });
             // folders are picked with the file picker, which a phone does not have yet
             #[cfg(not(target_os = "android"))]
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 20.0;
-                if text_action(ui, &msg!("window-queue-folder")).on_hover_text(msg!("window-queue-folder-tip")).clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.send(Cmd::Queue(path, Mode::Replace, false));
-                    }
-                }
-                if text_action(ui, &msg!("window-queue-add-folder")).on_hover_text(msg!("window-queue-add-folder-tip")).clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.send(Cmd::Queue(path, Mode::Add, false));
-                    }
-                }
-            });
+            if let Some(cmd) = folder_buttons(ui, &mut || rfd::FileDialog::new().pick_folder()) {
+                self.send(cmd);
+            }
             if self.sharing.load(Ordering::SeqCst) > 0 {
                 ui.add_space(6.0);
                 ui.label(prose(msg!("window-sharing-label")));
@@ -5358,10 +5383,10 @@ enum AutoWhat {
     Nothing,
 }
 
-/// What an automatic profile rule listens to.
 /// The key of the fold "More options" in the form for a new rule.
 const AUTO_MORE: &str = "automatic-more";
 
+/// What an automatic profile rule listens to.
 fn trigger_label(t: Trigger) -> String {
     match t {
         Trigger::Tv => msg!("window-trigger-tv"),
@@ -5810,6 +5835,55 @@ mod tests {
         assert_eq!(taps(false, true, false), vec![Some("pause"), Some("resume")], "each sends its own command");
         assert_eq!(taps(true, true, false), Vec::<Option<&str>>::new(), "the demo has one room");
         assert!(taps(false, true, true).iter().all(|s| s.is_none()), "nothing is sent while the speaker is busy");
+    }
+
+    /// The two folder buttons on More: the one that adds sends `Mode::Add` and the one that replaces sends `Mode::Replace`, each with the folder the
+    /// picker gave and no "already agreed" flag (so a queue with songs in it is asked about first), and neither sends a thing when the picker is
+    /// closed without a folder. Swapping them would cost somebody their queue.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn the_folder_button_that_adds_sends_add_and_the_one_that_replaces_sends_replace() {
+        use super::super::phone::narrow;
+        use crate::i18n::tests::in_language;
+        #[derive(Debug, PartialEq)]
+        enum Sent {
+            Nothing,
+            Add(PathBuf),
+            Replace(PathBuf),
+            Other,
+        }
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let window = narrow::Window::new();
+                window.context().enable_accesskit();
+                let folder = std::cell::RefCell::new(Some(PathBuf::from("/no/such/folder")));
+                let sent = std::cell::RefCell::new(Sent::Nothing);
+                let mut draw = |ui: &mut egui::Ui| {
+                    if let Some(cmd) = super::folder_buttons(ui, &mut || folder.borrow().clone()) {
+                        *sent.borrow_mut() = match cmd {
+                            Cmd::Queue(p, Mode::Add, false) => Sent::Add(p),
+                            Cmd::Queue(p, Mode::Replace, false) => Sent::Replace(p),
+                            _ => Sent::Other,
+                        };
+                    }
+                };
+                let frame = window.frame(vec![], &mut draw);
+                let spot = |name: String| frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&name)).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("{language}: no {name:?}: {}", frame.text));
+                let (add, replace) = (spot(msg!("window-queue-add-folder")), spot(msg!("window-queue-folder")));
+                assert_ne!(add, replace);
+                window.tap(add, &mut draw);
+                assert_eq!(*sent.borrow(), Sent::Add("/no/such/folder".into()), "{language}: the adding button");
+                *sent.borrow_mut() = Sent::Nothing;
+                window.tap(replace, &mut draw);
+                assert_eq!(*sent.borrow(), Sent::Replace("/no/such/folder".into()), "{language}: the replacing button");
+                // a picker that is closed without a folder sends nothing, from either button
+                *sent.borrow_mut() = Sent::Nothing;
+                *folder.borrow_mut() = None;
+                window.tap(add, &mut draw);
+                window.tap(replace, &mut draw);
+                assert_eq!(*sent.borrow(), Sent::Nothing, "{language}: no folder, nothing sent");
+            });
+        }
     }
 
     /// A slider, two step buttons and a profile button, as the volume and profile sections draw them: what a tap

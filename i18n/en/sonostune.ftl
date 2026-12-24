@@ -484,10 +484,10 @@ window-more-version = New version
 window-link-hint = paste a radio stream or audio link (http:// or https://)
 window-play-link = Play link
 window-play-link-tip = Play a web radio stream or an audio link on this speaker. The speaker plays it from the internet.
-window-queue-folder = Queue a folder
-window-queue-folder-tip = Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.
 window-queue-add-folder = Add a folder to the queue
 window-queue-add-folder-tip = Put every song in a folder at the end of the speaker's queue. What plays now carries on.
+window-queue-folder = Replace the queue with a folder
+window-queue-folder-tip = Put every song in a folder in the speaker's own queue, so the Sonos app shows them. The queue that is there now goes, and you are asked first when it has songs in it.
 window-sharing-label = sharing your songs for the queue: keep this window open
 window-stop-sharing = Stop sharing
 window-stop-sharing-tip = Stop sharing your songs with the speaker. What plays carries on, but the songs in the queue won't play.
@@ -575,7 +575,7 @@ window-queue-remove-question = Take { $track } out of the queue?
 window-phone-queue-empty = The queue is empty.
 window-phone-queue-empty-hint = Add songs in the Sonos app.
 # The empty queue on the computer's Queue tab: where to add songs. More is the last tab.
-window-queue-empty-hint-desk = Add songs from More: play a folder or queue a folder. Or add them in the Sonos app.
+window-queue-empty-hint-desk = Add songs from More: play a folder or add a folder to the queue. Or add them in the Sonos app.
 # { $place } is the place of the track in the queue. { $track } is the title and artist.
 window-queue-row = { $place }  { $track }
 window-queue-reload-tip = Reads the queue from the speaker again.
@@ -4162,6 +4162,10 @@ history-cleared = { $count ->
     [one] The history is empty now. One entry was removed.
    *[other] The history is empty now. { $count } entries were removed.
   }
+# Said when the history was not added to because another copy of sonostune was using it. Nothing is lost for good: the next song is kept as usual.
+history-busy-adding = A song was not added to the history, because another copy of sonostune was using it just then. You don't need to do anything: sonostune keeps the next song as usual.
+# Said when the history was not emptied because another copy of sonostune was using it. Nothing was emptied.
+history-busy-emptying = The history was not emptied, because another copy of sonostune was using it just then. Nothing was removed. Wait a moment and try again.
 # { $query } is the words the person looked for.
 history-no-match = Nothing in the history matches "{ $query }". Try fewer words, or leave the words out to see everything.
 # { $command } is a command to type.
@@ -5353,8 +5357,13 @@ window-phone-auto-rules = rules
 # The automatic profiles tab of the computer's window when there are no rules yet. The form for a new rule is under the list.
 window-auto-no-rules-yet = No rules yet. Pick what to listen to and a profile under new rule, and press add rule.
 
-# The automatic profiles page on the phone when there are no rules and this device can't make clock rules.
-window-phone-auto-none = No rules yet. Rules for the TV and for music are made in the window on a computer.
+# The automatic profiles page on the phone when there are no rules and this device can't make clock rules. On a computer this is a window narrower than the form needs.
+# { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
+window-phone-auto-none = { $device ->
+    [computer] No rules yet. To add a rule for the TV or for music, make the window wider.
+    [tablet] No rules yet. To add a rule for the TV or for music, make the window wider.
+   *[phone] No rules yet. Rules for the TV and for music are made in the window on a computer.
+}
 
 # A rule of the automatic profiles that this speaker can never fire. { $rule } is the rule in words.
 window-phone-auto-rule-never = { $rule } (never fires)

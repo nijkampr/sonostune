@@ -58,7 +58,7 @@ impl Recorder {
                 return Ok(false);
             }
         }
-        store.append_history(&entry)?;
+        store.append_history(&entry).map_err(|e| HistoryBusy::instead(e, false))?;
         self.last.insert(entry.room.clone(), entry);
         Ok(true)
     }
@@ -76,6 +76,33 @@ impl Recorder {
     }
 }
 
+/// The history stayed in use by another sonostune: it was not added to or emptied. Its text is whole sentences that say what to do.
+/// Told apart by type; the store's own [ListBusy] is what it starts from.
+#[derive(Debug)]
+pub struct HistoryBusy {
+    /// It was an emptying that did not happen, not an adding.
+    pub emptying: bool,
+}
+
+impl std::fmt::Display for HistoryBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&if self.emptying { msg!("history-busy-emptying") } else { msg!("history-busy-adding") })
+    }
+}
+
+impl std::error::Error for HistoryBusy {}
+
+impl HistoryBusy {
+    /// A busy list becomes this, with its own text; any other failure stays as it was.
+    fn instead(e: Box<dyn std::error::Error + Send + Sync>, emptying: bool) -> Box<dyn std::error::Error + Send + Sync> {
+        if e.downcast_ref::<super::ports::ListBusy>().is_some() {
+            Box::new(HistoryBusy { emptying })
+        } else {
+            e
+        }
+    }
+}
+
 /// The same room, source and words, whenever it was.
 fn same_song(a: &Entry, b: &Entry) -> bool {
     (&a.room, &a.source, &a.title, &a.artist, &a.album) == (&b.room, &b.source, &b.title, &b.artist, &b.album)
@@ -89,7 +116,7 @@ pub fn switch(store: &dyn Store, on: bool) -> R<String> {
 
 /// Empty the history. It stays on or off as it was.
 pub fn clear(store: &dyn Store) -> R<String> {
-    let count = store.clear_history()?;
+    let count = store.clear_history().map_err(|e| HistoryBusy::instead(e, true))?;
     Ok(msg!("history-cleared", count = count))
 }
 
@@ -377,5 +404,53 @@ mod tests {
         let (csv, n) = export_text(&on).unwrap();
         assert_eq!(n, 1);
         assert!(csv.starts_with("\u{feff}time,room,source,title,artist,album\r\n") && csv.contains("Den,queue,One,Band"));
+    }
+
+    /// Both ways of changing the history with another copy holding it: whole sentences of their own, told apart by type, and the
+    /// store's raw "list busy" fragment never reaches a person. The errors are made once (each waits for the lock) and read in two languages.
+    #[test]
+    fn a_history_in_use_by_another_copy_says_whole_sentences_that_tell_what_to_do() {
+        use crate::adapters::store::FileStore;
+        use crate::app::ports::{ListBusy, LockOutcome};
+        let dir = std::env::temp_dir().join(format!("sonostune-history-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = FileStore::at(&dir);
+        store.set_history_enabled(true).unwrap();
+        let mut rec = Recorder::new();
+        assert!(rec.observe(&store, "Den", &song("One"), 1).unwrap());
+        let held = match store.lock_raw("history").unwrap() {
+            LockOutcome::Got(g) => g,
+            _ => panic!("the lock is free"),
+        };
+        let adding = rec.observe(&store, "Den", &song("Two"), 2).unwrap_err();
+        let emptying = clear(&store).unwrap_err();
+        drop(held);
+        assert!(adding.downcast_ref::<HistoryBusy>().is_some_and(|b| !b.emptying), "told apart by type: {adding}");
+        assert!(emptying.downcast_ref::<HistoryBusy>().is_some_and(|b| b.emptying), "told apart by type: {emptying}");
+        assert!(adding.downcast_ref::<ListBusy>().is_none() && emptying.downcast_ref::<ListBusy>().is_none());
+        let fragment = ListBusy.to_string();
+        for (adding, emptying) in [(adding.to_string(), emptying.to_string()), crate::i18n::tests::in_language("xx", || (adding.to_string(), emptying.to_string()))] {
+            for said in [&adding, &emptying] {
+                assert!(!said.contains(&fragment) && said.trim_end().ends_with('.'), "{said}");
+            }
+            assert!(adding.contains("A song was not added to the history") && adding.contains("next song"), "{adding}");
+            assert!(emptying.contains("not emptied") && emptying.contains("Nothing was removed") && emptying.contains("Wait a moment and try again."), "{emptying}");
+        }
+        assert!(crate::i18n::tests::in_language("xx", || adding.to_string()).starts_with("xx: "));
+        assert!(crate::i18n::tests::in_language("xx", || emptying.to_string()).starts_with("xx: "));
+        // "tries again by itself" is true: the song that failed is not remembered as kept, so the next look keeps it
+        assert!(rec.observe(&store, "Den", &song("Two"), 3).unwrap());
+        assert_eq!(store.load_history().unwrap().len(), 2);
+        // and nothing was emptied while it was in use
+        assert!(clear(&store).unwrap().contains('2'));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failure_that_is_not_a_busy_list_keeps_its_own_words() {
+        let s = on();
+        s.fail_history_appends.store(true, Ordering::SeqCst);
+        let e = Recorder::new().observe(&s, "Den", &song("One"), 1).unwrap_err();
+        assert!(e.downcast_ref::<HistoryBusy>().is_none() && e.to_string().contains("can't save history.txt"), "{e}");
     }
 }
