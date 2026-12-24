@@ -831,6 +831,44 @@ for page in "language|language" "check my system|check" "say something|say"; do
   [ "$screen" = say ] && { wait_for 60 "the say page shows its button" seek_far look "say it"; }
   back_once "$screen" more
 done
+# Measure the room is behind Expert settings (#269), which is off on a fresh install. First the row is shown not to be there, then the switch
+# is turned on the way a person does it (a tap on the switch of More, which the screen reader names "Expert settings" and gives a checked
+# state), the row shows, and the page goes on. The choice is kept in the app's folder: step 9 checks it survived the app ending.
+# switch_is <on|off>: the switch of More is in view (scrolling to it) and the tree says it is on or off
+switch_is() {
+  seek_far look "expert settings*" || return 1
+  ui_dump "$OUT/ui.xml" || return 1
+  [ "$($UI state "$OUT/ui.xml" "$PKG" "expert settings*")" = "$1" ]
+}
+# row_is_missing <word>...: the page of More has no control with one of these names. The tree lists only what is in view and the first control past
+# the edge, so one look proves nothing: the page is swiped to its start and then to its end, and the word is looked for at every stop. The
+# switch must be seen on the way, so it is More that was swept.
+row_is_missing() {
+  seen=no; phase=up; prev=""
+  for _ in $(seq 1 40); do
+    [ -n "${HELPER_UNTIL:-}" ] && [ "$SECONDS" -ge "$HELPER_UNTIL" ] && return 1
+    ui_dump "$OUT/ui.xml" || return 1
+    code=0; $UI present "$OUT/ui.xml" "$PKG" "$@" || code=$?
+    [ "$code" -eq 1 ] || return 1
+    code=0; $UI present "$OUT/ui.xml" "$PKG" "expert settings*" || code=$?
+    [ "$code" -eq 0 ] && seen=yes
+    now=$(cksum < "$OUT/ui.xml")
+    if [ "$now" = "$prev" ]; then
+      [ "$phase" = down ] && { [ "$seen" = yes ]; return; }
+      phase=down; prev=""
+    else
+      prev=$now
+    fi
+    swipe_page "$phase"
+    sleep 1
+  done
+  return 1
+}
+wait_for 60 "Expert settings on More is off on a fresh install" switch_is off
+wait_for 90 "the Measure the room row is not on More with Expert settings off" row_is_missing "measure the room"
+wait_for 60 "the Expert settings switch is tapped" seek_far "expert settings*"
+wait_for 60 "Expert settings says it is on" switch_is on
+wait_for 60 "the Measure the room row of More is there with Expert settings on" seek_far look "measure the room"
 wait_for 60 "the Measure the room row of More is tapped" seek_far "measure the room"
 wait_for 60 "the measure screen is up (its heading)" on_screen measure
 wait_for 60 "the measure page shows its Seats row" seek_far look "seats"
@@ -1209,6 +1247,10 @@ adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did n
 sleep 10
 tap_id permission_allow_button || echo "no notification question on the screen"
 sleep 3
+# the choice made in step 6c was written to the app's folder: it holds after the app's processes ended and the window started again
+wait_for 60 "the More place of the bar is tapped after the restart" tap_bar more
+wait_for 60 "the More screen is up after the restart" on_screen more
+wait_for 60 "Expert settings is still on after the app ended and started again" switch_is on
 # single top: the window may still be open from step 6, and then the ask reaches it as a new intent instead of making a second window
 adb shell am start --activity-single-top -n "$PKG/nl.itsrene.tune.MainActivity" --ez ask_mic true || fail "the app did not start for the microphone check"
 wait_for 60 "the microphone question was asked" mic_said 'microphone: asking'

@@ -6718,8 +6718,11 @@ mod desk {
                             session_of(&mut app).open_screen(screen);
                             // (the empty queue is the one that has a hint)
                             session_of(&mut app).pretend_looks(if screen == Screen::Queue { &["empty"] } else { &[] });
-                            draw(&window, &mut app, points, vec![]);
-                            let frame = draw(&window, &mut app, points, vec![]);
+                            // (the queue is read on a thread of its own: wait for the empty queue, or the hint is never looked at)
+                            let frame = if screen == Screen::Queue { draw_until_the_queue_is_empty(&window, &mut app, points) } else {
+                                draw(&window, &mut app, points, vec![]);
+                                draw(&window, &mut app, points, vec![])
+                            };
                             for word in banned(language) {
                                 if says(&frame, word) {
                                     problems.push(format!("{language} {layout} {screen:?}: names {word:?}: {}", frame.text.replace('\n', " | ")));
@@ -6746,8 +6749,7 @@ mod desk {
                         let mut app = app_with_switch(&ctx, on);
                         session_of(&mut app).open_tab(Tab::Queue);
                         session_of(&mut app).pretend_looks(&["empty"]);
-                        draw(&window, &mut app, points, vec![]);
-                        let frame = draw(&window, &mut app, points, vec![]);
+                        let frame = draw_until_the_queue_is_empty(&window, &mut app, points);
                         let want = msg!("window-queue-empty-hint-desk", expert = super::super::expert::key(on));
                         assert!(says(&frame, &want), "{language} switch {on}: {want:?} not in {}", frame.text.replace('\n', " | "));
                         let other = msg!("window-queue-empty-hint-desk", expert = super::super::expert::key(!on));
@@ -6756,6 +6758,22 @@ mod desk {
                 });
             }
         });
+    }
+
+    /// Draw until the empty queue is on the screen, the state the hint is in. The queue is read on a thread of its own: a fixed number of
+    /// draws is over before a slow read is, and the frame then says "reading the queue" and says nothing about the hint. Waits for the
+    /// window to show it (up to 30 seconds) and fails when it never does, so a test cannot pass by looking at a page that is not there yet.
+    fn draw_until_the_queue_is_empty(window: &narrow::Window, app: &mut super::super::App, points: (f32, f32)) -> narrow::Frame {
+        let until = Instant::now() + Duration::from_secs(30);
+        let title = msg!("window-phone-queue-empty").to_lowercase();
+        loop {
+            let frame = draw(window, app, points, vec![]);
+            if frame.text.to_lowercase().contains(&title) {
+                return frame;
+            }
+            assert!(Instant::now() < until, "the empty queue was never drawn (read: {}): {}", session_of(app).queue_read(), frame.text.replace('\n', " | "));
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn open_sound(app: &mut super::super::App, layout: &str) {

@@ -2231,6 +2231,12 @@ impl Session {
         self.state.is_some()
     }
 
+    /// Has the queue been read (or said why it can't be)? It is read on a thread of its own, after the room is.
+    #[cfg(test)]
+    pub(super) fn queue_read(&self) -> bool {
+        self.queue_panel.has_read()
+    }
+
     pub fn measuring(&self) -> bool {
         #[cfg(feature = "measure")]
         return self.room.running() || self.blind.running();
