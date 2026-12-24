@@ -95,3 +95,20 @@ Some speakers have a line-in, a socket for a cable (a Five or a Port, for exampl
 **The whole group follows.** When the room leads a group, everyone in the group plays the line-in. A room that only plays along can't switch by itself, and sonostune says which room to switch from.
 
 Switching is what you asked for, so it is not put back afterwards. If the room switches but can't start, sonostune puts it back on what it played before, plays again when it was playing, and says what it did. A room that played its queue goes back to the same track, also when it was paused or stopped, and a paused room stays quiet. A speaker that answers slowly may still have switched, and the message says so. If even that fails, it says so and tells you to choose the source in the Sonos app. A speaker without a line-in says so and changes nothing, and a room you name with `--from` must have one too. A line-in can't be paused, and its sound can't move to another room. `auto add line-in ...` (see [Rules, timers and alarms](rules-and-timers.md)) still works as a rule.
+
+## The battery of a Move or a Roam
+
+A Sonos Move or Roam has a battery. sonostune shows how full it is and whether it charges:
+
+- `sonostune status` has a **battery** line, for example `64 percent, charging`.
+- `sonostune rooms` and `rooms --json` show it next to each room that has one. See [Scripts](scripts.md) for the `battery` field.
+- The window shows it on the player, next to Trueplay, on the computer and on the phone.
+- `sonostune check` says so when the battery is under 20 percent and the speaker is not charging, so you can charge it in time.
+
+A speaker without a battery shows nothing, and is never asked for one. A Move or a Roam that sleeps or is switched off is a normal state, not a fault. The line then reads "not known right now". If sonostune can't find out which model it is either, it shows no battery line, or the room is not in the list at all.
+
+**Where it comes from.** The speaker's own status page, `/status/batterystatus`. It lists `Level` and `PowerSource`, and only those two are read. SoCo's `get_battery_info` and Home Assistant's Sonos integration read the same page. A speaker without a battery answers it with an empty page, so only a speaker whose model is a Move or a Roam is asked: in a home without batteries `status` costs no extra call. `rooms` reads each room's description once to learn its model. The answer is kept for 30 seconds, so the window does not ask on every refresh. A level above 100, a negative one or one that is not a number is not shown as a level. A power source we do not know shows the level and says nothing about charging.
+
+**A stereo pair of two portables** shows the battery of the main speaker only, the one the room is named after. The other speaker of the pair has a battery of its own, and we do not ask for it.
+
+**Not tried on a real Move or Roam yet.** It is built against the page as SoCo and Home Assistant describe it and tested with a fake speaker. On Sonos S1 software the page may not exist; the line then reads "not known right now".

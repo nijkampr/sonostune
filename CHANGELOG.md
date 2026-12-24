@@ -12,6 +12,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **On GNOME the tray needs an extension.** Without one, `sonostune tray` says so and what to install. The other Linux desktops need nothing.
 - Not in this part: media keys and starting at sign-in.
 
+### Battery
+
+- **A Move or a Roam shows its battery.** `sonostune status` and `sonostune rooms` say how full it is and whether it charges, `--json` has a `battery` field (only for a speaker that has one), the window shows it next to Trueplay on the computer and the phone, and `sonostune check` says when it is under 20 percent and not charging. A speaker without a battery shows nothing. A Move that sleeps shows "not known right now" or no battery at all, never an error. For a stereo pair, the main speaker's battery is shown. **Built and tested with a fake speaker, not tried on a real Move or Roam yet.** More in [Rooms](docs/rooms.md#the-battery-of-a-move-or-a-roam).
+
 ### Scenes
 
 - **A scene is one name for a way the house sounds.** `sonostune scene save Dinner` keeps the group of this room and each room's volume. Add `--profile Music` (or `--sound`, which keeps this room's sound as a profile) and `--favourite Jazz`. `scene run Dinner` groups the rooms, sets the volumes and the sound, and starts the favourite. `scene`, `scene show`, `scene run --dry-run` and `scene remove` (asks first) do the rest, with `--json` and tab completion for the names. Everything stays on this computer.

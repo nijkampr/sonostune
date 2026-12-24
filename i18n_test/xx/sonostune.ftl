@@ -2834,7 +2834,6 @@ cli-events-group-none = xx: plays on its own
 # { $format } is the name of an audio format.
 cli-events-format = xx: TV audio format: { $format }
 
-
 # { $what } says how one thing is when it starts, for example "volume 20".
 cli-events-initial = xx: now: { $what }
 
@@ -3223,6 +3222,7 @@ cli-label = { $name ->
     [album] xx: album
     [time] xx: time
     [state] xx: state
+    [battery] xx: battery
     [controls] xx: controls
    *[art] xx: art
   }
@@ -5227,7 +5227,6 @@ window-sleep-fade-now = xx: fading out now
 # Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
 window-soft-climb-stopped = xx: A soft alarm stopped climbing because of a problem inside sonostune. Close and open the window again to start it. Until then a soft alarm rings at its quiet start volume.
 
-
 # The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
 version-newer = xx: A newer version of sonostune is out: { $latest }. You have { $current }.
 # Said when this is the newest version. { $current } is the version, like 0.4.0.
@@ -5892,6 +5891,31 @@ launch-cant-find-program = xx: sonostune could not find its own program file ({ 
 
 # The same, when the start itself failed. { $why } is the reason.
 launch-cant-start = xx: sonostune could not start it ({ $why }). Start it yourself from a terminal.
+
+# The battery of a portable speaker (a Move or a Roam). { $percent } is a number from 0 to 100. { $power } is a fixed key: charging, on-battery or unknown. Keep the keys.
+battery-level = { $power ->
+    [charging] xx: { $percent } percent, charging
+    [on-battery] xx: { $percent } percent, not charging
+   *[unknown] xx: { $percent } percent
+  }
+
+# What is shown for the battery of a portable speaker that did not answer this time. It is not a fault: a Move that sleeps often does not answer.
+battery-unknown = xx: not known right now
+
+# A line in the check report about one speaker. { $percent } is a number from 0 to 100.
+check-battery-low = xx: Battery: { $percent } percent and not charging. Charge it soon.
+
+# Added to a room in the list of rooms when it has a battery. { $words } is a whole message about the battery, such as "64 percent, charging".
+cli-room-battery = xx: battery: { $words }
+
+# A label on the card of a room with a battery (a Move or a Roam). { $words } is a whole message about the battery, such as "64 percent, charging".
+window-battery = xx: battery: { $words }
+
+# The label on a low battery (made-up language).
+window-battery-low = xx: battery low: { $words }
+
+# What the pointer rests on when the battery is low and the speaker is not charging.
+window-battery-low-tip = xx: The battery is low and the speaker is not charging. Charge it soon.
 
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-scenes-cant-read = xx: can't read { $file } ({ $why }). Your scenes are not used until it can be read. Delete that file, then save the scenes again.

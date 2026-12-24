@@ -357,6 +357,19 @@ fn saved_with(store: &crate::app::fakes::MemStore, when: u64, software: &str, ro
     saved_as(store, when, 0.0, software, room);
 }
 
+#[test]
+fn status_shows_a_battery_only_for_a_speaker_that_has_one() {
+    use crate::domain::battery::Reading;
+    let value = |st: &State| status_lines(st).into_iter().find(|(n, _)| n == "battery").map(|(_, v)| v);
+    assert_eq!(value(&State::default()), None);
+    let sp = crate::app::fakes::FakeSpeaker::new().with_battery_level(64, true);
+    assert_eq!(value(&sp.read().unwrap()).as_deref(), Some("64 percent, charging"));
+    let sp = crate::app::fakes::FakeSpeaker::new().with_battery_level(8, false);
+    assert_eq!(value(&sp.read().unwrap()).as_deref(), Some("8 percent, not charging"));
+    let sp = crate::app::fakes::FakeSpeaker::new().with_battery(Reading::Unreadable);
+    assert_eq!(value(&sp.read().unwrap()).as_deref(), Some("not known right now"));
+}
+
 #[cfg(feature = "measure")]
 #[test]
 fn compare_says_when_the_files_come_from_different_software() {
