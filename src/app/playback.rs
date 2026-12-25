@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use super::ports::{SaidNo, Speaker};
+use super::regroup;
 use crate::domain::now::{clean_text, clock};
 use crate::domain::{NowPlaying, Play, Player, Source};
 use crate::i18n::msg;
@@ -230,7 +231,7 @@ fn unavailable(source: &Source, action: Action, rooms: &dyn Fn() -> Vec<Player>)
             return match rooms().into_iter().find(|p| p.uuid == *id) {
                 Some(p) => {
                     let room = clean_text(&p.room);
-                    msg!("playback-following", room = room, flag = format!("--room {}", p.room_arg()))
+                    msg!("playback-following", room = room, flag = regroup::option_plain("--room", &p.room_arg()))
                 },
                 None => msg!("playback-following-other", flag = "--room"),
             };
@@ -389,7 +390,7 @@ mod tests {
         let sp = on(Source::Following("RINCON_OTHER".into()));
         let other = Player { address: "192.0.2.7".into(), uuid: "RINCON_OTHER".into(), room: "Kitchen".into() };
         let e = act_with(&sp, None, &|| vec![other.clone()], Action::Next).unwrap_err().to_string();
-        assert_eq!(e, "This room is playing what Kitchen plays. Use --room \"Kitchen\" to control that room instead.");
+        assert_eq!(e, "This room is playing what Kitchen plays. Use --room Kitchen to control that room instead.");
         let e = act_with(&sp, None, &|| vec![], Action::Next).unwrap_err().to_string();
         assert!(e.contains("another room") && e.contains("--room"), "unknown room keeps the general wording: {e}");
         let stranger = Player { uuid: "RINCON_ELSE".into(), ..other };
@@ -564,7 +565,7 @@ mod tests {
             let other = Player { address: "192.0.2.7".into(), uuid: "RINCON_OTHER".into(), room: room.into() };
             act_with(&sp, None, &|| vec![other.clone()], Action::Next).unwrap_err().to_string()
         };
-        assert!(on_other("Kitchen").ends_with("Use --room \"Kitchen\" to control that room instead."));
+        assert!(on_other("Kitchen").ends_with("Use --room Kitchen to control that room instead."));
         let e = on_other("The \"Big\" Room");
         assert!(e.ends_with("Use --room 192.0.2.7 to control that room instead."), "{e}");
         let e = on_other("Kit\x1b[2Jchen");

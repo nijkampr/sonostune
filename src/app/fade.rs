@@ -331,14 +331,14 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     let shown = |n: Option<i64>| n.map_or_else(|| "unknown".to_string(), |n| n.to_string());
     let mut said = Vec::new();
     if music_left {
-        said.push(msg!("fade-music-left", room = room_s, now = shown(volume(sp).ok()), command = format!("sonostune recover --room {}", super::regroup::shell_word(room_s))));
+        said.push(msg!("fade-music-left", room = room_s, now = shown(volume(sp).ok()), command = format!("sonostune recover {}", super::regroup::option("--room", room_s))));
     } else if !settled {
         match ended {
             Ended::Failed => said.push(msg!("fade-failed", room = room_s)),
             Ended::Crashed => said.push(msg!("fade-internal", room = room_s)),
             _ => {}
         }
-        said.push(msg!("fade-not-back", room = room_s, now = shown(now), was = want.unwrap_or(was), command = format!("sonostune recover --room {}", super::regroup::shell_word(room_s))));
+        said.push(msg!("fade-not-back", room = room_s, now = shown(now), was = want.unwrap_or(was), command = format!("sonostune recover {}", super::regroup::option("--room", room_s))));
     } else {
         let left = shown(volume(sp).ok());
         let back = want.is_some();

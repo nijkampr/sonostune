@@ -38,6 +38,7 @@ pub mod release;
 pub mod rooms;
 pub mod scene;
 pub mod session;
+pub mod shell;
 pub mod setting;
 pub mod share;
 pub mod sleep;

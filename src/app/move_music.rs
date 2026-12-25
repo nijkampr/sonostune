@@ -128,7 +128,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             return Err(said.into());
         }
         if !matches!(store.load_note(uuid), Ok(None)) {
-            let command = format!("sonostune recover --room {}", super::regroup::shell_word(room));
+            let command = format!("sonostune recover {}", super::regroup::option("--room", room));
             return Err(msg!("move-note-pending", room = room, command = command).into());
         }
     }
@@ -139,7 +139,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let lead = sp.coordinator_of(&me.uuid).map_err(|_| cant())?;
     if lead != me.uuid {
         let lead_room = rooms.iter().find(|p| p.uuid == lead).map(|p| clean_text(&p.room)).unwrap_or_default();
-        let command = format!("sonostune --room {} move {}", super::regroup::shell_word(&lead_room), super::regroup::shell_word(theirs.as_str()));
+        let command = super::regroup::line(&format!("sonostune {} move", super::regroup::option("--room", &lead_room)), theirs.as_str(), "", super::regroup::shell_word);
         return Err(msg!("move-follows", room = mine.as_str(), lead = lead_room.as_str(), command = command).into());
     }
 
@@ -159,7 +159,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let was_with_us = their_lead == me.uuid;
     if !was_with_us {
         if their_lead != to.uuid || leads_others(sp, rooms, &to, &me.uuid).map_err(|_| cant_theirs())? {
-            let command = format!("sonostune --room {} ungroup", super::regroup::shell_word(theirs.as_str()));
+            let command = format!("sonostune {} ungroup", super::regroup::option("--room", theirs.as_str()));
             return Err(msg!("move-target-grouped", other = theirs.as_str(), command = command).into());
         }
         let busy = playback::now(&*open(to.clone()), None).map_err(|_| cant_theirs())?;
@@ -286,7 +286,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let said = match unset {
         None => msg!("move-done", room = mine.as_str(), other = theirs.as_str(), volume = now_at),
         Some(why) => {
-            let command = format!("sonostune --room {} volume {level}", super::regroup::shell_word(theirs.as_str()));
+            let command = format!("sonostune {} volume {level}", super::regroup::option("--room", theirs.as_str()));
             msg!("move-done-volume", room = mine.as_str(), other = theirs.as_str(), volume = now_at, why = why, command = command)
         }
     };

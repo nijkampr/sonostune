@@ -35,10 +35,10 @@ Never put the file or the password in the repository, in an issue, in a chat, or
 ### 3. Get the fingerprint
 
 ```bash
-keytool -list -v -keystore <folder>/sonostune-release.p12 -alias sonostune | grep SHA256
+keytool -list -v -keystore <folder>/sonostune-release.p12 -alias sonostune | grep 'SHA256:'
 ```
 
-The line `SHA256: AB:CD:...` is the fingerprint. It is public by design.
+`keytool` asks for the password. The line `SHA256: AB:CD:...` is the fingerprint. It is public by design.
 
 ### 4. Settle the Google side, then register the package
 

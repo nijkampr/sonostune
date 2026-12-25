@@ -20,6 +20,7 @@ use super::coded::{code_of, Code, Coded, Worded};
 use super::control;
 use super::favourites::{self, Agreed, Started};
 use super::grouping::names;
+use super::regroup::{self, quoted};
 use super::ports::{locked_change, LockOutcome, QueueSpeaker, Speaker, Store};
 use super::retry::retry;
 use crate::domain::ceiling;
@@ -86,12 +87,12 @@ pub struct Stopped {
 }
 
 fn ungroup_command(room: &str) -> String {
-    format!("sonostune --room {} ungroup", quoted(room))
+    format!("sonostune {} ungroup", regroup::option("--room", room))
 }
 
 impl std::fmt::Display for Stopped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let anyway = format!("sonostune scene run {} --anyway", quoted(&self.name));
+        let anyway = regroup::line("sonostune scene run", &self.name, "--anyway", quoted);
         f.write_str(&match &self.why {
             Why::Tv { rooms } => msg!("scene-tv", count = (rooms.len() as i64), rooms = names(rooms), command = anyway),
             Why::TvLead { room, title } => msg!("scene-tv-lead", room = room.as_str(), title = title.as_str(), command = anyway),
@@ -306,13 +307,8 @@ pub fn save_in(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, keep
     Ok(match (replaced, voice) {
         (true, _) => msg!("scene-replaced", description = said),
         (false, Voice::Window) => msg!("window-scene-saved", description = said),
-        (false, Voice::Command) => msg!("scene-saved", description = said, command = format!("sonostune scene run {}", quoted(&made.name))),
+        (false, Voice::Command) => msg!("scene-saved", description = said, command = regroup::line("sonostune scene run", &made.name, "", quoted)),
     })
-}
-
-/// A name as it is typed in a command: in quotes when it holds a space.
-pub fn quoted(name: &str) -> String {
-    if name.contains(' ') { format!("\"{name}\"") } else { name.to_string() }
 }
 
 /// How a room's volume is made by the scene.
@@ -795,7 +791,7 @@ fn way_back_failed(r: &mut Report, e: Box<dyn std::error::Error>, voice: Voice) 
 
 /// What to type to take back the saved scene step from a room. `undo` looks at the room it is asked for, so the room is named.
 fn undo_command_for(room: &str) -> String {
-    format!("sonostune --room {} undo", super::regroup::shell_word(&clean_text(room)))
+    format!("sonostune {} undo", regroup::option("--room", &clean_text(room)))
 }
 
 /// The room that `undo` takes the saved scene step back from: the room we talk to when it counts, else the first room of the
@@ -1418,6 +1414,22 @@ mod tests {
     }
 
     // saving
+
+    /// The commands we print for a scene hold its name so that a shell and the program read it back as it is.
+    #[test]
+    fn the_commands_for_a_scene_with_an_awkward_name_can_be_pasted() {
+        for name in ["-x", "a b", "$HOME", "=x"] {
+            let h = House::new();
+            let said = save(&h.sp, &h.open(), &h.store, name, &Keep::default()).unwrap();
+            let run = regroup::line("sonostune scene run", name, "", quoted);
+            assert!(said.contains(&run), "{run} in: {said}");
+            let anyway = regroup::line("sonostune scene run", name, "--anyway", quoted);
+            for why in [Why::Tv { rooms: vec!["Den".into()] }, Why::TvLead { room: "Den".into(), title: "Jazz".into() }] {
+                let said = Stopped { name: name.into(), why }.to_string();
+                assert!(said.contains(&anyway), "{anyway} in: {said}");
+            }
+        }
+    }
 
     #[test]
     fn save_keeps_the_group_with_its_lead_first_and_each_volume() {

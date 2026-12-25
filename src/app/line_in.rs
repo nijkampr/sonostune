@@ -97,8 +97,7 @@ pub fn select_line_in_with(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, 
         if lead_room.is_empty() {
             return Err(msg!("line-in-follows-unnamed", room = mine.as_str()).into());
         }
-        let lead_word = super::regroup::shell_word(&lead_room);
-        let command = if own { format!("sonostune --room {lead_word} line-in") } else { format!("sonostune --room {lead_word} line-in --from {}", super::regroup::shell_word(theirs.as_str())) };
+        let command = if own { format!("sonostune {} line-in", super::regroup::option("--room", &lead_room)) } else { super::regroup::option(&format!("sonostune {} line-in --from", super::regroup::option("--room", &lead_room)), theirs.as_str()) };
         return Err(msg!("line-in-follows", room = mine.as_str(), lead = lead_room.as_str(), command = command).into());
     }
 

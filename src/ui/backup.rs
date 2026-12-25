@@ -9,7 +9,7 @@ use crate::app::coded::{Code, Coded};
 use crate::domain::backup::Backup;
 use crate::app::ports::{AlarmClock, Speaker};
 use crate::app::recover::unix_now;
-use crate::domain::Player;
+use crate::domain::{shell, Player};
 use crate::i18n::msg;
 use crate::R;
 
@@ -52,13 +52,7 @@ impl House {
         backup::save(&BackupDisk, path, &taken.backup)?;
         let b = &taken.backup;
         let shown = path.display().to_string();
-        let command = if backup::is_default(path) {
-            "sonostune restore".to_string()
-        } else if shown.contains(char::is_whitespace) {
-            format!("sonostune restore \"{shown}\"")
-        } else {
-            format!("sonostune restore {shown}")
-        };
+        let command = restore_command(path);
         let said = msg!("backup-saved", file = shown, rooms = (b.rooms.len() as i64), profiles = (b.profiles.len() as i64), alarms = (b.alarms.len() as i64), command = command);
         if taken.problems.is_empty() {
             return Ok(said);
@@ -88,9 +82,27 @@ impl House {
     }
 }
 
+/// The command that puts a backup back, from the folder it was made in.
+fn restore_command(path: &Path) -> String {
+    if backup::is_default(path) {
+        "sonostune restore".to_string()
+    } else {
+        shell::line("sonostune restore", &path.display().to_string(), "", shell::quoted)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_command_that_puts_a_backup_back_can_be_pasted() {
+        assert_eq!(restore_command(Path::new("house.txt")), "sonostune restore house.txt");
+        assert_eq!(restore_command(Path::new("-house.txt")), "sonostune restore -- -house.txt");
+        for odd in ["my house.txt", "$HOME.txt"] {
+            assert_eq!(restore_command(Path::new(odd)), format!("sonostune restore {}", shell::shell_word(odd)));
+        }
+    }
 
     #[test]
     fn the_window_never_picks_a_name_that_is_taken() {

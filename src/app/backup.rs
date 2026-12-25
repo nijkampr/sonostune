@@ -467,7 +467,7 @@ fn rule_note_in(here: &[usize], rooms: &[&dyn Speaker], store: &dyn Store) -> Op
             Ok(None) => None,
             Ok(Some(note)) if matches!(note.job, Job::Auto { .. }) => Some(msg!("backup-rules-running", room = name)),
             _ => {
-                let command = format!("sonostune recover --room {}", super::regroup::shell_word(&name));
+                let command = format!("sonostune recover {}", super::regroup::option("--room", &name));
                 Some(msg!("backup-note-pending", room = name, command = command))
             }
         }
@@ -918,7 +918,7 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     // the group's real leader plays or can't be told: joining would start sound
                     let leader = real_lead(rooms, *lead_room).ok().filter(|i| !plays(rooms[*i]));
                     let Some(leader) = leader else {
-                        let command = format!("sonostune --room {} group {}", super::regroup::shell_word(name), super::regroup::shell_word(lead_name));
+                        let command = super::regroup::line(&format!("sonostune {} group", super::regroup::option("--room", name)), lead_name, "", super::regroup::shell_word);
                         report.skipped.push(msg!("backup-join-skipped", room = name.as_str(), lead = lead_name.as_str(), command = command));
                         return Ok(None);
                     };

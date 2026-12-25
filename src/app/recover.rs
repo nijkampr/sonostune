@@ -134,7 +134,7 @@ fn stuck(store: &dyn Store, uuid: &str, room: &str, what_happened: Vec<String>) 
 /// How to get out of a note that keeps the room stuck. Deleting the file comes first: it works when the speaker is off.
 /// The command is made here and handed to the message as it is: a translation can't change it.
 fn way_out(store: &dyn Store, uuid: &str, room: &str) -> String {
-    let command = format!("sonostune recover --forget --room {}", super::regroup::shell_word(room));
+    let command = format!("sonostune recover --forget {}", super::regroup::option("--room", room));
     // `uuid` may be the key of the job's slot: both slots are named when both have a note, and `--forget` clears both
     let base = uuid.strip_suffix("-job").unwrap_or(uuid);
     let there = |key: &str| !matches!(store.load_note(key), Ok(None));
