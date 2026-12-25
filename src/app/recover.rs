@@ -381,6 +381,9 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
         (Ok(st), Ok(m)) => (st, m),
         _ => return Recovery::Pending(stuck(store, &uuid, &room, vec![msg!("recover-unreachable", room = room.as_str())])),
     };
+    // a ceiling set since the note was made holds a saved volume down too. A ceiling that can't be read does not stop
+    // the speaker being put back: that matters more here.
+    let limit = super::ceiling::standing(store, &uuid).ok().flatten();
     // what a rule grouped and could not be put back: the note keeps only that, so the next try starts from there
     let mut left_group = None;
     let mut left_played = None;
@@ -474,7 +477,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             if unread && !m.open_setting {
                 let _ = store.save_note(&Note { job: Job::Measure(Box::new(m.with_setting_open())), ..note.clone() });
             }
-            let o = measure_back(sp, &room, m, &st, &media.uri, age);
+            let o = measure_back(sp, &room, m, &st, &media.uri, age, limit);
             // everything else is back and only the unread setting is open: the note shrinks to it, so the volume, the
             // source and the group are never looked at (or written) again
             if unread && o.failed.is_empty() && o.by_hand.len() == 1 {
@@ -482,7 +485,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             }
             o
         }
-        Job::Fade(f) => fade_back(sp, &room, f, &st, age),
+        Job::Fade(f) => fade_back(sp, &room, f, &st, age, limit),
         Job::Announce(a) => announce_back(sp, a, &media.uri),
     };
     if let Job::Auto { before, wrote, .. } = &note.job {
@@ -584,7 +587,7 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
 }
 
 /// A fade that was killed: the volume goes back to what the person had, only while it is still a volume the fade could have set.
-fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &crate::domain::State, age: u64) -> Outcome {
+fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &crate::domain::State, age: u64, limit: Option<i64>) -> Outcome {
     use crate::domain::note::{plan_fade, FadePlan, FADE_FRESH};
     let mut o = Outcome { what: What::Fade, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: Vec::new(), info: Vec::new() };
     // a note from hours ago: the room has been used since, so no one's music is paused and no volume is written
@@ -608,17 +611,20 @@ fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &c
     }
     match plan_fade(f, st.volume) {
         FadePlan::Fine => {}
-        FadePlan::Write(v) => match retry(|| sp.write(Setting::Volume, Value::Level(v))) {
+        FadePlan::Write(v) => {
+            let v = crate::domain::ceiling::capped(v, limit);
+            match retry(|| sp.write(Setting::Volume, Value::Level(v))) {
             Ok(()) => o.restored.push(describe(Setting::Volume, Value::Level(v))),
             Err(_) => o.failed.push(describe(Setting::Volume, Value::Level(v))),
-        },
+            }
+        }
         FadePlan::Theirs(now) => o.theirs.push(msg!("recover-now", setting = Setting::Volume.name(), value = now.to_string())),
     }
     o
 }
 
 #[cfg(feature = "measure")]
-fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, st: &crate::domain::State, uri: &str, age: u64) -> Outcome {
+fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, st: &crate::domain::State, uri: &str, age: u64, limit: Option<i64>) -> Outcome {
     use crate::domain::measurement::{needs_play, restore_target};
     use crate::domain::player::{is_tv, plain_source_label};
 
@@ -644,6 +650,7 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
         Err(_) => failed.push(name),
     };
     if let Some(v) = plan.volume {
+        let v = crate::domain::ceiling::capped(v, limit);
         step(msg!("recover-item-volume", level = v), retry(|| sp.write(Setting::Volume, Value::Level(v))));
     }
     if let Some(setting) = plan.unread {
@@ -805,7 +812,7 @@ fn unconfirmed_players(sp: &dyn Speaker, players: &[&Player]) -> Option<Gone> {
 }
 
 #[cfg(not(feature = "measure"))]
-fn measure_back(_sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, _st: &crate::domain::State, _uri: &str, _age: u64) -> Outcome {
+fn measure_back(_sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, _st: &crate::domain::State, _uri: &str, _age: u64, _limit: Option<i64>) -> Outcome {
     // this build can't measure, so it can't know how a measurement is put back: say what the speaker had
     // a test without a change switched nothing, so its setting is only a placeholder and is not named
     let hand = if m.null {
@@ -1509,6 +1516,46 @@ mod tests {
         assert_eq!(sp.actions(), ["pause"]);
         assert_eq!(sp.state().volume, 30);
         assert_eq!(store.note_count(), 0);
+    }
+
+    fn keep_ceiling(store: &MemStore, sp: &FakeSpeaker, level: i64) {
+        let p = sp.player();
+        store.save_ceilings(&crate::domain::ceiling::with(&[], &p.uuid, &p.room, Some(level))).unwrap();
+    }
+
+    #[test]
+    fn a_fade_is_put_back_under_a_ceiling_set_since_and_is_put_back_when_the_ceilings_cannot_be_read() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 12);
+        keep_ceiling(&store, &sp, 20);
+        store.save_note(&aged(fade_note(false), 60)).unwrap();
+        recover_locked(&sp, &store);
+        assert_eq!(sp.state().volume, 20, "the volume from before was 30");
+        // the ceilings can't be read: the speaker is still put back, and that matters more
+        sp.edit(|s| s.volume = 12);
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        store.save_note(&aged(fade_note(false), 60)).unwrap();
+        recover_locked(&sp, &store);
+        assert_eq!((sp.state().volume, store.note_count()), (30, 0));
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn a_killed_measurement_puts_the_volume_back_under_a_ceiling_set_since_and_still_when_the_ceilings_cannot_be_read() {
+        use crate::domain::note::Measure;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let m = || Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: true, media: None, named: None, open_setting: false, only_setting: false, fallback: String::new(), ours: None, group: None };
+        let note = || Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m())) };
+        sp.edit(|s| s.volume = 20);
+        keep_ceiling(&store, &sp, 25);
+        store.save_note(&note()).unwrap();
+        recover_locked(&sp, &store);
+        assert_eq!(sp.state().volume, 25);
+        sp.edit(|s| s.volume = 20);
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        store.save_note(&note()).unwrap();
+        recover_locked(&sp, &store);
+        assert_eq!(sp.state().volume, 33);
     }
 
     #[test]
