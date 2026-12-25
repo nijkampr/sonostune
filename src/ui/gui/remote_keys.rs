@@ -44,7 +44,7 @@ impl KeysSwitch {
 
     /// Switch on or off, and say what was done (or why not).
     pub fn change(&mut self, on: bool, now: Instant) {
-        let said = if on { media_keys::keys_on(&*self.store) } else { media_keys::keys_off(&*self.store) };
+        let said = if on { media_keys::keys_on_window(&*self.store, crate::app::tray::running(&*self.store)) } else { media_keys::keys_off_window(&*self.store) };
         let _ = self.say.send(said.map_err(|e| e.to_string()));
         self.read_at = None;
         self.look_if_old(now);
@@ -74,10 +74,39 @@ mod tests {
         assert!(!s.on());
         s.change(true, Instant::now());
         assert!(s.on() && store.load_media_keys());
-        assert_eq!(said.try_recv().unwrap(), Ok(msg!("media-keys-on-done", command = media_keys::OFF)));
+        let on = said.try_recv().unwrap().unwrap();
+        assert_eq!(on, media_keys::keys_on_window(&*store_with(false), false).unwrap());
         s.change(false, Instant::now());
         assert!(!s.on() && !store.load_media_keys());
-        assert_eq!(said.try_recv().unwrap(), Ok(msg!("media-keys-off-done", command = media_keys::ON)));
+        assert_eq!(said.try_recv().unwrap(), Ok(media_keys::keys_off_window(&*store_with(true)).unwrap()));
+    }
+
+    fn store_with(on: bool) -> Arc<MemStore> {
+        let store = Arc::new(MemStore::default());
+        store.save_media_keys(on).unwrap();
+        store
+    }
+
+    #[test]
+    fn what_the_window_says_names_its_buttons_and_no_command_and_says_the_keys_do_nothing_without_the_small_remote() {
+        let store = Arc::new(MemStore::default());
+        let (say, said) = channel();
+        let mut s = KeysSwitch::new(store.clone(), say);
+        s.change(true, Instant::now());
+        let on = said.try_recv().unwrap().unwrap();
+        // no small remote runs in this test: the keys do nothing yet, and the button that starts it is named
+        assert!(on.contains(&msg!("window-more-remote-start")) && on.contains(&msg!("window-more-keys")), "{on}");
+        assert!(!on.contains("sonostune tray") && !on.contains("type:"), "{on}");
+        assert!(on.contains(&msg!("media-keys-icon-off-window", button = msg!("window-more-remote-start"))), "{on}");
+        s.change(false, Instant::now());
+        let off = said.try_recv().unwrap().unwrap();
+        assert!(off.contains(&msg!("window-more-keys")) && !off.contains("sonostune tray") && !off.contains("type:"), "{off}");
+        // with the small remote running there is no such line
+        let running = media_keys::keys_on_window(&*store_with(false), true).unwrap();
+        assert!(!running.contains(&msg!("window-more-remote-start")), "{running}");
+        // on already: nothing was changed, said as it is
+        let already = media_keys::keys_on_window(&*store_with(true), true).unwrap();
+        assert_eq!(already, msg!("media-keys-on-already"));
     }
 
     #[test]

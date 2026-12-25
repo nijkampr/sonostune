@@ -5988,10 +5988,10 @@ media-keys-refused = xx: The media keys can't be used. The icon works as before,
 media-keys-no-reason = xx: Your system did not say why.
 
 # The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
-media-keys-gone = xx: The place for the media keys closed, or another program has the name. Linux is not tried yet.
+media-keys-gone = xx: Your computer closed the place for the media keys, or another program took it. The maker has not tested this on Linux yet.
 
 # The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
-media-keys-no-bus = xx: There is no session bus here, and Linux needs one for the media keys. A plain SSH login has none. Linux is not tried yet.
+media-keys-no-bus = xx: The media keys only work when you are logged in on the desktop of this computer itself. A login from another computer does not work. Log in on the desktop and try again. The maker has not tested this on Linux yet.
 
 # What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
 media-keys-room = xx: Playing in { $room }
@@ -6019,6 +6019,15 @@ media-keys-status-off = xx: The media keys are off. To switch them on, type: { $
 
 # Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
 media-keys-icon-off = xx: The small remote does not run, so the keys do nothing yet. To start it, type: { $command }
+
+# Said in the window after the media keys switch is turned on. { $switch } is the name of that switch.
+media-keys-on-done-window = xx: The media keys are on. While the small remote runs, the play, pause, next and previous keys on your keyboard control your Sonos room. sonostune then holds the place where your computer shows what plays, so these keys may stop reaching the music player you used before (Spotify or Music, for example) until you switch this off. To switch it off, use the switch '{ $switch }'.
+
+# Said in the window after the media keys switch is turned off. { $switch } is the name of that switch.
+media-keys-off-done-window = xx: The media keys are off. A small remote that runs gives the place back in a moment, so another player can use the keys again. To switch them on again, use the switch '{ $switch }'.
+
+# Said in the window after the media keys are switched on when the small remote does not run. { $button } is the name of the button that starts it.
+media-keys-icon-off-window = xx: The small remote does not run, so the keys do nothing yet. To start it, press { $button }.
 
 # Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
 window-more-keys = xx: Use the media keys with the small remote
