@@ -3,7 +3,7 @@
 use super::*;
 use crate::adapters::login_item;
 use crate::app::media_keys;
-use crate::app::tray_login;
+use crate::app::tray_login::{self, Voice};
 use crate::domain::service::TRAY;
 
 pub(super) fn tray_login_cmd(cmd: LoginCmd) -> R<()> {
@@ -14,8 +14,8 @@ pub(super) fn tray_login_cmd(cmd: LoginCmd) -> R<()> {
     println!(
         "{}",
         match cmd {
-            LoginCmd::On => tray_login::login_on(&*item, &exe)?,
-            LoginCmd::Off => tray_login::login_off(&*item, &exe)?,
+            LoginCmd::On => tray_login::login_on(&*item, &exe, Voice::Terminal)?,
+            LoginCmd::Off => tray_login::login_off(&*item, &exe, Voice::Terminal)?,
             LoginCmd::Status => tray_login::login_status(&*item, &exe)?,
         }
     );

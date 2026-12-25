@@ -49,6 +49,19 @@ public class TagIntentTest {
     }
 
     @Test
+    public void aTagWithNoMessageIsFormattedOnlyWhenWhatFormattingWritesOverIsEmpty() {
+        assertTrue(TagIntent.blankPages(new byte[32]));
+        assertFalse("nothing was read: we can't tell", TagIntent.blankPages(null));
+        assertFalse(TagIntent.blankPages(new byte[0]));
+        byte[] last = new byte[32];
+        last[31] = 1;
+        assertFalse("one byte of somebody's data is enough", TagIntent.blankPages(last));
+        byte[] first = new byte[32];
+        first[0] = (byte) 0xE1;
+        assertFalse("a capability page of someone else", TagIntent.blankPages(first));
+    }
+
+    @Test
     public void aLinkThatIsTooLongIsRefused() {
         StringBuilder name = new StringBuilder();
         for (int i = 0; i < TagIntent.MAX_LINK; i++) {

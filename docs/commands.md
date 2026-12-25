@@ -19,8 +19,8 @@ sudo ln -s /Applications/sonostune.app/Contents/MacOS/sonostune /usr/local/bin/s
 
 ```text
 sonostune                     open the window
-sonostune status              everything at once
-sonostune rooms               the rooms we can see, pinned ones first
+sonostune status              everything at once (a Move or a Roam also shows its battery)
+sonostune rooms               the rooms we can see, pinned ones first (with the battery of a Move or a Roam)
 sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
 sonostune use Kitchen         control this room from now on (a name or an address)
 sonostune check               what we can see on your network, as a report you can copy
@@ -134,7 +134,7 @@ sonostune service install     start sonostune at every sign-in with no window (a
 sonostune tray                a small icon in the menu bar or the tray: what plays, play and pause, volume, profiles (see The small remote)
 sonostune tray login on       start that icon at every sign-in (also: off, and no word to see what is set)
 sonostune tray keys on        let the keyboard's media keys control the room through that icon (also: off, and no word to see what is set)
-sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
+sonostune alarm               list the alarms; alarm add 07:30, alarm edit 14 07:45, alarm snooze, alarm on|off|remove 14
 ```
 
 ## Measuring

@@ -888,6 +888,29 @@ fn a_room_left_out_says_so_only_when_the_backup_has_the_room_or_we_cannot_tell_w
     // it does not even describe itself: we cannot say which room it is, so it is said
     assert!(den(&two_rooms(FakePairing::Silent, true, true, false)).contains(left_out));
     assert!(den(&two_rooms(FakePairing::Silent, false, true, false)).contains(left_out));
+    // UPnP off and a backup room with an empty layout: it takes no commands, which is the reason, not the missing layout
+    let r = two_rooms(FakePairing::UpnpOff, true, false, true);
+    assert!(den(&r).contains(left_out), "{}", r.text());
+    assert!(!den(&r).contains("does not say which speaker does which job"), "{}", r.text());
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+    assert_eq!(v["speakers"][1]["backup_not_compared"]["why"], "no_commands");
+}
+
+#[test]
+fn a_room_that_is_not_in_the_backup_at_all_says_so_when_other_rooms_were_compared() {
+    let r = two_rooms(FakePairing::Answers(Pairing::default()), false, true, true);
+    let den = r.text().split("Speaker 2 of 2").nth(1).unwrap().to_string();
+    assert!(den.contains("The room of this speaker is not in your backup sonostune-backup.txt from 2025-12-08 09:43:20, so there was nothing to compare it with. To include this room next time, make a new backup with sonostune backup."), "{den}");
+    assert!(r.not_compared.is_none() && r.speakers[0].compared.is_some() && r.speakers[0].not_compared.is_none());
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+    assert_eq!(v["speakers"][1]["backup_not_compared"]["why"], "not_in_backup");
+    assert!(v["speakers"][0]["backup_not_compared"].is_null() && v["backup_not_compared"].is_null());
+    // a room that is in the backup says nothing of the kind
+    assert!(!two_rooms(FakePairing::Answers(Pairing::default()), true, true, true).text().contains("not in your backup"));
+    // a speaker that does not describe itself has no room we can look up: it is left alone
+    assert!(!two_rooms(FakePairing::Answers(Pairing::default()), false, true, false).text().contains("not in your backup"));
+    let nl = crate::i18n::tests::in_language("nl", || two_rooms(FakePairing::Answers(Pairing::default()), false, true, true).text());
+    assert!(nl.contains("De kamer van deze speaker staat niet in je back-up sonostune-backup.txt van"), "{nl}");
 }
 
 #[test]

@@ -458,6 +458,7 @@ window-playing-name = { $name } wordt afgespeeld
 window-session-title = Onderbreken?
 # The button that goes on although what plays can't be put back.
 window-session-go-on = doorgaan
+window-question-open = Er staat nog een vraag open. Beantwoord die eerst en probeer het daarna opnieuw.
 # { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
 window-measure-session = { $what } speelt in { $room } en sonostune kan het niet terugzetten. Als het wordt onderbroken, start je het zelf opnieuw in de app. Speelt het dan nog niet, kies in die app opnieuw de speaker.
 window-measure-session-box = Toch doorgaan. Ik start het zelf opnieuw in de app.
@@ -1781,6 +1782,18 @@ store-cant-read-file = kan { $file } niet lezen: { $why }. Controleer of je dat 
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-pins-cant-read = kan { $file } niet lezen ({ $why }). Vastgezette kamers worden nu overgeslagen. Verwijder dat bestand om je kamers opnieuw vast te zetten, of repareer het: het is een gewoon tekstbestand met één kamernaam per regel.
 
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-not-found = het bestand of de map is er niet
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-no-permission = deze computer laat sonostune er niet bij
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-disk-full = de schijf is vol
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-busy = een ander programma gebruikt het
+
 # A short reason, used inside other messages.
 store-reason-too-big = het is te groot
 
@@ -2687,6 +2700,9 @@ json-refused = --json werkt niet met { $command }.
 # { $command } is the name of a command. Keep it exactly as it is. The commands listed at the end are command names: keep them as they are.
 json-refused-advice = { $command } blijft draaien, stelt vragen of verandert de wachtrij, dus voer het uit zonder --json. Deze commando's werken wel met --json: rooms, status, now, volume en de andere instellingen, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare.
 
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-once-advice = { $command } toont zijn antwoord als tekst en heeft geen JSON-vorm, dus voer het uit zonder --json.
+
 # Said in --json output when the speaker does not report a setting.
 json-speaker-no-say = De speaker zegt het niet.
 
@@ -2834,7 +2850,6 @@ cli-events-group-none = speelt alleen
 
 # { $format } is the name of an audio format.
 cli-events-format = tv-audioformaat: { $format }
-
 
 # { $what } says how one thing is when it starts, for example "volume 20".
 cli-events-initial = nu: { $what }
@@ -3221,6 +3236,7 @@ cli-label = { $name ->
     [album] album
     [time] tijd
     [state] status
+    [battery] batterij
     [controls] bediening
    *[art] hoes
   }
@@ -3520,6 +3536,13 @@ check-room-no-layout = Deze speaker is niet vergeleken met { $known ->
     [when] je back-up van { $when }
    *[none] je back-up
   }, omdat er in de back-up niet staat welke speaker welke taak heeft in deze kamer. Maak een nieuwe back-up met { $command }, dan kan de volgende controle vergelijken.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said under a speaker when other rooms were compared but this speaker's room is not in the backup at all. { $command } is a command to type: keep it exactly as it is.
+check-room-not-in-backup = De kamer van deze speaker staat niet in { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, dus er was niets om mee te vergelijken. Wil je deze kamer er de volgende keer bij hebben, maak dan een nieuwe back-up met { $command }.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Kijk eerst of hij is aangesloten en aanstaat. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
@@ -4914,7 +4937,7 @@ window-tag-cancel = annuleren
 # Said when the room's name or the profile's name is too long to put on a tag.
 window-tag-name-too-long = Die kamer- of profielnaam is te lang voor een tag. Gebruik een kortere naam en probeer het opnieuw.
 # Said when the tag already holds something that is not from sonostune. Nothing was written.
-window-tag-occupied = Op die tag staat al iets anders, dus er is niets geschreven. Gebruik een lege tag, of een die je met sonostune hebt geschreven.
+window-tag-occupied = Op die tag staat iets anders, of sonostune kan niet zien dat hij leeg is, dus er is niets geschreven. Gebruik een lege NTAG, of een tag die je met sonostune hebt geschreven.
 
 # Soft alarms (src/app/soft.rs) and the sleep timer with a fade (src/app/sleep.rs).
 # { $length } and { $time } are times, made by the sleep-left messages.
@@ -5230,6 +5253,8 @@ window-blind-silent = De muziek stopte, dus de test wacht. Start je muziek weer 
 window-blind-resume = ga door
 # Shown while the test stops and puts the setting back.
 window-blind-ending = je instelling wordt teruggezet, een moment
+# Shown at the top of the blind test's result on the phone when the text is large, because the buttons to choose are below the screen.
+window-blind-answers-below = De knoppen om te kiezen staan onder de uitslag. Scrol omlaag.
 # Button: keep the winner. { $value } is the winning value, for example "on" or "+2".
 window-blind-keep = houd { $value }
 # Button: put the setting back. { $was } is what it was, for example "on" or "+2".
@@ -5280,7 +5305,6 @@ window-sleep-fade-busy = Er loopt al een fade of er wacht er een. Stop die eerst
 window-sleep-fade-now = wordt nu langzaam zachter
 # Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
 window-soft-climb-stopped = Een zachte wekker is gestopt met stijgen door een probleem in sonostune. Sluit het venster en open het opnieuw om hem weer te starten. Tot dan gaat een zachte wekker af op zijn stille beginvolume.
-
 
 # The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
 version-newer = Er is een nieuwere versie van sonostune: { $latest }. Jij hebt { $current }.
@@ -5485,6 +5509,7 @@ window-play-idle-hint = Start een favoriet of speel iets af in de Sonos-app. Het
 window-play-tv = Geluid van de tv
 window-profile-changed = Geluid staat nu op { $name }.
 window-lost-choose = Kies een andere kamer
+window-lost-measuring = Als je deze kamer verlaat, stopt de meting of test die loopt. Daarna probeert sonostune het geluid terug te zetten. Is de speaker dan nog niet te bereiken, kies deze kamer dan later opnieuw: sonostune probeert het dan nog een keer.
 window-tv-check = Geen geluid? Dit kun je nakijken
 
 ## The phone's pages under More (#284)
@@ -5947,8 +5972,8 @@ tray-login-on-already = De kleine afstandsbediening start al als je je aanmeldt,
 # Said when the sign-in item of the small remote pointed to another copy of sonostune and now points to this one.
 tray-login-on-moved = Het aanmeld-item van de kleine afstandsbediening wees naar een andere kopie van sonostune (de app is misschien verplaatst). Het start nu deze.
 
-# Said when the sign-in item of the small remote was there but switched off by the system, and is switched on again.
-tray-login-on-repaired = Het aanmeld-item van de kleine afstandsbediening was er, maar je systeem had het uitgezet. Het staat weer aan.
+# Said when the sign-in item of the small remote was there but switched off in the desktop's list of startup programs (Linux only), and is switched on again.
+tray-login-on-repaired = Het aanmeld-item van de kleine afstandsbediening was er, maar je desktop had het uitgezet in de lijst met opstartprogramma's. Het staat weer aan.
 
 # Said after the small remote was set not to start at sign-in. { $command } is a command to type: keep it exactly as it is.
 tray-login-off-done = De kleine afstandsbediening start niet meer bij het aanmelden. Een icoon dat nu aan staat, blijft staan tot je het sluit. Typ dit om het weer aan te zetten: { $command }
@@ -5957,7 +5982,7 @@ tray-login-off-done = De kleine afstandsbediening start niet meer bij het aanmel
 tray-login-off-none = De kleine afstandsbediening startte niet bij het aanmelden, dus er is niets veranderd.
 
 # Added when sonostune is in a place that can go away. { $command } is a command to type: keep it exactly as it is.
-tray-login-unsteady = Let op: sonostune staat op een plek die kan verdwijnen (een schijfkopie, de map Downloads of een buildmap). Zet het ergens blijvend neer, bijvoorbeeld in de map Programma's, en typ dan { $command } opnieuw.
+tray-login-unsteady = Let op: sonostune staat op een plek die kan verdwijnen (een schijfkopie, de map Downloads of de map waarin het gebouwd is). Zet het ergens blijvend neer, bijvoorbeeld in de map Programma's, en typ dan { $command } opnieuw.
 
 # What `tray login` says when the small remote does not start at sign-in. { $command } is a command to type: keep it exactly as it is.
 tray-login-status-off = De kleine afstandsbediening start niet als je je aanmeldt. Typ dit om dat wel te laten gebeuren: { $command }
@@ -5968,8 +5993,8 @@ tray-login-status-on = De kleine afstandsbediening start als je je aanmeldt. Typ
 # What `tray login` says when the sign-in item starts another copy of sonostune. { $command } is a command to type: keep it exactly as it is.
 tray-login-status-moved = De kleine afstandsbediening start bij het aanmelden, maar vanuit een andere kopie van sonostune (de app is misschien verplaatst). Typ dit om deze kopie te laten starten: { $command }
 
-# What `tray login` says when the sign-in item is there but the system has it switched off. { $command } is a command to type: keep it exactly as it is.
-tray-login-status-idle = Het aanmeld-item van de kleine afstandsbediening is er, maar je systeem heeft het uitgezet. Typ dit om het aan te zetten: { $command }
+# What `tray login` says when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only). { $command } is a command to type: keep it exactly as it is.
+tray-login-status-idle = Het aanmeld-item van de kleine afstandsbediening is er, maar je desktop heeft het uitgezet in de lijst met opstartprogramma's. Typ dit om het aan te zetten: { $command }
 
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster niet zolang alleen het icoon draait.
@@ -6055,11 +6080,20 @@ window-more-login = Start de kleine afstandsbediening als ik me aanmeld
 # Window, More tab: under the switch when the sign-in item starts another copy of sonostune.
 window-more-login-moved = Het aanmeld-item start sonostune vanaf een andere plek. De app is misschien verplaatst. Druk op Herstel om deze kopie te laten starten.
 
-# Window, More tab: under the switch when the sign-in item is there but the system has it switched off.
-window-more-login-idle = Het aanmeld-item is er, maar je systeem heeft het uitgezet. Druk op Herstel om het aan te zetten.
+# Window, More tab: under the switch when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only).
+window-more-login-idle = Het aanmeld-item is er, maar je desktop heeft het uitgezet in de lijst met opstartprogramma's. Druk op Herstel om het aan te zetten.
 
 # Window, More tab: the button that makes a sign-in item that is not right work again.
 window-more-login-repair = Herstel
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned on. { $button } is the name of the button that starts it: keep it as the window shows it.
+window-more-login-on-done = De kleine afstandsbediening start voortaan elke keer dat je je aanmeldt. Nu start hij niet. Druk op { $button } om hem nu te starten.
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned off.
+window-more-login-off-done = De kleine afstandsbediening start niet meer bij het aanmelden. Een icoon dat nu aan staat, blijft staan tot je het sluit.
+
+# Window, More tab: added when sonostune is in a place that can go away.
+window-more-login-unsteady = Let op: sonostune staat op een plek die kan verdwijnen (een schijfkopie, de map Downloads of de map waarin het gebouwd is). Zet het ergens blijvend neer, bijvoorbeeld in de map Programma's, en zet deze schakelaar dan uit en weer aan.
 
 # Window, More tab: under the switch when the window could not look at the sign-in item. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 window-more-login-unknown = Het venster kon niet nagaan of de kleine afstandsbediening bij het aanmelden start ({ $why }). Typ dit om het zelf te controleren: { $command }
@@ -6069,3 +6103,154 @@ launch-cant-find-program = sonostune kon zijn eigen programmabestand niet vinden
 
 # The same, when the start itself failed. { $why } is the reason.
 launch-cant-start = sonostune kon het niet starten ({ $why }). Start het zelf vanuit een terminal.
+
+# The battery of a portable speaker (a Move or a Roam). { $percent } is a number from 0 to 100. { $power } is a fixed key: charging, on-battery or unknown. Keep the keys.
+battery-level = { $power ->
+    [charging] { $percent } procent, aan het opladen
+    [on-battery] { $percent } procent, niet aan het opladen
+   *[unknown] { $percent } procent
+  }
+
+# What is shown for the battery of a portable speaker that did not answer this time. It is not a fault: a Move that sleeps often does not answer.
+battery-unknown = nu niet bekend
+
+# A line in the check report about one speaker. { $percent } is a number from 0 to 100.
+check-battery-low = Batterij: { $percent } procent en de speaker laadt niet op. Laad hem snel op.
+
+# Added to a room in the list of rooms when it has a battery. { $words } is a whole message about the battery, such as "64 percent, charging".
+cli-room-battery = batterij: { $words }
+
+# A label on the card of a room with a battery (a Move or a Roam). { $words } is a whole message about the battery, such as "64 percent, charging".
+window-battery = batterij: { $words }
+
+# Het label op de kaart van een kamer met een lege batterij die niet oplaadt. { $words } is een hele zin over de batterij.
+window-battery-low = batterij bijna leeg: { $words }
+
+# What the pointer rests on when the battery is low and the speaker is not charging.
+window-battery-low-tip = De batterij is bijna leeg en de speaker laadt niet op. Laad hem snel op.
+
+# { $text } is what was typed after --length.
+alarm-length-unreadable = Kon "{ $text }" niet lezen als een duur. Gebruik iets als 30m, 1h of 1h30m.
+
+# Said for a length of zero after --length.
+alarm-length-zero = Een wekker moet minstens een minuut afgaan. Gebruik iets als 30m of 1h.
+
+# Said for a length of a whole day or more after --length.
+alarm-length-long = Een wekker kan korter dan een dag afgaan. Gebruik iets als 30m of 1h.
+
+# { $text } is what was typed after alarm snooze.
+alarm-snooze-unreadable = Kon "{ $text }" niet lezen als sluimertijd. Gebruik iets als 10m, van 1 minuut tot 1 uur.
+
+# Said for a snooze that is zero or longer than an hour.
+alarm-snooze-range = Sluimeren kan van 1 minuut tot 1 uur duren. Gebruik iets als 10m.
+
+# Said when alarm edit names nothing to change. The example is a command: keep it as it is.
+alarm-edit-nothing = Zeg wat er moet veranderen: een nieuwe tijd, of --days, --volume, --play, --chime, --length, --soft of --with. Bijvoorbeeld: sonostune alarm edit 14 07:45
+
+# Said when an alarm was removed while a person was changing it.
+alarm-edit-gone = Deze wekker is weg: hij is verwijderd terwijl je hem aanpaste. Er is niets opgeslagen. Kijk in de lijst en maak hem opnieuw aan als je hem nog wilt.
+
+# Said when an alarm was changed somewhere else (in the Sonos app, say) while a person was changing it.
+alarm-edit-changed = Deze wekker is ergens anders aangepast, bijvoorbeeld in de Sonos-app, terwijl je hem aanpaste. Er is niets opgeslagen, zodat die aanpassing niet verloren gaat. Bekijk de wekker zoals hij nu is en pas hem dan opnieuw aan.
+
+# { $id } is the number of an alarm. { $summary } says when and what it plays now.
+alarm-edit-edited = Wekker { $id } aangepast: { $summary }.
+
+# { $id } is the number of an alarm.
+alarm-edit-same = Wekker { $id } is al zo. Er is niets veranderd.
+
+# Said after a change to an alarm that is switched off. { $command } is a command, shown as it is.
+alarm-edit-is-off = De wekker staat uit, dus hij gaat niet af. Zet hem aan met: { $command }
+
+# The same, said in the window.
+alarm-edit-is-off-window = De wekker staat uit, dus hij gaat niet af. Zet hem aan in de lijst.
+
+# { $level } is the volume the alarm rings at now.
+alarm-edit-not-soft = De wekker begint niet meer zacht. Hij gaat af op volume { $level }.
+
+# { $room } is the room the alarm is in. { $command } is a command, shown as it is.
+alarm-edit-from-its-room = Een zachte start en andere kamers horen bij de kamer van de wekker, { $room }. Doe deze aanpassing voor die kamer: { $command }
+
+# { $id } is the number of an alarm.
+alarm-edit-move-linked = Wekker { $id } begint zacht of gaat ook af in andere kamers, en dat hoort bij zijn kamer, dus hij kan niet verhuisd worden. Verwijder hem en maak hem opnieuw aan in de andere kamer.
+
+# { $id } is the number of an alarm. { $rooms } are the rooms that ring with it. --no-with is an option: keep it as it is.
+alarm-edit-with-once = Wekker { $id } gaat ook af in { $rooms }, en een wekker die één keer afgaat, of op dagen die we niet kunnen lezen, kan geen andere kamers meenemen. Kies dagen die zich herhalen, of voeg --no-with toe zodat hij alleen in deze kamer afgaat.
+
+# Said when a soft start is asked for on an alarm whose volume can't be read. --volume is an option: keep it as it is.
+alarm-edit-soft-needs-volume = Het volume van deze wekker is niet te lezen, dus sonostune weet niet waar een zachte start naartoe moet klimmen. Voeg --volume toe, bijvoorbeeld --volume 30.
+
+# { $why } is the reason from the computer.
+alarm-edit-soft-unreadable = Kon de zachte wekkers niet lezen ({ $why }), dus er is niets veranderd. Zorg dat sonostune zijn instellingenmap mag lezen en probeer het opnieuw.
+
+# { $why } is the reason from the computer.
+alarm-edit-rules-unreadable = Kon de regels niet lezen ({ $why }), dus er is niets veranderd: deze wekker gaat misschien ook af in andere kamers, en hun groepering zou op de oude tijd blijven staan. Zorg dat sonostune zijn instellingenmap mag lezen en probeer het opnieuw.
+
+# { $why } is the reason from the computer.
+alarm-edit-not-kept = Er is niets veranderd, omdat sonostune de zachte start of de groepering niet kon bewaren ({ $why }). Zorg dat sonostune naar zijn instellingenmap mag schrijven en probeer het opnieuw.
+
+# Said when another sonostune held a list for too long.
+alarm-edit-busy = Er is niets veranderd, omdat een ander exemplaar van sonostune net dezelfde lijst aanpaste. Wacht even en probeer het opnieuw.
+
+# { $id } is the number of an alarm. { $command } is a command, shown as it is.
+alarm-edit-unsure = De speaker antwoordde niet, dus we weten niet of hij de aanpassing van wekker { $id } heeft overgenomen. Kijk met: { $command } Doe daarna dezelfde aanpassing opnieuw: dat zet ook de zachte start en de andere kamers goed.
+
+# { $id } is the number of an alarm. { $why } is the reason from the computer. { $command } is a command, shown as it is.
+alarm-edit-out-of-step = De zachte start of de groepering van wekker { $id } kon niet worden teruggezet zoals hij was ({ $why }), dus ze kloppen misschien niet met de wekker. Doe dezelfde aanpassing opnieuw als de speaker antwoordt, dan komt het goed, of kijk met: { $command }
+
+# Said when the speaker answers no to a snooze.
+alarm-snooze-cant = De speaker zei nee tegen het sluimeren. Om de wekker stil te krijgen, zet je de speaker op pauze of voer je sonostune pause uit.
+
+# { $room } is the room that was asked.
+alarm-snooze-nothing = Er gaat nu in { $room } geen wekker af, dus er is niets om te laten sluimeren.
+
+# { $id } is the number of an alarm. { $time } is when it rings. { $length } is how long the snooze lasts, like 10 min.
+alarm-snooze-done = Wekker { $id } ({ $time }) sluimert { $length }.
+
+# { $length } is how long the snooze lasts, like 10 min.
+alarm-snooze-done-unknown = De wekker die afging sluimert { $length }.
+
+# { $at } is a time on the speaker's own clock, like 07:19.
+alarm-snooze-again = Hij gaat weer af om ongeveer { $at }, volgens de eigen klok van de speaker.
+
+# { $start } is the volume a soft alarm starts at.
+alarm-snooze-soft = Dit is een zachte wekker: hij komt misschien terug op zijn beginvolume, { $start }, en klimt niet opnieuw, want het klimmen volgt alleen op het eerste afgaan. Zet hem zelf harder als dat nodig is.
+
+# { $rooms } are the rooms that ring with the alarm.
+alarm-snooze-with = { $rooms } deden mee met deze wekker. Ze blijven erbij tot de tijd is verstreken die de wekker mag afgaan. Gaat hij na die tijd weer af, dan alleen in deze kamer.
+
+# Window, Alarms: the button that opens the form to change an alarm.
+window-alarm-edit = aanpassen
+
+# Window, Alarms: what the edit button of an alarm does.
+window-alarm-edit-tip = Pas de tijd, dagen, muziek of kamers van deze wekker aan.
+
+# Window, Alarms: the heading of the form while an alarm is being changed. { $alarm } is its time and days.
+window-alarm-editing = wekker van { $alarm } aanpassen
+
+# Window, Alarms: the button that writes the changes to the alarm.
+window-alarm-save = wijzigingen opslaan
+
+# Window, Alarms: what the save button does.
+window-alarm-save-tip = Past deze wekker aan op de speaker. Alles wat je niet veranderde blijft zoals het was.
+
+# Window, Alarms: the button that closes the form without changing the alarm.
+window-alarm-cancel = annuleren
+
+# Window, Alarms: a choice that keeps what the alarm has now, in a menu of days or music. { $what } says what that is.
+window-alarm-keep = zoals nu: { $what }
+
+# Window, Alarms: said under the form when the alarm plays something that is not the chime or one of the favourites.
+window-alarm-keep-note = Deze wekker speelt iets wat geen van je favorieten is. Het blijft zoals het is, tenzij je iets anders kiest.
+
+# Window, Alarms: the button for the alarm that rings now. { $time } is how long, like 10 min.
+window-alarm-snooze = sluimer { $time }
+
+# Window, Alarms: what the snooze button does.
+window-alarm-snooze-tip = Maakt de wekker die afgaat stil en laat hem na een tijdje weer afgaan.
+
+# Window, Alarms: said for the alarm that rings now.
+window-alarm-ringing = gaat nu af
+
+# Window, Alarms: what a screen reader says for the edit button of an alarm. { $time } is the alarm's time.
+window-alarm-edit-about = Pas de wekker van { $time } aan

@@ -20,11 +20,13 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 eprintln!("{w}");
             }
             let width = listed.iter().map(|l| l.player.room.chars().count()).max().unwrap_or(4).max(4);
-            for l in &listed {
+            let batteries = rooms::batteries(&listed, &|p| Box::new(UpnpSpeaker::new(p)));
+            for (i, l) in listed.iter().enumerate() {
                 let p = &l.player;
                 let marks: Vec<String> = [(l.pinned, msg!("cli-room-pinned")), (last.as_deref() == Some(p.uuid.as_str()), msg!("cli-room-in-use"))].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
                 let mark = if marks.is_empty() { String::new() } else { format!("  ({})", list_comma(&marks)) };
-                println!("  {:width$}  {}{}", p.room, paint.dim(&p.address), mark);
+                let battery = batteries.get(i).and_then(|b| b.words()).map(|w| format!("  {}", paint.dim(&msg!("cli-room-battery", words = w.as_str())))).unwrap_or_default();
+                println!("  {:width$}  {}{}{}", p.room, paint.dim(&p.address), mark, battery);
             }
             if listed.len() > 1 && last.is_none() {
                 println!("\n  {}", msg!("cli-rooms-pick", command = format!("sonostune use \"{}\"", listed[0].player.room)));
@@ -254,6 +256,8 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => print!("{}", alarm_table(&alarms::list_with(&sp, &store, sp.player())?)),
                 AlarmCmd::Add { time, days, volume, play, soft, with } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref(), &with)?),
+                AlarmCmd::Edit { id, time, days, volume, play, chime, length, soft, no_soft, with, no_with, in_room } => println!("{}", alarm_edit(&sp, &id, time.as_deref(), days.as_deref(), volume.as_deref(), play.as_deref(), chime, length.as_deref(), soft.as_deref(), no_soft, &with, no_with, in_room.as_deref())?),
+                AlarmCmd::Snooze { length } => println!("{}", alarm_snooze(&sp, length.as_deref())?),
                 AlarmCmd::On { id } => println!("{}", alarms::set_enabled_under(&sp, &store, sp.player(), &id, true)?),
                 AlarmCmd::Off { id } => println!("{}", alarms::set_enabled_under(&sp, &store, sp.player(), &id, false)?),
                 AlarmCmd::Remove { id } => println!("{}", crate::app::soft::remove(&sp, &store, sp.player(), &id)?),

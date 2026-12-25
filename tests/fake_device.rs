@@ -462,6 +462,18 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
         };
         let broken = store.lock().unwrap().contains_key("DescFail");
         (if broken { 500 } else { 200 }, format!("<root><device><roomName>Fake Room</roomName><modelName>{model}</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
+    } else if line.starts_with("GET /status/batterystatus") {
+        // a speaker's own status page: what a test put in "Battery" (the whole body), counted in "BatteryGets" when a test set
+        // that to 0, and an empty ZPSupportInfo (what a speaker without a battery answers) otherwise
+        let mut s = store.lock().unwrap();
+        if let Some(n) = s.get("BatteryGets").and_then(|n| n.parse::<u32>().ok()) {
+            s.insert("BatteryGets".into(), (n + 1).to_string());
+        }
+        if let Some(code) = s.get("BatteryCode").and_then(|c| c.parse::<u16>().ok()) {
+            (code, String::new())
+        } else {
+            (200, s.get("Battery").cloned().unwrap_or_else(|| "<?xml version=\"1.0\" ?>\n<ZPSupportInfo></ZPSupportInfo>".into()))
+        }
     } else if line.starts_with("GET /xml/RenderingControl1.xml") {
         // the service description: the names of its actions (a test can change them), arguments and all
         let names = store.lock().unwrap().get("Actions").cloned().unwrap_or_else(|| "GetVolume,GetRoomCalibrationStatus,SetRoomCalibrationStatus".into());
@@ -752,6 +764,16 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             let (a, b) = alarm_span(&list, &arg("ID")?).ok_or(804u16)?;
             list.replace_range(a..b, "");
             put(s, "Alarms", list)
+        }
+        // the alarm that rings now, when a test said one does; a speaker with nothing ringing answers with a fault
+        "GetRunningAlarmProperties" => match s.get("Ringing") {
+            Some(id) => format!("<AlarmID>{id}</AlarmID><GroupID>RINCON_FAKE01400:1</GroupID><LoggedStartTime>2026-12-24T07:00:00</LoggedStartTime>"),
+            None => return Err(701),
+        },
+        "SnoozeAlarm" if s.contains_key("refuse:SnoozeAlarm") => return Err(701),
+        "SnoozeAlarm" => {
+            s.insert("body:SnoozeAlarm".into(), body.to_string());
+            String::new()
         }
         "GetGroupVolume" | "SnapshotGroupVolume" | "SetGroupVolume" | "SetRelativeGroupVolume" => group_volume(action, body, s)?,
         "SetMute" => put(s, "Mute", arg("DesiredMute")?),
@@ -1059,6 +1081,89 @@ fn the_crossover_is_only_for_a_sonos_amp_that_says_a_value_in_range() {
     let bare = Fake::start();
     bare.set("Model", "Sonos Amp");
     assert_eq!(bare.speaker().read().unwrap().crossover, None);
+}
+
+fn battery_page(level: &str, power: &str) -> String {
+    format!("<?xml version=\"1.0\" ?>\n<ZPSupportInfo><LocalBatteryStatus>\n<Data name=\"Health\">GREEN</Data>\n<Data name=\"Level\">{level}</Data>\n<Data name=\"Temperature\">NORMAL</Data>\n<Data name=\"PowerSource\">{power}</Data>\n</LocalBatteryStatus></ZPSupportInfo>")
+}
+
+#[test]
+fn a_move_shows_its_battery_and_whether_it_charges() {
+    use sonostune::domain::battery::{Battery, Power, Reading};
+    let f = Fake::start();
+    f.set("Model", "Sonos Move");
+    f.set("Battery", &battery_page("64", "BATTERY"));
+    let sp = f.speaker();
+    assert_eq!(sp.read().unwrap().battery, Reading::Level(Battery { percent: 64, power: Power::OnBattery }));
+    assert_eq!(sp.battery(), Reading::Level(Battery { percent: 64, power: Power::OnBattery }));
+    // on its charging base (a new speaker object: the answer is kept for half a minute)
+    f.set("Battery", &battery_page("65", "SONOS_CHARGING_RING"));
+    assert_eq!(f.speaker().read().unwrap().battery, Reading::Level(Battery { percent: 65, power: Power::Charging }));
+}
+
+#[test]
+fn a_speaker_without_a_battery_shows_nothing_and_is_never_asked() {
+    use sonostune::domain::battery::Reading;
+    // an Arc Ultra: the model says so, and the status page is not even asked
+    let f = Fake::start();
+    f.set("Model", "Sonos Arc Ultra");
+    f.set("BatteryGets", "0");
+    let sp = f.speaker();
+    for _ in 0..3 {
+        assert_eq!(sp.read().unwrap().battery, Reading::Absent);
+    }
+    assert_eq!(sp.battery(), Reading::Absent);
+    assert_eq!(f.get("BatteryGets"), "0", "a model that has no battery costs no extra call");
+    // a Roam that answers with the empty page of a speaker without a battery is not a fault either
+    let roam = Fake::start();
+    roam.set("Model", "Sonos Roam");
+    assert_eq!(roam.speaker().read().unwrap().battery, Reading::Absent);
+}
+
+#[test]
+fn an_answer_that_cannot_be_read_is_unreadable_not_a_failed_read_and_not_a_wrong_number() {
+    use sonostune::domain::battery::Reading;
+    for bad in [battery_page("101", "BATTERY"), battery_page("-5", "BATTERY"), battery_page("full", "BATTERY"), "<html>oops</html>".to_string(), String::new()] {
+        let f = Fake::start();
+        f.set("Model", "Sonos Roam 2");
+        f.set("Battery", &bad);
+        let st = f.speaker().read().expect("an odd battery answer never fails the read");
+        assert_eq!(st.battery, Reading::Unreadable, "{bad:?}");
+        assert_eq!(st.volume, f.speaker().read().unwrap().volume, "the rest is still read");
+    }
+    // a speaker that turns the page away (an old software version, a Move that is waking up)
+    let f = Fake::start();
+    f.set("Model", "Sonos Move");
+    f.set("BatteryCode", "404");
+    assert_eq!(f.speaker().read().unwrap().battery, Reading::Unreadable);
+}
+
+#[test]
+fn a_battery_answer_is_kept_for_a_while_so_a_window_that_polls_does_not_ask_every_time() {
+    let f = Fake::start();
+    f.set("Model", "Sonos Move 2");
+    f.set("Battery", &battery_page("50", "BATTERY"));
+    f.set("BatteryGets", "0");
+    let sp = f.speaker();
+    for _ in 0..4 {
+        sp.read().unwrap();
+    }
+    assert_eq!(f.get("BatteryGets"), "1");
+}
+
+#[test]
+fn a_kept_battery_answer_expires_and_the_next_read_asks_again() {
+    let f = Fake::start();
+    f.set("Model", "Sonos Move 2");
+    f.set("Battery", &battery_page("50", "BATTERY"));
+    f.set("BatteryGets", "0");
+    let sp = UpnpSpeaker::new(f.player()).with_battery_age(Duration::from_millis(1500));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(50));
+    f.set("Battery", &battery_page("45", "BATTERY"));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(50), "still the kept answer");
+    std::thread::sleep(Duration::from_millis(1700));
+    assert_eq!(sp.read().unwrap().battery.battery().map(|b| b.percent), Some(45), "a new answer after the time is up");
+    assert_eq!(f.get("BatteryGets"), "2");
 }
 
 #[test]
@@ -2143,6 +2248,47 @@ fn turning_an_alarm_off_sends_everything_else_back_as_it_was() {
     assert!(f.get("req:UpdateAlarm").starts_with("POST /AlarmClock/Control HTTP/1.1"));
     assert_eq!(alarms::set_enabled(&sp, "3", true).unwrap(), "alarm 3 (06:45, Mon to Fri) is now on.");
     assert_eq!(f.get("Alarms"), list, "on again is exactly what it was");
+}
+
+#[test]
+fn a_new_time_goes_to_the_speaker_with_everything_else_as_it_was_and_the_rest_of_the_list_untouched() {
+    let f = Fake::start();
+    f.set("Layout", &grouped_layout(&f.addr));
+    let (list, meta) = app_alarms();
+    f.set("Alarms", &list);
+    let sp = f.speaker();
+    let store = store("edit-time");
+    let change = alarms::Change { time: Some(sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 5 }), ..Default::default() };
+    let said = alarms::edit_under(&sp, &*store, sp.player(), "3", None, &change, sonostune::app::soft::Where::Command).unwrap();
+    assert!(said.starts_with("Changed alarm 3") && said.contains("07:05"), "{said}");
+    let body = f.get("body:UpdateAlarm");
+    assert_eq!(inner(&body, "StartLocalTime").as_deref(), Some("07:05:00"));
+    assert_eq!(unescape(&inner(&body, "ProgramMetaData").unwrap()), meta, "the metadata comes back byte for byte");
+    assert_eq!(inner(&body, "ProgramURI").as_deref(), Some("x-rincon-cpcontainer:1006206cplaylist%3a3"));
+    assert_eq!(inner(&body, "Recurrence").as_deref(), Some("ON_12345"));
+    assert_eq!(inner(&body, "Duration").as_deref(), Some("00:30:00"));
+    assert_eq!(inner(&body, "IncludeLinkedZones").as_deref(), Some("1"));
+    assert_eq!(inner(&body, "Enabled").as_deref(), Some("1"));
+    assert_eq!(f.get("Alarms"), list.replacen(r#"ID="3" StartTime="06:45:00""#, r#"ID="3" StartTime="07:05:00""#, 1), "only the time of alarm 3 differs");
+}
+
+#[test]
+fn a_snooze_goes_to_the_speaker_as_a_duration_and_nothing_ringing_is_a_plain_answer() {
+    let f = Fake::start();
+    f.set("Alarms", &app_alarms().0);
+    let sp = f.speaker();
+    let store = store("snooze");
+    let said = alarms::snooze(&sp, &*store, sp.player(), 10).unwrap();
+    assert!(said.contains("No alarm is ringing"), "{said}");
+    assert_eq!(f.get("body:SnoozeAlarm"), "", "nothing was asked of the speaker");
+    f.set("Ringing", "14");
+    let said = alarms::snooze(&sp, &*store, sp.player(), 10).unwrap();
+    assert!(said.contains("Snoozed alarm 14"), "{said}");
+    let body = f.get("body:SnoozeAlarm");
+    assert_eq!(inner(&body, "Duration").as_deref(), Some("00:10:00"));
+    assert_eq!(inner(&body, "InstanceID").as_deref(), Some("0"));
+    f.set("refuse:SnoozeAlarm", "1");
+    assert!(alarms::snooze(&sp, &*store, sp.player(), 10).unwrap_err().to_string().contains("said no to the snooze"));
 }
 
 #[test]

@@ -18,7 +18,7 @@ Installing twice changes nothing. If you moved the app, `service status` says th
 | Linux | a systemd user service | `~/.config/systemd/user/sonostune.service` (or under `$XDG_CONFIG_HOME`) |
 | Windows | a task that runs when you sign in | the Task Scheduler, named `sonostune` |
 
-The [small remote](tray.md) has its own sign-in item next to this one (`sonostune tray login on`): `io.github.nijkampr.sonostune.tray.plist` on a Mac, `sonostune-tray.service` on Linux and a task named `sonostune-tray` on Windows. `service install` and `service remove` never touch it, and `tray login off` never touches the service's.
+The [small remote](tray.md) has its own sign-in item next to this one (`sonostune tray login on`): `io.github.nijkampr.sonostune.tray.plist` on a Mac, `~/.config/autostart/sonostune-tray.desktop` on Linux (an autostart entry of the desktop, not a systemd unit) and a task named `sonostune-tray` on Windows. `service install` and `service remove` never touch it, and `tray login off` never touches the service's.
 
 `service remove` first asks the running service to end, so it puts every rule's sound back itself, and waits up to 55 seconds. If it does not let go in time, it is stopped the hard way. Either way sonostune then looks in every room for a note that is left and puts that back. After that it takes the item away and ends a pause. It keeps no log file. A short empty lock file stays in the settings folder, like the lock files of the rooms.
 

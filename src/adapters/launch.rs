@@ -36,9 +36,14 @@ impl Started {
 /// It has a process group of its own on Mac and Linux, so Ctrl-C in the terminal that started it does not reach it (and the
 /// other way round).
 pub fn start(args: &[&str]) -> R<Started> {
-    let exe = std::env::current_exe().map_err(|e| msg!("launch-cant-find-program", why = e.to_string()))?;
+    let exe = std::env::current_exe().map_err(|e| msg!("launch-cant-find-program", why = crate::i18n::io_reason(&e)))?;
     spawn(&exe, args)
 }
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
 fn spawn(program: &Path, args: &[&str]) -> R<Started> {
     let mut command = Command::new(program);
@@ -51,10 +56,20 @@ fn spawn(program: &Path, args: &[&str]) -> R<Started> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: the program is a console program, and a console window must not flash up beside the icon
-        command.creation_flags(0x0800_0000);
+        // CREATE_NO_WINDOW: the program is a console program, and a console window must not flash up beside the icon.
+        // CREATE_BREAKAWAY_FROM_JOB: an icon that Task Scheduler started is in the task's job object, and a program in a job
+        // can be ended with it. A job that does not allow a breakaway refuses this flag, so it is tried without below.
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
     }
-    let mut child = command.spawn().map_err(|e| msg!("launch-cant-start", why = e.to_string()))?;
+    #[cfg(windows)]
+    let spawned = command.spawn().or_else(|_| {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+        command.spawn()
+    });
+    #[cfg(not(windows))]
+    let spawned = command.spawn();
+    let mut child = spawned.map_err(|e| msg!("launch-cant-start", why = crate::i18n::io_reason(&e)))?;
     let done = Arc::new(AtomicBool::new(false));
     let started = Started {
         done: done.clone(),
@@ -88,6 +103,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_said_in_our_words_not_the_systems() {
+        let said = spawn(Path::new("/no/such/program/sonostune-x"), &[]).err().expect("nothing starts").to_string();
+        assert!(said.contains("the file or folder is not there") && !said.contains("os error"), "{said}");
     }
 
     #[test]

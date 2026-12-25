@@ -107,13 +107,33 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
     if to < volume {
         said.push(msg!("soft-capped", asked = i64::from(volume), level = i64::from(to), room = room.as_str()));
     }
+    said.push(added_text(runs, to, length, start));
+    Ok(said.join(" "))
+}
+
+/// What a person is told about a soft start that was set: where it starts, where it climbs to and what has to keep running.
+pub(super) fn added_text(runs: Where, to: u8, length: Duration, start: u8) -> String {
     let length = crate::domain::sleep::left(length);
-    said.push(match runs {
+    match runs {
         Where::Command => msg!("soft-added", to = i64::from(to), length = length, command = COMMAND, service = super::service::INSTALL, start = i64::from(start)),
         Where::Window => msg!("soft-added-window", to = i64::from(to), length = length, start = i64::from(start)),
         Where::Phone => msg!("soft-added-phone", to = i64::from(to), length = length, start = i64::from(start)),
-    });
-    Ok(said.join(" "))
+    }
+}
+
+/// Put this alarm's entry in the list as it is now (or take it out, for None), under the list's lock, and say what was there
+/// before. Other entries are not touched.
+pub(super) fn set_entry(store: &dyn Store, id: &str, room: &str, entry: Option<Soft>) -> R<Option<Soft>> {
+    super::ports::locked_change(store, SOFT_LIST, || {
+        let list = store.load_soft()?;
+        let before = list.iter().find(|s| s.id == id && s.room == room).cloned();
+        if before != entry {
+            let mut next: Vec<Soft> = list.iter().filter(|s| !(s.id == id && s.room == room)).cloned().collect();
+            next.extend(entry);
+            store.save_soft(&next)?;
+        }
+        Ok(before)
+    })
 }
 
 /// The name of the lock that whoever reads, changes and writes the list of soft alarms works under.

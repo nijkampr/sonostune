@@ -139,6 +139,12 @@ pub struct FakeSpeaker {
     refuse_alarm_destroy: AtomicBool,
     cut_alarms: AtomicBool,
     fail_alarm_rooms: AtomicBool,
+    /// The alarm that rings now, and the snoozes that were asked for (in minutes).
+    ringing_alarm: Mutex<Option<String>>,
+    snoozes: Mutex<Vec<u16>>,
+    refuse_snooze: AtomicBool,
+    /// An update is applied, and then the answer is lost (a timeout after the speaker took it).
+    lose_update_answer: AtomicBool,
     /// What the speaker lists under each id ("FV:2", "SQ:").
     library: Mutex<BTreeMap<String, Vec<crate::domain::library::Entry>>>,
     /// Items added to the queue with their own metadata.
@@ -186,6 +192,12 @@ pub struct FakeSpeaker {
     fail_volume_reads: AtomicBool,
     /// Setting a room's volume says yes and changes nothing.
     volume_stuck: AtomicBool,
+    /// play_url shows the address as x-rincon-mp3radio://..., like a speaker that rewrites the scheme.
+    rewrite_urls: AtomicBool,
+    /// After play_url, this many reads of the source still show the old one (a speaker slow to update).
+    lag_reads: AtomicUsize,
+    lag_left: AtomicUsize,
+    lag_media: Mutex<Media>,
 }
 
 /// A volume change that is running. It takes the speaker's delay, and counts as running until it is dropped.
@@ -237,6 +249,19 @@ impl FakeSpeaker {
     pub fn with_model(self, model: &str) -> Self {
         self.edit(|s| s.model = model.into());
         self
+    }
+    /// A Move or a Roam: this battery, and the model name that goes with it.
+    pub fn with_battery(self, reading: crate::domain::battery::Reading) -> Self {
+        self.edit(|s| {
+            s.battery = reading;
+            s.model = "Sonos Move".into();
+        });
+        self
+    }
+    /// A battery at this level, charging or not.
+    pub fn with_battery_level(self, percent: u8, charging: bool) -> Self {
+        use crate::domain::battery::{Battery, Power, Reading};
+        self.with_battery(Reading::Level(Battery { percent, power: if charging { Power::Charging } else { Power::OnBattery } }))
     }
     /// A Sonos Amp: it has a crossover, set to 80 Hz.
     pub fn amp(self) -> Self {
@@ -351,6 +376,10 @@ impl FakeSpeaker {
             refuse_alarm_destroy: AtomicBool::new(false),
             cut_alarms: AtomicBool::new(false),
             fail_alarm_rooms: AtomicBool::new(false),
+            ringing_alarm: Mutex::new(None),
+            snoozes: Mutex::new(Vec::new()),
+            refuse_snooze: AtomicBool::new(false),
+            lose_update_answer: AtomicBool::new(false),
             library: Mutex::new(BTreeMap::new()),
             items: Mutex::new(Vec::new()),
             page_limit: Mutex::new(usize::MAX),
@@ -378,6 +407,10 @@ impl FakeSpeaker {
             volume_panics: AtomicBool::new(false),
             fail_volume_reads: AtomicBool::new(false),
             volume_stuck: AtomicBool::new(false),
+            rewrite_urls: AtomicBool::new(false),
+            lag_reads: AtomicUsize::new(0),
+            lag_left: AtomicUsize::new(0),
+            lag_media: Mutex::new(Media::default()),
         }
     }
     /// No device answers at any address.
@@ -538,6 +571,14 @@ impl FakeSpeaker {
     /// Setting a room's volume says yes and changes nothing.
     pub fn stick_volume(&self, on: bool) {
         self.volume_stuck.store(on, Ordering::SeqCst);
+    }
+    /// play_url shows the address with another scheme (x-rincon-mp3radio://), like some speakers do.
+    pub fn rewrite_urls(&self, on: bool) {
+        self.rewrite_urls.store(on, Ordering::SeqCst);
+    }
+    /// After a play_url, the next `n` reads of the source still show the old one.
+    pub fn lag_after_play_url(&self, n: usize) {
+        self.lag_reads.store(n, Ordering::SeqCst);
     }
     pub fn fail_volume_reads(&self, on: bool) {
         self.fail_volume_reads.store(on, Ordering::SeqCst);
@@ -765,6 +806,22 @@ impl FakeSpeaker {
     }
     pub fn refuse_sleep(&self, on: bool) {
         self.refuse_sleep.store(on, Ordering::SeqCst)
+    }
+    /// The alarm that rings in this room now (None: none does).
+    pub fn set_ringing(&self, id: Option<&str>) {
+        *self.ringing_alarm.lock().unwrap() = id.map(String::from);
+    }
+    /// The snoozes the speaker was asked for, in minutes.
+    pub fn snoozes(&self) -> Vec<u16> {
+        self.snoozes.lock().unwrap().clone()
+    }
+    /// The speaker applies the next updates but its answer is lost.
+    pub fn lose_update_answer(&self, on: bool) {
+        self.lose_update_answer.store(on, Ordering::SeqCst)
+    }
+    /// The speaker answers no to a snooze.
+    pub fn refuse_snooze(&self, on: bool) {
+        self.refuse_snooze.store(on, Ordering::SeqCst)
     }
     /// An alarm the speaker already had (made in the Sonos app, say).
     pub fn put_alarm(&self, alarm: crate::domain::alarm::Alarm) {
@@ -1067,6 +1124,9 @@ impl Speaker for FakeSpeaker {
         if self.fail_media.load(Ordering::SeqCst) {
             return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
         }
+        if self.lag_left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return Ok(self.lag_media.lock().unwrap().clone());
+        }
         Ok(self.media.lock().unwrap().clone())
     }
     fn set_media(&self, media: &Media) -> R<()> {
@@ -1087,7 +1147,10 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn play_url(&self, url: &str, title: &str) -> R<()> {
-        *self.media.lock().unwrap() = Media { uri: url.into(), meta: title.into() };
+        let uri = if self.rewrite_urls.load(Ordering::SeqCst) { url.replacen("http://", "x-rincon-mp3radio://", 1) } else { url.to_string() };
+        *self.lag_media.lock().unwrap() = self.media.lock().unwrap().clone();
+        self.lag_left.store(self.lag_reads.load(Ordering::SeqCst), Ordering::SeqCst);
+        *self.media.lock().unwrap() = Media { uri, meta: title.into() };
         self.play()
     }
     fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
@@ -1623,6 +1686,12 @@ impl AlarmClock for Racing<'_> {
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
         self.inner.time_now()
     }
+    fn running_alarm(&self) -> R<Option<String>> {
+        self.inner.running_alarm()
+    }
+    fn snooze(&self, minutes: u16) -> R<()> {
+        self.inner.snooze(minutes)
+    }
 }
 
 impl AlarmClock for FakeSpeaker {
@@ -1654,11 +1723,26 @@ impl AlarmClock for FakeSpeaker {
         let slot = all.iter_mut().find(|a| a.id == alarm.id).ok_or("UpdateAlarm failed (HTTP 500, UPnP 804)")?;
         *slot = alarm.clone();
         self.alarm_calls.lock().unwrap().push(format!("update {}", alarm.id));
+        if self.lose_update_answer.load(Ordering::SeqCst) {
+            return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
+        }
         Ok(())
     }
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
         self.alarms_reachable()?;
         Ok(*self.clock.lock().unwrap())
+    }
+    fn running_alarm(&self) -> R<Option<String>> {
+        self.alarms_reachable()?;
+        Ok(self.ringing_alarm.lock().unwrap().clone())
+    }
+    fn snooze(&self, minutes: u16) -> R<()> {
+        self.alarms_reachable()?;
+        if self.refuse_snooze.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(crate::i18n::msg!("alarm-snooze-cant"))));
+        }
+        self.snoozes.lock().unwrap().push(minutes);
+        Ok(())
     }
     fn destroy(&self, id: &str) -> R<()> {
         self.alarm_change_allowed()?;
@@ -2687,6 +2771,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn media(&self) -> R<Media> { (**self).media() }
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
     fn has_line_in(&self) -> Option<bool> { (**self).has_line_in() }
+    fn battery(&self) -> crate::domain::battery::Reading { (**self).battery() }
     fn has_fixed_volume(&self) -> Option<bool> { (**self).has_fixed_volume() }
     fn last_known_fixed(&self) -> Option<bool> { (**self).last_known_fixed() }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
@@ -3257,6 +3342,8 @@ pub struct FakeSurvey {
     pub links: BTreeMap<String, crate::domain::dropoff::Link>,
     /// The Wi-Fi signal each speaker (by address) reports.
     pub signals: BTreeMap<String, crate::domain::check::Signal>,
+    /// The battery each speaker (by address) reports. A speaker not in the list has none.
+    pub batteries: BTreeMap<String, crate::domain::battery::Reading>,
     /// Which speaker does which job in the room of each main unit (by address). A speaker not in the list gives no map.
     pub channels: BTreeMap<String, crate::domain::channels::Channels>,
     /// The units the room layout lists with an address (unit id, address), like a real layout lists a sub or a rear. They
@@ -3270,7 +3357,7 @@ impl FakeSurvey {
     /// A search that finds these speakers, from one connection.
     pub fn with(units: Vec<FakeUnit>) -> Self {
         let addresses = units.iter().map(|u| u.address.clone()).collect();
-        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new(), channels: BTreeMap::new(), listed: Vec::new(), describe_fails: Default::default() }
+        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new(), batteries: BTreeMap::new(), channels: BTreeMap::new(), listed: Vec::new(), describe_fails: Default::default() }
     }
 
     /// The addresses the search finds.
@@ -3299,6 +3386,9 @@ impl Survey for FakeSurvey {
     }
     fn signal(&self, address: &str) -> Option<crate::domain::check::Signal> {
         self.signals.get(address).copied()
+    }
+    fn battery(&self, address: &str, _model: &str) -> crate::domain::battery::Reading {
+        self.batteries.get(address).copied().unwrap_or_default()
     }
     fn mapped(&self, address: &str, _unit: &str) -> super::ports::Mapped {
         super::ports::Mapped { channels: self.channels.get(address).cloned().unwrap_or_default(), listed: self.listed.clone() }

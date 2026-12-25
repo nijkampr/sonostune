@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// A refused command that does its one job and ends (`tray login`), so it is not told that it keeps running.
+fn prints_once(cmd: &Cmd) -> bool {
+    #[cfg(feature = "tray")]
+    {
+        matches!(cmd, Cmd::More(MoreCmd::Tray { cmd: Some(_), .. }))
+    }
+    #[cfg(not(feature = "tray"))]
+    {
+        let _ = cmd;
+        false
+    }
+}
+
 /// The commands that keep running or ask questions have no one-line answer, so --json refuses them by name.
 /// A new command goes on one side here or in `json_answer` below (both name every command), and in the
 /// test `every_command_is_answered_in_json_or_refused_by_name`.
@@ -78,6 +91,7 @@ pub(super) fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
     let out = match cmd {
         None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
+            Some(name) if prints_once(&cmd) => Err(json::not_for_json_once(name)),
             Some(name) => Err(json::not_for_json(name)),
             None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
                 // already an answer of its own, with the fields of what happened
@@ -136,7 +150,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             }
             // a pin file that can't be read only costs the order, so the warning stays out of the JSON
             let (listed, _) = rooms::list(&store, found);
-            json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref())
+            let batteries = rooms::batteries(&listed, &|p| Box::new(UpnpSpeaker::new(p)));
+            json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref(), &batteries)
         }
         Cmd::Room(RoomCmd::Check { backup, .. }) => json::check(&run_check(&open_backup(backup.as_deref())?)?),
         Cmd::Room(RoomCmd::Pin { room }) => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
@@ -268,6 +283,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => json::alarms(&alarms::list_with(&sp, &store, sp.player())?, sp.player()),
                 AlarmCmd::Add { time, days, volume, play, soft, with } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref(), &with)?),
+                AlarmCmd::Edit { id, time, days, volume, play, chime, length, soft, no_soft, with, no_with, in_room } => json::ok(&alarm_edit(&sp, &id, time.as_deref(), days.as_deref(), volume.as_deref(), play.as_deref(), chime, length.as_deref(), soft.as_deref(), no_soft, &with, no_with, in_room.as_deref())?),
+                AlarmCmd::Snooze { length } => json::ok(&alarm_snooze(&sp, length.as_deref())?),
                 AlarmCmd::On { id } => json::ok(&alarms::set_enabled_under(&sp, &store, sp.player(), &id, true)?),
                 AlarmCmd::Off { id } => json::ok(&alarms::set_enabled_under(&sp, &store, sp.player(), &id, false)?),
                 AlarmCmd::Remove { id } => json::ok(&crate::app::soft::remove(&sp, &store, sp.player(), &id)?),

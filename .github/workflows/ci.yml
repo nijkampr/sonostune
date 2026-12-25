@@ -56,7 +56,9 @@ jobs:
           fi
           # indented, so a crafted file name can't start a :: workflow command
           echo "$files" | sed 's/^/  /'
-          if echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE$)'; then
+          # Tests read these two pages (include_str! in src), so they count as
+          # code. A test that reads another page adds it here.
+          if echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE$)' || echo "$files" | grep -qE '^docs/(scripts|phone)\.md$'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
@@ -210,6 +212,8 @@ jobs:
           done
           exit 1
       - run: cargo ndk -P 26 -t arm64-v8a check --locked -p sonostune-android
+      # the version code, the 16 KB check, the release rules (scripts/android-release.py); under a second
+      - run: python3 -I scripts/android-release-test.py
 
   # known security holes in the crates we use (RustSec). Not a required check:
   # an advisory can land any day, and shouldn't block an unrelated change.
@@ -225,13 +229,25 @@ jobs:
           tool: cargo-audit
       - run: cargo audit
 
+  # The templates for Homebrew and winget and the script that fills them
+  # (docs/packages.md). No build, no package manager: seconds. Runs on every
+  # pull request, so a change to the templates is always checked.
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/test-packages.sh
+
   # The one required check in the ruleset: green when every job above (except the audit) passed,
   # or had nothing to check (a docs-only change). Anything else is red.
   ci-ok:
     # always(): a cancelled run must not leave a skipped ci-ok, because a
     # skipped required check counts as passed
     if: ${{ always() }}
-    needs: [changes, linux, msrv, test, android]
+    needs: [changes, linux, msrv, test, android, packages]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

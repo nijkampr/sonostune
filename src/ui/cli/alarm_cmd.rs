@@ -19,6 +19,36 @@ pub(super) fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, 
     }
 }
 
+/// `alarm edit`: everything typed is read, and the favourite looked up, before the speaker is asked to change anything.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn alarm_edit(sp: &UpnpSpeaker, id: &str, time: Option<&str>, days: Option<&str>, volume: Option<&str>, play: Option<&str>, chime: bool, length: Option<&str>, soft: Option<&str>, no_soft: bool, with: &[String], no_with: bool, in_room: Option<&str>) -> R<String> {
+    let change = alarms::Change {
+        time: time.map(TimeOfDay::parse_typed).transpose()?,
+        days: days.map(Recurrence::parse_typed).transpose()?,
+        volume: volume.map(parse_volume).transpose()?,
+        music: match (play, chime) {
+            (Some(q), _) => Some(Some(alarms::resolve(sp, q)?)),
+            (None, true) => Some(None),
+            (None, false) => None,
+        },
+        length: length.map(crate::domain::alarm::parse_length).transpose()?,
+        soft: match (soft, no_soft) {
+            (Some(s), _) => Some(Some(crate::domain::fade::parse(s)?)),
+            (None, true) => Some(None),
+            (None, false) => None,
+        },
+        with: if no_with { Some(Vec::new()) } else if with.is_empty() { None } else { Some(alarms::parse_rooms(with)) },
+        room: in_room.map(str::to_string),
+    };
+    alarms::edit_under(sp, &FileStore::open(), sp.player(), id, None, &change, crate::app::soft::Where::Command)
+}
+
+/// `alarm snooze`: the alarm that rings in this room now, for 10 minutes unless a length is given.
+pub(super) fn alarm_snooze(sp: &UpnpSpeaker, length: Option<&str>) -> R<String> {
+    let minutes = length.map(crate::domain::alarm::parse_snooze).transpose()?.unwrap_or(10);
+    alarms::snooze(sp, &FileStore::open(), sp.player(), minutes)
+}
+
 /// `alarm soft`: bring soft alarms up from quiet when they ring, in the foreground until Ctrl-C.
 pub(super) fn alarm_soft_run(room: Option<&str>, store: &FileStore) -> R<()> {
     use crate::app::fade::{Pace, Waiting};

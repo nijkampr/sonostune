@@ -35,6 +35,12 @@ pub trait Speaker: Send + Sync {
     fn software(&self) -> Option<String> {
         None
     }
+    /// The battery of this speaker: how full and whether it charges. `Absent` for a speaker without one, `Unreadable` when it may
+    /// have one and did not answer. A read (nothing changes, nothing plays); only a Move or a Roam is asked, so other speakers
+    /// cost nothing extra.
+    fn battery(&self) -> crate::domain::battery::Reading {
+        self.read().map_or(crate::domain::battery::Reading::Unreadable, |s| s.battery)
+    }
     /// Just the TV audio format: cheap enough to poll.
     fn input_format(&self) -> R<AudioFormat>;
     /// Does this speaker have a line-in? Asked cheaply, so the window can ask it of every room. None when
@@ -315,6 +321,15 @@ pub trait AlarmClock: Send + Sync {
     /// What the speaker's own clock says now. None when it can't say (a speaker or a store that has no clock).
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
         Ok(None)
+    }
+    /// The number of the alarm that rings in this room now, asked of the speaker. None when none rings (or the speaker
+    /// can't say).
+    fn running_alarm(&self) -> R<Option<String>> {
+        Ok(None)
+    }
+    /// Silence the alarm that rings now and ring again after `minutes`.
+    fn snooze(&self, _minutes: u16) -> R<()> {
+        Err(Box::new(SaidNo(crate::i18n::msg!("alarm-snooze-cant"))))
     }
 }
 
@@ -696,6 +711,11 @@ pub trait Survey: Send + Sync {
     /// How the speaker at `address` is connected, when that can be told. Most of the time it can't be.
     fn link(&self, _address: &str) -> crate::domain::dropoff::Link {
         crate::domain::dropoff::Link::Unknown
+    }
+    /// The battery of the speaker at `address`, when its `model` can have one (a Move or a Roam): a read of its status page.
+    /// `Absent` for every other model, which is not asked.
+    fn battery(&self, _address: &str, _model: &str) -> crate::domain::battery::Reading {
+        crate::domain::battery::Reading::Absent
     }
     /// How good the Wi-Fi signal of the speaker at `address` is, when it says. Most of the time it doesn't.
     fn signal(&self, _address: &str) -> Option<crate::domain::check::Signal> {

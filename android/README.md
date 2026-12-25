@@ -297,13 +297,22 @@ You need the Android SDK and NDK, Java 17, `rustup target add aarch64-linux-andr
 and `cargo install cargo-ndk --locked --version 4.1.2`.
 
 ```bash
-CARGO_PROFILE_DEV_STRIP=symbols cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
+CARGO_PROFILE_DEV_STRIP=symbols cargo ndk -P 26 -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
 cd android && ./gradlew assembleDebug
 # the APK: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The desktop commands (`cargo build`, `cargo test`, `cargo clippy`) in the
 repository root do not touch this folder.
+
+## The release build ([#42])
+
+`./gradlew assembleRelease` makes `app-release-unsigned.apk`: id `nl.itsrene.tune`, not debuggable, with code shrinking (R8). It is not signed on a computer; the release workflow aligns it to 16 KB pages and signs it with a key that only a tag's release can read. [docs/android-release.md](../docs/android-release.md) says how that works and what the owner sets up.
+
+- **Version.** `versionName` and `versionCode` come from the version in `Cargo.toml` through `scripts/android-release.py` (0.5.1 is code 5001), so it needs `python3` when Gradle runs. `-PsonostuneVersion=X.Y.Z` sets another version for test builds; the emulator job in `android-e2e.yml` uses it to build rising versions.
+- **Shrinking.** `app/proguard-rules.pro` keeps what Rust finds by name: the `Bridge` class (native methods and the static methods Rust calls) and `com.google.androidgamesdk.**` (the screen reader bridge reads GameActivity's `mSurfaceView`). If Rust looks up another class or method by name, add a rule; `python3 -I scripts/android-release-test.py` fails for the cases it can see.
+- **16 KB pages.** Build the library for release with `RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"`, as the workflows do. `python3 -I scripts/android-release.py check <apk> --fingerprint <hex or file>` (or `--skip-signature` for an unsigned APK) tests the libraries in an APK, the id, the version, that it is not debuggable and who signed it.
+- **Checks.** `python3 -I scripts/android-release-test.py` runs in CI; the `release-apk` job of `android-e2e.yml` builds, signs with a throwaway key, installs one build over the other on an emulator and starts the shrunk build. Not run on a pull request, only on main and by hand (`gh workflow run android-e2e.yml --ref <branch>`).
 
 ## The widget and the quick settings tile ([#40])
 
@@ -333,6 +342,7 @@ Check on a phone (write pass or fail on [#40]):
 
 [#37]: https://github.com/nijkampr/sonostune/issues/37
 [#40]: https://github.com/nijkampr/sonostune/issues/40
+[#42]: https://github.com/nijkampr/sonostune/issues/42
 
 ## Measuring with the phone's microphone ([#38])
 
@@ -367,7 +377,7 @@ Both apply a saved or built-in profile with the app closed, through the bridge o
 - **Shortcuts.** `Shortcuts.publishAsync` makes one dynamic shortcut per profile (the four built-in ones, then the saved ones, cut at what the launcher allows) from `Bridge.profileNames`, when the window starts and when it stops. Each starts `ProfileActivity`, which is **not exported**: the launcher starts a shortcut as this app and no other app can. It has no window and its own task (`taskAffinity=""`), runs in `:player`, and hands the name to `ProfileService`.
 - **The service.** `ProfileService` (not exported, `:player`) runs `Bridge.profile` or `Bridge.tag` on a worker thread and shows the library's own words. They are the use cases in `src/app/tag.rs`: the profile must exist (checked before any speaker is asked), the room is the favourite one for a shortcut, and for a tag the room named on it, looked up by name in the rooms the window kept (`house`). A speaker that answers as another unit is refused. Nothing searches, because this process has no multicast lock.
 - **Reading a tag.** `TagActivity` has the `NDEF_DISCOVERED` filter for `sonostune://profile`, so it has to be exported. `TagIntent.link` only drops what is plainly not a tag (another action, no `EXTRA_TAG`, a first record that is not a link of ours, matched without regard to case). It can't prove a tag was tapped: an app that handled a real tag can attach it to a forged intent. The protection is `parse` in Rust, which checks the whole link strictly (scheme and host without regard to case, only `room` and `name`, no repeats, no raw marks, length limits), the profile existing, and the room being one the app already knows. The worst a fake can do is apply a profile the person made to a room the app already knows. The emulator test sends such an intent by hand and checks nothing is written.
-- **Writing a tag.** `TagWriter` switches reader mode on only while the window waits for a tag (and off in `onPause`). The message is the link first and an Android Application Record last. It checks that the tag is writable and big enough, and formats a blank one. The numbers it reports are the ones of `Writing` in `src/app/tag.rs`. A phone with no NFC reports "missing", and the window shows nothing about tags.
+- **Writing a tag.** `TagWriter` switches reader mode on only while the window waits for a tag (and off in `onPause`). The message is the link first and an Android Application Record last. It checks that the tag is writable and big enough. A tag with no message is formatted only when the pages formatting writes over (pages 3 to 10 of an Ultralight or NTAG) are read and are all zero (`TagIntent.blankPages`). A card used for something else is refused, and so is a MIFARE Classic card, whose blocks sit behind keys we don't have. Nothing here compiles without the Android SDK, so this path is checked by reading and by `TagIntentTest`, and by hand on a real card. The numbers it reports are the ones of `Writing` in `src/app/tag.rs`. A phone with no NFC reports "missing", and the window shows nothing about tags.
 - **What is on the tag.** The room's name and the profile's name. No address, no unit id.
 - **Tests.** Rust: `src/app/tag.rs` (links, refused links, rooms), `tests/fake_device.rs` (the bridge against the fake speaker), `language_tests.rs`. Java: `TagIntentTest`, `ShortcutsTest`, `ProfileResultTest`. The emulator test (step 7b) checks the shortcuts are listed, applies one to the fake speaker, and refuses a made-up tag. The emulator has no NFC, so reading and writing a real tag is a test by hand.
 

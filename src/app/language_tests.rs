@@ -11,6 +11,26 @@ fn marked(text: &str) -> bool {
 }
 
 #[test]
+fn the_battery_says_everything_in_the_language() {
+    use crate::domain::battery::{Battery, Power, Reading};
+    in_language("xx", || {
+        for power in [Power::Charging, Power::OnBattery, Power::Unknown] {
+            assert!(marked(&Battery { percent: 50, power }.words()));
+        }
+        assert!(marked(&Reading::Unreadable.words().unwrap()));
+        // the low-battery line of the check report
+        use crate::app::fakes::{FakeEvents, FakePairing, FakeSurvey, FakeUnit};
+        use crate::app::ports::Described;
+        let described = Described { unit: "P".into(), room: "Patio".into(), model: "Sonos Move".into(), software: "1.0".into() };
+        let mut survey = FakeSurvey::with(vec![FakeUnit { address: "192.168.1.5".into(), described: Some(described), pairing: FakePairing::Answers(Default::default()) }]);
+        survey.batteries.insert("192.168.1.5".into(), Reading::Level(Battery { percent: 5, power: Power::OnBattery }));
+        let events = FakeEvents::new(std::time::Duration::from_secs(60));
+        let report = crate::app::check::check(&survey, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20)).text();
+        assert!(report.lines().any(|l| l.contains("Battery") && marked(l.trim_start())), "{report}");
+    });
+}
+
+#[test]
 fn the_version_check_says_everything_in_the_language() {
     use crate::app::fakes::FakeReleases;
     use crate::app::version::{check, current_text};
@@ -228,6 +248,41 @@ fn alarms_say_what_they_did_in_the_language() {
         assert!(marked(&TimeOfDay::parse_typed("soon").unwrap_err()));
         assert!(marked(&Recurrence::parse_typed("never").unwrap_err()));
         assert!(Recurrence::Weekdays.words().starts_with("xx: "));
+    });
+}
+
+#[test]
+fn changing_and_snoozing_alarms_speak_the_language() {
+    use crate::app::alarms::*;
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    in_language("xx", || {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        let me = sp.player();
+        let at = TimeOfDay { hour: 7, minute: 30 };
+        sp.put_alarm(Alarm { id: "5".into(), ..Alarm::new(at, &Recurrence::Weekdays, &me.uuid, 20) });
+        let time = Change { time: Some(TimeOfDay { hour: 8, minute: 0 }), ..Default::default() };
+        let said = edit_under(&sp, &store, me, "5", None, &time, crate::app::soft::Where::Command).unwrap();
+        assert!(marked(&said), "{said}");
+        for e in [
+            edit_under(&sp, &store, me, "5", None, &Change::default(), crate::app::soft::Where::Command),
+            edit_under(&sp, &store, me, "5", None, &time, crate::app::soft::Where::Command),
+            edit_under(&sp, &store, me, "9", None, &time, crate::app::soft::Where::Command),
+            edit_under(&sp, &store, me, "9", Some(&Alarm::new(at, &Recurrence::Daily, &me.uuid, 20)), &time, crate::app::soft::Where::Window),
+            edit_under(&sp, &store, me, "5", Some(&Alarm::new(at, &Recurrence::Daily, &me.uuid, 20)), &time, crate::app::soft::Where::Window),
+        ] {
+            let text = match e {
+                Ok(t) => t,
+                Err(e) => e.to_string(),
+            };
+            assert!(marked(&text), "{text}");
+        }
+        assert!(marked(&snooze(&sp, &store, me, 10).unwrap()), "nothing rings");
+        sp.set_ringing(Some("5"));
+        assert!(marked(&snooze(&sp, &store, me, 10).unwrap()));
+        sp.refuse_snooze(true);
+        assert!(marked(&snooze(&sp, &store, me, 10).unwrap_err().to_string()));
+        assert!(marked(&crate::domain::alarm::parse_length("soon").unwrap_err()) && marked(&crate::domain::alarm::parse_snooze("0").unwrap_err()));
     });
 }
 
@@ -1570,7 +1625,7 @@ fn the_small_remote_menu_says_everything_in_the_language() {
 #[test]
 fn the_small_remote_sign_in_item_says_everything_in_the_language() {
     use crate::app::service::{Installed, LoginItem};
-    use crate::app::tray_login;
+    use crate::app::tray_login::{self, Voice};
     use crate::R;
     use std::path::Path;
     struct Item(Installed);
@@ -1589,13 +1644,16 @@ fn the_small_remote_sign_in_item_says_everything_in_the_language() {
         let exe = Path::new("/a/sonostune");
         for was in [Installed::No, Installed::Yes, Installed::Unloaded, Installed::Stale] {
             let item = Item(was);
-            assert!(marked(&tray_login::login_on(&item, exe).unwrap()), "{was:?}");
-            assert!(marked(&tray_login::login_off(&item, exe).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_on(&item, exe, Voice::Terminal).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_off(&item, exe, Voice::Terminal).unwrap()), "{was:?}");
             assert!(marked(&tray_login::login_status(&item, exe).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_on(&item, exe, Voice::Window).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_off(&item, exe, Voice::Window).unwrap()), "{was:?}");
         }
-        let unsteady = tray_login::login_on(&Item(Installed::No), Path::new("/Volumes/x/sonostune")).unwrap();
+        assert!(marked(&tray_login::login_on(&Item(Installed::No), Path::new("/Volumes/x/sonostune"), Voice::Window).unwrap()));
+        let unsteady = tray_login::login_on(&Item(Installed::No), Path::new("/Volumes/x/sonostune"), Voice::Terminal).unwrap();
         assert!(marked(&unsteady) && unsteady.matches("xx: ").count() == 2, "{unsteady}");
-        assert!(marked(&tray_login::login_on(&Item(Installed::No), Path::new("/a/b\nc")).unwrap_err().to_string()));
+        assert!(marked(&tray_login::login_on(&Item(Installed::No), Path::new("/a/b\nc"), Voice::Terminal).unwrap_err().to_string()));
         use crate::i18n::msg;
         for said in [msg!("window-more-login"), msg!("window-more-login-moved"), msg!("window-more-login-idle"), msg!("window-more-login-repair"), msg!("window-more-remote-started-windows"), msg!("window-more-login-unknown", why = "x", command = "y"), msg!("tray-level-current", level = 5)] {
             assert!(marked(&said), "{said}");

@@ -1098,6 +1098,19 @@ mod tests {
     }
 
     #[test]
+    fn a_level_in_a_group_whose_share_under_the_limit_rounds_to_the_present_level_changes_nothing_and_says_the_limit() {
+        let sp = FakeSpeaker::new();
+        let (me, den) = a_group(&sp);
+        sp.group_at(&me, &[(&me, 1), (&den, 49)]); // the group is at 25, the loudest room at 49, the limit at 50: 25 * 50 / 49 is 25
+        let store = MemStore::default();
+        let before = (sp.volume_of(&me.uuid), sp.volume_of(&den.uuid), sp.group_volume(&me).unwrap());
+        assert_eq!(before.2, 25);
+        let said = level(&sp, &store, 40, Some(50)).unwrap_err().to_string();
+        assert_eq!(said, msg!("volume-at-key-limit", limit = 50).to_string());
+        assert_eq!((sp.volume_of(&me.uuid), sp.volume_of(&den.uuid), sp.group_volume(&me).unwrap()), before, "nothing moved");
+    }
+
+    #[test]
     fn a_burst_in_a_group_moves_the_group_and_keeps_the_balance_and_no_undo_step() {
         let sp = FakeSpeaker::new();
         let (me, den) = a_group(&sp);
