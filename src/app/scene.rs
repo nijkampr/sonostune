@@ -2081,7 +2081,7 @@ mod tests {
         h.store.save_undo_marked("RINCON_K", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
         assert_eq!(undo_room(&h.office, &h.store).as_deref(), Some("Living Room"));
         let said = undo_or_own(&h.office, &h.open(), &h.store).unwrap_err().to_string();
-        assert!(said.contains("Living Room") && !said.contains("'Kitchen'"), "{said}");
+        assert!(said.contains("Living Room") && !said.contains(&crate::app::regroup::shell_word("Kitchen")), "{said}");
         do_typed(&h, &typed(&said)).unwrap();
         assert_eq!(h.living.volume_of("RINCON_L"), 15);
         // the Living Room is gone and the Kitchen has a step of its own: no room is left
@@ -2100,7 +2100,7 @@ mod tests {
         h.dinner(None, None);
         // the room we talk to has a step of its own saved while the run was going: the run clears it, then the other room is named
         let r = h.run();
-        assert_eq!(typed(&r.text()), "sonostune --room 'Kitchen' undo");
+        assert_eq!(typed(&r.text()), format!("sonostune --room {} undo", crate::app::regroup::shell_word("Kitchen")));
         assert_eq!(undo_room(&h.sp, &h.store).as_deref(), Some("Kitchen"));
         h.store.save_undo_marked("RINCON_K", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
         h.store.save_undo_marked("RINCON_L", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
