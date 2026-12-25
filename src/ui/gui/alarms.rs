@@ -633,7 +633,7 @@ impl Alarms {
                 let also = also_in(r).unwrap_or_default();
                 let (days, time) = (a.days().words(), a.time_words());
                 let about = msg!("window-phone-alarm-remove-about", time = time.as_str());
-                let row = w::DeskRow { lead: &time, main: &days, detail: &plays, extra: &also, switch: Some((&name, on)), action: &msg!("window-alarm-remove"), about: &about, dim: !on };
+                let row = w::DeskRow { lead: &time, main: &days, detail: &plays, extra: &also, switch: Some((&name, on)), action: &msg!("window-alarm-remove"), about: &about, dim: !on, line: false };
                 let (switch, remove) = ui.push_id(&a.id, |ui| w::desk_row(ui, &row)).inner;
                 if switch.is_some_and(|s| s.on_hover_text(tip).clicked()) {
                     job = Some(Job::Set(a.id.clone(), !on));
@@ -643,6 +643,7 @@ impl Alarms {
                     self.removing.ask_about(&a.id, msg!("window-phone-alarm-remove-title"), &format!("{time}, {days}"), |n| msg!("window-phone-alarm-remove-question", alarm = n), remove_id);
                 }
                 self.row_extras(ui, &listing, r, desk, &presets, &mut job, &mut said);
+                w::row_end(ui);
                 continue;
             }
             // two alarms can read the same (the same time and days): each switch has its own id, so one never takes over the other's movement
