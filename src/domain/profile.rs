@@ -31,6 +31,12 @@ pub fn built_in(name: &str) -> Option<Sound> {
     ])
 }
 
+/// The one name a built-in profile has, whatever the capitals: `Music`, `music` and `MUSIC` are the same profile.
+/// None for any other name. The name is not trimmed: a name with a space around it is not one of the four.
+pub fn built_in_key(name: &str) -> Option<&'static str> {
+    BUILT_IN.iter().copied().find(|b| b.eq_ignore_ascii_case(name))
+}
+
 /// What a built-in profile is for, in a few words.
 pub fn about(name: &str) -> Option<String> {
     BUILT_IN.iter().find(|b| **b == name).map(|&key| msg!("profile-about", profile = key))
@@ -44,8 +50,17 @@ fn is_device_name(name: &str) -> bool {
 }
 
 /// A name that is safe as a file name on every system and can't be mistaken
-/// for a built-in.
+/// for a built-in. For a profile that is new: the four built-in names are not new, they are changed (see [check_file_name]).
 pub fn check_name(name: &str) -> Result<(), String> {
+    check_file_name(name)?;
+    if built_in_key(name).is_some() {
+        return Err(msg!("profile-name-built-in", name = name));
+    }
+    Ok(())
+}
+
+/// The same without the built-in rule: a name any profile file may have, one of the four included.
+pub fn check_file_name(name: &str) -> Result<(), String> {
     let ok_chars = name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '));
     if name.trim().is_empty() || name.len() > 40 || !ok_chars || name.starts_with(' ') || name.ends_with(' ') {
         return Err(msg!("profile-name-bad", name = name));
@@ -53,15 +68,26 @@ pub fn check_name(name: &str) -> Result<(), String> {
     if is_device_name(name) {
         return Err(msg!("profile-name-device", name = name));
     }
-    if BUILT_IN.contains(&name.to_lowercase().as_str()) {
-        return Err(msg!("profile-name-built-in", name = name));
-    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_four_names_are_one_profile_whatever_the_capitals() {
+        for name in ["music", "Music", "MUSIC", "mUsIc"] {
+            assert_eq!(built_in_key(name), Some("music"), "{name}");
+            assert!(check_name(name).is_err(), "{name} is not a new name");
+            assert!(check_file_name(name).is_ok(), "{name} may have a file");
+        }
+        assert_eq!(built_in_key("Film"), Some("film"));
+        for other in ["musicc", " music", "music ", "my music", ""] {
+            assert_eq!(built_in_key(other), None, "{other:?}");
+        }
+        assert!(check_file_name("../music").is_err() && check_file_name("nul").is_err());
+    }
 
     #[test]
     fn every_built_in_exists_and_stays_in_range() {

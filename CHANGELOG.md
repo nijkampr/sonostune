@@ -4,6 +4,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Your own sound in the four profiles
+
+- **Film, Music, Late and Party can hold your own sound.** `sonostune save music` (or the row of four names under **Save this sound**, or the name typed in the box) asks nothing on the command line and asks first in the window. The four stay where they are with the same names. Only the sound behind the name changes, for all rooms, in the buttons on Playing, automatic rules, `--for`, the small remote, the app icon, backups and shared profiles.
+- **The original comes back.** `sonostune remove music` or **Put the original back** on Sound (it asks first). The list and `--json` (`changed`) say which of the four are yours.
+- **A damaged file is said, never swapped.** If the file with your own sound can't be read, the profile stops with a message that says what to do. It does not play the original in its place.
+- **A shared profile or an NFC tag never replaces one of the four without the question.**
+- **An older sonostune** reads a backup that has your own sound for the four, and leaves it out. It never looks in the new `own-profiles` folder.
+
 ### The small remote
 
 - **A small icon in the menu bar on a Mac, and in the tray on Windows and Linux.** `sonostune tray` shows what plays in the room, and has play or pause, louder and softer, your profiles, a choice of room when you have more than one, and a button that opens the window. It works with the window closed. Close it from its menu and nothing changes: the music and the rules carry on. More in [The small remote](docs/tray.md).

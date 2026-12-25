@@ -115,8 +115,9 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Profile(ProfileCmd::Save { name }) => println!("{}", control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profile(ProfileCmd::Remove { name, yes }) => println!("{}", remove_profile_cmd(&store, &name, yes, false)?),
         Cmd::Profile(ProfileCmd::Profiles) => {
+            let changed = control::changed_built_ins(&store);
             for (name, saved) in control::profiles(&store) {
-                let about = if saved { msg!("cli-profile-saved") } else { profile::about(&name).unwrap_or_default() };
+                let about = if saved { msg!("cli-profile-saved") } else if changed.contains(&name) { msg!("cli-profile-changed", name = name.as_str()) } else { profile::about(&name).unwrap_or_default() };
                 println!("  {name:14} {}", paint.dim(&about));
             }
             println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));

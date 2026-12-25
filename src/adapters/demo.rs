@@ -563,6 +563,11 @@ impl MemoryStore {
     }
 }
 
+/// The name a profile is kept under: the four built-in ones in small letters, so capitals never make two.
+fn profile_key(name: &str) -> String {
+    crate::domain::profile::built_in_key(name).map_or_else(|| name.to_string(), str::to_string)
+}
+
 impl Store for MemoryStore {
     fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String> {
         let id = crate::app::control::new_step_id();
@@ -593,16 +598,23 @@ impl Store for MemoryStore {
         self.kept().group_undo.remove(room);
     }
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
-        self.kept().profiles.insert(name.into(), sound.clone());
+        self.kept().profiles.insert(profile_key(name), sound.clone());
         Ok(())
     }
     fn load_profile(&self, name: &str) -> R<Option<Sound>> {
-        Ok(self.kept().profiles.get(name).cloned())
+        Ok(self.kept().profiles.get(&profile_key(name)).cloned())
     }
     fn saved_profiles(&self) -> Vec<String> {
-        self.kept().profiles.keys().cloned().collect()
+        self.kept().profiles.keys().filter(|n| crate::domain::profile::built_in_key(n).is_none()).cloned().collect()
+    }
+    fn changed_built_ins(&self) -> Vec<String> {
+        let k = self.kept();
+        crate::domain::profile::BUILT_IN.iter().filter(|key| k.profiles.contains_key(**key)).map(|k| k.to_string()).collect()
     }
     fn remove_profile(&self, name: &str) -> R<bool> {
+        if let Some(key) = crate::domain::profile::built_in_key(name) {
+            return Ok(self.kept().profiles.remove(key).is_some());
+        }
         crate::domain::profile::check_name(name)?;
         Ok(self.kept().profiles.remove(name).is_some())
     }

@@ -33,7 +33,7 @@ sonostune restore house.txt      shows what would change, asks, then writes it
 sonostune restore house.txt --yes   for scripts: no question
 ```
 
-**What is in it:** for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
+**What is in it:** for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved (and your own sound for Film, Music, Late or Party, if you changed one), your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
 
 **What is not in it:**
 
@@ -43,6 +43,8 @@ sonostune restore house.txt --yes   for scripts: no question
 - **Anything from your account:** no tokens, no service details.
 
 **Removing a saved profile** changes nothing on a speaker. `sonostune remove <name>` (and **Remove** on a profile's row on the Sound tab, in the window) asks first and can't be undone. A profile an automatic rule or clock rule uses is not removed: the message names the rules, and you change or remove them first, so a rule never finds its profile gone. A profile held for a while, an undo step and a note a killed run left keep the sound itself, not the profile's name, so they still work. A tag or launch shortcut that names the profile is outside sonostune: when it is used after the removal it says the profile is gone and changes nothing.
+
+**An older sonostune reads such a backup too, but it leaves your own sound for the four out and says nothing about it. The four stay as the originals there. The same goes for the folder: an older version never looks in `own-profiles`, so it does not see them.**
 
 **A restore never changes how your speakers are set up** (which one is the left rear, which is the Sub, a stereo pair). If the layout is different from the backup, the preview and the answer say so for the room, with one line for every difference (a speaker that is not part of the room, a new one, two that traded jobs), in the same words as the system check, and the restore goes on with everything else. Change the layout in the Sonos app.
 

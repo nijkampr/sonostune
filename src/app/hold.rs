@@ -216,6 +216,23 @@ mod tests {
     }
 
     #[test]
+    fn a_hold_of_a_built_in_name_uses_your_own_version_in_any_capitals() {
+        for name in ["late", "Late", "LATE"] {
+            let rig = Rig::new();
+            rig.store.save_profile("late", &vec![(Setting::Sub, Value::Level(7)), (Setting::Night, Value::On(false))]).unwrap();
+            let mut during = Vec::new();
+            let (res, _) = rig.hold(name, TWO_HOURS, |look| {
+                if look == 5 {
+                    during.push(rig.before());
+                }
+            });
+            assert_eq!(res.unwrap(), End::TimeUp, "{name}");
+            assert_eq!(during, [(7, false)], "{name}: your own sound, not the built-in (0, true)");
+            assert_eq!(rig.before(), (4, false), "{name}: the sound from before is back");
+        }
+    }
+
+    #[test]
     fn a_long_hold_keeps_the_time_on_its_note_fresh_so_a_late_kill_is_still_put_back() {
         use crate::domain::note::{Note, STALE_AFTER};
         let rig = Rig::new();

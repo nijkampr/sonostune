@@ -103,7 +103,7 @@ pub fn parse(text: &str) -> R<Link> {
 
 /// The profile must exist on this phone: a built-in one, or one saved. Nothing else is looked up, and the speaker is not asked.
 fn known_profile(store: &dyn Store, name: &str) -> R<()> {
-    let found = profile::built_in(&name.to_lowercase()).is_some() || store.load_profile(name).ok().flatten().is_some();
+    let found = control::profile_exists(store, name);
     if found { Ok(()) } else { Err(Coded::boxed(Code::Failed, msg!("tag-no-profile", profile = name))) }
 }
 

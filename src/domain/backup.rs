@@ -14,6 +14,9 @@
 //! [profile]
 //! name = evening
 //! set bass = 2
+//! [changed]
+//! name = music
+//! set bass = 2
 //! [alarm]
 //! room = RINCON_000E58FE3AEA01400
 //! start = 07:00:00
@@ -27,7 +30,9 @@
 //! ~~~
 //!
 //! The first line says the version, the last line is "end" so a file that was cut short is noticed. A key this
-//! version doesn't know is ignored, so a later version can add keys without breaking this one. Nothing from the
+//! version doesn't know is ignored, so a later version can add keys without breaking this one. The same goes for a section:
+//! `[changed]` holds the person's own version of one of the four built-in profiles, and a version from before it skips it
+//! (the original sound of that profile stays there). Nothing from the
 //! speaker's account goes in: no alarm descriptors, no service ids, no tokens. Trueplay tuning is not in it either,
 //! because it can't be written back.
 
@@ -35,7 +40,7 @@ use super::alarm::{Recurrence, TimeOfDay};
 use super::auto::AutoFile;
 use super::channels::{Job, Seat};
 use super::now::clean_text;
-use super::profile::{check_name, Sound};
+use super::profile::{built_in_key, check_name, Sound};
 use super::setting::{Setting, Value};
 use crate::i18n::msg;
 
@@ -154,6 +159,8 @@ pub struct Backup {
     pub created: u64,
     pub rooms: Vec<RoomEntry>,
     pub profiles: Vec<(String, Sound)>,
+    /// The person's own version of a built-in profile, by its one name (small letters).
+    pub built_ins: Vec<(String, Sound)>,
     pub alarms: Vec<AlarmEntry>,
     /// None when they could not be read: a restore leaves the pinned rooms alone then.
     pub pins: Option<Vec<String>>,
@@ -216,6 +223,10 @@ pub fn encode(b: &Backup) -> String {
         t.push_str(&format!("\n[profile]\nname = {}\n", plain(name)));
         sets(&mut t, sound, false);
     }
+    for (name, sound) in &b.built_ins {
+        t.push_str(&format!("\n[changed]\nname = {}\n", plain(name)));
+        sets(&mut t, sound, false);
+    }
     for a in &b.alarms {
         t.push_str(&format!(
             "\n[alarm]\nroom = {}\nstart = {}\nduration = {}\nrecurrence = {}\nenabled = {}\nplay mode = {}\nvolume = {}\ninclude linked = {}\nchime = {}\nplays = {}\n",
@@ -243,6 +254,8 @@ enum Section {
     Header,
     Room(RoomEntry),
     Profile(Option<String>, Sound),
+    /// The own version of a built-in profile.
+    Changed(Option<String>, Sound),
     Alarm(AlarmEntry),
     Pins,
     Rules,
@@ -300,6 +313,7 @@ pub fn decode(text: &str) -> Result<Backup, String> {
             section = match name.trim() {
                 "room" => Section::Room(RoomEntry { id: String::new(), name: String::new(), model: String::new(), has: Has::default(), settings: Vec::new(), group: Grouping::Alone, layout: Vec::new() }),
                 "profile" => Section::Profile(None, Vec::new()),
+                "changed" => Section::Changed(None, Vec::new()),
                 "alarm" => Section::Alarm(AlarmEntry { room: String::new(), start: String::new(), duration: String::new(), recurrence: String::new(), enabled: true, play_mode: "NORMAL".into(), volume: "20".into(), include_linked: "0".into(), chime: false, plays: String::new() }),
                 "pins" => {
                     b.pins = Some(Vec::new());
@@ -347,6 +361,10 @@ pub fn decode(text: &str) -> Result<Backup, String> {
                 _ => setting_line(key, value, &mut r.settings, true).map_err(|_| bad())?,
             },
             Section::Profile(name, sound) => match key {
+                "name" => *name = Some(value.into()),
+                _ => setting_line(key, value, sound, false).map_err(|_| bad())?,
+            },
+            Section::Changed(name, sound) => match key {
                 "name" => *name = Some(value.into()),
                 _ => setting_line(key, value, sound, false).map_err(|_| bad())?,
             },
@@ -422,6 +440,14 @@ fn close(b: &mut Backup, section: Section) -> Result<(), ()> {
             }
             b.profiles.push((name, sound));
         }
+        Section::Changed(name, sound) => {
+            // only one of the four, once, with something in it: an own version with nothing in it would be silence
+            let key = name.as_deref().and_then(built_in_key).ok_or(())?;
+            if sound.is_empty() || b.built_ins.iter().any(|(n, _)| n == key) {
+                return Err(());
+            }
+            b.built_ins.push((key.to_string(), sound));
+        }
         Section::Alarm(a) => {
             if !alarm_ok(&a) || b.alarms.len() >= MAX_ALARMS {
                 return Err(());
@@ -437,6 +463,37 @@ fn close(b: &mut Backup, section: Section) -> Result<(), ()> {
 mod tests {
     use super::*;
     use crate::domain::setting::Speech;
+
+    #[test]
+    fn your_own_version_of_a_built_in_profile_survives_the_text_and_a_bad_one_is_refused() {
+        let mut b = small();
+        b.built_ins = vec![("music".into(), vec![(Setting::Bass, Value::Level(3)), (Setting::Speech, Value::Speech(Speech::Off))])];
+        let text = encode(&b);
+        assert!(text.contains("[changed]\nname = music\n"), "{text}");
+        assert_eq!(decode(&text).unwrap(), b);
+        // the name may come in any capitals, and is kept in one
+        let loud = text.replace("name = music", "name = MUSIC");
+        assert_eq!(decode(&loud).unwrap().built_ins[0].0, "music");
+        // one of the four only, once, with something in it
+        for bad in [text.replace("name = music", "name = evening"), text.replace("name = music", "name = "), text.replace("set bass = 3\nset speech = off\n", ""), text.replace("\nend\n", "\n[changed]\nname = Music\nset bass = 1\nend\n")] {
+            assert!(decode(&bad).is_err(), "{bad}");
+        }
+        // a backup without any is the same as before
+        assert!(decode(&encode(&small())).unwrap().built_ins.is_empty());
+        assert!(!encode(&small()).contains("[changed]"));
+    }
+
+    #[test]
+    fn a_version_from_before_skips_the_section_it_does_not_know() {
+        // what an older sonostune does with the section: an unknown section is skipped, the rest is read
+        let mut b = small();
+        b.built_ins = vec![("late".into(), vec![(Setting::Sub, Value::Level(1))])];
+        let text = encode(&b);
+        let old = text.split("\n[changed]").next().unwrap().to_string() + "\nend\n";
+        let seen = decode(&old).unwrap();
+        assert_eq!(seen.profiles, b.profiles);
+        assert!(seen.built_ins.is_empty());
+    }
 
     #[test]
     fn only_text_that_starts_like_a_backup_is_ours() {
@@ -463,6 +520,7 @@ mod tests {
                 RoomEntry { id: "RINCON_K".into(), name: "Kitchen".into(), model: String::new(), has: Has::default(), settings: vec![(Setting::Bass, Value::Level(-1))], group: Grouping::Follows("RINCON_L".into()), layout: Vec::new() },
             ],
             profiles: vec![("evening".into(), vec![(Setting::Bass, Value::Level(2))])],
+            built_ins: Vec::new(),
             alarms: vec![AlarmEntry { room: "RINCON_L".into(), start: "07:30:00".into(), duration: "01:00:00".into(), recurrence: "WEEKDAYS".into(), enabled: true, play_mode: "NORMAL".into(), volume: "25".into(), include_linked: "0".into(), chime: true, plays: String::new() }],
             pins: Some(vec!["Kitchen".into()]),
             rules: Some(RulesEntry { on: true, lines: vec!["tv 22:00-07:00 late".into()] }),
