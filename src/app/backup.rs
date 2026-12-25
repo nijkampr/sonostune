@@ -526,7 +526,17 @@ fn plan_alarms(plan: &mut Plan, b: &Backup, rooms: &[&dyn Speaker], here: &[(usi
 }
 
 fn plan_local(plan: &mut Plan, b: &Backup, store: &dyn Store) {
+    plan_local_on(plan, b, store, cfg!(windows));
+}
+
+/// `windows`: whether a file named like a device can't be made. Apart so a test can say it on any system.
+fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) {
     for (name, sound) in &b.profiles {
+        // a backup from a Mac or Linux may hold a name Windows keeps for devices: that one is left out and said, the rest comes back
+        if windows && crate::domain::profile::is_device_name(name) {
+            plan.warnings.push(msg!("backup-profile-windows", name = name.as_str()));
+            continue;
+        }
         match store.load_profile(name) {
             Ok(Some(have)) if have == *sound => {}
             Ok(old) => plan.steps.push(Step::Profile { name: name.clone(), sound: sound.clone(), old }),
@@ -1327,6 +1337,29 @@ mod tests {
         let taken = take(&[&l], &l, &store, 9).unwrap();
         assert_eq!(taken.backup.rules.as_ref().unwrap().lines.len(), backup::MAX_RULES);
         save(&files, Path::new("c.txt"), &taken.backup).unwrap();
+    }
+
+    #[test]
+    fn a_profile_named_like_a_windows_device_comes_back_on_a_mac_and_is_left_out_and_said_on_windows() {
+        let (mut b, store) = made();
+        b.profiles.push(("aux".into(), vec![(Setting::Bass, Value::Level(1))]));
+        let steps = |windows: bool| {
+            let mut plan = Plan::default();
+            plan_local_on(&mut plan, &b, &store, windows);
+            plan
+        };
+        let mac = steps(false);
+        assert!(mac.steps.iter().any(|s| matches!(s, Step::Profile { name, .. } if name == "aux")) && mac.warnings.is_empty(), "{:?}", mac.warnings);
+        let win = steps(true);
+        assert!(!win.steps.iter().any(|s| matches!(s, Step::Profile { name, .. } if name == "aux")));
+        assert_eq!(win.warnings.len(), 1);
+        assert!(win.warnings[0].contains("'aux'") && win.warnings[0].contains("Windows keeps that name") && win.warnings[0].contains("Everything else"), "{:?}", win.warnings);
+        assert_eq!(win.steps.len(), mac.steps.len() - 1, "the other profile, the pins and the rules are still planned");
+        // taking a backup on a Mac keeps such a profile (it was made before the name was refused)
+        store.save_profile("nul", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        let (l, k) = (living(), kitchen());
+        let taken = take(&[&l, &k], &l, &store, 1).unwrap();
+        assert_eq!(taken.backup.profiles.iter().any(|(n, _)| n == "nul"), !cfg!(windows), "{:?}", taken.problems);
     }
 
     #[test]

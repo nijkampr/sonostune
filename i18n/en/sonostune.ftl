@@ -941,7 +941,7 @@ profile-about = { $profile ->
 profile-name-bad = '{ $name }' won't work as a profile name: use up to 40 characters, which can be the letters A to Z (no accents), digits, spaces, - or _. Pick another name.
 profile-name-built-in = '{ $name }' is a built-in profile. Pick another name.
 # { $name } is the name that was typed. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
-profile-name-device = '{ $name }' is a name Windows keeps for itself, so a profile can't have it. Pick another name.
+profile-name-device = '{ $name }' is a name Windows keeps for itself, so a new profile can't have it, and one made here could not be moved to a Windows computer. Pick another name.
 # Sleep timer (src/domain/sleep.rs). 30m, 1h, 1h30m, 90 and off are what to type: keep them.
 # { $text } is what was typed.
 sleep-unreadable = Couldn't read "{ $text }" as a sleep time. Use something like 30m, 1h, 1h30m or 90 (minutes), or off to cancel it.
@@ -4188,6 +4188,8 @@ backup-no-tuning = Trueplay tuning is not part of a backup, because it can't be 
 backup-plays-unknown = other music
 backup-alarms-unchecked = The alarms could not be checked, so none are put back. Try again in a moment.
 backup-profile-unchecked = The profile '{ $name }' could not be checked, so it is left alone.
+# { $name } is the name of a profile in the backup. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
+backup-profile-windows = The profile '{ $name }' is left out. Windows keeps that name for itself, so this computer can't make a profile with it. Everything else in the backup is put back.
 backup-pins-unchecked = The pinned rooms could not be checked, so they are left alone.
 backup-rules-unchecked = The automatic rules could not be checked, so they are left alone.
 backup-groups-unchecked = { $room }: its group could not be checked, so it is left alone.

@@ -167,6 +167,18 @@ fn json_says_demo_in_the_answer() {
 }
 
 #[test]
+fn json_without_a_command_gives_the_same_advice_as_the_real_program() {
+    let home = Home::new("json-bare");
+    let o = home.run(&["--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    let v: serde_json::Value = serde_json::from_str(out(&o).trim()).unwrap();
+    assert_eq!((v["demo"].as_bool(), v["error"]["code"].as_str()), (Some(true), Some("usage")), "{v}");
+    assert_eq!(v["error"]["message"], "--json needs a command.");
+    assert_eq!(v["error"]["what_to_do"], "Say what to show, for example: sonostune --demo --json status");
+    assert!(home.untouched());
+}
+
+#[test]
 fn a_command_that_streams_or_moves_is_refused_in_json_too() {
     let home = Home::new("json-events");
     for args in [&["--json", "events"][..], &["--json", "move", "Kitchen"], &["--json", "export", "film"]] {

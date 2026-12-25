@@ -939,7 +939,7 @@ profile-about = { $profile ->
 profile-name-bad = '{ $name }' werkt niet als profielnaam: gebruik maximaal 40 tekens: de letters A tot Z (zonder accenten), cijfers, spaties, - of _. Kies een andere naam.
 profile-name-built-in = '{ $name }' is een ingebouwd profiel. Kies een andere naam.
 # { $name } is the name that was typed. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
-profile-name-device = '{ $name }' is een naam die Windows voor zichzelf houdt, dus een profiel kan zo niet heten. Kies een andere naam.
+profile-name-device = '{ $name }' is een naam die Windows voor zichzelf houdt, dus een nieuw profiel kan zo niet heten. Een profiel met die naam is ook niet naar een Windows-computer mee te nemen. Kies een andere naam.
 # Sleep timer (src/domain/sleep.rs). 30m, 1h, 1h30m, 90 and off are what to type: keep them.
 # { $text } is what was typed.
 sleep-unreadable = Kon "{ $text }" niet lezen als slaaptijd. Gebruik iets als 30m, 1h, 1h30m of 90 (minuten), of typ het woord off om hem te annuleren.
@@ -4190,6 +4190,8 @@ backup-no-tuning = Trueplay-afstemming hoort niet bij een back-up, omdat die nie
 backup-plays-unknown = andere muziek
 backup-alarms-unchecked = De wekkers konden niet worden gecontroleerd, dus er worden er geen teruggezet. Probeer het zo meteen opnieuw.
 backup-profile-unchecked = Het profiel '{ $name }' kon niet worden gecontroleerd, dus het blijft met rust.
+# { $name } is the name of a profile in the backup. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
+backup-profile-windows = Het profiel '{ $name }' blijft weg. Windows houdt die naam voor zichzelf, dus deze computer kan er geen profiel mee maken. De rest van de back-up wordt wel teruggezet.
 backup-pins-unchecked = De vastgezette kamers konden niet worden gecontroleerd, dus ze blijven met rust.
 backup-rules-unchecked = De automatische regels konden niet worden gecontroleerd, dus ze blijven met rust.
 backup-groups-unchecked = { $room }: zijn groep kon niet worden gecontroleerd, dus die blijft met rust.
