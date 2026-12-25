@@ -7740,3 +7740,28 @@ fn closing_the_window_while_a_scene_runs_waits_for_it() {
         assert!(!s.close_requested(&ctx), "the run is over: the window can close");
     });
 }
+
+/// After a restore the Rooms page shows the scenes it added, without choosing the room again.
+#[test]
+fn a_scene_that_a_restore_added_is_on_the_rooms_page() {
+    use desk::{demo_app, draw, window_for};
+    in_a_copy_of_the_program("a_scene_that_a_restore_added_is_on_the_rooms_page", || {
+        let ctx = egui::Context::default();
+        let mut app = demo_app(&ctx);
+        session_of(&mut app).open_tab(super::desktop::Tab::Rooms);
+        let (window, points) = window_for((1000.0, 2400.0, 1.0));
+        let wait_for = |app: &mut super::App, text: &str| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !draw(&window, app, points, vec![]).text.contains(text) {
+                assert!(Instant::now() < until, "{text:?} never came: {}", draw(&window, app, points, vec![]).text);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // the demo's own scene: the list was read
+        wait_for(&mut app, "DEMO ROOM AT 20");
+        assert!(!draw(&window, &mut app, points, vec![]).text.contains("Dinner"));
+        let room = crate::domain::scene::SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) };
+        session_of(&mut app).pretend_restore_that_adds(crate::domain::scene::Scene { name: "Dinner".into(), rooms: vec![room], profile: None, favourite: None });
+        wait_for(&mut app, "Dinner");
+    });
+}

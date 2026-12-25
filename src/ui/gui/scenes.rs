@@ -213,6 +213,14 @@ impl Scenes {
         self.hand_in(job, &self.reads);
     }
 
+    /// Something else changed the list (a restore): read it again, and what the form offers when it was read before.
+    pub fn read_again(&self) {
+        self.read(Job::Reload);
+        if self.options_asked {
+            self.read(Job::Options);
+        }
+    }
+
     fn hand_in(&self, job: Job, count: &Arc<AtomicUsize>) {
         count.fetch_add(1, Ordering::SeqCst);
         let _ = self.job_tx.send((job, Ticket(count.clone())));
@@ -292,7 +300,9 @@ impl Scenes {
                 let title = |o: &Options, n: usize| n.checked_sub(1).and_then(|i| o.favourites.as_ref().ok()?.get(i).cloned());
                 let picked = self.options.as_ref().and_then(|old| title(old, self.form.favourite));
                 self.form.favourite = picked.and_then(|t| o.favourites.as_ref().ok()?.iter().position(|n| *n == t)).map_or(0, |i| i + 1);
-                self.form.profile = self.form.profile.min(o.profiles.len().saturating_sub(1));
+                // so does the profile: a new one can come before it in the list
+                let profile = self.options.as_ref().and_then(|old| old.profiles.get(self.form.profile));
+                self.form.profile = profile.and_then(|p| o.profiles.iter().position(|n| n == p)).unwrap_or(self.form.profile.min(o.profiles.len().saturating_sub(1)));
                 self.options = Some(o);
             }
             Said::Went(Went::Ask(q)) => {
@@ -943,6 +953,10 @@ mod tests {
         h.scenes.took(Said::Options(options(&["News", "Radio 2", "Jazz"])));
         assert_eq!(h.scenes.form.favourite, 3, "the pick follows its title");
         h.scenes.took(Said::Options(options(&["News", "Radio 2", "Other"])));
+        // a profile that is new comes before the one that was picked: the same one stays picked
+        h.scenes.form.profile = 0;
+        h.scenes.took(Said::Options(Options { profiles: vec!["evening".into(), "music".into()], ..options(&["News"]) }));
+        assert_eq!(h.scenes.form.profile, 1, "music is still picked");
         assert_eq!(h.scenes.form.favourite, 0, "gone: nothing is picked");
     }
 

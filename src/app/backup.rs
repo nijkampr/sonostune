@@ -237,7 +237,7 @@ enum Step {
     Pins { to: Vec<String>, old: Vec<String> },
     Rules { to: AutoFile, old: AutoFile },
     /// The scenes of the backup go into the list: new names are added, the same name is replaced, the others stay. Worked out again under
-    /// the list's lock when it is written; `here` is the list the preview was made from.
+    /// the list's lock when it is written; `here` is the list the preview was made from, and `merge` is what the preview says.
     Scenes { from: Vec<Scene>, here: Vec<Scene>, merge: SceneMerge },
     Join { room: usize, name: String, lead_room: usize, lead_name: String },
     Leave { room: usize, name: String },
@@ -2246,6 +2246,17 @@ mod tests {
         assert_eq!(store.load_scenes().unwrap(), other, "a scene saved since stays");
         assert_eq!(report.stuck, ["Scenes"]);
         drop(p);
+    }
+
+    #[test]
+    fn a_scene_with_a_long_room_name_is_the_same_as_its_shorter_copy_in_the_backup() {
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        let mut long = scene("Dinner", 25);
+        long.rooms[0].room = "L".repeat(60);
+        store.save_scenes(std::slice::from_ref(&long)).unwrap();
+        let b = take(&[&l, &k], &l, &store, 1).unwrap().backup;
+        let p = plan(&b, &[&l, &k], &l, &store);
+        assert!(!p.text().contains("Scenes:"), "nothing to replace: {}", p.text());
     }
 
     #[test]
