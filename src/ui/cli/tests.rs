@@ -303,9 +303,14 @@ fn the_speakers_own_library_shows_search_hints_and_says_when_nothing_was_found()
     let t = music_table(&server, "Albums", &view);
     assert!(t.contains("--id A:ALBUM/Blue") && t.contains("--id A:ALBUM/Blue --play"), "{t}");
     // nothing found
-    let view = music::View::Folder { id: "A:ALBUM:zzz".into(), title: "Albums".into(), children: music::Children::default() };
+    let view = music::View::Folder { id: "A:ALBUM:zzz".into(), title: "Albums: results for \"zzz\"".into(), children: music::Children::default() };
     let t = music_table(&server, "Albums", &view);
-    assert!(t.contains("Nothing found in Albums") && !t.contains("is empty"), "{t}");
+    assert!(t.contains("Nothing found for \"zzz\" in Albums. Try other words.") && !t.contains("is empty") && !t.contains("results for"), "{t}");
+    // a song opened by its id is played by its id
+    let song = music::View::Song(crate::domain::musicserver::Track { id: "S://nas/m/1.mp3".into(), title: "One".into(), ..Default::default() });
+    let t = music_table(&server, "", &song);
+    assert!(t.contains("--id S://nas/m/1.mp3 --play"), "{t}");
+    assert!(music_table(&server, "Songs/1", &song).contains("\"Sonos library on Den\" Songs/1 --play"), "a song opened by a path keeps the path");
     // an empty folder of an ordinary server still says it is empty
     let view = music::View::Folder { id: "x".into(), title: "Music".into(), children: music::Children::default() };
     let other = FakeMediaServer::new("NAS").info();

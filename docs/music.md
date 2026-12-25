@@ -127,15 +127,18 @@ sonostune library 1 Albums                          # the albums, in pages
 sonostune library 1 Albums --search "abbey road"    # only the albums with those words
 sonostune library 1 --id "A:ALBUM/Abbey%20Road" --play   # play a result by its id
 sonostune library 1 Albums/3 --add                  # the third album, at the end of the queue (the path is one argument)
+sonostune library 1 --id "S://nas/music/Beatles/Abbey%20Road/01.mp3" --play   # a song by the id the list shows
 ```
 
-**Playing.** An album, an artist, a genre or a playlist goes into the queue as one item that the speaker opens itself, so there is no limit of 500 songs and nothing is walked song by song. A room in a group plays through the room that leads the group, the volume ceiling and Undo work as they do for any other music, and replacing a queue that holds songs asks first. A single song is handed to the speaker with the details the speaker gave us.
+**Playing.** An album, an artist, a genre or a playlist goes into the queue as one item that the speaker opens itself, so there is no limit of 500 songs and nothing is walked song by song. A room in a group plays through the room that leads the group, the volume ceiling and Undo work as they do for any other music, and replacing a queue that holds songs asks first. A single song is handed to the speaker with the details the speaker gave us. A song id (it starts with `S://`, as the list shows it) can be opened, played and added with `--id`: we ask the speaker for that one song and play what it answers, with the same question and checks as a song picked by its path. An id the speaker does not know as a song is refused with a sentence that says to look at the list again.
 
 **Searching.** `--search` works from a group (Albums, Artists and so on), not at the top and not inside one album or artist. The words are matched by the speaker. A search result is opened and played by its id, which the list shows, because it has no path. A search cannot be searched again, and the words can be up to 100 characters.
 
-**Big libraries.** A list is read in pages of 100, up to 2000 things and about 30 seconds. When a list is cut (too long, too slow, or the speaker stops before its own count is reached), we say so, show how many there are and suggest `--search`. Playing the top, a whole group or a search result at once is refused with a sentence that says what to open first. `--id` only takes ids from this library (the top and the groups and things in them): an id from anywhere else, such as the speaker's queue or favourites, is refused before the speaker is asked.
+**Big libraries.** A list of the Sonos library is read in pages of 100, up to 2000 things and about 30 seconds. A music server on the network is read up to 2000 things, with no time limit. When a list is cut (too long, too slow for the Sonos library, or the speaker stops before its own count is reached), we say so, show how many there are and suggest `--search`. Playing the top, a whole group or a search result at once is refused with a sentence that says what to open first. `--id` only takes ids from this library (the top, the groups and things in them, and songs): an id from anywhere else, such as the speaker's queue or favourites, is refused before the speaker is asked.
 
 **Numbers can shift.** When a room has a Sonos library, it is number 1 in the list and the media servers on the network move down by one. A script should use the server's name, not its number.
+
+**Names in other languages.** The groups in a path have the name of your language (`Songs` is `Nummers` in Dutch), so a path with a group name in it only works in the language it was written in. Numbers (`1/6`) and `--id` work in every language.
 
 **Groups.** A whole album is queued with the address of the room you browsed, and the room that leads the group plays it. This was not tried on a real group.
 

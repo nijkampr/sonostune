@@ -86,8 +86,7 @@ impl MediaServer for UpnpSpeakerLibrary {
         if crate::app::speakerlib::is_too_much(id) {
             return Err(crate::app::speakerlib::too_much(&self.server, id));
         }
-        let args = format!("<ObjectID>{}</ObjectID><BrowseFlag>BrowseMetadata</BrowseFlag><Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>", super::xml::escape(id));
-        let body = self.ask(&args)?;
+        let body = self.ask(&metadata_args(id))?;
         let didl = tag(&body, "Result").ok_or_else(|| msg!("upnp-reply-missing", tag = "Result", action = "Browse"))?;
         let header = didl.find("<DIDL-Lite").and_then(|i| didl[i..].find('>').map(|j| didl[i..=i + j].to_string()));
         let Some(block) = blocks(&didl).into_iter().next() else { return Ok(None) };
@@ -104,6 +103,30 @@ impl MediaServer for UpnpSpeakerLibrary {
     fn search_id(&self, id: &str, words: &str) -> Option<Result<String, Cant>> {
         Some(speakerlib::search_id(id, words))
     }
+
+    fn song(&self, id: &str) -> R<Option<Track>> {
+        let not_a_song = || -> Box<dyn std::error::Error + Send + Sync> { Box::new(SaidNo(msg!("speakerlib-not-a-song", server = clean_text(&self.server.name), command = format!("sonostune library \"{}\"", clean_text(&self.server.name))))) };
+        if !speakerlib::is_song_id(id) {
+            return Err(not_a_song());
+        }
+        // the address and the description are the speaker's own, read for this id, never made from what was typed
+        let body = self.ask(&metadata_args(id))?;
+        let didl = tag(&body, "Result").ok_or_else(|| msg!("upnp-reply-missing", tag = "Result", action = "Browse"))?;
+        let header = didl.find("<DIDL-Lite").and_then(|i| didl[i..].find('>').map(|j| didl[i..=i + j].to_string())).unwrap_or_else(|| DIDL_OPEN.to_string());
+        match blocks(&didl).into_iter().next().and_then(|b| node(&header, b)) {
+            Some(Node::Track(t)) if t.id == id => Ok(Some(t)),
+            _ => Err(not_a_song()),
+        }
+    }
+
+    fn is_speakers_library(&self) -> bool {
+        true
+    }
+}
+
+/// The question for one object by its id (not for what is in it).
+fn metadata_args(id: &str) -> String {
+    format!("<ObjectID>{}</ObjectID><BrowseFlag>BrowseMetadata</BrowseFlag><Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>", super::xml::escape(id))
 }
 
 /// The title of an element, cleaned and cut for showing. An empty one gets a name that says so.

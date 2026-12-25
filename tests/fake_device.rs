@@ -6157,6 +6157,51 @@ mod speaker_library {
     }
 
     #[test]
+    fn a_song_by_its_id_is_the_speakers_own_answer_for_that_id_and_nothing_made_from_the_id() {
+        let fake = Fake::start();
+        fake.set("meta:S://nas/m/7.mp3", &song(7));
+        let t = lib(&fake).song("S://nas/m/7.mp3").unwrap().unwrap();
+        assert_eq!((t.id.as_str(), t.title.as_str(), t.uri.as_str()), ("S://nas/m/7.mp3", "Song 7", "x-file-cifs://nas/m/7.mp3"));
+        assert!(t.meta.starts_with("<DIDL-Lite ") && t.meta.contains("<dc:title>Song 7</dc:title>") && t.meta.ends_with("</item></DIDL-Lite>"), "{}", t.meta);
+        let body = fake.get("body:Browse");
+        for want in ["<ObjectID>S://nas/m/7.mp3</ObjectID>", "<BrowseFlag>BrowseMetadata</BrowseFlag>", "<RequestedCount>1</RequestedCount>"] {
+            assert!(body.contains(want), "{want} missing in {body}");
+        }
+        // the same song as a listing of the group hands out: what a path would play is what the id plays
+        fake.set("lib:A:TRACKS", &song(7));
+        let listed = music::children(&lib(&fake), "A:TRACKS").unwrap();
+        assert_eq!(listed.nodes[0], sonostune::domain::musicserver::Node::Track(t));
+    }
+
+    #[test]
+    fn an_id_the_speaker_answers_with_something_else_is_no_song() {
+        let fake = Fake::start();
+        // another song than the one asked for
+        fake.set("meta:S://nas/m/1.mp3", &song(2));
+        // a folder
+        fake.set("meta:S://nas/m/2.mp3", &album("S://nas/m/2.mp3", "Not a song", None));
+        // a song with no address
+        fake.set("meta:S://nas/m/3.mp3", "<item id=\"S://nas/m/3.mp3\"><dc:title>None</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class></item>");
+        // video
+        fake.set("meta:S://nas/m/4.mp3", "<item id=\"S://nas/m/4.mp3\"><res protocolInfo=\"x-file-cifs:*:video/mp4:*\">x-file-cifs://nas/m/4.mp4</res><dc:title>Film</dc:title><upnp:class>object.item.videoItem</upnp:class></item>");
+        // nothing at all
+        fake.set("meta:S://nas/m/5.mp3", "");
+        for id in ["S://nas/m/1.mp3", "S://nas/m/2.mp3", "S://nas/m/3.mp3", "S://nas/m/4.mp3", "S://nas/m/5.mp3", "S://nas/m/6.mp3"] {
+            let e = lib(&fake).song(id).unwrap_err();
+            assert!(e.downcast_ref::<SaidNo>().is_some() && !e.to_string().contains(id), "{id}: {e}");
+        }
+    }
+
+    #[test]
+    fn something_that_is_not_a_song_id_is_refused_before_the_speaker_is_asked() {
+        let fake = Fake::start();
+        for id in ["R:0/0/1", "Q:0", "S:", "S:/a", "A:ALBUM/x", "0", "S://nas/a\u{7}b"] {
+            assert!(lib(&fake).song(id).unwrap_err().downcast_ref::<SaidNo>().is_some(), "{id:?}");
+        }
+        assert_eq!(fake.get("bodies:Browse"), "", "the speaker was not asked");
+    }
+
+    #[test]
     fn an_object_the_speaker_does_not_have_is_a_no_the_person_can_read() {
         let fake = Fake::start();
         let e = lib(&fake).whole("A:ALBUM/Nope").unwrap_err();

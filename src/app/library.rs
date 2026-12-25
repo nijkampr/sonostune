@@ -68,19 +68,23 @@ pub struct Children {
     pub truncated: bool,
 }
 
-/// Everything in folder `id` ("0" is the top), a page at a time, in the server's own order. A folder that is too big
-/// or too slow to read in `LIST_LIMIT` is cut there and said to be (`truncated`), with what was read so far.
+/// Everything in folder `id` ("0" is the top), a page at a time, in the server's own order. A folder of a speaker's own
+/// library that is too big or too slow to read in `LIST_LIMIT` is cut there and said to be (`truncated`), with what was read
+/// so far. A music server on the network has no time limit here, as before: its list is only cut at `MOST`.
 pub fn children(ms: &dyn MediaServer, id: &str) -> R<Children> {
-    children_within(ms, id, LIST_LIMIT)
+    if ms.is_speakers_library() {
+        children_within(ms, id, LIST_LIMIT)
+    } else {
+        children_page(ms, id, None, true)
+    }
 }
 
-/// The most time reading one list may take before it is cut.
+/// The most time reading one list of a speaker's library may take before it is cut.
 const LIST_LIMIT: Duration = Duration::from_secs(30);
 
 /// `children` with its own time limit: after the first page, a list that takes longer is cut and flagged.
 pub fn children_within(ms: &dyn MediaServer, id: &str, limit: Duration) -> R<Children> {
-    let until = Instant::now() + limit;
-    children_page(ms, id, until, true)
+    children_page(ms, id, Some(Instant::now() + limit), true)
 }
 
 /// The most time collecting the songs of one folder may take (many folders and pages, on a slow NAS).
@@ -92,12 +96,12 @@ fn took_too_long(ms: &dyn MediaServer) -> Box<dyn std::error::Error + Send + Syn
 
 /// The pages of one folder. When time runs out: an error (`soft` off), or the end of the list with `truncated` (`soft`
 /// on, once there is a first page to show).
-fn children_page(ms: &dyn MediaServer, id: &str, until: Instant, soft: bool) -> R<Children> {
+fn children_page(ms: &dyn MediaServer, id: &str, until: Option<Instant>, soft: bool) -> R<Children> {
     let mut out = Children::default();
     let mut start = 0;
     let mut first: Option<String> = None;
     loop {
-        if Instant::now() >= until {
+        if until.is_some_and(|u| Instant::now() >= u) {
             if soft && start > 0 {
                 out.truncated = true;
                 break;
@@ -150,7 +154,11 @@ pub fn resolve(ms: &dyn MediaServer, path: &str) -> R<Target> {
     let mut rest = path.trim().trim_matches('/');
     while !rest.is_empty() {
         let kids = children(ms, &id)?;
-        let (i, after) = musicserver::step(&kids.nodes, rest).map_err(|e| msg!("library-in-folder", title = title.as_str(), why = e))?;
+        let (i, after) = musicserver::step(&kids.nodes, rest).map_err(|e| match kids.truncated {
+            // a name that isn't in a list that was cut may be further down: don't say it doesn't exist
+            true => msg!("library-in-folder-cut", title = title.as_str(), name = clean_text(rest.split('/').next().unwrap_or(rest)), shown = (kids.nodes.len() as i64)),
+            false => msg!("library-in-folder", title = title.as_str(), why = e),
+        })?;
         match kids.nodes[i].clone() {
             Node::Folder(f) => {
                 (id, title, rest) = (f.id, clean_text(&f.title), after);
@@ -179,10 +187,21 @@ pub fn title_of_id(id: &str) -> String {
     crate::domain::speakerlib::name_of_id(id)
 }
 
-/// Look where a path (or a folder id) leads.
+/// What an id leads to: the id of a song, when the server answers for songs by id (a speaker's own library), is that
+/// song as the server itself describes it; any other id is a folder.
+pub fn target_of_id(ms: &dyn MediaServer, id: &str) -> R<Target> {
+    if crate::domain::speakerlib::is_song_id(id) {
+        if let Some(t) = ms.song(id).map_err(|e| failed(ms.server(), e))? {
+            return Ok(Target::Track(t));
+        }
+    }
+    Ok(Target::Folder { id: id.to_string(), title: title_of_id(id) })
+}
+
+/// Look where a path (or an id) leads.
 pub fn look(ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>) -> R<View> {
     let target = match id {
-        Some(id) => Target::Folder { id: id.to_string(), title: title_of_id(id) },
+        Some(id) => target_of_id(ms, id)?,
         None => resolve(ms, path.unwrap_or(""))?,
     };
     Ok(match target {
@@ -248,7 +267,7 @@ pub fn songs_within(ms: &dyn MediaServer, folder: &str, limit: Duration) -> R<So
 }
 
 fn walk(ms: &dyn MediaServer, id: &str, depth: usize, out: &mut Songs, opened: &mut usize, until: Instant) -> R<()> {
-    let kids = children_page(ms, id, until, false)?;
+    let kids = children_page(ms, id, Some(until), false)?;
     out.left_out += kids.skipped;
     out.elsewhere += kids.elsewhere;
     out.more |= kids.truncated;
@@ -724,7 +743,7 @@ mod tests {
         let e = start(&sp, &p, Mode::Replace, true).unwrap_err().to_string();
         assert!(e.contains("was emptied") && e.contains("Play it again"), "{e}");
         let e = start(&sp, &p, Mode::Add, true).unwrap_err().to_string();
-        assert!(e.contains("Some may have been added") && e.contains("Sonos app"), "{e}");
+        assert!(e.contains("didn't all go into the queue") && e.contains("Part of it may have been added") && !e.contains("Not every song") && e.contains("Sonos app"), "{e}");
         sp.fail_add(false);
         sp.cut_buttons(true);
         let e = start(&sp, &p, Mode::Replace, true).unwrap_err().to_string();
@@ -756,6 +775,15 @@ mod tests {
         }
         fn search_id(&self, id: &str, words: &str) -> Option<Result<String, crate::domain::speakerlib::Cant>> {
             Some(crate::domain::speakerlib::search_id(id, words))
+        }
+        fn song(&self, id: &str) -> R<Option<Track>> {
+            match id {
+                "S://nas/b1.flac" => Ok(Some(Track { id: id.into(), title: "Hells Bells".into(), uri: "x-file-cifs://nas/b1.flac".into(), meta: "<DIDL-Lite>b1</DIDL-Lite>".into(), ..Default::default() })),
+                _ => Err(Box::new(SaidNo("That isn't a song.".into()))),
+            }
+        }
+        fn is_speakers_library(&self) -> bool {
+            true
         }
     }
 
@@ -854,6 +882,50 @@ mod tests {
         let plain = nas();
         let e = say(look_for(&plain, None, Some("0"), "x"));
         assert!(e.contains("Synology can't be searched"), "{e}");
+    }
+
+    #[test]
+    fn a_song_id_is_the_song_the_server_describes_and_is_played_like_one_picked_by_path() {
+        let (s, sp) = (shelf(), FakeSpeaker::new());
+        let t = target_of_id(&s, "S://nas/b1.flac").unwrap();
+        assert!(matches!(&t, Target::Track(t) if t.uri == "x-file-cifs://nas/b1.flac"), "{t:?}");
+        assert!(matches!(look(&s, None, Some("S://nas/b1.flac")).unwrap(), View::Song(t) if t.title == "Hells Bells"));
+        let p = prepare(&s, t).unwrap();
+        assert!(p.one && p.whole.is_none());
+        let Started::Done(d) = start(&sp, &p, Mode::Replace, false).unwrap() else { panic!() };
+        assert!(d.direct, "one song is pointed at directly, the queue is not touched");
+        let m = sp.media().unwrap();
+        assert_eq!((m.uri.as_str(), m.meta.as_str()), ("x-file-cifs://nas/b1.flac", "<DIDL-Lite>b1</DIDL-Lite>"));
+        // added: at the end of the queue, the same song
+        let sp = FakeSpeaker::new();
+        start(&sp, &p, Mode::Add, true).unwrap();
+        assert_eq!(uris(&sp), ["x-file-cifs://nas/b1.flac"]);
+        // a song the server doesn't have is its no, a folder id stays a folder
+        assert!(target_of_id(&s, "S://nas/other.flac").unwrap_err().downcast_ref::<SaidNo>().is_some());
+        assert!(matches!(target_of_id(&s, "abbey").unwrap(), Target::Folder { .. }));
+        // a server that doesn't answer for songs by id takes the id as a folder, as before
+        assert!(matches!(target_of_id(&nas(), "S://nas/b1.flac").unwrap(), Target::Folder { .. }));
+    }
+
+    #[test]
+    fn a_name_that_is_not_in_a_list_that_was_cut_does_not_get_told_it_does_not_exist() {
+        let s = FakeMediaServer::new("S");
+        s.put("0", album(2600));
+        let e = resolve(&s, "Nowhere").unwrap_err().to_string();
+        assert!(e.contains("only the first 2000 could be read") && e.contains("\"Nowhere\" may be further down"), "{e}");
+        assert!(!e.contains("without that last part"), "{e}");
+        let whole = FakeMediaServer::new("S");
+        whole.put("0", album(3));
+        assert!(resolve(&whole, "Nowhere").unwrap_err().to_string().contains("without that last part"), "a list that was not cut keeps the old answer");
+    }
+
+    #[test]
+    fn a_list_of_a_music_server_is_not_cut_by_time_only_the_speakers_own_library_is() {
+        let s = FakeMediaServer::new("S");
+        s.put("0", album(250));
+        s.list_at_most(100);
+        assert!(!s.is_speakers_library() && children(&s, "0").unwrap().nodes.len() == 250);
+        assert!(shelf().is_speakers_library());
     }
 
     #[test]

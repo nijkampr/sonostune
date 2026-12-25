@@ -2040,6 +2040,9 @@ library-took-too-long = Reading the songs from { $server } took too long. Pick a
 # { $title } is the name of a folder. { $why } is a whole sentence.
 library-in-folder = In { $title }: { $why }
 
+# { $title } is the name of a folder. { $name } is the first part of what was typed. { $shown } is a whole number.
+library-in-folder-cut = In { $title }: only the first { $shown } could be read, so "{ $name }" may be further down. Pick a smaller folder, or search for it if this is the Sonos library.
+
 # { $title } is the name of a song. { $after } is the rest of the path the person typed.
 library-is-a-song = "{ $title }" is a song, so there is nothing inside it. Leave off "{ $after }".
 
@@ -2083,7 +2086,7 @@ queue-cant-empty = Couldn't empty the queue in { $room }: { $why }
 library-queue-emptied = The queue in { $room } was emptied, but "{ $title }" didn't all go in: { $why } Play it again to fill the queue.
 
 # { $title } is the name of a folder. { $room } is a room name. { $why } is a whole sentence about what went wrong.
-library-add-partial = Not every song of "{ $title }" went into the queue in { $room }: { $why } Some may have been added, so check the queue in the Sonos app.
+library-add-partial = "{ $title }" didn't all go into the queue in { $room }: { $why } Part of it may have been added, so check the queue in the Sonos app.
 
 # What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
 speakerlib-artists = Artists
@@ -2140,6 +2143,9 @@ speakerlib-too-much-search = The results for "{ $words }" in { $folder } are far
 
 # { $server } is the name of a music server. { $command } is a command to type.
 speakerlib-not-library = That isn't something in the music library of { $server }. Pick one from its list instead, for example: { $command }
+
+# { $server } is the name of a music server. { $command } is a command to type.
+speakerlib-not-a-song = That isn't a song in the music library of { $server }. Look at the list again, for example: { $command }
 
 # { $title } is the name of a folder. { $room } is a room name.
 library-done-replaced-whole = Put "{ $title }" in the queue in { $room } and started it.
@@ -3060,8 +3066,8 @@ cli-music-or-add = Or put it at the end of the queue: use --add instead of --pla
 # { $title } is the name of a folder.
 cli-music-empty = { $title } is empty.
 
-# { $title } is the name of a search result list that has no results.
-cli-music-search-none = Nothing found in { $title }. Try other words.
+# { $folder } is the name of the folder that was searched. { $words } is what was searched for.
+cli-music-search-none = Nothing found for "{ $words }" in { $folder }. Try other words.
 
 # { $count } is a whole number.
 cli-items-count = { $count ->

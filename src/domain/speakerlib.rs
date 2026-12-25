@@ -115,10 +115,24 @@ pub fn search_words(id: &str) -> Option<String> {
     id[2..].split_once(':').map(|(_, words)| unescape(words))
 }
 
+/// The most characters of an id we take: the same as the most we keep of an id the speaker lists.
+pub const LONGEST_ID: usize = 256;
+
 /// Whether `id` is something this feature hands out: the top ("0") or an id inside the library (`A:`). Anything else
-/// (the speaker's queue, its favourites, a share) is not ours to browse or queue, whoever typed it.
+/// (the speaker's queue, its favourites, a share) is not ours to browse or queue, whoever typed it. A song id
+/// (`is_song_id`) is not a folder: it is read with `song`, not listed.
 pub fn is_library_id(id: &str) -> bool {
-    (id == "0" || (id.starts_with("A:") && id.len() > 2)) && !id.chars().any(char::is_control)
+    (id == "0" || (id.starts_with("A:") && id.len() > 2)) && fits(id)
+}
+
+/// Whether `id` is the id of one song of the library, as the speaker lists songs (`S://nas/music/a.mp3`): `S:`, then
+/// `//` and something after it. The speaker is asked about it and the answer decides; the id is never made into an address.
+pub fn is_song_id(id: &str) -> bool {
+    id.strip_prefix("S://").is_some_and(|rest| !rest.is_empty()) && fits(id)
+}
+
+fn fits(id: &str) -> bool {
+    id.chars().count() <= LONGEST_ID && !id.chars().any(char::is_control)
 }
 
 /// The top of the library: the seven groups, as folders.
@@ -293,6 +307,19 @@ mod tests {
         for id in ["", "A:", "R:0/0/1", "Q:0", "FV:2", "SQ:", "S://nas/music/a.mp3", "a:ALBUM", "A:AL\u{7}BUM", "1"] {
             assert!(!is_library_id(id), "{id:?}");
         }
+    }
+
+    #[test]
+    fn a_song_id_is_s_colon_slash_slash_and_something_and_nothing_else_is() {
+        for id in ["S://nas/music/a.mp3", "S://demo-nas/music/2.flac", "S://x"] {
+            assert!(is_song_id(id), "{id}");
+            assert!(!is_library_id(id), "a song is not a folder to list: {id}");
+        }
+        let long = format!("S://{}", "a".repeat(LONGEST_ID));
+        for id in ["", "S:", "S:/", "S://", "S:nas/a.mp3", "s://nas/a.mp3", "R:0/0/1", "Q:0", "SQ:1", "FV:2", "A:ALBUM", "0", "S://nas/a\u{7}b", "S://nas/a\nb", long.as_str()] {
+            assert!(!is_song_id(id), "{id:?}");
+        }
+        assert!(!is_library_id(&format!("A:{}", "a".repeat(LONGEST_ID))), "an overlong id is refused too");
     }
 
     #[test]

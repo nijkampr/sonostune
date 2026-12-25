@@ -151,6 +151,18 @@ impl MediaServer for DemoLibrary {
     fn search_id(&self, id: &str, words: &str) -> Option<Result<String, Cant>> {
         Some(speakerlib::search_id(id, words))
     }
+
+    fn song(&self, id: &str) -> R<Option<Track>> {
+        let found = (1..=SONGS.len()).find(|n| id == format!("S://demo-nas/music/{n}.flac"));
+        if let Some(Node::Track(t)) = found.map(|n| self.song_node(n - 1, &SONGS[n - 1], id.to_string())) {
+            return Ok(Some(t));
+        }
+        Err(Box::new(SaidNo(msg!("speakerlib-not-a-song", server = self.server.name.as_str(), command = format!("sonostune library \"{}\"", self.server.name)))))
+    }
+
+    fn is_speakers_library(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

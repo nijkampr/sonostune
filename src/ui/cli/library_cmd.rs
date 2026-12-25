@@ -27,7 +27,9 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
         music::View::Song(t) => {
             let len = t.duration.map(|d| format!("  {}", musicserver::length(d))).unwrap_or_default();
             let by = if t.artist.is_empty() { String::new() } else { format!("  {}", t.artist) };
-            out += &format!("  {}\n\n  {}\n  {}\n", msg!("cli-music-song", details = format!("{}{by}{len}", t.title)), msg!("cli-music-play-it", command = format!("sonostune library {name} {} --play", quoted(path))), msg!("cli-music-or-add"));
+            // a song opened by its id has no path: it is played by the id again
+            let which = if path.trim_matches('/').is_empty() { format!("--id {}", quoted(&t.id)) } else { quoted(path) };
+            out += &format!("  {}\n\n  {}\n  {}\n", msg!("cli-music-song", details = format!("{}{by}{len}", t.title)), msg!("cli-music-play-it", command = format!("sonostune library {name} {which} --play")), msg!("cli-music-or-add"));
             return out;
         }
         music::View::Folder { title, children, .. } => (title, children),
@@ -35,7 +37,11 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
     let speakers = crate::domain::speakerlib::is_speakers(&server.id);
     if children.nodes.is_empty() {
         let found_none = matches!(view, music::View::Folder { id, .. } if speakers && crate::domain::speakerlib::is_search(id));
-        out += &format!("  {}\n", if found_none { msg!("cli-music-search-none", title = clean_text(title)) } else { msg!("cli-music-empty", title = clean_text(title)) });
+        let nothing = match view {
+            music::View::Folder { id, .. } if found_none => msg!("cli-music-search-none", folder = clean_text(&crate::domain::speakerlib::name_of_id(id)), words = clean_text(&crate::domain::speakerlib::search_words(id).unwrap_or_default())),
+            _ => msg!("cli-music-empty", title = clean_text(title)),
+        };
+        out += &format!("  {nothing}\n");
     }
     let n_w = children.nodes.len().to_string().len();
     let kind_w = children.nodes.iter().map(|n| n.shown().chars().count()).max().unwrap_or(4);
@@ -138,7 +144,7 @@ pub(super) fn library_flow(src: &WithSpeaker, server: Option<String>, path: Opti
         return Ok(());
     }
     let target = match (&id, &path) {
-        (Some(id), _) => Target::Folder { id: id.clone(), title: music::title_of_id(id) },
+        (Some(id), _) => music::target_of_id(&*ms, id)?,
         (None, Some(p)) if !p.trim().trim_matches('/').is_empty() => music::resolve(&*ms, p)?,
         _ => return Err(msg!("cli-library-say-what", command = "sonostune library").into()),
     };

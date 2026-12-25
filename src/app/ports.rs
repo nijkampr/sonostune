@@ -750,6 +750,16 @@ pub trait MediaServer: Send + Sync {
     fn search_id(&self, _id: &str, _words: &str) -> Option<Result<String, crate::domain::speakerlib::Cant>> {
         None
     }
+    /// The one song with this id, asked of the server itself (its address and description come from the answer, never
+    /// from the id). None: this server doesn't answer for a song by its id, so the id is a folder like any other.
+    /// A speaker's own library says no (a `SaidNo`) to an id that is not a song of its own.
+    fn song(&self, _id: &str) -> R<Option<crate::domain::musicserver::Track>> {
+        Ok(None)
+    }
+    /// Whether this is a speaker's own music library (and not a NAS or other server on the network, whatever name or id it uses).
+    fn is_speakers_library(&self) -> bool {
+        false
+    }
 }
 
 /// How loud every room of a group was before a change to the group's volume.

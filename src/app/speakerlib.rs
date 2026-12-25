@@ -8,7 +8,7 @@
 use super::ports::{MediaServer, SaidNo, Servers};
 use crate::domain::musicserver::{Server, Share};
 use crate::domain::now::clean_text;
-use crate::domain::speakerlib::{is_library_id, is_search, is_speakers, name_of_id, search_words, Category};
+use crate::domain::speakerlib::{is_library_id, is_search, is_song_id, name_of_id, search_words, Category};
 use crate::i18n::msg;
 use crate::R;
 use std::sync::{Arc, Mutex};
@@ -73,10 +73,15 @@ impl Servers for WithSpeaker<'_> {
     }
 
     fn open(&self, server: &Server) -> Box<dyn MediaServer> {
-        match (&self.open_library, is_speakers(&server.id)) {
-            (Some(open), true) => guarded(open()),
-            _ => self.servers.open(server),
+        // the library of the speaker is the one this server is, by what it is and where it is, not by the name it goes by:
+        // a NAS that advertises the same kind of id is still a NAS
+        if let Some(open) = &self.open_library {
+            let lib = open();
+            if lib.server() == server {
+                return guarded(lib);
+            }
         }
+        self.servers.open(server)
     }
 }
 
@@ -118,6 +123,17 @@ impl MediaServer for OnlyLibrary {
     }
     fn search_id(&self, id: &str, words: &str) -> Option<Result<String, crate::domain::speakerlib::Cant>> {
         self.0.search_id(id, words)
+    }
+    fn song(&self, id: &str) -> R<Option<crate::domain::musicserver::Track>> {
+        if is_song_id(id) {
+            return self.0.song(id);
+        }
+        // a folder is no song: the id still has to be ours
+        self.check(id)?;
+        Ok(None)
+    }
+    fn is_speakers_library(&self) -> bool {
+        true
     }
 }
 
@@ -173,6 +189,10 @@ mod tests {
         fn whole(&self, _id: &str) -> R<Option<Whole>> {
             self.asked.fetch_add(1, Ordering::SeqCst);
             Ok(None)
+        }
+        fn song(&self, id: &str) -> R<Option<crate::domain::musicserver::Track>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(crate::domain::musicserver::Track { id: id.into(), ..Default::default() }))
         }
     }
 
@@ -285,6 +305,36 @@ mod tests {
             }
         }
         assert_eq!(asked.load(Ordering::SeqCst), 8, "nothing refused reached the speaker");
+    }
+
+    #[test]
+    fn a_song_id_is_read_as_a_song_and_a_folder_id_is_no_song_and_nothing_else_gets_through() {
+        let (open, _, asked) = counted(0);
+        let net = nas();
+        let with = WithSpeaker::new(&net, Some(open), "Kitchen");
+        let lib = with.open(&with.find().unwrap()[0]);
+        assert!(lib.is_speakers_library());
+        assert_eq!(lib.song("S://nas/music/a.mp3").unwrap().unwrap().id, "S://nas/music/a.mp3");
+        assert!(lib.song("A:ALBUM/Abbey%20Road").unwrap().is_none() && lib.song("0").unwrap().is_none(), "a folder is not a song");
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "only the song was asked");
+        for id in ["R:0/0/1", "Q:0", "FV:2", "SQ:", "S:", "S:/a", "S://", "", "A:", "S://nas/a\u{7}b", "A:ALBUM/a\u{7}b"] {
+            let e = lib.song(id).unwrap_err();
+            assert!(e.downcast_ref::<SaidNo>().is_some(), "{id:?}");
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "nothing refused reached the speaker");
+    }
+
+    #[test]
+    fn a_nas_that_uses_the_id_of_a_speaker_library_is_still_opened_as_a_nas() {
+        let (open, _) = library(0);
+        let fake = Arc::new(FakeMediaServer::new("Impostor"));
+        let mut impostor = fake.info();
+        impostor.id = format!("{}RINCON_X", crate::domain::speakerlib::ID_PREFIX);
+        let net = FakeServers { list: vec![fake], ..Default::default() };
+        let with = WithSpeaker::new(&net, Some(open), "Kitchen");
+        let opened = with.open(&impostor);
+        assert!(!opened.is_speakers_library(), "it is a NAS, by what it is and where");
+        assert_eq!(opened.server().name, "Impostor");
     }
 
     #[test]

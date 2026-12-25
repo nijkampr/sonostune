@@ -2038,6 +2038,9 @@ library-took-too-long = Het lezen van de nummers van { $server } duurde te lang.
 # { $title } is the name of a folder. { $why } is a whole sentence.
 library-in-folder = In { $title }: { $why }
 
+# { $title } is the name of a folder. { $name } is the first part of what was typed. { $shown } is a whole number.
+library-in-folder-cut = In { $title }: alleen de eerste { $shown } konden worden gelezen, dus "{ $name }" staat misschien verderop. Kies een kleinere map, of zoek ernaar als dit de Sonos-bibliotheek is.
+
 # { $title } is the name of a song. { $after } is the rest of the path the person typed.
 library-is-a-song = "{ $title }" is een nummer, dus er zit niets in. Laat "{ $after }" weg.
 
@@ -2081,7 +2084,7 @@ queue-cant-empty = Kon de wachtrij in { $room } niet leegmaken: { $why }
 library-queue-emptied = De wachtrij in { $room } is leeggemaakt, maar "{ $title }" kwam er niet helemaal in: { $why } Speel het opnieuw af om de wachtrij te vullen.
 
 # { $title } is the name of a folder. { $room } is a room name. { $why } is a whole sentence about what went wrong.
-library-add-partial = Niet elk nummer van "{ $title }" kwam in de wachtrij in { $room }: { $why } Sommige zijn misschien toegevoegd, dus kijk in de Sonos-app naar de wachtrij.
+library-add-partial = "{ $title }" kwam niet helemaal in de wachtrij in { $room }: { $why } Een deel is misschien toegevoegd, dus kijk in de Sonos-app naar de wachtrij.
 
 # What the speaker's own music library calls one of its groups (the Sonos app uses the same words).
 speakerlib-artists = Artiesten
@@ -2138,6 +2141,9 @@ speakerlib-too-much-search = De resultaten voor "{ $words }" in { $folder } zijn
 
 # { $server } is the name of a music server. { $command } is a command to type.
 speakerlib-not-library = Dat staat niet in de muziekbibliotheek van { $server }. Kies er een uit de lijst, bijvoorbeeld: { $command }
+
+# { $server } is the name of a music server. { $command } is a command to type.
+speakerlib-not-a-song = Dat is geen nummer in de muziekbibliotheek van { $server }. Kijk nog eens in de lijst, bijvoorbeeld: { $command }
 
 # { $title } is the name of a folder. { $room } is a room name.
 library-done-replaced-whole = "{ $title }" in de wachtrij in { $room } gezet en gestart.
@@ -3055,8 +3061,8 @@ cli-music-or-add = Of zet het achteraan de wachtrij: gebruik --add in plaats van
 # { $title } is the name of a folder.
 cli-music-empty = { $title } is leeg.
 
-# { $title } is the name of a search result list that has no results.
-cli-music-search-none = Niets gevonden in { $title }. Probeer andere woorden.
+# { $folder } is the name of the folder that was searched. { $words } is what was searched for.
+cli-music-search-none = Niets gevonden voor "{ $words }" in { $folder }. Probeer andere woorden.
 
 # { $count } is a whole number.
 cli-items-count = { $count ->
