@@ -541,6 +541,7 @@ struct Kept {
     auto: AutoFile,
     pins: Vec<String>,
     key_limit: Option<i64>,
+    media_keys: bool,
     ceilings: Vec<crate::domain::ceiling::Ceiling>,
     notes: BTreeMap<String, Note>,
     clock: ClockFile,
@@ -658,6 +659,13 @@ impl Store for MemoryStore {
     }
     fn load_key_limit(&self) -> Option<i64> {
         self.kept().key_limit
+    }
+    fn load_media_keys(&self) -> bool {
+        self.kept().media_keys
+    }
+    fn save_media_keys(&self, on: bool) -> R<()> {
+        self.kept().media_keys = on;
+        Ok(())
     }
     fn save_key_limit(&self, limit: Option<i64>) -> R<()> {
         self.kept().key_limit = limit;

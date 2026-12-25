@@ -10,17 +10,19 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::adapters::demo;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::launch;
+use crate::adapters::now_playing;
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::live::Live;
 use crate::app::playback::RoomsCache;
 use crate::app::ports::{Events, MediaHost, Network, Speaker, Store};
+use crate::app::media_keys::{self, Keys, Press, Status};
 use crate::app::tray::{self as remote, Action, Around, Entry, Worker, EVERY};
 use crate::domain::Player;
 use crate::i18n::msg;
@@ -35,6 +37,10 @@ enum Ev {
     Menu(MenuEvent),
     /// A new menu to show.
     Entries(Vec<Entry>),
+    /// The media keys were switched on or off (the settings folder says so).
+    Keys(bool),
+    /// What the system's "now playing" place should show.
+    Display(media_keys::Display),
     /// Close the icon (Ctrl-C, or the menu).
     Quit,
     /// The Mac was asked to open the app (the Dock, Finder, `open`): show the window.
@@ -45,6 +51,11 @@ enum Ev {
 /// What the thread that talks to the speaker is told.
 enum Msg {
     Act(Action),
+    /// A media key was pressed (from whichever thread the system calls us on).
+    /// A media key, and when it was pressed.
+    Key(Press, Instant),
+    /// The system gave us the media keys (None), or refused, and why.
+    KeysStatus(Option<String>),
     /// The speaker said something changed.
     Poke,
     Stop,
@@ -76,6 +87,8 @@ pub fn run(demo: bool, at_sign_in: bool) -> R<()> {
     let start = {
         let (stop, thread, store) = (stop.clone(), thread.clone(), store.clone());
         move |tell: Tell, poke: Sender<Msg>| {
+            let (watch_store, watch_tell, watch_stop) = (store.clone(), tell.clone(), stop.clone());
+            std::thread::spawn(move || watch_keys(&*watch_store, &watch_tell, &watch_stop));
             let handle = std::thread::spawn(move || work(demo, store, tell, inbox, poke, stop));
             *thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
         }
@@ -177,6 +190,8 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
     let mut window: Option<launch::Started> = None;
     let mut last: Option<Vec<Entry>> = None;
     let mut clicks: Vec<Action> = Vec::new();
+    let mut presses: Vec<(Press, Instant)> = Vec::new();
+    let mut shown_last: Option<media_keys::Display> = None;
     // the icon is there at once with "looking", then the read (which may include a search of several seconds) follows
     worker.start(Instant::now(), |entries| show(&mut last, &tell, entries));
     while !stop.load(Ordering::SeqCst) {
@@ -190,17 +205,16 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
             None => EVERY,
         });
         match inbox.recv_timeout(wait) {
-            Ok(Msg::Act(a)) => clicks.push(a),
-            Ok(Msg::Poke) | Err(RecvTimeoutError::Timeout) => {}
             Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(m) => collect(m, &mut clicks, &mut presses, &mut worker),
+            Err(RecvTimeoutError::Timeout) => {}
         }
         // a burst of clicks and notices is one round, and no click is lost
         while let Ok(more) = inbox.try_recv() {
-            match more {
-                Msg::Act(a) => clicks.push(a),
-                Msg::Poke => {}
-                Msg::Stop => return,
+            if matches!(more, Msg::Stop) {
+                return;
             }
+            collect(more, &mut clicks, &mut presses, &mut worker);
         }
         let now = Instant::now();
         for action in clicks.drain(..) {
@@ -214,7 +228,56 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
                 worker.click(&action, now);
             }
         }
+        // the clock is read again for each press: one may have waited for a speaker that doesn't answer
+        for press in meant(&mut presses, Instant::now) {
+            worker.key(press, now);
+        }
         show(&mut last, &tell, worker.refresh(now));
+        if let Some(d) = worker.display().filter(|d| shown_last.as_ref() != Some(d)) {
+            tell(Ev::Display(d.clone()));
+            shown_last = Some(d);
+        }
+    }
+}
+
+/// Take in one message of a round.
+fn collect(m: Msg, clicks: &mut Vec<Action>, presses: &mut Vec<(Press, Instant)>, worker: &mut Worker) {
+    match m {
+        Msg::Act(a) => clicks.push(a),
+        Msg::Key(p, at) => presses.push((p, at)),
+        Msg::KeysStatus(why) => worker.set_keys_refused(why),
+        Msg::Poke | Msg::Stop => {}
+    }
+}
+
+/// How long after the press a media key still does something. A speaker that does not answer keeps the icon busy for seconds;
+/// the presses that wait meanwhile are dropped, so the music does not start or skip long after somebody gave up pressing.
+const KEY_LASTS: Duration = Duration::from_secs(3);
+
+fn still_meant(pressed: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(pressed) <= KEY_LASTS
+}
+
+/// Take the waiting presses, and keep those that are still meant, in the order they came. `clock` is read once per press, after the
+/// ones before it were handed on. A press that is dropped is dropped without a word: it is older than `KEY_LASTS`.
+fn meant(presses: &mut Vec<(Press, Instant)>, mut clock: impl FnMut() -> Instant) -> Vec<Press> {
+    presses.drain(..).filter(|(_, at)| still_meant(*at, clock())).map(|(p, _)| p).collect()
+}
+
+/// How often the settings folder is looked at for the media keys switch. A change from the window or the command line is picked up
+/// within this long, with no restart.
+const KEYS_LOOK: Duration = Duration::from_millis(500);
+
+/// Tell the main thread when the media keys switch changes, and once at the start. Ends with the icon.
+fn watch_keys(store: &dyn Store, tell: &Tell, stop: &AtomicBool) {
+    let mut last = None;
+    while !stop.load(Ordering::SeqCst) {
+        let now = store.load_media_keys();
+        if last != Some(now) {
+            last = Some(now);
+            tell(Ev::Keys(now));
+        }
+        std::thread::sleep(KEYS_LOOK);
     }
 }
 
@@ -281,6 +344,7 @@ fn picture() -> R<Icon> {
 enum Plan {
     Item { id: String, text: String, enabled: bool },
     Sub { text: String, items: Vec<Plan> },
+    Check { id: String, text: String, on: bool },
     Rule,
 }
 
@@ -307,6 +371,7 @@ fn plan(entries: &[Entry], next: &mut usize) -> Vec<Plan> {
                 Plan::Item { id, text: escape(text), enabled: action.is_some() }
             }
             Entry::Sub { text, items } => Plan::Sub { text: escape(text), items: plan(items, next) },
+            Entry::Check { text, on, action } => Plan::Check { id: action.key(), text: escape(text), on: *on },
         })
         .collect()
 }
@@ -326,6 +391,7 @@ fn items(lines: &[Plan]) -> R<Vec<Box<dyn IsMenuItem>>> {
         match line {
             Plan::Rule => out.push(Box::new(PredefinedMenuItem::separator())),
             Plan::Item { id, text, enabled } => out.push(Box::new(MenuItem::with_id(id.as_str(), text, *enabled, None))),
+            Plan::Check { id, text, on } => out.push(Box::new(CheckMenuItem::with_id(id.as_str(), text, true, *on, None))),
             Plan::Sub { text, items: inner } => {
                 let sub = Submenu::new(text, true);
                 for child in items(inner)? {
@@ -369,6 +435,10 @@ impl<T> Retired<T> {
 trait Drawer {
     /// Show a menu. True when this call made the icon: it shows from now on.
     fn draw(&mut self, entries: &[Entry]) -> R<bool>;
+    /// The handle of the icon's own window, once there is one. Windows needs it for the media keys.
+    fn window(&self) -> Option<isize> {
+        None
+    }
 }
 
 /// The tray library's icon, with the menus it replaced.
@@ -378,6 +448,11 @@ struct Library {
 }
 
 impl Drawer for Library {
+    #[cfg(windows)]
+    fn window(&self) -> Option<isize> {
+        self.tray.as_ref().map(|t| t.window_handle() as isize)
+    }
+
     fn draw(&mut self, entries: &[Entry]) -> R<bool> {
         let menu = build(&plan(entries, &mut 0))?;
         match &self.tray {
@@ -408,15 +483,50 @@ struct Face {
     store: Arc<dyn Store>,
     /// Held once the icon shows, for as long as it does: the window that started the icon looks at it.
     _shown: Option<Box<dyn Send>>,
+    /// The keyboard's media keys: the system's "now playing" place, taken only while they are switched on.
+    keys: Keys,
+    /// Are the keys switched on? They are taken once the icon shows (Windows needs the icon's window for them).
+    want_keys: bool,
+    made: bool,
+    /// What the worker was last told about the keys (it starts out knowing there is no refusal), so it is told again only when it changes.
+    told: Option<Option<String>>,
 }
 
 impl Face {
     fn new(to_worker: Sender<Msg>, store: Arc<dyn Store>) -> Face {
-        Face::with(Box::new(Library { tray: None, retired: Retired::new() }), to_worker, store)
+        let keys = Keys::new(Box::new(now_playing::System::default()), Arc::new({
+            let to_worker = to_worker.clone();
+            move |p| {
+                let _ = to_worker.send(Msg::Key(p, Instant::now()));
+            }
+        }));
+        Face::with(Box::new(Library { tray: None, retired: Retired::new() }), keys, to_worker, store)
     }
 
-    fn with(drawer: Box<dyn Drawer>, to_worker: Sender<Msg>, store: Arc<dyn Store>) -> Face {
-        Face { drawer, to_worker, store, _shown: None }
+    fn with(drawer: Box<dyn Drawer>, keys: Keys, to_worker: Sender<Msg>, store: Arc<dyn Store>) -> Face {
+        Face { drawer, to_worker, store, _shown: None, keys, want_keys: false, made: false, told: Some(None) }
+    }
+
+    /// Take or give back the media keys to match the switch, and tell the worker when the answer changed (the menu says why not).
+    fn apply_keys(&mut self) {
+        if !self.made {
+            return;
+        }
+        let window = self.drawer.window();
+        self.keys.set(self.want_keys, window);
+        self.tell_keys();
+    }
+
+    /// Tell the worker how the keys stand, when that changed. A place that was lost while showing turns up here too.
+    fn tell_keys(&mut self) {
+        let said = match self.keys.status() {
+            Status::Refused(why) => Some(why.clone()),
+            _ => None,
+        };
+        if self.told.as_ref() != Some(&said) {
+            self.told = Some(said.clone());
+            let _ = self.to_worker.send(Msg::KeysStatus(said));
+        }
     }
 
     /// Show a menu: the first one makes the icon.
@@ -424,6 +534,8 @@ impl Face {
         if self.drawer.draw(entries)? {
             // only now does the icon show: the window that started it is told
             self._shown = remote::hold_shown(&*self.store);
+            self.made = true;
+            self.apply_keys();
         }
         Ok(())
     }
@@ -437,6 +549,14 @@ impl Face {
                 let _ = self.to_worker.send(Msg::Act(Action::OpenWindow));
             }
             Ev::Entries(entries) => self.show(&entries)?,
+            Ev::Keys(want) => {
+                self.want_keys = want;
+                self.apply_keys();
+            }
+            Ev::Display(d) => {
+                self.keys.show(d);
+                self.tell_keys();
+            }
             Ev::Menu(click) => match Action::from_key(click.id().as_ref()) {
                 Some(Action::Quit) => return Ok(true),
                 Some(a) => {
@@ -620,6 +740,57 @@ mod tests {
     use crate::app::fakes::MemStore;
     use tray_icon::menu::MenuId;
 
+    #[test]
+    fn a_media_key_that_waited_too_long_for_a_speaker_does_nothing() {
+        let pressed = Instant::now();
+        assert!(still_meant(pressed, pressed));
+        assert!(still_meant(pressed, pressed + KEY_LASTS));
+        assert!(!still_meant(pressed, pressed + KEY_LASTS + Duration::from_millis(1)));
+        // a clock that reads a moment earlier is no reason to drop a key
+        assert!(still_meant(pressed + Duration::from_millis(5), pressed));
+    }
+
+    #[test]
+    fn only_the_presses_that_are_still_meant_reach_the_worker_in_order() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let now = at(10_000);
+        let mut waiting = vec![
+            (Press::Next, now - Duration::from_secs(4)),
+            (Press::Play, now - Duration::from_secs(1)),
+            (Press::Pause, now - KEY_LASTS),
+            (Press::Previous, now - KEY_LASTS - Duration::from_millis(1)),
+            (Press::Stop, now),
+        ];
+        assert_eq!(meant(&mut waiting, || now), [Press::Play, Press::Pause, Press::Stop]);
+        assert!(waiting.is_empty(), "every press is taken, dropped or not");
+        assert_eq!(KEY_LASTS, Duration::from_secs(3));
+    }
+
+    #[test]
+    fn the_clock_is_read_again_for_each_press_so_a_slow_one_costs_the_ones_behind_it() {
+        let t0 = Instant::now();
+        let mut waiting = vec![(Press::Play, t0), (Press::Next, t0 + Duration::from_secs(1))];
+        // the first is fine, and by the time the second is looked at 3.5 seconds are gone
+        let mut reads = vec![t0 + Duration::from_secs(1), t0 + Duration::from_millis(4500)].into_iter();
+        assert_eq!(meant(&mut waiting, || reads.next().unwrap()), [Press::Play]);
+    }
+
+    /// Keys whose place does nothing at all.
+    fn still_keys() -> Keys {
+        struct Still;
+        impl media_keys::Place for Still {
+            fn take(&mut self, _: Box<dyn Fn(Press) + Send>, _: Option<isize>) -> Result<(), String> {
+                Ok(())
+            }
+            fn show(&mut self, _: &media_keys::Display) -> Result<(), media_keys::ShowFailed> {
+                Ok(())
+            }
+            fn give_back(&mut self) {}
+        }
+        Keys::new(Box::new(Still), Arc::new(|_| {}))
+    }
+
     fn face() -> (Face, Receiver<Msg>) {
         let (to_worker, inbox) = channel();
         (Face::new(to_worker, Arc::new(MemStore::default())), inbox)
@@ -682,13 +853,14 @@ mod tests {
             Entry::Sub { text: "Profiles & more".into(), items: vec![item("Late & quiet", Some(Action::Profile("Late & quiet".into())))] },
             Entry::Rule,
             item("That didn't work: R&D", None),
+            Entry::Check { text: "Keys & more".into(), on: true, action: Action::Keys(false) },
         ];
         let lines = plan(&entries, &mut 0);
         let mut seen = Vec::new();
         fn walk(lines: &[Plan], seen: &mut Vec<String>) {
             for l in lines {
                 match l {
-                    Plan::Item { text, .. } => seen.push(text.clone()),
+                    Plan::Item { text, .. } | Plan::Check { text, .. } => seen.push(text.clone()),
                     Plan::Sub { text, items } => {
                         seen.push(text.clone());
                         walk(items, seen);
@@ -698,13 +870,14 @@ mod tests {
             }
         }
         walk(&lines, &mut seen);
-        assert_eq!(seen, ["Rock && Roll", "Room && Board", "Profiles && more", "Late && quiet", "That didn't work: R&&D"]);
+        assert_eq!(seen, ["Rock && Roll", "Room && Board", "Profiles && more", "Late && quiet", "That didn't work: R&&D", "Keys && more"]);
     }
 
     fn ids(lines: &[Plan], out: &mut Vec<(String, bool)>) {
         for l in lines {
             match l {
                 Plan::Item { id, enabled, .. } => out.push((id.clone(), *enabled)),
+                Plan::Check { id, .. } => out.push((id.clone(), true)),
                 Plan::Sub { items, .. } => ids(items, out),
                 Plan::Rule => {}
             }
@@ -760,7 +933,7 @@ mod tests {
     fn face_with(store: Arc<MemStore>, fail: bool) -> (Face, Arc<Mutex<Vec<usize>>>) {
         let (to_worker, _inbox) = channel();
         let shown = Arc::new(Mutex::new(Vec::new()));
-        (Face::with(Box::new(Fake { shown: shown.clone(), made: false, fail }), to_worker, store), shown)
+        (Face::with(Box::new(Fake { shown: shown.clone(), made: false, fail }), still_keys(), to_worker, store), shown)
     }
 
     #[test]
@@ -885,5 +1058,127 @@ mod tests {
         assert_eq!(started_said(false), msg!("window-more-remote-started"));
         assert_eq!(started_said(true), msg!("window-more-remote-started-windows"));
         assert!(started_said(true).contains("arrow") && !started_said(false).contains("arrow"));
+    }
+
+    /// A place that writes down what it was asked.
+    struct Noted(Arc<Mutex<Vec<String>>>, Option<&'static str>, Option<&'static str>);
+
+    impl media_keys::Place for Noted {
+        fn take(&mut self, _: Box<dyn Fn(Press) + Send>, window: Option<isize>) -> Result<(), String> {
+            self.0.lock().unwrap().push(format!("take {window:?}"));
+            self.1.map_or(Ok(()), |why| Err(why.to_string()))
+        }
+        fn show(&mut self, d: &media_keys::Display) -> Result<(), media_keys::ShowFailed> {
+            self.0.lock().unwrap().push(format!("show {}", d.title));
+            self.2.map_or(Ok(()), |why| Err(media_keys::ShowFailed::Gone(why.to_string())))
+        }
+        fn give_back(&mut self) {
+            self.0.lock().unwrap().push("give back".into());
+        }
+    }
+
+    fn face_keys(refuse: Option<&'static str>) -> (Face, Arc<Mutex<Vec<String>>>, Receiver<Msg>) {
+        face_keys_gone(refuse, None)
+    }
+
+    /// `gone`: the place takes the keys but every write to it says the place is gone.
+    fn face_keys_gone(refuse: Option<&'static str>, gone: Option<&'static str>) -> (Face, Arc<Mutex<Vec<String>>>, Receiver<Msg>) {
+        let (to_worker, inbox) = channel();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let keys = Keys::new(Box::new(Noted(log.clone(), refuse, gone)), Arc::new(|_| {}));
+        (Face::with(Box::new(Fake { shown, made: false, fail: false }), keys, to_worker, Arc::new(MemStore::default())), log, inbox)
+    }
+
+    fn song() -> media_keys::Display {
+        media_keys::Display { title: "Song".into(), artist: String::new(), album: String::new(), shown: media_keys::Shown::Playing }
+    }
+
+    #[test]
+    fn the_keys_are_taken_once_the_icon_shows_and_not_before() {
+        let (mut face, log, _) = face_keys(None);
+        face.on(Ev::Keys(true)).unwrap();
+        assert!(log.lock().unwrap().is_empty(), "no icon yet, so no window to take them with");
+        face.on(Ev::Entries(vec![Entry::Rule])).unwrap();
+        assert_eq!(*log.lock().unwrap(), ["take None"]);
+    }
+
+    #[test]
+    fn switching_off_gives_the_place_back_at_once_and_closing_the_icon_gives_it_back_too() {
+        let (mut face, log, _) = face_keys(None);
+        face.on(Ev::Entries(vec![Entry::Rule])).unwrap();
+        face.on(Ev::Keys(true)).unwrap();
+        face.on(Ev::Display(song())).unwrap();
+        assert_eq!(*log.lock().unwrap(), ["take None", "show Song"]);
+        face.on(Ev::Keys(false)).unwrap();
+        assert_eq!(log.lock().unwrap().last().unwrap(), "give back");
+        face.on(Ev::Keys(true)).unwrap();
+        assert!(face.on(Ev::Quit).unwrap());
+        drop(face);
+        assert_eq!(log.lock().unwrap().last().unwrap(), "give back", "closing the icon gives the place back");
+    }
+
+    #[test]
+    fn with_the_keys_off_nothing_of_the_system_is_touched_whatever_plays() {
+        let (mut face, log, _) = face_keys(None);
+        face.on(Ev::Entries(vec![Entry::Rule])).unwrap();
+        face.on(Ev::Display(song())).unwrap();
+        face.on(Ev::Keys(false)).unwrap();
+        drop(face);
+        assert!(log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refusal_goes_to_the_worker_once_and_the_icon_goes_on() {
+        let (mut face, _, inbox) = face_keys(Some("no session bus"));
+        face.on(Ev::Entries(vec![Entry::Rule])).unwrap();
+        assert!(!face.on(Ev::Keys(true)).unwrap(), "the icon stays");
+        assert!(matches!(inbox.try_recv(), Ok(Msg::KeysStatus(Some(why))) if why == "no session bus"));
+        face.on(Ev::Keys(true)).unwrap();
+        assert!(inbox.try_recv().is_err(), "said once");
+        face.on(Ev::Keys(false)).unwrap();
+        assert!(matches!(inbox.try_recv(), Ok(Msg::KeysStatus(None))), "the line goes away when it is switched off");
+    }
+
+    #[test]
+    fn a_place_that_is_lost_while_showing_reaches_the_worker_so_the_menu_says_why() {
+        let (mut face, _, inbox) = face_keys_gone(None, Some("the place closed"));
+        face.on(Ev::Entries(vec![Entry::Rule])).unwrap();
+        face.on(Ev::Keys(true)).unwrap();
+        assert!(inbox.try_recv().is_err(), "taken, so nothing to say yet");
+        assert!(!face.on(Ev::Display(song())).unwrap(), "the icon stays");
+        assert!(matches!(inbox.try_recv(), Ok(Msg::KeysStatus(Some(why))) if why == "the place closed"));
+        face.on(Ev::Keys(false)).unwrap();
+        assert!(matches!(inbox.try_recv(), Ok(Msg::KeysStatus(None))));
+    }
+
+    #[test]
+    fn the_switch_in_the_settings_folder_reaches_the_icon_within_a_moment() {
+        let store = Arc::new(MemStore::default());
+        let told: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
+        let tell: Tell = { let told = told.clone(); Arc::new(move |ev| if let Ev::Keys(on) = ev { told.lock().unwrap().push(on) }) };
+        let stop = Arc::new(AtomicBool::new(false));
+        let watcher = { let (store, tell, stop) = (store.clone(), tell, stop.clone()); std::thread::spawn(move || watch_keys(&*store, &tell, &stop)) };
+        let wait = |want: Vec<bool>| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while *told.lock().unwrap() != want {
+                assert!(Instant::now() < until, "told {:?}, wanted {want:?}", told.lock().unwrap());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        wait(vec![false]);
+        store.save_media_keys(true).unwrap();
+        wait(vec![false, true]);
+        store.save_media_keys(false).unwrap();
+        wait(vec![false, true, false]);
+        stop.store(true, Ordering::SeqCst);
+        watcher.join().unwrap();
+    }
+
+    #[test]
+    fn a_check_line_goes_to_the_library_with_the_id_of_what_a_click_asks() {
+        let lines = plan(&[Entry::Check { text: "Media keys".into(), on: true, action: Action::Keys(false) }], &mut 0);
+        assert_eq!(lines, [Plan::Check { id: "keys:off".into(), text: "Media keys".into(), on: true }]);
+        assert!(matches!(Action::from_key("keys:off"), Some(Action::Keys(false))));
     }
 }

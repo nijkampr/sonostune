@@ -1863,6 +1863,7 @@ pub struct MemStore {
     /// Keeping the paused rooms fails while this is set (no settings folder).
     pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
+    media_keys: AtomicBool,
     soft: Mutex<Vec<crate::domain::soft::Soft>>,
     /// Reading the soft alarms fails while this is set.
     pub fail_soft_loads: AtomicBool,
@@ -2475,6 +2476,13 @@ impl Store for MemStore {
     }
     fn save_key_limit(&self, limit: Option<i64>) -> R<()> {
         *self.key_limit.lock().unwrap() = limit;
+        Ok(())
+    }
+    fn load_media_keys(&self) -> bool {
+        self.media_keys.load(Ordering::SeqCst)
+    }
+    fn save_media_keys(&self, on: bool) -> R<()> {
+        self.media_keys.store(on, Ordering::SeqCst);
         Ok(())
     }
     fn save_pins(&self, pinned: &[String]) -> R<()> {

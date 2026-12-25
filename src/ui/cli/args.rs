@@ -100,6 +100,22 @@ pub(super) enum TrayCmd {
         #[command(subcommand)]
         cmd: Option<LoginCmd>,
     },
+    /// Let the keyboard's play, pause, next and previous keys control your room through the small remote, or stop that. Off until you switch it on. Alone, it says how it is. It starts or stops no icon now
+    Keys {
+        #[command(subcommand)]
+        cmd: Option<KeysCmd>,
+    },
+}
+
+#[cfg(feature = "tray")]
+#[derive(Subcommand)]
+pub(super) enum KeysCmd {
+    /// Switch the media keys on. A running small remote takes them within a second. The small remote then holds the place where your computer shows what plays, so the keys may stop reaching Spotify or Music
+    On,
+    /// Switch them off. A running small remote gives the place back at once
+    Off,
+    /// Say whether they are on (also the default)
+    Status,
 }
 
 #[cfg(feature = "tray")]

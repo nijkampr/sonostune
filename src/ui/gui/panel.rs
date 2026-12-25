@@ -887,6 +887,9 @@ pub struct Session {
     /// The switch that starts the small remote at sign-in (what the system has is read on a thread of its own).
     #[cfg(feature = "tray")]
     remote_login: super::remote_login::LoginSwitch,
+    /// The switch for the keyboard's media keys with the small remote.
+    #[cfg(feature = "tray")]
+    remote_keys: super::remote_keys::KeysSwitch,
     /// Tests: changes wait for as long as the test likes, however late its frames come.
     #[cfg(test)]
     keep_pending: bool,
@@ -1675,6 +1678,8 @@ impl Session {
                 let ctx = ctx.clone();
                 Arc::new(move || ctx.request_repaint())
             }),
+            #[cfg(feature = "tray")]
+            remote_keys: super::remote_keys::KeysSwitch::new(store(), status_fwd.clone()),
             status_fwd,
             #[cfg(test)]
             keep_pending: false,
@@ -5557,6 +5562,8 @@ impl Session {
                 }
                 // the switch for the sign-in item: shows what the system really has, read off this thread
                 self.remote_login.ui(ui);
+                // the keyboard's media keys: a switch in the settings folder that the small remote reads
+                self.remote_keys.ui(ui);
             }
             group_label(ui, &msg!("window-more-version"));
             self.version.ui(ui);
