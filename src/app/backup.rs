@@ -1,6 +1,6 @@
 //! Back up the whole system and put it back (#122).
 //!
-//! A backup reads every room, the profiles, the alarms, the pins and the automatic rules into one text
+//! A backup reads every room, the profiles, the alarms, the pins, the automatic rules and the scenes into one text
 //! (domain/backup.rs). Putting it back is two steps: `plan` reads and changes nothing, and says room by room what
 //! would change; `apply` writes it, only after the person agreed. Settings are written room by room, then alarms, then
 //! the local files, then groups. The first failure stops everything: what was written is put back, newest first,
@@ -11,11 +11,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use super::alarms::Row;
-use super::ports::{AlarmClock, BackupFiles, LockOutcome, Speaker, Store};
+use super::ports::{locked_change, AlarmClock, BackupFiles, LockOutcome, Speaker, Store};
 use crate::domain::alarm::{Alarm, Recurrence, CHIME};
 use crate::domain::auto::AutoFile;
 use crate::domain::backup::{self, AlarmEntry, Backup, Grouping, Has, RoomEntry, RulesEntry};
 use crate::domain::note::Job;
+use crate::domain::scene::{self, Scene};
 use crate::domain::now::clean_text;
 use crate::domain::{Setting, Sound, Value};
 use crate::i18n::{list_comma, msg};
@@ -178,6 +179,21 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
         }
         Err(_) => problems.push(msg!("backup-rules-unread")),
     }
+    // scenes that can't be read are left out and said, never kept as "no scenes". One that can't be kept whole is left out and said by name.
+    match store.load_scenes() {
+        Ok(list) => {
+            let mut kept = Vec::new();
+            for s in list {
+                if backup::scene_fits(&s) {
+                    kept.push(backup::scene_kept(&s));
+                } else {
+                    problems.push(msg!("backup-scene-unread", name = clean_text(&s.name)));
+                }
+            }
+            b.scenes = Some(kept);
+        }
+        Err(e) => problems.push(msg!("backup-scenes-unread", why = e.to_string())),
+    }
     Ok(Taken { backup: b, problems })
 }
 
@@ -220,6 +236,9 @@ enum Step {
     Profile { name: String, sound: Sound, old: Option<Sound> },
     Pins { to: Vec<String>, old: Vec<String> },
     Rules { to: AutoFile, old: AutoFile },
+    /// The scenes of the backup go into the list: new names are added, the same name is replaced, the others stay. Worked out again under
+    /// the list's lock when it is written.
+    Scenes { from: Vec<Scene>, merge: SceneMerge },
     Join { room: usize, name: String, lead_room: usize, lead_name: String },
     Leave { room: usize, name: String },
 }
@@ -255,6 +274,7 @@ impl Step {
             }
             Step::Pins { to, .. } => msg!("backup-line-pins", rooms = if to.is_empty() { msg!("backup-none") } else { list_comma(to) }),
             Step::Rules { to, old } => msg!("backup-line-rules", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
+            Step::Scenes { merge, .. } => msg!("backup-line-scenes", added = (merge.added.len() as i64), changed = (merge.changed.len() as i64)),
             Step::Join { name, lead_name, .. } => msg!("backup-line-join", room = name.as_str(), lead = lead_name.as_str()),
             Step::Leave { name, .. } => msg!("backup-line-leave", room = name.as_str()),
         }
@@ -284,6 +304,19 @@ impl Step {
                 }
                 all.extend(lines(to));
                 all
+            }
+            Step::Scenes { merge, .. } => {
+                let mut lines = Vec::new();
+                if !merge.added.is_empty() {
+                    lines.push(msg!("backup-detail-scenes-added", names = list_comma(&merge.added)));
+                }
+                if !merge.changed.is_empty() {
+                    lines.push(msg!("backup-detail-scenes-changed", names = list_comma(&merge.changed)));
+                }
+                if !merge.stay.is_empty() {
+                    lines.push(msg!("backup-detail-scenes-stay", names = list_comma(&merge.stay)));
+                }
+                lines
             }
             _ => Vec::new(),
         }
@@ -579,6 +612,51 @@ fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) 
             Err(_) => plan.warnings.push(msg!("backup-rules-unchecked")),
         }
     }
+    // scenes of a file from before scenes were kept, or that could not be read for it, are left alone
+    if let Some(scenes) = &b.scenes {
+        match store.load_scenes() {
+            Ok(here) => match merge_scenes(&here, scenes) {
+                Ok(merge) if !merge.added.is_empty() || !merge.changed.is_empty() => plan.steps.push(Step::Scenes { from: scenes.clone(), merge }),
+                Ok(_) => {}
+                Err(_) => plan.warnings.push(msg!("backup-scenes-full", max = (scene::MAX_SCENES as i64))),
+            },
+            Err(e) => plan.warnings.push(msg!("backup-scenes-unchecked", why = e.to_string())),
+        }
+    }
+}
+
+/// What the scenes of a backup do to the list here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SceneMerge {
+    /// The whole list as it would be kept.
+    to: Vec<Scene>,
+    /// Names that are new here.
+    added: Vec<String>,
+    /// Names that are here with something else, and are replaced.
+    changed: Vec<String>,
+    /// Names that are left as they are: the same in both, and the ones only here (a restore never removes a scene).
+    stay: Vec<String>,
+}
+
+/// Put the scenes of a backup into the list here, as profiles are put back: a name that is new is added, the same name (capitals don't
+/// matter) is replaced where it was, and a scene the backup does not have is left alone. Err when the list would be too long.
+fn merge_scenes(here: &[Scene], from: &[Scene]) -> Result<SceneMerge, String> {
+    let (mut to, mut added, mut changed) = (here.to_vec(), Vec::new(), Vec::new());
+    for s in from {
+        match scene::find(&to, &s.name) {
+            Some(have) if backup::scene_kept(have) == *s => {}
+            Some(_) => {
+                to = scene::with(&to, s.clone())?;
+                changed.push(s.name.clone());
+            }
+            None => {
+                to = scene::with(&to, s.clone())?;
+                added.push(s.name.clone());
+            }
+        }
+    }
+    let stay = to.iter().filter(|s| !added.contains(&s.name) && !changed.contains(&s.name)).map(|s| s.name.clone()).collect();
+    Ok(SceneMerge { to, added, changed, stay })
 }
 
 fn plan_groups(plan: &mut Plan, rooms: &[&dyn Speaker], here: &[(usize, &RoomEntry)]) {
@@ -775,6 +853,8 @@ enum Undo {
     Profile { name: String, old: Option<Sound> },
     Pins(Vec<String>),
     Rules(AutoFile),
+    /// The list as it was, and as the restore wrote it.
+    Scenes { old: Vec<Scene>, wrote: Vec<Scene> },
     /// Not put back, on purpose.
     Group,
 }
@@ -914,6 +994,19 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     })?;
                     Ok(Some(Undo::Rules(now)))
                 }
+                Step::Scenes { from, .. } => {
+                    // read again, under the list's lock: a scene saved since the preview is kept, and a list that can't be read is not written over
+                    let done = locked_change(store, super::scene::LIST, || {
+                        let now = store.load_scenes()?;
+                        let merge = merge_scenes(&now, from)?;
+                        if merge.to == now {
+                            return Ok(None);
+                        }
+                        store.save_scenes(&merge.to)?;
+                        Ok(Some(Undo::Scenes { old: now, wrote: merge.to }))
+                    })?;
+                    Ok(done)
+                }
                 Step::Join { room, name, lead_room, lead_name } => {
                     // the group's real leader plays or can't be told: joining would start sound
                     let leader = real_lead(rooms, *lead_room).ok().filter(|i| !plays(rooms[*i]));
@@ -975,6 +1068,14 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
                 Ok(((), true))
             })
             .map(|_| true),
+            // only while the list is still as the restore wrote it: a scene saved or removed since is not written over, and the step is named
+            Undo::Scenes { old, wrote } => locked_change(store, super::scene::LIST, || {
+                if store.load_scenes()? != wrote {
+                    return Ok(false);
+                }
+                store.save_scenes(&old)?;
+                Ok(true)
+            }),
             Undo::Group => Ok(false),
         };
         match back {
@@ -2013,6 +2114,194 @@ mod tests {
         files.put("junk.txt", "hello");
         assert!(load(&files, Path::new("junk.txt")).unwrap_err().to_string().contains("isn't a sonostune backup"));
         assert!(is_default(path) && !is_default(Path::new("other.txt")));
+    }
+
+    fn scene(name: &str, vol: i64) -> Scene {
+        Scene { name: name.into(), rooms: vec![crate::domain::scene::SceneRoom { uuid: "RINCON_L".into(), room: "Living room".into(), volume: Some(vol) }], profile: Some("music".into()), favourite: None }
+    }
+
+    /// `made()` with scenes taken too: Dinner and Quiet.
+    fn made_with_scenes() -> Backup {
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        store.save_scenes(&[scene("Dinner", 25), scene("Quiet", 5)]).unwrap();
+        l.set_coordinator("RINCON_K", "RINCON_L");
+        let taken = take(&[&l, &k], &l, &store, 1_000).unwrap();
+        assert!(taken.problems.is_empty(), "{:?}", taken.problems);
+        taken.backup
+    }
+
+    #[test]
+    fn scenes_are_in_the_backup_with_their_rooms_and_a_house_with_none_says_so() {
+        let b = made_with_scenes();
+        assert_eq!(b.scenes, Some(vec![scene("Dinner", 25), scene("Quiet", 5)]));
+        assert_eq!(decode(&encode(&b)).unwrap(), b);
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        assert_eq!(take(&[&l, &k], &l, &store, 1).unwrap().backup.scenes, Some(Vec::new()), "no scenes is said, not left out");
+    }
+
+    #[test]
+    fn scenes_that_cannot_be_read_or_kept_whole_are_a_problem_and_never_no_scenes() {
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        store.save_scenes(&[scene("Dinner", 25)]).unwrap();
+        store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let taken = take(&[&l, &k], &l, &store, 1).unwrap();
+        assert_eq!(taken.backup.scenes, None);
+        assert!(taken.problems.iter().any(|p| p.contains("scenes could not be read")), "{:?}", taken.problems);
+        assert!(!encode(&taken.backup).contains("[scenes]"));
+        // one scene that does not fit is named; the others are kept
+        store.fail_scene_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+        let long = Scene { favourite: Some("x".repeat(200)), ..scene("Long", 5) };
+        store.save_scenes(&[scene("Dinner", 25), long]).unwrap();
+        let taken = take(&[&l, &k], &l, &store, 1).unwrap();
+        assert_eq!(taken.backup.scenes, Some(vec![scene("Dinner", 25)]));
+        assert!(taken.problems.iter().any(|p| p.contains("'Long'")), "{:?}", taken.problems);
+        assert!(decode(&encode(&taken.backup)).is_ok());
+    }
+
+    #[test]
+    fn the_preview_says_which_scenes_are_added_replaced_and_stay_and_nothing_is_written_by_looking() {
+        let b = made_with_scenes();
+        let (l, k, store) = wrecked();
+        // here: Dinner differs, Quiet is the same, Garden only exists here
+        store.save_scenes(&[scene("dinner", 40), scene("Quiet", 5), scene("Garden", 10)]).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let mut b = b;
+        b.scenes.as_mut().unwrap().push(scene("Party", 60));
+        let p = plan(&b, &rooms, &l, &store);
+        let text = p.text();
+        assert!(text.contains("Scenes: add 1, replace 1") && text.contains("New here: Party") && text.contains("Replaced by the one in the backup: Dinner") && text.contains("Left as they are: Quiet, Garden"), "{text}");
+        assert_eq!(store.load_scenes().unwrap().len(), 3, "looking changed nothing");
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(report.is_ok(), "{}", report.text());
+        let now = store.load_scenes().unwrap();
+        // replaced where it was, new last, the one only here still there
+        assert_eq!(now.iter().map(|s| (s.name.as_str(), s.rooms[0].volume)).collect::<Vec<_>>(), [("Dinner", Some(25)), ("Quiet", Some(5)), ("Garden", Some(10)), ("Party", Some(60))]);
+        // again: nothing to do for the scenes
+        assert!(!plan(&b, &rooms, &l, &store).text().contains("Scenes:"));
+    }
+
+    #[test]
+    fn a_backup_from_before_scenes_and_a_backup_with_none_never_touch_the_scenes_here() {
+        let (mut b, _) = made();
+        let (l, k, store) = wrecked();
+        store.save_scenes(&[scene("Garden", 10)]).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        for scenes in [None, Some(Vec::new())] {
+            b.scenes = scenes;
+            let p = plan(&b, &rooms, &l, &store);
+            assert!(!p.text().contains("Scenes:"), "{}", p.text());
+            assert!(apply_now(&p, &rooms, &l, &store).is_ok());
+            assert_eq!(store.load_scenes().unwrap(), [scene("Garden", 10)]);
+        }
+    }
+
+    #[test]
+    fn scenes_that_would_not_fit_next_to_the_ones_here_are_said_and_left_alone() {
+        let b = made_with_scenes();
+        let (l, k, store) = wrecked();
+        let full: Vec<Scene> = (0..crate::domain::scene::MAX_SCENES).map(|i| scene(&format!("S{i}"), 1)).collect();
+        store.save_scenes(&full).unwrap();
+        let p = plan(&b, &[&l, &k], &l, &store);
+        assert!(p.text().contains("more than 50 scenes") && !p.text().contains("Scenes: add"), "{}", p.text());
+        // a list that can't be read is not written over
+        store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let p = plan(&b, &[&l, &k], &l, &store);
+        assert!(p.text().contains("scenes you have now could not be checked"), "{}", p.text());
+    }
+
+    #[test]
+    fn a_failed_restore_puts_the_scenes_back_and_a_scene_saved_since_is_not_written_over() {
+        let b = made_with_scenes();
+        let (l, k, store) = wrecked();
+        let was = vec![scene("Garden", 10), scene("Dinner", 40)];
+        store.save_scenes(&was).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        // the scenes are written before the group step, which fails
+        k.fail_join(true);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok());
+        assert_eq!(store.load_scenes().unwrap(), was, "{}", report.text());
+        assert!(report.put_back.iter().any(|s| s.contains("Scenes")), "{:?}", report.put_back);
+        // the same, but the person saves a scene in a terminal after the restore wrote: that list is kept and the step is named
+        let (l, k, store) = wrecked();
+        store.save_scenes(&was).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let mut guard = Guard { log: Vec::new(), attempt: None, rooms: &rooms, clock: &l, store: &store };
+        let wrote = merge_scenes(&was, b.scenes.as_ref().unwrap()).unwrap().to;
+        store.save_scenes(&wrote).unwrap();
+        guard.log.push(("Scenes".into(), Undo::Scenes { old: was.clone(), wrote: wrote.clone() }));
+        let mut other = wrote.clone();
+        other.push(scene("Mine", 1));
+        store.save_scenes(&other).unwrap();
+        let mut report = Report::default();
+        roll_back(&mut report, std::mem::take(&mut guard.log), &rooms, &l, &store);
+        assert_eq!(store.load_scenes().unwrap(), other, "a scene saved since stays");
+        assert_eq!(report.stuck, ["Scenes"]);
+        drop(p);
+    }
+
+    #[test]
+    fn a_panic_or_a_drop_of_the_guard_puts_the_scenes_back() {
+        let (l, k, store) = wrecked();
+        let was = vec![scene("Garden", 10)];
+        store.save_scenes(&was).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let wrote = vec![scene("Garden", 10), scene("Dinner", 25)];
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut guard = Guard { log: Vec::new(), attempt: None, rooms: &rooms, clock: &l, store: &store };
+            store.save_scenes(&wrote).unwrap();
+            guard.log.push(("Scenes".into(), Undo::Scenes { old: was.clone(), wrote: wrote.clone() }));
+            panic!("a bug after the scenes were written");
+        }));
+        assert!(caught.is_err());
+        assert_eq!(store.load_scenes().unwrap(), was);
+    }
+
+    #[test]
+    fn a_stopped_or_blocked_restore_leaves_the_scenes_and_a_list_in_use_or_damaged_stops_the_restore() {
+        let b = made_with_scenes();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let stop = Stopper::default();
+        stop.press();
+        assert!(!apply(&p, &rooms, &l, &store, &stop).is_ok());
+        assert!(store.load_scenes().unwrap().is_empty());
+        let flag = std::sync::Arc::new(AtomicBool::new(true));
+        assert!(!apply(&p, &rooms, &l, &store, &Stopper::blocked_by(flag)).is_ok());
+        assert!(store.load_scenes().unwrap().is_empty());
+        // another sonostune holds the list: the step fails, and what was written before it is put back
+        store.foreign.lock().unwrap().push(super::super::scene::LIST.to_string());
+        let was = (l.state().sound(), k.state().sound());
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok(), "{}", report.text());
+        assert_eq!((l.state().sound(), k.state().sound()), was);
+        assert!(store.load_scenes().unwrap().is_empty());
+        store.foreign.lock().unwrap().clear();
+        // a list that went damaged after the preview is not written over
+        store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok(), "{}", report.text());
+        store.fail_scene_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(store.load_scenes().unwrap().is_empty());
+        assert_eq!((l.state().sound(), k.state().sound()), was);
+    }
+
+    #[test]
+    fn a_scene_naming_a_room_that_is_not_here_is_restored_as_it_is_and_no_address_or_token_is_in_the_file() {
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        let away = Scene { rooms: vec![crate::domain::scene::SceneRoom { uuid: "RINCON_GONE".into(), room: "Garage".into(), volume: None }], favourite: Some("Jazz".into()), ..scene("Away", 1) };
+        store.save_scenes(std::slice::from_ref(&away)).unwrap();
+        let text = encode(&take(&[&l, &k], &l, &store, 1).unwrap().backup);
+        for forbidden in ["192.", "http", "token", "SECRET"] {
+            assert!(!text.contains(forbidden), "{forbidden} in:\n{text}");
+        }
+        let (l2, k2, store2) = wrecked();
+        let p = plan(&decode(&text).unwrap(), &[&l2, &k2], &l2, &store2);
+        assert!(apply_now(&p, &[&l2, &k2], &l2, &store2).is_ok());
+        assert_eq!(store2.load_scenes().unwrap(), [away]);
     }
 
     #[test]

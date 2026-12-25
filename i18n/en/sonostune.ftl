@@ -4407,6 +4407,22 @@ backup-profile-unchecked = The profile '{ $name }' could not be checked, so it i
 backup-profile-windows = The profile '{ $name }' is left out. Windows keeps that name for itself, so this computer can't make a profile with it. Everything else in the backup is put back.
 backup-pins-unchecked = The pinned rooms could not be checked, so they are left alone.
 backup-rules-unchecked = The automatic rules could not be checked, so they are left alone.
+# { $name } is the name of a scene.
+backup-scene-unread = The scene '{ $name }' could not be kept whole, so it is not in the backup. Its name, a room or the title of its music is too long or has a character that can't be saved.
+# { $why } says what is wrong with the list of scenes and what to do.
+backup-scenes-unread = The scenes could not be read, so they are not in the backup. { $why }
+# { $why } says what is wrong with the list of scenes and what to do.
+backup-scenes-unchecked = The scenes you have now could not be checked, so they are left alone. { $why }
+# { $max } is a number, the most scenes there can be.
+backup-scenes-full = With the scenes from the backup you would have more than { $max } scenes. They are left alone. Remove scenes you don't need and put the backup back again.
+# { $added } and { $changed } are numbers of scenes. The names are listed under this line.
+backup-line-scenes = Scenes: add { $added }, replace { $changed }
+# { $names } is a list of scene names, which are not here now.
+backup-detail-scenes-added = New here: { $names }
+# { $names } is a list of scene names that are here with something else. The one from the backup replaces it.
+backup-detail-scenes-changed = Replaced by the one in the backup: { $names }
+# { $names } is a list of scene names. A restore never removes a scene.
+backup-detail-scenes-stay = Left as they are: { $names }
 backup-groups-unchecked = { $room }: its group could not be checked, so it is left alone.
 backup-group-lead-missing = { $room }: the room it played with is not put back, so its group is left alone.
 backup-group-lead-moves = { $room }: its group is left alone for now, because { $lead } has to join another room first. Run restore again afterwards.
@@ -4473,13 +4489,13 @@ cli-restore-still-putting-back = Still putting things back. Please wait: leaving
 cli-backup-and-room = A backup covers every room, so --room can't be used with it. Leave it out.
 
 window-backup = back up
-window-backup-tip = Save every room's settings, your profiles, alarms, pinned rooms and automatic rules in one file, in a folder you pick
+window-backup-tip = Save every room's settings, your profiles, alarms, pinned rooms, automatic rules and scenes in one file, in a folder you pick
 window-put-back = restore a backup
 window-put-back-tip = Put a backup file back. You see what would change first, and nothing changes until you say yes.
 window-backup-title = Pick the folder for the backup
 window-put-back-title = Pick a backup file
 # The first lines of the backup page on the computer: what a backup is.
-window-backup-computer-intro = A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You pick the folder. A backup made on another device works here too, and the other way round.
+window-backup-computer-intro = A backup is one file with the settings of every room, your profiles, alarms, pinned rooms, automatic rules and scenes. You pick the folder. A backup made on another device works here too, and the other way round.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
 # { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
@@ -5954,7 +5970,7 @@ window-phone-backup = backup
 window-phone-backup-tip = Save a backup of your speakers' settings, or put one back.
 
 # The first lines of the backup page: what a backup is, and that it works on the computer too.
-window-phone-backup-intro = A backup is one file with the settings of every room, your profiles, alarms, pinned rooms and automatic rules. You choose where it goes. A backup made here also works on the computer, and the other way round.
+window-phone-backup-intro = A backup is one file with the settings of every room, your profiles, alarms, pinned rooms, automatic rules and scenes. You choose where it goes. A backup made here also works on the computer, and the other way round.
 
 # The button that saves a backup. Short: it is a label.
 window-phone-backup-save = save a backup
@@ -6771,12 +6787,6 @@ scene-lead-has-others = { $room } leads { $others }, which are not in the scene,
 
 # { $room } is the first room of the scene. { $title } is the title of a favourite. { $command } is a command to type: keep it exactly as it is. Nothing was changed.
 scene-tv-lead = { $room } shows the TV, and { $title } would replace that. Nothing was changed. To go ahead anyway, type { $command }.
-
-# { $count } is how many scenes there are. { $command } is a command to type: keep it exactly as it is.
-cli-backup-scenes = { $count ->
-    [one] Your scene is not in the backup. It stays in the sonostune settings folder. To see where that is, type { $command }.
-   *[other] Your scenes are not in the backup. They stay in the sonostune settings folder. To see where that is, type { $command }.
-  }
 
 # What a scene holds, without its name. { $count } is how many rooms it has. { $rooms } is a list of rooms with their volumes.
 scene-holds = { $count ->

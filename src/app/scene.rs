@@ -36,7 +36,7 @@ use crate::R;
 pub type Open<'a> = &'a dyn Fn(Player) -> Box<dyn QueueSpeaker>;
 
 /// The name of the lock that keeps two programs from changing the list of scenes at the same moment.
-const LIST: &str = "scenes";
+pub(crate) const LIST: &str = "scenes";
 /// The same for the undo step of the last scene.
 const UNDO: &str = "scene-undo";
 

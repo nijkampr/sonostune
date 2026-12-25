@@ -4409,6 +4409,22 @@ backup-profile-unchecked = Het profiel '{ $name }' kon niet worden gecontroleerd
 backup-profile-windows = Het profiel '{ $name }' blijft weg. Windows houdt die naam voor zichzelf, dus deze computer kan er geen profiel mee maken. De rest van de back-up wordt wel teruggezet.
 backup-pins-unchecked = De vastgezette kamers konden niet worden gecontroleerd, dus ze blijven met rust.
 backup-rules-unchecked = De automatische regels konden niet worden gecontroleerd, dus ze blijven met rust.
+# { $name } is the name of a scene.
+backup-scene-unread = De scene '{ $name }' past niet helemaal in de back-up, dus hij zit er niet in. Zijn naam, een kamer of de titel van de muziek is te lang of heeft een teken dat niet kan worden bewaard.
+# { $why } says what is wrong with the list of scenes and what to do.
+backup-scenes-unread = De scenes konden niet worden gelezen, dus ze zitten niet in de back-up. { $why }
+# { $why } says what is wrong with the list of scenes and what to do.
+backup-scenes-unchecked = De scenes die je nu hebt konden niet worden gecontroleerd, dus ze blijven met rust. { $why }
+# { $max } is a number, the most scenes there can be.
+backup-scenes-full = Met de scenes uit de back-up zou je meer dan { $max } scenes hebben. Ze blijven met rust. Haal scenes weg die je niet nodig hebt en zet de back-up dan opnieuw terug.
+# { $added } and { $changed } are numbers of scenes. The names are listed under this line.
+backup-line-scenes = Scenes: { $added } erbij, { $changed } vervangen
+# { $names } is a list of scene names, which are not here now.
+backup-detail-scenes-added = Nieuw: { $names }
+# { $names } is a list of scene names that are here with something else. The one from the backup replaces it.
+backup-detail-scenes-changed = Vervangen door die uit de back-up: { $names }
+# { $names } is a list of scene names. A restore never removes a scene.
+backup-detail-scenes-stay = Blijven zoals ze zijn: { $names }
 backup-groups-unchecked = { $room }: zijn groep kon niet worden gecontroleerd, dus die blijft met rust.
 backup-group-lead-missing = { $room }: de kamer waarmee hij speelde wordt niet teruggezet, dus zijn groep blijft met rust.
 backup-group-lead-moves = { $room }: zijn groep blijft voorlopig met rust, omdat { $lead } eerst bij een andere kamer moet aansluiten. Voer daarna restore opnieuw uit.
@@ -4475,13 +4491,13 @@ cli-restore-still-putting-back = Er wordt nog teruggezet. Wacht even: nu weggaan
 cli-backup-and-room = Een back-up omvat elke kamer, dus --room kan er niet bij. Laat het weg.
 
 window-backup = back-up maken
-window-backup-tip = Bewaar de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels in één bestand, in een map die je kiest
+window-backup-tip = Bewaar de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers, automatische regels en scenes in één bestand, in een map die je kiest
 window-put-back = back-up terugzetten
 window-put-back-tip = Zet een back-upbestand terug. Je ziet eerst wat er zou veranderen en er verandert niets totdat je ja zegt.
 window-backup-title = Kies de map voor de back-up
 window-put-back-title = Kies een back-upbestand
 # The first lines of the backup page on the computer: what a backup is.
-window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Je kiest zelf de map. Een back-up van een ander apparaat werkt hier ook, en andersom.
+window-backup-computer-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers, automatische regels en scenes. Je kiest zelf de map. Een back-up van een ander apparaat werkt hier ook, en andersom.
 
 # Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
 # { $device } is the kind of device this runs on and picks the words: computer, tablet or phone. Keep those three keys exactly as they are and translate only the text after them. The line with * is the one used for any other value.
@@ -6029,7 +6045,7 @@ window-phone-backup = back-up
 window-phone-backup-tip = Bewaar een back-up van de instellingen van je speakers, of zet er een terug.
 
 # The first lines of the backup page: what a backup is, and that it works on the computer too.
-window-phone-backup-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers en automatische regels. Jij kiest waar het naartoe gaat. Een back-up van hier werkt ook op de computer, en andersom.
+window-phone-backup-intro = Een back-up is één bestand met de instellingen van elke kamer, je profielen, wekkers, vastgezette kamers, automatische regels en scenes. Jij kiest waar het naartoe gaat. Een back-up van hier werkt ook op de computer, en andersom.
 
 # The button that saves a backup. Short: it is a label.
 window-phone-backup-save = bewaar een back-up
@@ -6845,12 +6861,6 @@ scene-lead-has-others = { $room } leidt { $others }, die niet in de scene zitten
 
 # { $room } is the first room of the scene. { $title } is the title of a favourite. { $command } is a command to type: keep it exactly as it is. Nothing was changed.
 scene-tv-lead = { $room } toont de tv en { $title } zou dat vervangen. Er is niets veranderd. Wil je toch doorgaan, typ dan { $command }.
-
-# { $count } is how many scenes there are. { $command } is a command to type: keep it exactly as it is.
-cli-backup-scenes = { $count ->
-    [one] Je scene zit niet in de back-up. Hij blijft in de instellingenmap van sonostune. Typ { $command } om te zien waar die staat.
-   *[other] Je scenes zitten niet in de back-up. Ze blijven in de instellingenmap van sonostune. Typ { $command } om te zien waar die staat.
-  }
 
 # What a scene holds, without its name. { $count } is how many rooms it has. { $rooms } is a list of rooms with their volumes.
 scene-holds = { $count ->
