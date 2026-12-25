@@ -68,8 +68,11 @@ def nodes(path, package):
             continue
         attrib = dict(n.attrib)
         # the page that clips (a ListView with a size): what lies outside it is not drawn, though the tree lists the first control past its edge
+        # (what hangs under a text box is its menu: that is drawn over the page, also past the page's edge, so the page does not clip it)
         up = parents.get(n)
         while up is not None:
+            if "EditText" in up.get("class", ""):
+                break
             c = rect(up.get("bounds"))
             if c and "ListView" in up.get("class", "") and c[2] > c[0] and c[3] > c[1]:
                 attrib["_clip"] = ",".join(str(v) for v in c)
