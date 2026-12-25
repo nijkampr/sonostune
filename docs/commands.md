@@ -85,6 +85,9 @@ See [Playing music](music.md) and [Rooms, groups and sources](rooms.md).
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
 sonostune pause --all         pause every room that plays; resume --all starts those again
+sonostune shuffle on          shuffle, repeat and crossfade of the speaker's own queue; on its own each one shows how it is
+sonostune repeat all          repeat off, all or one (one plays the same track again)
+sonostune crossfade on        fade one track into the next; each one changes only itself
 ```
 
 ```text

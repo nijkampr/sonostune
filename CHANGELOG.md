@@ -79,6 +79,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A measurement that could not save its last mark puts Trueplay back first.** Before, a crash right then could leave Trueplay switched on and the next start would take it for your own choice.
 - **A volume ceiling that does not fit is said, not dropped.** sonostune keeps 64 ceilings. A 65th used to be reported as set and then lost. It now says it was not set, how to see which rooms have a ceiling and how to take one away, and a ceilings file with more than 64 rooms is reported instead of cut.
 
+### Shuffle, repeat and crossfade
+
+- **See and change them on the speaker's own queue.** `sonostune shuffle on`, `sonostune repeat all` (or `off`, `one`) and `sonostune crossfade on`. On their own they show how the speaker is. Each one changes only itself, and `--json` has the fields `shuffle`, `repeat` and `crossfade`. In a group the command goes to the room that leads.
+- **In the window,** shuffle and repeat are icon buttons beside previous, pause and next (on the phone too, with a large enough tap area), and crossfade is a switch at the top of the Queue tab. They are hidden for radio, the TV input and a line-in, and the command line says why they don't work there.
+- **A measurement, an announcement and moving the music write the modes down and put them back.** So does a line-in that did not start. If one can't be put back, you are told. A move that fails and is undone puts them back too. If the rooms can't all be put back, or the speakers don't say where the music ended up, the modes are left alone and the message says to check them once you know which room has the music and the rooms are right. Somebody who switches to the line-in or the TV on purpose (`sonostune line-in`, `sonostune tv`) wants the switch, so the modes are not put back for that.
+- **A mute button next to the volume in the window,** on the computer and the phone. In a group it turns the sound off in every room.
+- **Not tried on a real speaker yet.** The tests use a fake speaker and the demo. `events --json` does not report these modes.
+
 ### On the computer
 
 - **A picture that could not be saved no longer leaves a half file behind.** If the disk fills up while a measurement picture is written, the broken file is removed.

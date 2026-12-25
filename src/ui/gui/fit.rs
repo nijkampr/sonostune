@@ -1093,6 +1093,54 @@ fn group_line() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The tap areas of mute, minus, plus and the slider's thumb never touch: at least 8 points between each two, so a tap on mute can never make
+/// it louder.
+fn apart(frame: &narrow::Frame, label: &str, problems: &mut Vec<String>) {
+    use egui::accesskit::Role;
+    let volume = msg!("window-section-volume");
+    let boxes: Vec<(String, egui::accesskit::Rect)> = [
+        ("mute", msg!("window-mute-name")),
+        ("minus", msg!("window-slider-lower", name = volume.clone())),
+        ("plus", msg!("window-slider-higher", name = volume.clone())),
+    ]
+    .into_iter()
+    .map(|(what, name)| (what.to_string(), named(frame, &name).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("{label}: {name:?} is not there"))))
+    .chain(frame.nodes.iter().filter(|n| n.role() == Role::Slider && n.label() == Some(volume.as_str())).filter_map(|n| n.bounds()).map(|b| ("thumb".to_string(), b)))
+    .collect();
+    assert!(boxes.iter().any(|(w, _)| w == "thumb"), "{label}: the volume slider is not there");
+    for (i, (a, ra)) in boxes.iter().enumerate() {
+        for (b, rb) in &boxes[i + 1..] {
+            let (dx, dy) = ((rb.x0 - ra.x1).max(ra.x0 - rb.x1), (rb.y0 - ra.y1).max(ra.y0 - rb.y1));
+            if dx.max(dy) < 8.0 {
+                problems.push(format!("{label}: the tap areas of {a} {ra:?} and {b} {rb:?} are {:.1} apart", dx.max(dy)));
+            }
+        }
+    }
+}
+
+#[test]
+fn mute_has_clear_space_from_minus_plus_and_the_slider_on_the_phone_at_every_width_and_text_size() {
+    in_a_copy_of_the_program("mute_has_clear_space_from_minus_plus_and_the_slider_on_the_phone_at_every_width_and_text_size", || {
+        crate::adapters::demo::enter();
+        super::phone::set_plain(true);
+        let mut problems = Vec::new();
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                for (dp, zoom) in [((360.0, 780.0), 1.0), ((400.0, 860.0), 1.0), ((360.0, 780.0), 2.0), ((400.0, 860.0), 2.0)] {
+                    let ctx = egui::Context::default();
+                    let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+                    session_of(&mut app).pretend_looks(&["plain"]);
+                    session_of(&mut app).open_screen(Screen::Playing);
+                    let window = narrow::Window::sized(zoom);
+                    let (frame, _, _) = phone_frame(&window, &mut app, dp, zoom, portrait());
+                    apart(&frame, &format!("{language} {dp:?} text {zoom}"), &mut problems);
+                }
+            });
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    });
+}
+
 /// A muted room: plus brings the sound back (the volume is set first, so it is never louder than asked for), minus changes the volume and leaves it
 /// muted, and the word muted is a button that turns the sound on at the volume the speaker has.
 #[test]
@@ -4276,6 +4324,27 @@ mod desk {
                     match frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&plus))).and_then(|n| n.bounds()) {
                         Some(b) if b.y1 <= tabs_row.y0 + 0.5 => {}
                         other => problems.push(format!("{language}: the volume is not in view above the tabs ({}): {other:?}", tabs_row.y0)),
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The same on the computer, in the column of a 1000 wide window and in the strip of a 640 wide one.
+    #[test]
+    fn mute_has_clear_space_from_minus_plus_and_the_slider_on_the_computer() {
+        in_a_copy_of_the_program("desk::mute_has_clear_space_from_minus_plus_and_the_slider_on_the_computer", || {
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let mut problems = Vec::new();
+            for language in ["en", "nl"] {
+                in_language(language, || {
+                    for size in [(640.0, 700.0, 1.0), (1000.0, 700.0, 1.0), (640.0, 700.0, 1.5)] {
+                        let (window, points) = window_for(size);
+                        draw(&window, &mut app, points, vec![]);
+                        let frame = draw(&window, &mut app, points, vec![]);
+                        super::apart(&frame, &format!("{language} {size:?}"), &mut problems);
                     }
                 });
             }

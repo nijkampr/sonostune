@@ -171,12 +171,15 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     // the other room gets this room's volume, but never more than its own ceiling: a ceiling only lowers
     let level = ceiling::capped(volume, ceiling::of(&ceilings, &to.uuid));
 
-    let mut undo = Undo { sp, me, to: &to, was_with_us, restore_volume: None, wait, joined: false, handed: false, armed: true };
+    let mut undo = Undo { sp, me, to: &to, was_with_us, restore_volume: None, wait, joined: false, handed: false, armed: true, modes: None, modes_lost: false };
     let fail = |undo: &mut Undo, why: String| -> Box<dyn std::error::Error + Send + Sync> {
         if undo.put_back() {
-            msg!("move-failed-back", other = theirs.as_str(), why = why).into()
+            let said = msg!("move-failed-back", other = theirs.as_str(), why = why);
+            if undo.modes_lost { format!("{said} {}", msg!("playmode-not-back", room = mine.as_str())).into() } else { said.into() }
         } else {
-            let stuck = msg!("move-failed-stuck", room = mine.as_str(), other = theirs.as_str(), why = why);
+            let mut stuck = msg!("move-failed-stuck", room = mine.as_str(), other = theirs.as_str(), why = why);
+            // modes are only saved right before the hand-over, so having them means it was tried and may have dropped them
+            if undo.modes.is_some() { stuck = format!("{stuck} {}", msg!("playmode-move-check")); }
             // only said when it is still turned down: a volume that is back needs no word
             if undo.restore_volume.is_some() { format!("{stuck} {}", msg!("move-turned-down", room = mine.as_str(), other = theirs.as_str())).into() } else { stuck.into() }
         }
@@ -201,6 +204,10 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             return Err(fail(&mut undo, e.to_string()));
         }
     }
+    // the queue goes along with the lead; whether its shuffle, repeat and crossfade do is looked at after
+    let modes = sp.media().ok().and_then(|m| super::playmode::keep(sp, &m.uri));
+    // from here the hand-over may change them, even when it says it failed: every way back puts them right
+    undo.modes = modes.clone();
     let handed = sp.hand_over(me, &to.uuid);
     // trust the layout, not the answer: it takes a moment to show the change, and a refusal may have come after it
     let seen = settle(sp, me, &to, wait, if handed.is_ok() { wait.tries } else { 1 });
@@ -209,7 +216,9 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         Look::Unknown(why) => {
             // we can't tell where things stand: putting back could make it worse
             undo.armed = false;
-            let unknown = msg!("move-unknown", room = mine.as_str(), other = theirs.as_str(), why = why);
+            let mut unknown = msg!("move-unknown", room = mine.as_str(), other = theirs.as_str(), why = why);
+            // the hand-over was sent, so they may be dropped; with nobody known to lead, they are left alone
+            if undo.modes.is_some() { unknown = format!("{unknown} {}", msg!("playmode-move-check")); }
             return Err(if undo.restore_volume.is_some() { format!("{unknown} {}", msg!("move-turned-down", room = mine.as_str(), other = theirs.as_str())) } else { unknown }.into());
         }
         Look::Old => {}
@@ -220,7 +229,12 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     if !undo.handed {
         // the layout never showed it: put back, and say the move may still have happened
         // (if this put-back fails, `fail` runs it once more: a retry)
-        return Err(if undo.put_back() { msg!("move-timed-out", other = theirs.as_str()).into() } else { fail(&mut undo, msg!("move-not-confirmed")) });
+        return Err(if undo.put_back() {
+            let said = msg!("move-timed-out", other = theirs.as_str());
+            if undo.modes_lost { format!("{said} {}", msg!("playmode-not-back", room = mine.as_str())).into() } else { said.into() }
+        } else {
+            fail(&mut undo, msg!("move-not-confirmed"))
+        });
     }
     undo.armed = false;
 
@@ -242,6 +256,10 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             let command = format!("sonostune --room {} volume {level}", super::regroup::shell_word(theirs.as_str()));
             msg!("move-done-volume", room = mine.as_str(), other = theirs.as_str(), volume = now_at, why = why, command = command)
         }
+    };
+    let said = match super::playmode::restore(&*open(to.clone()), modes.as_ref(), &theirs) {
+        Some(not_back) => format!("{said} {not_back}"),
+        None => said,
     };
     let said = format!("{said} {}", if quiet { msg!("move-quiet", room = mine.as_str()) } else { msg!("move-quiet-maybe", room = mine.as_str()) });
     Ok(if mates.is_empty() { said } else { format!("{said} {}", msg!("move-done-with", rooms = names(&mates), other = theirs.as_str())) })
@@ -270,6 +288,10 @@ struct Undo<'a> {
     joined: bool,
     handed: bool,
     armed: bool,
+    /// This room's shuffle, repeat and crossfade before the hand-over: written back when the rooms are put back.
+    modes: Option<crate::domain::playmode::Modes>,
+    /// The speaker would not take them back.
+    modes_lost: bool,
 }
 
 impl Undo<'_> {
@@ -301,6 +323,12 @@ impl Undo<'_> {
                 self.restore_volume = None;
             } else {
                 all = false;
+            }
+        }
+        // the lead is back (or never left): the queue has the play modes it had. Only what differs is written.
+        if all {
+            if let Some(was) = self.modes.as_ref() {
+                self.modes_lost = super::playmode::put_back(self.sp, was).is_err();
             }
         }
         all
@@ -372,7 +400,7 @@ mod tests {
 
     /// An undo for the other room (Kitchen) that was lowered from `restore`, in the state a test puts it in.
     fn undo_for<'a>(sp: &'a FakeSpeaker, me: &'a Player, to: &'a Player, restore: Option<i64>, joined: bool, handed: bool) -> Undo<'a> {
-        Undo { sp, me, to, was_with_us: false, restore_volume: restore, wait: fast(3), joined, handed, armed: true }
+        Undo { sp, me, to, was_with_us: false, restore_volume: restore, wait: fast(3), joined, handed, armed: true, modes: None, modes_lost: false }
     }
 
     fn go(sp: &FakeSpeaker, to: &str) -> R<String> {
@@ -394,6 +422,101 @@ mod tests {
 
     fn lead_of(sp: &FakeSpeaker, uuid: &str) -> String {
         sp.coordinator_of(uuid).unwrap()
+    }
+
+    /// A queue in the fake room with shuffle and crossfade on, on a speaker that drops them with every hand-over.
+    fn queue_with_modes() -> FakeSpeaker {
+        let sp = house(Source::Queue);
+        sp.set_media(&crate::domain::Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
+        sp.have_modes("SHUFFLE_REPEAT_ONE", true);
+        sp.modes_reset_by_hand_over(true);
+        sp
+    }
+
+    #[test]
+    fn a_hand_over_that_took_effect_but_was_reported_failed_puts_the_play_modes_back_too() {
+        let sp = queue_with_modes();
+        let before = sp.modes_now();
+        sp.error_after_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.ends_with("Both rooms are as they were."), "{e}");
+        assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K");
+        assert_eq!(lead_of(&sp, ME), ME);
+        assert_eq!(sp.modes_now(), before, "the hand-back dropped them, and they were written again");
+    }
+
+    #[test]
+    fn a_play_mode_that_will_not_come_back_after_the_put_back_is_said() {
+        let sp = queue_with_modes();
+        sp.error_after_hand_over(true);
+        sp.fail_mode_writes(9);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("Both rooms are as they were.") && e.contains(&msg!("playmode-not-back", room = "Fake Room")), "{e}");
+    }
+
+    #[test]
+    fn a_refused_or_ignored_hand_over_leaves_the_play_modes_alone() {
+        for refuse in [true, false] {
+            let sp = queue_with_modes();
+            let before = sp.modes_now();
+            if refuse { sp.fail_hand_over(true) } else { sp.ignore_hand_over(true) }
+            assert!(go(&sp, "Kitchen").is_err());
+            assert_eq!(sp.modes_now(), before, "nothing moved, nothing dropped");
+            assert!(sp.mode_log().is_empty(), "and nothing is written");
+        }
+    }
+
+    #[test]
+    fn a_panic_after_the_hand_over_took_effect_puts_the_play_modes_back() {
+        let sp = queue_with_modes();
+        let (me, to) = (sp.player(), kitchen());
+        let before = sp.modes_now();
+        sp.hand_over(me, &to.uuid).unwrap();
+        assert_ne!(sp.modes_now(), before, "the fake dropped them");
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut undo = undo_for(&sp, me, &to, None, true, true);
+            undo.modes = Some(before.clone());
+            panic!("a bug after the hand-over");
+        }));
+        assert!(result.is_err());
+        assert_eq!(lead_of(&sp, ME), ME);
+        assert_eq!(sp.modes_now(), before);
+    }
+
+    #[test]
+    fn the_queue_keeps_shuffle_repeat_and_crossfade_when_the_music_moves() {
+        let sp = house(Source::Queue);
+        sp.set_media(&crate::domain::Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
+        sp.have_modes("SHUFFLE_REPEAT_ONE", true);
+        // the other room's queue comes up in its own play mode, as if the speaker dropped them with the hand-over
+        let other = std::sync::Arc::new(FakeSpeaker::with_player(kitchen()));
+        other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
+        let handle = other.clone();
+        let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
+        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false).unwrap();
+        assert!(!said.contains(&msg!("playmode-not-back", room = "Kitchen")), "{said}");
+        assert_eq!(other.modes_now(), sp.modes_now(), "the room that has the music has the modes");
+        assert_eq!(other.mode_log(), ["mode SHUFFLE_REPEAT_ONE", "crossfade true"]);
+        // a room that will not take them is said, and the move still happened
+        let sp = house(Source::Queue);
+        sp.set_media(&crate::domain::Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
+        sp.have_modes("SHUFFLE", false);
+        let other = std::sync::Arc::new(FakeSpeaker::with_player(kitchen()));
+        other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
+        other.fail_mode_writes(9);
+        let handle = other.clone();
+        let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
+        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false).unwrap();
+        assert!(said.starts_with("The music moved") && said.contains(&msg!("playmode-not-back", room = "Kitchen")), "{said}");
+        // a radio station has none to keep
+        let sp = house(Source::Radio);
+        sp.set_media(&crate::domain::Media { uri: "x-sonosapi-stream:s1?sid=254".into(), meta: String::new() }).unwrap();
+        let other = std::sync::Arc::new(FakeSpeaker::with_player(kitchen()));
+        other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
+        let handle = other.clone();
+        let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
+        let _ = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false);
+        assert!(other.mode_log().is_empty());
     }
 
     #[test]
@@ -556,6 +679,62 @@ mod tests {
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
         assert!(e.contains("couldn't put the rooms back as they were") && e.contains("Check the Sonos app"), "{e}");
         assert!(!e.contains("Both rooms are as they were"), "{e}");
+        assert!(!e.contains(&msg!("playmode-move-check")), "no modes were saved, so none are mentioned: {e}");
+    }
+
+    #[test]
+    fn when_the_rooms_do_not_come_back_the_play_modes_are_not_written_and_the_person_is_told_to_check_them() {
+        let sp = queue_with_modes();
+        sp.fail_hand_over(true);
+        sp.fail_leave_room(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("couldn't put the rooms back as they were") && e.contains(&msg!("playmode-move-check")), "{e}");
+        assert!(sp.mode_log().is_empty(), "{:?}", sp.mode_log());
+    }
+
+    #[test]
+    fn a_layout_that_can_not_be_read_leaves_the_play_modes_alone_and_says_to_check_them() {
+        let sp = queue_with_modes();
+        sp.lose_layout_after_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("didn't say whether it worked") && e.contains(&msg!("playmode-move-check")), "{e}");
+        assert!(sp.mode_log().is_empty(), "nobody knows who leads, so nothing is written: {:?}", sp.mode_log());
+        // no modes saved (a radio station): nothing about them
+        let sp = house(Source::Queue);
+        sp.lose_layout_after_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(!e.contains(&msg!("playmode-move-check")), "{e}");
+    }
+
+    #[test]
+    fn a_move_that_timed_out_and_cannot_be_put_back_tells_the_person_to_check_the_play_modes() {
+        let sp = queue_with_modes();
+        sp.ignore_hand_over(true);
+        sp.fail_leave_room(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("couldn't put the rooms back as they were") && e.contains(&msg!("playmode-move-check")), "{e}");
+        assert!(sp.mode_log().is_empty(), "{:?}", sp.mode_log());
+    }
+
+    #[test]
+    fn the_play_modes_wait_until_the_rooms_are_back() {
+        // the lead stays with the other room: the speaker here no longer holds the queue, so nothing may be written to it
+        let sp = queue_with_modes();
+        let (me, to) = (sp.player(), kitchen());
+        let was = sp.modes_now();
+        sp.have_modes("NORMAL", false);
+        sp.fail_hand_over(true);
+        let mut undo = undo_for(&sp, me, &to, None, true, true);
+        undo.modes = Some(was);
+        assert!(!undo.put_back());
+        assert!(sp.mode_log().is_empty(), "{:?}", sp.mode_log());
+        assert!(!undo.modes_lost);
+        // and once the rooms are back, the same difference is written
+        sp.fail_hand_over(false);
+        let mut undo = undo_for(&sp, me, &to, None, true, true);
+        undo.modes = Some(crate::domain::playmode::Modes { mode: crate::domain::playmode::Mode::from_speaker("SHUFFLE_REPEAT_ONE"), crossfade: true });
+        assert!(undo.put_back());
+        assert_eq!(sp.mode_log(), ["mode SHUFFLE_REPEAT_ONE", "crossfade true"]);
     }
 
     #[test]
@@ -977,7 +1156,7 @@ mod tests {
             let (me, k) = (sp.player().clone(), kitchen());
             sp.join_room(&k, ME).unwrap();
             sp.hand_over(&me, "RINCON_K").unwrap();
-            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, restore_volume: (!was_with_us).then_some(10), wait: fast(3), joined: true, handed: true, armed: true };
+            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, restore_volume: (!was_with_us).then_some(10), wait: fast(3), joined: true, handed: true, armed: true, modes: None, modes_lost: false };
             assert!(undo.put_back());
             assert_eq!(lead_of(&sp, ME), ME);
             assert_eq!(lead_of(&sp, "RINCON_K"), if was_with_us { ME.to_string() } else { "RINCON_K".to_string() });

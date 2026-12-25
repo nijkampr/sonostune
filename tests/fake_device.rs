@@ -725,6 +725,16 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             s.insert("Pressed".into(), format!("seek {target}"));
             put(s, "RelTime", target)
         }
+        // a speaker without a queue says 712 to all four
+        "GetTransportSettings" | "SetPlayMode" | "GetCrossfadeMode" | "SetCrossfadeMode" if s.contains_key("refuse:PlayMode") => return Err(712),
+        "GetTransportSettings" => format!("<PlayMode>{}</PlayMode><RecQualityMode>NOT_IMPLEMENTED</RecQualityMode>", s.get("PlayMode").map_or("NORMAL", String::as_str)),
+        "GetCrossfadeMode" => format!("<CrossfadeMode>{}</CrossfadeMode>", s.get("CrossfadeMode").map_or("0", String::as_str)),
+        "SetPlayMode" => {
+            let word = arg("NewPlayMode")?;
+            s.insert("PlayModeSent".into(), word.clone());
+            put(s, "PlayMode", word)
+        }
+        "SetCrossfadeMode" => put(s, "CrossfadeMode", arg("CrossfadeMode")?),
         "ConfigureSleepTimer" if s.contains_key("refuse:ConfigureSleepTimer") => return Err(701),
         "ConfigureSleepTimer" => {
             let wanted = arg("NewSleepTimerDuration")?;
@@ -1648,6 +1658,42 @@ fn a_sleep_timer_is_sent_as_hh_mm_ss_read_back_and_cancelled() {
     sleep::set(&sp, None).unwrap();
     assert_eq!(fake.get("SleepSent"), "", "cancelling sends an empty duration");
     assert_eq!(sleep::remaining(&sp).unwrap(), None);
+}
+
+#[test]
+fn shuffle_repeat_and_crossfade_are_read_and_written_with_the_four_calls() {
+    use sonostune::domain::playmode::{Mode, Repeat};
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    let now = sp.play_modes().unwrap();
+    assert_eq!((now.mode.clone(), now.crossfade), (Mode::Known { shuffle: false, repeat: Repeat::Off }, false));
+    sp.set_play_mode(&Mode::Known { shuffle: true, repeat: Repeat::All }).unwrap();
+    assert_eq!(fake.get("PlayModeSent"), "SHUFFLE");
+    sp.set_crossfade(true).unwrap();
+    assert_eq!(fake.get("CrossfadeMode"), "1");
+    let now = sp.play_modes().unwrap();
+    assert_eq!((now.mode, now.crossfade), (Mode::Known { shuffle: true, repeat: Repeat::All }, true));
+    // a word we do not know is read as it came, and goes back as it came
+    fake.set("PlayMode", "TOMORROW");
+    let odd = sp.play_modes().unwrap();
+    assert_eq!(odd.mode, Mode::Other("TOMORROW".into()));
+    sp.set_play_mode(&odd.mode).unwrap();
+    assert_eq!(fake.get("PlayModeSent"), "TOMORROW");
+}
+
+#[test]
+fn a_speaker_without_a_queue_says_712_and_that_is_the_same_clear_message() {
+    use sonostune::domain::playmode::{Mode, Repeat};
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    fake.set("refuse:PlayMode", "1");
+    let want = "The speaker said no. Shuffle, repeat and crossfade only work while the speaker's own queue plays. Start a playlist or an album from the queue, then try again.";
+    assert_eq!(sp.play_modes().unwrap_err().to_string(), want);
+    assert_eq!(sp.set_play_mode(&Mode::Known { shuffle: false, repeat: Repeat::One }).unwrap_err().to_string(), want);
+    assert_eq!(sp.set_crossfade(true).unwrap_err().to_string(), want);
+    // a speaker that can't be reached stays that error, never "no queue"
+    let gone = UpnpSpeaker::new(Player { address: "127.0.0.1:1".into(), uuid: "RINCON_X".into(), room: "Gone".into() });
+    let said = gone.play_modes().unwrap_err().to_string(); assert!(said.contains("reach"), "{said}");
 }
 
 #[test]
