@@ -3,8 +3,10 @@
 
 /// A name as one word of a command a person pastes. On Mac and Linux that is single quotes, in which a shell
 /// reads nothing but the closing quote as more than text: each ' becomes '\'' . On Windows single quotes mean
-/// nothing to cmd.exe, so it is double quotes there, with each " escaped the way the program reads its own
-/// command line. PowerShell would still read $ and ` inside them: names with those need typing by hand.
+/// nothing to cmd.exe, so it is double quotes there. No quoting works in both cmd.exe and PowerShell for a name with
+/// a quote mark, a ` or a $( and a name can come from someone else on the network: such a character becomes a ?, so the
+/// pasted command finds no such name instead of running a part of it. Any other $ stays: ids of music servers hold them
+/// (`64$0$1`). They work in cmd.exe; PowerShell fills in a variable there, which gives a wrong name but runs nothing.
 pub fn shell_word(name: &str) -> String {
     if cfg!(windows) {
         double_quoted(name)
@@ -25,7 +27,25 @@ fn single_quoted(name: &str) -> String {
 }
 
 fn double_quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\\\""))
+    format!("\"{}\"", harmless(name))
+}
+
+/// The name with a ? for each character that ends the double quotes, or makes a part between them run, in cmd.exe or
+/// PowerShell. PowerShell takes the curly quotes of a text editor for a plain ". A line break ends the command in cmd.exe.
+fn harmless(name: &str) -> String {
+    let runs = |c: char| matches!(c, '"' | '\u{201c}' | '\u{201d}' | '\u{201e}' | '`') || c.is_control();
+    name.replace("$(", "?(").replace(runs, "?")
+}
+
+/// Does every shell of this system read this name back as it is? When not, a room is better named by its address.
+pub fn can_be_pasted(name: &str) -> bool {
+    !cfg!(windows) || !name.contains('$') && harmless(name) == name
+}
+
+/// The name the program gets from a pasted command: the name itself, on Windows with a ? where it could do harm.
+#[cfg(test)]
+pub fn as_pasted(name: &str) -> String {
+    if cfg!(windows) { harmless(name) } else { name.to_string() }
 }
 
 /// An option with a value, such as `--room 'Den'`. A value that starts with a dash is joined to its option
@@ -71,7 +91,9 @@ mod tests {
         assert_eq!(single_quoted(r#"The "Den" $HOME! `x` \"#), r#"'The "Den" $HOME! `x` \'"#, "inside single quotes only ' is special");
         assert_eq!(single_quoted("''"), r"''\'''\'''");
         assert_eq!(double_quoted("Living Room"), "\"Living Room\"");
-        assert_eq!(double_quoted(r#"The "Den""#), r#""The \"Den\"""#);
+        assert_eq!(double_quoted(r#"The "Den" $(x) $$(x) `x`"#), r#""The ?Den? ?(x) $?(x) ?x?""#);
+        assert_eq!(double_quoted("64$0$1"), "\"64$0$1\"", "the id of a music server");
+        assert_eq!(double_quoted("The \u{201c}Den\u{201d}\u{201e}\r\nx"), "\"The ?Den????x\"");
         assert_eq!(double_quoted("Tom's Den!"), "\"Tom's Den!\"");
         assert_eq!(shell_word("Den"), if cfg!(windows) { "\"Den\"" } else { "'Den'" });
     }
@@ -104,6 +126,43 @@ mod tests {
             }
         }
         assert!(tried >= 2, "a Unix computer has sh");
+    }
+
+    /// The same with the two shells of Windows. Each name tries to run a sum: its answer in what the shell says means that it ran.
+    #[cfg(windows)]
+    #[test]
+    fn no_name_runs_anything_in_a_real_windows_shell() {
+        use std::os::windows::process::CommandExt;
+        let cmd = |word: &str| {
+            let out = std::process::Command::new("cmd").raw_arg(format!("/D /S /C \"echo {word}\"")).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let dir = std::env::temp_dir().join(format!("sonostune-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let power = |word: &str| {
+            // a file with a mark that says UTF-8: without it PowerShell reads the curly quotes as other letters
+            let file = dir.join("word.ps1");
+            std::fs::write(&file, format!("\u{feff}Write-Output {word}\r\n")).unwrap();
+            let out = std::process::Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).output().unwrap();
+            assert!(out.status.success(), "{word}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        // the sums do run when a name is only put between quotes, so this test can see it
+        let bare = |name: &str| format!("\"{name}\"");
+        let (in_cmd, in_power) = ("x\" & set /a 6*7 & \"", ["x\"; 6*7; \"", "$(6*7)", "x\u{201d}; 6*7; \u{201c}"]);
+        assert!(cmd(&bare(in_cmd)).contains("42"));
+        for name in in_power {
+            assert!(power(&bare(name)).contains("42"), "{name}");
+        }
+        for quote in [quoted as fn(&str) -> String, shell_word] {
+            for name in in_power.into_iter().chain([in_cmd, "x\\\" & set /a 6*7 & \"", "`$(6*7)", "$$(6*7)", "$`(6*7)", "a&b", "Tom's Den", "Living Room"]) {
+                let (c, p) = (cmd(&quote(name)), power(&quote(name)));
+                assert!(!c.contains("42") && c.trim().lines().count() == 1, "cmd, {name}: {c}");
+                assert!(!p.contains("42") && p.trim().lines().count() == 1, "powershell, {name}: {p}");
+            }
+            assert_eq!(power(&quote("Tom's & Den")).trim(), "Tom's & Den");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

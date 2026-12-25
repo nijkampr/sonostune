@@ -1115,7 +1115,7 @@ fn the_play_hint_for_a_favourite_parses_back_to_that_favourite_whatever_its_name
             let line = commands_in(&t).into_iter().find(|l| !l.ends_with(" 1")).unwrap_or_else(|| panic!("no named command in {t}"));
             let cli = Cli::try_parse_from(shell_split(&line)).unwrap_or_else(|err| panic!("`{line}` does not parse: {err}"));
             let Some(Cmd::More(MoreCmd::Play { favourite, playlist, .. })) = cli.command else { panic!("`{line}` is not play") };
-            assert_eq!(favourite.or(playlist).as_deref(), Some(title), "{line}");
+            assert_eq!(favourite.or(playlist), Some(crate::domain::shell::as_pasted(title)), "{line}");
         }
     }
 }
@@ -1156,7 +1156,7 @@ fn every_library_command_in_a_message_or_the_server_list_parses_back_to_that_ser
             let line = commands_in(&text).pop().unwrap_or_else(|| panic!("no command in: {text}"));
             let cli = Cli::try_parse_from(shell_split(&line)).unwrap_or_else(|e| panic!("`{line}` does not parse: {e}"));
             let Some(Cmd::More(MoreCmd::Library { server: Some(s), path: p, search: w, play: false, add: false, .. })) = cli.command else { panic!("`{line}` is not a plain library command") };
-            assert_eq!((s.as_str(), p.as_deref(), w.as_deref()), (name, path, search), "{line}");
+            assert_eq!((s.as_str(), p.as_deref(), w.as_deref()), (crate::domain::shell::as_pasted(name).as_str(), path, search), "{line}");
         }
     }
 }
@@ -1584,7 +1584,7 @@ fn every_command_the_library_listings_print_is_one_the_program_takes_and_does_no
     use crate::domain::musicserver::{Folder, FolderKind, Track};
     let player = FakeSpeaker::new().player().clone();
     // a name with every character a shell reads
-    let nas = std::sync::Arc::new(FakeMediaServer::new("Dad's NAS & \"music\" $HOME"));
+    let nas = std::sync::Arc::new(FakeMediaServer::new(&crate::domain::shell::as_pasted("Dad's NAS & \"music\" $HOME")));
     nas.put("0", vec![Node::Folder(Folder { id: "a".into(), title: "It's \"Abbey\" Road".into(), kind: FolderKind::Album, count: Some(2), art: None }), Node::Track(Track { id: "t".into(), title: "Loose $one".into(), uri: "http://192.0.2.50:8200/1.mp3".into(), ..Default::default() })]);
     nas.put("a", vec![Node::Track(Track { id: "t1".into(), title: "One".into(), uri: "http://192.0.2.50:8200/2.mp3".into(), ..Default::default() })]);
     let net = FakeServers { list: vec![nas], fail: false };
@@ -1625,7 +1625,7 @@ fn a_word_in_a_printed_command_survives_a_shell_whatever_is_in_it() {
         assert_eq!(crate::app::regroup::quoted(name), name, "a plain word stays plain");
     }
     for name in ["Living room", "Dad's NAS", "Say \"hi\"", "a&b", "$HOME", "x;y", "`id`", "", "a\\b"] {
-        assert_eq!(shell_split(&crate::app::regroup::quoted(name)), [name], "{name:?} comes back as one word");
+        assert_eq!(shell_split(&crate::app::regroup::quoted(name)), [crate::domain::shell::as_pasted(name)], "{name:?} comes back as one word");
     }
 }
 
