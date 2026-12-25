@@ -473,6 +473,8 @@ seek_far() {
   done
   return 1
 }
+# nudge_up: scroll a fifth of the screen towards the start of the page, slowly, so that it hardly coasts on.
+nudge_up() { adb shell input swipe "$mid_x" $((height * 30 / 100)) "$mid_x" $((height * 50 / 100)) 900; }
 # swipe_page down|up: scroll the page towards its end (down) or its start (up). The fixed area at the bottom (the bar, and above it the small
 # player on every screen but Playing) is never where a swipe starts or ends: it is read from the tree each time (0 when there is none).
 swipe_page() {
@@ -721,8 +723,9 @@ quiet_list_in_view() {
     seek_far look "for a while" || return 1
     ui_dump "$OUT/ui.xml" || return 1
     if $UI find "$OUT/ui.xml" "$PKG" "@edittext" > /dev/null && $UI find "$OUT/ui.xml" "$PKG" "for a while" > /dev/null; then return 0; fi
-    # the box is above: back up a screenful so both are in view
-    swipe_page up
+    # the box is above: back up a little at a time. A whole swipe moves further than the room there is for both, and coasts on after it: it can
+    # jump from "only the heading" to "only the box" and back for ever (API 36, 25 Dec, when the row of the four profiles came above the list).
+    nudge_up
     sleep 1
   done
   return 1
