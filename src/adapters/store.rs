@@ -111,7 +111,7 @@ fn own_from_text(txt: &str) -> Option<Sound> {
 
 /// What to say about an own version that can't be read: it says how to put the original back and how to save again.
 fn own_damaged(key: &str, path: &Path) -> Box<dyn std::error::Error + Send + Sync> {
-    msg!("store-own-damaged", name = key, file = path.display().to_string(), remove = format!("sonostune remove {key}"), save = format!("sonostune save {key}")).into()
+    Box::new(crate::app::ports::OwnDamaged { name: key.to_string(), file: path.display().to_string() })
 }
 
 /// The comment line that starts an undo file with the identity of its step.

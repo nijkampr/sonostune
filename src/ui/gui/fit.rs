@@ -2060,6 +2060,9 @@ fn changing_the_four() {
     if session_of(&mut app).builtin_asked() || !store.changed_built_ins().is_empty() || named(&frame, &keep).is_some() {
         problems.push("Keep did not close the question with nothing written".to_string());
     }
+    if session_of(&mut app).name_box() != "MUSIC" {
+        problems.push(format!("Keep did not give the typed name back to its box: {:?}", session_of(&mut app).name_box()));
+    }
     // Back is a Keep too
     session_of(&mut app).pretend_name("music");
     let _ = finger(&window, &mut app, dp, &frame, &save);
@@ -2067,6 +2070,9 @@ fn changing_the_four() {
     let frame = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
     if session_of(&mut app).builtin_asked() || !store.changed_built_ins().is_empty() {
         problems.push("Back did not close the question with nothing written".to_string());
+    }
+    if session_of(&mut app).name_box() != "music" {
+        problems.push(format!("Back did not give the typed name back to its box: {:?}", session_of(&mut app).name_box()));
     }
     drop(frame);
     // Change it: written, and Sound shows that it was changed
@@ -2099,6 +2105,74 @@ fn changing_the_four() {
     let frame = until_drawn(&window, &mut app, dp, |f, _| named(f, &back_tip).is_none());
     if !store.changed_built_ins().is_empty() || named(&frame, &back_tip).is_some() {
         problems.push("Put it back did not put the original back".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn importing_over_one_of_the_four_asks_first_and_keeps_what_was_pasted_when_you_do_not_go_on() {
+    in_a_copy_of_the_program("importing_over_one_of_the_four_asks_first_and_keeps_what_was_pasted_when_you_do_not_go_on", importing_the_four);
+}
+
+fn importing_the_four() {
+    let (_ctx, mut app) = sound_app(&[]);
+    let store = super::store();
+    let mut problems = Vec::new();
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let _ = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let keep = msg!("window-profile-keep-it");
+    let change = msg!("window-builtin-change-it");
+    let sound: Sound = vec![(Setting::Sub, Value::Level(5))];
+    let text = crate::domain::share::encode("music", &sound);
+    let other = crate::domain::share::encode("evening", &sound);
+    // (the text, the name typed with it): the name typed, in any capitals, or else the name the text came with
+    for (paste, typed) in [(&text, ""), (&text, "  "), (&other, "FILM"), (&other, "music")] {
+        session_of(&mut app).pretend_import(paste, typed);
+        let frame = drawn(&window, &mut app, dp, 3);
+        let what = format!("text named {:?}, typed {typed:?}", if paste == &text { "music" } else { "evening" });
+        if !session_of(&mut app).builtin_asked() || named(&frame, &keep).is_none() || named(&frame, &change).is_none() {
+            problems.push(format!("{what}: no question came up"));
+        }
+        if !store.changed_built_ins().is_empty() || session_of(&mut app).import_boxes() != ("", "") {
+            problems.push(format!("{what}: something was written before the answer, or the boxes were not emptied"));
+        }
+        // Keep: the text and the name are back in their boxes and nothing is written
+        let _ = finger(&window, &mut app, dp, &frame, &keep);
+        let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+        if session_of(&mut app).import_boxes() != (paste.as_str(), typed) || !store.changed_built_ins().is_empty() {
+            problems.push(format!("{what}: Keep did not give the pasted text and the name back ({:?})", session_of(&mut app).import_boxes()));
+        }
+        // Back is a Keep too
+        session_of(&mut app).pretend_import(paste, typed);
+        let _ = drawn(&window, &mut app, dp, 3);
+        let _ = super::back::press();
+        let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+        if session_of(&mut app).import_boxes() != (paste.as_str(), typed) || !store.changed_built_ins().is_empty() {
+            problems.push(format!("{what}: Back did not give the pasted text and the name back ({:?})", session_of(&mut app).import_boxes()));
+        }
+        session_of(&mut app).pretend_import("", "");
+    }
+    // a text with another name goes on without a question
+    session_of(&mut app).pretend_import(&other, "");
+    let _ = drawn(&window, &mut app, dp, 3);
+    if session_of(&mut app).builtin_asked() {
+        problems.push("a text named evening asked".to_string());
+    }
+    // yes: it is saved as your own version of the one named
+    session_of(&mut app).pretend_import(&text, "");
+    let frame = drawn(&window, &mut app, dp, 3);
+    let _ = finger(&window, &mut app, dp, &frame, &change);
+    let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    for _ in 0..200 {
+        if !store.changed_built_ins().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let _ = drawn(&window, &mut app, dp, 1);
+    }
+    if store.changed_built_ins() != ["music"] || session_of(&mut app).import_boxes() != ("", "") {
+        problems.push(format!("yes did not save it as your own music ({:?})", store.changed_built_ins()));
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

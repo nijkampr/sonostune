@@ -1210,10 +1210,16 @@ control-profile-partly = Profiel '{ $name }' is maar gedeeltelijk toegepast
 control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het geluid terug te zetten.
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
-# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back.
-control-saved-built-in = '{ $name }' heeft nu jouw eigen geluid. Wil je het origineel terug, voer dan { $command } uit.
-# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window.
-control-saved-built-in-window = '{ $name }' heeft nu jouw eigen geluid. Wil je het origineel terug, druk dan op { $button } op de pagina Geluid.
+# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
+control-saved-built-in = { $was ->
+    [replaced] '{ $name }' heeft nu jouw eigen geluid en dat heeft je eerdere geluid vervangen.
+   *[first] '{ $name }' heeft nu jouw eigen geluid.
+} Wil je het origineel terug, voer dan { $command } uit.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
+control-saved-built-in-window = { $was ->
+    [replaced] '{ $name }' heeft nu jouw eigen geluid en dat heeft je eerdere geluid vervangen.
+   *[first] '{ $name }' heeft nu jouw eigen geluid.
+} Wil je het origineel terug, druk dan op { $button } op de pagina Geluid.
 # { $name } is one of the four built-in profiles. Said when your own version was removed. The speaker was not touched.
 control-original-back = '{ $name }' heeft weer het originele geluid. Er is niets aan de speaker veranderd.
 # { $name } is one of the four built-in profiles that you never changed.
@@ -1805,6 +1811,8 @@ store-tuning-cant-use = kan { $file } niet gebruiken: { $why } Kies een bestand 
 store-profile-cant-read = kan het profiel '{ $name }' niet lezen ({ $file }: { $why }). Controleer of je dat bestand kunt lezen en probeer het opnieuw.
 # { $name } is one of the four built-in profiles. { $file } is a path. { $remove } and { $save } are commands.
 store-own-damaged = Je eigen geluid voor '{ $name }' kan niet worden gelezen ({ $file }). Zet het origineel terug met { $remove }, of bewaar je geluid opnieuw met { $save }.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button on the Sound page. Said in the window and on the phone.
+store-own-damaged-window = Je eigen geluid voor '{ $name }' kan niet worden gelezen. Druk op de pagina Geluid op { $button }, of bewaar je geluid opnieuw.
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-remove = kan het profiel '{ $name }' niet verwijderen ({ $file }: { $why }). Controleer of sonostune dat bestand mag aanpassen en probeer het opnieuw.

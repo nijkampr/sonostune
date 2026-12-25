@@ -1212,10 +1212,16 @@ control-profile-partly = Profile '{ $name }' was only partly applied
 control-profile-then = Run it again, or run sonostune undo to put the sound back.
 control-no-profile = there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = saved the current sound as '{ $name }'
-# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back.
-control-saved-built-in = '{ $name }' now has your own sound. To get the original back, run { $command }.
-# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window.
-control-saved-built-in-window = '{ $name }' now has your own sound. To get the original back, press { $button } on the Sound page.
+# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
+control-saved-built-in = { $was ->
+    [replaced] '{ $name }' now has your own sound, and it replaced your earlier one.
+   *[first] '{ $name }' now has your own sound.
+} To get the original back, run { $command }.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
+control-saved-built-in-window = { $was ->
+    [replaced] '{ $name }' now has your own sound, and it replaced your earlier one.
+   *[first] '{ $name }' now has your own sound.
+} To get the original back, press { $button } on the Sound page.
 # { $name } is one of the four built-in profiles. Said when your own version was removed. The speaker was not touched.
 control-original-back = '{ $name }' has its original sound again. Nothing on the speaker changed.
 # { $name } is one of the four built-in profiles that you never changed.
@@ -1807,6 +1813,8 @@ store-tuning-cant-use = can't use { $file }: { $why } Pick a file made by { $com
 store-profile-cant-read = can't read the profile '{ $name }' ({ $file }: { $why }). Check that you can read that file, then try again.
 # { $name } is one of the four built-in profiles. { $file } is a path. { $remove } and { $save } are commands.
 store-own-damaged = Your own sound for '{ $name }' can't be read ({ $file }). Put the original back with { $remove }, or save your sound again with { $save }.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button on the Sound page. Said in the window and on the phone.
+store-own-damaged-window = Your own sound for '{ $name }' can't be read. On the Sound page, press { $button }, or save your sound again.
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-remove = can't remove the profile '{ $name }' ({ $file }: { $why }). Check that sonostune may change that file, then try again.

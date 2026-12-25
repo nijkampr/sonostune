@@ -391,6 +391,26 @@ impl std::fmt::Display for SaidNo {
 
 impl std::error::Error for SaidNo {}
 
+/// The person's own version of one of the four built-in profiles is there but can't be read. Found by type: the command line says
+/// it with commands (`Display`), the window and the phone with their button (`control::window_text`), and neither shows more
+/// than the file's name where a path would mean nothing.
+#[derive(Debug)]
+pub struct OwnDamaged {
+    /// The one name of the profile.
+    pub name: String,
+    /// Where the file is, for the command line.
+    pub file: String,
+}
+
+impl std::fmt::Display for OwnDamaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let key = &self.name;
+        f.write_str(&crate::i18n::msg!("store-own-damaged", name = key.as_str(), file = self.file.as_str(), remove = format!("sonostune remove {key}"), save = format!("sonostune save {key}")))
+    }
+}
+
+impl std::error::Error for OwnDamaged {}
+
 /// Nothing answered at the address: the connection was refused or timed out. Found by type, never by its text,
 /// so a translation can't change what the program does with it.
 #[derive(Debug)]
