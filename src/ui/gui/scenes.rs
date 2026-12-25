@@ -106,6 +106,8 @@ pub struct Scenes {
     job_tx: Sender<(Job, Ticket)>,
     said_rx: Receiver<Said>,
     busy: Arc<AtomicUsize>,
+    /// Reads of the list or of what the form offers that are not over. They change nothing, so a closing window does not wait for them.
+    reads: Arc<AtomicUsize>,
     demo: bool,
     page: Option<Page>,
     options: Option<Options>,
@@ -170,6 +172,7 @@ impl Scenes {
             job_tx,
             said_rx,
             busy,
+            reads: Arc::new(AtomicUsize::new(0)),
             demo,
             page: None,
             options: None,
@@ -184,20 +187,29 @@ impl Scenes {
             ended: false,
             pictured: false,
         };
-        scenes.send_quietly(Job::Reload);
+        scenes.read(Job::Reload);
         scenes
     }
 
-    /// A job that is not something the person pressed: it counts as work, and the page says nothing about it.
-    fn send_quietly(&self, job: Job) {
-        self.busy.fetch_add(1, Ordering::SeqCst);
-        let _ = self.job_tx.send((job, Ticket(self.busy.clone())));
+    /// Read something again. The page says nothing about it, and it is not work that a closing window waits for.
+    fn read(&self, job: Job) {
+        self.hand_in(job, &self.reads);
+    }
+
+    fn hand_in(&self, job: Job, count: &Arc<AtomicUsize>) {
+        count.fetch_add(1, Ordering::SeqCst);
+        let _ = self.job_tx.send((job, Ticket(count.clone())));
     }
 
     fn send(&mut self, job: Job, doing: Work) {
+        // nobody works any more: say it again, and wait for nothing
+        if self.ended {
+            self.shown = Some(Shown { text: super::worker_gone(), ok: false, undoable: false });
+            return;
+        }
         self.working = Some(doing);
         self.shown = None;
-        self.send_quietly(job);
+        self.hand_in(job, &self.busy);
     }
 
     /// Work that is not over until the answer is dropped (tests).
@@ -301,7 +313,7 @@ impl Scenes {
                 self.working = None;
                 self.shown = Some(Shown { text, ok: false, undoable: false });
                 // what the form offers may be old (a favourite that is gone): read it again
-                self.send_quietly(Job::Options);
+                self.read(Job::Options);
             }
             Said::Removed(Err(text)) => {
                 self.working = None;
@@ -435,7 +447,7 @@ impl Scenes {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         if !self.options_asked && !self.demo {
             self.options_asked = true;
-            self.send_quietly(Job::Options);
+            self.read(Job::Options);
         }
         w::group_label(ui, &msg!("window-scenes-title"));
         w::note(ui, &msg!("window-scenes-intro"));
@@ -657,7 +669,7 @@ mod tests {
             }
         }
         fn settle(&mut self) {
-            self.wait("the worker to be idle", |s| !s.busy() && s.working.is_none());
+            self.wait("the worker to be idle", |s| !s.busy() && s.reads.load(Ordering::SeqCst) == 0 && s.working.is_none());
         }
         fn volumes(&self) -> (i64, i64) {
             (self.sp.volume_of("RINCON_K"), self.sp.volume_of("RINCON_L"))
@@ -683,7 +695,7 @@ mod tests {
         let h0 = house_with(false, true);
         h0.store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
         let mut h = h0;
-        h.scenes.send_quietly(Job::Reload);
+        h.scenes.read(Job::Reload);
         h.wait("the damaged list", |s| matches!(s.page, Some(Page::Damaged(_))));
         let Some(Page::Damaged(text)) = &h.scenes.page else { unreachable!() };
         assert!(!text.contains(".txt") && !text.contains("sonostune "), "{text}");
@@ -844,7 +856,7 @@ mod tests {
     fn the_form_keeps_what_it_is_asked_to() {
         let mut h = house();
         h.wait("the list", |s| s.page.is_some());
-        h.scenes.send_quietly(Job::Options);
+        h.scenes.read(Job::Options);
         h.wait("the options", |s| s.options.is_some());
         h.scenes.form.sound = Sound::ThisRoom;
         assert!(h.scenes.keep_of().sound);
@@ -934,6 +946,21 @@ mod tests {
 
     // closing the window
 
+    /// A slow read of the list must not keep a window open, and a press must, also when it still waits behind that read.
+    #[test]
+    fn a_window_waits_for_what_was_pressed_and_not_for_a_read() {
+        let mut h = house();
+        h.settle();
+        // a worker that never gets round to anything
+        let (tx, _never) = channel();
+        h.scenes.job_tx = tx;
+        h.scenes.read(Job::Reload);
+        h.scenes.read(Job::Options);
+        assert!(!h.scenes.busy() && h.scenes.hand_over().is_none(), "a read changes nothing, so nothing waits for it");
+        h.scenes.press_run("Dinner");
+        assert!(h.scenes.busy(), "a pressed scene is waited for");
+    }
+
     #[test]
     fn a_ticket_ends_the_work_even_when_the_work_panics() {
         let busy = Arc::new(AtomicUsize::new(1));
@@ -945,6 +972,24 @@ mod tests {
         .join();
         assert!(result.is_err());
         assert_eq!(busy.load(Ordering::SeqCst), 0, "a panic does not leave the window waiting for ever");
+    }
+
+    /// When the worker is gone, every press says so and the page never waits for an answer that can't come.
+    #[test]
+    fn a_page_whose_worker_is_gone_says_so_on_every_press_and_stays_usable() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        // the worker's ends of both lines go, as when it panicked
+        h.scenes.job_tx = channel().0;
+        h.scenes.said_rx = channel().1;
+        h.scenes.press_run("Dinner");
+        for _ in 0..3 {
+            h.scenes.drain();
+            assert!(h.scenes.working.is_none() && !h.scenes.busy(), "nothing is waited for");
+            assert_eq!(h.said(), crate::ui::gui::worker_gone());
+            h.scenes.shown = None;
+            h.scenes.press_run("Dinner");
+        }
     }
 
     #[test]

@@ -1105,6 +1105,15 @@ pub fn run_named(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, an
 
 /// The same, with the words of `voice`.
 pub fn run_as(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyway: bool, agreed: bool, voice: Voice) -> R<Report> {
+    match run_if(sp, open, store, name, (anyway, agreed), voice, &|_| true)? {
+        Ok(report) => Ok(report),
+        Err(_) => Err(failed(msg!("scene-changed"))),
+    }
+}
+
+/// The same, when `may` says yes to the plan. It is asked with the rooms held and nothing changed yet, so what it sees is what is done.
+/// When it says no the plan comes back and nothing was changed.
+pub fn run_if(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, (anyway, agreed): (bool, bool), voice: Voice, may: &dyn Fn(&Plan) -> bool) -> R<Result<Report, Box<Plan>>> {
     let rooms: Vec<(String, String)> = get(store, name)?.rooms.iter().map(|r| (r.uuid.clone(), clean_text(&r.room))).collect();
     let _held = hold(store, &rooms)?;
     // the plan is read with the rooms held: what it sees is what the steps act on, and no undo can use up a step in between
@@ -1112,7 +1121,10 @@ pub fn run_as(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anywa
     if plan.members.iter().any(|m| !rooms.iter().any(|(u, _)| *u == m.player.uuid)) {
         return Err(failed(if voice == Voice::Window { msg!("window-scene-changed") } else { msg!("scene-changed") }));
     }
-    Ok(execute(sp, store, plan, agreed))
+    if !may(&plan) {
+        return Ok(Err(Box::new(plan)));
+    }
+    Ok(Ok(execute(sp, store, plan, agreed)))
 }
 
 /// What the report says as a result: a sentence, or an error that lists what is missing.

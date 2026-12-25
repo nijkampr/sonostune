@@ -73,6 +73,14 @@ impl Question {
     fn agreed(&self) -> bool {
         self.replaces.is_some()
     }
+
+    /// Is everything `now` asks about in this question? A yes is for the rooms, the music and the queue that were named, and for nothing else.
+    fn covers(&self, now: &Question) -> bool {
+        now.tv_rooms.len() <= self.tv_rooms.len()
+            && now.tv_rooms.iter().all(|r| self.tv_rooms.contains(r))
+            && (now.tv_lead.is_none() || now.tv_lead == self.tv_lead)
+            && (now.replaces.is_none() || now.replaces == self.replaces)
+    }
 }
 
 /// What a run or an undo came to, for the page.
@@ -112,7 +120,8 @@ fn done_of(r: Report) -> Done {
 }
 
 /// Run the scene. With `answer` (the question the person said yes to) the rooms that show the TV may be taken and the queue may
-/// be replaced; without it neither is. Without `answer` the scene is looked at first: when a yes is needed, nothing is done and the question comes back.
+/// be replaced; without it neither is. The answer is for that question only: when the house changed since, and a yes is needed for
+/// something else, nothing is done and the new question comes back. Without `answer` the scene is looked at first: when a yes is needed, nothing is done and the question comes back.
 pub fn run(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, answer: Option<&Question>) -> Went {
     // without a yes to go on: look first, so that nothing is done before a question that is needed
     if answer.is_none() {
@@ -123,8 +132,14 @@ pub fn run(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, answer: 
         }
     }
     let (anyway, agreed) = answer.map_or((false, false), |q| (q.anyway(), q.agreed()));
-    match scene::run_as(sp, open, store, name, anyway, agreed, Voice::Window) {
-        Ok(report) => Went::Done(done_of(report)),
+    let still_yes = |plan: &scene::Plan| match (question_of(plan), answer) {
+        (Some(now), Some(said)) => said.covers(&now),
+        // without an answer the run itself stops at the TV and leaves the queue alone
+        _ => true,
+    };
+    match scene::run_if(sp, open, store, name, (anyway, agreed), Voice::Window, &still_yes) {
+        Ok(Ok(report)) => Went::Done(done_of(report)),
+        Ok(Err(plan)) => question_of(&plan).map_or_else(|| Went::Stopped(msg!("window-scene-changed")), Went::Ask),
         Err(e) => match e.downcast_ref::<scene::Stopped>() {
             Some(s) if s.needs_yes() => match check(sp, open, store, name) {
                 Ok(Some(q)) => Went::Ask(q),
@@ -388,6 +403,42 @@ mod tests {
         assert_eq!(h.volumes(), (10, 15), "the rooms are not set before the person said yes");
         assert!(h.sp.changes().is_empty());
         assert_eq!(h.sp.queue_size().unwrap(), 1);
+    }
+
+    /// A yes is for what the question named: anything else that shows the TV or would lose its queue by now is asked about again.
+    #[test]
+    fn a_yes_covers_only_what_was_asked() {
+        let h = House::new();
+        let room = |p: &Player| SceneRoom { uuid: p.uuid.clone(), room: p.room.clone(), volume: Some(20) };
+        h.store.save_scenes(&[Scene { name: "Dinner".into(), rooms: vec![room(&h.k), room(&h.l), room(&h.o)], profile: None, favourite: Some("Playlist".into()) }]).unwrap();
+        h.sp.put_library(crate::app::favourites::FAVOURITES, vec![playlist()]);
+        h.living.plays_session(&h.l.tv_uri());
+        let first = h.check().unwrap().expect("the Living Room shows the TV");
+        let again = |answer: &Question| {
+            let Went::Ask(q) = h.run(Some(answer)) else { panic!("a new question expected") };
+            assert!(h.sp.changes().is_empty() && h.volumes() == (10, 15), "nothing was changed before the new yes");
+            q
+        };
+        // the Office is put on the TV after the question
+        h.office.plays_session(&h.o.tv_uri());
+        let second = again(&first);
+        assert!(second.text().contains("Office") && second.text().contains("Living Room"), "{}", second.text());
+        // songs come into the queue
+        h.sp.add_item_to_queue(&crate::domain::Media { uri: "x-file-cifs://a".into(), meta: String::new() }).unwrap();
+        let third = again(&second);
+        assert!(third.agreed() && !second.agreed());
+        // and more of them
+        h.sp.add_item_to_queue(&crate::domain::Media { uri: "x-file-cifs://b".into(), meta: String::new() }).unwrap();
+        let fourth = again(&third);
+        // the first room shows the TV, which the favourite would replace
+        h.sp.plays_session(&h.k.tv_uri());
+        let fifth = again(&fourth);
+        assert!(fifth.tv_lead.is_some() && fourth.tv_lead.is_none());
+        // less than was asked is covered: the Office is off the TV again
+        h.office.plays_session("x-rincon-queue:RINCON_O#0");
+        let d = done(h.run(Some(&fifth)));
+        assert!(d.ok, "{}", d.text);
+        assert_eq!(h.volumes(), (20, 20));
     }
 
     #[test]
