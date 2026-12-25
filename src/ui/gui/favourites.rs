@@ -244,7 +244,10 @@ impl Favourites {
         rows(ui, list, &self.open, &self.adding, &mut picked);
         // the Sonos playlists, under their own heading: nothing when there are none, and a line when only they can't be read
         if let Some(playlists) = self.playlists.as_ref().filter(|p| !p.is_empty()) {
-            super::theme::section(ui, &msg!("window-section-playlists"), None);
+            // the row above ends in a line of its own, so the heading brings none
+            ui.add_space(16.0);
+            super::theme::first_section(ui);
+            super::theme::section_with_gap(ui, &msg!("window-section-playlists"), None, 0.0);
             rows(ui, playlists, &self.open, &self.adding, &mut picked);
         }
         if let (Some(p), None) = (&self.playlists_problem, &self.problem) {
@@ -317,50 +320,50 @@ impl Favourites {
 fn rows(ui: &mut egui::Ui, list: &[Entry], open: &Option<(String, String)>, adding: &Option<String>, out: &mut Picked) {
     use super::phone_widgets as w;
     let idle = adding.is_none();
-        for e in list {
-            let title = clean_text(&e.title);
-            let about = msg!("window-phone-favourite-play-about", title = title.as_str());
-            // a tap on Play does what it always did. What can wait in the queue has a quiet Queue word beside it that opens two actions under the
-            // name; a radio station or a line-in has none, because it can't wait
-            if !e.can_queue() {
-                if w::name_detail_action(ui, &title, e.kind.label(), &msg!("window-play"), &about).on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
-                    out.play = Some(e.clone());
-                }
-                continue;
-            }
-            let key = (e.id.clone(), e.uri.clone());
-            let open = open.as_ref() == Some(&key);
-            let queue_about = msg!("window-phone-favourite-queue-about", title = title.as_str());
-            let (r1, r2, _) = w::name_detail_two_actions(ui, &title, e.kind.label(), (&msg!("window-play"), &about), (&msg!("window-favourite-queue"), &queue_about), open, idle);
-            if r1.on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
+    for e in list {
+        let title = clean_text(&e.title);
+        let about = msg!("window-phone-favourite-play-about", title = title.as_str());
+        // a tap on Play does what it always did. What can wait in the queue has a quiet Queue word beside it that opens two actions under the
+        // name; a radio station or a line-in has none, because it can't wait
+        if !e.can_queue() {
+            if w::name_detail_action(ui, &title, e.kind.label(), &msg!("window-play"), &about).on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
                 out.play = Some(e.clone());
             }
-            if r2.on_hover_text(msg!("window-favourite-queue-tip", title = title.as_str())).clicked() && idle {
-                out.toggled = Some(key.clone());
-            }
-            if open {
-                ui.add_space(4.0);
-                ui.add_enabled_ui(idle, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 16.0;
-                        let about = msg!("window-phone-favourite-next-about", title = title.as_str());
-                        if w::text_action_about(ui, &msg!("window-play-next"), &about).on_hover_text(msg!("window-play-next-tip", title = title.as_str())).clicked() {
-                            out.add = Some((e.clone(), Place::Next));
-                        }
-                        let about = msg!("window-phone-favourite-add-about", title = title.as_str());
-                        if w::text_action_about(ui, &msg!("window-add-to-queue"), &about).on_hover_text(msg!("window-add-to-queue-tip", title = title.as_str())).clicked() {
-                            out.add = Some((e.clone(), Place::End));
-                        }
-                    });
-                });
-                // work in progress shows in the open row itself, so nothing above it moves
-                if let Some(title) = &adding {
-                    ui.add(egui::Label::new(prose_sized(msg!("window-favourite-adding", title = title.as_str()), 12.0).color(super::theme::MUTED)).wrap());
-                    ui.add_space(4.0);
-                }
-                w::end_row(ui);
-            }
+            continue;
         }
+        let key = (e.id.clone(), e.uri.clone());
+        let open = open.as_ref() == Some(&key);
+        let queue_about = msg!("window-phone-favourite-queue-about", title = title.as_str());
+        let (r1, r2, _) = w::name_detail_two_actions(ui, &title, e.kind.label(), (&msg!("window-play"), &about), (&msg!("window-favourite-queue"), &queue_about), open, idle);
+        if r1.on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
+            out.play = Some(e.clone());
+        }
+        if r2.on_hover_text(msg!("window-favourite-queue-tip", title = title.as_str())).clicked() && idle {
+            out.toggled = Some(key.clone());
+        }
+        if open {
+            ui.add_space(4.0);
+            ui.add_enabled_ui(idle, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    let about = msg!("window-phone-favourite-next-about", title = title.as_str());
+                    if w::text_action_about(ui, &msg!("window-play-next"), &about).on_hover_text(msg!("window-play-next-tip", title = title.as_str())).clicked() {
+                        out.add = Some((e.clone(), Place::Next));
+                    }
+                    let about = msg!("window-phone-favourite-add-about", title = title.as_str());
+                    if w::text_action_about(ui, &msg!("window-add-to-queue"), &about).on_hover_text(msg!("window-add-to-queue-tip", title = title.as_str())).clicked() {
+                        out.add = Some((e.clone(), Place::End));
+                    }
+                });
+            });
+            // work in progress shows in the open row itself, so nothing above it moves
+            if let Some(title) = &adding {
+                ui.add(egui::Label::new(prose_sized(msg!("window-favourite-adding", title = title.as_str()), 12.0).color(super::theme::MUTED)).wrap());
+                ui.add_space(4.0);
+            }
+            w::end_row(ui);
+        }
+    }
 }
 
 #[cfg(test)]
