@@ -14,6 +14,8 @@ pub enum Values {
     Profiles,
     /// Only the profiles that were saved: the built-in ones can't be removed, so they are never offered for it.
     SavedProfiles,
+    /// The scenes that were saved.
+    Scenes,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +64,13 @@ pub fn saved_profile_names(store: &dyn Store) -> Vec<String> {
     names
 }
 
+/// The scenes that were saved, A to Z. A list that can't be read offers nothing.
+pub fn scene_names(store: &dyn Store) -> Vec<String> {
+    let mut names = super::scene::names_of(store);
+    sort_unique(&mut names);
+    names
+}
+
 fn sort_unique(names: &mut Vec<String>) {
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
@@ -99,6 +108,7 @@ pub fn candidates(root: &Node, store: &dyn Store, words: &[String], current: &st
             Values::Rooms => room_names(store),
             Values::Profiles => profile_names(store),
             Values::SavedProfiles => saved_profile_names(store),
+            Values::Scenes => scene_names(store),
         }
     };
     let starting = |all: Vec<String>, prefix: &str, ignore_case: bool| -> Vec<String> {
@@ -180,6 +190,21 @@ mod tests {
 
     fn ask(line: &str, current: &str) -> Vec<String> {
         candidates(&tree(), &store(), &words(line), current)
+    }
+
+    #[test]
+    fn saved_scenes_are_offered_for_a_scene_and_a_damaged_list_offers_nothing() {
+        use crate::domain::scene::{Scene, SceneRoom};
+        let global = || vec![opt(&["--json"], None)];
+        let root = cmd("sonostune", global(), vec![], vec![cmd("scene", global(), vec![], vec![cmd("run", global(), vec![pos(Values::Scenes)], vec![])])]);
+        let store = store();
+        let room = |n: &str| SceneRoom { uuid: "RINCON_A".into(), room: n.into(), volume: None };
+        let scenes = ["Dinner", "Breakfast"].map(|n| Scene { name: n.into(), rooms: vec![room("Kitchen")], profile: None, favourite: None });
+        store.save_scenes(&scenes).unwrap();
+        assert_eq!(candidates(&root, &store, &words("sonostune scene run"), ""), ["Breakfast", "Dinner"]);
+        assert_eq!(candidates(&root, &store, &words("sonostune scene run"), "d"), ["Dinner"]);
+        store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(candidates(&root, &store, &words("sonostune scene run"), "").is_empty());
     }
 
     #[test]

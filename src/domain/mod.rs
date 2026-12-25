@@ -35,6 +35,7 @@ pub mod profile;
 pub mod qr;
 pub mod release;
 pub mod rooms;
+pub mod scene;
 pub mod session;
 pub mod setting;
 pub mod share;

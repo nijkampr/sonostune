@@ -290,5 +290,31 @@ fn shuffle_repeat_and_crossfade_show_and_change_in_the_demo() {
     // a word it does not know says what to type, and nothing changes
     let o = home.run(&["shuffle", "sideways"]);
     assert!(!o.status.success() && err(&o).contains("Type on or off"), "{} {}", out(&o), err(&o));
+}
+
+#[test]
+fn scenes_work_in_the_demo_on_the_made_up_room_and_leave_nothing_behind() {
+    let home = Home::new("scenes");
+    let o = home.run(&["scene", "list"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("Evening"), "{}", out(&o));
+    let o = home.run(&["scene", "run", "Evening", "--dry-run"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("goes to volume 20"), "{}", out(&o));
+    let o = home.run(&["scene", "run", "Evening"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("Scene Evening is on"), "{}", out(&o));
+    // a later `undo` is a new run of the demo and has nothing to take back, so the answer does not offer it as a way back
+    assert!(out(&o).contains("nothing to take back later") && !out(&o).contains("To take it back"), "{}", out(&o));
+    let o = home.run(&["--json", "scene", "run", "Evening"]);
+    let v: serde_json::Value = serde_json::from_str(out(&o).trim()).unwrap();
+    assert_eq!((v["demo"].clone(), v["ok"].clone(), v["undoable"].clone()), (true.into(), true.into(), false.into()), "{v}");
+    let o = home.run(&["undo"]);
+    assert_ne!(o.status.code(), Some(0), "{}", out(&o));
+    assert!(err(&o).contains("nothing to undo yet") || out(&o).contains("nothing to undo"), "{} {}", err(&o), out(&o));
+    let o = home.run(&["scene", "save", "Mine"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let o = home.run(&["scene", "remove", "Evening", "--yes"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     assert!(home.untouched());
 }

@@ -65,6 +65,7 @@
 - **A fixed volume, one card for what plays and the sound quality.** The window knows a room whose volume is fixed, shows one card for what plays and says what the speaker told us about the file. Spotify shows its art and says Spotify.
 - **The window caught up with the command line.** Say and announce, the blind test, the sub helper, the seat map, the soft alarm, the sleep fade and the rule ceiling are all in the window now.
 - **An Android test build.** It finds speakers, shows a lock screen player, has a widget and a tile, runs clock rules, has screens for favourites, the sleep timer, alarms and the queue, applies profiles from the app icon and from NFC tags, takes shared audio and measures with the phone's microphone ([#35](https://github.com/nijkampr/sonostune/issues/35), [#38](https://github.com/nijkampr/sonostune/issues/38), [#39](https://github.com/nijkampr/sonostune/issues/39), [#40](https://github.com/nijkampr/sonostune/issues/40), [#41](https://github.com/nijkampr/sonostune/issues/41), [#43](https://github.com/nijkampr/sonostune/issues/43), [#88](https://github.com/nijkampr/sonostune/issues/88), [#89](https://github.com/nijkampr/sonostune/issues/89), [#145](https://github.com/nijkampr/sonostune/issues/145)). There is no phone app to install yet.
+- **Scenes.** One name for rooms that play together, their volumes, a sound profile and a favourite: `scene save`, `run`, `show`, `remove`, and `undo` puts the groups, volumes and sound back. Not tried on a real speaker yet, and not in a backup. See [Scenes](scenes.md).
 
 **Next**
 

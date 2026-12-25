@@ -129,11 +129,11 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             print!("{}", export_qr_text(&text, &code, &name, &paint))
         }
         Cmd::Profile(ProfileCmd::Import { text, name }) => println!("{}", share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
-        Cmd::Profile(ProfileCmd::Undo) => println!("{}", control::undo(&speaker(room)?, &store)?),
+        Cmd::Profile(ProfileCmd::Undo) => println!("{}", undo_cmd(room, &store)?),
         Cmd::Profile(ProfileCmd::Blind { setting, values, rounds, keep }) => {
             blind_cmd(room, &store, &setting, &values, rounds, keep, false)?;
         }
-        Cmd::Profile(ProfileCmd::Backup { file }) => println!("{}", back_up(room, file)?),
+        Cmd::Profile(ProfileCmd::Backup { file }) => println!("{}", back_up(room, file, &store)?),
         Cmd::Profile(ProfileCmd::Restore { file, yes }) => println!("{}", restore(room, file, yes, false)?),
 
         #[cfg(feature = "measure")]
@@ -239,6 +239,16 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Record), .. }) => history_record(room)?,
         Cmd::More(MoreCmd::History { cmd, words, limit }) => history_cmd(&store, cmd.unwrap_or(HistoryCmd::Show { words, limit }))?,
+        Cmd::More(MoreCmd::Scene { cmd }) => match cmd.unwrap_or(SceneCmd::List) {
+            SceneCmd::Save { name, profile, sound, favourite } => println!("{}", scene_save(room, &store, &name, &crate::app::scene::Keep { profile, sound, favourite })?),
+            SceneCmd::List => println!("{}", scene_list(&store)?),
+            SceneCmd::Show { name } => println!("{}", crate::app::scene::show(&store, &name)?),
+            SceneCmd::Run { name, dry_run, anyway, yes } => match scene_run(room, &store, &name, dry_run, anyway, yes)? {
+                crate::app::scene::Outcome::Plan(text) => println!("{text}"),
+                crate::app::scene::Outcome::Ran(report) => println!("{}", crate::app::scene::finish(&report)?),
+            },
+            SceneCmd::Remove { name, yes } => println!("{}", remove_scene_from(&store, &name, yes, false, std::io::stdin().is_terminal(), &mut std::io::stdin().lock())?),
+        },
         Cmd::More(MoreCmd::Auto { cmd }) => match cmd {
             Some(AutoCmd::Add { rule }) => println!("{}", auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
             Some(AutoCmd::Remove { number }) => println!("{}", auto::remove(&store, &number)?),

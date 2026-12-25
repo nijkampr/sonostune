@@ -90,6 +90,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
         &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["remove", "mine", "--yes"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
         &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["shuffle"], &["shuffle", "on"], &["repeat", "one"], &["repeat"], &["crossfade", "off"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
+        &["scene"], &["scene", "list"], &["scene", "ls"], &["scene", "show", "Dinner"], &["scene", "save", "Dinner"], &["scene", "save", "Dinner", "--sound", "--favourite", "Jazz"], &["scene", "save", "Dinner", "--profile", "Music"], &["scene", "run", "Dinner"], &["scene", "run", "Dinner", "--dry-run", "--anyway", "--yes"], &["scene", "remove", "Dinner", "--yes"],
         &["auto", "on"], &["auto", "off"], &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
         &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
         #[cfg(feature = "measure")]
@@ -852,6 +853,36 @@ fn the_list_and_json_say_which_of_the_four_have_your_own_sound() {
 }
 
 #[test]
+fn removing_a_scene_asks_first_and_json_never_asks() {
+    use crate::app::fakes::MemStore;
+    use crate::domain::scene::{Scene, SceneRoom};
+    let store = MemStore::default();
+    let made = Scene { name: "Dinner".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }], profile: None, favourite: None };
+    store.save_scenes(&[made]).unwrap();
+    let mut yes: &[u8] = b"yes\n";
+    assert_eq!(code_of(&*remove_scene_from(&store, "Dinner", false, true, true, &mut yes).unwrap_err()), Code::NeedsYes);
+    assert_eq!(yes, b"yes\n", "the answer was never read");
+    let mut no: &[u8] = b"no\n";
+    assert_eq!(remove_scene_from(&store, "Dinner", false, false, true, &mut no).unwrap(), "Nothing was changed.");
+    let mut pipe: &[u8] = b"yes\n";
+    assert_eq!(code_of(&*remove_scene_from(&store, "Dinner", false, false, false, &mut pipe).unwrap_err()), Code::NeedsYes);
+    assert_eq!(store.load_scenes().unwrap().len(), 1);
+    // a scene that is not there is said before anyone is asked
+    let mut never: &[u8] = b"";
+    assert!(remove_scene_from(&store, "Breakfast", false, false, true, &mut never).unwrap_err().to_string().contains("Dinner"));
+    let mut yes: &[u8] = b"y\n";
+    remove_scene_from(&store, "Dinner", false, false, true, &mut yes).unwrap();
+    assert!(store.load_scenes().unwrap().is_empty());
+}
+
+#[test]
+fn scene_save_cannot_take_a_profile_and_sound_together() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    assert!(parse(&["scene", "save", "Dinner", "--profile", "Music", "--sound"]).is_err());
+    assert!(parse(&["scene", "run"]).is_err(), "a scene has to be named");
+}
+
+#[test]
 fn backup_and_restore_take_a_file_and_restore_takes_yes() {
     let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
     assert!(matches!(parse(&["backup"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Backup { file: None }))));
@@ -860,7 +891,7 @@ fn backup_and_restore_take_a_file_and_restore_takes_yes() {
     assert!(matches!(parse(&["restore", "a.txt", "--yes"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Restore { file: Some(_), yes: true }))));
     assert!(parse(&["backup", "--yes"]).is_err(), "a backup asks nothing");
     // a backup covers every room
-    assert!(back_up(Some("Kitchen"), None).unwrap_err().to_string().contains("--room can't be used"));
+    assert!(back_up(Some("Kitchen"), None, &crate::app::fakes::MemStore::default()).unwrap_err().to_string().contains("--room can't be used"));
     assert!(restore(Some("Kitchen"), None, true, false).unwrap_err().to_string().contains("--room can't be used"));
 }
 
@@ -1301,4 +1332,17 @@ fn shuffle_repeat_and_crossfade_parse_with_or_without_a_word() {
         };
         assert_eq!(got.as_deref(), want);
     }
+}
+
+#[test]
+fn a_backup_says_scenes_are_not_in_it_only_when_there_are_scenes() {
+    use crate::domain::scene::{Scene, SceneRoom};
+    let store = crate::app::fakes::MemStore::default();
+    assert_eq!(super::house::with_scenes_note("Saved.".into(), &store), "Saved.");
+    store.save_scenes(&[Scene { name: "Dinner".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }], profile: None, favourite: None }]).unwrap();
+    let said = super::house::with_scenes_note("Saved.".into(), &store);
+    assert!(said.starts_with("Saved.\n") && said.contains("scene is not in the backup") && said.contains("sonostune paths"), "{said}");
+    // a list that cannot be read is not a reason to say anything
+    store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(super::house::with_scenes_note("Saved.".into(), &store), "Saved.");
 }

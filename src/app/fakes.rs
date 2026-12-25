@@ -82,6 +82,8 @@ pub struct FakeSpeaker {
     fail_group_change: AtomicBool,
     /// Only joining fails; leaving works.
     fail_join: AtomicBool,
+    /// Kinds of call ('volume', 'write', 'join', 'leave') that make their change and then answer with an error, like a time-out.
+    late_errors: Mutex<Vec<String>>,
     fail_leave_room: AtomicBool,
     /// Handing the lead over fails.
     fail_hand_over: AtomicBool,
@@ -282,6 +284,10 @@ impl FakeSpeaker {
         self.edit(|s| s.transport = "STOPPED".into());
         self
     }
+    /// Nothing plays any more (for a speaker that is already shared).
+    pub fn stop_playing(&self) {
+        self.edit(|s| s.transport = "STOPPED".into());
+    }
     /// What the speaker's description says its model is.
     pub fn with_model(self, model: &str) -> Self {
         self.edit(|s| s.model = model.into());
@@ -354,6 +360,7 @@ impl FakeSpeaker {
             changes: Mutex::new(Vec::new()),
             fail_group_change: AtomicBool::new(false),
             fail_join: AtomicBool::new(false),
+            late_errors: Mutex::new(Vec::new()),
             fail_leave_room: AtomicBool::new(false),
             fail_hand_over: AtomicBool::new(false),
             ignore_hand_over: AtomicBool::new(false),
@@ -693,6 +700,10 @@ impl FakeSpeaker {
     pub fn fail_volume_of(&self, uuid: &str) {
         self.fail_room_volume.lock().unwrap().push(uuid.into());
     }
+    /// Setting the volume of this room works again.
+    pub fn heal_volume_of(&self, uuid: &str) {
+        self.fail_room_volume.lock().unwrap().retain(|u| u != uuid);
+    }
     /// The group volume calls fail.
     pub fn fail_group_volume(&self, on: bool) {
         self.fail_group_volume.store(on, Ordering::SeqCst)
@@ -739,6 +750,22 @@ impl FakeSpeaker {
         self.fail_group_change.store(on, Ordering::SeqCst)
     }
     /// Joining fails (this room and the rooms it joins for), leaving works.
+    /// Every call of this kind ('volume', 'write', 'join' or 'leave') makes its change and then answers with an error.
+    pub fn error_after_landing(&self, kind: &str) {
+        self.late_errors.lock().unwrap().push(kind.into());
+    }
+    /// The speaker answers properly again.
+    pub fn answer_again(&self) {
+        self.late_errors.lock().unwrap().clear();
+    }
+    /// Make the call of this kind for real, then answer with an error.
+    fn landing_then_error(&self, kind: &str, call: impl FnOnce() -> R<()>) -> Option<R<()>> {
+        let at = self.late_errors.lock().unwrap().iter().position(|x| x == kind)?;
+        let took = self.late_errors.lock().unwrap().remove(at);
+        let done = call();
+        self.late_errors.lock().unwrap().push(took);
+        Some(done.and_then(|()| Err("the speaker did not answer in time".into())))
+    }
     pub fn fail_join(&self, on: bool) {
         self.fail_join.store(on, Ordering::SeqCst)
     }
@@ -1164,6 +1191,9 @@ impl Speaker for FakeSpeaker {
         Ok(st)
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        if let Some(r) = self.landing_then_error("write", || self.write(setting, value)) {
+            return r;
+        }
         if let Some(f) = self.on_write.lock().unwrap().as_ref() {
             f();
         }
@@ -1521,6 +1551,9 @@ impl Speaker for FakeSpeaker {
         Some(if room.uuid == self.player.uuid { self.state.lock().unwrap().caps.fixed_volume } else { self.fixed_rooms.lock().unwrap().contains(&room.uuid) })
     }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        if let Some(r) = self.landing_then_error("volume", || self.set_room_volume(room, volume)) {
+            return r;
+        }
         self.reached.lock().unwrap().push(format!("set_room_volume {}", room.address));
         let _running = self.running();
         self.check_upnp()?;
@@ -1627,6 +1660,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        if let Some(r) = self.landing_then_error("join", || self.join_room(room, coordinator_uuid)) {
+            return r;
+        }
         self.reached.lock().unwrap().push(format!("join_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
@@ -1649,6 +1685,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn leave_room(&self, room: &Player) -> R<()> {
+        if let Some(r) = self.landing_then_error("leave", || self.leave_room(room)) {
+            return r;
+        }
         self.reached.lock().unwrap().push(format!("leave_room {}", room.address));
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_leave_room.load(Ordering::SeqCst) {
             return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
@@ -2003,6 +2042,17 @@ pub struct MemStore {
     pub fail_soft_loads: AtomicBool,
     /// Keeping the soft alarms fails while this is set (no settings folder).
     pub fail_soft_saves: AtomicBool,
+    scenes: Mutex<Vec<crate::domain::scene::Scene>>,
+    scene_undo: Mutex<Option<crate::domain::scene::Step>>,
+    /// Reading the scenes fails while this is set.
+    pub fail_scene_loads: AtomicBool,
+    /// Keeping the scenes fails while this is set.
+    pub fail_scene_saves: AtomicBool,
+    /// Keeping the step that undoes a scene fails while this is set.
+    pub fail_scene_undo_saves: AtomicBool,
+    /// Keeping the step that undoes a scene fails from this save on (1 is the first save), and 0 never.
+    pub fail_scene_undo_saves_from: std::sync::atomic::AtomicUsize,
+    scene_undo_saves: std::sync::atomic::AtomicUsize,
     ceilings: Mutex<Vec<crate::domain::ceiling::Ceiling>>,
     /// Reading the ceilings fails while this is set.
     pub fail_ceiling_loads: AtomicBool,
@@ -2455,6 +2505,34 @@ impl Store for MemStore {
         }
         *self.paused.lock().unwrap() = list.to_vec();
         Ok(())
+    }
+    fn load_scenes(&self) -> R<Vec<crate::domain::scene::Scene>> {
+        if self.fail_scene_loads.load(Ordering::SeqCst) {
+            return Err("can't read scenes.txt".into());
+        }
+        Ok(self.scenes.lock().unwrap().clone())
+    }
+    fn save_scenes(&self, list: &[crate::domain::scene::Scene]) -> R<()> {
+        if self.fail_scene_saves.load(Ordering::SeqCst) {
+            return Err("can't save scenes.txt".into());
+        }
+        *self.scenes.lock().unwrap() = list.to_vec();
+        Ok(())
+    }
+    fn load_scene_undo(&self) -> R<Option<crate::domain::scene::Step>> {
+        Ok(self.scene_undo.lock().unwrap().clone())
+    }
+    fn save_scene_undo(&self, step: &crate::domain::scene::Step) -> R<()> {
+        let nth = self.scene_undo_saves.fetch_add(1, Ordering::SeqCst) + 1;
+        let from = self.fail_scene_undo_saves_from.load(Ordering::SeqCst);
+        if self.fail_scene_undo_saves.load(Ordering::SeqCst) || (from > 0 && nth >= from) {
+            return Err("can't save scene-undo".into());
+        }
+        *self.scene_undo.lock().unwrap() = Some(step.clone());
+        Ok(())
+    }
+    fn clear_scene_undo(&self) {
+        *self.scene_undo.lock().unwrap() = None;
     }
     fn load_ceilings(&self) -> R<Vec<crate::domain::ceiling::Ceiling>> {
         if self.fail_ceiling_loads.load(Ordering::SeqCst) {
@@ -2977,6 +3055,24 @@ impl Speaker for Arc<FakeSpeaker> {
     fn play_modes(&self) -> R<crate::domain::playmode::Modes> { (**self).play_modes() }
     fn set_play_mode(&self, m: &crate::domain::playmode::Mode) -> R<()> { (**self).set_play_mode(m) }
     fn set_crossfade(&self, on: bool) -> R<()> { (**self).set_crossfade(on) }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> { (**self).browse(id, start, count) }
+    fn play_media(&self, item: &Media) -> R<()> { (**self).play_media(item) }
+}
+
+impl QueueSpeaker for Arc<FakeSpeaker> {
+    fn queue_size(&self) -> R<usize> { (**self).queue_size() }
+    fn clear_queue(&self) -> R<()> { (**self).clear_queue() }
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> { (**self).add_to_queue(items) }
+    fn add_item_to_queue(&self, item: &Media) -> R<()> { (**self).add_item_to_queue(item) }
+    fn play_queue(&self) -> R<()> { (**self).play_queue() }
+    fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> { (**self).read_queue(start, count) }
+    fn current_track(&self) -> R<Option<usize>> { (**self).current_track() }
+    fn remove_tracks(&self, first: usize, count: usize, update_id: u64) -> R<()> { (**self).remove_tracks(first, count, update_id) }
+    fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()> { (**self).move_tracks(first, count, before, update_id) }
+    fn play_track(&self, number: usize) -> R<()> { (**self).play_track(number) }
+    fn queue_to_track(&self, number: usize) -> R<()> { (**self).queue_to_track(number) }
+    fn save_queue(&self, name: &str) -> R<()> { (**self).save_queue(name) }
+    fn add_media_to_queue(&self, items: &[Media]) -> R<()> { (**self).add_media_to_queue(items) }
 }
 
 /// A voice that says into a small file, and remembers what it was asked to say.

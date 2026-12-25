@@ -73,6 +73,54 @@ pub(super) enum AutoCmd {
 }
 
 #[derive(Subcommand)]
+pub(super) enum SceneCmd {
+    /// Save the rooms as they are now (the group of this room and each volume) under a name. A scene with that name is replaced
+    Save {
+        /// What to call it, for example Dinner
+        name: String,
+        /// Also apply this profile to each room (built in or one you saved)
+        #[arg(long, value_name = "PROFILE", conflicts_with = "sound")]
+        profile: Option<String>,
+        /// Also keep this room's sound as a new profile with the scene's name, and apply it to each room
+        #[arg(long)]
+        sound: bool,
+        /// Also start this favourite, by title or number, after the rooms play together
+        #[arg(long, value_name = "FAVOURITE")]
+        favourite: Option<String>,
+    },
+    /// List the scenes
+    #[command(alias = "ls")]
+    List,
+    /// Show what a scene holds
+    Show {
+        #[arg(value_name = "SCENE")]
+        name: String,
+    },
+    /// Run a scene: group the rooms, set the volumes and the sound, then start the favourite. "undo" puts the groups, volumes and sound back
+    Run {
+        #[arg(value_name = "SCENE")]
+        name: String,
+        /// Only say what it would do
+        #[arg(long)]
+        dry_run: bool,
+        /// Take a room along that shows the TV (it loses the TV sound while it is grouped)
+        #[arg(long)]
+        anyway: bool,
+        /// Start a favourite even when it replaces the queue
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Remove a scene. It asks first
+    Remove {
+        #[arg(value_name = "SCENE")]
+        name: String,
+        /// Remove it without asking, for scripts
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub(super) enum ServiceCmd {
     /// Start sonostune at every sign-in and now, without a window: it keeps the rules, volume ceilings and soft alarms going, and the history when it is on
     Install,
@@ -609,6 +657,12 @@ pub(super) enum MoreCmd {
     Service {
         #[command(subcommand)]
         cmd: Option<ServiceCmd>,
+    },
+
+    /// Scenes: one name for rooms that play together, their volumes, a sound profile and a favourite. Alone, it lists them
+    Scene {
+        #[command(subcommand)]
+        cmd: Option<SceneCmd>,
     },
 
     /// Switch profiles by themselves while this runs, following your rules. Ctrl-C ends it and puts the sound back.
