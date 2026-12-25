@@ -1079,7 +1079,22 @@ fn favourites_and_playlists_parse_and_play_takes_one_thing_at_a_time() {
     assert!(p(&["play", "song.flac", "--favourite", "1"]).is_err());
     assert!(p(&["play", "--favourite", "1", "--playlist", "2"]).is_err());
     assert!(p(&["play", "--favourite", "1", "--shuffle"]).is_err());
-    assert!(p(&["play", "--favourite", "1", "--queue"]).is_err() && p(&["play", "--playlist", "1", "--add"]).is_err());
+    assert!(p(&["play", "--favourite", "1", "--queue"]).is_err());
+}
+
+#[test]
+fn a_favourite_or_playlist_can_be_added_or_put_next_but_not_both_or_with_what_does_not_fit() {
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    assert!(matches!(p(&["play", "--favourite", "2", "--add"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { favourite: Some(_), add: true, next: false, .. }))));
+    assert!(matches!(p(&["play", "--playlist", "Friday", "--next"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { playlist: Some(_), add: false, next: true, .. }))));
+    assert!(p(&["play", "--favourite", "1", "--add", "--next"]).is_err(), "the end or next, not both");
+    assert!(p(&["play", "--favourite", "1", "--next", "--queue"]).is_err());
+    assert!(p(&["play", "--favourite", "1", "--next", "--yes"]).is_err(), "nothing is replaced, so nothing is confirmed");
+    assert!(p(&["play", "--favourite", "1", "--next", "--shuffle"]).is_err());
+    assert!(p(&["play", "--favourite", "1", "--add", "--queue"]).is_err());
+    assert_eq!(super::library_cmd::queue_place(true, false), Some(crate::app::favourites::Place::End));
+    assert_eq!(super::library_cmd::queue_place(false, true), Some(crate::app::favourites::Place::Next));
+    assert_eq!(super::library_cmd::queue_place(false, false), None);
 }
 
 #[test]

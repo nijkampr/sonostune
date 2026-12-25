@@ -392,6 +392,16 @@ fn add_media_action(items: &[Media]) -> (&'static str, String) {
     enqueue(&pairs)
 }
 
+/// The request that puts one address in the queue so that its first track is number `at` (counted from 1); 0 is the end.
+/// `EnqueueAsNext` stays 0: the place is given as a number, so nothing depends on what the speaker thinks is next.
+fn add_item_args(item: &Media, at: usize) -> String {
+    format!(
+        "<InstanceID>0</InstanceID><EnqueuedURI>{}</EnqueuedURI><EnqueuedURIMetaData>{}</EnqueuedURIMetaData><DesiredFirstTrackNumberEnqueued>{at}</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+        escape(&item.uri),
+        escape(&item.meta)
+    )
+}
+
 /// One (address, description) pair goes in on its own, several as one list.
 fn enqueue(pairs: &[(String, String)]) -> (&'static str, String) {
     if let [(uri, meta)] = pairs {
@@ -488,12 +498,11 @@ impl QueueSpeaker for UpnpSpeaker {
     }
 
     fn add_item_to_queue(&self, item: &Media) -> R<()> {
-        let args = format!(
-            "<InstanceID>0</InstanceID><EnqueuedURI>{}</EnqueuedURI><EnqueuedURIMetaData>{}</EnqueuedURIMetaData><DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
-            escape(&item.uri),
-            escape(&item.meta)
-        );
-        self.call(AVT, "AddURIToQueue", &args).map(|_| ()).map_err(library::plain_play)
+        self.insert_item_in_queue(item, 0)
+    }
+
+    fn insert_item_in_queue(&self, item: &Media, at: usize) -> R<()> {
+        self.call(AVT, "AddURIToQueue", &add_item_args(item, at)).map(|_| ()).map_err(library::plain_play)
     }
 
     fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> {
@@ -972,6 +981,19 @@ mod tests {
         assert!(meta.contains("audio/flac"));
         assert_eq!(tag(&args, "EnqueueAsNext").as_deref(), Some("0"));
         assert_eq!(tag(&args, "DesiredFirstTrackNumberEnqueued").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn a_favourite_goes_in_at_a_number_with_its_description_as_listed_and_never_as_next() {
+        let item = Media { uri: "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a1?sid=9".into(), meta: "<DIDL-Lite><container id=\"p&q\"/></DIDL-Lite>".into() };
+        let end = add_item_args(&item, 0);
+        assert_eq!(tag(&end, "DesiredFirstTrackNumberEnqueued").as_deref(), Some("0"), "0 is the end of the queue");
+        let at = add_item_args(&item, 6);
+        assert_eq!(tag(&at, "DesiredFirstTrackNumberEnqueued").as_deref(), Some("6"));
+        assert_eq!(tag(&at, "EnqueueAsNext").as_deref(), Some("0"), "the place is a number, not the speaker's idea of next");
+        assert_eq!(tag(&at, "EnqueuedURI").as_deref(), Some(item.uri.as_str()));
+        assert!(!at.contains("<DIDL-Lite"), "the description is escaped text: {at}");
+        assert_eq!(tag(&at, "EnqueuedURIMetaData").as_deref(), Some(item.meta.as_str()));
     }
 
     #[test]

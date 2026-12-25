@@ -220,9 +220,41 @@ pub(super) fn nothing_changed() {
     println!("{}", msg!("cli-nothing-changed"));
 }
 
+/// Which place in the queue `--add` and `--next` ask for. None: neither, so the favourite is played.
+pub(super) fn queue_place(add: bool, next: bool) -> Option<favourites::Place> {
+    match (add, next) {
+        (_, true) => Some(favourites::Place::Next),
+        (true, false) => Some(favourites::Place::End),
+        (false, false) => None,
+    }
+}
+
+/// Put a favourite or a Sonos playlist in the queue of the room that leads the group of `picked` (the room itself when it
+/// leads or plays alone), and say so. The text is what the command prints: the note about the leader, then what was added.
+#[doc(hidden)]
+pub fn add_to_queue(net: &dyn Network, picked: UpnpSpeaker, favourite: bool, query: &str, place: favourites::Place) -> R<String> {
+    let (lead_sp, lead) = leading(net, picked)?;
+    let (noun, list) = if favourite { ("favourite", favourites::favourites(&lead_sp)?) } else { ("playlist", favourites::playlists(&lead_sp)?) };
+    let entry = library::pick(&list, noun, query)?;
+    let added = favourites::add(&lead_sp, entry, place)?.words();
+    Ok(match lead.queue() {
+        Some(note) => format!("{note}\n{added}"),
+        None => added,
+    })
+}
+
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
-/// queue holds songs, ask first, the same way `play --queue` does.
-pub(super) fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> R<()> {
+/// queue holds songs, ask first, the same way `play --queue` does. With a `place` it is added to
+/// the queue instead and what plays carries on: nothing is replaced, so nothing is asked.
+pub(super) fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool, place: Option<favourites::Place>) -> R<()> {
+    // checked before the speaker is asked anything
+    if place.is_some() && yes {
+        return Err(msg!("cli-add-no-yes").into());
+    }
+    if let Some(place) = place {
+        println!("{}", add_to_queue(&UpnpNetwork, speaker(room)?, favourite, query, place)?);
+        return Ok(());
+    }
     let (sp, lead) = playing_speaker(room)?;
     let (noun, list) = if favourite { ("favourite", favourites::favourites(&sp)?) } else { ("playlist", favourites::playlists(&sp)?) };
     let entry = library::pick(&list, noun, query)?;

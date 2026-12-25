@@ -4,7 +4,16 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
-### Restoring a backup, a few leftovers
+### A favourite or a playlist in the queue, without stopping the music
+
+- **`play --favourite 2 --add` puts it at the end of the queue.** `--next` puts it right after the track that plays now. Both also work with `--playlist`. What plays carries on, nothing in the queue is replaced or emptied, and nobody is asked. The answer says what went in, how many tracks, and which numbers they got, and that nothing was started or stopped.
+- **When no track is next, it goes to the end and says so.** If the speaker plays radio or the TV, `--next` puts the list at the end and says it won't play until you play the queue. With shuffle on, it goes right after the playing track in queue order, and the answer says it may not come next.
+- **A radio station, a line-in or the TV can't wait in the queue.** `--add` and `--next` say so and name what to do (leave the flag out), and nothing is changed. A room that plays together with another room has no queue of its own: the tracks go into the queue of the room that leads the group (the command says so first), and the other room's queue is left alone.
+- **If the speaker fails halfway or the answer is lost,** sonostune counts the queue again and says what it knows: nothing went in (try again), some tracks went in, or it can't tell. Look at the queue before you try again, so nothing is added twice.
+- **In the window and on the phone, a playlist, an album or a song has a quiet word beside Play:** **queue**. A tap on it opens **play next** and **add to the queue** under that favourite, a second tap closes them, and only one favourite is open at a time. The list is as long as it was. A tap on **play** does what it did, and a radio station has no queue word. While one add is on its way the actions are dimmed, so a double tap adds once. The row closes when the speaker has answered; when the add failed it stays open for another try.
+- **Not tried on a real speaker yet.** The requests are tested against fake answers only. How a streaming service's list shows in the queue count is not known.
+
+### Restoring a backup
 
 - **A restore that stops after it added an alarm the speaker gave no number for** no longer asks the speaker to remove "nothing". It looks in the alarm list for the one new alarm that is exactly what it wrote and removes that one. When it can't be sure which one it is, it leaves it and says so: which alarm, and that you remove it in the Sonos app or with `sonostune alarm remove <number>`.
 - **A scene you delete after the preview is not brought back by the yes.** The restore stops and says the scene was deleted, as it already does for a scene you saved or changed.

@@ -313,6 +313,9 @@ pub trait QueueSpeaker: Speaker {
     /// Put one address at the end of the queue with the metadata it came with
     /// (a favourite's playlist or album, listed by the speaker itself).
     fn add_item_to_queue(&self, item: &Media) -> R<()>;
+    /// Put one address in the queue with its metadata, so that its tracks start at place `at` (counted from 1) and the tracks
+    /// from there on move down. 0 puts it at the end. Nothing that plays is touched. A list may open into many tracks.
+    fn insert_item_in_queue(&self, item: &Media, at: usize) -> R<()>;
     /// Switch the speaker to its queue, from the first track, and play.
     fn play_queue(&self) -> R<()>;
     /// `count` tracks of the queue from track `start` (counted from 1), asked

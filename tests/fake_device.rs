@@ -2818,6 +2818,52 @@ fn a_playlist_in_a_room_that_follows_another_is_refused_and_the_queue_is_left() 
 }
 
 #[test]
+fn a_playlist_added_next_is_sent_with_the_number_after_the_playing_track_and_nothing_else_changes() {
+    use sonostune::app::favourites::{add, Place};
+    let fake = stocked();
+    let sp = fake.speaker();
+    fake.set("QueueSize", "5");
+    fake.set("MediaURI", "x-rincon-queue:RINCON_FAKE01400#0");
+    fake.set("Track", "2");
+    fake.set("TransportState", "PLAYING");
+    fake.set("PlayMode", "SHUFFLE_NOREPEAT");
+    let list = favourites::favourites(&sp).unwrap();
+    let a = add(&sp, &list[1], Place::Next).unwrap();
+    let sent = fake.get("last:AddURIToQueue");
+    assert_eq!(inner(&sent, "EnqueuedURI").map(|u| unescape(&u)).as_deref(), Some(SPOTIFY));
+    assert_eq!(inner(&sent, "EnqueuedURIMetaData").map(|m| unescape(&m)).as_deref(), Some(list[1].meta.as_str()));
+    assert!(sent.contains("<DesiredFirstTrackNumberEnqueued>3</DesiredFirstTrackNumberEnqueued>") && sent.contains("<EnqueueAsNext>0</EnqueueAsNext>"), "{sent}");
+    assert_eq!(a.numbers, Some((3, 3)));
+    assert!(a.shuffled);
+    assert_eq!(fake.get("cleared"), "", "the queue is never emptied");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(fake.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0", "the speaker was not switched to anything");
+    assert_eq!(fake.get("PlayMode"), "SHUFFLE_NOREPEAT", "the play mode is as it was");
+    assert_eq!(fake.get("last:SetAVTransportURI"), "");
+    assert_eq!(fake.get("QueueSize"), "6");
+}
+
+#[test]
+fn a_playlist_added_at_the_end_is_sent_as_the_end_and_a_radio_station_is_never_sent() {
+    use sonostune::app::favourites::{add, Place};
+    let fake = stocked();
+    let sp = fake.speaker();
+    fake.set("QueueSize", "4");
+    let list = favourites::favourites(&sp).unwrap();
+    let e = add(&sp, &list[0], Place::End).unwrap_err().to_string();
+    assert!(e.contains("Radio 2") && e.contains("can't wait in the queue"), "{e}");
+    assert_eq!(fake.get("last:AddURIToQueue"), "", "nothing was sent for a station");
+    let a = add(&sp, &list[1], Place::End).unwrap();
+    assert!(fake.get("last:AddURIToQueue").contains("<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>"));
+    assert_eq!(a.numbers, Some((5, 5)));
+    // a refusal leaves the queue as it was, and says so
+    fake.set("refuse:AddURIToQueue", "1");
+    let e = add(&sp, &list[1], Place::End).unwrap_err().to_string();
+    assert!(e.contains("The queue is as it was") && e.contains(&sonostune::adapters::upnp::library::cant_play()), "{e}");
+    assert_eq!(fake.get("QueueSize"), "5");
+}
+
+#[test]
 fn a_refusal_says_what_to_do_and_a_dead_speaker_is_not_a_refusal() {
     let fake = stocked();
     let sp = fake.speaker();
@@ -3522,6 +3568,22 @@ mod group_leader {
         let (sp, lead) = leading(&rooms, f.speaker()).unwrap();
         assert_eq!((sp.player().room.as_str(), lead.playing("x").as_deref()), ("Fake Room", Some("Playing x in Fake Room and Kitchen.")), "leading a group: the whole group plays");
         assert_eq!(lead.queue(), None);
+    }
+
+    #[test]
+    fn a_favourite_added_from_a_room_that_follows_another_goes_to_the_leaders_queue_and_the_member_is_only_asked() {
+        use sonostune::app::favourites::Place;
+        let (member, kitchen, rooms) = grouped(stocked());
+        kitchen.set("QueueSize", "4");
+        member.set("QueueSize", "7");
+        let said = sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "2", Place::End).unwrap();
+        assert!(said.starts_with("Using Kitchen's queue, because Fake Room plays together with Kitchen.\n"), "{said}");
+        let sent = kitchen.get("last:AddURIToQueue");
+        assert_eq!(inner(&sent, "EnqueuedURI").map(|u| unescape(&u)).as_deref(), Some(SPOTIFY), "{sent}");
+        assert_eq!(member.get("last:AddURIToQueue"), "", "nothing was added to the member's own queue");
+        only_asked(&member);
+        // a favourite that is not there is refused before anything is added
+        assert!(sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "nothing like it", Place::End).is_err());
     }
 
     #[test]

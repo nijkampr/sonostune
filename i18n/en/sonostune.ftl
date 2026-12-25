@@ -1646,6 +1646,41 @@ play-no-file = can't find the file { $file }. Check the spelling, or drag the fi
 favourite-queue-emptied = The queue in { $room } was emptied, but "{ $title }" didn't go in: { $why } Play it again to fill the queue.
 favourite-wont-start = "{ $title }" is in the queue in { $room }, but it wouldn't start: { $why } Check the speaker is on, then play it again.
 
+# Adding a favourite or a Sonos playlist to the queue (src/app/favourites.rs). { $title } is the name of the favourite. { $flag } is a command flag: keep it exactly as it is.
+favourite-cant-queue = "{ $title }" is one stream (a radio station, a line-in or the TV, say), and a stream can't wait in the queue. Nothing was changed. Play it now instead: leave out { $flag }.
+# { $room } is a room name. { $why } is the reason from the computer.
+favourite-cant-see-playing = Couldn't see what plays in { $room }: { $why }. Nothing was added. Check the speaker is on and on the same network, then try again.
+# { $place } is the fixed key next (right after the track that plays now) or end. { $count } is a whole number of tracks. { $first } and { $last } are track numbers in the queue.
+favourite-added = Added "{ $title }" to { $place ->
+    [next] the queue in { $room }, right after the track that plays now
+   *[end] the end of the queue in { $room }
+  }: { $count ->
+    [one] track number { $first }
+   *[other] { $count } tracks, numbers { $first } to { $last }
+  }. Nothing was started or stopped.
+# The same when the queue could not be counted again afterwards. { $place } is the fixed key next or end.
+favourite-added-uncounted = Added "{ $title }" to { $place ->
+    [next] the queue in { $room }, right after the track that plays now
+   *[end] the end of the queue in { $room }
+  }. The speaker didn't say how many tracks that is. Nothing was started or stopped.
+# Said after favourite-added when "play next" was asked and { $room } isn't playing from its queue.
+favourite-added-not-playing = { $room } isn't playing from its queue (radio or the TV, say), so no track is next. It went to the end and won't play until you play the queue.
+# Said after favourite-added when shuffle is on.
+favourite-added-shuffled = Shuffle is on, so the queue isn't played in order and these tracks may not come right after this one.
+# { $why } is a whole sentence about what went wrong.
+favourite-add-nothing = "{ $title }" didn't go into the queue in { $room }: { $why } The queue is as it was, so you can try again.
+# { $count } is a whole number of tracks that did come in.
+favourite-add-some = "{ $title }" may have gone into the queue in { $room } only in part ({ $count ->
+    [one] { $count } track came in
+   *[other] { $count } tracks came in
+  }): { $why } Look at the queue before you try again, so it isn't added twice.
+favourite-add-unsure = Can't tell if "{ $title }" went into the queue in { $room }: { $why } Look at the queue before you try again, so it isn't added twice.
+# { $count } is the whole number of tracks the queue holds now.
+favourite-add-unseen = The speaker said yes, but the queue in { $room } still holds { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  }, so "{ $title }" may not have gone in. A list from a music service can take a moment to show. Look at the queue before you try again, so it isn't added twice.
+
 # A number of tracks. { $count } is a whole number.
 track-count = { $count ->
     [one] { $count } track
@@ -3046,6 +3081,8 @@ cli-timing-queue = --timing only works with one song played on its own. Drop --t
 
 # Options are kept as they are.
 cli-yes-needs = --yes goes with --queue, --favourite or --playlist, to replace the queue without asking. Add one of those, or drop --yes.
+# --next is an option, keep it as it is. { $example } is a command to type, keep it exactly. { $add } is an option.
+cli-next-needs = { $flag } goes with --favourite or --playlist, to put one of them right after the track that plays now. For example: { $example }. For a file or a folder, { $add } puts it at the end of the queue.
 
 # Options are kept as they are.
 cli-timing-one = --timing only works with one song. Drop --timing, or give a single file.
@@ -5784,6 +5821,25 @@ window-phone-favourites-none = No favourites yet. Add some in the Sonos app, the
 # What a screen reader hears for the Play beside a favourite. { $title } is the name of the favourite.
 window-phone-favourite-play-about = Play { $title }
 
+# The small actions under a favourite that can wait in the queue (a playlist, an album, a song). Short: they are labels.
+window-play-next = play next
+window-add-to-queue = add to the queue
+# { $title } is the name of a favourite.
+window-play-next-tip = Puts { $title } in the queue right after the track that plays now. Nothing is started or stopped.
+window-add-to-queue-tip = Puts { $title } at the end of the queue. Nothing is started or stopped.
+# What a screen reader hears for the small actions beside a favourite. { $title } is the name of the favourite.
+window-phone-favourite-next-about = Play { $title } next, after the track that plays now
+window-phone-favourite-add-about = Add { $title } to the end of the queue
+
+# The quiet word beside Play on a favourite that can wait in the queue. It opens play next and add to the queue under the favourite. One short word.
+window-favourite-queue = queue
+# { $title } is the name of a favourite.
+window-favourite-queue-tip = Shows play next and add to the queue for { $title }.
+# What a screen reader hears for that word. { $title } is the name of the favourite.
+window-phone-favourite-queue-about = Queue options for { $title }
+# Under the open actions of a favourite while it is being put in the queue. { $title } is the name of the favourite.
+window-favourite-adding = Adding { $title } to the queue.
+
 # The name over the list of automatic rules on the phone. Short: it is a label.
 window-phone-auto-rules = rules
 
@@ -5882,7 +5938,7 @@ check-hint-network-phone = { "  * " }Is this phone on the same Wi-Fi network as 
 check-hint-address-phone = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In sonostune, choose "back" and type the address in the box under the problem.
 
 # The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
-window-phone-favourites-intro = Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs.
+window-phone-favourites-intro = Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs. Queue opens play next and add to the queue, which leave what plays alone.
 
 # The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
 window-phone-more-lost = The dimmed rows work again when the speaker is back.
