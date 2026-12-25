@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ureq::tls::{TlsConfig, TlsProvider};
 use ureq::Agent;
 
-use super::upnp::http::{body_bytes, endpoint, ip_of, status_code, PORT};
+use super::upnp::http::{body_bytes, complete, endpoint, ip_of, status_code, PORT};
 use crate::domain::now::{spotify_art_on_web, ArtAddress};
 use crate::domain::Source;
 use crate::R;
@@ -72,6 +72,10 @@ pub fn fetch(url: &str, speaker: SocketAddr, timeout: Duration, max: u64) -> R<V
         buf.extend_from_slice(&chunk[..n]);
         if buf.len() as u64 > max + 4096 {
             return Err("picture is too big".into());
+        }
+        // a speaker that keeps the connection open after a whole answer is not waited on
+        if complete(&buf) {
+            break;
         }
         if Instant::now() >= deadline {
             return Err("took too long".into());
@@ -261,6 +265,14 @@ mod tests {
         assert!(target("http://192.168.1.20:5556/x", odd).is_none());
         assert!(target("http://192.168.1.20/x", odd).is_none());
         assert!(target("http://192.168.1.20/x", at("192.168.1.20", 80)).is_some(), "a speaker that was reached on 80 may serve there");
+    }
+
+    #[test]
+    fn a_complete_answer_is_taken_even_when_the_speaker_keeps_the_connection_open() {
+        let url = serve(ok(b"pic"), Duration::from_secs(6));
+        let t = Instant::now();
+        assert_eq!(fetch(&url, own(&url), Duration::from_secs(5), MAX_BYTES).unwrap(), b"pic");
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     }
 
     #[test]

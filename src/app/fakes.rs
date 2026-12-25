@@ -188,6 +188,12 @@ pub struct FakeSpeaker {
     fail_volume_reads: AtomicBool,
     /// Setting a room's volume says yes and changes nothing.
     volume_stuck: AtomicBool,
+    /// play_url shows the address as x-rincon-mp3radio://..., like a speaker that rewrites the scheme.
+    rewrite_urls: AtomicBool,
+    /// After play_url, this many reads of the source still show the old one (a speaker slow to update).
+    lag_reads: AtomicUsize,
+    lag_left: AtomicUsize,
+    lag_media: Mutex<Media>,
 }
 
 /// A volume change that is running. It takes the speaker's delay, and counts as running until it is dropped.
@@ -398,6 +404,10 @@ impl FakeSpeaker {
             volume_panics: AtomicBool::new(false),
             fail_volume_reads: AtomicBool::new(false),
             volume_stuck: AtomicBool::new(false),
+            rewrite_urls: AtomicBool::new(false),
+            lag_reads: AtomicUsize::new(0),
+            lag_left: AtomicUsize::new(0),
+            lag_media: Mutex::new(Media::default()),
         }
     }
     /// No device answers at any address.
@@ -558,6 +568,14 @@ impl FakeSpeaker {
     /// Setting a room's volume says yes and changes nothing.
     pub fn stick_volume(&self, on: bool) {
         self.volume_stuck.store(on, Ordering::SeqCst);
+    }
+    /// play_url shows the address with another scheme (x-rincon-mp3radio://), like some speakers do.
+    pub fn rewrite_urls(&self, on: bool) {
+        self.rewrite_urls.store(on, Ordering::SeqCst);
+    }
+    /// After a play_url, the next `n` reads of the source still show the old one.
+    pub fn lag_after_play_url(&self, n: usize) {
+        self.lag_reads.store(n, Ordering::SeqCst);
     }
     pub fn fail_volume_reads(&self, on: bool) {
         self.fail_volume_reads.store(on, Ordering::SeqCst);
@@ -1106,6 +1124,9 @@ impl Speaker for FakeSpeaker {
         if self.fail_media.load(Ordering::SeqCst) {
             return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
         }
+        if self.lag_left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return Ok(self.lag_media.lock().unwrap().clone());
+        }
         Ok(self.media.lock().unwrap().clone())
     }
     fn set_media(&self, media: &Media) -> R<()> {
@@ -1126,7 +1147,10 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn play_url(&self, url: &str, title: &str) -> R<()> {
-        *self.media.lock().unwrap() = Media { uri: url.into(), meta: title.into() };
+        let uri = if self.rewrite_urls.load(Ordering::SeqCst) { url.replacen("http://", "x-rincon-mp3radio://", 1) } else { url.to_string() };
+        *self.lag_media.lock().unwrap() = self.media.lock().unwrap().clone();
+        self.lag_left.store(self.lag_reads.load(Ordering::SeqCst), Ordering::SeqCst);
+        *self.media.lock().unwrap() = Media { uri, meta: title.into() };
         self.play()
     }
     fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {

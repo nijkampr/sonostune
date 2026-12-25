@@ -615,6 +615,11 @@ impl Blind {
             }
             Stage::Asking(out) if phone => {
                 use super::phone_widgets as w;
+                // with large text the results can fill the screen and push the answers out of sight: say where they are
+                if super::phone::text_zoom_now() >= super::phone::LARGE_TEXT {
+                    ui.add(egui::Label::new(prose(msg!("window-blind-answers-below")).color(ACCENT)).wrap());
+                    ui.add_space(4.0);
+                }
                 for l in blind::reveal(out) {
                     ui.add(egui::Label::new(prose(l).color(PAPER)).wrap());
                 }
