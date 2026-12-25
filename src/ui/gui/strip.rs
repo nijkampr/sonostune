@@ -43,6 +43,8 @@ enum Job {
     Press(Action),
     /// Start the sleep timer (Some) or cancel it (None).
     Sleep(Option<Duration>),
+    /// Shuffle or repeat, from a tap on the player.
+    Mode(crate::domain::playmode::Change),
 }
 
 /// How long the fade at the end of a sleep timer lasts, when the menu asks for one. The shortest menu choice is longer.
@@ -230,6 +232,9 @@ pub struct Strip {
     /// The source the speaker refused a timer for; the button is hidden while it plays.
     sleep_refused: Option<Source>,
     msg_rx: Receiver<Result<String, String>>,
+    /// Shuffle and repeat, as the player shows them, with what a late read may and may not change.
+    modes: super::modes::View,
+    modes_rx: Receiver<(u64, Result<crate::app::playmode::Look, String>)>,
     sp: Arc<dyn Device>,
     /// A fade that is running: the way to stop it, and where it says how it ended.
     fade: Option<RunningFade>,
@@ -277,6 +282,9 @@ impl Strip {
         let (sleep_tx, sleep_rx) = channel();
         let (answer_tx, sleep_answer_rx) = channel();
         let (msg_tx, msg_rx) = channel();
+        let (modes_tx, modes_rx) = channel();
+        let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let modes = super::modes::View::new(done.clone());
         // wakes the reader at once after a button; its end also stops the reader
         let (poke_tx, poke_rx) = channel::<()>();
         live.wake_on(poke_tx.clone());
@@ -286,13 +294,23 @@ impl Strip {
         let pace = live.pace();
         let gate = super::shown::Gate::window();
         {
-            let (sp, ctx, cache) = (sp.clone(), ctx.clone(), cache.clone());
+            let (sp, ctx, cache, done) = (sp.clone(), ctx.clone(), cache.clone(), done.clone());
             thread::spawn(move || {
                 let rooms = || cache.get(Instant::now(), || super::network().find().unwrap_or_default());
                 // keeps what plays in the history while it is switched on: only the words of the track, never its address
+                let mut cadence = super::modes::Cadence::default();
                 let (store, mut recorder, room) = (super::store(), Recorder::new(), crate::domain::now::clean_text(&sp.player().room));
                 loop {
-                    let read = playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string());
+                    // what the player shows of shuffle and repeat is read with what plays, from the room that leads; a read that began before
+                    // a tap was done is not trusted (see `modes`)
+                    let stamp = done.load(Ordering::SeqCst);
+                    let led = playback::now_led(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string());
+                    // the modes are asked for less often than the rest: two more calls to the speaker each time (see `modes::Cadence`)
+                    let look = led.as_ref().ok().filter(|(n, _)| cadence.due(stamp, &Heard::of(n))).map(|(n, lead)| crate::app::playmode::look_led(&*sp, n, lead).map_err(|e| e.to_string()));
+                    let read = led.map(|(n, _)| n);
+                    if let Some(look) = look {
+                        let _ = modes_tx.send((stamp, look));
+                    }
                     let heard = read.as_ref().ok().map(Heard::of);
                     // the window comes first: keeping a line is a file write and must not hold up what is shown
                     if now_tx.send(read).is_err() {
@@ -325,6 +343,12 @@ impl Strip {
                 let rooms = || cache.get(Instant::now(), || super::network().find().unwrap_or_default());
                 while let Ok(job) = act_rx.recv() {
                     let res = match job {
+                        Job::Mode(change) => {
+                            let res = crate::app::playmode::change(&*sp, &ours_of, &rooms, &open, change).map(|d| d.said);
+                            // counted after the speaker answered, so a read that began earlier is known to be old
+                            done.fetch_add(1, Ordering::SeqCst);
+                            res
+                        }
                         Job::Press(action) => playback::act_following(&*sp, &ours_of, &rooms, &open, action),
                         Job::Sleep(after) => {
                             let res = sleep::set(&*sp, after);
@@ -365,6 +389,8 @@ impl Strip {
             sleep_asked: None,
             sleep_refused: None,
             msg_rx,
+            modes,
+            modes_rx,
             sp: device,
             fade: None,
             sleep_fade: false,
@@ -409,6 +435,12 @@ impl Strip {
                 }
             }
         }
+        for (stamp, look) in self.modes_rx.try_iter().collect::<Vec<_>>() {
+            // a read that failed leaves what is shown as it was
+            if let Ok(look) = look {
+                self.modes.read(stamp, look);
+            }
+        }
         // the last answer is the newest
         if let Some(left) = self.sleep_rx.try_iter().last() {
             self.sleep = left;
@@ -443,6 +475,18 @@ impl Strip {
             said.push(Err(super::worker_gone()));
         }
         said
+    }
+
+    /// Shuffle and repeat as the player shows them: None for a room that has none (radio, TV, line-in, nothing in the queue).
+    pub fn play_modes(&self) -> Option<&crate::domain::playmode::Modes> {
+        self.modes.modes()
+    }
+
+    /// A tap on shuffle or repeat: it shows at once and goes to the speaker that leads.
+    pub fn change_mode(&mut self, change: crate::domain::playmode::Change) {
+        if let Some(change) = self.modes.tap(change) {
+            let _ = self.act_tx.send(Job::Mode(change));
+        }
     }
 
     /// Why the last read failed, until one works again.

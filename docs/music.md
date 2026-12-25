@@ -77,7 +77,24 @@ sonostune queue save Friday night  # keep the queue as a Sonos playlist
 
 `queue remove` and `queue move` show which tracks they will change and ask first (`--yes` or `-y` skips the question). In a script, add `--expect "Title"` to `--yes`: if the track at that number has another name, nothing changes. The speaker also checks that the queue is the one sonostune just read, so a change made in the Sonos app in that moment between reading and editing is turned down ("The queue changed in the Sonos app. Run sonostune queue to look again, then retry."). That check does not cover a queue that changed since you last ran `sonostune queue`: the numbers on your screen can be old, which is why the tracks are shown before anything is changed. Emptying and removing can't be undone, so they ask. Saving under the name of a playlist that already exists asks too, because it makes a second one with the same name. In the window, play only starts if the clicked track is still at that number. A room that plays together with another room has no queue of its own: the commands work on the queue of the room that leads the group, and say so.
 
-The window has a **queue** section: play, up, down and remove for each track, **save as playlist**, and **empty the queue** (it asks once more).
+### Shuffle, repeat and crossfade
+
+These work on the speaker's own queue, so they work while it plays a queue and not for radio, the TV input or a line-in.
+
+```bash
+sonostune shuffle            shows if shuffle is on
+sonostune shuffle on         mix the order (off puts it back in order)
+sonostune repeat all         go round again at the end (off stops at the end, one plays the same track again)
+sonostune crossfade on       fade one track into the next
+```
+
+Each one changes only itself: turning shuffle on leaves repeat and crossfade as they were. In a group the speaker that leads holds them, so the command goes there and says so. For radio, the TV input and a line-in, and when the queue is empty, the command says it can't be done here and what to do. If the speaker is in a play mode sonostune doesn't know, it leaves shuffle and repeat alone and says so, so nothing is overwritten by accident. `--json` is in [Scripts](scripts.md).
+
+A measurement, an announcement (`say`, `announce`) and moving the music to another room write the queue's modes down first and put them back when they are done. A `line-in` that did not start puts the source back, and the modes with it. When you switch to the line-in or the TV on purpose and it works, the modes are not put back, because you asked for the switch. `sonostune tv` does not put the source back when it fails, so it does not touch the modes either. If a speaker can't be put back, you are told which. A move that can't put the rooms back does not write them either, because the queue may be with the other room, and it says to check them yourself. The same goes for a move where the speakers don't say who has the music: nothing is put back, the modes are left alone, and the message says to check them. `recover` after a crash can't know them, so it says to check them. `play` with a file list replaces the queue's play, so it does not keep them.
+
+Not tried on a real speaker yet. The calls are the ones the Sonos app uses, and the tests run against a fake speaker.
+
+The window has a **queue** section: a **crossfade** switch, play, up, down and remove for each track, **save as playlist**, and **empty the queue** (it asks once more).
 
 ## Favourites and playlists
 

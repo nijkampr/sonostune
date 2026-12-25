@@ -72,6 +72,7 @@ pub mod tuning_watch;
 pub mod upnp_off;
 pub mod version;
 pub mod mute;
+pub mod playmode;
 pub mod volume;
 pub mod web;
 

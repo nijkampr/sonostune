@@ -182,6 +182,8 @@ enum Cmd {
     LevelAll(i64),
     /// Turn the sound back on, at the volume the speaker has (a tap on the word muted).
     Unmute,
+    /// Turn the sound off in the room, or in every room of its group (the speaker beside the volume).
+    Mute,
     /// Join the room with this name, or this id or address (the phone's Rooms page names a room by its id: two rooms can have one name).
     Group(String),
     Ungroup,
@@ -833,9 +835,24 @@ struct Held {
     ends: Instant,
 }
 
+/// A tap on the mute button, shown until the speaker has answered and the reads that began before the answer are past.
+struct MuteHold {
+    /// The sound is off (true) or on (false) as the last tap asked.
+    muted: bool,
+    /// How many taps the speaker has not answered yet.
+    out: usize,
+    /// How many reads are still ignored after the last answer.
+    skip: u8,
+}
+
+/// The reads that may have started before an answer came: one is in flight, so two are not trusted.
+const MUTE_READS_TO_SKIP: u8 = 2;
+
 pub struct Session {
     pub sp: Arc<dyn Device>,
     state: Option<State>,
+    /// Was the room muted the last time the speaker was read: what a mute tap that fails goes back to.
+    read_mute: bool,
     /// Why the last read failed, while it keeps failing.
     lost: Option<super::Trouble>,
     /// The thread that reads the speaker, or the one that runs the commands, ended: it crashed.
@@ -859,6 +876,10 @@ pub struct Session {
     volume_rx: Receiver<Done>,
     /// The sound did not come back after a tap on muted.
     still_muted_rx: Receiver<()>,
+    /// What the mute button and the word muted asked for, and whether the speaker did it: (turned off, it worked).
+    mute_done_rx: Receiver<(bool, bool)>,
+    /// A tap on the mute button or on muted is shown at once and held while it is out and for the next reads, which may have started before it.
+    mute_hold: Option<MuteHold>,
     /// The most the phone's volume keys may reach (None: no limit).
     key_limit: Option<i64>,
     /// The language chosen in this window and kept in the settings (None: follow the computer's language).
@@ -1328,6 +1349,7 @@ impl Session {
         let (volume_tx, volume_rx) = channel::<Done>();
         // a tap on muted that did not bring the sound back
         let (still_muted_tx, still_muted_rx) = channel::<()>();
+        let (mute_done_tx, mute_done_rx) = channel::<(bool, bool)>();
         let volume = {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             Keeper::new(move |gauge| {
@@ -1483,6 +1505,11 @@ impl Session {
                     let applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
                     let rooms_key = rooms_key_of(&cmd);
                     let unmuting = matches!(cmd, Cmd::Unmute);
+                    let mute_asked = match cmd {
+                        Cmd::Mute => Some(true),
+                        Cmd::Unmute => Some(false),
+                        _ => None,
+                    };
                     // the identity of the undo step a profile made: the notice's Undo is for that step and no other
                     let mut step_made: Option<String> = None;
                     // (the commands of the Rooms page answer for their button, however the work ends)
@@ -1553,6 +1580,7 @@ impl Session {
                         }
                         // after a volume change that is still on its way: it carries its own unmute
                         Cmd::Unmute => settle.once_settled(VOLUME_WAIT, || mute::set(&*sp, &*store, false, volume::Way::Group)),
+                        Cmd::Mute => settle.once_settled(VOLUME_WAIT, || mute::set(&*sp, &*store, true, volume::Way::Group)),
                         Cmd::Profile(n) => {
                             settle.once_settled(VOLUME_WAIT, || {
                                 control::apply_profile_step(&*sp, &*store, &n).map(|(said, step)| {
@@ -1635,6 +1663,9 @@ impl Session {
                     if unmuting && res.is_err() {
                         let _ = still_muted_tx.send(());
                     }
+                    if let Some(muted) = mute_asked {
+                        let _ = mute_done_tx.send((muted, res.is_ok()));
+                    }
                     match (res, applied) {
                         // a profile that applied: its name and what was said, for the status line (as always) and the notice on Playing
                         (Ok(said), Some(name)) => {
@@ -1653,6 +1684,7 @@ impl Session {
         Session {
             sp,
             state: None,
+            read_mute: false,
             lost: None,
             broken: false,
             closing: false,
@@ -1666,6 +1698,8 @@ impl Session {
             volume,
             volume_rx,
             still_muted_rx,
+            mute_done_rx,
+            mute_hold: None,
             key_limit: store().load_key_limit(),
             language_saved: if crate::adapters::demo::active() { None } else { FileStore::open().saved_language() },
             expert: expert_at_start(crate::adapters::demo::active(), &FileStore::open(), shot && std::env::var("SONOSTUNE_LOOK").is_ok_and(|v| v.split(',').any(|w| w.trim() == "expert"))),
@@ -2398,6 +2432,8 @@ impl Session {
     /// The window has read the room as muted or not (tests).
     #[cfg(test)]
     pub(super) fn pretend_muted(&mut self, on: bool) {
+        self.mute_hold = None;
+        self.read_mute = on;
         if let Some(st) = self.state.as_mut() {
             st.mute = on;
         }
@@ -2412,7 +2448,7 @@ impl Session {
     /// Does the window show the room as muted (tests).
     #[cfg(test)]
     pub(super) fn shows_muted(&self) -> bool {
-        self.state.as_ref().is_some_and(|s| s.mute)
+        self.muted_now()
     }
 
     /// What is waiting to be sent for a setting (tests).
@@ -2656,7 +2692,7 @@ impl Session {
     /// Does a volume change for this aim turn the sound back on too? When this room is muted, as the window last read it, and the change is
     /// for it or its group. The window marks the room as unmuted when the change goes out, so the next steps of a drag do not ask again; a minus leaves the room muted, so a plus right after it still does.
     fn unmutes_with(&self, aim: &Aim) -> bool {
-        let muted = self.state.as_ref().is_some_and(|s| s.mute);
+        let muted = self.muted_now();
         muted && match aim {
             Aim::Own | Aim::Group => true,
             Aim::Room(p) => p.uuid == self.sp.player().uuid,
@@ -2667,6 +2703,11 @@ impl Session {
     fn mark_unmuted(&mut self) {
         if let Some(st) = self.state.as_mut() {
             st.mute = false;
+        }
+        // a tap on mute may still be held: the window says what the sound is now, not what the tap asked for
+        if let Some(h) = self.mute_hold.as_mut() {
+            h.muted = false;
+            h.skip = MUTE_READS_TO_SKIP;
         }
     }
 
@@ -2684,7 +2725,60 @@ impl Session {
             return;
         }
         self.mark_unmuted();
+        self.hold_mute(false);
         self.send(Cmd::Unmute);
+    }
+
+    /// A tap on the speaker beside the volume: the sound goes off in the room, or in every room of its group. The same use case as `mute`.
+    fn mute(&mut self) {
+        if self.announcer.holds_room() {
+            self.status = Some(Status::action(Err(msg!("window-announcing-hold"))));
+            return;
+        }
+        self.mark_muted();
+        self.hold_mute(true);
+        self.send(Cmd::Mute);
+    }
+
+    /// Show the sound as turned off (or on) until the speaker has answered and a read that began after the answer says the same: a read that
+    /// was on its way when the button was tapped must not flip it back, and a second tap goes on from what is shown.
+    fn hold_mute(&mut self, muted: bool) {
+        let out = self.mute_hold.as_ref().map_or(0, |h| h.out) + 1;
+        self.mute_hold = Some(MuteHold { muted, out, skip: MUTE_READS_TO_SKIP });
+    }
+
+    /// Is the sound off, as shown: what a tap asked for while it is held, else what the speaker said.
+    fn muted_now(&self) -> bool {
+        match &self.mute_hold {
+            Some(h) => h.muted,
+            None => self.state.as_ref().is_some_and(|s| s.mute),
+        }
+    }
+
+    /// The speaker answered the last mute or unmute. An answer for a change that is not the last one shown changes nothing.
+    fn mute_answered(&mut self, worked: bool) {
+        let Some(h) = self.mute_hold.as_mut() else { return };
+        h.out = h.out.saturating_sub(1);
+        if !worked && h.out == 0 {
+            // it did not happen: the room is what it was, as far as it is known (the status line says what to do)
+            self.mute_hold = None;
+            // not the opposite of the last tap: two taps that both failed leave the room as the speaker last said
+            let was = self.read_mute;
+            if let Some(st) = self.state.as_mut() {
+                st.mute = was;
+            }
+        }
+    }
+
+    /// A read of the speaker arrived. Once nothing is out, the hold ends after the reads that may have started before the answer.
+    fn mute_read(&mut self) {
+        if let Some(h) = self.mute_hold.as_mut().filter(|h| h.out == 0) {
+            if h.skip == 0 {
+                self.mute_hold = None;
+            } else {
+                h.skip -= 1;
+            }
+        }
     }
 
     /// Can a volume change be sent? When the thread that sends them died, it is started again once, and the window
@@ -3015,7 +3109,9 @@ impl Session {
                     if self.state.as_ref().is_none_or(|old| old.grouped_with != st.grouped_with) {
                         self.levels_seen = false;
                     }
+                    self.read_mute = st.mute;
                     self.state = Some(st);
+                    self.mute_read();
                     self.lost = None;
                     fresh = true;
                 }
@@ -3093,6 +3189,9 @@ impl Session {
         }
         while self.still_muted_rx.try_recv().is_ok() {
             self.mark_muted();
+        }
+        while let Ok((_, worked)) = self.mute_done_rx.try_recv() {
+            self.mute_answered(worked);
         }
         for m in self.strip.drain(&ctx) {
             self.status = Some(Status::action(m));
@@ -4029,7 +4128,7 @@ impl Session {
         let tv = track.as_ref().is_some_and(|t| t.is_tv);
         let look = pp::look_of(lost, read, tv, track.is_some());
         let st = self.state.clone();
-        let muted = st.as_ref().is_some_and(|s| s.mute);
+        let muted = self.muted_now();
         let mut chips: Vec<String> = Vec::new();
         let mut alert: Option<String> = None;
         if let Some(st) = &st {
@@ -4067,6 +4166,8 @@ impl Session {
         let mut profiles: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
         profiles.extend(self.saved.iter().cloned());
         let length = track.as_ref().and_then(|t| t.length);
+        // shuffle and repeat only where the speaker has a queue
+        let modes = self.strip.play_modes().map(|m| pp::ModeButtons { shuffle: m.mode.shuffle(), repeat: m.mode.repeat() });
         let mut model = pp::Model {
             look,
             room: clean_text(&self.sp.player().room),
@@ -4086,7 +4187,7 @@ impl Session {
                 let (pos, len) = (t.position?, t.length.filter(|l| !l.is_zero())?);
                 Some(pp::Progress { fraction: crate::domain::strip::fraction(Some(pos), Some(len)).unwrap_or(0.0), position: crate::domain::now::clock(pos), length: crate::domain::now::clock(len), seek: t.buttons.seek })
             }),
-            transport: track.as_ref().filter(|t| !t.is_tv && t.buttons.play_pause).map(|t| pp::Transport { previous: t.buttons.previous, next: t.buttons.next, playing: t.buttons.playing }),
+            transport: track.as_ref().filter(|t| !t.is_tv && t.buttons.play_pause).map(|t| pp::Transport { previous: t.buttons.previous, next: t.buttons.next, playing: t.buttons.playing, modes }),
             volume,
             profiles,
             moving: pp::moving(track.as_ref().is_some_and(|t| t.buttons.playing), lost, track.as_ref().is_some_and(|t| t.stale)),
@@ -4117,6 +4218,16 @@ impl Session {
         }
         if reply.unmute {
             self.unmute();
+        }
+        if reply.mute {
+            if self.muted_now() {
+                self.unmute();
+            } else {
+                self.mute();
+            }
+        }
+        if let Some(change) = reply.mode.filter(|_| !held) {
+            self.strip.change_mode(change);
         }
         // the minus and the plus: one step from where the speaker is, stopping at the limit for the keys, as they did before
         if let Some(d) = reply.step {
@@ -6762,6 +6873,88 @@ mod tests {
         assert!(t.elapsed() >= Duration::from_millis(100), "the way out waits for it");
         tx.send(crate::ui::gui::room::Progress::Done(Ok(()), false)).unwrap();
         assert!(all_back_within(Duration::from_secs(5)), "the speaker is back");
+    }
+
+    /// A room the window shows as muted after a tap on the mute button.
+    fn muted_by_a_tap() -> Session {
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.state = Some(State::default());
+        session.read_mute = false;
+        session.mark_muted();
+        session.hold_mute(true);
+        session
+    }
+
+    #[test]
+    fn dragging_the_slider_after_a_tap_on_mute_unmutes_the_window_too() {
+        let mut session = muted_by_a_tap();
+        assert!(session.muted_now() && session.unmutes_with(&Aim::Own));
+        session.mark_unmuted();
+        assert!(!session.muted_now(), "the window no longer says muted");
+        assert!(!session.unmutes_with(&Aim::Own), "and the next steps of the drag do not ask to unmute again");
+        // the answer to the tap that was on its way changes nothing
+        session.mute_answered(true);
+        assert!(!session.muted_now());
+    }
+
+    #[test]
+    fn a_tap_on_mute_that_fails_goes_back_to_what_the_speaker_said_last() {
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.state = Some(State::default());
+        session.read_mute = false;
+        // two quick taps, mute then unmute: both fail, and the speaker was never muted
+        session.mark_muted();
+        session.hold_mute(true);
+        session.mark_unmuted();
+        session.hold_mute(false);
+        session.mute_answered(false);
+        session.mute_answered(false);
+        assert!(!session.muted_now(), "the last tap asked for unmuted, but it never happened: the speaker said not muted");
+        // and the other way round
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.state = Some(State { mute: true, ..State::default() });
+        session.read_mute = true;
+        session.mark_unmuted();
+        session.hold_mute(false);
+        session.mark_muted();
+        session.hold_mute(true);
+        session.mute_answered(false);
+        session.mute_answered(false);
+        assert!(session.muted_now(), "the speaker said muted and nothing changed it");
+    }
+
+    /// A read as the reader thread hands it over: what the speaker said, which may have been asked before the tap.
+    fn read_arrives(session: &mut Session, muted: bool) {
+        session.read_mute = muted;
+        session.state = Some(State { mute: muted, ..State::default() });
+        session.mute_read();
+    }
+
+    #[test]
+    fn a_read_that_began_before_the_answer_does_not_flip_the_mute_button_back() {
+        let mut session = muted_by_a_tap();
+        session.mute_answered(true);
+        // two reads that began before the answer say "not muted", the old state
+        read_arrives(&mut session, false);
+        assert!(session.muted_now(), "the first stale read must not flip the button back");
+        read_arrives(&mut session, false);
+        assert!(session.muted_now(), "nor the second");
+        // a read that began after the answer says the same as the tap, and the hold ends
+        read_arrives(&mut session, true);
+        assert!(session.mute_hold.is_none() && session.muted_now());
+    }
+
+    #[test]
+    fn one_tap_on_mute_that_fails_shows_not_muted_at_once() {
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.state = Some(State::default());
+        session.read_mute = false;
+        session.mark_muted();
+        session.hold_mute(true);
+        session.mute_answered(false);
+        assert!(session.mute_hold.is_none());
+        assert!(!session.state.as_ref().unwrap().mute, "the window says unmuted without waiting for a read");
+        assert!(!session.muted_now());
     }
 
     /// A second question does not replace the first one without a word.

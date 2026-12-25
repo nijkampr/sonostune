@@ -18,8 +18,43 @@ use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
 
+/// What the fake speaker keeps of shuffle, repeat and crossfade.
+pub struct FakeModes {
+    pub now: crate::domain::playmode::Modes,
+    /// What was asked of it, in order ("mode SHUFFLE", "crossfade true").
+    pub log: Vec<String>,
+    /// The speaker says no to a read or a write (its UPnP error 712).
+    pub refuse: bool,
+    /// After the next write of a play mode the speaker has this one instead (it did not take it).
+    pub keeps: Option<crate::domain::playmode::Mode>,
+    /// How many of the next writes fail as if the speaker could not be reached.
+    pub fail_writes: usize,
+    /// How long a write takes, like a slow speaker.
+    pub delay: Duration,
+    /// A new source (`set_media`) leaves shuffle, repeat and crossfade off, as a speaker that drops them with the queue does.
+    pub reset_by_media: bool,
+    /// Handing the lead over leaves shuffle, repeat and crossfade off, as a speaker that drops them with the lead does.
+    pub reset_by_hand_over: bool,
+}
+
+impl Default for FakeModes {
+    fn default() -> Self {
+        FakeModes {
+            now: crate::domain::playmode::Modes { mode: crate::domain::playmode::Mode::Known { shuffle: false, repeat: crate::domain::playmode::Repeat::Off }, crossfade: false },
+            log: Vec::new(),
+            refuse: false,
+            keeps: None,
+            fail_writes: 0,
+            delay: Duration::ZERO,
+            reset_by_media: false,
+            reset_by_hand_over: false,
+        }
+    }
+}
+
 pub struct FakeSpeaker {
     player: Player,
+    modes: Mutex<FakeModes>,
     state: Mutex<State>,
     media: Mutex<Media>,
     writes: Mutex<Vec<(Setting, Value)>>,
@@ -54,6 +89,8 @@ pub struct FakeSpeaker {
     fail_hand_over: AtomicBool,
     /// Handing the lead over answers yes and changes nothing.
     ignore_hand_over: AtomicBool,
+    /// The next hand-over works and then answers with an error.
+    error_after_hand_over: AtomicBool,
     /// Handing the lead over panics (a bug somewhere in the middle of a move).
     panic_hand_over: AtomicBool,
     /// After a hand-over the layout shows the old groups for this many reads.
@@ -302,6 +339,7 @@ impl FakeSpeaker {
         let media = Media { uri: tv.clone(), meta: String::new() };
         FakeSpeaker {
             player,
+            modes: Mutex::new(FakeModes::default()),
             state: Mutex::new(state),
             media: Mutex::new(media),
             writes: Mutex::new(Vec::new()),
@@ -326,6 +364,7 @@ impl FakeSpeaker {
             fail_leave_room: AtomicBool::new(false),
             fail_hand_over: AtomicBool::new(false),
             ignore_hand_over: AtomicBool::new(false),
+            error_after_hand_over: AtomicBool::new(false),
             panic_hand_over: AtomicBool::new(false),
             layout_lag: AtomicUsize::new(0),
             stale: Mutex::new(None),
@@ -738,6 +777,14 @@ impl FakeSpeaker {
     pub fn ignore_hand_over(&self, on: bool) {
         self.ignore_hand_over.store(on, Ordering::SeqCst)
     }
+    /// The next hand-over works, and the answer is an error anyway.
+    pub fn error_after_hand_over(&self, on: bool) {
+        self.error_after_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// Every hand-over from now on leaves shuffle, repeat and crossfade off.
+    pub fn modes_reset_by_hand_over(&self, on: bool) {
+        self.modes.lock().unwrap().reset_by_hand_over = on;
+    }
     /// After a hand-over the layout shows the old groups for this many reads.
     pub fn lag_layout(&self, reads: usize) {
         self.layout_lag.store(reads, Ordering::SeqCst)
@@ -952,6 +999,63 @@ impl FakeSpeaker {
     }
     pub fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
+    }
+    /// Shuffle, repeat and crossfade as the speaker has them now.
+    pub fn modes_now(&self) -> crate::domain::playmode::Modes {
+        self.modes.lock().unwrap().now.clone()
+    }
+    /// Put the speaker in this play mode word and crossfade, without it being asked (someone used the Sonos app).
+    pub fn have_modes(&self, word: &str, crossfade: bool) {
+        self.modes.lock().unwrap().now = crate::domain::playmode::Modes { mode: crate::domain::playmode::Mode::from_speaker(word), crossfade };
+    }
+    /// What was asked of shuffle, repeat and crossfade, in order ("mode SHUFFLE", "crossfade true").
+    pub fn mode_log(&self) -> Vec<String> {
+        self.modes.lock().unwrap().log.clone()
+    }
+    /// The speaker answers every call about shuffle, repeat and crossfade with its "not supported" (712).
+    pub fn refuse_modes(&self, on: bool) {
+        self.modes.lock().unwrap().refuse = on;
+    }
+    /// The next writes of shuffle, repeat or crossfade (this many) fail as if the speaker could not be reached.
+    pub fn fail_mode_writes(&self, times: usize) {
+        self.modes.lock().unwrap().fail_writes = times;
+    }
+    /// The next write of a play mode answers yes and leaves the speaker in this one.
+    pub fn keep_mode(&self, word: &str) {
+        self.modes.lock().unwrap().keeps = Some(crate::domain::playmode::Mode::from_speaker(word));
+    }
+    /// Every `set_media` from now on leaves shuffle, repeat and crossfade off.
+    pub fn modes_reset_by_media(&self, on: bool) {
+        self.modes.lock().unwrap().reset_by_media = on;
+    }
+    /// Writing shuffle, repeat or crossfade takes this long.
+    pub fn slow_mode_writes(&self, by: Duration) {
+        self.modes.lock().unwrap().delay = by;
+    }
+    fn modes_read_ok(&self) -> R<()> {
+        self.buttons_work()?;
+        if self.fail_reads.load(Ordering::SeqCst) {
+            return Err("GetTransportSettings failed (HTTP 500)".into());
+        }
+        if self.modes.lock().unwrap().refuse {
+            return Err(Box::new(super::ports::SaidNo(crate::i18n::msg!("playmode-refused"))));
+        }
+        Ok(())
+    }
+    /// The common start of a write of shuffle, repeat or crossfade: the delay, the refusals and the failures.
+    fn modes_write_ok(&self, what: String) -> R<std::sync::MutexGuard<'_, FakeModes>> {
+        let delay = self.modes.lock().unwrap().delay;
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        self.modes_read_ok()?;
+        let mut m = self.modes.lock().unwrap();
+        if m.fail_writes > 0 {
+            m.fail_writes -= 1;
+            return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
+        }
+        m.log.push(what);
+        Ok(m)
     }
     pub fn state(&self) -> State {
         self.state.lock().unwrap().clone()
@@ -1174,6 +1278,12 @@ impl Speaker for FakeSpeaker {
         }
         *self.media.lock().unwrap() = media.clone();
         self.edit(|s| s.transport = "STOPPED".into());
+        {
+            let mut m = self.modes.lock().unwrap();
+            if m.reset_by_media {
+                m.now = FakeModes::default().now;
+            }
+        }
         Ok(())
     }
     fn play_url(&self, url: &str, title: &str) -> R<()> {
@@ -1264,6 +1374,21 @@ impl Speaker for FakeSpeaker {
     fn seek(&self, to: Duration) -> R<()> {
         self.press(format!("seek {}", to.as_secs()))?;
         self.now.lock().unwrap().position = Some(to);
+        Ok(())
+    }
+
+    fn play_modes(&self) -> R<crate::domain::playmode::Modes> {
+        self.modes_read_ok()?;
+        Ok(self.modes_now())
+    }
+    fn set_play_mode(&self, mode: &crate::domain::playmode::Mode) -> R<()> {
+        let mut m = self.modes_write_ok(format!("mode {}", mode.for_speaker()))?;
+        m.now.mode = m.keeps.take().unwrap_or_else(|| mode.clone());
+        Ok(())
+    }
+    fn set_crossfade(&self, on: bool) -> R<()> {
+        let mut m = self.modes_write_ok(format!("crossfade {on}"))?;
+        m.now.crossfade = on;
         Ok(())
     }
 
@@ -1395,6 +1520,15 @@ impl Speaker for FakeSpeaker {
             let mates = self.members_of(new_lead_uuid);
             let names: Vec<String> = layout.iter().filter(|p| p.uuid != self.player.uuid && mates.contains(&p.uuid)).map(|p| p.room.clone()).collect();
             self.edit(|s| s.grouped_with = names);
+        }
+        {
+            let mut m = self.modes.lock().unwrap();
+            if m.reset_by_hand_over {
+                m.now = FakeModes::default().now;
+            }
+        }
+        if self.error_after_hand_over.swap(false, Ordering::SeqCst) {
+            return Err("DelegateGroupCoordinationTo failed (HTTP 500)".into());
         }
         Ok(())
     }
@@ -2924,6 +3058,9 @@ impl Speaker for Arc<FakeSpeaker> {
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }
+    fn play_modes(&self) -> R<crate::domain::playmode::Modes> { (**self).play_modes() }
+    fn set_play_mode(&self, m: &crate::domain::playmode::Mode) -> R<()> { (**self).set_play_mode(m) }
+    fn set_crossfade(&self, on: bool) -> R<()> { (**self).set_crossfade(on) }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> { (**self).browse(id, start, count) }
     fn play_media(&self, item: &Media) -> R<()> { (**self).play_media(item) }
 }
