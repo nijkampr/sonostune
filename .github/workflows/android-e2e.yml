@@ -5,6 +5,8 @@ name: android-e2e
 # only builds the APK, by hand). Not in ci-ok and not on pull requests: an emulator is slow and can hiccup.
 # It also types an address, checks the screen edges and presses Back (#205). It runs on Android 14 (API 34) and Android 16 (API 36) side by side. By hand, -f api_level=NN runs one only.
 # It also fires the clock rule alarm by hand (#88) and checks the fake is switched and put back.
+# A second job, release-apk, tests the release build (#42): code shrinking, 16 KB pages, id and version, and an update
+# over the previous build on an emulator, all with a throwaway key made in the job (never the real one).
 # Make it required once it has been steady for a while (noted on #89). Run it on a branch by hand:
 # gh workflow run android-e2e.yml --ref <branch>
 on:
@@ -161,6 +163,138 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-e2e-logs-api${{ matrix.api }}
+          path: e2e-out/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The release build, signed with a throwaway key made here. Not the real key, which the release workflow reads
+  # from its own environment. One emulator (API 34): the update and the start of the shrunk build do not depend on the version.
+  release-apk:
+    name: release APK, update over the last one
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit tests of the release script
+        run: python3 -I scripts/android-release-test.py
+      - name: Gradle wrapper checksum
+        working-directory: android
+        run: echo "497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-android-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: cargo-ndk
+        timeout-minutes: 5
+        run: cargo install cargo-ndk --locked --version 4.1.2
+      # the same flags as the release workflow, so the 16 KB check tests what ships
+      - name: Rust library, release
+        timeout-minutes: 15
+        env:
+          RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo ndk -P 26 -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --release --locked -p sonostune-android
+      # two release builds with rising versions (the throwaway versions are far from the real ones), and a debug build that the check must refuse
+      - name: Gradle builds
+        timeout-minutes: 15
+        working-directory: android
+        run: |
+          set -euo pipefail
+          mkdir -p ../apks
+          for v in 0.98.1 0.98.2 0.98.3; do
+            ./gradlew --no-daemon assembleRelease -PsonostuneVersion=$v
+            cp app/build/outputs/apk/release/app-release-unsigned.apk ../apks/unsigned-$v.apk
+          done
+          # the shrinking really ran, and kept what the Rust library calls by name
+          test -s app/build/outputs/mapping/release/mapping.txt
+          grep -q '^nl.itsrene.tune.Bridge -> nl.itsrene.tune.Bridge:' app/build/outputs/mapping/release/mapping.txt
+          ./gradlew --no-daemon assembleDebug -PsonostuneVersion=0.98.1
+          cp app/build/outputs/apk/debug/app-debug.apk ../apks/debug.apk
+      # Two throwaway keys: A signs v1 and v2 (an update), B signs v3 (must not install over them). Made here, used here, never saved.
+      - name: Align, sign with throwaway keys and check
+        run: |
+          set -euo pipefail
+          tools=$(python3 -I scripts/android-release.py build-tools)
+          cd apks
+          pw=$(openssl rand -hex 16)
+          echo "::add-mask::$pw"
+          export PW="$pw"
+          for k in a b; do
+            keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway-$k.p12" -storetype PKCS12 -alias sonostune -keyalg RSA -keysize 2048 \
+              -validity 2 -dname "CN=throwaway $k" -storepass:env PW -keypass:env PW
+          done
+          # keytool starts the line with a tab
+          fp() { keytool -list -v -keystore "$RUNNER_TEMP/throwaway-$1.p12" -storepass:env PW | sed -n 's/^[[:space:]]*SHA256: //p'; }
+          sign() { # <key a|b> <version>
+            "$tools/zipalign" -P 16 -f 4 "unsigned-$2.apk" "aligned-$2.apk"
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/throwaway-$1.p12" --ks-key-alias sonostune --ks-pass env:PW --key-pass env:PW \
+              --min-sdk-version 26 --v4-signing-enabled false --out "signed-$2.apk" "aligned-$2.apk"
+          }
+          sign a 0.98.1
+          sign a 0.98.2
+          sign b 0.98.3
+          check() { python3 -I ../scripts/android-release.py check "$@" --build-tools "$tools"; }
+          check signed-0.98.1.apk --version 0.98.1 --fingerprint "$(fp a)"
+          check signed-0.98.2.apk --version 0.98.2 --fingerprint "$(fp a)"
+          check signed-0.98.3.apk --version 0.98.3 --fingerprint "$(fp b)"
+          # the check must also refuse: another certificate, another version, the debug build
+          if check signed-0.98.2.apk --version 0.98.2 --fingerprint "$(fp b)" > refused.txt; then echo "the check accepted the wrong certificate"; exit 1; fi
+          grep -q 'the one in the repo' refused.txt
+          if check signed-0.98.2.apk --version 0.98.1 --fingerprint "$(fp a)" > refused.txt; then echo "the check accepted the wrong version"; exit 1; fi
+          grep -q 'version' refused.txt
+          if check debug.apk --version 0.98.1 --package nl.itsrene.tune.debug --skip-signature > refused.txt; then echo "the check accepted a debuggable app"; exit 1; fi
+          grep -q 'debuggable' refused.txt
+          rm -f "$RUNNER_TEMP"/throwaway-*.p12
+      - name: Android emulator package
+        timeout-minutes: 10
+        run: |
+          set +o pipefail # `yes` ends with a broken pipe when sdkmanager is done
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$sdkmanager" ] || { echo "::error::no sdkmanager at $sdkmanager"; exit 1; }
+          yes | "$sdkmanager" --licenses > /dev/null
+          for try in 1 2 3; do
+            if yes | "$sdkmanager" --install emulator --channel=0 && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
+              exit 0
+            fi
+            echo "the emulator package did not install (try $try)"
+            sleep $((try * 10))
+          done
+          exit 1
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Update and start on an emulator
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash scripts/android-release-e2e.sh apks/signed-0.98.1.apk 0.98.1 apks/signed-0.98.2.apk 0.98.2 apks/signed-0.98.3.apk
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-release-logs
           path: e2e-out/
           if-no-files-found: warn
           retention-days: 14
