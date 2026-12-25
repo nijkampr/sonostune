@@ -5947,6 +5947,12 @@ media-keys-refused = The media keys can't be used. The icon works as before, wit
 # The reason shown when the system gave no reason of its own.
 media-keys-no-reason = Your system did not say why.
 
+# The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
+media-keys-gone = The place for the media keys closed, or another program has the name. Linux is not tried yet.
+
+# The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
+media-keys-no-bus = There is no session bus here, and Linux needs one for the media keys. A plain SSH login has none. Linux is not tried yet.
+
 # What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
 media-keys-room = Playing in { $room }
 
@@ -5954,7 +5960,7 @@ media-keys-room = Playing in { $room }
 media-keys-album-room = { $album } in { $room }
 
 # Said after `sonostune tray keys on` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
-media-keys-on-done = The media keys are on. While the small remote runs, the play, pause, next and previous keys on your keyboard control your Sonos room. sonostune then holds the place where your computer shows what plays, so these keys may stop reaching Spotify or Music until you switch this off. To switch it off, type: { $command }
+media-keys-on-done = The media keys are on. While the small remote runs, the play, pause, next and previous keys on your keyboard control your Sonos room. sonostune then holds the place where your computer shows what plays, so these keys may stop reaching the music player you used before (Spotify or Music, for example) until you switch this off. To switch it off, type: { $command }
 
 # Said after `sonostune tray keys on` when it was on already.
 media-keys-on-already = The media keys were on already, so nothing was changed.
@@ -5978,7 +5984,7 @@ media-keys-icon-off = The small remote does not run, so the keys do nothing yet.
 window-more-keys = Use the media keys with the small remote
 
 # Window, More tab: under that switch.
-window-more-keys-about = The play, pause, next and previous keys on your keyboard then control your Sonos room, while the small remote runs. sonostune holds the place where your computer shows what plays, so these keys may stop reaching Spotify or Music meanwhile. Off until you switch it on.
+window-more-keys-about = The play, pause, next and previous keys on your keyboard then control your Sonos room, while the small remote runs. sonostune holds the place where your computer shows what plays, so these keys may stop reaching the music player you used before (Spotify or Music, for example) meanwhile. Off until you switch it on.
 
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = Small remote

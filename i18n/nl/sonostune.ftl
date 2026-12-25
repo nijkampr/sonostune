@@ -6021,6 +6021,12 @@ media-keys-refused = De mediatoetsen kunnen niet worden gebruikt. Het icoon werk
 # The reason shown when the system gave no reason of its own.
 media-keys-no-reason = Je systeem zei niet waarom.
 
+# The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
+media-keys-gone = De plek voor de mediatoetsen is dicht gegaan, of een ander programma heeft de naam. Linux is nog niet uitgeprobeerd.
+
+# The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
+media-keys-no-bus = Er is hier geen sessiebus, en Linux heeft die nodig voor de mediatoetsen. Een gewone SSH-login heeft er geen. Linux is nog niet uitgeprobeerd.
+
 # What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
 media-keys-room = Speelt in { $room }
 
@@ -6028,7 +6034,7 @@ media-keys-room = Speelt in { $room }
 media-keys-album-room = { $album } in { $room }
 
 # Said after `sonostune tray keys on` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
-media-keys-on-done = De mediatoetsen staan aan. Zolang de kleine afstandsbediening draait, bedienen de toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord je Sonos-kamer. sonostune houdt dan de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen misschien niet meer bij Spotify of Muziek aan totdat je dit uitzet. Om het uit te zetten, typ je: { $command }
+media-keys-on-done = De mediatoetsen staan aan. Zolang de kleine afstandsbediening draait, bedienen de toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord je Sonos-kamer. sonostune houdt dan de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen misschien niet meer aan bij de muziekspeler die je eerder gebruikte (Spotify of Muziek, bijvoorbeeld) totdat je dit uitzet. Om het uit te zetten, typ je: { $command }
 
 # Said after `sonostune tray keys on` when it was on already.
 media-keys-on-already = De mediatoetsen stonden al aan, dus er is niets veranderd.
@@ -6052,7 +6058,7 @@ media-keys-icon-off = De kleine afstandsbediening draait niet, dus de toetsen do
 window-more-keys = Gebruik de mediatoetsen met de kleine afstandsbediening
 
 # Window, More tab: under that switch.
-window-more-keys-about = De toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord bedienen dan je Sonos-kamer, zolang de kleine afstandsbediening draait. sonostune houdt de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen ondertussen misschien niet meer bij Spotify of Muziek aan. Staat uit totdat je het aanzet.
+window-more-keys-about = De toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord bedienen dan je Sonos-kamer, zolang de kleine afstandsbediening draait. sonostune houdt de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen ondertussen misschien niet meer aan bij de muziekspeler die je eerder gebruikte (Spotify of Muziek, bijvoorbeeld). Staat uit totdat je het aanzet.
 
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = Kleine afstandsbediening

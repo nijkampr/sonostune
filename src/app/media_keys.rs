@@ -80,13 +80,23 @@ pub fn display(view: &View) -> Display {
     Display { title, artist, album: line, shown }
 }
 
+/// Why showing failed. Decided by type, never by the words of the system: only `Gone` means the place is lost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShowFailed {
+    /// The place is not there any more (on Linux: the thread that serves it ended, because there is no session bus or the name is
+    /// taken). The text says so for a person.
+    Gone(String),
+    /// A failure of one write that may pass (a Mac or Windows error for one title). The keys stay on.
+    Passing,
+}
+
 /// The system's "now playing" place. One program holds it at a time; whoever holds it gets the keys.
 pub trait Place {
     /// Take the place: from now on a key calls `on_press` (from any thread). `window` is the handle of the icon's own window, which
     /// Windows needs and the others ignore. An error says why the system refused.
     fn take(&mut self, on_press: Box<dyn Fn(Press) + Send>, window: Option<isize>) -> Result<(), String>;
     /// Show this. Only called while the place is taken.
-    fn show(&mut self, d: &Display) -> Result<(), String>;
+    fn show(&mut self, d: &Display) -> Result<(), ShowFailed>;
     /// Give the place back at once, so the keys go to the program that had them.
     fn give_back(&mut self);
 }
@@ -154,9 +164,16 @@ impl Keys {
             return;
         }
         if let Some(d) = &self.latest {
-            // a place that cannot be written to is not worth more than the icon's own menu saying so: the keys still work
-            if self.place.show(d).is_ok() {
-                self.shown = self.latest.clone();
+            match self.place.show(d) {
+                Ok(()) => self.shown = self.latest.clone(),
+                // the place is lost: the menu says so, as it does for a refusal, and the place is let go
+                Err(ShowFailed::Gone(why)) => {
+                    self.place.give_back();
+                    self.shown = None;
+                    self.status = Status::Refused(why);
+                }
+                // one write that failed: the keys still work, and the next change tries again
+                Err(ShowFailed::Passing) => {}
             }
         }
     }
@@ -177,6 +194,12 @@ pub fn keys_on(store: &dyn Store) -> R<String> {
     }
     store.save_media_keys(true)?;
     Ok(msg!("media-keys-on-done", command = OFF))
+}
+
+/// `tray keys on` on the command line: what `keys_on` says, and on its own line that the keys do nothing yet when no icon runs.
+pub fn keys_on_told(store: &dyn Store, icon_runs: bool) -> R<String> {
+    let said = keys_on(store)?;
+    Ok(if icon_runs { said } else { format!("{said}\n{}", msg!("media-keys-icon-off", command = super::tray::RUN)) })
 }
 
 /// `tray keys off`.
@@ -308,6 +331,7 @@ mod tests {
     struct Log {
         calls: Vec<String>,
         handler: Option<Box<dyn Fn(Press) + Send>>,
+        show_fails: Option<ShowFailed>,
     }
 
     struct Fake {
@@ -327,9 +351,13 @@ mod tests {
                 }
             }
         }
-        fn show(&mut self, d: &Display) -> Result<(), String> {
-            self.log.lock().unwrap().calls.push(format!("show {}", d.title));
-            Ok(())
+        fn show(&mut self, d: &Display) -> Result<(), ShowFailed> {
+            let mut log = self.log.lock().unwrap();
+            log.calls.push(format!("show {}", d.title));
+            match log.show_fails.clone() {
+                Some(failed) => Err(failed),
+                None => Ok(()),
+            }
         }
         fn give_back(&mut self) {
             self.log.lock().unwrap().calls.push("give back".into());
@@ -416,6 +444,46 @@ mod tests {
     }
 
     #[test]
+    fn a_place_that_is_gone_turns_into_a_refusal_with_its_reason_and_is_let_go() {
+        let (mut k, log, _) = keys(None);
+        k.set(true, None);
+        k.show(song("One"));
+        assert_eq!(*k.status(), Status::On);
+        log.lock().unwrap().show_fails = Some(ShowFailed::Gone("the place closed".into()));
+        k.show(song("Two"));
+        assert_eq!(*k.status(), Status::Refused("the place closed".into()));
+        assert_eq!(calls(&log), ["take None", "show One", "show Two", "give back"]);
+        k.show(song("Three"));
+        assert_eq!(calls(&log).len(), 4, "nothing more is written to a place that is gone");
+        drop(k);
+        assert_eq!(calls(&log).iter().filter(|c| *c == "give back").count(), 1, "and it is not given back twice");
+    }
+
+    #[test]
+    fn a_place_that_is_gone_is_tried_again_after_switching_off_and_on() {
+        let (mut k, log, _) = keys(None);
+        k.set(true, None);
+        log.lock().unwrap().show_fails = Some(ShowFailed::Gone("x".into()));
+        k.show(song("One"));
+        log.lock().unwrap().show_fails = None;
+        assert_eq!(*k.set(false, None), Status::Off);
+        assert_eq!(*k.set(true, None), Status::On);
+        assert_eq!(calls(&log).last().unwrap(), "show One");
+    }
+
+    #[test]
+    fn a_failed_write_that_may_pass_does_not_switch_the_keys_off() {
+        let (mut k, log, _) = keys(None);
+        k.set(true, None);
+        log.lock().unwrap().show_fails = Some(ShowFailed::Passing);
+        k.show(song("One"));
+        assert_eq!(*k.status(), Status::On);
+        log.lock().unwrap().show_fails = None;
+        k.show(song("One"));
+        assert_eq!(calls(&log), ["take None", "show One", "show One"], "the same title is written again, as it never arrived");
+    }
+
+    #[test]
     fn a_key_from_the_system_reaches_the_icon() {
         let (mut k, log, got) = keys(None);
         k.set(true, None);
@@ -437,6 +505,20 @@ mod tests {
         assert_eq!(keys_off(&store).unwrap(), msg!("media-keys-off-done", command = ON));
         assert!(!store.load_media_keys());
         assert_eq!(keys_off(&store).unwrap(), msg!("media-keys-off-none"));
+    }
+
+    #[test]
+    fn the_hint_of_keys_on_is_on_its_own_line_and_only_when_no_icon_runs() {
+        let store = MemStore::default();
+        let hint = msg!("media-keys-icon-off", command = super::super::tray::RUN);
+        let said = keys_on_told(&store, false).unwrap();
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines, [msg!("media-keys-on-done", command = OFF).as_str(), hint.as_str()]);
+        let said = keys_on_told(&store, false).unwrap();
+        assert_eq!(said.lines().collect::<Vec<_>>(), [msg!("media-keys-on-already").as_str(), hint.as_str()], "also when it was on already");
+        assert_eq!(keys_on_told(&store, true).unwrap(), msg!("media-keys-on-already"), "no hint while an icon runs");
+        keys_off(&store).unwrap();
+        assert_eq!(keys_on_told(&store, true).unwrap(), msg!("media-keys-on-done", command = OFF));
     }
 
     #[test]
