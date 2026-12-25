@@ -915,7 +915,9 @@ pub fn undo(sp: &dyn Speaker, open: Open, store: &dyn Store) -> R<String> {
     let mut keep_sound: Vec<(String, Setting)> = Vec::new();
     let mut keep_group: Vec<String> = Vec::new();
     let mut keep_lead = false;
-    let command = "sonostune undo";
+    // `undo` looks at the room it is asked for: name this one, so that it finds the step from anywhere
+    let command = format!("sonostune --room {} undo", super::regroup::shell_word(&clean_text(&sp.player().room)));
+    let command = command.as_str();
     // volumes and sound
     for b in &step.rooms {
         let room = b.room.as_str();
@@ -1824,7 +1826,7 @@ mod tests {
         for room in ["Kitchen", "Living Room"] {
             assert!(said.contains(room), "{said}");
         }
-        assert!(said.matches("sonostune undo").count() >= 3, "every failure says what to do: {said}");
+        assert!(said.matches("sonostune --room").count() >= 3 && said.contains(" undo"), "every failure says what to do: {said}");
         let kept = h.store.load_scene_undo().unwrap().expect("the step stays");
         let k = kept.rooms.iter().find(|b| b.uuid == "RINCON_K").unwrap();
         assert_eq!((k.volume, k.followed.clone()), (Some((10, 20)), None), "the Kitchen volume is kept");
