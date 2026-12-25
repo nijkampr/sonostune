@@ -849,6 +849,8 @@ const MUTE_READS_TO_SKIP: u8 = 2;
 pub struct Session {
     pub sp: Arc<dyn Device>,
     state: Option<State>,
+    /// Was the room muted the last time the speaker was read: what a mute tap that fails goes back to.
+    read_mute: bool,
     /// Why the last read failed, while it keeps failing.
     lost: Option<super::Trouble>,
     /// The thread that reads the speaker, or the one that runs the commands, ended: it crashed.
@@ -1664,6 +1666,7 @@ impl Session {
         Session {
             sp,
             state: None,
+            read_mute: false,
             lost: None,
             broken: false,
             closing: false,
@@ -2357,6 +2360,7 @@ impl Session {
     #[cfg(test)]
     pub(super) fn pretend_muted(&mut self, on: bool) {
         self.mute_hold = None;
+        self.read_mute = on;
         if let Some(st) = self.state.as_mut() {
             st.mute = on;
         }
@@ -2622,6 +2626,11 @@ impl Session {
         if let Some(st) = self.state.as_mut() {
             st.mute = false;
         }
+        // a tap on mute may still be held: the window says what the sound is now, not what the tap asked for
+        if let Some(h) = self.mute_hold.as_mut() {
+            h.muted = false;
+            h.skip = MUTE_READS_TO_SKIP;
+        }
     }
 
     /// Show the room as muted, as it is.
@@ -2669,14 +2678,16 @@ impl Session {
     }
 
     /// The speaker answered the last mute or unmute. An answer for a change that is not the last one shown changes nothing.
-    fn mute_answered(&mut self, wanted: bool, worked: bool) {
+    fn mute_answered(&mut self, worked: bool) {
         let Some(h) = self.mute_hold.as_mut() else { return };
         h.out = h.out.saturating_sub(1);
         if !worked && h.out == 0 {
             // it did not happen: the room is what it was, as far as it is known (the status line says what to do)
             self.mute_hold = None;
+            // not the opposite of the last tap: two taps that both failed leave the room as the speaker last said
+            let was = self.read_mute;
             if let Some(st) = self.state.as_mut() {
-                st.mute = !wanted;
+                st.mute = was;
             }
         }
     }
@@ -3005,6 +3016,7 @@ impl Session {
                     if self.state.as_ref().is_none_or(|old| old.grouped_with != st.grouped_with) {
                         self.levels_seen = false;
                     }
+                    self.read_mute = st.mute;
                     self.state = Some(st);
                     self.mute_read();
                     self.lost = None;
@@ -3083,8 +3095,8 @@ impl Session {
         while self.still_muted_rx.try_recv().is_ok() {
             self.mark_muted();
         }
-        while let Ok((wanted, worked)) = self.mute_done_rx.try_recv() {
-            self.mute_answered(wanted, worked);
+        while let Ok((_, worked)) = self.mute_done_rx.try_recv() {
+            self.mute_answered(worked);
         }
         for m in self.strip.drain(&ctx) {
             self.status = Some(Status::action(m));
@@ -6665,6 +6677,54 @@ mod tests {
         assert!(t.elapsed() >= Duration::from_millis(100), "the way out waits for it");
         tx.send(crate::ui::gui::room::Progress::Done(Ok(()), false)).unwrap();
         assert!(all_back_within(Duration::from_secs(5)), "the speaker is back");
+    }
+
+    /// A room the window shows as muted after a tap on the mute button.
+    fn muted_by_a_tap() -> Session {
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.state = Some(State::default());
+        session.read_mute = false;
+        session.mark_muted();
+        session.hold_mute(true);
+        session
+    }
+
+    #[test]
+    fn dragging_the_slider_after_a_tap_on_mute_unmutes_the_window_too() {
+        let mut session = muted_by_a_tap();
+        assert!(session.muted_now() && session.unmutes_with(&Aim::Own));
+        session.mark_unmuted();
+        assert!(!session.muted_now(), "the window no longer says muted");
+        assert!(!session.unmutes_with(&Aim::Own), "and the next steps of the drag do not ask to unmute again");
+        // the answer to the tap that was on its way changes nothing
+        session.mute_answered(true);
+        assert!(!session.muted_now());
+    }
+
+    #[test]
+    fn a_tap_on_mute_that_fails_goes_back_to_what_the_speaker_said_last() {
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.state = Some(State::default());
+        session.read_mute = false;
+        // two quick taps, mute then unmute: both fail, and the speaker was never muted
+        session.mark_muted();
+        session.hold_mute(true);
+        session.mark_unmuted();
+        session.hold_mute(false);
+        session.mute_answered(false);
+        session.mute_answered(false);
+        assert!(!session.muted_now(), "the last tap asked for unmuted, but it never happened: the speaker said not muted");
+        // and the other way round
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.state = Some(State { mute: true, ..State::default() });
+        session.read_mute = true;
+        session.mark_unmuted();
+        session.hold_mute(false);
+        session.mark_muted();
+        session.hold_mute(true);
+        session.mute_answered(false);
+        session.mute_answered(false);
+        assert!(session.muted_now(), "the speaker said muted and nothing changed it");
     }
 
     /// A second question does not replace the first one without a word.

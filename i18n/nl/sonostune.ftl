@@ -3390,8 +3390,8 @@ playmode-stuck = De speaker zei ja, maar er veranderde niets. Kijk in de Sonos-a
 
 # { $word } is wat na het commando is getypt, { $command } is het commando om opnieuw te typen. Laat { $command } zoals het is.
 playmode-bad-switch = "{ $word }" is niet te lezen. Typ on of off, bijvoorbeeld: { $command } on
-# { $word } is wat na het commando is getypt.
-playmode-bad-repeat = "{ $word }" is niet te lezen. Typ off, all of one, bijvoorbeeld: sonostune repeat all
+# { $word } is wat na het commando is getypt, { $command } is het commando om opnieuw te typen. Laat { $command } zoals het is.
+playmode-bad-repeat = "{ $word }" is niet te lezen. Typ off, all of one, bijvoorbeeld: { $command } all
 
 # { $room } is een kamernaam.
 playmode-not-back = { $room } speelt weer de wachtrij, maar shuffle, herhalen of crossfade staan misschien niet meer zoals ze waren. Controleer ze en zet ze opnieuw.

@@ -21,11 +21,14 @@ fn line_in_uri(uuid: &str) -> String {
     format!("x-rincon-stream:{uuid}")
 }
 
-/// Puts the source back when something panics between the switch and the end. Only the source: a panic
+/// Puts the source back, and then its shuffle, repeat and crossfade, when something panics between the switch and the end. A panic
 /// is a bug, and the person is better off on what they had than on a line-in nobody asked about.
 struct PutBack<'a> {
     sp: &'a dyn QueueSpeaker,
     before: Option<Media>,
+    /// Shuffle, repeat and crossfade of the queue that was playing, and the room they belong to: put back after the source.
+    modes: Option<crate::domain::playmode::Modes>,
+    room: String,
 }
 
 impl Drop for PutBack<'_> {
@@ -34,8 +37,11 @@ impl Drop for PutBack<'_> {
             // the TV input idles in PLAYING and stays silent until the TV talks, but it only gets there with a play
             // (a panic while unwinding would abort the program: the put-back is tried, and its own panic is let go)
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if self.sp.set_media(&before).is_ok() && is_tv(&before.uri) {
-                    let _ = self.sp.play();
+                if self.sp.set_media(&before).is_ok() {
+                    if is_tv(&before.uri) {
+                        let _ = self.sp.play();
+                    }
+                    let _ = super::playmode::restore(self.sp, self.modes.as_ref(), &self.room);
                 }
             }));
         }
@@ -107,7 +113,7 @@ pub fn select_line_in_with(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, 
     let modes = super::playmode::keep(sp, &before.uri);
     // the speaker's answer to the switch may have been lost on its way: it can have switched all the same
     sp.set_media(&Media { uri: line_in_uri(&source.uuid), meta: String::new() }).map_err(|e| msg!("line-in-refused", room = mine.as_str(), why = e.to_string()))?;
-    let mut guard = PutBack { sp, before: Some(before.clone()) };
+    let mut guard = PutBack { sp, before: Some(before.clone()), modes: modes.clone(), room: mine.clone() };
     let started = sp.play();
     guard.before = None;
     if let Err(e) = started {
@@ -547,6 +553,19 @@ mod tests {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| select_line_in(&sp, &[], &|_| unreachable!(), None)));
         assert!(r.is_err(), "the panic went on");
         assert_eq!(sp.media().unwrap(), before, "back on what it had");
+    }
+
+    #[test]
+    fn a_panic_after_the_switch_puts_the_modes_back_after_the_source() {
+        let sp = FakeSpeaker::with_room("Den");
+        sp.set_media(&crate::domain::Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
+        sp.have_modes("SHUFFLE_REPEAT_ONE", true);
+        sp.panic_on_play(true);
+        sp.modes_reset_by_media(true);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| select_line_in(&sp, &[], &|_| unreachable!(), None)));
+        assert!(r.is_err(), "the panic went on");
+        assert_eq!(sp.modes_now().mode.for_speaker(), "SHUFFLE_REPEAT_ONE", "{:?}", sp.mode_log());
+        assert!(sp.modes_now().crossfade);
     }
 
     #[test]

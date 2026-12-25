@@ -1230,7 +1230,9 @@ fn shuffle_repeat_and_crossfade_read_their_words_before_any_speaker_is_looked_fo
     assert_eq!(read(Mode3::Repeat, Some("off")).unwrap(), C::Repeat(Repeat::Off));
     // on and off mean nothing for repeat, and all or one mean nothing for shuffle
     let e = read(Mode3::Repeat, Some("on")).unwrap_err().to_string();
-    assert!(e.contains("\"on\"") && e.contains("off, all or one"), "{e}");
+    assert!(e.contains("\"on\"") && e.contains("off, all or one") && e.contains("sonostune repeat all"), "{e}");
+    // the command is a value of the message, not part of its text
+    assert!(msg!("playmode-bad-repeat", word = "x", command = "COMMAND").contains("COMMAND"));
     let e = read(Mode3::Shuffle, Some("all")).unwrap_err().to_string();
     assert!(e.contains("\"all\"") && e.contains("sonostune shuffle on"), "{e}");
     let e = read(Mode3::Crossfade, Some("")).unwrap_err().to_string();

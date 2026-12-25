@@ -77,7 +77,7 @@ pub(super) fn playmode_change(which: Mode3, value: Option<&str>) -> R<ModeChange
     Ok(match which {
         Mode3::Shuffle => ModeChange::Shuffle(switch("sonostune shuffle")?),
         Mode3::Crossfade => ModeChange::Crossfade(switch("sonostune crossfade")?),
-        Mode3::Repeat => ModeChange::Repeat(Repeat::from_word(&word).ok_or_else(|| msg!("playmode-bad-repeat", word = clean_text(&word)))?),
+        Mode3::Repeat => ModeChange::Repeat(Repeat::from_word(&word).ok_or_else(|| msg!("playmode-bad-repeat", word = clean_text(&word), command = "sonostune repeat"))?),
     })
 }
 

@@ -6,9 +6,43 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::app::playmode::Look;
+use crate::domain::history::Heard;
 use crate::domain::playmode::{Change, Modes};
+
+/// How long a tap may wait for its answer before reads are believed again: when the thread that sends the taps ended, or an answer never
+/// came, the buttons would stay as they are for good.
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+
+/// Shuffle and repeat are read less often than what plays: they change when somebody taps (or in another app), not every few seconds, and each
+/// read is two more calls to the speaker. A read is due every few cycles, and at once after a tap was done or what plays changed.
+#[derive(Default)]
+pub struct Cadence {
+    cycles: u32,
+    stamp: u64,
+    heard: Option<Heard>,
+}
+
+/// One read in this many cycles when nothing happened.
+const EVERY_CYCLES: u32 = 3;
+
+impl Cadence {
+    /// Is a read of the modes due this cycle? `stamp` is the number of finished taps, `heard` what plays.
+    pub fn due(&mut self, stamp: u64, heard: &Heard) -> bool {
+        let first = self.heard.is_none();
+        let changed = self.heard.as_ref() != Some(heard) || self.stamp != stamp;
+        self.heard = Some(heard.clone());
+        self.stamp = stamp;
+        self.cycles += 1;
+        let read = first || changed || self.cycles >= EVERY_CYCLES;
+        if read {
+            self.cycles = 0;
+        }
+        read
+    }
+}
 
 pub struct View {
     shown: Option<Modes>,
@@ -16,11 +50,13 @@ pub struct View {
     asked: u64,
     /// How many of them are done (the act thread counts, after each one, whether it worked or not).
     done: Arc<AtomicU64>,
+    /// When the last tap was made.
+    tapped: Option<Instant>,
 }
 
 impl View {
     pub fn new(done: Arc<AtomicU64>) -> View {
-        View { shown: None, asked: 0, done }
+        View { shown: None, asked: 0, done, tapped: None }
     }
 
     /// What to show; None while the room has none (radio, TV, line-in, no queue) or nothing was read yet.
@@ -31,15 +67,29 @@ impl View {
     /// A tap. The result shows at once; the change to send is given back. None: nothing is shown, or the speaker's play mode is
     /// one sonostune leaves alone (the buttons are off then), so nothing is sent.
     pub fn tap(&mut self, change: Change) -> Option<Change> {
+        self.tap_at(change, Instant::now())
+    }
+
+    fn tap_at(&mut self, change: Change, now: Instant) -> Option<Change> {
         let next = self.shown.as_ref()?.after(change)?;
         self.shown = Some(next);
         self.asked += 1;
+        self.tapped = Some(now);
         Some(change)
     }
 
     /// A reading. `stamp` is the number of finished changes when the reader began.
     pub fn read(&mut self, stamp: u64, look: Look) {
-        if stamp != self.done.load(Ordering::SeqCst) || self.asked != stamp {
+        self.read_at(stamp, look, Instant::now());
+    }
+
+    fn read_at(&mut self, stamp: u64, look: Look, now: Instant) {
+        let done = self.done.load(Ordering::SeqCst);
+        // an answer that has not come after a few seconds is not coming: go on from what has been done, and believe the next read that follows
+        if self.asked != done && self.tapped.is_some_and(|t| now.saturating_duration_since(t) >= ANSWER_WAIT) {
+            self.asked = done;
+        }
+        if stamp != done || self.asked != stamp {
             return;
         }
         self.shown = match look {
@@ -116,6 +166,43 @@ mod tests {
         done.fetch_add(1, Ordering::SeqCst);
         v.read(1, Look::Modes(modes("NORMAL", false)));
         assert_eq!(v.modes().unwrap().mode.shuffle(), Some(false), "the speaker did not take it, so the button goes back");
+    }
+
+    #[test]
+    fn a_tap_that_is_never_answered_does_not_freeze_the_buttons() {
+        let (mut v, done) = view();
+        let t0 = Instant::now();
+        v.tap_at(Change::Shuffle(true), t0);
+        // the thread that sends the taps is gone: nothing ever finishes
+        v.read_at(0, Look::Modes(modes("NORMAL", false)), t0 + Duration::from_secs(1));
+        assert_eq!(v.modes().unwrap().mode.shuffle(), Some(true), "still waiting for the answer");
+        let late = t0 + ANSWER_WAIT + Duration::from_secs(1);
+        v.read_at(0, Look::Modes(modes("NORMAL", false)), late);
+        assert_eq!(v.modes().unwrap().mode.shuffle(), Some(false), "after the wait the speaker's word is shown again");
+        // and a tap after that works as usual
+        assert!(v.tap_at(Change::Shuffle(true), late).is_some());
+        assert_eq!(v.modes().unwrap().mode.shuffle(), Some(true));
+        // a slow answer that comes in the end is counted: no reading is taken from before it
+        done.fetch_add(1, Ordering::SeqCst);
+        v.read_at(0, Look::Modes(modes("NORMAL", false)), late + Duration::from_secs(1));
+        assert_eq!(v.modes().unwrap().mode.shuffle(), Some(true));
+    }
+
+    #[test]
+    fn the_modes_are_read_every_third_cycle_and_at_once_after_a_tap_or_a_new_track() {
+        let song = |t: &str| Heard { title: t.into(), ..Heard::default() };
+        let mut c = Cadence::default();
+        assert!(c.due(0, &song("a")), "the first cycle reads");
+        assert!(!c.due(0, &song("a")));
+        assert!(!c.due(0, &song("a")));
+        assert!(c.due(0, &song("a")), "the third one after it reads again");
+        assert!(!c.due(0, &song("a")));
+        assert!(c.due(0, &song("b")), "a new track reads at once");
+        assert!(!c.due(0, &song("b")));
+        assert!(c.due(1, &song("b")), "so does a tap that is done");
+        assert!(!c.due(1, &song("b")));
+        assert!(!c.due(1, &song("b")));
+        assert!(c.due(1, &song("b")));
     }
 
     #[test]

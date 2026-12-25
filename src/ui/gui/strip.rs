@@ -298,13 +298,15 @@ impl Strip {
             thread::spawn(move || {
                 let rooms = || cache.get(Instant::now(), || super::network().find().unwrap_or_default());
                 // keeps what plays in the history while it is switched on: only the words of the track, never its address
+                let mut cadence = super::modes::Cadence::default();
                 let (store, mut recorder, room) = (super::store(), Recorder::new(), crate::domain::now::clean_text(&sp.player().room));
                 loop {
                     // what the player shows of shuffle and repeat is read with what plays, from the room that leads; a read that began before
                     // a tap was done is not trusted (see `modes`)
                     let stamp = done.load(Ordering::SeqCst);
                     let led = playback::now_led(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string());
-                    let look = led.as_ref().ok().map(|(n, lead)| crate::app::playmode::look_led(&*sp, n, lead).map_err(|e| e.to_string()));
+                    // the modes are asked for less often than the rest: two more calls to the speaker each time (see `modes::Cadence`)
+                    let look = led.as_ref().ok().filter(|(n, _)| cadence.due(stamp, &Heard::of(n))).map(|(n, lead)| crate::app::playmode::look_led(&*sp, n, lead).map_err(|e| e.to_string()));
                     let read = led.map(|(n, _)| n);
                     if let Some(look) = look {
                         let _ = modes_tx.send((stamp, look));

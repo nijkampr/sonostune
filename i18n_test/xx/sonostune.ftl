@@ -3393,8 +3393,8 @@ playmode-stuck = xx: The speaker said yes but nothing changed. Check the Sonos a
 
 # { $word } is what was typed after the command, { $command } is the command to type again.
 playmode-bad-switch = xx: Couldn't read "{ $word }". Type on or off, for example: { $command } on
-# { $word } is what was typed after the command.
-playmode-bad-repeat = xx: Couldn't read "{ $word }". Type off, all or one, for example: sonostune repeat all
+# { $word } is what was typed after the command, { $command } is the command to type again.
+playmode-bad-repeat = xx: Couldn't read "{ $word }". Type off, all or one, for example: { $command } all
 
 # { $room } is a room name.
 playmode-not-back = xx: { $room } is back on its queue, but shuffle, repeat or crossfade may not be as they were. Check them and set them again.
