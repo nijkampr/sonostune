@@ -193,6 +193,19 @@ fn a_change_that_changes_nothing_writes_nothing() {
 }
 
 #[test]
+fn a_number_that_is_not_a_number_is_quoted_in_the_commands_we_print() {
+    let odd = crate::domain::shell::shell_word("9; x");
+    let (sp, store) = house();
+    sp.put_alarm(Alarm { id: "9; x".into(), enabled: false, ..app_alarm() });
+    let said = edit(&sp, &store, "9; x", &time(8, 0)).unwrap();
+    assert!(said.contains(&format!("sonostune alarm on {odd}")), "{said}");
+    let (sp, store) = house();
+    sp.put_alarm(Alarm { id: "9; x".into(), ..Alarm::new(at(7, 0), &Recurrence::Weekdays, KITCHEN, 20) });
+    let e = edit(&sp, &store, "9; x", &Change { with: Some(names(&["Office"])), ..Default::default() }).unwrap_err().to_string();
+    assert!(e.contains(&format!("alarm edit {odd}")), "{e}");
+}
+
+#[test]
 fn an_alarm_that_is_off_stays_off_and_the_answer_says_so() {
     let (sp, store) = house();
     sp.put_alarm(Alarm { enabled: false, ..app_alarm() });

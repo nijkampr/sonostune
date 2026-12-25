@@ -31,9 +31,10 @@ fn double_quoted(name: &str) -> String {
 }
 
 /// The name with a ? for each character that ends the double quotes, or makes a part between them run, in cmd.exe or
-/// PowerShell. PowerShell takes the curly quotes of a text editor for a plain ". A line break ends the command in cmd.exe.
+/// PowerShell. PowerShell takes the curly quotes of a text editor for a plain ". A line break ends the command in cmd.exe
+/// (the two line breaks of Unicode go with it, to be safe).
 fn harmless(name: &str) -> String {
-    let runs = |c: char| matches!(c, '"' | '\u{201c}' | '\u{201d}' | '\u{201e}' | '`') || c.is_control();
+    let runs = |c: char| matches!(c, '"' | '\u{201c}' | '\u{201d}' | '\u{201e}' | '`' | '\u{2028}' | '\u{2029}') || c.is_control();
     name.replace("$(", "?(").replace(runs, "?")
 }
 
@@ -93,7 +94,7 @@ mod tests {
         assert_eq!(double_quoted("Living Room"), "\"Living Room\"");
         assert_eq!(double_quoted(r#"The "Den" $(x) $$(x) `x`"#), r#""The ?Den? ?(x) $?(x) ?x?""#);
         assert_eq!(double_quoted("64$0$1"), "\"64$0$1\"", "the id of a music server");
-        assert_eq!(double_quoted("The \u{201c}Den\u{201d}\u{201e}\r\nx"), "\"The ?Den????x\"");
+        assert_eq!(double_quoted("The \u{201c}Den\u{201d}\u{201e}\r\n\u{2028}\u{2029}x"), "\"The ?Den??????x\"");
         assert_eq!(double_quoted("Tom's Den!"), "\"Tom's Den!\"");
         assert_eq!(shell_word("Den"), if cfg!(windows) { "\"Den\"" } else { "'Den'" });
     }
@@ -139,30 +140,40 @@ mod tests {
         };
         let dir = std::env::temp_dir().join(format!("sonostune-shell-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let power = |word: &str| {
-            // a file with a mark that says UTF-8: without it PowerShell reads the curly quotes as other letters
-            let file = dir.join("word.ps1");
-            std::fs::write(&file, format!("\u{feff}Write-Output {word}\r\n")).unwrap();
-            let out = std::process::Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).output().unwrap();
-            assert!(out.status.success(), "{word}: {}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8_lossy(&out.stdout).into_owned()
-        };
-        // the sums do run when a name is only put between quotes, so this test can see it
-        let bare = |name: &str| format!("\"{name}\"");
-        let (in_cmd, in_power) = ("x\" & set /a 6*7 & \"", ["x\"; 6*7; \"", "$(6*7)", "x\u{201d}; 6*7; \u{201c}"]);
-        assert!(cmd(&bare(in_cmd)).contains("42"));
-        for name in in_power {
-            assert!(power(&bare(name)).contains("42"), "{name}");
-        }
-        for quote in [quoted as fn(&str) -> String, shell_word] {
-            for name in in_power.into_iter().chain([in_cmd, "x\\\" & set /a 6*7 & \"", "`$(6*7)", "$$(6*7)", "$`(6*7)", "a&b", "Tom's Den", "Living Room"]) {
-                let (c, p) = (cmd(&quote(name)), power(&quote(name)));
-                assert!(!c.contains("42") && c.trim().lines().count() == 1, "cmd, {name}: {c}");
-                assert!(!p.contains("42") && p.trim().lines().count() == 1, "powershell, {name}: {p}");
+        struct Gone(std::path::PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
             }
-            assert_eq!(power(&quote("Tom's & Den")).trim(), "Tom's & Den");
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        let _gone = Gone(dir.clone());
+        // Windows PowerShell comes with Windows; PowerShell 7 (pwsh) is tried where it is installed
+        let has_7 = std::process::Command::new("pwsh").args(["-NoProfile", "-Command", "exit 0"]).output().is_ok();
+        for shell in ["powershell", "pwsh"].into_iter().take(if has_7 { 2 } else { 1 }) {
+            let power = |word: &str| {
+                // a file with a mark that says UTF-8: without it PowerShell reads the curly quotes as other letters
+                let file = dir.join("word.ps1");
+                std::fs::write(&file, format!("\u{feff}Write-Output {word}\r\n")).unwrap();
+                let out = std::process::Command::new(shell).args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).output().unwrap();
+                assert!(out.status.success(), "{word}: {}", String::from_utf8_lossy(&out.stderr));
+                String::from_utf8_lossy(&out.stdout).into_owned()
+            };
+            // the sums do run when a name is only put between quotes, so this test can see it
+            let bare = |name: &str| format!("\"{name}\"");
+            let (in_cmd, in_power) = ("x\" & set /a 6*7 & \"", ["x\"; 6*7; \"", "$(6*7)", "x\u{201d}; 6*7; \u{201c}"]);
+            assert!(cmd(&bare(in_cmd)).contains("42"));
+            for name in in_power {
+                assert!(power(&bare(name)).contains("42"), "{name}");
+            }
+            for quote in [quoted as fn(&str) -> String, shell_word] {
+                for name in in_power.into_iter().chain([in_cmd, "x\\\" & set /a 6*7 & \"", "`$(6*7)", "$$(6*7)", "$`(6*7)", "x\r\nset /a 6*7", "x\u{2028}6*7", "a&b", "Den\\", "Tom's Den", "Living Room"]) {
+                    let (c, p) = (cmd(&quote(name)), power(&quote(name)));
+                    assert!(!c.contains("42") && c.trim().lines().count() == 1, "cmd, {name}: {c}");
+                    assert!(!p.contains("42") && p.trim().lines().count() == 1, "{shell}, {name}: {p}");
+                }
+                assert_eq!(power(&quote("Tom's & Den")).trim(), "Tom's & Den");
+            }
+        }
     }
 
     #[test]
