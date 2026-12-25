@@ -138,6 +138,12 @@ pub fn shell_word(name: &str) -> String {
     }
 }
 
+/// A word for a command line a person pastes: as it is when a shell reads it as one plain word, else quoted the way
+/// `shell_word` does for this system (names and ids can hold quotes, `$`, `&` and spaces).
+pub fn quoted(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "-_./:%+=@,".contains(c)) { s.to_string() } else { shell_word(s) }
+}
+
 fn single_quoted(name: &str) -> String {
     format!("'{}'", name.replace('\'', "'\\''"))
 }

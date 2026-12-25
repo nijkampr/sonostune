@@ -105,7 +105,7 @@ impl MediaServer for UpnpSpeakerLibrary {
     }
 
     fn song(&self, id: &str) -> R<Option<Track>> {
-        let not_a_song = || -> Box<dyn std::error::Error + Send + Sync> { Box::new(SaidNo(msg!("speakerlib-not-a-song", server = clean_text(&self.server.name), command = format!("sonostune library {}", crate::app::regroup::shell_word(&clean_text(&self.server.name)))))) };
+        let not_a_song = || -> Box<dyn std::error::Error + Send + Sync> { Box::new(SaidNo(msg!("speakerlib-not-a-song", server = clean_text(&self.server.name), command = crate::app::library::library_line(&clean_text(&self.server.name), None, None, "")))) };
         if !speakerlib::is_song_id(id) {
             return Err(not_a_song());
         }
