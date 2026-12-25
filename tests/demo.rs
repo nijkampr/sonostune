@@ -290,6 +290,7 @@ fn shuffle_repeat_and_crossfade_show_and_change_in_the_demo() {
     // a word it does not know says what to type, and nothing changes
     let o = home.run(&["shuffle", "sideways"]);
     assert!(!o.status.success() && err(&o).contains("Type on or off"), "{} {}", out(&o), err(&o));
+    assert!(home.untouched());
 }
 
 #[test]

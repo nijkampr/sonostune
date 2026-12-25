@@ -55,6 +55,8 @@ A run that stops early says how to put back what changed only when it changed so
 
 If the run's way back could not be updated after the run, the answer says that undo may list changes that never happened. It only puts back what is still as the scene left it.
 
+A scene does not change shuffle, repeat or crossfade. Its favourite starts with those as they are set at that moment.
+
 The answer lists, room by room, what was done, what was left alone and what was not tried. A run that did not do everything ends with a failing exit code (`partly_done` in `--json`).
 
 Which speakers form one set (a stereo pair, a Sub, rear speakers) is never touched. A scene only groups rooms.
