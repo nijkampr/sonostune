@@ -605,7 +605,7 @@ impl<'a> Worker<'a> {
         };
         match done {
             Ok(_) => self.note = None,
-            Err(e) => self.note = Some((Note::Failed(clean_text(&e.to_string())), now)),
+            Err(e) => self.note = Some((Note::Failed(clean_text(&control::window_text(&*e))), now)),
         }
     }
 }
@@ -1378,6 +1378,21 @@ mod tests {
             w.click(&Action::Profile("nope".into()), t0);
             w.click(&Action::Softer, t0);
             assert!(!texts(&w.refresh(t0 + secs(1)))[0].starts_with(NOTE_START));
+        });
+    }
+
+    #[test]
+    fn a_damaged_own_sound_is_said_in_the_menu_with_the_windows_button_and_no_command_or_file() {
+        let (sp, store) = worker_parts();
+        store.damage_own_profile("film");
+        let net = Flaky(std::sync::Mutex::new(vec![sp.player().clone()]));
+        let t0 = Instant::now();
+        run(&net, &store, &sp, |w| {
+            w.refresh(t0);
+            w.click(&Action::Profile("film".into()), t0);
+            let first = texts(&w.refresh(t0 + secs(1))).join(" ");
+            assert!(first.contains(&msg!("window-builtin-original-back")), "{first}");
+            assert!(!first.contains("sonostune") && !first.contains("own-profiles"), "{first}");
         });
     }
 

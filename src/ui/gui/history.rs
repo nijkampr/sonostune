@@ -288,7 +288,7 @@ mod tests {
         let emptying = hist::clear(&store).unwrap_err();
         drop(held);
         let _ = std::fs::remove_dir_all(&dir);
-        let drawn = |why: &str| {
+        let drawn_once = |why: &str| {
             keeping(Some(why.to_string()));
             let (_kept_tx, kept_rx) = channel();
             let (_note_tx, note_rx) = channel();
@@ -299,6 +299,8 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0))), ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| h.ui(ui));
             out.textures_delta.clear();
+            // `KEEPING` is one for the whole process: a window in another test may have written to it while this was drawn
+            let ours = KEEPING.lock().unwrap().as_deref() == Some(why);
             keeping(None);
             fn texts(shape: &egui::epaint::Shape, into: &mut String) {
                 match shape {
@@ -309,8 +311,9 @@ mod tests {
             }
             let mut found = String::new();
             out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
-            found
+            ours.then_some(found)
         };
+        let drawn = |why: &str| (0..50).find_map(|_| drawn_once(why)).expect("a drawing no other test came between");
         // (the shown text is one label: a line break may fall inside it, so compare on its words)
         let flat = |t: String| t.split_whitespace().collect::<Vec<_>>().join(" ");
         let fragment = crate::app::ports::ListBusy.to_string();

@@ -153,10 +153,14 @@ pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<
 /// What an error says in the window and on the phone: the same as the command line's, except where the command line names commands or
 /// files and the window has a button for it (an own version that can't be read).
 pub fn window_text(e: &(dyn std::error::Error + 'static)) -> String {
-    match e.downcast_ref::<super::ports::OwnDamaged>() {
-        Some(d) => msg!("store-own-damaged-window", name = d.name.as_str(), button = msg!("window-builtin-original-back")),
-        None => e.to_string(),
+    if let Some(d) = e.downcast_ref::<super::ports::OwnDamaged>() {
+        return msg!("store-own-damaged-window", name = d.name.as_str(), button = msg!("window-builtin-original-back"));
     }
+    // a rule that can't switch: the reason is said the window's way too
+    if let Some(c) = e.downcast_ref::<super::auto::CantSwitch>() {
+        return c.said_with(&window_text(&*c.why));
+    }
+    e.to_string()
 }
 
 /// What a profile name means, in one place: for one of the four built-in names (in any capitals) the person's own version
