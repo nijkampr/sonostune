@@ -684,6 +684,9 @@ mod tests {
         assert!(Rule::parse_line("tv").unwrap_err().contains("no profile"));
         assert!(Rule::parse_line("tv 22:00-07:00").unwrap_err().contains("no profile"));
         assert!(Rule::parse_line("tv 25:00-07:00 late").unwrap_err().contains("24-hour"));
+        // a profile that already has a name Windows keeps for devices can be used in a rule where it can exist
+        assert_eq!(Rule::parse_line("tv aux").is_ok(), !cfg!(windows));
+        assert!(Rule::parse_line("tv ../aux").is_err());
         assert!(Rule::parse_line("tv ../evil").unwrap_err().contains("won't work as a profile name"));
     }
 

@@ -49,7 +49,7 @@ In a group of rooms, a volume change also lists how loud the group and each room
 
 ```json
 {"version":1,"error":{"message":"The speaker couldn't say what alarms it has.","what_to_do":"Check the Sonos app, then try again.","code":"speaker_said_no"}}
-{"version":1,"error":{"message":"--secs takes 3 to 60 seconds. Pick a number in that range, then try again.","what_to_do":"--secs takes 3 to 60 seconds. Pick a number in that range, then try again.","code":"failed"}}
+{"version":1,"error":{"message":"--secs takes 3 to 60 seconds.","what_to_do":"Pick a number in that range, then try again.","code":"failed"}}
 ```
 
 The codes are a small closed set, part of version 1. A new one would be a new feature, and a script that doesn't know a code should treat it like `failed`.
@@ -71,7 +71,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `undo_unreadable` | The undo file for this room can't be read |
 | `speaker_said_no` | The speaker or a music server refused the request |
 | `upnp_off` | The speaker was found, but its UPnP switch in the Sonos app is off. See [the UPnP switch](troubleshooting.md#if-the-speaker-is-found-but-sonostune-says-upnp-is-off) |
-| `usage` | The command line can't be read (exit code 2), or `--json` was given no command |
+| `usage` | The command line can't be read (exit code 2), or `--json` was given no command (exit code 1, like any other failed command) |
 | `not_for_json` | `--json` with a command that has no JSON answer |
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |

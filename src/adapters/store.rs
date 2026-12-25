@@ -133,6 +133,38 @@ fn house_of(text: &str) -> Vec<Player> {
 }
 
 impl FileStore {
+    /// `append_history` with the way to write given, so a write that fails halfway can be tested. Whatever a failed write
+    /// left in the file is cut away again, so the next entry does not start in the middle of a line.
+    fn append_history_via(&self, entry: &Played, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>) -> R<()> {
+        let path = self.file("history.txt")?;
+        self.mark_root();
+        let cant = |why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = path.parent().unwrap_or(&path).display().to_string());
+        let line = history::to_text(std::slice::from_ref(entry));
+        let add = || -> std::io::Result<u64> {
+            if let Some(parent) = path.parent() {
+                make_private_dir(parent)?;
+            }
+            let mut f = private(fs::OpenOptions::new().create(true).append(true)).open(&path)?;
+            let whole = f.metadata()?.len();
+            if let Err(e) = write(&mut f, line.as_bytes()) {
+                // a second handle: a file opened to append only may not be shortened on Windows. When the cut fails the file is
+                // left as it is: the error is the one of the write
+                let _ = fs::OpenOptions::new().write(true).open(&path).and_then(|h| h.set_len(whole));
+                return Err(e);
+            }
+            Ok(f.metadata()?.len())
+        };
+        crate::app::ports::locked_change(self, "history", || {
+            let size = add().map_err(|e| cant(crate::i18n::io_reason(&e)))?;
+            if size > history::MAX_FILE {
+                // cut it back to the newest; a file that can't be read is left as it is, not overwritten
+                let all = self.load_history()?;
+                self.write(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn open() -> FileStore {
         let dir = config_dir();
         if let Some(d) = &dir {
@@ -1113,27 +1145,7 @@ impl Store for FileStore {
     // separate programs: each takes the history's lock for its whole step (as the list of what was left does), so a cut back never
     // writes over an entry added meanwhile, and an emptying is not undone by a cut back that read the file before it
     fn append_history(&self, entry: &Played) -> R<()> {
-        let path = self.file("history.txt")?;
-        self.mark_root();
-        let cant = |why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = path.parent().unwrap_or(&path).display().to_string());
-        let line = history::to_text(std::slice::from_ref(entry));
-        let add = || -> std::io::Result<u64> {
-            if let Some(parent) = path.parent() {
-                make_private_dir(parent)?;
-            }
-            let mut f = private(fs::OpenOptions::new().create(true).append(true)).open(&path)?;
-            std::io::Write::write_all(&mut f, line.as_bytes())?;
-            Ok(f.metadata()?.len())
-        };
-        crate::app::ports::locked_change(self, "history", || {
-            let size = add().map_err(|e| cant(crate::i18n::io_reason(&e)))?;
-            if size > history::MAX_FILE {
-                // cut it back to the newest; a file that can't be read is left as it is, not overwritten
-                let all = self.load_history()?;
-                self.write(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
-            }
-            Ok(())
-        })
+        self.append_history_via(entry, std::io::Write::write_all)
     }
 
     fn clear_history(&self) -> R<usize> {
@@ -1304,7 +1316,7 @@ impl Store for FileStore {
 
     fn remembered(&self) -> Option<Player> {
         let txt = read_capped(&self.file("speaker").ok()?, MAX_SMALL_FILE).ok()??;
-        player_line(txt.trim_end_matches('\n'))
+        player_line(txt.trim_end_matches('\n')).filter(|p| super::upnp::http::is_local_address(&p.address))
     }
 
     fn remember_house(&self, rooms: &[Player]) {
@@ -2127,6 +2139,32 @@ mod tests {
 
     fn played(at: u64, title: &str) -> Played {
         Played { at, room: "Den".into(), source: "queue".into(), title: title.into(), artist: "Band".into(), album: String::new() }
+    }
+
+    #[test]
+    fn a_remembered_speaker_off_this_network_is_not_used() {
+        let store = temp_store("remembered-off-net");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("speaker"), "203.0.113.5\tRINCON_X\tDen\n").unwrap();
+        assert!(store.remembered().is_none());
+        fs::write(dir.join("speaker"), "192.168.1.20\tRINCON_X\tDen\n").unwrap();
+        assert_eq!(store.remembered().unwrap().uuid, "RINCON_X");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_history_write_that_fails_halfway_leaves_no_half_line_in_front_of_the_next_entry() {
+        let store = temp_store("history-half-write");
+        store.append_history(&played(1, "One")).unwrap();
+        let e = store.append_history_via(&played(2, "Two"), |f, bytes| {
+            std::io::Write::write_all(f, &bytes[..bytes.len() / 2])?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(e.is_err());
+        store.append_history(&played(3, "Three")).unwrap();
+        assert_eq!(store.load_history().unwrap(), vec![played(1, "One"), played(3, "Three")]);
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]
@@ -3407,14 +3445,14 @@ mod tests {
         let sound = vec![(Setting::Sub, Value::Level(-2)), (Setting::Night, Value::On(true))];
         s.save_profile("movie night", &sound).unwrap();
         s.save_undo("RINCON_A", &sound).unwrap();
-        let p = Player { address: "192.0.2.49".into(), uuid: "RINCON_A".into(), room: "Living\tRoom\n".into() };
+        let p = Player { address: "192.168.1.49".into(), uuid: "RINCON_A".into(), room: "Living\tRoom\n".into() };
         s.remember(&p);
         let again = FileStore::at(s.dir().unwrap().to_path_buf());
         assert_eq!(again.load_profile("movie night").unwrap(), Some(sound.clone()));
         assert_eq!(again.load_undo("RINCON_A").unwrap(), Some(sound));
         assert_eq!(again.saved_profiles(), ["movie night"]);
         let back = again.remembered().unwrap();
-        assert_eq!((back.address.as_str(), back.uuid.as_str(), back.room.as_str()), ("192.0.2.49", "RINCON_A", "LivingRoom"));
+        assert_eq!((back.address.as_str(), back.uuid.as_str(), back.room.as_str()), ("192.168.1.49", "RINCON_A", "LivingRoom"));
         assert!(again.save_profile("../escape", &vec![]).is_err());
 
         // saving again replaces the file whole and leaves no scraps behind

@@ -332,7 +332,11 @@ fn split_advice(text: &str) -> (String, String) {
         let ends = if UNSPACED.contains(&c) {
             next.is_some()
         } else {
-            SPACED.contains(&c) && next.is_some_and(char::is_whitespace) && chars[n + 1..].iter().map(|&(_, c)| c).find(|c| !c.is_whitespace()).is_some_and(|c| !c.is_lowercase())
+            SPACED.contains(&c) && next.is_some_and(char::is_whitespace) && {
+                // the program's own name is written in lower case and still starts a sentence ("sonostune profiles lists ...")
+                let rest = text[end..].trim_start();
+                rest.chars().next().is_some_and(|c| !c.is_lowercase()) || rest.starts_with("sonostune ")
+            }
         };
         if ends {
             return (text[..end].trim().to_string(), text[end..].trim().to_string());
@@ -1790,6 +1794,21 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&error_from(Code::NoSpeaker, &connect::not_found_text())).unwrap();
         assert_eq!(v["error"]["message"], "We could not find a Sonos speaker on this network.");
         assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("* Is the speaker plugged in and on?"));
+    }
+
+    #[test]
+    fn a_second_sentence_that_starts_with_the_program_name_is_still_the_advice() {
+        let v: serde_json::Value = serde_json::from_str(&error_from(Code::NoSuchProfile, "There is no saved profile called 'nothing', so nothing was removed. sonostune profiles lists the ones you saved.")).unwrap();
+        assert_eq!(v["error"]["message"], "There is no saved profile called 'nothing', so nothing was removed.");
+        assert_eq!(v["error"]["what_to_do"], "sonostune profiles lists the ones you saved.");
+        // Dutch: the same cut, at the first full stop followed by a capital
+        let (first, rest) = split_advice("Er is geen profiel met die naam. Kies een andere naam, bijvoorbeeld: film.");
+        assert_eq!((first.as_str(), rest.as_str()), ("Er is geen profiel met die naam.", "Kies een andere naam, bijvoorbeeld: film."));
+        let (first, rest) = split_advice("Dat lukt niet, bv. nu niet.");
+        assert_eq!((first.as_str(), rest.as_str()), ("Dat lukt niet, bv. nu niet.", "Dat lukt niet, bv. nu niet."), "an abbreviation does not end the sentence");
+        // a lower case word that is not the program's name is still no start of a sentence
+        let (first, rest) = split_advice("Use a time, e.g. this one or that one.");
+        assert_eq!((first.as_str(), rest.as_str()), ("Use a time, e.g. this one or that one.", "Use a time, e.g. this one or that one."));
     }
 
     #[test]
