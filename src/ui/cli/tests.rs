@@ -1715,3 +1715,15 @@ fn a_backup_says_scenes_are_not_in_it_only_when_there_are_scenes() {
     store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(super::house::with_scenes_note("Saved.".into(), &store), "Saved.");
 }
+
+#[test]
+fn the_hints_under_the_list_of_rooms_are_read_back_for_every_room_name() {
+    for name in ["-Den", "Tom's Den", "$HOME", "=x", "Den"] {
+        for (said, verb) in [(rooms_pick(name), "use"), (rooms_pin(name), "pin")] {
+            let line = crate::app::regroup::line(&format!("sonostune {verb}"), name, "", crate::app::regroup::quoted);
+            assert!(said.contains(&line), "{line} in: {said}");
+            let cli = Cli::try_parse_from(shell_split(&line)).unwrap_or_else(|e| panic!("`{line}` does not parse: {e}"));
+            assert!(matches!(cli.command, Some(Cmd::Room(RoomCmd::Use { room } | RoomCmd::Pin { room })) if room == name), "{line}");
+        }
+    }
+}

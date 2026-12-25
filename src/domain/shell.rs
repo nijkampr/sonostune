@@ -14,9 +14,10 @@ pub fn shell_word(name: &str) -> String {
 }
 
 /// A word for a command line a person pastes: as it is when a shell reads it as one plain word, else quoted the way
-/// `shell_word` does for this system (names and ids can hold quotes, `$`, `&` and spaces).
+/// `shell_word` does for this system (names and ids can hold quotes, `$`, `&` and spaces). A word that starts with `=` is quoted
+/// too: zsh, the shell of a Mac, reads `=x` as "where is the program x".
 pub fn quoted(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "-_./:%+=@,".contains(c)) { s.to_string() } else { shell_word(s) }
+    if !s.is_empty() && !s.starts_with('=') && s.chars().all(|c| c.is_alphanumeric() || "-_./:%+=@,".contains(c)) { s.to_string() } else { shell_word(s) }
 }
 
 fn single_quoted(name: &str) -> String {
@@ -80,6 +81,29 @@ mod tests {
         assert_eq!(quoted("Albums/3"), "Albums/3");
         assert_eq!(quoted("Living room"), shell_word("Living room"));
         assert_eq!(quoted(""), shell_word(""));
+        assert_eq!(quoted("=x"), shell_word("=x"));
+    }
+
+    /// Not our own reading of the rules but the shells themselves, those that are on this computer.
+    #[cfg(unix)]
+    #[test]
+    fn a_real_shell_gives_every_name_back_as_it_is() {
+        let names = ["Den", "Living Room", "-Den", "--", "=x", "=", "a=b", "Tom's Den", "''", "$HOME", "`id`", "$(id)", "a;b", "a|b", "a&b", "~x", "~", "*", "?", "[a]", "{a,b}", "!x", "#x", "^x", "a\\b", "a\"b", "x>y", "Caf\u{e9}", ""];
+        let mut tried = 0;
+        for (shell, args) in [("sh", &["-c"][..]), ("bash", &["-c"]), ("zsh", &["-f", "-c"])] {
+            for quote in [quoted as fn(&str) -> String, shell_word] {
+                let words: Vec<String> = names.iter().map(|n| quote(n)).collect();
+                let Ok(out) = std::process::Command::new(shell).args(args).arg(format!("printf '%s\\0' {}", words.join(" "))).output() else { continue };
+                let mut want: Vec<u8> = Vec::new();
+                for n in names {
+                    want.extend(n.as_bytes());
+                    want.push(0);
+                }
+                assert_eq!(String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&want), "{shell}: {}", String::from_utf8_lossy(&out.stderr));
+                tried += 1;
+            }
+        }
+        assert!(tried >= 2, "a Unix computer has sh");
     }
 
     #[test]

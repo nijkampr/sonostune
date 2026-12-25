@@ -1411,6 +1411,22 @@ mod tests {
 
     // saving
 
+    /// The commands we print for a scene hold its name so that a shell and the program read it back as it is.
+    #[test]
+    fn the_commands_for_a_scene_with_an_awkward_name_can_be_pasted() {
+        for name in ["-x", "a b", "$HOME", "=x"] {
+            let h = House::new();
+            let said = save(&h.sp, &h.open(), &h.store, name, &Keep::default()).unwrap();
+            let run = regroup::line("sonostune scene run", name, "", quoted);
+            assert!(said.contains(&run), "{run} in: {said}");
+            let anyway = regroup::line("sonostune scene run", name, "--anyway", quoted);
+            for why in [Why::Tv { rooms: vec!["Den".into()] }, Why::TvLead { room: "Den".into(), title: "Jazz".into() }] {
+                let said = Stopped { name: name.into(), why }.to_string();
+                assert!(said.contains(&anyway), "{anyway} in: {said}");
+            }
+        }
+    }
+
     #[test]
     fn save_keeps_the_group_with_its_lead_first_and_each_volume() {
         let h = House::new();
