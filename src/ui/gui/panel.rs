@@ -539,6 +539,13 @@ struct Busy {
     move_registered: Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>,
 }
 
+/// The worker's end of the line. The fields end in this order: first nobody can hand in a command any more, then `_after` says
+/// that nothing is left to wait for. The other way round, a command handed in between the two would be waited for by nobody.
+struct Inbox<T, G> {
+    rx: Receiver<T>,
+    _after: G,
+}
+
 /// Takes one command off the count when dropped (it is over, or the worker panicked), and lets `leave` go when it was the last. The last field says it
 /// takes them all off: a worker that ends has nothing left to run.
 pub(super) struct MoveDone(Arc<AtomicUsize>, Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>, bool);
@@ -1596,9 +1603,7 @@ impl Session {
             let (sp, ctx, listing, sharing, paused_any, busy) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone(), busy.clone());
             thread::spawn(move || {
                 // a worker that ends (or panics) with a command still in its queue leaves nothing to wait for
-                let _nothing_left = busy.worker_done();
-                // ends before the guard: a command sent in between is refused, not counted by nobody
-                let cmd_rx = cmd_rx;
+                let cmd_rx = Inbox { rx: cmd_rx, _after: busy.worker_done() };
                 let store = store();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
@@ -1612,13 +1617,13 @@ impl Session {
                 let mut asked = Instant::now();
                 loop {
                     let cmd = if list.is_some() || !queues.is_empty() {
-                        match cmd_rx.recv_timeout(Duration::from_millis(500)) {
+                        match cmd_rx.rx.recv_timeout(Duration::from_millis(500)) {
                             Ok(c) => Some(c),
                             Err(RecvTimeoutError::Timeout) => None,
                             Err(RecvTimeoutError::Disconnected) => break,
                         }
                     } else {
-                        match cmd_rx.recv() {
+                        match cmd_rx.rx.recv() {
                             Ok(c) => Some(c),
                             Err(_) => break,
                         }
@@ -7475,6 +7480,22 @@ mod tests {
         let said = take_left_said();
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].starts_with(&format!("About {room}, the room you left: ")) && said[0].len() > 60, "{said:?}");
+    }
+
+    #[test]
+    fn a_command_is_refused_before_the_worker_says_that_nothing_is_left() {
+        struct Probe(std::sync::mpsc::Sender<u8>, Arc<AtomicBool>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.1.store(self.0.send(1).is_err(), Ordering::SeqCst);
+            }
+        }
+        let (tx, rx) = channel();
+        let refused = Arc::new(AtomicBool::new(false));
+        let inbox = Inbox { rx, _after: Probe(tx.clone(), refused.clone()) };
+        assert!(tx.send(1).is_ok(), "taken while the worker lives");
+        drop(inbox);
+        assert!(refused.load(Ordering::SeqCst), "a command could still be handed in after the count was cleared");
     }
 
     /// A worker that panics takes the commands behind it with it: the window does not wait for what will never run.
