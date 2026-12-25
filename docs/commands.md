@@ -66,10 +66,10 @@ See [Safety, backups and your files](safety.md) for `backup` and `restore`, and 
 ```text
 sonostune film                a profile; also music, late and party
 sonostune late --for 2h       a profile for a while, then back (also profile evening --for 30m)
-sonostune save evening        save the current sound as a profile
+sonostune save evening        save the current sound as a profile (`save music` gives Music your own sound)
 sonostune profile evening     apply it
 sonostune profiles            list them
-sonostune remove evening      remove a profile you saved (asks first; --yes for scripts). The four built-in ones stay
+sonostune remove evening      remove a profile you saved (asks first; --yes for scripts). `remove music` puts the original Music back after you changed it. The four always stay
 sonostune export evening      the profile as a short text to send to someone (--qr also draws a code for a phone)
 sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change (or the last scene)

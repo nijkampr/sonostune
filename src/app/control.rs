@@ -150,32 +150,64 @@ pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<
     Ok((said, step))
 }
 
-/// What a built-in or saved profile holds.
+/// What a profile name means, in one place: for one of the four built-in names (in any capitals) the person's own version
+/// when there is one, else the built-in sound; for any other name the saved profile. Everything that applies, holds, shares,
+/// checks or lists a profile asks here. An own version that is damaged is an error that says what to do: it never quietly
+/// becomes the built-in sound.
 pub fn profile_sound(store: &dyn Store, name: &str) -> R<Sound> {
-    match profile::built_in(&name.to_lowercase()) {
-        Some(s) => Ok(s),
-        None => Ok(store
-            .load_profile(name)?
-            .ok_or_else(|| msg!("control-no-profile", name = name))?),
+    if let Some(key) = profile::built_in_key(name) {
+        return match store.load_profile(key)? {
+            Some(own) => Ok(own),
+            None => profile::built_in(key).ok_or_else(|| msg!("control-no-profile", name = name).into()),
+        };
     }
+    Ok(store.load_profile(name)?.ok_or_else(|| msg!("control-no-profile", name = name))?)
 }
 
-/// Save the speaker's current sound under a name.
+/// Does this name exist as a profile: one of the four, or a saved one? The sound is not read.
+pub fn profile_exists(store: &dyn Store, name: &str) -> bool {
+    profile::built_in_key(name).is_some() || store.load_profile(name).ok().flatten().is_some()
+}
+
+/// Save the speaker's current sound under a name. One of the four built-in names keeps it as the person's own version of that
+/// profile (asking first is the caller's job: this replaces the one before it).
 pub fn save_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
-    profile::check_name(name)?;
-    // a name Windows keeps for devices is fine for a profile that is already here, and refused for a new one
-    if store.load_profile(name)?.is_none() {
-        profile::check_new_name(name)?;
+    save_profile_for(sp, store, name, false)
+}
+
+/// The same for the window and the phone, which say how to get the original back with their own button, not with a command.
+pub fn save_profile_in_window(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
+    save_profile_for(sp, store, name, true)
+}
+
+fn save_profile_for(sp: &dyn Speaker, store: &dyn Store, name: &str, window: bool) -> R<String> {
+    if profile::built_in_key(name).is_none() {
+        profile::check_name(name)?;
+        // a name Windows keeps for devices is fine for a profile that is already here, and refused for a new one
+        if store.load_profile(name)?.is_none() {
+            profile::check_new_name(name)?;
+        }
     }
     let st = sp.read()?;
     // a profile says "speech off", not the level somebody left in the speaker
     store.save_profile(name, &st.sound().into_iter().map(|(s, v)| (s, v.plain())).collect())?;
-    Ok(msg!("control-saved", name = name))
+    Ok(match profile::built_in_key(name) {
+        Some(key) if window => msg!("control-saved-built-in-window", name = key, button = msg!("window-builtin-original-back")),
+        Some(key) => msg!("control-saved-built-in", name = key, command = format!("sonostune remove {key}")),
+        None => msg!("control-saved", name = name),
+    })
+}
+
+/// The built-in profiles that have the person's own version, by their one name.
+pub fn changed_built_ins(store: &dyn Store) -> Vec<String> {
+    store.changed_built_ins()
 }
 
 /// Remove a profile the person saved. Nothing on the speaker is touched, so no speaker is asked.
 ///
-/// * The four built-in profiles can't be removed, and a name that is not a saved profile says so (`no_such_profile`).
+/// * One of the four built-in profiles has no saved profile to remove: removing it takes the person's own version away and the
+///   original is back. One that was not changed says it is the original and nothing was removed (that is no error).
+///   A name that is not a saved profile says so (`no_such_profile`).
 /// * A profile an automatic rule uses stays (`profile_in_use`), and the message names the rules: a rule must never find
 ///   its profile gone and fail, or switch to something else. A clock rule is one of these rules. The rules file is read
 ///   first, and one that can't be read stops the removal: the rules can't be checked.
@@ -185,6 +217,10 @@ pub fn save_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String
 /// * Two programs at once: the file is taken away in one step, and one that is already gone is not a failure of the
 ///   other program (it reads as "no such profile").
 pub fn remove_profile(store: &dyn Store, name: &str) -> R<String> {
+    if let Some(key) = profile::built_in_key(name) {
+        // the rules that name it keep working: the name is still there, with the original sound
+        return Ok(if store.remove_profile(key)? { msg!("control-original-back", name = key) } else { msg!("control-already-original", name = key) });
+    }
     can_remove_profile(store, name)?;
     match store.remove_profile(name)? {
         true => Ok(msg!("control-removed", name = name)),
@@ -194,8 +230,9 @@ pub fn remove_profile(store: &dyn Store, name: &str) -> R<String> {
 
 /// The checks of [remove_profile] without removing: the command line asks its question only when it is going to say yes.
 pub fn can_remove_profile(store: &dyn Store, name: &str) -> R<()> {
-    if profile::BUILT_IN.contains(&name.to_lowercase().as_str()) {
-        return Err(msg!("control-remove-built-in", name = name).into());
+    // one of the four: nothing to check, a rule that names it keeps working with the original sound
+    if profile::built_in_key(name).is_some() {
+        return Ok(());
     }
     let saved = store.saved_profiles();
     if !saved.iter().any(|n| n == name) {
@@ -759,10 +796,10 @@ mod tests {
         use crate::app::coded::code_of;
         let store = MemStore::default();
         store.save_profile("mine", &vec![]).unwrap();
+        // the four are never removed: with no own version it is said that nothing was removed (and that is no error)
         for name in ["film", "Music", "LATE", "party"] {
-            let e = remove_profile(&store, name).unwrap_err();
-            assert!(e.to_string().contains("one of the four profiles"), "{e}");
-            assert_eq!(code_of(&*e), Code::Failed);
+            let said = remove_profile(&store, name).unwrap();
+            assert!(said.contains("original"), "{said}");
         }
         for name in ["nothing", "../mine", "", "mine "] {
             let e = remove_profile(&store, name).unwrap_err();

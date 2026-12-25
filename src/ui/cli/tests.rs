@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::Capabilities;
+use crate::domain::{Capabilities, Value};
 
 #[test]
 fn get_prints_the_fixed_key_in_every_language() {
@@ -789,7 +789,9 @@ fn remove_takes_a_saved_profile_and_yes_and_asks_before_it_removes() {
     assert_eq!(store.saved_profiles(), ["mine"], "nothing was removed without a yes");
     // what can't be removed is said before the question, so a script sees the real reason
     assert_eq!(code_of(&*remove_profile_cmd(&store, "nothing", false, true).unwrap_err()), Code::NoSuchProfile);
-    assert!(remove_profile_cmd(&store, "film", false, true).unwrap_err().to_string().contains("one of the four"));
+    // one of the four that was never changed: it says it is the original and nothing was removed, with no question and no --yes
+    let said = remove_profile_cmd(&store, "Film", false, true).unwrap();
+    assert!(said.contains("still has its original sound") && said.contains("nothing was removed"), "{said}");
     assert!(remove_profile_cmd(&store, "mine", true, true).unwrap().contains("Removed the profile 'mine'"));
     store.save_profile("mine", &vec![]).unwrap();
     // at a keyboard: --json still refuses and never reads an answer (a question would break the one line of JSON)
@@ -807,7 +809,46 @@ fn remove_takes_a_saved_profile_and_yes_and_asks_before_it_removes() {
     let mut yes: &[u8] = b"y\n";
     assert!(remove_profile_from(&store, "mine", false, false, true, &mut yes).unwrap().contains("Removed"));
     assert!(store.saved_profiles().is_empty());
-    assert!(store.saved_profiles().is_empty());
+}
+
+#[test]
+fn putting_the_original_back_asks_first_and_a_script_needs_yes() {
+    use crate::app::fakes::MemStore;
+    let store = MemStore::default();
+    store.save_profile("Music", &vec![(Setting::Bass, Value::Level(3))]).unwrap();
+    assert_eq!(code_of(&*remove_profile_cmd(&store, "music", false, true).unwrap_err()), Code::NeedsYes);
+    assert_eq!(store.changed_built_ins(), ["music"], "nothing was removed without a yes");
+    let mut no: &[u8] = b"no
+";
+    assert_eq!(remove_profile_from(&store, "MUSIC", false, false, true, &mut no).unwrap(), "Nothing was changed.");
+    assert_eq!(store.changed_built_ins(), ["music"]);
+    let mut yes: &[u8] = b"yes\n";
+    let said = remove_profile_from(&store, "Music", false, false, true, &mut yes).unwrap();
+    assert!(said.contains("'music' has its original sound again"), "{said}");
+    assert!(store.changed_built_ins().is_empty());
+    // --yes in a script
+    store.save_profile("late", &vec![(Setting::Bass, Value::Level(3))]).unwrap();
+    assert!(remove_profile_cmd(&store, "late", true, true).unwrap().contains("original sound again"));
+    // a rule that names it does not stop it: the name stays, with the original sound
+    store.save_profile("party", &vec![(Setting::Bass, Value::Level(3))]).unwrap();
+    store.save_auto(&crate::domain::auto::AutoFile::from_text("switch on\ntv party")).unwrap();
+    assert!(remove_profile_cmd(&store, "party", true, true).unwrap().contains("original sound again"));
+}
+
+#[test]
+fn the_list_and_json_say_which_of_the_four_have_your_own_sound() {
+    use crate::app::fakes::{FakeSpeaker, MemStore};
+    let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+    crate::app::control::save_profile(&sp, &store, "Music").unwrap();
+    store.save_profile("mine", &vec![]).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&crate::ui::json::profiles(&crate::app::control::profiles(&store), &crate::app::control::changed_built_ins(&store))).unwrap();
+    let list = v["profiles"].as_array().unwrap();
+    let flag = |n: &str| list.iter().find(|p| p["name"] == n).unwrap()["changed"].clone();
+    assert_eq!((flag("music"), flag("film"), flag("mine")), (true.into(), false.into(), false.into()));
+    // the fields that were there stay
+    let music = list.iter().find(|p| p["name"] == "music").unwrap();
+    assert!(music["saved"] == false && music["about"].is_string());
+    assert_eq!(v["version"], 1);
 }
 
 #[test]

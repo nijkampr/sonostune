@@ -170,10 +170,11 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
         Cmd::Profile(ProfileCmd::Profiles) => {
             let list = control::profiles(store);
             if json {
-                say_line(&mark_json(&json::profiles(&list)));
+                say_line(&mark_json(&json::profiles(&list, &control::changed_built_ins(store))));
             } else {
+                let changed = control::changed_built_ins(store);
                 for (name, saved) in list {
-                    let about = if saved { msg!("cli-profile-saved") } else { profile::about(&name).unwrap_or_default() };
+                    let about = if saved { msg!("cli-profile-saved") } else if changed.contains(&name) { msg!("cli-profile-changed", name = name.as_str()) } else { profile::about(&name).unwrap_or_default() };
                     println!("  {name:14} {}", paint.dim(&about));
                 }
                 println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));

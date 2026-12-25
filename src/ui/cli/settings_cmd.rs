@@ -106,8 +106,8 @@ pub(super) fn import_room(room: Option<&str>) -> share::Room {
     .unwrap_or(share::Room::Unchecked)
 }
 
-/// `remove`: take a saved profile away. Nothing is asked of a speaker, so no room is needed. What can't be removed (a built-in
-/// profile, one that isn't saved, one a rule uses) is said first, so the question is only asked when the answer matters.
+/// `remove`: take a saved profile away, or put the original back of one of the four. Nothing is asked of a speaker, so no room is
+/// needed. What can't be removed (one that isn't saved, one a rule uses) is said first, so the question is only asked when the answer matters.
 /// At a keyboard it asks; anywhere else (a script, a pipe, `--json`) it needs `--yes` and stops with `needs_yes` without it.
 pub(super) fn remove_profile_cmd(store: &dyn Store, name: &str, yes: bool, json: bool) -> R<String> {
     remove_profile_from(store, name, yes, json, std::io::stdin().is_terminal(), &mut std::io::stdin().lock())
@@ -117,11 +117,20 @@ pub(super) fn remove_profile_cmd(store: &dyn Store, name: &str, yes: bool, json:
 /// terminal: a question on the screen would break the one line of JSON a script reads.
 pub(super) fn remove_profile_from(store: &dyn Store, name: &str, yes: bool, json: bool, terminal: bool, input: &mut dyn std::io::BufRead) -> R<String> {
     control::can_remove_profile(store, name)?;
+    // one of the four that was never changed has nothing to remove: that is said, and nothing is asked
+    let built_in = crate::domain::profile::built_in_key(name);
+    if built_in.is_some_and(|key| !store.changed_built_ins().iter().any(|k| k == key)) {
+        return control::remove_profile(store, name);
+    }
     if !yes {
         if json {
             return Err(Coded::boxed(Code::NeedsYes, needs_yes()));
         }
-        if !ask_from(&msg!("cli-remove-ask", name = name), terminal, input)? {
+        let question = match built_in {
+            Some(key) => msg!("cli-remove-original-ask", name = key),
+            None => msg!("cli-remove-ask", name = name),
+        };
+        if !ask_from(&question, terminal, input)? {
             return Ok(msg!("cli-remove-cancelled"));
         }
     }

@@ -93,4 +93,6 @@ pub(crate) mod fakes;
 #[cfg(test)]
 mod language_tests;
 #[cfg(test)]
+mod own_builtin_tests;
+#[cfg(test)]
 mod layout_tests;

@@ -384,6 +384,28 @@ window-profile-remove-title = Profiel verwijderen?
 window-profile-remove-question = { $name } verwijderen? Dit kun je niet terugdraaien.
 window-profile-remove-it = Verwijderen
 window-profile-keep-it = Houden
+# { $name } is one of the four built-in profiles (film, music, late, party).
+window-builtin-save-title = { $name } veranderen?
+# { $name } is one of the four built-in profiles. Asked before your sound replaces the one it has now.
+window-builtin-save-question = { $name } veranderen in het geluid dat je nu hebt? Wat { $name } nu geeft, wordt vervangen. Het origineel kun je later terugzetten.
+# { $name } is one of the four built-in profiles. Asked before a shared sound replaces the one it has now.
+window-builtin-import-question = { $name } veranderen in het geluid dat je kreeg? Wat { $name } nu geeft, wordt vervangen. Het origineel kun je later terugzetten.
+# The answer that goes ahead with the change.
+window-builtin-change-it = Veranderen
+# { $name } is one of the four built-in profiles.
+window-builtin-back-title = { $name } terugzetten?
+# { $name } is one of the four built-in profiles. Asked before your own sound is thrown away.
+window-builtin-back-question = Jouw eigen geluid wordt verwijderd en komt niet terug.
+# The answer that puts the original back.
+window-builtin-put-back = Terugzetten
+# The heading over the four names you can save the present sound into. Film, music, late and party are the four profiles that come with sonostune.
+window-builtin-save-heading = Of verander een van de vier in dit geluid
+# Under the name of one of the four profiles that you changed.
+window-builtin-changed = jouw eigen geluid
+# The button that gives one of the four profiles its original sound back.
+window-builtin-original-back = Zet het origineel terug
+# { $name } is one of the four built-in profiles. Said to a screen reader and when the pointer rests on the button.
+window-builtin-original-back-tip = Zet het originele { $name } terug
 # { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
 window-profile-remove-tip = Verwijder { $name }
 window-phone-your-profiles = Je profielen
@@ -1188,10 +1210,16 @@ control-profile-partly = Profiel '{ $name }' is maar gedeeltelijk toegepast
 control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het geluid terug te zetten.
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
+# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back.
+control-saved-built-in = '{ $name }' heeft nu jouw eigen geluid. Wil je het origineel terug, voer dan { $command } uit.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window.
+control-saved-built-in-window = '{ $name }' heeft nu jouw eigen geluid. Wil je het origineel terug, druk dan op { $button } op de pagina Geluid.
+# { $name } is one of the four built-in profiles. Said when your own version was removed. The speaker was not touched.
+control-original-back = '{ $name }' heeft weer het originele geluid. Er is niets aan de speaker veranderd.
+# { $name } is one of the four built-in profiles that you never changed.
+control-already-original = '{ $name }' heeft nog het originele geluid, dus er is niets verwijderd.
 # { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
 control-removed = Het profiel '{ $name }' is verwijderd. Er is niets aan de speaker veranderd.
-# { $name } is the name of one of the four profiles that come with sonostune.
-control-remove-built-in = '{ $name }' is een van de vier profielen die bij sonostune horen, dus het kan niet worden verwijderd. Alleen een profiel dat je zelf hebt bewaard, kan weg.
 # { $name } is the name typed. { $saved } is the saved profile with the same letters in another case, spelled as it is saved.
 control-remove-other-case = Er is geen bewaard profiel met de naam '{ $name }', maar wel een met de naam '{ $saved }'. Er is niets verwijderd. Typ de naam precies zoals hij is bewaard en probeer het opnieuw.
 # { $name } is the name of a profile.
@@ -1775,6 +1803,8 @@ store-tuning-cant-use = kan { $file } niet gebruiken: { $why } Kies een bestand 
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-read = kan het profiel '{ $name }' niet lezen ({ $file }: { $why }). Controleer of je dat bestand kunt lezen en probeer het opnieuw.
+# { $name } is one of the four built-in profiles. { $file } is a path. { $remove } and { $save } are commands.
+store-own-damaged = Je eigen geluid voor '{ $name }' kan niet worden gelezen ({ $file }). Zet het origineel terug met { $remove }, of bewaar je geluid opnieuw met { $save }.
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-remove = kan het profiel '{ $name }' niet verwijderen ({ $file }: { $why }). Controleer of sonostune dat bestand mag aanpassen en probeer het opnieuw.
@@ -2862,6 +2892,8 @@ events-reachable = De speaker antwoordt weer.
 
 # Said next to a profile you saved yourself.
 cli-profile-saved = door jou bewaard
+# { $name } is one of the four built-in profiles. Said next to it in the list when you saved your own sound in it.
+cli-profile-changed = jouw eigen geluid. sonostune remove { $name } zet het origineel terug
 
 # { $apply } and { $save } are commands to type. Keep them exactly as they are.
 cli-profiles-hint = pas er een toe met: { $apply }    bewaar je eigen: { $save }
@@ -4170,6 +4202,9 @@ backup-line-alarm = De wekker toevoegen: { $summary }
 backup-line-alarm-chime = De wekker toevoegen: { $summary }. Hij speelde { $plays }, en dat bewaart een back-up niet, dus hij speelt de Sonos-beltoon. Stel zijn muziek opnieuw in in de Sonos-app.
 backup-line-profile-add = Het profiel '{ $name }' toevoegen
 backup-line-profile-replace = Het profiel '{ $name }' vervangen door het bewaarde
+# { $name } is one of the four built-in profiles.
+backup-line-own-add = '{ $name }' het eigen geluid uit de back-up geven
+backup-line-own-replace = Je eigen geluid voor '{ $name }' vervangen door dat uit de back-up
 # { $rooms } is a list of room names.
 backup-line-pins = Vastgezette kamers worden: { $rooms }
 backup-none = geen
@@ -4256,6 +4291,8 @@ cli-restore-ask = Deze terugzetten? Typ yes om door te gaan:
 cli-restore-cancelled = Er is niets veranderd.
 # { $name } is the name of a profile. The person types yes to go ahead: keep the word yes as it is.
 cli-remove-ask = Het profiel '{ $name }' verwijderen? Dit kun je niet terugdraaien. Typ yes om door te gaan:
+# { $name } is one of the four built-in profiles. The person types yes to go ahead: keep the word yes as it is.
+cli-remove-original-ask = Het originele '{ $name }' terugzetten? Je eigen versie is dan weg. Typ yes om door te gaan:
 cli-remove-cancelled = Er is niets veranderd.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Kon Ctrl-C niet instellen, dus terugzetten kon niet beloven dingen terug te zetten als je stopte en is niet gestart ({ $why }). Probeer het opnieuw, of gebruik het venster.

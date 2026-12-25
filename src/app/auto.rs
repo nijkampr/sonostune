@@ -3795,6 +3795,25 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_that_names_a_built_in_profile_switches_to_your_own_version_and_a_damaged_one_is_said() {
+        let (sp, store) = rig();
+        store.save_profile("film", &vec![(Setting::Sub, crate::domain::Value::Level(-4))]).unwrap();
+        let r = rules(&["tv FILM"]);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        assert_eq!(sp.state().sub, -4, "your own film, not the built-in 5");
+        auto.finish(&sp, &store).unwrap();
+        assert_eq!(sp.state().sub, 4, "the sub came back");
+        // a damaged own version is an error that says what to do, and nothing is switched to the built-in
+        store.damage_own_profile("film");
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &r, MIN, at(0)).map(|s| s.unwrap_or_default()).unwrap_or_else(|e| e.to_string());
+        assert!(said.contains("sonostune remove film"), "{said}");
+        assert_eq!(sp.state().sub, 4, "the built-in 5 was not written");
+        assert!(add(&store, &["tv", "Film"]).is_err(), "a rule for a damaged profile is not added quietly");
+    }
+
+    #[test]
     fn a_profile_with_a_volume_is_held_under_the_ceiling_and_the_old_volume_comes_back_under_it_too() {
         // the rule's own ceiling caps what the profile writes
         let (sp, store) = rig();

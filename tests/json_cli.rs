@@ -202,8 +202,11 @@ fn removing_a_saved_profile_asks_a_speaker_nothing_and_needs_a_yes_without_a_key
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("--yes") && profiles.join("mine.kv").exists());
 
+    // one of the four that was never changed has nothing to remove: it says so, and is no error
+    let o = home.run(&["--json", "remove", "Film", "--yes"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("original sound"), "{}", String::from_utf8_lossy(&o.stdout));
     // what can't go says why before it asks anything
-    assert_eq!(failed(&home.run(&["--json", "remove", "film", "--yes"]), 1)["error"]["code"], "failed");
     assert_eq!(failed(&home.run(&["--json", "remove", "nothing", "--yes"]), 1)["error"]["code"], "no_such_profile");
     let v = failed(&home.run(&["--json", "remove", "used", "--yes"]), 1);
     assert_eq!(v["error"]["code"], "profile_in_use");

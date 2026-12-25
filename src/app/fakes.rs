@@ -1833,6 +1833,18 @@ impl RoomTuning for FakeTuning {
     }
 }
 
+/// The name a profile is kept under: the four built-in ones in small letters, so capitals never make two.
+fn profile_key(name: &str) -> String {
+    crate::domain::profile::built_in_key(name).map_or_else(|| name.to_string(), str::to_string)
+}
+
+impl MemStore {
+    /// Make the own version of a built-in profile damaged, as a file nobody can read would be (tests).
+    pub fn damage_own_profile(&self, name: &str) {
+        self.damaged_own.lock().unwrap().push(profile_key(name));
+    }
+}
+
 #[derive(Default)]
 pub struct MemStore {
     tunings: Mutex<Vec<crate::domain::tuning::Tuning>>,
@@ -1848,7 +1860,10 @@ pub struct MemStore {
     group_undo: Mutex<BTreeMap<String, super::ports::GroupStep>>,
     /// Reading an undo step fails while this is set.
     pub fail_undo_loads: AtomicBool,
+    /// Saved profiles by name; the own version of a built-in one by its name in small letters.
     profiles: Mutex<BTreeMap<String, Sound>>,
+    /// Built-in profiles whose own version is damaged (a file that can't be read).
+    damaged_own: Mutex<Vec<String>>,
     /// Removing a saved profile fails while this is set.
     pub fail_profile_removes: AtomicBool,
     remembered: Mutex<Option<Player>>,
@@ -2191,16 +2206,31 @@ impl Store for MemStore {
         self.group_undo.lock().unwrap().remove(room);
     }
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
-        self.profiles.lock().unwrap().insert(name.into(), sound.clone());
+        self.damaged_own.lock().unwrap().retain(|d| !d.eq_ignore_ascii_case(name));
+        self.profiles.lock().unwrap().insert(profile_key(name), sound.clone());
         Ok(())
     }
     fn load_profile(&self, name: &str) -> R<Option<Sound>> {
-        Ok(self.profiles.lock().unwrap().get(name).cloned())
+        if let Some(key) = crate::domain::profile::built_in_key(name) {
+            if self.damaged_own.lock().unwrap().iter().any(|d| d == key) {
+                return Err(crate::i18n::msg!("store-own-damaged", name = key, file = "own-profiles", remove = format!("sonostune remove {key}"), save = format!("sonostune save {key}")).into());
+            }
+        }
+        Ok(self.profiles.lock().unwrap().get(&profile_key(name)).cloned())
     }
     fn saved_profiles(&self) -> Vec<String> {
-        self.profiles.lock().unwrap().keys().cloned().collect()
+        self.profiles.lock().unwrap().keys().filter(|n| crate::domain::profile::built_in_key(n).is_none()).cloned().collect()
+    }
+    fn changed_built_ins(&self) -> Vec<String> {
+        let kept = self.profiles.lock().unwrap();
+        let damaged = self.damaged_own.lock().unwrap();
+        crate::domain::profile::BUILT_IN.iter().filter(|k| kept.contains_key(**k) || damaged.iter().any(|d| d == *k)).map(|k| k.to_string()).collect()
     }
     fn remove_profile(&self, name: &str) -> R<bool> {
+        if let Some(key) = crate::domain::profile::built_in_key(name) {
+            let was_damaged = { let mut d = self.damaged_own.lock().unwrap(); let n = d.len(); d.retain(|x| x != key); n != d.len() };
+            return Ok(self.profiles.lock().unwrap().remove(key).is_some() || was_damaged);
+        }
         crate::domain::profile::check_name(name)?;
         if self.fail_profile_removes.load(Ordering::SeqCst) {
             return Err(crate::i18n::msg!("store-profile-cant-remove", name = name, file = "profiles", why = "it is locked").into());
