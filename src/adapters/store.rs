@@ -1256,7 +1256,7 @@ impl Store for FileStore {
 
     fn remembered(&self) -> Option<Player> {
         let txt = read_capped(&self.file("speaker").ok()?, MAX_SMALL_FILE).ok()??;
-        player_line(txt.trim_end_matches('\n'))
+        player_line(txt.trim_end_matches('\n')).filter(|p| super::upnp::http::is_local_address(&p.address))
     }
 
     fn remember_house(&self, rooms: &[Player]) {
@@ -2017,6 +2017,18 @@ mod tests {
 
     fn played(at: u64, title: &str) -> Played {
         Played { at, room: "Den".into(), source: "queue".into(), title: title.into(), artist: "Band".into(), album: String::new() }
+    }
+
+    #[test]
+    fn a_remembered_speaker_off_this_network_is_not_used() {
+        let store = temp_store("remembered-off-net");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("speaker"), "203.0.113.5\tRINCON_X\tDen\n").unwrap();
+        assert!(store.remembered().is_none());
+        fs::write(dir.join("speaker"), "192.168.1.20\tRINCON_X\tDen\n").unwrap();
+        assert_eq!(store.remembered().unwrap().uuid, "RINCON_X");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -3264,14 +3276,14 @@ mod tests {
         let sound = vec![(Setting::Sub, Value::Level(-2)), (Setting::Night, Value::On(true))];
         s.save_profile("movie night", &sound).unwrap();
         s.save_undo("RINCON_A", &sound).unwrap();
-        let p = Player { address: "192.0.2.49".into(), uuid: "RINCON_A".into(), room: "Living\tRoom\n".into() };
+        let p = Player { address: "192.168.1.49".into(), uuid: "RINCON_A".into(), room: "Living\tRoom\n".into() };
         s.remember(&p);
         let again = FileStore::at(s.dir().unwrap().to_path_buf());
         assert_eq!(again.load_profile("movie night").unwrap(), Some(sound.clone()));
         assert_eq!(again.load_undo("RINCON_A").unwrap(), Some(sound));
         assert_eq!(again.saved_profiles(), ["movie night"]);
         let back = again.remembered().unwrap();
-        assert_eq!((back.address.as_str(), back.uuid.as_str(), back.room.as_str()), ("192.0.2.49", "RINCON_A", "LivingRoom"));
+        assert_eq!((back.address.as_str(), back.uuid.as_str(), back.room.as_str()), ("192.168.1.49", "RINCON_A", "LivingRoom"));
         assert!(again.save_profile("../escape", &vec![]).is_err());
 
         // saving again replaces the file whole and leaves no scraps behind
