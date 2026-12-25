@@ -170,6 +170,9 @@ window-closing = xx: Putting the sound back, then this window closes. It can tak
 window-check-measuring = xx: Check the volume, the sound settings and what was playing in the Sonos app.
 window-check-sound = xx: Check the volume, bass, treble and the other sound settings in the Sonos app.
 window-check-restoring = xx: Check the sound settings, groups and alarms of your rooms in the Sonos app, because a backup was being put back.
+window-check-rooms = xx: Check in the Sonos app which rooms play together and what each room plays. Check the volume too.
+# A command on other rooms failed after the person chose another room. { $room } is the room it was given in. { $said } is whole sentences saying what went wrong.
+window-left-said = xx: About { $room }, the room you left: { $said }
 window-quit-title = xx: the speaker isn't back yet
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = xx: Close anyway? { $check }

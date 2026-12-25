@@ -169,6 +169,9 @@ window-closing = Het geluid wordt teruggezet, daarna sluit dit venster. Dat kan 
 window-check-measuring = Controleer het volume, de geluidsinstellingen en wat er speelde in de Sonos-app.
 window-check-sound = Controleer het volume, de bas, de hoge tonen en de andere geluidsinstellingen in de Sonos-app.
 window-check-restoring = Controleer de geluidsinstellingen, groepen en wekkers van je kamers in de Sonos-app, want er werd een back-up teruggezet.
+window-check-rooms = Controleer in de Sonos-app welke kamers samen spelen en wat elke kamer speelt. Controleer ook het volume.
+# A command on other rooms failed after the person chose another room. { $room } is the room it was given in. { $said } is whole sentences saying what went wrong.
+window-left-said = Over { $room }, de kamer die je verliet: { $said }
 window-quit-title = de speaker is nog niet terug
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = Toch sluiten? { $check }

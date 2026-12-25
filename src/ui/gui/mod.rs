@@ -695,9 +695,14 @@ impl App {
         }
         if self.leftover_waiting {
             ui.label(RichText::new(panel::closing()).color(ACCENT));
+            // a command on other rooms that failed after its room was left: there is no status line to say it in
+            for said in panel::left_said() {
+                ui.label(RichText::new(said).color(ACCENT));
+            }
             if self.leftover_quit_asked {
-                match panel::quit_dialog(ui, panel::Waiting::Sound) {
-                    Some(true) => panel::close_anyway(&ctx, panel::Waiting::Sound),
+                let waiting = panel::left_waiting();
+                match panel::quit_dialog(ui, waiting) {
+                    Some(true) => panel::close_anyway(&ctx, waiting),
                     Some(false) => self.leftover_quit_asked = false,
                     None => {}
                 }
@@ -710,6 +715,11 @@ impl App {
         if let Phase::Ready(s) = &mut self.phase {
             if let Some(n) = self.incoming_notice.take() {
                 s.tell(n);
+            }
+            // a command on other rooms that failed after its room was left
+            let said = panel::take_left_said();
+            if !said.is_empty() {
+                s.tell(said.join("\n"));
             }
         }
         // the person allowed the home network while the window said it found nothing: look again, as the button does
