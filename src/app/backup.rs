@@ -889,12 +889,15 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     Ok(Some(Undo::Pins(old.clone())))
                 }
                 Step::Rules { to, old } => {
-                    // read again: a rule edited by hand since the preview is what is put back on a failure, and its
-                    // switch is the one kept. If it can't be read, what the preview saw stands.
-                    let now = store.load_auto().unwrap_or_else(|_| old.clone());
-                    let mut to = to.clone();
-                    to.on = now.on;
-                    store.save_auto(&to)?;
+                    // read again, under the file's lock: a rule edited by hand since the preview is what is put back on a
+                    // failure, and its switch is the one kept. If it can't be read, what the preview saw stands.
+                    let now = super::ports::change_auto_from(store, Some(old.clone()), |file| {
+                        let now = file.clone();
+                        let on = file.on;
+                        *file = to.clone();
+                        file.on = on;
+                        Ok((now, true))
+                    })?;
                     Ok(Some(Undo::Rules(now)))
                 }
                 Step::Join { room, name, lead_room, lead_name } => {
@@ -951,7 +954,11 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
             // a profile that was new is left: it is harmless, and `remove` takes it away when the person wants
             Undo::Profile { old: None, .. } => Ok(false),
             Undo::Pins(old) => store.save_pins(&old).map(|_| true),
-            Undo::Rules(old) => store.save_auto(&old).map(|_| true),
+            Undo::Rules(old) => super::ports::change_auto_from(store, Some(old.clone()), |file| {
+                *file = old;
+                Ok(((), true))
+            })
+            .map(|_| true),
             Undo::Group => Ok(false),
         };
         match back {
@@ -1826,6 +1833,18 @@ mod tests {
         let q = plan(&b, &rooms, &l, &store2);
         assert!(!q.text().contains("Turn them on yourself"), "{}", q.text());
         assert!(apply_now(&q, &rooms, &l, &store2).is_ok() && store2.load_auto().unwrap().on);
+    }
+
+    #[test]
+    fn the_rules_are_not_written_while_another_sonostune_has_the_rules_file() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        store.foreign.lock().unwrap().push(crate::app::ports::AUTO_LIST.to_string());
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok(), "{}", report.text());
+        assert!(store.load_auto().unwrap().rules.is_empty(), "nothing was written");
     }
 
     #[test]
