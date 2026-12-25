@@ -2135,6 +2135,12 @@ impl Session {
         self.import_pressed();
     }
 
+    /// A profile came in through a link or a scan and was said yes to (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_shared(&mut self, text: &str) {
+        self.import_text(text.to_string(), String::new());
+    }
+
     /// What is in the Import boxes: the text and the name (tests).
     #[cfg(test)]
     pub(super) fn import_boxes(&self) -> (&str, &str) {
@@ -3194,7 +3200,7 @@ impl Session {
                     }
                 }
                 // a scanned profile is saved like an import, under the name it came with
-                crate::app::incoming::Answer::Save(text) => self.send(Cmd::Import(text, String::new())),
+                crate::app::incoming::Answer::Save(text) => self.import_text(text, String::new()),
                 crate::app::incoming::Answer::OtherRoom => switch_room = true,
                 crate::app::incoming::Answer::Wait => {}
             }
@@ -4609,6 +4615,11 @@ impl Session {
     /// with, is asked about first and the text waits; any other name goes on.
     fn import_pressed(&mut self) {
         let (text, name) = (std::mem::take(&mut self.import_text), std::mem::take(&mut self.import_name));
+        self.import_text(text, name);
+    }
+
+    /// A text to save as a profile, from the Import boxes or from a link or a scan that was said yes to (the same question for both).
+    fn import_text(&mut self, text: String, name: String) {
         match share::built_in_named(&text, &name) {
             Some(key) => {
                 self.import_waiting = text;

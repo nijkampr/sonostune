@@ -2178,6 +2178,60 @@ fn importing_the_four() {
 }
 
 #[test]
+fn a_profile_that_came_in_through_a_link_or_a_scan_named_like_one_of_the_four_asks_the_same_question() {
+    in_a_copy_of_the_program("a_profile_that_came_in_through_a_link_or_a_scan_named_like_one_of_the_four_asks_the_same_question", shared_the_four);
+}
+
+fn shared_the_four() {
+    let (_ctx, mut app) = sound_app(&[]);
+    let store = super::store();
+    let mut problems = Vec::new();
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let _ = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let (keep, change) = (msg!("window-profile-keep-it"), msg!("window-builtin-change-it"));
+    let sound: Sound = vec![(Setting::Sub, Value::Level(5))];
+    let text = crate::domain::share::encode("Music", &sound);
+    session_of(&mut app).pretend_shared(&text);
+    let frame = drawn(&window, &mut app, dp, 3);
+    if !session_of(&mut app).builtin_asked() || named(&frame, &keep).is_none() || named(&frame, &change).is_none() {
+        problems.push("no question came up".to_string());
+    }
+    // Keep: nothing is written and the shared text is in the Import box, not lost
+    let _ = finger(&window, &mut app, dp, &frame, &keep);
+    let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    if session_of(&mut app).import_boxes() != (text.as_str(), "") || !store.changed_built_ins().is_empty() {
+        problems.push(format!("Keep lost the text or wrote ({:?})", session_of(&mut app).import_boxes()));
+    }
+    // Back is a Keep too
+    session_of(&mut app).pretend_import("", "");
+    session_of(&mut app).pretend_shared(&text);
+    let _ = drawn(&window, &mut app, dp, 3);
+    let _ = super::back::press();
+    let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    if session_of(&mut app).import_boxes() != (text.as_str(), "") || !store.changed_built_ins().is_empty() {
+        problems.push(format!("Back lost the text or wrote ({:?})", session_of(&mut app).import_boxes()));
+    }
+    session_of(&mut app).pretend_import("", "");
+    // yes: it becomes your own music
+    session_of(&mut app).pretend_shared(&text);
+    let frame = drawn(&window, &mut app, dp, 3);
+    let _ = finger(&window, &mut app, dp, &frame, &change);
+    let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    for _ in 0..200 {
+        if !store.changed_built_ins().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let _ = drawn(&window, &mut app, dp, 1);
+    }
+    if store.changed_built_ins() != ["music"] {
+        problems.push(format!("yes did not save it as your own music ({:?})", store.changed_built_ins()));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn the_rows_for_the_four_and_their_question_fit_the_smallest_phone_at_the_largest_text_in_every_language() {
     in_a_copy_of_the_program("the_rows_for_the_four_and_their_question_fit_the_smallest_phone_at_the_largest_text_in_every_language", four_fit);
 }

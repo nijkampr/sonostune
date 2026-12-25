@@ -585,7 +585,7 @@ impl Auto {
 
     fn switch_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule, name: Option<&str>, now: Duration) -> R<Option<String>> {
         let profile = match name {
-            Some(name) => control::profile_sound(store, name).map_err(|e| msg!("auto-cant-switch", profile = name, why = crate::i18n::sentence(&e.to_string()))),
+            Some(name) => control::profile_sound(store, name).map_err(|why| CantSwitch { profile: name.to_string(), why }),
             None => Ok(Vec::new()),
         };
         let mut profile: Sound = match profile {
@@ -1122,6 +1122,28 @@ fn set_by_hand(old: &Sound) -> String {
     msg!("auto-set-by-hand", list = list_comma(&each))
 }
 
+/// A rule names a profile that can't be used. Kept as a type so the window can say the reason in its own words (`control::window_text`).
+#[derive(Debug)]
+pub struct CantSwitch {
+    pub profile: String,
+    pub why: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl CantSwitch {
+    /// The same message, with the reason as `why` says it.
+    pub fn said_with(&self, why: &str) -> String {
+        msg!("auto-cant-switch", profile = self.profile.as_str(), why = crate::i18n::sentence(why))
+    }
+}
+
+impl std::fmt::Display for CantSwitch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said_with(&self.why.to_string()))
+    }
+}
+
+impl std::error::Error for CantSwitch {}
+
 /// Everything the loop needs from the outside.
 pub struct Env<'a> {
     pub sp: &'a dyn Speaker,
@@ -1133,6 +1155,8 @@ pub struct Env<'a> {
     pub tick: Duration,
     /// Obey the switch in the window (the command line doesn't).
     pub gated: bool,
+    /// The window reads what is said: a trouble is told with its button, not with commands.
+    pub window: bool,
     /// Kept up to date with whether anything is switched (so the window can say it is putting the sound back).
     pub switched: Option<&'a AtomicBool>,
     /// The room's lock, which the loop lets go of for a job that asks for the room (a fade, an announcement).
@@ -1258,7 +1282,7 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
                     }
                 }
                 // the same trouble is said once, not every two seconds
-                Err(e) => once(&mut told, Told::News(e.to_string()), say),
+                Err(e) => once(&mut told, Told::News(if env.window { control::window_text(&*e) } else { e.to_string() }), say),
             }
         }
         if let Some(n) = wake.note() {
@@ -1431,7 +1455,7 @@ impl Handle {
 
     fn start_quiet(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, mut wake: Box<dyn Wake + Send>, wall: Arc<dyn Wall>, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>, quiet: Quiet) -> Handle {
         Handle::spawn(sp, store, say, after, quiet, move |sp, store, stop, on_air, say, lease| {
-            let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, switched: Some(on_air), lease: Some(lease) };
+            let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, window: matches!(quiet, Quiet::Here), switched: Some(on_air), lease: Some(lease) };
             if let Err(e) = run(&env, &mut *wake, say) {
                 say(Told::News(e.to_string()));
             }
@@ -2314,7 +2338,7 @@ mod tests {
     // ---------------------------------------------------------- every way out of the loop
 
     fn env<'a>(sp: &'a FakeSpeaker, store: &'a MemStore, wall: &'a FixedWall, clock: &'a FakeClock, stop: &'a AtomicBool) -> Env<'a> {
-        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, switched: None, lease: None }
+        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, window: false, switched: None, lease: None }
     }
     fn with_rules(store: &MemStore, lines: &[&str]) {
         store.save_auto(&AutoFile { on: true, rules: rules(lines), unread: vec![] }).unwrap();
@@ -3814,6 +3838,29 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_own_version_is_said_with_commands_on_the_command_line_and_with_the_button_in_the_window() {
+        for (window, line) in [(false, true), (true, false)] {
+            let (sp, store) = rig();
+            store.damage_own_profile("film");
+            with_rules(&store, &["tv film"]);
+            let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
+            let env = Env { window, gated: true, ..env(&sp, &store, &wall, &clock, &stop) };
+            let mut said = Vec::new();
+            run(&env, &mut FakeWake::default(), &mut |t| {
+                said.push(t.text().to_string());
+                stop.store(true, Ordering::SeqCst)
+            })
+            .unwrap();
+            let said = said.join(" ");
+            assert_eq!(said.contains("sonostune remove film"), line, "{said}");
+            assert!(said.contains("Can't switch to 'film'"), "{said}");
+            if window {
+                assert!(said.contains(&msg!("window-builtin-original-back")) && !said.contains("sonostune") && !said.contains("own-profiles"), "{said}");
+            }
+        }
+    }
+
+    #[test]
     fn a_profile_with_a_volume_is_held_under_the_ceiling_and_the_old_volume_comes_back_under_it_too() {
         // the rule's own ceiling caps what the profile writes
         let (sp, store) = rig();
@@ -4019,7 +4066,7 @@ mod tests {
             let looping = s.spawn(|| {
                 let lock = store.lock_auto(&uuid).unwrap().got().unwrap();
                 let lease = Lease::new(&*store, &uuid, lock).with_patience(Duration::from_millis(150));
-                let env = Env { sp: &*sp, store: &*store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(5), gated: true, switched: None, lease: Some(&lease) };
+                let env = Env { sp: &*sp, store: &*store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(5), gated: true, window: false, switched: None, lease: Some(&lease) };
                 run(&env, &mut Channel::new(rx, Pace::default()), &mut |m| log.lock().unwrap().push(m.text().to_string())).unwrap();
             });
             wait_until(|| sp.state().sub == 5);
@@ -4138,7 +4185,7 @@ mod tests {
             let looping = s.spawn(|| {
                 let lock = store.lock_auto(&uuid).unwrap().got().unwrap();
                 let lease = Lease::new(&*store, &uuid, lock).with_patience(Duration::from_millis(150));
-                let env = Env { sp: &*sp, store: &*store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(5), gated: true, switched: None, lease: Some(&lease) };
+                let env = Env { sp: &*sp, store: &*store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(5), gated: true, window: false, switched: None, lease: Some(&lease) };
                 run(&env, &mut Channel::new(rx, Pace::default()), &mut |m| log.lock().unwrap().push(m.text().to_string())).unwrap();
             });
             wait_until(|| sp.state().sub == 5);
