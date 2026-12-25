@@ -76,7 +76,7 @@ impl Session {
             if phone_widgets::Size::on_desk(ui) {
                 // the computer's list: the rule's words with Remove at the right, on one line
                 let about = msg!("window-phone-auto-remove-about", rule = says.as_str());
-                let (_, remove) = phone_widgets::desk_row(ui, &phone_widgets::DeskRow { lead: "", main: &line, detail: "", extra: "", switch: None, action: &msg!("window-auto-remove"), about: &about, dim: never.is_some() });
+                let (_, remove) = phone_widgets::desk_row(ui, &phone_widgets::DeskRow { lead: "", main: &line, detail: "", extra: "", switch: None, action: &msg!("window-auto-remove"), about: &about, dim: never.is_some(), line: true });
                 let remove_id = remove.id;
                 let remove = match &never {
                     Some(why) => remove.on_hover_text(why),
