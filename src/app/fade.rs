@@ -1165,4 +1165,30 @@ mod tests {
         });
         assert_eq!((d.ended, sp.state().volume, store.note_count()), (Ended::Finished, 20, 0), "{}", d.said);
     }
+
+    #[test]
+    fn a_ceiling_file_that_cannot_be_read_later_holds_the_fade_under_the_ceiling_seen_at_the_start() {
+        // a fade in: the start ceiling (12) is under where it would go (30), and the file fails from step 2 on
+        let (sp, store) = room(30, false);
+        store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(12))).unwrap();
+        let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+            if n == 2 {
+                store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            true
+        });
+        assert_eq!((d.ended, sp.state().volume, store.note_count()), (Ended::Finished, 12, 0), "{}", d.said);
+        assert!(sp.volumes_written().iter().all(|v| *v <= 12), "{:?}", sp.volumes_written());
+        // a fade out from a room above its start ceiling: it starts from the ceiling, and goes back to it when the file fails at the end
+        let (sp, store) = room(30, true);
+        store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(20))).unwrap();
+        let d = run(&sp, &store, opts(Way::Out, 10, None), &|n| {
+            if n == 2 {
+                store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            true
+        });
+        assert_eq!((d.ended, sp.state().volume, store.note_count()), (Ended::Finished, 20, 0), "{}", d.said);
+        assert!(sp.volumes_written().iter().all(|v| *v <= 20), "{:?}", sp.volumes_written());
+    }
 }

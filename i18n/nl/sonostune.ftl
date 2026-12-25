@@ -4762,7 +4762,7 @@ window-fade-demo = Fades zitten niet in de demo. Start sonostune zonder --demo o
 announce-volume-failed = Kon het volume van { $room } niet op { $level } zetten en het is nu harder dan dat, dus er is niets afgespeeld. Controleer de kamer in de Sonos-app en probeer het opnieuw.
 
 # { $room } is a room name. { $level } is the volume it has now. { $was } is the volume it had before the announcement, which its volume limit now holds back.
-announce-volume-limited = { $room } staat nu op volume { $level }, niet op { $was } zoals ervoor, vanwege de volumegrens.
+announce-volume-limited = { $room } staat nu op volume { $level }, niet op { $was } zoals daarvoor, vanwege de volumegrens.
 
 # { $room } is a room name and { $got } the volume it has now.
 announce-volume-theirs = Het volume van { $room } is veranderd terwijl de aankondiging speelde, dus we hebben het op { $got } gelaten.

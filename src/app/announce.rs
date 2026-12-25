@@ -486,7 +486,8 @@ fn put_back(sp: &dyn QueueSpeaker, store: &dyn Store, limits: &[ceiling::Ceiling
                     Err(_) => r.problems.push(msg!("announce-cant-check-volume", room = name.as_str())),
                 }
             }
-            Ok(v) if v == back && back < x.was => r.notes.push(msg!("announce-volume-limited", room = name.as_str(), level = back, was = x.was)),
+            // only when the announcement itself had the room at that level: a volume turned by hand to it is the person's
+            Ok(v) if v == back && v == achieved[i] && back < x.was => r.notes.push(msg!("announce-volume-limited", room = name.as_str(), level = back, was = x.was)),
             Ok(v) if v == back || v == x.was => {}
             Ok(v) => r.notes.push(msg!("announce-volume-theirs", room = name.as_str(), got = v)),
             Err(_) => r.problems.push(msg!("announce-cant-check-volume", room = name.as_str())),
@@ -1122,6 +1123,53 @@ mod tests {
         let (volume, said, failed, notes) = run("ceiling-unread-end.mp3", |store| store.fail_ceiling_loads.store(true, Ordering::SeqCst));
         assert_eq!((volume, failed, notes), (20, false, 0), "{said}");
         assert!(!said.contains("is at volume"), "{said}");
+    }
+
+    #[test]
+    fn a_ceiling_file_that_cannot_be_read_at_the_end_holds_the_volume_under_the_ceiling_seen_at_the_start() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        // the room plays at 20 and its ceiling at the start is 12: it is lowered for the announcement
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 12 }]).unwrap();
+        let host = {
+            let (sp, store) = (sp.clone(), store.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                if n == 1 {
+                    store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+                }
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("ceiling-unread-below.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(sp.state().volume, 12, "never back above the ceiling seen at the start: {}", r.text());
+    }
+
+    #[test]
+    fn a_volume_turned_by_hand_to_the_limited_level_is_not_said_to_be_held_back_by_the_limit() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 50 }]).unwrap();
+        let host = {
+            let (sp, store) = (sp.clone(), store.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                if n == 1 {
+                    // the ceiling comes down to 10, and someone turns the room to exactly 10 themselves
+                    store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 10 }]).unwrap();
+                    sp.edit(|s| s.volume = 10);
+                }
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("ceiling-by-hand.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(Some(40), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert_eq!(sp.state().volume, 10, "{}", r.text());
+        assert!(!r.text().contains("because of its volume limit") && !r.text().contains("is at volume"), "{}", r.text());
     }
 
     #[test]

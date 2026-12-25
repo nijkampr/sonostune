@@ -1178,6 +1178,24 @@ mod tests {
     }
 
     #[test]
+    fn a_ceiling_file_that_cannot_be_read_at_the_end_holds_the_volume_under_the_ceiling_seen_at_the_start() {
+        // the room is at 30, the ceiling at the start 25, the measurement at 20 (under it): the volume goes back, but to 25
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| s.volume = 30);
+        store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(25))).unwrap();
+        let mut mic = mic;
+        let mut said = Vec::new();
+        measure(&sp, &host, &store, &mut mic, &Opts { vol: Some(20), ..quick() }, &AtomicBool::new(false), &mut |l| {
+            if l.starts_with("pass 1/") {
+                store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            said.push(l.to_string());
+        })
+        .unwrap();
+        assert_eq!((sp.state().volume, store.note_count()), (25, 0), "{}", said.join(" "));
+    }
+
+    #[test]
     fn a_room_with_a_ceiling_under_the_measurement_volume_is_refused_before_any_noise() {
         let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
         let uri = sp.media().unwrap().uri;
