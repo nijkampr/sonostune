@@ -29,6 +29,12 @@ fn saving_into_a_built_in_name_keeps_your_own_version_apart_from_the_saved_profi
     let window = control::save_profile_in_window(&sp, &store, "late").unwrap();
     assert!(window.contains("Put the original back") && !window.contains("sonostune remove"), "{window}");
     assert_eq!(store.changed_built_ins(), ["music", "late"], "in the order of the four");
+    // saving over your earlier own version says that it replaced it, on the command line and in the window, and a first one does not
+    assert!(!said.contains("replaced") && !window.contains("replaced"));
+    let again = control::save_profile(&sp, &store, "music").unwrap();
+    assert!(again.contains("replaced your earlier one") && again.contains("sonostune remove music"), "{again}");
+    let again = control::save_profile_in_window(&sp, &store, "Late").unwrap();
+    assert!(again.contains("replaced your earlier one") && again.contains("Put the original back"), "{again}");
     // a name that can't be a file is still refused
     assert!(control::save_profile(&sp, &store, "no good!").is_err());
 }
@@ -144,4 +150,41 @@ fn the_names_a_person_can_save_keep_the_old_rule_for_new_profiles() {
     for name in ["music", "MUSIC", "Late"] {
         assert!(profile::check_name(name).is_err(), "{name}: a new profile can't take it");
     }
+}
+
+#[test]
+fn a_shared_text_named_after_one_of_the_four_is_found_so_the_window_can_ask() {
+    let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+    own_music(&sp, &store);
+    let text = share::export(&store, "Music").unwrap();
+    // no name typed: the text's own name decides, in any capitals
+    assert_eq!(share::built_in_named(&text, ""), Some("music"));
+    assert_eq!(share::built_in_named(&text, "  "), Some("music"));
+    // a typed name wins over the text's
+    assert_eq!(share::built_in_named(&text, "LATE"), Some("late"));
+    assert_eq!(share::built_in_named(&text, "evening"), None);
+    // another name, or something that is no shared text: not one of the four (the import says what is wrong)
+    let other = share::export(&{ let s = MemStore::default(); s.save_profile("evening", &vec![(Setting::Sub, Value::Level(1))]).unwrap(); s }, "evening").unwrap();
+    assert_eq!(share::built_in_named(&other, ""), None);
+    assert_eq!(share::built_in_named("music", ""), None);
+    // without the say-so it still asks for another name, and writes nothing
+    let target = MemStore::default();
+    assert!(share::import_with(&target, &text, None, || share::Room::Unchecked).unwrap_err().to_string().contains("name"));
+    assert!(target.changed_built_ins().is_empty());
+}
+
+#[test]
+fn a_damaged_own_version_has_one_text_for_the_command_line_and_one_for_the_window() {
+    let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+    own_music(&sp, &store);
+    store.damage_own_profile("music");
+    let e = control::profile_sound(&store, "music").unwrap_err();
+    let line = e.to_string();
+    assert!(line.contains("sonostune remove music"), "{line}");
+    let window = control::window_text(&*e);
+    assert!(window.contains(&crate::i18n::msg!("window-builtin-original-back")), "{window}");
+    assert!(!window.contains("sonostune") && !window.contains("own-profiles") && !window.contains('/'), "{window}");
+    // any other error is shown as it is
+    let other: Box<dyn std::error::Error + Send + Sync> = "no".into();
+    assert_eq!(control::window_text(&*other), "no");
 }

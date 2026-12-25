@@ -34,6 +34,8 @@ mod phone_playing;
 mod phone_rooms;
 mod phone_widgets;
 #[cfg(feature = "tray")]
+mod remote_keys;
+#[cfg(feature = "tray")]
 mod remote_login;
 mod profile_remove;
 mod queue;

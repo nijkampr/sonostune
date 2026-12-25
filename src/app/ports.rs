@@ -404,6 +404,26 @@ impl std::fmt::Display for SaidNo {
 
 impl std::error::Error for SaidNo {}
 
+/// The person's own version of one of the four built-in profiles is there but can't be read. Found by type: the command line says
+/// it with commands (`Display`), the window and the phone with their button (`control::window_text`), and neither shows more
+/// than the file's name where a path would mean nothing.
+#[derive(Debug)]
+pub struct OwnDamaged {
+    /// The one name of the profile.
+    pub name: String,
+    /// Where the file is, for the command line.
+    pub file: String,
+}
+
+impl std::fmt::Display for OwnDamaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let key = &self.name;
+        f.write_str(&crate::i18n::msg!("store-own-damaged", name = key.as_str(), file = self.file.as_str(), remove = format!("sonostune remove {key}"), save = format!("sonostune save {key}")))
+    }
+}
+
+impl std::error::Error for OwnDamaged {}
+
 /// Nothing answered at the address: the connection was refused or timed out. Found by type, never by its text,
 /// so a translation can't change what the program does with it.
 #[derive(Debug)]
@@ -910,6 +930,15 @@ pub trait Store: Send + Sync {
     }
     /// Keep the limit for the phone's volume keys; None takes it away.
     fn save_key_limit(&self, _limit: Option<i64>) -> R<()> {
+        Ok(())
+    }
+    /// Do the keyboard's media keys drive the room through the small remote (#144)? Off until the person turns it on, which is also
+    /// what a store that keeps nothing, or a file that can't be read, says.
+    fn load_media_keys(&self) -> bool {
+        false
+    }
+    /// Keep whether the media keys are on. A running small remote reads it again within a second.
+    fn save_media_keys(&self, _on: bool) -> R<()> {
         Ok(())
     }
     /// The soft alarms (#169): which alarms sonostune brings up from the quiet volume when they ring. None kept reads as none.

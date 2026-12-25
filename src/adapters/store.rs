@@ -111,7 +111,7 @@ fn own_from_text(txt: &str) -> Option<Sound> {
 
 /// What to say about an own version that can't be read: it says how to put the original back and how to save again.
 fn own_damaged(key: &str, path: &Path) -> Box<dyn std::error::Error + Send + Sync> {
-    msg!("store-own-damaged", name = key, file = path.display().to_string(), remove = format!("sonostune remove {key}"), save = format!("sonostune save {key}")).into()
+    Box::new(crate::app::ports::OwnDamaged { name: key.to_string(), file: path.display().to_string() })
 }
 
 /// The comment line that starts an undo file with the identity of its step.
@@ -1017,6 +1017,23 @@ impl Store for FileStore {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(e.into()),
             },
+        }
+    }
+
+    fn load_media_keys(&self) -> bool {
+        let Ok(path) = self.file("media_keys.txt") else { return false };
+        matches!(read_capped(&path, MAX_SMALL_FILE), Ok(Some(text)) if text.trim() == "on")
+    }
+
+    fn save_media_keys(&self, on: bool) -> R<()> {
+        let path = self.file("media_keys.txt")?;
+        if on {
+            return self.write(path, "on\n");
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -2534,6 +2551,24 @@ mod tests {
         fs::remove_dir(&file).unwrap();
         fs::write(&file, "  on \n").unwrap();
         assert!(store.expert_on(), "spaces around it do not matter");
+    }
+
+    #[test]
+    fn the_media_keys_switch_is_off_until_turned_on_and_a_stray_file_reads_as_off() {
+        let store = temp_store("media-keys");
+        assert!(!store.load_media_keys(), "nothing saved is off");
+        store.save_media_keys(true).unwrap();
+        assert!(store.load_media_keys());
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("media_keys.txt")).unwrap(), "on\n");
+        for junk in ["", "yes", "1", "onn"] {
+            fs::write(store.dir().unwrap().join("media_keys.txt"), junk).unwrap();
+            assert!(!store.load_media_keys(), "{junk:?} is off");
+        }
+        store.save_media_keys(true).unwrap();
+        store.save_media_keys(false).unwrap();
+        assert!(!store.load_media_keys());
+        assert!(!store.dir().unwrap().join("media_keys.txt").exists(), "off leaves no file");
+        store.save_media_keys(false).unwrap();
     }
 
     #[test]

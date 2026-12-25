@@ -136,6 +136,7 @@ sonostune auto on             switch the rules on (the window's switch); auto of
 sonostune service install     start sonostune at every sign-in with no window (also: remove, status, pause, resume, run)
 sonostune tray                a small icon in the menu bar or the tray: what plays, play and pause, volume, profiles (see The small remote)
 sonostune tray login on       start that icon at every sign-in (also: off, and no word to see what is set)
+sonostune tray keys on        let the keyboard's media keys control the room through that icon (also: off, and no word to see what is set)
 sonostune alarm               list the alarms; alarm add 07:30, alarm edit 14 07:45, alarm snooze, alarm on|off|remove 14
 ```
 

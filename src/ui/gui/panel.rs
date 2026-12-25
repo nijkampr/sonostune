@@ -908,6 +908,9 @@ pub struct Session {
     /// The switch that starts the small remote at sign-in (what the system has is read on a thread of its own).
     #[cfg(feature = "tray")]
     remote_login: super::remote_login::LoginSwitch,
+    /// The switch for the keyboard's media keys with the small remote.
+    #[cfg(feature = "tray")]
+    remote_keys: super::remote_keys::KeysSwitch,
     /// Tests: changes wait for as long as the test likes, however late its frames come.
     #[cfg(test)]
     keep_pending: bool,
@@ -999,8 +1002,11 @@ pub struct Session {
     changed: Vec<String>,
     /// The question before one of the four is changed to a sound (`save:`, `import:`) or put back to the original (`back:`), with the name after the colon.
     builtin_asking: super::profile_remove::Remove,
-    /// The shared text that waits for the answer to the `import:` question.
+    /// The shared text that waits for the answer to the `import:` question, and the names typed in the two boxes when the question came
+    /// up. A yes uses them; Keep and Back give them back to their boxes, so nothing the person typed or pasted is lost.
     import_waiting: String,
+    import_name_waiting: String,
+    save_name_waiting: String,
     /// The question before a saved profile is removed.
     removing: super::profile_remove::Remove,
     /// The question about removing a clock rule on the phone.
@@ -1666,7 +1672,7 @@ impl Session {
                             let _ = profile_tx.send((name, said, made, step_made));
                         }
                         (res, _) => {
-                            let _ = status_tx.send(res.map_err(|e| e.to_string()));
+                            let _ = status_tx.send(res.map_err(|e| control::window_text(&*e)));
                         }
                     }
                     ctx.request_repaint();
@@ -1709,6 +1715,8 @@ impl Session {
                 let ctx = ctx.clone();
                 Arc::new(move || ctx.request_repaint())
             }),
+            #[cfg(feature = "tray")]
+            remote_keys: super::remote_keys::KeysSwitch::new(store(), status_fwd.clone()),
             status_fwd,
             #[cfg(test)]
             keep_pending: false,
@@ -1766,6 +1774,8 @@ impl Session {
             changed: changed_built_ins(),
             builtin_asking: Default::default(),
             import_waiting: String::new(),
+            import_name_waiting: String::new(),
+            save_name_waiting: String::new(),
             removing: Default::default(),
             rule_asking: Default::default(),
             check_page: None,
@@ -2152,6 +2162,25 @@ impl Session {
         self.new_name = text.to_string();
     }
 
+    /// Put a shared text and a name in the Import boxes and press Import (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_import(&mut self, text: &str, name: &str) {
+        (self.import_text, self.import_name) = (text.to_string(), name.to_string());
+        self.import_pressed();
+    }
+
+    /// What is in the Import boxes: the text and the name (tests).
+    #[cfg(test)]
+    pub(super) fn import_boxes(&self) -> (&str, &str) {
+        (&self.import_text, &self.import_name)
+    }
+
+    /// What is in the name box of Save this sound (tests).
+    #[cfg(test)]
+    pub(super) fn name_box(&self) -> &str {
+        &self.new_name
+    }
+
     /// The built-in profiles that have your own sound, as the window last read them (tests).
     #[cfg(test)]
     pub(super) fn pretend_changed(&mut self, names: &[&str]) {
@@ -2467,7 +2496,7 @@ impl Session {
         }
         if self.builtin_asking.is_open() {
             self.builtin_asking.close();
-            self.import_waiting.clear();
+            self.give_back_typing();
             return;
         }
         // the questions of the pages under More: the answer is no
@@ -3228,8 +3257,11 @@ impl Session {
         if let Some(name) = self.removing.dialog(&ctx) {
             self.send(Cmd::Remove(name));
         }
-        if let Some(answer) = self.builtin_asking.dialog(&ctx) {
-            self.builtin_answered(&answer);
+        match self.builtin_asking.dialog(&ctx) {
+            Some(answer) => self.builtin_answered(&answer),
+            // Keep: the question is closed and nothing was done
+            None if !self.builtin_asking.is_open() => self.give_back_typing(),
+            None => {}
         }
         while let Ok(ask) = self.session_rx.try_recv() {
             self.offer_session(ask);
@@ -4577,9 +4609,12 @@ impl Session {
         if save && !self.new_name.trim().is_empty() {
             let name = self.new_name.trim().to_string();
             self.new_name.clear();
-            // one of the four, in any capitals: the same question as the buttons under it, not a refusal
+            // one of the four, in any capitals: the same question as the buttons under it, not a refusal. The name waits for the answer
             match profile::built_in_key(&name) {
-                Some(key) => self.ask_to_change(key, "save", egui::Id::NULL.with("sound-profile-name")),
+                Some(key) => {
+                    self.save_name_waiting = name;
+                    self.ask_to_change(key, "save", egui::Id::NULL.with("sound-profile-name"));
+                }
                 None => self.send(Cmd::Save(name)),
             }
         }
@@ -4670,14 +4705,43 @@ impl Session {
         self.builtin_asking.ask_about_with(&format!("{kind}:{key}"), title, key_shown, question, back_to, answers);
     }
 
+    /// The question of [Self::ask_to_change] was closed with Keep or Back: the text and the names it took out of their boxes go back, unless
+    /// the person has typed something new there since.
+    fn give_back_typing(&mut self) {
+        for (waiting, shown) in [(&mut self.import_waiting, &mut self.import_text), (&mut self.import_name_waiting, &mut self.import_name), (&mut self.save_name_waiting, &mut self.new_name)] {
+            let text = std::mem::take(waiting);
+            if shown.is_empty() {
+                *shown = text;
+            }
+        }
+    }
+
+    /// Import was pressed with this text and name (the boxes are emptied). One of the four, by the typed name or else the name the text came
+    /// with, is asked about first and the text waits; any other name goes on.
+    fn import_pressed(&mut self) {
+        let (text, name) = (std::mem::take(&mut self.import_text), std::mem::take(&mut self.import_name));
+        match share::built_in_named(&text, &name) {
+            Some(key) => {
+                self.import_waiting = text;
+                self.import_name_waiting = name;
+                self.ask_to_change(key, "import", egui::Id::NULL.with("import-name"));
+            }
+            None => self.send(Cmd::Import(text, name)),
+        }
+    }
+
     /// The answer was yes to a question of [Self::ask_to_change]: `kind:name`.
     fn builtin_answered(&mut self, answer: &str) {
         let Some((kind, key)) = answer.split_once(':') else { return };
         match kind {
-            "save" => self.send(Cmd::Save(key.to_string())),
+            "save" => {
+                self.save_name_waiting.clear();
+                self.send(Cmd::Save(key.to_string()))
+            }
             "back" => self.send(Cmd::Remove(key.to_string())),
             "import" => {
                 let text = std::mem::take(&mut self.import_waiting);
+                self.import_name_waiting.clear();
                 self.send(Cmd::ImportOver(text, key.to_string()));
             }
             _ => {}
@@ -4841,9 +4905,9 @@ impl Session {
                         super::field::copy(ui.ctx(), &text);
                         self.shared_text = text;
                         self.shared_code = None;
-                        Err(e.to_string())
+                        Err(control::window_text(&*e))
                     }
-                    Err(e) => Err(e.to_string()),
+                    Err(e) => Err(control::window_text(&*e)),
                 },
             }));
         }
@@ -4874,15 +4938,7 @@ impl Session {
             super::theme::hinted_edit(ui, &mut self.import_text, &paste, phone::field_width(row, 90.0), row);
             super::theme::hinted_edit(ui, &mut self.import_name, &name, 0.0, row);
             if toggle(ui, &msg!("window-share-import"), false).clicked() && !self.import_text.trim().is_empty() {
-                let (text, name) = (std::mem::take(&mut self.import_text), std::mem::take(&mut self.import_name));
-                // one of the four as the name: the same question, and the text waits for the answer
-                match profile::built_in_key(name.trim()) {
-                    Some(key) => {
-                        self.import_waiting = text;
-                        self.ask_to_change(key, "import", egui::Id::NULL.with("import-name"));
-                    }
-                    None => self.send(Cmd::Import(text, name)),
-                }
+                self.import_pressed();
             }
         });
     }
@@ -5399,7 +5455,7 @@ impl Session {
             }
         }
         if let Some(r) = result {
-            self.status = Some(Status::action(r.map_err(|e| e.to_string())));
+            self.status = Some(Status::action(r.map_err(|e| control::window_text(&*e))));
             self.sync_auto(ui.ctx(), true);
         }
     }
@@ -5668,6 +5724,8 @@ impl Session {
                 }
                 // the switch for the sign-in item: shows what the system really has, read off this thread
                 self.remote_login.ui(ui);
+                // the keyboard's media keys: a switch in the settings folder that the small remote reads
+                self.remote_keys.ui(ui);
             }
             group_label(ui, &msg!("window-more-version"));
             self.version.ui(ui);

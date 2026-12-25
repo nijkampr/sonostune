@@ -1210,10 +1210,16 @@ control-profile-partly = Profiel '{ $name }' is maar gedeeltelijk toegepast
 control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het geluid terug te zetten.
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
-# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back.
-control-saved-built-in = '{ $name }' heeft nu jouw eigen geluid. Wil je het origineel terug, voer dan { $command } uit.
-# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window.
-control-saved-built-in-window = '{ $name }' heeft nu jouw eigen geluid. Wil je het origineel terug, druk dan op { $button } op de pagina Geluid.
+# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
+control-saved-built-in = { $was ->
+    [replaced] '{ $name }' heeft nu jouw eigen geluid en dat heeft je eerdere geluid vervangen.
+   *[first] '{ $name }' heeft nu jouw eigen geluid.
+} Wil je het origineel terug, voer dan { $command } uit.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
+control-saved-built-in-window = { $was ->
+    [replaced] '{ $name }' heeft nu jouw eigen geluid en dat heeft je eerdere geluid vervangen.
+   *[first] '{ $name }' heeft nu jouw eigen geluid.
+} Wil je het origineel terug, druk dan op { $button } op de pagina Geluid.
 # { $name } is one of the four built-in profiles. Said when your own version was removed. The speaker was not touched.
 control-original-back = '{ $name }' heeft weer het originele geluid. Er is niets aan de speaker veranderd.
 # { $name } is one of the four built-in profiles that you never changed.
@@ -1805,6 +1811,8 @@ store-tuning-cant-use = kan { $file } niet gebruiken: { $why } Kies een bestand 
 store-profile-cant-read = kan het profiel '{ $name }' niet lezen ({ $file }: { $why }). Controleer of je dat bestand kunt lezen en probeer het opnieuw.
 # { $name } is one of the four built-in profiles. { $file } is a path. { $remove } and { $save } are commands.
 store-own-damaged = Je eigen geluid voor '{ $name }' kan niet worden gelezen ({ $file }). Zet het origineel terug met { $remove }, of bewaar je geluid opnieuw met { $save }.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button on the Sound page. Said in the window and on the phone.
+store-own-damaged-window = Je eigen geluid voor '{ $name }' kan niet worden gelezen. Druk op de pagina Geluid op { $button }, of bewaar je geluid opnieuw.
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-remove = kan het profiel '{ $name }' niet verwijderen ({ $file }: { $why }). Controleer of sonostune dat bestand mag aanpassen en probeer het opnieuw.
@@ -6132,6 +6140,54 @@ tray-login-status-idle = Het aanmeld-item van de kleine afstandsbediening is er,
 
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster niet zolang alleen het icoon draait.
+
+# The small remote's menu: the line with a tick that switches the keyboard's media keys (play, pause, next, previous) on or off.
+tray-keys = Mediatoetsen
+
+# The small remote's menu, under the media keys line when the system would not give them to us. { $why } is the system's reason.
+media-keys-refused = De mediatoetsen kunnen niet worden gebruikt. Het icoon werkt zoals eerder, zonder de toetsen. Zet de mediatoetsen uit en weer aan om het opnieuw te proberen. Het systeem zegt: { $why }
+
+# The reason shown when the system gave no reason of its own.
+media-keys-no-reason = Je systeem zei niet waarom.
+
+# The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
+media-keys-gone = De plek voor de mediatoetsen is dicht gegaan, of een ander programma heeft de naam. Linux is nog niet uitgeprobeerd.
+
+# The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
+media-keys-no-bus = Er is hier geen sessiebus, en Linux heeft die nodig voor de mediatoetsen. Een gewone SSH-login heeft er geen. Linux is nog niet uitgeprobeerd.
+
+# What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
+media-keys-room = Speelt in { $room }
+
+# What the system's "now playing" place shows on the line under the title. { $album } is the album, { $room } the name of the room that plays.
+media-keys-album-room = { $album } in { $room }
+
+# Said after `sonostune tray keys on` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
+media-keys-on-done = De mediatoetsen staan aan. Zolang de kleine afstandsbediening draait, bedienen de toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord je Sonos-kamer. sonostune houdt dan de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen misschien niet meer aan bij de muziekspeler die je eerder gebruikte (Spotify of Muziek, bijvoorbeeld) totdat je dit uitzet. Om het uit te zetten, typ je: { $command }
+
+# Said after `sonostune tray keys on` when it was on already.
+media-keys-on-already = De mediatoetsen stonden al aan, dus er is niets veranderd.
+
+# Said after `sonostune tray keys off` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
+media-keys-off-done = De mediatoetsen staan uit. Een kleine afstandsbediening die draait geeft de plek zo meteen terug, zodat een andere speler de toetsen weer kan gebruiken. Om ze weer aan te zetten, typ je: { $command }
+
+# Said after `sonostune tray keys off` when it was off already.
+media-keys-off-none = De mediatoetsen stonden al uit, dus er is niets veranderd.
+
+# What `sonostune tray keys` says when the media keys are on. { $command } is a command to type: keep it exactly as it is.
+media-keys-status-on = De mediatoetsen staan aan. Zolang de kleine afstandsbediening draait, bedienen de toetsen voor afspelen, pauzeren, volgende en vorige je Sonos-kamer. Om ze uit te zetten, typ je: { $command }
+
+# What `sonostune tray keys` says when the media keys are off. { $command } is a command to type: keep it exactly as it is.
+media-keys-status-off = De mediatoetsen staan uit. Om ze aan te zetten, typ je: { $command }
+
+# Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
+media-keys-icon-off = De kleine afstandsbediening draait niet, dus de toetsen doen nog niets. Om hem te starten, typ je: { $command }
+
+# Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
+window-more-keys = Gebruik de mediatoetsen met de kleine afstandsbediening
+
+# Window, More tab: under that switch.
+window-more-keys-about = De toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord bedienen dan je Sonos-kamer, zolang de kleine afstandsbediening draait. sonostune houdt de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen ondertussen misschien niet meer aan bij de muziekspeler die je eerder gebruikte (Spotify of Muziek, bijvoorbeeld). Staat uit totdat je het aanzet.
 
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = Kleine afstandsbediening

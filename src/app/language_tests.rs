@@ -1550,6 +1550,41 @@ fn the_phones_voice_says_everything_in_the_language() {
 }
 
 #[test]
+fn the_media_keys_say_everything_in_the_language() {
+    use crate::app::fakes::MemStore;
+    use crate::i18n::msg;
+    use crate::app::media_keys::{display, keys_off, keys_on, keys_status, Shown};
+    use crate::app::tray::{menu_with, Entry, KeysLine, View};
+    in_language("xx", || {
+        let store = MemStore::default();
+        assert!(marked(&keys_status(&store, false)));
+        assert!(marked(&keys_on(&store).unwrap()));
+        assert!(marked(&keys_on(&store).unwrap()), "on already");
+        assert!(marked(&keys_status(&store, true)));
+        assert!(marked(&keys_status(&store, false)));
+        assert!(marked(&keys_off(&store).unwrap()));
+        assert!(marked(&keys_off(&store).unwrap()), "off already");
+        let m = menu_with(&View::Looking, None, &KeysLine { on: true, refused: Some("why".into()) });
+        let mut seen = 0;
+        for e in &m {
+            if let Entry::Check { text, .. } = e {
+                assert!(marked(text), "{text}");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 1);
+        // the reason is a long message, so it goes over several lines of the menu: the first one carries the mark
+        let said: Vec<&str> = m.iter().filter_map(|e| match e { Entry::Item { text, action: None } => Some(text.as_str()), _ => None }).collect();
+        assert!(marked(said[0]) && said.join(" ").contains("why"), "{said:?}");
+        let d = display(&View::Looking);
+        assert!(marked(&d.title) && d.shown == Shown::Stopped);
+        for said in [msg!("media-keys-room", room = "x"), msg!("media-keys-album-room", album = "a", room = "x"), msg!("window-more-keys"), msg!("window-more-keys-about"), msg!("media-keys-no-reason")] {
+            assert!(marked(&said), "{said}");
+        }
+    });
+}
+
+#[test]
 fn the_small_remote_menu_says_everything_in_the_language() {
     use crate::app::tray::{menu, Entry, Facts, Playing, View};
     use crate::domain::Player;
@@ -1559,6 +1594,9 @@ fn the_small_remote_menu_says_everything_in_the_language() {
             room: room("Living room", "A"),
             playing: Playing::Track { title: "Song".into(), artist: "Band".into(), paused: true },
             can_pause: true,
+            can_next: true,
+            can_previous: true,
+            album: "Record".into(),
             is_playing: false,
             volume: Some(30),
             volume_fixed: false,

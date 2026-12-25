@@ -1210,10 +1210,16 @@ control-profile-partly = xx: Profile '{ $name }' was only partly applied
 control-profile-then = xx: Run it again, or run sonostune undo to put the sound back.
 control-no-profile = xx: there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = xx: saved the current sound as '{ $name }'
-# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back.
-control-saved-built-in = xx: '{ $name }' now has your own sound. To get the original back, run { $command }.
-# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window.
-control-saved-built-in-window = xx: '{ $name }' now has your own sound. To get the original back, press { $button } on the Sound page.
+# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
+control-saved-built-in = xx: { $was ->
+    [replaced] '{ $name }' now has your own sound, and it replaced your earlier one.
+   *[first] '{ $name }' now has your own sound.
+} To get the original back, run { $command }.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
+control-saved-built-in-window = xx: { $was ->
+    [replaced] '{ $name }' now has your own sound, and it replaced your earlier one.
+   *[first] '{ $name }' now has your own sound.
+} To get the original back, press { $button } on the Sound page.
 # { $name } is one of the four built-in profiles. Said when your own version was removed. The speaker was not touched.
 control-original-back = xx: '{ $name }' has its original sound again. Nothing on the speaker changed.
 # { $name } is one of the four built-in profiles that you never changed.
@@ -1805,6 +1811,8 @@ store-tuning-cant-use = xx: can't use { $file }: { $why } Pick a file made by { 
 store-profile-cant-read = xx: can't read the profile '{ $name }' ({ $file }: { $why }). Check that you can read that file, then try again.
 # { $name } is one of the four built-in profiles. { $file } is a path. { $remove } and { $save } are commands.
 store-own-damaged = xx: Your own sound for '{ $name }' can't be read ({ $file }). Put the original back with { $remove }, or save your sound again with { $save }.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button on the Sound page. Said in the window and on the phone.
+store-own-damaged-window = xx: Your own sound for '{ $name }' can't be read. On the Sound page, press { $button }, or save your sound again.
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-remove = xx: can't remove the profile '{ $name }' ({ $file }: { $why }). Check that sonostune may change that file, then try again.
@@ -6053,6 +6061,54 @@ tray-login-status-idle = xx: The sign-in item of the small remote is there, but 
 
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = xx: Opening sonostune from the Dock or Finder will not open the window while only the icon runs.
+
+# The small remote's menu: the line with a tick that switches the keyboard's media keys (play, pause, next, previous) on or off.
+tray-keys = xx: Media keys
+
+# The small remote's menu, under the media keys line when the system would not give them to us. { $why } is the system's reason.
+media-keys-refused = xx: The media keys can't be used. The icon works as before, without them. To try again, switch the media keys off and on. The system says: { $why }
+
+# The reason shown when the system gave no reason of its own.
+media-keys-no-reason = xx: Your system did not say why.
+
+# The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
+media-keys-gone = xx: The place for the media keys closed, or another program has the name. Linux is not tried yet.
+
+# The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
+media-keys-no-bus = xx: There is no session bus here, and Linux needs one for the media keys. A plain SSH login has none. Linux is not tried yet.
+
+# What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
+media-keys-room = xx: Playing in { $room }
+
+# What the system's "now playing" place shows on the line under the title. { $album } is the album, { $room } the name of the room that plays.
+media-keys-album-room = xx: { $album } in { $room }
+
+# Said after `sonostune tray keys on` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
+media-keys-on-done = xx: The media keys are on. While the small remote runs, the play, pause, next and previous keys on your keyboard control your Sonos room. sonostune then holds the place where your computer shows what plays, so these keys may stop reaching the music player you used before (Spotify or Music, for example) until you switch this off. To switch it off, type: { $command }
+
+# Said after `sonostune tray keys on` when it was on already.
+media-keys-on-already = xx: The media keys were on already, so nothing was changed.
+
+# Said after `sonostune tray keys off` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
+media-keys-off-done = xx: The media keys are off. A small remote that runs gives the place back in a moment, so another player can use the keys again. To switch them on again, type: { $command }
+
+# Said after `sonostune tray keys off` when it was off already.
+media-keys-off-none = xx: The media keys were off already, so nothing was changed.
+
+# What `sonostune tray keys` says when the media keys are on. { $command } is a command to type: keep it exactly as it is.
+media-keys-status-on = xx: The media keys are on. While the small remote runs, the play, pause, next and previous keys control your Sonos room. To switch them off, type: { $command }
+
+# What `sonostune tray keys` says when the media keys are off. { $command } is a command to type: keep it exactly as it is.
+media-keys-status-off = xx: The media keys are off. To switch them on, type: { $command }
+
+# Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
+media-keys-icon-off = xx: The small remote does not run, so the keys do nothing yet. To start it, type: { $command }
+
+# Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
+window-more-keys = xx: Use the media keys with the small remote
+
+# Window, More tab: under that switch.
+window-more-keys-about = xx: The play, pause, next and previous keys on your keyboard then control your Sonos room, while the small remote runs. sonostune holds the place where your computer shows what plays, so these keys may stop reaching the music player you used before (Spotify or Music, for example) meanwhile. Off until you switch it on.
 
 # Window, More tab: the name over the button that starts the small remote.
 window-more-remote = xx: Small remote

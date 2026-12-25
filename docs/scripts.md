@@ -139,7 +139,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `surrounds_on`, `music_surround_mode`, `music_surround`, `audio_delay`, `sub_crossover_hz`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `atmos_why`, `transport`, `now_playing`, and `battery` (see the battery note below) |
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
-| `profiles` | `profiles`: a list of `name`, `saved`, `about`, `changed` (true for one of the four that has your own sound) |
+| `profiles` | `profiles`: a list of `name`, `saved`, `about`, `changed` (true for one of the four that has your own sound). `about` says what a built-in profile is for, and is null for a profile you saved and for one of the four that has your own sound |
 | `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:`. `--qr` changes nothing here: a script gets the text |
 | `import` | `ok` and `message`: what was saved, what it sets and what the room leaves out (or that the room couldn't be checked). Errors use the usual shape: a damaged text is `failed` with a message that says to copy it again |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |

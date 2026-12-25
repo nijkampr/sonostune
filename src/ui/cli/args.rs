@@ -100,6 +100,22 @@ pub(super) enum TrayCmd {
         #[command(subcommand)]
         cmd: Option<LoginCmd>,
     },
+    /// Let the keyboard's play, pause, next and previous keys control your room through the small remote, or stop that. Off until you switch it on. Alone, it says how it is. It starts or stops no icon now
+    Keys {
+        #[command(subcommand)]
+        cmd: Option<KeysCmd>,
+    },
+}
+
+#[cfg(feature = "tray")]
+#[derive(Subcommand)]
+pub(super) enum KeysCmd {
+    /// Switch the media keys on. A running small remote takes them within a second. The small remote then holds the place where your computer shows what plays, so the keys may stop reaching Spotify or Music
+    On,
+    /// Switch them off. A running small remote gives the place back at once
+    Off,
+    /// Say whether they are on (also the default)
+    Status,
 }
 
 #[cfg(feature = "tray")]
@@ -302,7 +318,7 @@ pub(super) enum ProfileCmd {
     /// List the profiles
     #[command(alias = "ls")]
     Profiles,
-    /// Remove a profile you saved. It asks first. A profile an automatic rule uses stays. For film, music, late or party it puts the original back
+    /// Remove a profile you saved, or put back the original of film, music, late or party. It asks first. A profile an automatic rule uses stays. For film, music, late or party it takes your own sound away and the original is back
     Remove {
         #[arg(value_name = "SAVED_PROFILE")]
         name: String,
