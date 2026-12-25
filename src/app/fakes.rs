@@ -181,6 +181,7 @@ pub struct FakeSpeaker {
     refuse_alarms: AtomicBool,
     refuse_alarm_changes: AtomicBool,
     refuse_alarm_destroy: AtomicBool,
+    hide_new_alarm_number: AtomicBool,
     cut_alarms: AtomicBool,
     fail_alarm_rooms: AtomicBool,
     /// The alarm that rings now, and the snoozes that were asked for (in minutes).
@@ -426,6 +427,7 @@ impl FakeSpeaker {
             refuse_alarms: AtomicBool::new(false),
             refuse_alarm_changes: AtomicBool::new(false),
             refuse_alarm_destroy: AtomicBool::new(false),
+            hide_new_alarm_number: AtomicBool::new(false),
             cut_alarms: AtomicBool::new(false),
             fail_alarm_rooms: AtomicBool::new(false),
             ringing_alarm: Mutex::new(None),
@@ -948,6 +950,10 @@ impl FakeSpeaker {
     /// Only taking an alarm away is refused (making one still works).
     pub fn refuse_alarm_destroy(&self, on: bool) {
         self.refuse_alarm_destroy.store(on, Ordering::SeqCst)
+    }
+    /// The speaker makes an alarm but does not say which number it got (the alarm is in the list).
+    pub fn hide_new_alarm_number(&self, on: bool) {
+        self.hide_new_alarm_number.store(on, Ordering::SeqCst)
     }
     pub fn refuse_alarm_changes(&self, on: bool) {
         self.refuse_alarm_changes.store(on, Ordering::SeqCst)
@@ -1909,6 +1915,9 @@ impl AlarmClock for FakeSpeaker {
         *next += 1;
         self.alarm_calls.lock().unwrap().push("create".into());
         self.alarms.lock().unwrap().push(crate::domain::alarm::Alarm { id: id.clone(), ..alarm.clone() });
+        if self.hide_new_alarm_number.load(Ordering::SeqCst) {
+            return Ok(String::new());
+        }
         Ok(id)
     }
     fn update(&self, alarm: &crate::domain::alarm::Alarm) -> R<()> {

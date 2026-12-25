@@ -7112,6 +7112,26 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_that_ends_any_way_makes_the_rooms_page_read_the_scenes_again() {
+        // the page reads the scenes again when this count has moved: a restore that stopped, failed or panicked after it wrote the scenes
+        // has changed the list too (and put it back), so every way out counts, not only the one that worked
+        let busy = Busy::default();
+        let over = || busy.restores_over.load(Ordering::SeqCst);
+        busy.begin_restore();
+        assert_eq!(run_put_back(&busy, false, None, || Ok("done".to_string())).unwrap(), "done");
+        assert_eq!(over(), 1, "finished");
+        busy.begin_restore();
+        assert!(run_put_back(&busy, false, None, || Err(msg!("backup-stopped").into())).is_err());
+        assert_eq!(over(), 2, "stopped or failed");
+        busy.begin_restore();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_put_back(&busy, false, None, || panic!("the worker died"))));
+        assert!(caught.is_err());
+        assert_eq!(over(), 3, "panicked");
+        // a measurement that owns the rooms refuses the restore: nothing was written, but the page may read again, which is harmless
+        assert!(!busy.restoring());
+    }
+
+    #[test]
     fn a_running_restore_never_blocks_itself_but_a_measurement_does() {
         let busy = Busy::default();
         let stop = busy.begin_restore();

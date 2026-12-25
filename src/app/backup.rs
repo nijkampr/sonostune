@@ -866,7 +866,9 @@ impl Stopper {
 /// What can be undone about a step that was written.
 enum Undo {
     Set { room: usize, setting: Setting, from: Value },
-    Alarm(String),
+    /// The number the speaker gave, which is empty when it gave none. Then the alarm is looked for in the list again: what was made
+    /// (as sent) and the numbers that were there before it.
+    Alarm { id: String, made: Box<Alarm>, before: Option<Vec<String>> },
     Profile { name: String, old: Option<Sound> },
     Pins(Vec<String>),
     Rules(AutoFile),
@@ -990,7 +992,11 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     sp.write(*setting, to)?;
                     Ok(guard.attempt.take().map(|(_, undo)| undo))
                 }
-                Step::Alarm { alarm, .. } => Ok(Some(Undo::Alarm(clock.create(alarm)?))),
+                Step::Alarm { alarm, .. } => {
+                    // the numbers there now, in case the speaker makes the alarm and does not say its number (a list that is not whole says nothing)
+                    let before = clock.alarms().ok().filter(|l| l.unreadable == 0).map(|l| l.alarms.into_iter().map(|a| a.id).collect());
+                    Ok(Some(Undo::Alarm { id: clock.create(alarm)?, made: Box::new(alarm.clone()), before }))
+                }
                 Step::Profile { name, sound, old } => {
                     store.save_profile(name, sound)?;
                     Ok(Some(Undo::Profile { name: name.clone(), old: old.clone() }))
@@ -1019,6 +1025,10 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                         let now = store.load_scenes()?;
                         if let Some(s) = from.iter().find(|s| scene::find(&now, &s.name).is_some_and(|n| scene::find(here, &s.name) != Some(n) && backup::scene_kept(n) != **s)) {
                             return Err(msg!("backup-scene-changed-since", name = s.name.as_str()).into());
+                        }
+                        // deleted is a change too: a scene the preview saw and that is gone now is not brought back unasked
+                        if let Some(s) = from.iter().find(|s| scene::find(here, &s.name).is_some() && scene::find(&now, &s.name).is_none()) {
+                            return Err(msg!("backup-scene-gone-since", name = s.name.as_str()).into());
                         }
                         let merge = merge_scenes(&now, from)?;
                         if merge.to == now {
@@ -1072,13 +1082,33 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
     report
 }
 
+/// The number of the alarm a restore made: the one the speaker said, or, when it said none, the one alarm in the list that was not there
+/// before and is what was sent. None in any doubt (no list from before, a list that can't be read, no match or more than one).
+fn alarm_number(said: String, made: &Alarm, before: Option<Vec<String>>, clock: &dyn AlarmClock) -> Option<String> {
+    if !said.is_empty() {
+        return Some(said);
+    }
+    let before = before?;
+    let now = clock.alarms().ok().filter(|l| l.unreadable == 0)?;
+    let mut new = now.alarms.into_iter().filter(|a| !before.contains(&a.id) && Alarm { id: String::new(), ..a.clone() } == Alarm { id: String::new(), ..made.clone() });
+    let found = new.next()?;
+    new.next().is_none().then_some(found.id)
+}
+
 /// Undo what was written, newest first. A group is left as it is: joining one can start sound, and so can
 /// leaving it, so it is named instead.
 fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store) {
     for (said, undo) in log.into_iter().rev() {
         let back: R<bool> = match undo {
             Undo::Set { room, setting, from } => room_at(rooms, room).and_then(|sp| sp.write(setting, from)).map(|_| true),
-            Undo::Alarm(id) => clock.destroy(&id).map(|_| true),
+            Undo::Alarm { id, made, before } => match alarm_number(id, &made, before, clock) {
+                Some(id) => clock.destroy(&id).map(|_| true),
+                // a request to take away "" would ask the speaker for something that does not exist: the alarm is named instead
+                None => {
+                    report.stuck.push(msg!("backup-alarm-no-number", step = said, list = "sonostune alarm list", remove = "sonostune alarm remove <number>"));
+                    continue;
+                }
+            },
             Undo::Profile { old: Some(old), name } => store.save_profile(&name, &old).map(|_| true),
             // the own version of a built-in profile that was new is taken away again: the original is back
             Undo::Profile { old: None, name } if crate::domain::profile::built_in_key(&name).is_some() => store.remove_profile(&name).map(|_| true),
@@ -1394,6 +1424,79 @@ mod tests {
         roll_back(&mut report, vec![("the pins".into(), Undo::Pins(vec!["Attic".into()]))], &rooms, &l, &store);
         assert_eq!((report.stuck.len(), report.put_back.len()), (0, 1), "{report:?}");
         assert_eq!(store.load_pins().unwrap(), ["Attic"]);
+    }
+
+    #[test]
+    fn a_restore_puts_the_scenes_back_only_with_their_lock() {
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let (old, wrote) = (vec![scene("Garden", 10)], vec![scene("Garden", 10), scene("Dinner", 25)]);
+        store.save_scenes(&wrote).unwrap();
+        // another program is changing the scenes and does not let go
+        let held = match store.lock_raw(super::super::scene::LIST).unwrap() {
+            crate::app::ports::LockOutcome::Got(lock) => lock,
+            _ => panic!("the lock should be free"),
+        };
+        let mut report = Report::default();
+        roll_back(&mut report, vec![("Scenes".into(), Undo::Scenes { old: old.clone(), wrote: wrote.clone() })], &rooms, &l, &store);
+        assert_eq!((report.stuck.len(), report.put_back.len()), (1, 0), "{report:?}");
+        assert_eq!(store.load_scenes().unwrap(), wrote, "nothing is written over the other program's list");
+        drop(held);
+        let mut report = Report::default();
+        roll_back(&mut report, vec![("Scenes".into(), Undo::Scenes { old: old.clone(), wrote })], &rooms, &l, &store);
+        assert_eq!((report.stuck.len(), report.put_back.len()), (0, 1), "{report:?}");
+        assert_eq!(store.load_scenes().unwrap(), old);
+    }
+
+    #[test]
+    fn an_alarm_the_speaker_gave_no_number_is_found_in_the_list_and_taken_away_only_when_it_is_the_one() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        l.hide_new_alarm_number(true);
+        k.fail_join(true);
+        // the alarm is made, then the group step fails: exactly one new alarm that is what we wrote
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok());
+        assert!(l.stored_alarms().is_empty(), "the one new alarm that matches is taken away: {:?}", l.alarm_calls());
+        assert_eq!(l.alarm_calls(), ["create", "destroy 1"]);
+        assert!(report.put_back.iter().any(|s| s.contains("Add the alarm")), "{report:?}");
+    }
+
+    #[test]
+    fn an_alarm_with_no_number_that_cannot_be_told_apart_is_not_asked_for_by_an_empty_number_and_is_named() {
+        let (b, _) = made();
+        let rooms_of = || wrecked();
+        // two new alarms that look the same: in doubt, nothing is taken away
+        let (l, k, store) = rooms_of();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        l.hide_new_alarm_number(true);
+        k.fail_join(true);
+        let twin = match &p.steps.iter().find(|s| matches!(s, Step::Alarm { .. })) {
+            Some(Step::Alarm { alarm, .. }) => alarm.clone(),
+            _ => panic!("the plan has an alarm"),
+        };
+        let racing = crate::app::fakes::Racing::after_create(&l, || {
+            l.create(&twin).unwrap();
+        });
+        let report = apply_now(&p, &rooms, &racing, &store);
+        assert!(!report.is_ok());
+        assert_eq!(l.stored_alarms().len(), 2, "nothing was taken away: {:?}", l.alarm_calls());
+        assert!(!l.alarm_calls().iter().any(|c| c.starts_with("destroy")), "{:?}", l.alarm_calls());
+        assert!(report.stuck.iter().any(|s| s.contains("Sonos app") && s.contains("alarm remove") && s.contains("07:30")), "{:?}", report.stuck);
+        assert!(report.text().contains("check these by hand"), "{}", report.text());
+        // the list can't be read after: the same
+        let (l, k, store) = rooms_of();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        l.hide_new_alarm_number(true);
+        k.fail_join(true);
+        let racing = crate::app::fakes::Racing::after_create(&l, || l.refuse_alarms(true));
+        let report = apply_now(&p, &rooms, &racing, &store);
+        assert!(!l.alarm_calls().iter().any(|c| c.starts_with("destroy")), "{:?}", l.alarm_calls());
+        assert!(report.stuck.iter().any(|s| s.contains("Sonos app")), "{report:?}");
     }
 
     #[test]
@@ -2379,7 +2482,7 @@ mod tests {
             (vec![scene("Dinner", 40)], vec![scene("Dinner", 41)], false),
             (vec![scene("Dinner", 40)], vec![scene("Dinner", 40), scene("Mine", 1)], true),
             (vec![scene("Dinner", 40)], vec![scene("Dinner", 25)], true),
-            (vec![scene("Dinner", 40)], vec![], true),
+            (vec![scene("Dinner", 40)], vec![], false),
         ] {
             let (l, k, store) = wrecked();
             store.save_scenes(&before).unwrap();
@@ -2394,7 +2497,8 @@ mod tests {
                 assert_eq!(now.contains(&scene("Mine", 1)), after.contains(&scene("Mine", 1)));
             } else {
                 assert_eq!(now, after);
-                assert!(report.text().contains("'Dinner' was saved or changed"), "{}", report.text());
+                let words = if after.is_empty() { "'Dinner' was deleted" } else { "'Dinner' was saved or changed" };
+                assert!(report.text().contains(words), "{}", report.text());
             }
         }
     }

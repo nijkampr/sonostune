@@ -4423,6 +4423,8 @@ backup-scenes-full = Met de scenes uit de back-up zou je meer dan { $max } scene
 backup-scenes-big = Met de scenes uit de back-up zou de lijst met scenes groter zijn dan { $kb } KB, en zo groot kan hij niet worden. Ze blijven met rust. Haal scenes weg die je niet nodig hebt en zet de back-up dan opnieuw terug.
 # { $name } is the name of a scene.
 backup-scene-changed-since = De scene '{ $name }' is bewaard of veranderd nadat je de wijzigingen had bekeken, dus hij is niet vervangen. Zet de back-up opnieuw terug om de nieuwe lijst te zien.
+# { $name } is the name of a scene.
+backup-scene-gone-since = De scene '{ $name }' is verwijderd nadat je de wijzigingen had bekeken, dus hij is niet teruggezet. Zet de back-up opnieuw terug om de nieuwe lijst te zien.
 # { $added } and { $changed } are numbers of scenes. The names are listed under this line.
 backup-line-scenes = Scenes: { $added } erbij, { $changed } vervangen
 # { $scene } is what a scene from the backup does: its name, its rooms with their volumes, and its sound profile and favourite. There is no scene with this name here now.
@@ -4447,6 +4449,8 @@ backup-failed = Halverwege gestopt: { $step }.
 backup-failed-put-back = Geschreven en daarna teruggezet zoals het was: { $steps }.
 # { $steps } is a list of steps.
 backup-failed-stuck = Geschreven en niet teruggezet, dus controleer deze zelf: { $steps }.
+# { $step } is the step that added the alarm, in words. { $list } and { $remove } are commands to type. Keep them exactly as they are.
+backup-alarm-no-number = De wekker is toegevoegd en sonostune kan hem niet zelf weghalen, omdat de speaker het nummer niet doorgaf ({ $step }). Haal hem weg in de Sonos-app, of zoek het nummer op met { $list } en voer { $remove } uit.
 # { $steps } is a list of steps.
 backup-failed-not-done = Niet geprobeerd: { $steps }.
 # { $command } is a command to type. Keep it exactly as it is.

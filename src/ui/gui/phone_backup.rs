@@ -63,7 +63,11 @@ pub fn page(ui: &mut egui::Ui, view: &View) -> Option<Press> {
             // the list, read-only: the person sees what would change before the answer
             egui::Frame::new().fill(INK).stroke(egui::Stroke::new(1.0, LINE)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.add(egui::Label::new(egui::RichText::new(*text).monospace().size(12.0).color(PAPER)).wrap().selectable(false));
+                // a long list scrolls in its own box: the answers stay near, not at the end of a very long page
+                let most = (ui.ctx().content_rect().height() * 0.4).max(120.0);
+                egui::ScrollArea::vertical().id_salt("backup-ask-list").max_height(most).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(*text).monospace().size(12.0).color(PAPER)).wrap().selectable(false));
+                });
             });
             ui.add_space(12.0);
             // the safe answer first and filled, as in the other questions of the phone
@@ -172,6 +176,25 @@ mod tests {
             assert_eq!(frame.pressable.len(), 2);
             assert_eq!(press_at(&window, 400.0, &ask(), frame.pressable[0].center()), Some(Press::No));
             assert_eq!(press_at(&window, 400.0, &ask(), frame.pressable[1].center()), Some(Press::Yes));
+        });
+    }
+
+    #[test]
+    fn a_long_list_scrolls_in_its_own_box_so_the_answers_stay_in_reach_on_a_phone() {
+        in_language("en", || {
+            let many: String = (1..=50).map(|i| format!("Scenes: replace Scene number {i}: Living room at 100 and Kitchen at 100 play together.\n")).collect();
+            let long = View::Ask { text: &many, can_apply: true, why: None };
+            let window = narrow::Window::new();
+            for height in [640.0, 780.0] {
+                let frame = window.frame_in(narrow::WIDTH, height, vec![], &mut |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin::symmetric(narrow::PAGE_MARGIN as i8, 0)).show(ui, |ui| {
+                        page(ui, &long);
+                    });
+                });
+                let answers: Vec<_> = frame.pressable.iter().filter(|r| r.width() > 100.0 && r.height() >= 48.0).collect();
+                assert_eq!(answers.len(), 2, "{:?}", frame.pressable);
+                assert!(answers.iter().all(|r| r.bottom() <= height), "both answers are on the screen of {height}: {answers:?}");
+            }
         });
     }
 
