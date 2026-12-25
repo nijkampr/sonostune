@@ -960,7 +960,7 @@ fn mode_button(ui: &mut egui::Ui, centre: egui::Pos2, (side, touch, outward): (f
     let r = ui.interact(hit, ui.make_persistent_id(("player-mode", key)), sense);
     let (fill, edge, ink) = match (enabled, on) {
         (false, _) => (INK, DIM, MUTED),
-        (true, true) => (ACCENT, ACCENT, INK),
+        (true, true) => (PAPER, PAPER, INK),
         (true, false) => (if r.is_pointer_button_down_on() { LINE } else { INK }, EDGE, PAPER),
     };
     let p = ui.painter();
@@ -1775,6 +1775,19 @@ mod tests {
         drawn(&window, 360.0, 780.0, vec![press(true)], &m);
         let (_, reply) = drawn(&window, 360.0, 780.0, vec![press(false)], &m);
         assert_eq!(reply.mode, Some(Change::Shuffle(false)));
+    }
+
+    #[test]
+    fn shuffle_and_repeat_that_are_on_are_white_with_a_dark_sign_and_never_blue() {
+        let window = narrow::Window::new();
+        let mut m = with_modes(true, crate::domain::playmode::Repeat::One);
+        m.transport.as_mut().unwrap().playing = false;
+        m.moving = false;
+        let (out, _) = settled(&window, 400.0, 700.0, &m);
+        assert_eq!(blue_shapes(&out), 0, "paused with both on: no blue anywhere");
+        // both buttons are filled in the white of a chosen option
+        let whites = filled(&out, PAPER).into_iter().filter(|r| r.width() < 44.0 && r.width() > 30.0 && r.height() < 44.0).count();
+        assert_eq!(whites, 2, "shuffle and repeat are white squares");
     }
 
     #[test]
