@@ -97,7 +97,7 @@ fn helper_opts(force: bool, ungroup: bool, anyway: bool) -> Opts {
 
 // one of these is sent per measurement, so the size of the curve in the last variant costs nothing
 #[allow(clippy::large_enum_variant)]
-enum Progress {
+pub(super) enum Progress {
     Log(String),
     /// What a test without a change found, sent just before it ends.
     Report(String),
@@ -313,6 +313,14 @@ impl Room {
         self.running = on.then(|| (Instant::now(), 60.0));
     }
 
+    /// A run that the test holds both ends of: it stops when the flag is set, and says so on the channel (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_run(&mut self, rx: Receiver<Progress>, cancel: Arc<AtomicBool>) {
+        self.rx = Some(rx);
+        self.cancel = Some(cancel);
+        self.pretend_running(true);
+    }
+
     /// Is the sub being written ("use this level")? The blind test waits for that too, so the two never write at once.
     pub fn setting_sub(&self) -> bool {
         self.set_rx.is_some()
@@ -326,6 +334,26 @@ impl Room {
         }
         self.close_after |= close;
         self.log = msg!("window-measure-stopping");
+    }
+
+    /// The room is being left: tell a running measurement to stop and give back a receiver that gets a word when it is over
+    /// and the speaker is back. Never waits, so the window stays free. None when nothing runs.
+    pub fn hand_over(&mut self) -> Option<Receiver<()>> {
+        self.running?;
+        let rx = self.rx.take()?;
+        if let Some(c) = &self.cancel {
+            c.store(true, Ordering::SeqCst);
+        }
+        let (tx, done) = channel();
+        thread::spawn(move || {
+            while let Ok(p) = rx.recv() {
+                if matches!(p, Progress::Done(..) | Progress::Asked(_)) {
+                    break;
+                }
+            }
+            let _ = tx.send(());
+        });
+        Some(done)
     }
 
     /// Was it told to stop, and has not finished putting things back yet?

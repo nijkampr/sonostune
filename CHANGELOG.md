@@ -12,6 +12,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **On GNOME the tray needs an extension.** Without one, `sonostune tray` says so and what to install. The other Linux desktops need nothing.
 - Not in this part: media keys and starting at sign-in.
 
+### Battery
+
+- **A Move or a Roam shows its battery.** `sonostune status` and `sonostune rooms` say how full it is and whether it charges, `--json` has a `battery` field (only for a speaker that has one), the window shows it next to Trueplay on the computer and the phone, and `sonostune check` says when it is under 20 percent and not charging. A speaker without a battery shows nothing. A Move that sleeps shows "not known right now" or no battery at all, never an error. For a stereo pair, the main speaker's battery is shown. **Built and tested with a fake speaker, not tried on a real Move or Roam yet.** More in [Rooms](docs/rooms.md#the-battery-of-a-move-or-a-roam).
+
 ### Expert settings
 
 - **A switch hides the rare parts of More.** **Expert settings** is on More on the phone, the tablet and the computer, right after This app, off at first. It brings up measuring the room, playing from this computer, the music server, sharing a profile and writing it to an NFC tag, and the status light and button lock in a new rule. The command line is not affected, and Say something stays where it was.
@@ -45,9 +49,13 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **The Ctrl-C message of `restore` is true,** and the pages for `play --queue`, `--json` errors and the setup check say what the program does.
 
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
+- **Choosing another room while a measurement runs no longer leaves the speaker changed.** The measurement or listening test stops, the window stays free, and sonostune puts the sound back on its own. If the speaker can't be reached at that moment, sonostune tries again the next time you choose that room, and the line about a speaker that can't be reached now says so. If you close the window before the sound is back, it waits for it.
+- **Choosing another room no longer freezes the window** when a soft alarm or a fade is running and the speaker does not answer.
+- **A second question no longer replaces the first.** The question that is open stays, and a line under the controls says to answer it first.
 
 ### Android test build
 
+- **An NFC tag that is not blank is never formatted.** A card with data on it but no message, such as a MIFARE Classic card, was formatted and its data lost. Now a tag with no message is used only when the app can see that it is empty, and the message says what to do otherwise: use an NTAG.
 - **Back up and restore on the phone.** More has a new **Backup** page under This app. **Save a backup** opens the phone's own file picker, where you choose the place (no storage permission is asked), and says "Saved" only when the file was written and read back whole. **Put a backup back** opens the picker to choose a file, shows what would change room by room, and changes nothing until you say yes. It is the same file as the computer's: a backup made on the phone works with `sonostune restore`, and the other way round. A file that is empty, too big (over 1 MiB), not text or not a sonostune backup is refused with a message that says what to do. A restore is refused while a measurement runs, while an announcement plays or while automatic profiles are on, as on the computer. If you leave the app while the question is open, it goes away and nothing is changed; if you leave while a restore writes, it stops and puts back what it wrote, and it keeps the phone awake while it does. If you pick a file that already exists to save over, the old contents are kept in memory and put back when the save fails, and the page says whether your earlier file is as it was or may be damaged; a file that holds something is never deleted. That is not a guarantee: if the app is killed or the battery dies in the middle of such a save, the old file can be left empty or half written. Use a new name for each backup. If Android ends the app in the middle of a restore, nothing is put back by itself: open Sound for each room and press Undo, which reverts that room's sound settings only (not alarms, profiles, pinned rooms, rules or groups), and a room that could not be read has no step to go back to.
 
 ## 0.5.1 (2026-12-23)
