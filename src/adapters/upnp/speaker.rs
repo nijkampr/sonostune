@@ -17,6 +17,7 @@ use crate::domain::tracklist::QueueEntry;
 use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
 use crate::domain::setting::MusicMode;
+use crate::domain::battery::{model_may_have_battery, parse_status, Reading};
 use crate::domain::sleep;
 use crate::domain::*;
 use crate::i18n::msg;
@@ -37,6 +38,10 @@ pub struct UpnpSpeaker {
     confirmed: Mutex<std::collections::HashMap<String, (Instant, Player)>>,
     /// The model name (is it a Sonos Amp, does it play Atmos): asked once, the answer does not change.
     amp: Mutex<AmpKnown>,
+    /// The last answer about the battery and when it came: a battery changes slowly, so a window that reads every few seconds asks the speaker twice a minute.
+    battery: Mutex<Option<(Instant, Reading)>>,
+    /// How long a kept battery answer is believed.
+    battery_for: Duration,
     /// How long a kept answer about a fixed volume is believed (this room's and the other rooms').
     fixed_for: Duration,
 }
@@ -80,6 +85,9 @@ enum AmpKnown {
 
 /// How long a failed look at the description is left alone, so a stalled speaker is not asked on every read.
 const AMP_RETRY: Duration = Duration::from_secs(60);
+
+/// How long an answer about the battery is believed.
+const BATTERY_FOR: Duration = Duration::from_secs(30);
 
 /// What we take from the room layout: the satellites and the other rooms in
 /// the group (None for each when the layout doesn't list this speaker).
@@ -133,12 +141,18 @@ impl UpnpSpeaker {
     }
 
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), confirmed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown), fixed_for: FIXED_FOR }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(FixedKnown::default()), rooms_fixed: Mutex::new(Default::default()), confirmed: Mutex::new(Default::default()), amp: Mutex::new(AmpKnown::Unknown), battery: Mutex::new(None), battery_for: BATTERY_FOR, fixed_for: FIXED_FOR }
     }
 
     /// The same, believing a kept answer about a fixed volume for this long (a test does not wait a minute).
     pub fn with_fixed_age(mut self, age: Duration) -> Self {
         self.fixed_for = age;
+        self
+    }
+
+    /// The same, believing a kept battery answer for this long (a test does not wait half a minute).
+    pub fn with_battery_age(mut self, age: Duration) -> Self {
+        self.battery_for = age;
         self
     }
 
@@ -275,6 +289,26 @@ impl UpnpSpeaker {
                 String::new()
             }
         }
+    }
+
+    /// The battery, asked only of a model that can have one (see `model_may_have_battery`): one read of the speaker's own
+    /// status page, kept for `BATTERY_FOR`. Every other speaker is not asked at all. Only the level and the power source are kept.
+    fn battery_answer(&self, model: &str) -> Reading {
+        if !model_may_have_battery(model) {
+            return Reading::Absent;
+        }
+        let mut kept = self.battery.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, known)) = &*kept {
+            if at.elapsed() < self.battery_for {
+                return *known;
+            }
+        }
+        let reading = match get_within(&self.player.address, "/status/batterystatus", Duration::from_millis(1000), Duration::from_secs(2)) {
+            Ok(body) => parse_status(&body),
+            Err(_) => Reading::Unreadable,
+        };
+        *kept = Some((Instant::now(), reading));
+        reading
     }
 
     /// One of the GetEQ settings that is only believed inside the range Sonos allows for it.
@@ -523,6 +557,11 @@ impl Speaker for UpnpSpeaker {
         self.line_in_answer()
     }
 
+    fn battery(&self) -> Reading {
+        let model = self.model();
+        self.battery_answer(&model)
+    }
+
     fn has_fixed_volume(&self) -> Option<bool> {
         self.fixed_volume_answer()
     }
@@ -572,6 +611,7 @@ impl Speaker for UpnpSpeaker {
             st.audio_delay = self.eq_in_range("AudioDelay", Setting::AudioDelay)?;
         }
         st.model = self.model();
+        st.battery = self.battery_answer(&st.model);
         if st.model.to_lowercase().ends_with("sonos amp") {
             st.crossover = self.eq_in_range("SubCrossover", Setting::Crossover)?;
         }

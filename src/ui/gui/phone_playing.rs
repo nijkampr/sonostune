@@ -9,7 +9,7 @@ use eframe::egui::{self, epaint::StrokeKind, pos2, vec2, Rect, Role, Sense, Stro
 
 use super::phone::TOUCH;
 use super::phone_widgets::{self, galley};
-use super::theme::{big, mono_sized, prose_sized, DIM, EDGE, INK, INK_2, LINE, MUTED, PAPER, ACCENT};
+use super::theme::{big, mono_sized, prose_sized, DIM, EDGE, INK, INK_2, LINE, MUTED, PAPER, ACCENT, WARN};
 use crate::i18n::msg;
 
 /// How big the parts of the player are: the phone's, or the computer's column (see `desktop`).
@@ -360,6 +360,8 @@ pub struct Model {
     pub by: String,
     /// The source word, and the format on the TV, then the chips: one mono line.
     pub source_line: String,
+    /// The one chip of `source_line` that is a warning (a low battery that is not charging): it has its own words and the warning colour.
+    pub alert: Option<String>,
     pub cover: Option<egui::TextureId>,
     pub progress: Option<Progress>,
     pub transport: Option<Transport>,
@@ -407,7 +409,7 @@ pub struct Reply {
 pub const OWN_FOR_PICTURE: [&str; 5] = ["Evening", "Cooking", "Friends round", "Sunday morning", "Late film"];
 
 /// Make the screen look like a state the demo does not have, for a picture (`SONOSTUNE_LOOK=tv,muted,own,notice`, only with `SONOSTUNE_SHOT`). The
-/// words: tv, nothing, loading, gone, muted, own (five made-up profiles of your own, never saved) and notice.
+/// words: tv, nothing, loading, gone, muted, own (five made-up profiles of your own, never saved), lowbattery (a Move at 9 percent that does not charge) and notice.
 pub fn look_for_picture(m: &mut Model, looks: &[String]) {
     for word in looks {
         match word.as_str() {
@@ -450,6 +452,13 @@ pub fn look_for_picture(m: &mut Model, looks: &[String]) {
                 m.room = "The living room at the back of the house with the garden doors".into();
                 m.title = "A very long title of a song that goes on and on, part two (remastered)".into();
                 m.by = "An artist with a long name and the band she plays with, featuring a guest".into();
+            }
+            "lowbattery" => {
+                // a Move at 9 percent that is not charging, as the chip says it
+                let words = crate::domain::battery::Battery { percent: 9, power: crate::domain::battery::Power::OnBattery }.words();
+                let text = msg!("window-battery-low", words = words.as_str());
+                m.source_line = format!("{}{CHIP_GAP}{text}", m.source_line);
+                m.alert = Some(text);
             }
             "notice" => m.notice = Some(msg!("window-profile-changed", name = "Sunday morning")),
             _ => {}
@@ -690,12 +699,13 @@ pub(super) fn line(ui: &mut egui::Ui, text: egui::RichText, width: f32, height: 
 pub const CHIP_GAP: &str = "  ";
 
 /// The source line: the words in a row, and a new row when the next word does not fit, so no row begins with a gap.
-pub(super) fn chips(ui: &mut egui::Ui, line: &str, size: f32, width: f32) {
+pub(super) fn chips(ui: &mut egui::Ui, line: &str, alert: Option<&str>, size: f32, width: f32) {
     let gap = galley(ui, mono_sized(CHIP_GAP, size), None).size().x;
     let mut rows: Vec<Vec<std::sync::Arc<egui::Galley>>> = vec![Vec::new()];
     let mut x = 0.0;
     for part in line.split(CHIP_GAP).filter(|p| !p.is_empty()) {
-        let g = galley(ui, mono_sized(part, size).color(MUTED), Some(width));
+        let colour = if alert == Some(part) { WARN } else { MUTED };
+        let g = galley(ui, mono_sized(part, size).color(colour), Some(width));
         if x > 0.0 && x + gap + g.size().x > width {
             rows.push(Vec::new());
             x = 0.0;
@@ -730,7 +740,7 @@ pub(super) fn info(ui: &mut egui::Ui, m: &Model, width: f32, wrap: bool, plate_t
                 line(ui, prose_sized(&m.by, b).color(MUTED), width, 24.0, false);
             }
             if !m.source_line.is_empty() {
-                chips(ui, &m.source_line, c, width);
+                chips(ui, &m.source_line, m.alert.as_deref(), c, width);
             }
             if m.look == Look::Tv {
                 if let Some((summary, causes)) = &m.tv_check {
@@ -1316,6 +1326,7 @@ mod tests {
             title: "Evening Drive".into(),
             by: "The Lantern Club".into(),
             source_line: "Spotify".into(),
+            alert: None,
             cover: None,
             progress: Some(Progress { fraction: 0.3, position: "1:04".into(), length: "3:12".into(), seek: true }),
             transport: Some(Transport { previous: true, next: true, playing: true, modes: None }),
@@ -1418,7 +1429,7 @@ mod tests {
         let (out, _) = settled(&window, 400.0, 700.0, &m);
         assert_eq!(blue_shapes(&out), 0, "paused: no blue anywhere");
         // and for the other looks
-        for look in ["tv", "nothing", "loading", "gone", "muted", "own", "notice"] {
+        for look in ["tv", "nothing", "loading", "gone", "muted", "own", "lowbattery", "notice"] {
             let mut m = song();
             m.transport.as_mut().unwrap().playing = false;
             m.moving = false;
@@ -2055,6 +2066,16 @@ mod tests {
         look_for_picture(&mut m, &["tv".to_string()]);
         let side = plate_width(&settled(&window, 400.0, 731.0, &m).0);
         assert!((side - song_side).abs() < 1.5, "tv: {side} against {song_side}");
+    }
+
+    #[test]
+    fn a_low_battery_that_is_not_charging_is_in_words_and_marked_as_the_warning_chip() {
+        let mut m = song();
+        assert_eq!(m.alert, None);
+        look_for_picture(&mut m, &["lowbattery".to_string()]);
+        let chip = m.alert.clone().expect("a warning chip");
+        assert_eq!(chip, "battery low: 9 percent, not charging");
+        assert!(m.source_line.split(CHIP_GAP).any(|p| p == chip), "the warning is one of the chips");
     }
 
     #[test]

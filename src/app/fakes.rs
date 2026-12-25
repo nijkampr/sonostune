@@ -270,6 +270,19 @@ impl FakeSpeaker {
         self.edit(|s| s.model = model.into());
         self
     }
+    /// A Move or a Roam: this battery, and the model name that goes with it.
+    pub fn with_battery(self, reading: crate::domain::battery::Reading) -> Self {
+        self.edit(|s| {
+            s.battery = reading;
+            s.model = "Sonos Move".into();
+        });
+        self
+    }
+    /// A battery at this level, charging or not.
+    pub fn with_battery_level(self, percent: u8, charging: bool) -> Self {
+        use crate::domain::battery::{Battery, Power, Reading};
+        self.with_battery(Reading::Level(Battery { percent, power: if charging { Power::Charging } else { Power::OnBattery } }))
+    }
     /// A Sonos Amp: it has a crossover, set to 80 Hz.
     pub fn amp(self) -> Self {
         self.edit(|s| s.crossover = Some(80));
@@ -2790,6 +2803,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn media(&self) -> R<Media> { (**self).media() }
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
     fn has_line_in(&self) -> Option<bool> { (**self).has_line_in() }
+    fn battery(&self) -> crate::domain::battery::Reading { (**self).battery() }
     fn has_fixed_volume(&self) -> Option<bool> { (**self).has_fixed_volume() }
     fn last_known_fixed(&self) -> Option<bool> { (**self).last_known_fixed() }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
@@ -3363,6 +3377,8 @@ pub struct FakeSurvey {
     pub links: BTreeMap<String, crate::domain::dropoff::Link>,
     /// The Wi-Fi signal each speaker (by address) reports.
     pub signals: BTreeMap<String, crate::domain::check::Signal>,
+    /// The battery each speaker (by address) reports. A speaker not in the list has none.
+    pub batteries: BTreeMap<String, crate::domain::battery::Reading>,
     /// Which speaker does which job in the room of each main unit (by address). A speaker not in the list gives no map.
     pub channels: BTreeMap<String, crate::domain::channels::Channels>,
     /// The units the room layout lists with an address (unit id, address), like a real layout lists a sub or a rear. They
@@ -3376,7 +3392,7 @@ impl FakeSurvey {
     /// A search that finds these speakers, from one connection.
     pub fn with(units: Vec<FakeUnit>) -> Self {
         let addresses = units.iter().map(|u| u.address.clone()).collect();
-        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new(), channels: BTreeMap::new(), listed: Vec::new(), describe_fails: Default::default() }
+        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new(), batteries: BTreeMap::new(), channels: BTreeMap::new(), listed: Vec::new(), describe_fails: Default::default() }
     }
 
     /// The addresses the search finds.
@@ -3405,6 +3421,9 @@ impl Survey for FakeSurvey {
     }
     fn signal(&self, address: &str) -> Option<crate::domain::check::Signal> {
         self.signals.get(address).copied()
+    }
+    fn battery(&self, address: &str, _model: &str) -> crate::domain::battery::Reading {
+        self.batteries.get(address).copied().unwrap_or_default()
     }
     fn mapped(&self, address: &str, _unit: &str) -> super::ports::Mapped {
         super::ports::Mapped { channels: self.channels.get(address).cloned().unwrap_or_default(), listed: self.listed.clone() }

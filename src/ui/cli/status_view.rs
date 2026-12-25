@@ -97,6 +97,9 @@ pub(super) fn status_lines(st: &State) -> Vec<(String, String)> {
         crate::domain::Trueplay::Off => on_off(false),
         crate::domain::Trueplay::NotTuned => msg!("cli-not-tuned"),
     }));
+    if let Some(words) = st.battery.words() {
+        v.push((label("battery"), words));
+    }
     v
 }
 

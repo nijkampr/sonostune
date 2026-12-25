@@ -76,6 +76,8 @@ pub struct State {
     /// What plays is the TV input and nothing named it: the program reads this, never the words of `now`.
     pub now_is_tv: bool,
     pub caps: Capabilities,
+    /// The battery of a Move or a Roam. `Absent` for every other speaker, and then nothing shows it.
+    pub battery: super::battery::Reading,
     /// The model name from the speaker's description ("Sonos Arc"), empty when it could not be read. Matched, never shown.
     pub model: String,
     /// The names of the other rooms in this room's Sonos group. Empty when the room is on its own, and also empty when

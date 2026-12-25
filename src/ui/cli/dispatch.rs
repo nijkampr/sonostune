@@ -20,11 +20,13 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 eprintln!("{w}");
             }
             let width = listed.iter().map(|l| l.player.room.chars().count()).max().unwrap_or(4).max(4);
-            for l in &listed {
+            let batteries = rooms::batteries(&listed, &|p| Box::new(UpnpSpeaker::new(p)));
+            for (i, l) in listed.iter().enumerate() {
                 let p = &l.player;
                 let marks: Vec<String> = [(l.pinned, msg!("cli-room-pinned")), (last.as_deref() == Some(p.uuid.as_str()), msg!("cli-room-in-use"))].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
                 let mark = if marks.is_empty() { String::new() } else { format!("  ({})", list_comma(&marks)) };
-                println!("  {:width$}  {}{}", p.room, paint.dim(&p.address), mark);
+                let battery = batteries.get(i).and_then(|b| b.words()).map(|w| format!("  {}", paint.dim(&msg!("cli-room-battery", words = w.as_str())))).unwrap_or_default();
+                println!("  {:width$}  {}{}{}", p.room, paint.dim(&p.address), mark, battery);
             }
             if listed.len() > 1 && last.is_none() {
                 println!("\n  {}", msg!("cli-rooms-pick", command = format!("sonostune use \"{}\"", listed[0].player.room)));

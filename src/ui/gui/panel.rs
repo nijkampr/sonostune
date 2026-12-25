@@ -40,7 +40,7 @@ use super::keys;
 
 mod backup_flow;
 mod phone_pages;
-use super::theme::{prose, prose_sized, folded_line, hairline, mono, mono_sized, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, MUTED, PAPER};
+use super::theme::{prose, prose_sized, folded_line, hairline, mono, mono_sized, section, section_with_gap, time_box, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, MUTED, PAPER, WARN};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::store::FileStore;
 use crate::adapters::fileserver::LocalServer;
@@ -1113,12 +1113,58 @@ const VOLUME_WAIT: Duration = Duration::from_secs(3);
 /// The loop of a room we left: the next window waits for it to finish putting the sound back.
 static LAST_LOOP: std::sync::Mutex<Option<Ending>> = std::sync::Mutex::new(None);
 
+/// Measurements and blind tests of rooms we left, still putting the speaker back. Several can end at once, so a list.
+static LEFT_RUNS: std::sync::Mutex<Vec<Ending>> = std::sync::Mutex::new(Vec::new());
+
+/// A thread of a part we let go of (a fade, a climb) that is still putting the volume back: the window does not wait for it, and
+/// the way out of the program does (the same list as the measurements). Nothing on the drawing thread joins a thread.
+pub(super) fn finish_in_background(thread: thread::JoinHandle<()>) {
+    let (tx, rx) = channel();
+    thread::spawn(move || {
+        let _ = thread.join();
+        let _ = tx.send(());
+    });
+    if let Ok(mut runs) = LEFT_RUNS.lock() {
+        runs.push(Ending::new(rx));
+    }
+}
+
+/// The two lists above belong to the whole process, so the tests that look at them take turns.
+#[cfg(test)]
+pub(super) fn endings_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether everything we left is back within `wait` (another test may leave something for a moment too).
+#[cfg(test)]
+pub(super) fn all_back_within(wait: Duration) -> bool {
+    let end = Instant::now() + wait;
+    loop {
+        if !last_loop_pending() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// "Close anyway" was chosen: nothing waits for the speaker any more, anywhere.
 static QUIT_ANYWAY: AtomicBool = AtomicBool::new(false);
 
 /// Is the loop of a room we left still putting the sound back?
 pub fn last_loop_pending() -> bool {
-    LAST_LOOP.lock().is_ok_and(|l| l.as_ref().is_some_and(|e| !e.is_done()))
+    LAST_LOOP.lock().is_ok_and(|l| l.as_ref().is_some_and(|e| !e.is_done())) || left_runs_pending()
+}
+
+/// Is a measurement or blind test of a room we left still putting the speaker back? Ended ones are forgotten.
+fn left_runs_pending() -> bool {
+    LEFT_RUNS.lock().is_ok_and(|mut l| {
+        l.retain(|e| !e.is_done());
+        !l.is_empty()
+    })
 }
 
 /// The last chance: wait up to `wait` for the loop of a room we left, unless the person said to close anyway.
@@ -1126,9 +1172,15 @@ pub fn wait_last_loop(wait: Duration) {
     if QUIT_ANYWAY.load(Ordering::SeqCst) {
         return;
     }
+    let end = Instant::now() + wait;
     if let Ok(l) = LAST_LOOP.lock() {
         if let Some(e) = l.as_ref() {
             e.wait(wait);
+        }
+    }
+    if let Ok(l) = LEFT_RUNS.lock() {
+        for e in l.iter() {
+            e.wait(end.saturating_duration_since(Instant::now()));
         }
     }
 }
@@ -1140,6 +1192,12 @@ impl Drop for Session {
         keys::set_ours(false, None);
         back::set_can_go_back(false, None);
         // the window stays free: the loop puts the sound back on its own thread
+        // one way out for every room we leave: a measurement or blind test is told to stop here, whatever dropped the session
+        // (another room, a lost speaker, the window closing), and puts the speaker back on its own thread
+        #[cfg(feature = "measure")]
+        if let Ok(mut runs) = LEFT_RUNS.lock() {
+            runs.extend(self.room.hand_over().into_iter().chain(self.blind.hand_over()).map(Ending::new));
+        }
         let leaving = self
             .autopilot
             .take()
@@ -1149,6 +1207,24 @@ impl Drop for Session {
         if let (Some(rx), Ok(mut last)) = (leaving, LAST_LOOP.lock()) {
             *last = Some(rx);
         }
+    }
+}
+
+/// A second question never replaces the first: the first stays, and the new one is dropped. True when it was dropped.
+fn keep_first<T>(open: &mut Option<T>, new: T) -> bool {
+    if open.is_some() {
+        return true;
+    }
+    *open = Some(new);
+    false
+}
+
+/// The line shown while the speaker can't be reached. When a measurement or a test is running, it also says what leaving the room does to it.
+fn lost_line(lost: &str, measuring: bool) -> String {
+    if measuring {
+        format!("{lost} {}", msg!("window-lost-measuring"))
+    } else {
+        lost.to_string()
     }
 }
 
@@ -1947,6 +2023,12 @@ impl Session {
     #[cfg(all(test, feature = "measure"))]
     pub(super) fn pretend_measuring(&mut self, on: bool) {
         self.room.pretend_running(on);
+    }
+
+    /// The measurement part and the blind test part, to start a run by hand (tests).
+    #[cfg(all(test, feature = "measure"))]
+    pub(super) fn runs_mut(&mut self) -> (&mut super::room::Room, &mut super::blind::Blind) {
+        (&mut self.room, &mut self.blind)
     }
 
     /// The line under every tab says this (tests).
@@ -3003,7 +3085,7 @@ impl Session {
             self.status = Some(Status::action(m));
         }
         if let Some(question) = self.announcer.take_ask() {
-            self.session_asking = Some(SessionAsk { question, then: Then::Announce });
+            self.offer_session(SessionAsk { question, then: Then::Announce });
         }
         for m in self.history.drain() {
             self.status = Some(Status::action(m));
@@ -3049,14 +3131,14 @@ impl Session {
 
         self.rooms_for_a_picture();
         while let Ok(ask) = self.ask_rx.try_recv() {
-            self.asking = Some(ask);
+            self.offer_replace(ask);
         }
         self.replace_dialog(&ctx);
         if let Some(name) = self.removing.dialog(&ctx) {
             self.send(Cmd::Remove(name));
         }
         while let Ok(ask) = self.session_rx.try_recv() {
-            self.session_asking = Some(ask);
+            self.offer_session(ask);
         }
         self.session_dialog(&ctx);
         while let Ok(ask) = self.restore_rx.try_recv() {
@@ -3921,6 +4003,7 @@ impl Session {
         let st = self.state.clone();
         let muted = self.muted_now();
         let mut chips: Vec<String> = Vec::new();
+        let mut alert: Option<String> = None;
         if let Some(st) = &st {
             chips.push(match st.trueplay {
                 Trueplay::On => msg!("window-trueplay-on"),
@@ -3930,6 +4013,8 @@ impl Session {
             if tv && st.night {
                 chips.insert(0, msg!("window-mode-night"));
             }
+            chips.extend(battery_chip(st));
+            alert = battery_is_low(st).then(|| battery_chip(st)).flatten();
         }
         let first = match (&track, &st) {
             (Some(t), Some(st)) if t.is_tv => {
@@ -3960,7 +4045,7 @@ impl Session {
             look,
             room: clean_text(&self.sp.player().room),
             group_line: (!mates.is_empty()).then(|| msg!("window-plays-together", rooms = crate::i18n::list_and(&mates))),
-            lost: self.lost.as_ref().map(|e| e.lost_text()),
+            lost: self.lost.as_ref().map(|e| lost_line(&e.lost_text(), self.measuring())),
             // what a profile tap did is said by the notice on this screen, and by the status line on Sound
             status: playing_status(&self.status),
             notice: self.notice.as_ref().map(|n| msg!("window-profile-changed", name = n.name.as_str())),
@@ -3969,6 +4054,7 @@ impl Session {
             title: track.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
             by: track.as_ref().map(|t| t.by.clone()).unwrap_or_default(),
             source_line,
+            alert,
             cover: track.as_ref().and_then(|t| t.cover),
             progress: track.as_ref().filter(|t| !t.is_tv).and_then(|t| {
                 let (pos, len) = (t.position?, t.length.filter(|l| !l.is_zero())?);
@@ -5184,6 +5270,20 @@ impl Session {
         }
     }
 
+    /// A question about replacing the queue comes in. One that is open stays; the new one is not asked, and the status line says so.
+    fn offer_replace(&mut self, ask: QueueAsk) {
+        if keep_first(&mut self.asking, ask) {
+            self.status = Some(Status::action(Err(msg!("window-question-open"))));
+        }
+    }
+
+    /// A question about another app's session comes in. The same rule as for the queue.
+    fn offer_session(&mut self, ask: SessionAsk) {
+        if keep_first(&mut self.session_asking, ask) {
+            self.status = Some(Status::action(Err(msg!("window-question-open"))));
+        }
+    }
+
     /// The question before a session another app started is interrupted: it can't be put back afterwards.
     fn session_dialog(&mut self, ctx: &egui::Context) {
         let Some(ask) = &self.session_asking else { return };
@@ -5561,6 +5661,19 @@ pub fn on_tv_input(st: &State) -> bool {
     st.caps.tv && st.now_is_tv
 }
 
+/// The battery of a Move or a Roam as a label next to the room's status, on the computer and on the phone. None for a speaker without one.
+/// A battery that is low and not charging says so in its own words ("battery low: ..."), so a phone, which has no hover, shows it too.
+fn battery_chip(st: &State) -> Option<String> {
+    let words = st.battery.words()?;
+    let low = battery_is_low(st);
+    Some(if low { msg!("window-battery-low", words = words.as_str()) } else { msg!("window-battery", words = words.as_str()) })
+}
+
+/// Is the battery chip a warning: low and not charging.
+fn battery_is_low(st: &State) -> bool {
+    st.battery.battery().is_some_and(|b| b.is_low())
+}
+
 /// The labels on the card: whether Trueplay is on, and whether the speaker is muted.
 fn status_words(st: &State) -> Vec<Chip> {
     let (text, colour) = match st.trueplay {
@@ -5572,6 +5685,12 @@ fn status_words(st: &State) -> Vec<Chip> {
     if st.mute {
         let grouped = !st.grouped_with.is_empty();
         out.push(Chip { text: msg!("window-muted"), colour: PAPER, tip: Some(if grouped { msg!("window-muted-tip-group") } else { msg!("window-muted-tip") }), unmute: true, grouped });
+    }
+    // only a Move or a Roam has one; a speaker without a battery shows nothing, and one that did not answer says so quietly
+    if let Some(text) = battery_chip(st) {
+        let low = battery_is_low(st);
+        let colour = if st.battery == crate::domain::battery::Reading::Unreadable { MUTED } else if low { WARN } else { PAPER };
+        out.push(Chip { text, colour, tip: low.then(|| msg!("window-battery-low-tip")), unmute: false, grouped: false });
     }
     out
 }
@@ -6513,15 +6632,79 @@ mod tests {
         assert!(check_by_hand(Waiting::Measuring).contains("the sound settings") && check_by_hand(Waiting::Sound).contains("bass") && check_by_hand(Waiting::Restoring).contains("backup"));
     }
 
+    /// Leaving a room while a measurement or a blind test runs stops it and lets it put the speaker back; the window does not wait.
+    #[cfg(feature = "measure")]
+    #[test]
+    fn leaving_a_room_stops_a_running_measurement_and_waits_for_the_put_back_only_at_the_end() {
+        let _turn = endings_turn();
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.runs_mut().0.pretend_run(rx, cancel.clone());
+        let t = Instant::now();
+        drop(session);
+        assert!(t.elapsed() < Duration::from_secs(1), "dropping the room does not wait for the put-back");
+        assert!(cancel.load(Ordering::SeqCst), "the measurement was told to stop");
+        assert!(last_loop_pending(), "and the window still knows the speaker is not back");
+        let t = Instant::now();
+        wait_last_loop(Duration::from_millis(100));
+        assert!(t.elapsed() >= Duration::from_millis(100), "the way out waits for it");
+        tx.send(crate::ui::gui::room::Progress::Done(Ok(()), false)).unwrap();
+        assert!(all_back_within(Duration::from_secs(5)), "the speaker is back");
+    }
+
+    /// A second question does not replace the first one without a word.
+    #[test]
+    fn a_second_question_leaves_the_first_open_and_says_so() {
+        let mut open = Some(1);
+        assert!(keep_first(&mut open, 2), "dropped");
+        assert_eq!(open, Some(1));
+        let mut none = None;
+        assert!(!keep_first(&mut none, 3));
+        assert_eq!(none, Some(3));
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.offer_session(SessionAsk { question: "First?".into(), then: Then::Announce });
+        assert!(session.status_for_test().is_none(), "the first one is asked without a word");
+        session.offer_session(SessionAsk { question: "Second?".into(), then: Then::Announce });
+        assert_eq!(session.session_asking.as_ref().map(|a| a.question.as_str()), Some("First?"), "the first one stays");
+        let (line, problem) = session.status_for_test().expect("a line says it");
+        assert!(problem && line.contains("question") && line.contains("Answer"), "{line}");
+    }
+
+    #[test]
+    fn the_lost_line_says_what_leaving_does_to_a_running_measurement() {
+        assert_eq!(lost_line("Lost.", false), "Lost.");
+        let line = lost_line("Lost.", true);
+        assert!(line.starts_with("Lost. ") && line.contains("stops") && line.contains("tries to put the sound back") && line.contains("choose this room again"), "{line}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn leaving_a_room_stops_a_running_blind_test_too() {
+        let _turn = endings_turn();
+        let (say_tx, rx) = channel();
+        let (tx, replies) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.runs_mut().1.pretend_run(rx, tx, cancel.clone());
+        drop(session);
+        assert!(cancel.load(Ordering::SeqCst), "the test was told to stop");
+        assert!(matches!(replies.try_recv(), Ok(crate::ui::gui::blind::Reply::Stop)), "and told so in its own words");
+        assert!(last_loop_pending());
+        say_tx.send(crate::ui::gui::blind::Say::Done(Err("stopped".into()))).unwrap();
+        assert!(all_back_within(Duration::from_secs(5)));
+    }
+
     #[test]
     fn the_last_loop_of_a_room_we_left_is_waited_for_until_it_is_back() {
+        let _turn = endings_turn();
         let (tx, rx) = channel::<()>();
         *LAST_LOOP.lock().unwrap() = Some(Ending::new(rx));
         assert!(last_loop_pending(), "still putting the sound back");
         tx.send(()).unwrap();
         drop(tx);
-        assert!(!last_loop_pending(), "back");
-        assert!(!last_loop_pending(), "and it stays back");
+        assert!(all_back_within(Duration::from_secs(5)), "back");
+        assert!(all_back_within(Duration::from_secs(5)), "and it stays back");
         let (_keep, rx) = channel::<()>();
         *LAST_LOOP.lock().unwrap() = Some(Ending::new(rx));
         assert!(last_loop_pending());
@@ -6529,7 +6712,7 @@ mod tests {
         wait_last_loop(Duration::from_millis(100));
         assert!(t.elapsed() >= Duration::from_millis(100) && last_loop_pending(), "gives up at the limit");
         *LAST_LOOP.lock().unwrap() = None;
-        assert!(!last_loop_pending());
+        assert!(all_back_within(Duration::from_secs(5)));
     }
 
     #[test]
@@ -6695,6 +6878,33 @@ mod tests {
         crate::i18n::tests::in_language("xx", || {
             assert!(status_words(&st).iter().all(|c| c.text.starts_with("xx: ")));
         });
+    }
+
+    #[test]
+    fn a_battery_chip_comes_last_and_only_for_a_speaker_with_a_battery() {
+        use crate::domain::battery::{Battery, Power, Reading};
+        let mut st = State { trueplay: Trueplay::On, mute: true, ..Default::default() };
+        assert_eq!(status_words(&st).len(), 2, "no battery, no chip");
+        st.battery = Reading::Level(Battery { percent: 64, power: Power::Charging });
+        let words = status_words(&st);
+        assert_eq!(words.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["trueplay on", "muted", "battery: 64 percent, charging"]);
+        assert_eq!(words[2].tip, None);
+        st.battery = Reading::Level(Battery { percent: 9, power: Power::OnBattery });
+        let low = status_words(&st);
+        assert_eq!((low[2].text.as_str(), low[2].colour, low[2].tip.clone()), ("battery low: 9 percent, not charging", WARN, Some(msg!("window-battery-low-tip"))));
+        assert!(battery_is_low(&st));
+        st.battery = Reading::Level(Battery { percent: 9, power: Power::Charging });
+        assert_eq!(status_words(&st)[2].tip, None, "low but charging is fine");
+        assert!(!battery_is_low(&st));
+        st.battery = Reading::Level(Battery { percent: 80, power: Power::OnBattery });
+        assert!(!battery_is_low(&st), "on the battery but full is fine");
+        st.battery = Reading::Level(Battery { percent: 9, power: Power::Charging });
+        assert_eq!(battery_chip(&st), Some("battery: 9 percent, charging".to_string()));
+        assert_eq!(battery_chip(&State::default()), None);
+        st.battery = Reading::Unreadable;
+        let asleep = status_words(&st);
+        assert_eq!((asleep[2].text.as_str(), asleep[2].colour, asleep[2].tip.clone()), ("battery: not known right now", MUTED, None));
+        crate::i18n::tests::in_language("xx", || assert!(status_words(&st).iter().all(|c| c.text.starts_with("xx: "))));
     }
 
     #[test]
