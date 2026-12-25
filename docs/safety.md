@@ -5,7 +5,7 @@
 Anything sonostune changes on the speaker to do its job goes back when it is done, however it ends: finished, stopped, failed, or killed.
 
 - **A measurement** puts the volume, the measured setting (Trueplay or another), the source and the group back. The noise never plays louder than volume 40. See [Measuring](measuring.md).
-- **A fade,** an announcement and a profile for a while (`--for`) put the volume, the music and the sound back. See [Playing music](music.md) and [Rules, timers and alarms](rules-and-timers.md).
+- **A fade,** an announcement and a profile for a while (`--for`) put the volume, the music and the sound back. A volume that goes back never goes above the room's ceiling as it is then, also when you set or lowered the ceiling while the job ran. See [Playing music](music.md) and [Rules, timers and alarms](rules-and-timers.md).
 - **Moving music** and **switching to a line-in** put the rooms back if they fail half way. See [Rooms, groups and sources](rooms.md).
 - **After a kill or a power cut,** a note on disk lets the next start put back what still looks like ours. It leaves what you changed yourself. `sonostune recover` does it by hand, and `sonostune recover --forget` throws the note away.
 - **The background service** puts every rule's sound back when it ends. On Windows a forced stop (the task is ended, or the computer is switched off) cannot run anything, so the sound stays as it was until the service starts again, or until `sonostune recover`. On a Mac and on Linux the system first asks the service to end and waits a minute.

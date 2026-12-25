@@ -996,7 +996,8 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     Ok(Some(Undo::Profile { name: name.clone(), old: old.clone() }))
                 }
                 Step::Pins { to, old } => {
-                    store.save_pins(to)?;
+                    // under the same lock as a pin or unpin, so a restore never lands in the middle of one
+                    super::ports::locked_change(store, super::rooms::PINS, || store.save_pins(to))?;
                     Ok(Some(Undo::Pins(old.clone())))
                 }
                 Step::Rules { to, old } => {
@@ -1083,7 +1084,7 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
             Undo::Profile { old: None, name } if crate::domain::profile::built_in_key(&name).is_some() => store.remove_profile(&name).map(|_| true),
             // a profile that was new is left: it is harmless, and `remove` takes it away when the person wants
             Undo::Profile { old: None, .. } => Ok(false),
-            Undo::Pins(old) => store.save_pins(&old).map(|_| true),
+            Undo::Pins(old) => super::ports::locked_change(store, super::rooms::PINS, || store.save_pins(&old)).map(|_| true),
             Undo::Rules(old) => super::ports::change_auto_from(store, Some(old.clone()), |file| {
                 *file = old;
                 Ok(((), true))
@@ -1366,6 +1367,33 @@ mod tests {
         assert!(report.stuck[0].contains("evening") && report.text().contains("check these by hand"), "{}", report.text());
         assert!(report.not_done.iter().any(|s| s.contains("joins")), "{:?}", report.not_done);
         assert!(k.changes().is_empty());
+    }
+
+    #[test]
+    fn a_restore_writes_the_pins_and_puts_them_back_only_with_their_lock() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        store.save_pins(&["Den".to_string()]).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        // another program is changing the pins and does not let go
+        let held = match store.lock_raw(super::super::rooms::PINS).unwrap() {
+            crate::app::ports::LockOutcome::Got(lock) => lock,
+            _ => panic!("the lock should be free"),
+        };
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok() && report.failed.is_some(), "{}", report.text());
+        assert_eq!(store.load_pins().unwrap(), ["Den"], "nothing is written over the other program's list");
+        // the same for the way back: it is not done, and that is said
+        let mut report = Report::default();
+        roll_back(&mut report, vec![("the pins".into(), Undo::Pins(vec!["Attic".into()]))], &rooms, &l, &store);
+        assert_eq!((report.stuck.len(), report.put_back.len()), (1, 0), "{report:?}");
+        assert_eq!(store.load_pins().unwrap(), ["Den"]);
+        drop(held);
+        let mut report = Report::default();
+        roll_back(&mut report, vec![("the pins".into(), Undo::Pins(vec!["Attic".into()]))], &rooms, &l, &store);
+        assert_eq!((report.stuck.len(), report.put_back.len()), (0, 1), "{report:?}");
+        assert_eq!(store.load_pins().unwrap(), ["Attic"]);
     }
 
     #[test]

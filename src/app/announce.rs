@@ -329,7 +329,7 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
         }
         Err(why) => r.failed.push(why),
     }
-    let clean = put_back(sp, &mut r, &before, &raised, &achieved, started, ours.as_deref(), served.url(), &room);
+    let clean = put_back(sp, store, &limits, &mut r, &before, &raised, &achieved, started, ours.as_deref(), served.url(), &room);
     if clean {
         if let Err(e) = store.clear_note_for(lent, &uuid) {
             r.notes.push(msg!("announce-note-stays", why = e.to_string()));
@@ -455,7 +455,7 @@ fn guarded(r: &mut Report, room: &str, step: impl FnOnce(&mut Report)) {
 /// something in is not stopped, and a volume someone else changed is left alone, like after a kill. True when
 /// nothing is left to do.
 #[allow(clippy::too_many_arguments)]
-fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Raised], achieved: &[i64], sent: bool, ours: Option<&str>, url: &str, room: &str) -> bool {
+fn put_back(sp: &dyn QueueSpeaker, store: &dyn Store, limits: &[ceiling::Ceiling], r: &mut Report, before: &Before, raised: &[Raised], achieved: &[i64], sent: bool, ours: Option<&str>, url: &str, room: &str) -> bool {
     // only when the file was sent is there an announcement to stop and a source to load again
     let mut taken = false;
     if sent {
@@ -469,16 +469,26 @@ fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Ra
     }
     for (i, x) in raised.iter().enumerate() {
         let name = clean_text(&x.room.room);
+        // never above the ceiling as it stands now: one set or lowered while the announcement played counts (a file that
+        // can't be read keeps the ceiling seen at the start)
+        let back = ceiling::capped(x.was, super::ceiling::standing_or(store, &x.room.uuid, ceiling::of(limits, &x.room.uuid)));
         guarded(r, &name, |r| match sp.room_volume(&x.room) {
-            Ok(v) if v == achieved[i] && v != x.was => {
-                let _ = retry(|| sp.set_room_volume(&x.room, x.was));
+            Ok(v) if v == achieved[i] && v != back => {
+                let _ = retry(|| sp.set_room_volume(&x.room, back));
                 match sp.room_volume(&x.room) {
-                    Ok(v) if v == x.was => {}
-                    Ok(v) => r.problems.push(msg!("announce-not-back-volume", room = name.as_str(), got = v, want = x.was)),
+                    Ok(v) if v == back => {
+                        // it is not back at what it was: say why, or a quieter room looks like a fault
+                        if back < x.was {
+                            r.notes.push(msg!("announce-volume-limited", room = name.as_str(), level = back, was = x.was));
+                        }
+                    }
+                    Ok(v) => r.problems.push(msg!("announce-not-back-volume", room = name.as_str(), got = v, want = back)),
                     Err(_) => r.problems.push(msg!("announce-cant-check-volume", room = name.as_str())),
                 }
             }
-            Ok(v) if v == x.was => {}
+            // only when the announcement itself had the room at that level: a volume turned by hand to it is the person's
+            Ok(v) if v == back && v == achieved[i] && back < x.was => r.notes.push(msg!("announce-volume-limited", room = name.as_str(), level = back, was = x.was)),
+            Ok(v) if v == back || v == x.was => {}
             Ok(v) => r.notes.push(msg!("announce-volume-theirs", room = name.as_str(), got = v)),
             Err(_) => r.problems.push(msg!("announce-cant-check-volume", room = name.as_str())),
         });
@@ -1069,7 +1079,8 @@ mod tests {
         assert!(!r.any_failed(), "{}", r.text());
         assert!(during.lock().unwrap().iter().all(|v| *v == 12), "{:?}", during.lock().unwrap());
         assert!(r.notes.iter().any(|n| n.contains("Fake Room") && n.contains("12")), "{}", r.text());
-        assert_eq!(sp.state().volume, 20, "and the room's own volume is back");
+        assert_eq!(sp.state().volume, 12, "and it is back, but never above its ceiling");
+        assert!(r.notes.iter().any(|n| n.contains("Fake Room is at volume 12 now, not 20")), "{}", r.text());
         // a room under its ceiling is left alone
         store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 50 }]).unwrap();
         let writes = sp.writes().len();
@@ -1077,6 +1088,88 @@ mod tests {
         let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &*store, &song, &quick(None, &stop));
         let _ = std::fs::remove_file(&song);
         assert!(r.notes.is_empty() && sp.writes().len() == writes, "{}", r.text());
+    }
+
+    #[test]
+    fn a_ceiling_lowered_while_an_announcement_plays_holds_the_volume_that_is_put_back() {
+        let stop = AtomicBool::new(false);
+        let run = |name: &str, during: fn(&MemStore)| {
+            let (sp, store) = (music(), Arc::new(MemStore::default()));
+            store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 50 }]).unwrap();
+            let host = {
+                let (sp, store) = (sp.clone(), store.clone());
+                Hooked { hook: Arc::new(move |_, n| {
+                    if n == 1 {
+                        during(&store);
+                    }
+                    if n >= 2 {
+                        sp.stop().unwrap();
+                    }
+                }), silent: false }
+            };
+            let song = song(name);
+            let r = announce(&rooms(&sp), &host, &*store, &song, &quick(Some(40), &stop));
+            let _ = std::fs::remove_file(&song);
+            (sp.state().volume, r.text(), r.any_failed(), store.note_count())
+        };
+        // lowered to 10 while it played: the room (it had 20) goes back to 10
+        let (volume, said, failed, notes) = run("ceiling-mid.mp3", |store| {
+            let uuid = FakeSpeaker::new().player().uuid.clone();
+            store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid, room: "Fake Room".into(), level: 10 }]).unwrap();
+        });
+        assert_eq!((volume, failed, notes), (10, false, 0), "{said}");
+        assert!(said.contains("Fake Room is at volume 10 now, not 20"), "{said}");
+        // the file can't be read at the end: it goes back to 20 (the ceiling seen at the start was 50)
+        let (volume, said, failed, notes) = run("ceiling-unread-end.mp3", |store| store.fail_ceiling_loads.store(true, Ordering::SeqCst));
+        assert_eq!((volume, failed, notes), (20, false, 0), "{said}");
+        assert!(!said.contains("is at volume"), "{said}");
+    }
+
+    #[test]
+    fn a_ceiling_file_that_cannot_be_read_at_the_end_holds_the_volume_under_the_ceiling_seen_at_the_start() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        // the room plays at 20 and its ceiling at the start is 12: it is lowered for the announcement
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 12 }]).unwrap();
+        let host = {
+            let (sp, store) = (sp.clone(), store.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                if n == 1 {
+                    store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+                }
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("ceiling-unread-below.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(sp.state().volume, 12, "never back above the ceiling seen at the start: {}", r.text());
+    }
+
+    #[test]
+    fn a_volume_turned_by_hand_to_the_limited_level_is_not_said_to_be_held_back_by_the_limit() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 50 }]).unwrap();
+        let host = {
+            let (sp, store) = (sp.clone(), store.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                if n == 1 {
+                    // the ceiling comes down to 10, and someone turns the room to exactly 10 themselves
+                    store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 10 }]).unwrap();
+                    sp.edit(|s| s.volume = 10);
+                }
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("ceiling-by-hand.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(Some(40), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert_eq!(sp.state().volume, 10, "{}", r.text());
+        assert!(!r.text().contains("because of its volume limit") && !r.text().contains("is at volume"), "{}", r.text());
     }
 
     #[test]
