@@ -1041,13 +1041,14 @@ pub fn name_detail_action_open(ui: &mut egui::Ui, name: &str, detail: &str, acti
 pub fn name_detail_two_actions(ui: &mut egui::Ui, name: &str, detail: &str, first: (&str, &str), second: (&str, &str), open: bool, enabled: bool) -> (Response, Response, Rect) {
     let width = ui.available_width();
     let touch = Size::here(ui).touch;
-    let gap = 8.0;
+    // wide enough that a slip of the thumb on Queue does not land on Play, which can replace what plays
+    let gap = 16.0;
     let dim = |c: Color32, quiet: bool| if enabled || !quiet { c } else { DIM };
     let g1 = galley(ui, prose_sized(first.0, 16.0).color(PAPER), Some(width.max(24.0)));
     let g2 = galley(ui, prose_sized(second.0, 16.0).color(PAPER), Some(width.max(24.0)));
     let (room1, room2) = (g1.size().x.max(touch), g2.size().x.max(touch));
-    let stacked = width - room1 - room2 - gap - 16.0 < width * NAME_SHARE;
-    let text_width = if stacked { width.max(24.0) } else { (width - room1 - room2 - gap - 16.0).max(24.0) };
+    let stacked = width - room1 - room2 - gap - 8.0 < width * NAME_SHARE;
+    let text_width = if stacked { width.max(24.0) } else { (width - room1 - room2 - gap - 8.0).max(24.0) };
     let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(text_width));
     let dg = (!detail.is_empty()).then(|| galley(ui, mono_sized(detail, 11.0).color(MUTED), Some(text_width)));
     let text_height = ng.size().y + dg.as_ref().map_or(0.0, |d| d.size().y + 2.0);

@@ -84,6 +84,8 @@ use self::find_speaker::*;
 use self::dispatch::*;
 use self::json_mode::*;
 use self::library_cmd::*;
+#[doc(hidden)]
+pub use self::library_cmd::add_to_queue;
 use self::alarm_cmd::*;
 use self::queue_cmd::*;
 use self::transport::*;

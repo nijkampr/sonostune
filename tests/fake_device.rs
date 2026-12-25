@@ -3571,6 +3571,22 @@ mod group_leader {
     }
 
     #[test]
+    fn a_favourite_added_from_a_room_that_follows_another_goes_to_the_leaders_queue_and_the_member_is_only_asked() {
+        use sonostune::app::favourites::Place;
+        let (member, kitchen, rooms) = grouped(stocked());
+        kitchen.set("QueueSize", "4");
+        member.set("QueueSize", "7");
+        let said = sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "2", Place::End).unwrap();
+        assert!(said.starts_with("Using Kitchen's queue, because Fake Room plays together with Kitchen.\n"), "{said}");
+        let sent = kitchen.get("last:AddURIToQueue");
+        assert_eq!(inner(&sent, "EnqueuedURI").map(|u| unescape(&u)).as_deref(), Some(SPOTIFY), "{sent}");
+        assert_eq!(member.get("last:AddURIToQueue"), "", "nothing was added to the member's own queue");
+        only_asked(&member);
+        // a favourite that is not there is refused before anything is added
+        assert!(sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "nothing like it", Place::End).is_err());
+    }
+
+    #[test]
     fn a_file_is_played_by_the_leader_and_the_member_stays_in_the_group() {
         let (member, kitchen, rooms) = grouped(Fake::start());
         let (sp, _) = the_leader(&rooms, &member);
