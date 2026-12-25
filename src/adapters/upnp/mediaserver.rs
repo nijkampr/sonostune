@@ -167,8 +167,20 @@ const LOOKUP_BUDGET: Duration = Duration::from_secs(8);
 /// The most time one name may take.
 const LOOKUP_ONE: Duration = Duration::from_secs(3);
 
+/// What a name lookup said. Unknown: it ran out of time, so nothing is known about the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lookup {
+    Yes,
+    No,
+    Unknown,
+}
+
+type Resolver = Box<dyn Fn(&str, &str, Duration) -> Lookup + Send + Sync>;
+
 pub struct UpnpMediaServer {
     server: Server,
+    /// Looks a name up: does it turn into the address? Tests put their own in.
+    resolver: Resolver,
     /// What each name in a song address turned out to be: this server's machine or not. Looked up once per name.
     names: Mutex<HashMap<String, bool>>,
     /// The time spent looking names up so far.
@@ -177,12 +189,18 @@ pub struct UpnpMediaServer {
 
 impl UpnpMediaServer {
     pub fn new(server: Server) -> Self {
-        UpnpMediaServer { server, names: Mutex::default(), spent: Mutex::default() }
+        UpnpMediaServer { server, resolver: Box::new(resolves_to), names: Mutex::default(), spent: Mutex::default() }
+    }
+
+    #[cfg(test)]
+    fn with_resolver(mut self, resolver: Resolver) -> Self {
+        self.resolver = resolver;
+        self
     }
 
     /// Whether a song address with this host is on the server's own machine: the same address, or a name
     /// that turns into it (servers write their own name in song addresses when they have a base address set).
-    /// A name is looked up once, within the time left for lookups; out of time it counts as another machine.
+    /// A name is looked up once, within the time left for lookups; out of time it counts as another machine for now, and is not remembered as one.
     fn is_mine(&self, host: &str) -> bool {
         let mine = endpoint(&self.server.address).0;
         if host.eq_ignore_ascii_case(mine) {
@@ -197,26 +215,38 @@ impl UpnpMediaServer {
         }
         let left = LOOKUP_BUDGET.saturating_sub(*self.spent.lock().unwrap());
         let started = Instant::now();
-        let answer = resolves_to(host, mine, left.min(LOOKUP_ONE));
+        let answer = (self.resolver)(host, mine, left.min(LOOKUP_ONE));
         *self.spent.lock().unwrap() += started.elapsed();
+        // out of time says nothing about the name: it counts as another machine now and is asked again later
+        if answer == Lookup::Unknown {
+            return false;
+        }
+        let answer = answer == Lookup::Yes;
         self.names.lock().unwrap().insert(key, answer);
         answer
     }
 }
 
 /// Whether `name` turns into the address `mine` (one of its answers is enough), in no more than `within`.
-fn resolves_to(name: &str, mine: &str, within: Duration) -> bool {
+fn resolves_to(name: &str, mine: &str, within: Duration) -> Lookup {
     // a name lookup goes out to the network: none in the demo
-    if within.is_zero() || crate::adapters::demo::refuse().is_err() || crate::adapters::demo::refuse_off_computer(name).is_err() {
-        return false;
+    if crate::adapters::demo::refuse().is_err() || crate::adapters::demo::refuse_off_computer(name).is_err() {
+        return Lookup::No;
     }
-    let Ok(mine) = mine.parse::<IpAddr>() else { return false };
+    if within.is_zero() {
+        return Lookup::Unknown;
+    }
+    let Ok(mine) = mine.parse::<IpAddr>() else { return Lookup::No };
     let (tx, rx) = std::sync::mpsc::channel();
     let name = name.to_string();
     std::thread::spawn(move || {
         let _ = tx.send((name.as_str(), 0).to_socket_addrs().map(|a| a.map(|s| s.ip()).collect::<Vec<_>>()).unwrap_or_default());
     });
-    rx.recv_timeout(within).is_ok_and(|ips| ips.contains(&mine))
+    match rx.recv_timeout(within) {
+        Ok(ips) if ips.contains(&mine) => Lookup::Yes,
+        Ok(_) => Lookup::No,
+        Err(_) => Lookup::Unknown,
+    }
 }
 
 impl MediaServer for UpnpMediaServer {
@@ -399,7 +429,7 @@ mod tests {
     #[test]
     fn a_test_does_not_look_a_name_up() {
         let started = std::time::Instant::now();
-        assert!(!resolves_to("example.org", "93.184.216.34", Duration::from_secs(5)));
+        assert_eq!(resolves_to("example.org", "93.184.216.34", Duration::from_secs(5)), Lookup::No);
         assert!(started.elapsed() < Duration::from_millis(200), "a lookup was made: {:?}", started.elapsed());
     }
     use crate::adapters::upnp::xml::escape;
@@ -507,6 +537,23 @@ mod tests {
         let spent = server_at("127.0.0.1:8096");
         *spent.spent.lock().unwrap() = LOOKUP_BUDGET;
         assert!(!spent.is_mine("localhost"));
+    }
+
+    #[test]
+    fn a_lookup_that_ran_out_of_time_is_not_remembered_as_another_machine() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let said = asked.clone();
+        let ms = server_at("192.0.2.5:8096").with_resolver(Box::new(move |_, _, _| if said.fetch_add(1, Ordering::SeqCst) == 0 { Lookup::Unknown } else { Lookup::Yes }));
+        assert!(!ms.is_mine("nas.local"), "this time it counts as another machine");
+        assert!(ms.names.lock().unwrap().is_empty(), "but nothing is remembered about the name");
+        assert!(ms.is_mine("nas.local"), "the next time it is asked again, and now it is ours");
+        assert!(ms.is_mine("NAS.local"), "an answer is remembered");
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        // a real no is remembered
+        let no = server_at("192.0.2.5:8096").with_resolver(Box::new(|_, _, _| Lookup::No));
+        assert!(!no.is_mine("other.local"));
+        assert_eq!(no.names.lock().unwrap().get("other.local"), Some(&false));
     }
 
     #[test]

@@ -233,8 +233,8 @@ impl Session {
         let at = kept.as_ref().and_then(|k| shown.iter().position(|c| c == k)).map_or(0, |i| i + 1);
         ui.label(prose_sized(if device == "computer" { msg!("window-language-hint") } else { msg!("window-phone-language-hint") }, 12.0).color(MUTED));
         ui.add_space(8.0);
-        // a page with its title above it (the computer's window, a tablet) does not name the choices a second time (a screen reader still hears the name)
-        let picked = if phone_widgets::Size::on_desk(ui) { phone_widgets::choices_inline(ui, &msg!("window-phone-language"), &options, at) } else { phone_widgets::choices(ui, &msg!("window-phone-language"), &options, at) };
+        // the page always has its title above it (the phone's header, the computer's tab page), so the choices do not name themselves a second time (a screen reader still hears the name)
+        let picked = phone_widgets::choices_inline(ui, &msg!("window-phone-language"), &options, at);
         if let Some(i) = picked {
             let choice = i.checked_sub(1).map(|k| shown[k].clone());
             if i != at {

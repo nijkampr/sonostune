@@ -183,7 +183,7 @@ impl FileStore {
             None => match fs::remove_file(&path) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
             },
         }
     }
@@ -204,7 +204,7 @@ impl FileStore {
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
         }
     }
 
@@ -237,7 +237,7 @@ impl FileStore {
     fn sub(&self, name: &str) -> R<PathBuf> {
         let d = self.file(name)?;
         self.mark_root();
-        make_private_dir(&d).map_err(|e| msg!("store-cant-create-folder", folder = d.display().to_string(), why = e.to_string()))?;
+        make_private_dir(&d).map_err(|e| msg!("store-cant-create-folder", folder = d.display().to_string(), why = crate::i18n::io_reason(&e)))?;
         Ok(d)
     }
 
@@ -249,7 +249,7 @@ impl FileStore {
         sweep_tmp(path.parent());
         write_swapped(&path, text, || unique_tmp(&path)).map_err(|e| {
             let folder = path.parent().unwrap_or(&path).display();
-            msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
+            msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = folder.to_string()).into()
         })
     }
 
@@ -346,7 +346,7 @@ pub fn save_new_file(path: &Path, text: &str) -> R<()> {
     match write_new_private(path, text) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(msg!("history-export-exists", file = path.display().to_string()).into()),
-        Err(e) => Err(msg!("history-export-cant", file = path.display().to_string(), why = e.to_string()).into()),
+        Err(e) => Err(msg!("history-export-cant", file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into()),
     }
 }
 
@@ -471,7 +471,7 @@ fn read_capped_bytes(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Unread> {
 /// a denial is a file that can't be read, and it is said at once: `None`.
 fn read_capped_bytes_with(path: &Path, max: u64, mut open: impl FnMut(&Path) -> std::io::Result<fs::File>, retry: Option<std::time::Duration>) -> Result<Option<Vec<u8>>, Unread> {
     use std::io::Read;
-    let other = |e: std::io::Error| Unread::Other(e.to_string());
+    let other = |e: std::io::Error| Unread::Other(crate::i18n::io_reason(&e));
     let opened = match retry {
         Some(pause) => retry_denied(pause, || open(path), || None),
         None => open(path),
@@ -600,7 +600,7 @@ impl OpenWatch {
                         self.whole = m.len();
                     }
                 }
-                Err(msg!("tuning-watch-cant-keep", file = self.path.display().to_string(), why = e.to_string()).into())
+                Err(msg!("tuning-watch-cant-keep", file = self.path.display().to_string(), why = crate::i18n::io_reason(&e)).into())
             }
         }
     }
@@ -613,7 +613,7 @@ impl TuningLog for FileStore {
         let stamp = tuning::stamp(started_unix);
         let folder = dir.display().to_string();
         let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
-        make_private_dir(&dir).map_err(|e| cant(&dir, e.to_string()))?;
+        make_private_dir(&dir).map_err(|e| cant(&dir, crate::i18n::io_reason(&e)))?;
         // like a saved tuning: created new, so a file from an earlier watch is never touched
         for n in 1..1000 {
             let path = dir.join(if n == 1 { format!("watch-{stamp}.txt") } else { format!("watch-{stamp}-{n}.txt") });
@@ -622,12 +622,12 @@ impl TuningLog for FileStore {
                     // a header that can't be written takes the empty file away again
                     if let Err(e) = std::io::Write::write_all(&mut file, header.as_bytes()).and_then(|_| file.sync_all()) {
                         let _ = fs::remove_file(&path);
-                        return Err(cant(&path, e.to_string()).into());
+                        return Err(cant(&path, crate::i18n::io_reason(&e)).into());
                     }
                     return Ok(Box::new(OpenWatch { whole: header.len() as u64, dirty: false, file, path }));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(cant(&path, e.to_string()).into()),
+                Err(e) => return Err(cant(&path, crate::i18n::io_reason(&e)).into()),
             }
         }
         Err(msg!("store-too-many-tunings").into())
@@ -641,7 +641,7 @@ impl TuningStore for FileStore {
         let stamp = tuning::stamp(t.saved_unix);
         let (text, folder) = (t.to_text(), dir.display().to_string());
         let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
-        make_private_dir(&dir).map_err(|e| cant(&dir, e.to_string()))?;
+        make_private_dir(&dir).map_err(|e| cant(&dir, crate::i18n::io_reason(&e)))?;
         // a second save in the same second gets its own file. The file is created new, so an old one is never replaced,
         // not even by a save that runs at the same moment
         for n in 1..1000 {
@@ -649,7 +649,7 @@ impl TuningStore for FileStore {
             match write_new_private(&path, &text) {
                 Ok(()) => return Ok(path),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(cant(&path, e.to_string()).into()),
+                Err(e) => return Err(cant(&path, crate::i18n::io_reason(&e)).into()),
             }
         }
         Err(msg!("store-too-many-tunings").into())
@@ -658,11 +658,11 @@ impl TuningStore for FileStore {
     fn load_tuning(&self, path: &Path) -> R<Tuning> {
         let name = path.display();
         let name = name.to_string();
-        let size = fs::metadata(path).map_err(|e| msg!("store-tuning-cant-read", file = name.as_str(), why = e.to_string(), command = "sonostune paths"))?.len();
+        let size = fs::metadata(path).map_err(|e| msg!("store-tuning-cant-read", file = name.as_str(), why = crate::i18n::io_reason(&e), command = "sonostune paths"))?.len();
         if size > MAX_TUNING_FILE {
             return Err(msg!("store-tuning-too-big", file = name.as_str(), size = size, command = "sonostune tuning save").into());
         }
-        let text = fs::read_to_string(path).map_err(|e| msg!("store-tuning-cant-read-pick", file = name.as_str(), why = e.to_string(), command = "sonostune tuning save"))?;
+        let text = fs::read_to_string(path).map_err(|e| msg!("store-tuning-cant-read-pick", file = name.as_str(), why = crate::i18n::io_reason(&e), command = "sonostune tuning save"))?;
         Tuning::from_text(&text).map_err(|e| msg!("store-tuning-cant-use", file = name.as_str(), why = e, command = "sonostune tuning save").into())
     }
 }
@@ -681,13 +681,13 @@ impl BackupFiles for BackupDisk {
         match write_new_private(path, text) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(msg!("backup-file-exists", file = file.as_str()).into()),
-            Err(e) => Err(msg!("backup-cant-write", file = file.as_str(), why = e.to_string()).into()),
+            Err(e) => Err(msg!("backup-cant-write", file = file.as_str(), why = crate::i18n::io_reason(&e)).into()),
         }
     }
 
     fn read(&self, path: &Path) -> R<String> {
         let file = path.display().to_string();
-        let cant = |e: std::io::Error| msg!("backup-cant-read", file = file.as_str(), why = e.to_string());
+        let cant = |e: std::io::Error| msg!("backup-cant-read", file = file.as_str(), why = crate::i18n::io_reason(&e));
         let bytes = match read_capped_bytes(path, MAX_BACKUP_FILE) {
             Ok(Some(b)) => b,
             Ok(None) => return Err(cant(std::io::Error::from(std::io::ErrorKind::NotFound)).into()),
@@ -793,7 +793,7 @@ impl Store for FileStore {
     fn remove_profile(&self, name: &str) -> R<bool> {
         // the same check as saving: a built-in name or a name that reaches out of the folder never gets to a file
         let path = self.profile_path(name)?;
-        remove_retrying(&path, |p| fs::remove_file(p), RETRY_PAUSE).map_err(|e| msg!("store-profile-cant-remove", name = name, file = path.display().to_string(), why = e.to_string()).into())
+        remove_retrying(&path, |p| fs::remove_file(p), RETRY_PAUSE).map_err(|e| msg!("store-profile-cant-remove", name = name, file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into())
     }
 
     fn saved_profiles(&self) -> Vec<String> {
@@ -838,7 +838,7 @@ impl Store for FileStore {
             // strict: a line that is not exactly ours is left out (see ClockFile::from_text)
             Ok(bytes) => Ok(ClockFile::from_text(&String::from_utf8_lossy(&bytes))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ClockFile::default()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -880,7 +880,7 @@ impl Store for FileStore {
         match fs::read_to_string(&path) {
             Ok(t) => Ok(rooms::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -897,7 +897,7 @@ impl Store for FileStore {
         match fs::read_to_string(&path) {
             Ok(t) => Ok(crate::domain::soft::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -950,7 +950,7 @@ impl Store for FileStore {
         match fs::read_to_string(&path) {
             Ok(t) => Ok(paused::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -961,7 +961,7 @@ impl Store for FileStore {
             return match fs::remove_file(&path) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
             };
         }
         self.write(self.file("paused.txt")?, &paused::to_text(list))
@@ -996,7 +996,7 @@ impl Store for FileStore {
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
         }
     }
 
@@ -1013,7 +1013,7 @@ impl Store for FileStore {
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
         }
     }
 
@@ -1080,7 +1080,7 @@ impl Store for FileStore {
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
         }
     }
 
@@ -1093,7 +1093,7 @@ impl Store for FileStore {
         match fs::read(&path) {
             Ok(bytes) => Ok(history::from_text(&String::from_utf8_lossy(&bytes))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -1114,7 +1114,7 @@ impl Store for FileStore {
             Ok(f.metadata()?.len())
         };
         crate::app::ports::locked_change(self, "history", || {
-            let size = add().map_err(|e| cant(e.to_string()))?;
+            let size = add().map_err(|e| cant(crate::i18n::io_reason(&e)))?;
             if size > history::MAX_FILE {
                 // cut it back to the newest; a file that can't be read is left as it is, not overwritten
                 let all = self.load_history()?;
@@ -1140,7 +1140,7 @@ impl Store for FileStore {
             match fs::remove_file(&path) {
                 Ok(()) => Ok(count),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
-                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
             }
         })
     }
@@ -1154,7 +1154,7 @@ impl Store for FileStore {
         match fs::read_to_string(&path) {
             Ok(t) => ceiling::from_text(&t).map_err(|line| msg!("store-ceilings-bad-line", file = path.display().to_string(), number = (line as i64)).into()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(cant(&e.to_string()).into()),
+            Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -1165,7 +1165,7 @@ impl Store for FileStore {
             return match fs::remove_file(&path) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = crate::i18n::io_reason(&e), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
             };
         }
         self.write(self.file("ceilings.txt")?, &ceiling::to_text(list))
@@ -1234,7 +1234,7 @@ impl Store for FileStore {
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(msg!("store-cant-remove", file = path.display().to_string(), why = e.to_string()).into()),
+            Err(e) => Err(msg!("store-cant-remove", file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into()),
         }
     }
 
@@ -1434,7 +1434,7 @@ pub mod curve_csv {
             return Err(msg!("csv-not-a-file", file = path.display().to_string(), command1 = "sonostune paths", command2 = "sonostune measure").into());
         }
         let cant = |e: std::io::Error| {
-            msg!("csv-cant-read", file = path.display().to_string(), why = e.to_string(), command = "sonostune paths")
+            msg!("csv-cant-read", file = path.display().to_string(), why = crate::i18n::io_reason(&e), command = "sonostune paths")
         };
         // read at most one byte over the cap, so a huge file (or /dev/zero) never fills the memory
         let mut bytes = Vec::new();
@@ -1943,6 +1943,41 @@ mod tests {
         Tuning { saved_unix: at, room: "Den".into(), event: vec![crate::domain::tuning::Field { name: "RoomCalibrationID".into(), value: "MADE-UP".into(), raw: "MADE-UP".into() }], ..Tuning::default() }
     }
 
+    /// Where the computer's reason is the system's own text ("No such file or directory (os error 2)"), the person gets our words instead.
+    #[test]
+    fn a_file_the_computer_cannot_use_is_said_without_the_system_text() {
+        let store = temp_store("no-os-text");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut said: Vec<(&str, String)> = vec![
+            ("playlist, missing file", crate::app::playlist::load(&dir.join("none.m3u"), None).map(|_| String::new()).unwrap_err().to_string()),
+            ("backup, missing file", BackupDisk.read(&dir.join("none.txt")).unwrap_err().to_string()),
+        ];
+        // a folder the person may not write in (Mac and Linux)
+        #[cfg(unix)]
+        {
+            use crate::app::ports::Store;
+            use std::os::unix::fs::PermissionsExt;
+            let shut = dir.join("shut");
+            fs::create_dir_all(&shut).unwrap();
+            fs::set_permissions(&shut, fs::Permissions::from_mode(0o500)).unwrap();
+            // a user who may write anyway (root) has nothing to refuse
+            if fs::write(shut.join("probe"), "x").is_err() {
+                let inside = FileStore::at(shut.clone());
+                said.push(("write, no permission", inside.write(shut.join("x.txt"), "x").unwrap_err().to_string()));
+                said.push(("history, no permission", inside.append_history(&played(1, "Song")).unwrap_err().to_string()));
+                said.push(("lock, no permission", crate::adapters::lock::take(&shut, "RINCON_X").map(|_| ()).unwrap_err().to_string()));
+            }
+            fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        for (what, text) in &said {
+            assert!(!text.contains("os error") && !text.contains("No such file") && !text.contains("Permission denied") && !text.contains("entity not found"), "{what}: {text}");
+            assert!(text.contains("the file or folder is not there") || text.contains("this computer does not let sonostune use it"), "{what}: {text}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_backup_file_is_new_never_replaced_and_read_whole() {
         let s = temp_store("backup-file");
@@ -1957,7 +1992,13 @@ mod tests {
         // a folder that isn't there says what to do, and leaves nothing behind
         let e = BackupDisk.write_new(&dir.join("no-such-folder").join("x.txt"), "x").unwrap_err().to_string();
         assert!(e.contains("Couldn't write") && e.contains("Check that the folder exists"), "{e}");
-        assert!(BackupDisk.read(&dir.join("missing.txt")).unwrap_err().to_string().contains("Couldn't read"));
+        let missing = BackupDisk.read(&dir.join("missing.txt")).unwrap_err().to_string();
+        assert!(missing.contains("Couldn't read") && missing.contains("(the file or folder is not there)") && !missing.contains("entity not found"), "{missing}");
+        // in Dutch the computer's reason is Dutch too, not the system's English
+        let missing_nl = crate::i18n::tests::in_language("nl", || BackupDisk.read(&dir.join("missing.txt")).unwrap_err().to_string());
+        assert!(missing_nl.contains("Kon") && missing_nl.contains("(het bestand of de map is er niet)") && !missing_nl.contains("not found"), "{missing_nl}");
+        let no_folder_nl = crate::i18n::tests::in_language("nl", || BackupDisk.write_new(&dir.join("no-such-folder").join("x.txt"), "x").unwrap_err().to_string());
+        assert!(no_folder_nl.contains("het bestand of de map is er niet"), "{no_folder_nl}");
         // too big, and not text
         let big = dir.join("big.txt");
         fs::write(&big, vec![b'a'; MAX_BACKUP_FILE as usize + 1]).unwrap();

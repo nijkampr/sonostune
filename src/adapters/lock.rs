@@ -39,7 +39,7 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
     let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     super::store::make_root(dir);
     let folder = dir.join("locks");
-    super::store::make_private_dir(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
+    super::store::make_private_dir(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = crate::i18n::io_reason(&e)))?;
     let path = folder.join(format!("auto-{safe}.lock"));
     let file = OpenOptions::new()
         .read(true)
@@ -47,7 +47,7 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
         .create(true)
         .truncate(false)
         .open(&path)
-        .map_err(|e| msg!("lock-cant-open", file = path.display().to_string(), why = e.to_string()))?;
+        .map_err(|e| msg!("lock-cant-open", file = path.display().to_string(), why = crate::i18n::io_reason(&e)))?;
     let id = format!("{}/{safe}", dir.display());
     let mut held = HELD_HERE.lock().unwrap_or_else(|e| e.into_inner());
     match file.try_lock() {
@@ -59,7 +59,7 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
             let here = held.as_ref().is_some_and(|s| s.contains(&id));
             Ok(if here { LockOutcome::HeldHere } else { LockOutcome::HeldElsewhere })
         }
-        Err(TryLockError::Error(e)) => Err(msg!("lock-cant-lock", file = path.display().to_string(), why = e.to_string()).into()),
+        Err(TryLockError::Error(e)) => Err(msg!("lock-cant-lock", file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into()),
     }
 }
 
@@ -68,7 +68,7 @@ fn marker_path(dir: &Path, uuid: &str, kind: &str) -> R<std::path::PathBuf> {
     let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     let folder = dir.join("locks");
     super::store::make_root(dir);
-    super::store::make_private_dir(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
+    super::store::make_private_dir(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = crate::i18n::io_reason(&e)))?;
     Ok(folder.join(format!("auto-{safe}.{kind}")))
 }
 
@@ -79,7 +79,7 @@ fn open_ask(path: &Path) -> R<File> {
         .create(true)
         .truncate(false)
         .open(path)
-        .map_err(|e| msg!("lock-cant-open", file = path.display().to_string(), why = e.to_string()).into())
+        .map_err(|e| msg!("lock-cant-open", file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into())
 }
 
 /// Ask for room `uuid`: the ask lasts as long as the returned marker lives. Like the room's lock it is an operating
