@@ -122,7 +122,7 @@ pub fn edit_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &str,
     };
     let here = old.room_uuid == me.uuid;
     let from_its_room = || -> Box<dyn std::error::Error + Send + Sync> {
-        let command = format!("sonostune {} alarm edit {}", regroup::option("--room", &room_name(&old.room_uuid)), old.id);
+        let command = regroup::line(&format!("sonostune {} alarm edit", regroup::option("--room", &room_name(&old.room_uuid))), &old.id, "", regroup::quoted);
         msg!("alarm-edit-from-its-room", room = room_name(&old.room_uuid), command = command).into()
     };
     if !here && (change.soft.is_some() || change.with.is_some()) {
@@ -350,7 +350,7 @@ pub fn edit_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &str,
     }
     if !new.enabled {
         said.push(match runs {
-            soft::Where::Command => msg!("alarm-edit-is-off", command = format!("sonostune alarm on {}", old.id)),
+            soft::Where::Command => msg!("alarm-edit-is-off", command = regroup::line("sonostune alarm on", &old.id, "", regroup::quoted)),
             _ => msg!("alarm-edit-is-off-window"),
         });
     }

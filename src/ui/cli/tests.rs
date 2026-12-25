@@ -1621,9 +1621,12 @@ fn every_command_the_library_listings_print_is_one_the_program_takes_and_does_no
 
 #[test]
 fn a_word_in_a_printed_command_survives_a_shell_whatever_is_in_it() {
-    for name in ["Albums", "Albums/3", "S://nas/m/1.mp3", "A:ALBUM/Abbey%20Road"] {
+    for name in ["Albums", "Albums/3", "S://nas/m/1.mp3"] {
         assert_eq!(crate::app::regroup::quoted(name), name, "a plain word stays plain");
     }
+    // (cmd.exe fills in %NAME%, so there it is quoted)
+    let album = "A:ALBUM/Abbey%20Road";
+    assert_eq!(crate::app::regroup::quoted(album), if cfg!(windows) { format!("\"{album}\"") } else { album.to_string() });
     for name in ["Living room", "Dad's NAS", "Say \"hi\"", "a&b", "$HOME", "x;y", "`id`", "", "a\\b"] {
         assert_eq!(shell_split(&crate::app::regroup::quoted(name)), [crate::domain::shell::as_pasted(name)], "{name:?} comes back as one word");
     }
