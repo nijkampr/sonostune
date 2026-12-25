@@ -4139,6 +4139,8 @@ backup-alarms-odd = Wekkers die niet gelezen konden worden, of die een schema he
 backup-alarms-unread = De wekkers konden niet worden gelezen, dus ze zitten niet in de back-up.
 backup-pins-unread = De vastgezette kamers konden niet worden gelezen, dus ze zitten niet in de back-up.
 backup-rules-unread = De automatische regels konden niet worden gelezen, dus ze zitten niet in de back-up.
+# { $max } is a number, the most rules a backup can hold.
+backup-rules-too-many = Er zijn meer dan { $max } automatische regels en zoveel passen er niet in een back-up, dus ze zitten er niet in. Haal regels weg die je niet nodig hebt en maak de back-up opnieuw.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-saved = { $file } is bewaard: { $rooms ->
     [one] { $rooms } kamer

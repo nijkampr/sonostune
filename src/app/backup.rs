@@ -161,7 +161,9 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
             let rules = RulesEntry::of(&file);
             // a rule is never cut to fit: one that is too long to keep whole is left out with the rest, and so are more rules than a
             // backup file reads back
-            if rules.lines.len() <= backup::MAX_RULES && rules.lines.iter().all(|l| backup::rule_fits(l)) {
+            if rules.lines.len() > backup::MAX_RULES {
+                problems.push(msg!("backup-rules-too-many", max = (backup::MAX_RULES as i64)));
+            } else if rules.lines.iter().all(|l| backup::rule_fits(l)) {
                 b.rules = Some(rules);
             } else {
                 problems.push(msg!("backup-rules-unread"));
@@ -1317,7 +1319,7 @@ mod tests {
         assert_eq!(store.load_auto().unwrap().rules.len(), backup::MAX_RULES + 1, "the rules are all kept");
         let taken = take(&[&l], &l, &store, 9).unwrap();
         assert!(taken.backup.rules.is_none());
-        assert!(taken.problems.iter().any(|p| p.contains("automatic rules could not be read")), "{:?}", taken.problems);
+        assert!(taken.problems.iter().any(|p| p.contains("more than 500 automatic rules")), "{:?}", taken.problems);
         let files = MemFiles::default();
         save(&files, Path::new("b.txt"), &taken.backup).expect("a backup without the rules is written");
         // the most that fit still go in

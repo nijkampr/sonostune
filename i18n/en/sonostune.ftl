@@ -4137,6 +4137,8 @@ backup-alarms-odd = Alarms that could not be read, or that have a schedule sonos
 backup-alarms-unread = The alarms could not be read, so they are not in the backup.
 backup-pins-unread = The pinned rooms could not be read, so they are not in the backup.
 backup-rules-unread = The automatic rules could not be read, so they are not in the backup.
+# { $max } is a number, the most rules a backup can hold.
+backup-rules-too-many = There are more than { $max } automatic rules, and a backup can't hold that many, so none of them are in it. Remove rules you don't need and make the backup again.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-saved = Saved { $file }: { $rooms ->
     [one] { $rooms } room
