@@ -408,6 +408,74 @@ struct Everywhere {
 }
 
 #[derive(Serialize)]
+struct SceneRoomItem {
+    room: String,
+    unit: String,
+    /// The volume the scene sets; null when the scene keeps none (a fixed volume).
+    volume: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct SceneItem {
+    name: String,
+    /// The first room leads the group.
+    rooms: Vec<SceneRoomItem>,
+    profile: Option<String>,
+    favourite: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Scenes {
+    scenes: Vec<SceneItem>,
+}
+
+/// `scene list` and `scene show`: the scenes with their rooms.
+pub fn scenes(list: &[crate::domain::scene::Scene]) -> String {
+    let scenes = list
+        .iter()
+        .map(|s| SceneItem {
+            name: text(&s.name),
+            rooms: s.rooms.iter().map(|r| SceneRoomItem { room: text(&r.room), unit: text(&r.uuid), volume: r.volume }).collect(),
+            profile: s.profile.as_deref().and_then(some),
+            favourite: s.favourite.as_deref().and_then(some),
+        })
+        .collect();
+    line(Scenes { scenes })
+}
+
+#[derive(Serialize)]
+struct SceneRun {
+    ok: bool,
+    message: String,
+    done: Vec<String>,
+    left: Vec<String>,
+    failed: Vec<String>,
+    not_done: Vec<String>,
+    /// The title of the favourite that started; null when none did.
+    started: Option<String>,
+    /// Said when a favourite waits for a yes because it would replace the queue.
+    asks: Option<String>,
+    /// True when `undo` puts back what the scene changed.
+    undoable: bool,
+}
+
+/// `scene run`: the sentences the plain output prints, and what was done, left alone, failed and not tried.
+pub fn scene_run(r: &crate::app::scene::Report) -> String {
+    let all = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
+    line(SceneRun {
+        ok: r.ok(),
+        message: r.text().trim().to_string(),
+        done: all(&r.done),
+        left: all(&r.left),
+        failed: all(&r.failed),
+        not_done: all(&r.not_done),
+        started: r.started.as_deref().and_then(some),
+        asks: r.asks.as_deref().and_then(some),
+        undoable: r.undoable(),
+    })
+}
+
+#[derive(Serialize)]
 struct Announced {
     ok: bool,
     message: String,
@@ -2394,5 +2462,43 @@ mod tests {
             c.skipped.push("Skipped trueplay-9.csv: broken.".into());
             assert!(compare(&c).ends_with(r#""skipped_files":["Skipped trueplay-9.csv: broken."]}"#));
         }
+    }
+
+    #[test]
+    fn the_scene_answers_keep_their_field_names() {
+        use crate::app::scene::Report;
+        use crate::domain::scene::{Scene, SceneRoom};
+        let dinner = Scene {
+            name: "Dinner".into(),
+            rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }, SceneRoom { uuid: "RINCON_L".into(), room: "Living Room".into(), volume: None }],
+            profile: Some("Music".into()),
+            favourite: None,
+        };
+        let v: serde_json::Value = serde_json::from_str(&scenes(&[dinner])).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"version": 1, "scenes": [{"name": "Dinner", "rooms": [{"room": "Kitchen", "unit": "RINCON_K", "volume": 20}, {"room": "Living Room", "unit": "RINCON_L", "volume": null}], "profile": "Music", "favourite": null}]})
+        );
+        let empty: serde_json::Value = serde_json::from_str(&scenes(&[])).unwrap();
+        assert_eq!(empty, serde_json::json!({"version": 1, "scenes": []}));
+
+        let ok = Report { name: "Dinner".into(), done: vec!["Kitchen is now at volume 20.".into()], left: vec!["Den has a fixed volume.".into()], started: Some("Jazz".into()), undo_command: Some("sonostune undo".into()), ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&scene_run(&ok)).unwrap();
+        let keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        for key in ["version", "ok", "message", "done", "left", "failed", "not_done", "started", "asks", "undoable"] {
+            assert!(keys.contains(&key), "{key} is missing: {v}");
+        }
+        assert_eq!(keys.len(), 10, "{v}");
+        assert_eq!((v["ok"].clone(), v["started"].clone(), v["asks"].clone(), v["undoable"].clone()), (true.into(), "Jazz".into(), serde_json::Value::Null, true.into()));
+        assert_eq!(v["done"], serde_json::json!(["Kitchen is now at volume 20."]));
+        assert_eq!(v["left"], serde_json::json!(["Den has a fixed volume."]));
+
+        let asking = Report { name: "Dinner".into(), asks: Some("Jazz was not started.".into()), ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&scene_run(&asking)).unwrap();
+        assert_eq!((v["ok"].clone(), v["asks"].clone(), v["started"].clone()), (false.into(), "Jazz was not started.".into(), serde_json::Value::Null));
+
+        let failed = Report { name: "Dinner".into(), failed: vec!["Kitchen: no.".into()], not_done: vec!["Not done: the music.".into()], ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&scene_run(&failed)).unwrap();
+        assert_eq!((v["ok"].clone(), v["failed"].clone(), v["not_done"].clone(), v["undoable"].clone()), (false.into(), serde_json::json!(["Kitchen: no."]), serde_json::json!(["Not done: the music."]), false.into()));
     }
 }

@@ -414,6 +414,55 @@ fn emptying_a_history_that_another_copy_is_using_says_what_happened_and_what_to_
     assert!(!home.0.join("history.txt").exists());
 }
 
+/// Dinner with a lead, a room with a fixed volume, a profile and a favourite, written the way the program keeps it.
+fn with_a_scene(home: &Home) {
+    use sonostune::domain::scene::{to_text, Scene, SceneRoom};
+    let rooms = vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }, SceneRoom { uuid: "RINCON_L".into(), room: "Living Room".into(), volume: None }];
+    std::fs::write(home.0.join("scenes.txt"), to_text(&[Scene { name: "Dinner".into(), rooms, profile: Some("Music".into()), favourite: Some("Jazz".into()) }])).unwrap();
+}
+
+#[test]
+fn scene_list_and_show_keep_their_fields() {
+    let home = Home::new("scenes");
+    let none = one_line(&home.run(&["--json", "scene", "list"]));
+    assert_eq!(none, serde_json::json!({"version": 1, "scenes": []}));
+    with_a_scene(&home);
+    let want = serde_json::json!({"version": 1, "scenes": [{"name": "Dinner", "rooms": [{"room": "Kitchen", "unit": "RINCON_K", "volume": 20}, {"room": "Living Room", "unit": "RINCON_L", "volume": null}], "profile": "Music", "favourite": "Jazz"}]});
+    for args in [&["--json", "scene", "list"][..], &["--json", "scene"], &["--json", "scene", "show", "dinner"]] {
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}");
+        assert_eq!(one_line(&o), want, "{args:?}");
+    }
+}
+
+#[test]
+fn scene_errors_are_error_objects_with_exit_1_and_a_scene_that_is_not_there_is_said_before_any_speaker() {
+    let home = Home::new("scene-errors");
+    with_a_scene(&home);
+    // not there: said as it is, never as "no speaker"
+    for args in [&["--json", "scene", "show", "Nope"][..], &["--json", "scene", "run", "Nope"], &["--json", "scene", "run", "Nope", "--dry-run"], &["--json", "scene", "remove", "Nope", "--yes"]] {
+        let v = failed(&home.run(args), 1);
+        assert_eq!(v["error"]["code"], "failed", "{args:?}: {v}");
+        assert!(v["error"]["message"].as_str().unwrap().contains("no scene called 'Nope'"), "{args:?}: {v}");
+    }
+    // there, but nothing is asked of a speaker in a test: the network is off
+    for args in [&["--json", "scene", "run", "Dinner"][..], &["--json", "scene", "run", "Dinner", "--dry-run"], &["--json", "scene", "save", "Lunch"]] {
+        let v = failed(&home.run(args), 1);
+        assert_eq!(v["error"]["code"], "speaker_said_no", "{args:?}: {v}");
+    }
+    // a name that cannot be used is said before a speaker is asked for
+    let v = failed(&home.run(&["--json", "scene", "save", "   "]), 1);
+    assert_eq!(v["error"]["code"], "failed", "{v}");
+    // json never asks: a scene is only removed with --yes
+    let v = failed(&home.run(&["--json", "scene", "remove", "Dinner"]), 1);
+    assert_eq!(v["error"]["code"], "needs_yes", "{v}");
+    assert!(home.0.join("scenes.txt").exists());
+    let o = home.run(&["--json", "scene", "remove", "Dinner", "--yes"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
+    assert_eq!(one_line(&o)["ok"], true);
+    assert_eq!(one_line(&home.run(&["--json", "scene", "list"])), serde_json::json!({"version": 1, "scenes": []}));
+}
+
 #[test]
 fn changing_and_snoozing_an_alarm_with_no_speaker_is_an_error_object() {
     let home = Home::new("alarm-edit");
