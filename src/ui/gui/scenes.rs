@@ -792,8 +792,7 @@ mod tests {
     #[test]
     fn the_demo_shows_its_made_up_scene_and_saves_and_removes_nothing() {
         let store = Arc::new(MemStore::default());
-        let (sp, house) = (Arc::new(FakeSpeaker::new()), ());
-        let _ = house;
+        let sp = Arc::new(FakeSpeaker::new());
         let open: Opener = Arc::new({
             let sp = sp.clone();
             move |_| Box::new(sp.clone())

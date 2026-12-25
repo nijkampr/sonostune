@@ -575,8 +575,6 @@ pub struct Report {
     pub asks: Option<String>,
     /// The command that takes this run back, when there is one: it names a room that `undo` works for.
     pub undo_command: Option<String>,
-    /// The room that `undo` works for, for the window, which opens it itself: set exactly when `undo_command` is.
-    pub undo_by: Option<Player>,
 }
 
 impl Report {
@@ -882,8 +880,7 @@ fn execute(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
             store.clear_group_undo(&m.player.uuid);
         }
         // the step that is really saved decides what is offered: with a failed second save it is the one made before the run
-        r.undo_by = undo_player(sp, store);
-        r.undo_command = r.undo_by.as_ref().map(|p| undo_command_for(&p.room));
+        r.undo_command = undo_player(sp, store).map(|p| undo_command_for(&p.room));
         if let Err(e) = &saved {
             r.left.push(msg!("scene-undo-maybe-more", why = e.to_string()));
         }

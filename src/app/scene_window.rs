@@ -108,7 +108,7 @@ pub fn check(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str) -> Res
 }
 
 fn done_of(r: Report) -> Done {
-    Done { text: r.window_text(), ok: r.ok(), undoable: r.undo_by.is_some() }
+    Done { text: r.window_text(), ok: r.ok(), undoable: r.undoable() }
 }
 
 /// Run the scene. With `answer` (the question the person said yes to) the rooms that show the TV may be taken and the queue may

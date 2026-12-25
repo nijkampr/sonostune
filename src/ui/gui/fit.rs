@@ -7531,7 +7531,7 @@ fn scenes_fit() {
                     session_of(&mut app).pretend_scenes(look);
                     let dp = (width, 6000.0);
                     let window = narrow::Window::sized(zoom);
-                    let (_, ..) = phone_frame(&window, &mut app, dp, zoom, portrait());
+                    let _ = phone_frame(&window, &mut app, dp, zoom, portrait());
                     let frame = drawn(&window, &mut app, dp, 4);
                     let what = format!("{language} {width} wide, text {zoom}, {look:?}");
                     let asking = look.contains(&"ask");
