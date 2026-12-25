@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::io::{Read, Write};
-use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use super::xml::tag;
@@ -74,9 +74,42 @@ fn from_speaker(r: R<String>) -> R<String> {
 /// point the client at a fake speaker that way). A bare IPv6 address is not
 /// host:port.
 pub fn endpoint(address: &str) -> (&str, u16) {
+    // [fe80::1]:1400 is the host without its brackets and the port after them
+    if let Some((host, after)) = address.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        return (host, after.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(PORT));
+    }
     match address.rsplit_once(':') {
         Some((h, p)) if !h.contains(':') => p.parse().map(|p| (h, p)).unwrap_or((address, PORT)),
         _ => (address, PORT),
+    }
+}
+
+/// Run a name lookup on a helper thread and wait for it no longer than `within`: the system's lookup has no
+/// time limit of its own. Too slow is an error of kind `TimedOut`; the thread is left to finish by itself.
+pub fn resolve_by(within: Duration, lookup: impl FnOnce() -> std::io::Result<Vec<SocketAddr>> + Send + 'static) -> std::io::Result<Vec<SocketAddr>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(lookup());
+    });
+    rx.recv_timeout(within).unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
+/// The addresses a host name (or number) turns into, in no more than `within`.
+pub fn resolve_within(host: &str, port: u16, within: Duration) -> std::io::Result<Vec<SocketAddr>> {
+    // a number needs no lookup
+    if let Ok(ip) = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let host = host.to_string();
+    resolve_by(within, move || Ok((host.as_str(), port).to_socket_addrs()?.collect()))
+}
+
+/// `host:port` for a Host header: an IPv6 number is put in brackets.
+pub fn host_port(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
     }
 }
 
@@ -183,7 +216,12 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
     crate::adapters::demo::refuse_off_computer(host)?;
     let started = Instant::now();
     let slow = || msg!("http-slow", host = host);
-    let sa = (host, port).to_socket_addrs()?.next().ok_or_else(|| msg!("net-cant-find", host = host))?;
+    // the system's lookup has no time limit of its own: it gets what is left of the total
+    let sa = match resolve_within(host, port, total) {
+        Ok(found) => found.into_iter().next().ok_or_else(|| msg!("net-cant-find", host = host))?,
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Err(slow().into()),
+        Err(e) => return Err(e.into()),
+    };
     let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
     s.set_write_timeout(Some(Duration::from_secs(6).min(total)))?;
     s.write_all(raw)?;
@@ -244,7 +282,7 @@ fn chunk_sizes_bad(body: &[u8]) -> bool {
 }
 
 /// Whether a response has all of its body, going by its own headers.
-fn complete(resp: &[u8]) -> bool {
+pub(crate) fn complete(resp: &[u8]) -> bool {
     let Some(i) = resp.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
     let head = String::from_utf8_lossy(&resp[..i]).to_lowercase();
     let body = &resp[i + 4..];
@@ -350,6 +388,7 @@ fn soap_to_within(address: &str, path: &str, service: &str, action: &str, args: 
         return Err(msg!("http-bad-description").into());
     }
     let (host, port) = endpoint(address);
+    let hostport = host_port(host, port);
     let body = format!(
         "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
 s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>\
@@ -357,7 +396,7 @@ s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>\
 </s:Body></s:Envelope>"
     );
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHOST: {host}:{port}\r\n\
+        "POST {path} HTTP/1.1\r\nHOST: {hostport}\r\n\
 CONTENT-TYPE: text/xml; charset=\"utf-8\"\r\n\
 SOAPACTION: \"{service}#{action}\"\r\n\
 CONTENT-LENGTH: {len}\r\nConnection: close\r\n\r\n{body}",
@@ -380,7 +419,8 @@ pub fn get(address: &str, path: &str, connect: Duration) -> R<String> {
 /// Like `get`, in no more than `total` altogether.
 pub fn get_within(address: &str, path: &str, connect: Duration, total: Duration) -> R<String> {
     let (host, port) = endpoint(address);
-    let req = format!("GET {path} HTTP/1.1\r\nHOST: {host}:{port}\r\nConnection: close\r\n\r\n");
+    let hostport = host_port(host, port);
+    let req = format!("GET {path} HTTP/1.1\r\nHOST: {hostport}\r\nConnection: close\r\n\r\n");
     let resp = exchange_within(host, port, req.as_bytes(), connect, total)?;
     match status_code(&resp) {
         200 => Ok(split_body(&resp)),
@@ -573,6 +613,30 @@ mod tests {
         assert_eq!(endpoint("192.0.2.49"), ("192.0.2.49", 1400));
         assert_eq!(endpoint("127.0.0.1:5555"), ("127.0.0.1", 5555));
         assert_eq!(endpoint("fe80::1"), ("fe80::1", 1400)); // bare IPv6 is not host:port
+    }
+
+    #[test]
+    fn endpoint_reads_a_bracketed_ipv6_address_with_or_without_a_port() {
+        assert_eq!(endpoint("[fe80::1]:1400"), ("fe80::1", 1400));
+        assert_eq!(endpoint("[::1]:5555"), ("::1", 5555));
+        assert_eq!(endpoint("[fe80::1]"), ("fe80::1", 1400));
+        assert_eq!(endpoint("[fe80::1]:nope"), ("fe80::1", 1400));
+        assert_eq!(ip_of("[::1]:1400"), Some("::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_name_lookup_that_takes_too_long_is_given_up_on() {
+        let t = Instant::now();
+        let e = resolve_by(Duration::from_millis(100), || {
+            std::thread::sleep(Duration::from_secs(3));
+            Ok(Vec::new())
+        })
+        .unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        let ok: SocketAddr = "127.0.0.1:1400".parse().unwrap();
+        assert_eq!(resolve_by(Duration::from_secs(2), move || Ok(vec![ok])).unwrap(), [ok]);
+        assert_eq!(resolve_by(Duration::from_secs(2), || Err(std::io::Error::other("no"))).unwrap_err().kind(), std::io::ErrorKind::Other);
     }
 
     #[test]

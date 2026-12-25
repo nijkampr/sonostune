@@ -26,7 +26,7 @@ impl Started {
 /// It has a process group of its own on Mac and Linux, so Ctrl-C in the terminal that started it does not reach it (and the
 /// other way round).
 pub fn start(args: &[&str]) -> R<Started> {
-    let exe = std::env::current_exe().map_err(|e| msg!("launch-cant-find-program", why = e.to_string()))?;
+    let exe = std::env::current_exe().map_err(|e| msg!("launch-cant-find-program", why = crate::i18n::io_reason(&e)))?;
     spawn(&exe, args)
 }
 
@@ -44,7 +44,7 @@ fn spawn(program: &Path, args: &[&str]) -> R<Started> {
         // CREATE_NO_WINDOW: the program is a console program, and a console window must not flash up beside the icon
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command.spawn().map_err(|e| msg!("launch-cant-start", why = e.to_string()))?;
+    let mut child = command.spawn().map_err(|e| msg!("launch-cant-start", why = crate::i18n::io_reason(&e)))?;
     let done = Arc::new(AtomicBool::new(false));
     let started = Started {
         done: done.clone(),
@@ -78,6 +78,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_said_in_our_words_not_the_systems() {
+        let said = spawn(Path::new("/no/such/program/sonostune-x"), &[]).err().expect("nothing starts").to_string();
+        assert!(said.contains("the file or folder is not there") && !said.contains("os error"), "{said}");
     }
 
     #[test]

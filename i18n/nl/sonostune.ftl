@@ -1783,6 +1783,18 @@ store-cant-read-file = kan { $file } niet lezen: { $why }. Controleer of je dat 
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-pins-cant-read = kan { $file } niet lezen ({ $why }). Vastgezette kamers worden nu overgeslagen. Verwijder dat bestand om je kamers opnieuw vast te zetten, of repareer het: het is een gewoon tekstbestand met één kamernaam per regel.
 
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-not-found = het bestand of de map is er niet
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-no-permission = deze computer laat sonostune er niet bij
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-disk-full = de schijf is vol
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-busy = een ander programma gebruikt het
+
 # A short reason, used inside other messages.
 store-reason-too-big = het is te groot
 
@@ -3523,6 +3535,13 @@ check-room-no-layout = Deze speaker is niet vergeleken met { $known ->
     [when] je back-up van { $when }
    *[none] je back-up
   }, omdat er in de back-up niet staat welke speaker welke taak heeft in deze kamer. Maak een nieuwe back-up met { $command }, dan kan de volgende controle vergelijken.
+# { $known }, { $file } and { $when } say which backup it is, as in check-layout-compared. Said under a speaker when other rooms were compared but this speaker's room is not in the backup at all. { $command } is a command to type: keep it exactly as it is.
+check-room-not-in-backup = De kamer van deze speaker staat niet in { $known ->
+    [both] je back-up { $file } van { $when }
+    [file] je back-up { $file }
+    [when] je back-up van { $when }
+   *[none] je back-up
+  }, dus er was niets om mee te vergelijken. Wil je deze kamer er de volgende keer bij hebben, maak dan een nieuwe back-up met { $command }.
 # { $title } is a label for one speaker's job. Said about a speaker that is in the backup but is not part of the room's layout now.
 layout-diff-gone = { $title }: deze hoorde in de back-up bij deze kamer. Nu niet meer. Kijk eerst of hij is aangesloten en aanstaat. Heb je hem niet met opzet weggehaald, voeg hem dan in de Sonos-app weer toe aan de kamer.
 # { $title } is a label for one speaker's job. Said about a speaker that is part of the room now but was not in the backup.
@@ -5237,6 +5256,8 @@ window-blind-silent = De muziek stopte, dus de test wacht. Start je muziek weer 
 window-blind-resume = ga door
 # Shown while the test stops and puts the setting back.
 window-blind-ending = je instelling wordt teruggezet, een moment
+# Shown at the top of the blind test's result on the phone when the text is large, because the buttons to choose are below the screen.
+window-blind-answers-below = De knoppen om te kiezen staan onder de uitslag. Scrol omlaag.
 # Button: keep the winner. { $value } is the winning value, for example "on" or "+2".
 window-blind-keep = houd { $value }
 # Button: put the setting back. { $was } is what it was, for example "on" or "+2".

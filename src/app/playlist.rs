@@ -22,7 +22,7 @@ const MAX_LIST_FILE: u64 = 8 * 1024 * 1024;
 /// A playlist file's bytes, never more than `MAX_LIST_FILE` of them held in memory.
 fn read_list(path: &Path) -> R<Vec<u8>> {
     use std::io::Read;
-    let cant = |e: std::io::Error| msg!("playlist-cant-read", file = path.display().to_string(), why = e.to_string());
+    let cant = |e: std::io::Error| msg!("playlist-cant-read", file = path.display().to_string(), why = crate::i18n::io_reason(&e));
     let too_big = |size: u64| msg!("playlist-too-big", file = path.display().to_string(), size = size);
     let f = std::fs::File::open(path).map_err(cant)?;
     let size = f.metadata().map_err(cant)?.len();
@@ -42,7 +42,7 @@ const RESTART_AFTER: Duration = Duration::from_secs(3);
 const START_WITHIN: Duration = Duration::from_secs(20);
 /// A speaker still showing another address this many polls after a track
 /// started may just be slow to update; after that it is a takeover.
-const LAG_POLLS: u32 = 3;
+pub(crate) const LAG_POLLS: u32 = 3;
 /// This many failed questions in a row and we stop.
 const GIVE_UP_AFTER: u32 = 5;
 
@@ -90,7 +90,7 @@ pub fn load(path: &Path, shuffle_with: Option<u64>) -> R<Listing> {
 fn walk(dir: &Path, found: &mut Listing, top: bool) -> R<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if top => return Err(msg!("playlist-cant-open-folder", folder = dir.display().to_string(), why = e.to_string()).into()),
+        Err(e) if top => return Err(msg!("playlist-cant-open-folder", folder = dir.display().to_string(), why = crate::i18n::io_reason(&e)).into()),
         Err(_) => {
             found.unreadable += 1;
             return Ok(());
@@ -181,7 +181,7 @@ struct Retry {
 /// The address without its scheme: a speaker may show our http address as
 /// x-rincon-mp3radio://... and it is still the same file on the same server.
 /// Both sides are percent-decoded first, so "%C3%AB" and "%c3%ab" and "ë" are one name.
-fn same_address(a: &str, b: &str) -> bool {
+pub(crate) fn same_address(a: &str, b: &str) -> bool {
     fn rest(s: &str) -> String {
         let s = s.split_once("://").map(|(_, r)| r).unwrap_or(s);
         percent_decode(s)
