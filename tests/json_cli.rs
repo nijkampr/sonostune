@@ -426,25 +426,49 @@ fn changing_and_snoozing_an_alarm_with_no_speaker_is_an_error_object() {
 
 // ---------------------------------------------------------------- the library of the speaker, in the demo
 
-/// The words of a command a hint prints, as the shell would split them (double quotes group).
+/// The words of a command a hint prints, as the shell would split them: single quotes (Mac, Linux) or double quotes
+/// (Windows) group, and `'\''` is a quote inside single quotes.
 fn words_of(command: &str) -> Vec<String> {
-    let (mut out, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
-    for c in command.chars() {
+    let (mut out, mut word, mut any) = (Vec::new(), String::new(), false);
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
-            '"' => {
-                quoted = !quoted;
+            '\'' => {
                 any = true;
-            }
-            ' ' if !quoted => {
-                if any || !word.is_empty() {
-                    out.push(std::mem::take(&mut word));
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    word.push(q);
                 }
-                any = false;
             }
-            c => word.push(c),
+            '"' => {
+                any = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' if chars.peek() == Some(&'"') => word.push(chars.next().unwrap()),
+                        q => word.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                any = true;
+                word.extend(chars.next());
+            }
+            ' ' => {
+                if any {
+                    out.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => {
+                any = true;
+                word.push(c);
+            }
         }
     }
-    if any || !word.is_empty() {
+    if any {
         out.push(word);
     }
     out
@@ -525,14 +549,16 @@ fn ids_that_are_not_the_librarys_stay_refused_and_a_song_that_is_not_there_says_
     let home = Home::new("refused");
     let long = format!("S://{}", "a".repeat(300));
     for id in ["R:0/0/1", "Q:0", "SQ:1", "FV:2", "S:", "S:/x", "S:x/y", "S://", "S://nas/a\u{7}b", "S://demo-nas/music/99.flac", long.as_str()] {
-        for flags in [&["--play"][..], &["--add"], &[]] {
-            let mut args = vec!["--json", "library", "1", "--id", id];
-            args.extend_from_slice(flags);
-            let o = demo(&home, &args);
-            assert_eq!(o.status.code(), Some(1), "{id:?} {flags:?}: {}", stdout(&o));
-            let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
-            assert_eq!(v["error"]["code"], "speaker_said_no", "{id:?}: {v}");
-            assert!(!v["error"]["message"].as_str().unwrap().contains(id) && !v["error"]["what_to_do"].as_str().unwrap().contains(id), "the id is not shown: {v}");
+        // --play and --add are not for --json (main refuses them there), so they are tried as text
+        let o = demo(&home, &["--json", "library", "1", "--id", id]);
+        assert_eq!(o.status.code(), Some(1), "{id:?}: {}", stdout(&o));
+        let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        assert_eq!(v["error"]["code"], "speaker_said_no", "{id:?}: {v}");
+        assert!(!v["error"]["message"].as_str().unwrap().contains(id) && !v["error"]["what_to_do"].as_str().unwrap().contains(id), "the id is not shown: {v}");
+        for flag in ["--play", "--add"] {
+            let o = demo(&home, &["library", "1", "--id", id, flag, "--yes"]);
+            assert_eq!(o.status.code(), Some(1), "{id:?} {flag}: {}", stderr(&o));
+            assert!(!stderr(&o).contains(id), "the id is not shown: {}", stderr(&o));
         }
     }
 }
