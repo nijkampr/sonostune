@@ -425,6 +425,21 @@ mod tests {
     }
 
     #[test]
+    fn a_join_whose_note_cannot_be_kept_does_not_group_and_is_tried_again() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        store.fail_note_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let r = rules(&["any 06:55-07:30 +join Kitchen"]);
+        let mut auto = Auto::default();
+        let e = auto.tick(&sp, &store, &r, EARLY, at(0)).unwrap_err().to_string();
+        assert!(e.contains("nothing was changed"), "{e}");
+        assert!(sp.changes().is_empty() && mates(&sp).is_empty());
+        store.fail_note_saves.store(false, std::sync::atomic::Ordering::SeqCst);
+        auto.tick(&sp, &store, &r, EARLY, at(2)).unwrap();
+        assert_eq!(mates(&sp), ["Kitchen", "Office"]);
+    }
+
+    #[test]
     fn a_room_that_was_in_a_group_goes_back_to_it_when_the_rule_ends() {
         let (sp, store) = trio();
         // it followed Office, and Kitchen leads its own group

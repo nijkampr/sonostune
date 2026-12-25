@@ -18,7 +18,11 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A button for it on More,** under **Small remote**, for anyone who never uses a terminal. A second start does not give a second icon.
 - **When the speaker does not answer, the menu says so** and what to check, and looks again by itself.
 - **On GNOME the tray needs an extension.** Without one, `sonostune tray` says so and what to install. The other Linux desktops need nothing.
-- Not in this part: media keys and starting at sign-in.
+- **A list of volume levels.** The volume line in the menu, "Volume: 33", opens levels near the present one in steps of 5, up to 20 away. The present level can't be picked, and no level goes above the limit or below 0. A fixed volume stays plain text.
+- **Start at sign-in, if you want it.** `sonostune tray login on` (or the switch **Start the small remote when I sign in** on More, next to the button) makes the icon start every time you sign in. It is off until you turn it on, and `tray login off` takes it away and leaves a running icon alone. It has its own item next to the background service's and never touches it. On Linux it is an autostart entry of the desktop (`~/.config/autostart/sonostune-tray.desktop`), so it starts with the desktop in its own environment; the service stays a systemd unit. A window the icon opened stays when the icon ends, except on a Linux desktop that starts autostart entries through systemd 246 to 249 (Ubuntu 22.04): there it closes with the icon. It does not come back after a crash, and a Linux desktop that is slow to show its tray gets 2 minutes. The switch shows what is really there and offers **Repair** when the item points to a moved app, or, on Linux, is switched off in the desktop's list of startup programs.
+- **On Windows the message after starting** says the icon may be behind the little arrow.
+- **The small remote's Dutch lines fit the menu.** One Dutch line was too long.
+- Not in this part: media keys and keyboard shortcuts.
 
 ### Battery
 
@@ -47,6 +51,16 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **The first search for speakers ends a moment after the first speaker answers,** not after the full two seconds.
 - **A music server whose name was slow to look up is asked again** instead of being counted as another machine for the rest of the session.
 - **Album art, speaker addresses with IPv6, name lookups and a few network edge cases** no longer wait longer than they should or lose what they received.
+
+### Safer rules and holds
+
+- **An automatic profile, a hold (`--for`), a start volume, a rule that groups rooms or a rule that starts music no longer change the speaker when sonostune can't save its note.** Without the note, a crash or a closed program would leave the change on the speaker with nothing to put it back. It now says why once, with what to check. A rule tries again at the next look; a hold is refused, so you can start it again.
+- **The clock rules on the phone no longer say "Put the sound back" when nothing was put back.** If the rule left no note, the end says so.
+- **A list of rooms the service could not put back is no longer written over when it can't be read.** If the file is damaged or locked, it stays as it is, nothing new is added to it or taken out, and sonostune says what to check and tries again later.
+- **Two sonostune programs can no longer undo each other's change to the rules.** Turning automatic profiles off in the window while a rule is added in a terminal could bring the switch back on. Every change to the rules (add, remove, the switch, an alarm's rule, restoring a backup) now waits its turn. If the file stays in use, it says so and changes nothing.
+- **A rule's music is no longer lost when the speaker did not answer in the minute it should start.** It starts when the speaker answers again, up to 5 minutes after the start (07:05 for a start at 07:00; later, there is no music that day), and never twice. This holds only for a rule that was already in the list, switched on and unchanged a moment before, in a sonostune that kept running. Nothing starts when the computer slept for more than about 3 minutes, when the rule was added, changed, restored or switched on after its start time, when the rules were switched off and on, or when the clock jumped (including the night the clocks go forward, when a start at 02:30 does not exist).
+- **A measurement that could not save its last mark puts Trueplay back first.** Before, a crash right then could leave Trueplay switched on and the next start would take it for your own choice.
+- **A volume ceiling that does not fit is said, not dropped.** sonostune keeps 64 ceilings. A 65th used to be reported as set and then lost. It now says it was not set, how to see which rooms have a ceiling and how to take one away, and a ceilings file with more than 64 rooms is reported instead of cut.
 
 ### On the computer
 

@@ -291,9 +291,9 @@ pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
         None | Some(Cmd::More(MoreCmd::Window)) => return open_window_demo(),
         // the icon of a made-up speaker: nothing is searched, sent or saved
         #[cfg(feature = "tray")]
-        Some(Cmd::More(MoreCmd::Tray)) if !json => {
+        Some(Cmd::More(MoreCmd::Tray { cmd: None, .. })) if !json => {
             println!("{}", msg!("demo-banner"));
-            crate::ui::tray::run(true)
+            crate::ui::tray::run(true, false)
         }
         Some(cmd) => {
             if !json {
