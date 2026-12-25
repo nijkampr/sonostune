@@ -93,7 +93,7 @@ sonostune play Music/Jazz     play a folder or an .m3u playlist, track after tra
 sonostune play http://radio.example/live   play a web radio stream or an audio link
 sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
 sonostune play --favourite 2  play a favourite by number or name (also --playlist)
-sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
+sonostune play Music/Jazz --queue   put it in the speaker's own queue, replacing what is there (--add puts it at the end instead and leaves what plays alone)
 sonostune library             music servers on your network (a NAS, a storage box); library 1 Music/Jazz --play
 sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
 sonostune say dinner is ready say it through the speaker, then put the music back; --all for every room
