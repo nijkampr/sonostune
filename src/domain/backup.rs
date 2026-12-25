@@ -51,7 +51,7 @@ const MAX_SEATS: usize = 16;
 const MAX_ALARMS: usize = 500;
 const MAX_PROFILES: usize = 200;
 const MAX_PINS: usize = 100;
-const MAX_RULES: usize = 500;
+pub const MAX_RULES: usize = 500;
 const MAX_TEXT: usize = 120;
 /// A rule can name several rooms, so it gets more room than a name does.
 pub const MAX_RULE_LINE: usize = 1000;

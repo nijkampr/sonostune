@@ -159,8 +159,9 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
     match store.load_auto() {
         Ok(file) => {
             let rules = RulesEntry::of(&file);
-            // a rule is never cut to fit: one that is too long to keep whole is left out with the rest
-            if rules.lines.iter().all(|l| backup::rule_fits(l)) {
+            // a rule is never cut to fit: one that is too long to keep whole is left out with the rest, and so are more rules than a
+            // backup file reads back
+            if rules.lines.len() <= backup::MAX_RULES && rules.lines.iter().all(|l| backup::rule_fits(l)) {
                 b.rules = Some(rules);
             } else {
                 problems.push(msg!("backup-rules-unread"));
@@ -1306,6 +1307,24 @@ mod tests {
         broken.alarms[0].volume = "loud".into();
         assert!(save(&files, Path::new("b.txt"), &broken).is_err());
         assert!(files.get("b.txt").is_none());
+    }
+
+    #[test]
+    fn more_rules_than_a_backup_holds_are_left_out_and_said_not_refused_as_damaged() {
+        let (l, store) = (living(), MemStore::default());
+        let many = (0..=backup::MAX_RULES).map(|i| format!("any {:02}:{:02}-23:59 late", i / 60, i % 60)).collect::<Vec<_>>().join("\n");
+        store.save_auto(&AutoFile::from_text(&many)).unwrap();
+        assert_eq!(store.load_auto().unwrap().rules.len(), backup::MAX_RULES + 1, "the rules are all kept");
+        let taken = take(&[&l], &l, &store, 9).unwrap();
+        assert!(taken.backup.rules.is_none());
+        assert!(taken.problems.iter().any(|p| p.contains("automatic rules could not be read")), "{:?}", taken.problems);
+        let files = MemFiles::default();
+        save(&files, Path::new("b.txt"), &taken.backup).expect("a backup without the rules is written");
+        // the most that fit still go in
+        store.save_auto(&AutoFile::from_text(&many.lines().take(backup::MAX_RULES).collect::<Vec<_>>().join("\n"))).unwrap();
+        let taken = take(&[&l], &l, &store, 9).unwrap();
+        assert_eq!(taken.backup.rules.as_ref().unwrap().lines.len(), backup::MAX_RULES);
+        save(&files, Path::new("c.txt"), &taken.backup).unwrap();
     }
 
     #[test]
