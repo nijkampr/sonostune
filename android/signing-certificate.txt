@@ -1,0 +1,9 @@
+# The SHA-256 fingerprint of the certificate that signs the release APK (docs/android-release.md).
+#
+# "not set yet" means: no signing key is in place, so a release has no Android APK and
+# says so in its log. Replace the line below with the fingerprint (64 hex digits, colons
+# allowed) only after the key exists and the GitHub environment holds it. From then on a
+# release builds the APK, signs it, and stops if the certificate is a different one.
+#
+# One line besides these comments. Check it with: python3 -I scripts/android-release.py certificate
+not set yet
