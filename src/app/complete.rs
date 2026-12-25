@@ -54,9 +54,10 @@ pub fn profile_names(store: &dyn Store) -> Vec<String> {
     names
 }
 
-/// The profiles that were saved, A to Z.
+/// The profiles that can be removed, A to Z: the ones that were saved, and the built-in ones that have your own sound.
 pub fn saved_profile_names(store: &dyn Store) -> Vec<String> {
     let mut names = store.saved_profiles();
+    names.extend(store.changed_built_ins());
     sort_unique(&mut names);
     names
 }

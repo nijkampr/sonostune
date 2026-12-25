@@ -131,6 +131,8 @@ fn every_screen() {
     let store = super::store();
     store.save_profile(LONG, &Sound::default()).unwrap();
     store.save_profile("Evening with the whole family", &Sound::default()).unwrap();
+    // and one of the four with a sound of their own: Sound has its row, with Put the original back
+    store.save_profile("music", &Sound::default()).unwrap();
     let ctx = egui::Context::default();
     let mut session = Session::start(&ctx, crate::adapters::demo::player());
     // (the hidden parts are drawn too: this test looks at every part of every screen)
@@ -2020,6 +2022,157 @@ fn sound_removes() {
     }
     if store.saved_profiles() != ["Own 1"] {
         problems.push("the profile that a rule uses was removed".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn changing_one_of_the_four_asks_first_and_the_original_comes_back_only_after_a_question() {
+    in_a_copy_of_the_program("changing_one_of_the_four_asks_first_and_the_original_comes_back_only_after_a_question", changing_the_four);
+}
+
+fn changing_the_four() {
+    let (_ctx, mut app) = sound_app(&[]);
+    let store = super::store();
+    let mut problems = Vec::new();
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    if named(&frame, &msg!("window-builtin-original-back-tip", name = "music")).is_some() {
+        problems.push("a profile that was never changed has Put the original back".to_string());
+    }
+    // typing one of the four names, in any capitals, is the same question as the buttons, not a refusal
+    session_of(&mut app).pretend_name("MUSIC");
+    let save = msg!("window-phone-save-sound");
+    let keep = msg!("window-profile-keep-it");
+    let frame = finger(&window, &mut app, dp, &frame, &save).unwrap_or(frame);
+    if !session_of(&mut app).builtin_asked() || named(&frame, &keep).is_none() || named(&frame, &msg!("window-builtin-change-it")).is_none() {
+        problems.push("a typed built-in name did not lead to the question".to_string());
+    }
+    if !frame.words.iter().any(|(_, t)| *t == msg!("window-builtin-save-question", name = "Music")) {
+        problems.push("the question does not say what it changes".to_string());
+    }
+    if !store.changed_built_ins().is_empty() {
+        problems.push("something was written before the answer".to_string());
+    }
+    // Keep: nothing is written
+    let frame = finger(&window, &mut app, dp, &frame, &keep).unwrap_or(frame);
+    if session_of(&mut app).builtin_asked() || !store.changed_built_ins().is_empty() || named(&frame, &keep).is_some() {
+        problems.push("Keep did not close the question with nothing written".to_string());
+    }
+    // Back is a Keep too
+    session_of(&mut app).pretend_name("music");
+    let _ = finger(&window, &mut app, dp, &frame, &save);
+    let _ = super::back::press();
+    let frame = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    if session_of(&mut app).builtin_asked() || !store.changed_built_ins().is_empty() {
+        problems.push("Back did not close the question with nothing written".to_string());
+    }
+    drop(frame);
+    // Change it: written, and Sound shows that it was changed
+    session_of(&mut app).pretend_name("Music");
+    let (frame, ..) = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let frame = finger(&window, &mut app, dp, &frame, &save).unwrap_or(frame);
+    let _ = finger(&window, &mut app, dp, &frame, &msg!("window-builtin-change-it"));
+    let back_tip = msg!("window-builtin-original-back-tip", name = "music");
+    let frame = until_drawn(&window, &mut app, dp, |f, _| named(f, &back_tip).is_some());
+    if store.changed_built_ins() != ["music"] || named(&frame, &back_tip).is_none() {
+        problems.push(format!("Change it left {:?} and Sound shows no Put the original back", store.changed_built_ins()));
+    }
+    if !frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case(&msg!("window-builtin-changed"))) {
+        problems.push("Sound does not say that it was changed".to_string());
+    }
+    if store.saved_profiles().iter().any(|n| n.eq_ignore_ascii_case("music")) {
+        problems.push("it was saved as a fifth profile".to_string());
+    }
+    // Put the original back asks too, and Keep keeps
+    let frame = finger(&window, &mut app, dp, &frame, &back_tip).unwrap_or(frame);
+    if !session_of(&mut app).builtin_asked() || named(&frame, &msg!("window-builtin-put-back")).is_none() {
+        problems.push("Put the original back put no question up".to_string());
+    }
+    let frame = finger(&window, &mut app, dp, &frame, &keep).unwrap_or(frame);
+    if store.changed_built_ins() != ["music"] || named(&frame, &back_tip).is_none() {
+        problems.push("Keep on the second question removed it".to_string());
+    }
+    let frame = finger(&window, &mut app, dp, &frame, &back_tip).unwrap_or(frame);
+    let _ = finger(&window, &mut app, dp, &frame, &msg!("window-builtin-put-back"));
+    let frame = until_drawn(&window, &mut app, dp, |f, _| named(f, &back_tip).is_none());
+    if !store.changed_built_ins().is_empty() || named(&frame, &back_tip).is_some() {
+        problems.push("Put it back did not put the original back".to_string());
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_rows_for_the_four_and_their_question_fit_the_smallest_phone_at_the_largest_text_in_every_language() {
+    in_a_copy_of_the_program("the_rows_for_the_four_and_their_question_fit_the_smallest_phone_at_the_largest_text_in_every_language", four_fit);
+}
+
+fn four_fit() {
+    use egui::accesskit::Role;
+    let mut problems = Vec::new();
+    for language in ["en", "nl", "xx"] {
+        in_language(language, || {
+            for (width, zoom) in [(360.0, 2.0), (360.0, 1.0), (400.0, 2.0)] {
+                for asking in [false, true] {
+                    // a page of its own for each look: where an earlier one was scrolled to must not decide what this one shows
+                    let (_ctx, mut app) = sound_app(&["Evening"]);
+                    session_of(&mut app).pretend_changed(&["music", "late"]);
+                    let dp = (width, 4200.0);
+                    let window = narrow::Window::sized(zoom);
+                    let (frame, ..) = phone_frame(&window, &mut app, dp, zoom, portrait());
+                    let what = format!("{language} {width} wide, text {zoom}, question {asking}");
+                    let frame = if asking {
+                        // (a tap is checked in the test before this one; at the larger text a tap's place is in other points than the tree's)
+                        session_of(&mut app).pretend_asking_to_put_back("music");
+                        drawn(&window, &mut app, dp, 4)
+                    } else {
+                        frame
+                    };
+                    // (the demo's song title in the small player under the page is cut short at the largest text: the page is the part under test)
+                    if let Some(p) = narrow::off_the_edge(&frame).or_else(|| narrow::cut_label(&frame, width).filter(|p| !p.contains("Evening Drive"))).or_else(|| narrow::overlap(&frame).filter(|_| !asking)) {
+                        problems.push(format!("{what}: {p}"));
+                    }
+                    // every button of the new parts: at least 44 points each way, and none over another
+                    let wanted: Vec<String> = if asking {
+                        vec![msg!("window-profile-keep-it"), msg!("window-builtin-put-back")]
+                    } else {
+                        vec![msg!("window-builtin-original-back-tip", name = "music"), msg!("window-builtin-original-back-tip", name = "late"), "film".into(), "party".into()]
+                    };
+                    let mut boxes = Vec::new();
+                    for label in &wanted {
+                        for n in frame.nodes.iter().filter(|n| n.label() == Some(label.as_str()) && (asking || matches!(n.role(), Role::Button | Role::Link))) {
+                            if let Some(b) = n.bounds() {
+                                boxes.push((label.clone(), b));
+                            }
+                        }
+                    }
+                    if boxes.len() < wanted.len() {
+                        problems.push(format!("{what}: only {} of the buttons {wanted:?} are in the tree", boxes.len()));
+                    }
+                    let layout = super::phone::layout_zoom_for(zoom) as f64;
+                    for (label, b) in &boxes {
+                        // the tree is in the points of the layout: a point is `layout` dp
+                        let (w, h) = ((b.x1 - b.x0) * layout, (b.y1 - b.y0) * layout);
+                        if w < 44.0 - 0.5 || h < 44.0 - 0.5 {
+                            problems.push(format!("{what}: {label:?} is {w:.0} by {h:.0} dp, under 44"));
+                        }
+                    }
+                    for (i, (la, a)) in boxes.iter().enumerate() {
+                        for (lb, b) in &boxes[i + 1..] {
+                            let both = (a.x1.min(b.x1) - a.x0.max(b.x0)).max(0.0) * (a.y1.min(b.y1) - a.y0.max(b.y0)).max(0.0);
+                            if both > 1.0 && la != lb {
+                                problems.push(format!("{what}: {la:?} and {lb:?} overlap"));
+                            }
+                        }
+                    }
+                    if asking {
+                        let _ = super::back::press();
+                        let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+                    }
+                }
+            }
+        });
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
@@ -4183,7 +4336,7 @@ mod desk {
                 let (window, points) = window_for(size);
                 session_of(&mut app).open_tab(Tab::Sound);
                 let places = |frame: &narrow::Frame| -> Vec<(String, [i32; 4])> {
-                    let mut v: Vec<_> = frame.nodes.iter().filter(|n| n.label().is_some_and(|l| ["film", "party"].contains(&l)) || n.role() == Role::Tab).filter_map(|n| n.bounds().map(|b| (n.label().unwrap_or("").to_string(), [b.x0 as i32, b.y0 as i32, b.x1 as i32, b.y1 as i32]))).collect();
+                    let mut v: Vec<_> = frame.nodes.iter().filter(|n| n.label().is_some_and(|l| ["film", "party"].contains(&l) && n.bounds().is_some_and(|b| b.y1 - b.y0 < 40.0)) || n.role() == Role::Tab).filter_map(|n| n.bounds().map(|b| (n.label().unwrap_or("").to_string(), [b.x0 as i32, b.y0 as i32, b.x1 as i32, b.y1 as i32]))).collect();
                     v.sort();
                     v
                 };
@@ -5389,7 +5542,13 @@ mod desk {
             let (link, length, which) = (msg!("window-hold-switch"), msg!("window-hold-length"), msg!("window-hold-start"));
             // the menu's own profile buttons are right of the player's column (which has the same four)
             let has = |frame: &narrow::Frame, word: &str| frame.text.to_lowercase().contains(&word.to_lowercase());
-            let in_menu = |frame: &narrow::Frame, word: &str| frame.words.iter().find(|(r, t)| t.eq_ignore_ascii_case(word) && r.left() > 300.0).map(|(r, _)| r.center());
+            // (Sound has the same four names under Save this sound, in capitals and small letters; the menu's buttons are in capitals)
+            let in_menu = |frame: &narrow::Frame, word: &str| {
+                let link_at = frame.words.iter().find(|(r, t)| *t == link && r.left() > 300.0).map(|(r, _)| r.center());
+                let mut found: Vec<_> = frame.words.iter().filter(|(r, t)| t.eq_ignore_ascii_case(word) && r.left() > 300.0).map(|(r, t)| (*t != t.to_uppercase(), r.center())).collect();
+                found.sort_by(|a, b| a.0.cmp(&b.0).then(link_at.map_or(0.0, |l| l.distance(a.1)).total_cmp(&link_at.map_or(0.0, |l| l.distance(b.1)))));
+                found.first().map(|f| f.1)
+            };
             let open = |app: &mut super::super::App| {
                 let frame = draw(&window, app, points, vec![]);
                 let at = in_menu(&frame, &link).expect("the link");

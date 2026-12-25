@@ -385,6 +385,28 @@ window-profile-remove-title = Remove profile?
 window-profile-remove-question = Remove { $name }? You can't get it back.
 window-profile-remove-it = Remove
 window-profile-keep-it = Keep
+# { $name } is one of the four built-in profiles (film, music, late, party).
+window-builtin-save-title = Change { $name }?
+# { $name } is one of the four built-in profiles. Asked before your sound replaces the one it has now.
+window-builtin-save-question = Change { $name } to the sound you have now? What { $name } gives now is replaced. You can put the original back later.
+# { $name } is one of the four built-in profiles. Asked before a shared sound replaces the one it has now.
+window-builtin-import-question = Change { $name } to the sound you were sent? What { $name } gives now is replaced. You can put the original back later.
+# The answer that goes ahead with the change.
+window-builtin-change-it = Change it
+# { $name } is one of the four built-in profiles.
+window-builtin-back-title = Put { $name } back?
+# { $name } is one of the four built-in profiles. Asked before your own sound is thrown away.
+window-builtin-back-question = Your own sound is removed and you can't get it back.
+# The answer that puts the original back.
+window-builtin-put-back = Put it back
+# The heading over the four names you can save the present sound into. Film, music, late and party are the four profiles that come with sonostune.
+window-builtin-save-heading = Or change one of the four to this sound
+# Under the name of one of the four profiles that you changed.
+window-builtin-changed = your own sound
+# The button that gives one of the four profiles its original sound back.
+window-builtin-original-back = Put the original back
+# { $name } is one of the four built-in profiles. Said to a screen reader and when the pointer rests on the button.
+window-builtin-original-back-tip = Put the original { $name } back
 # { $name } is the name of a profile you saved. Shown when the pointer rests on its small remove button.
 window-profile-remove-tip = Remove { $name }
 window-phone-your-profiles = Your profiles
@@ -1190,10 +1212,16 @@ control-profile-partly = Profile '{ $name }' was only partly applied
 control-profile-then = Run it again, or run sonostune undo to put the sound back.
 control-no-profile = there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = saved the current sound as '{ $name }'
+# { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back.
+control-saved-built-in = '{ $name }' now has your own sound. To get the original back, run { $command }.
+# { $name } is one of the four built-in profiles. { $button } is the name of a button in the window.
+control-saved-built-in-window = '{ $name }' now has your own sound. To get the original back, press { $button } on the Sound page.
+# { $name } is one of the four built-in profiles. Said when your own version was removed. The speaker was not touched.
+control-original-back = '{ $name }' has its original sound again. Nothing on the speaker changed.
+# { $name } is one of the four built-in profiles that you never changed.
+control-already-original = '{ $name }' still has its original sound, so nothing was removed.
 # { $name } is the name of a profile. Said when a profile you saved was removed. The speaker was not touched.
 control-removed = Removed the profile '{ $name }'. Nothing on the speaker changed.
-# { $name } is the name of one of the four profiles that come with sonostune.
-control-remove-built-in = '{ $name }' is one of the four profiles that come with sonostune, so it can't be removed. Only a profile you saved yourself can be.
 # { $name } is the name typed. { $saved } is the saved profile with the same letters in another case, spelled as it is saved.
 control-remove-other-case = There is no saved profile called '{ $name }', but there is one called '{ $saved }'. Nothing was removed. Type the name exactly as it is saved, then try again.
 # { $name } is the name of a profile.
@@ -1777,6 +1805,8 @@ store-tuning-cant-use = can't use { $file }: { $why } Pick a file made by { $com
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-read = can't read the profile '{ $name }' ({ $file }: { $why }). Check that you can read that file, then try again.
+# { $name } is one of the four built-in profiles. { $file } is a path. { $remove } and { $save } are commands.
+store-own-damaged = Your own sound for '{ $name }' can't be read ({ $file }). Put the original back with { $remove }, or save your sound again with { $save }.
 
 # { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
 store-profile-cant-remove = can't remove the profile '{ $name }' ({ $file }: { $why }). Check that sonostune may change that file, then try again.
@@ -2864,6 +2894,8 @@ events-reachable = The speaker answers again.
 
 # Said next to a profile you saved yourself.
 cli-profile-saved = saved by you
+# { $name } is one of the four built-in profiles. Said next to it in the list when you saved your own sound in it.
+cli-profile-changed = your own sound. sonostune remove { $name } puts the original back
 
 # { $apply } and { $save } are commands to type. Keep them exactly as they are.
 cli-profiles-hint = apply one with: { $apply }    save your own: { $save }
@@ -4168,6 +4200,9 @@ backup-line-alarm = Add the alarm: { $summary }
 backup-line-alarm-chime = Add the alarm: { $summary }. It played { $plays }, which a backup doesn't keep, so it will play the Sonos chime. Set its music again in the Sonos app.
 backup-line-profile-add = Add the profile '{ $name }'
 backup-line-profile-replace = Replace the profile '{ $name }' with the saved one
+# { $name } is one of the four built-in profiles.
+backup-line-own-add = Give '{ $name }' your own sound from the backup
+backup-line-own-replace = Replace your own sound for '{ $name }' with the one in the backup
 # { $rooms } is a list of room names.
 backup-line-pins = Pinned rooms become: { $rooms }
 backup-none = none
@@ -4254,6 +4289,8 @@ cli-restore-ask = Put these back? Type yes to go ahead:
 cli-restore-cancelled = Nothing was changed.
 # { $name } is the name of a profile. The person types yes to go ahead: keep the word yes as it is.
 cli-remove-ask = Remove the profile '{ $name }'? You can't get it back. Type yes to go ahead:
+# { $name } is one of the four built-in profiles. The person types yes to go ahead: keep the word yes as it is.
+cli-remove-original-ask = Put the original '{ $name }' back? Your own version is gone then. Type yes to go ahead:
 cli-remove-cancelled = Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.

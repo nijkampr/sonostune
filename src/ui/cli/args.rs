@@ -297,12 +297,12 @@ pub(super) enum ProfileCmd {
         #[command(flatten)]
         hold: Hold,
     },
-    /// Save the current sound as a profile
+    /// Save the current sound as a profile. Film, music, late or party keeps it as your own version of that profile
     Save { name: String },
     /// List the profiles
     #[command(alias = "ls")]
     Profiles,
-    /// Remove a profile you saved. It asks first. The four built-in profiles stay, and so does a profile an automatic rule uses
+    /// Remove a profile you saved. It asks first. A profile an automatic rule uses stays. For film, music, late or party it puts the original back
     Remove {
         #[arg(value_name = "SAVED_PROFILE")]
         name: String,

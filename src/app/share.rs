@@ -117,16 +117,23 @@ pub struct Ready {
 /// Read a shared text and settle its name, before anything asks the network about a room. A damaged text, a bad
 /// name or a name you already have stops here. Never replaces a profile you already have.
 pub fn prepare(store: &dyn Store, text: &str, name: Option<&str>) -> R<Ready> {
+    prepare_with(store, text, name, false)
+}
+
+/// [prepare], and `over` lets the name be one of the four built-in profiles: the text then becomes the person's own version of it. Only for a
+/// caller that has asked first, because it replaces the sound that profile has now. Any other name that is taken is still refused.
+fn prepare_with(store: &dyn Store, text: &str, name: Option<&str>, over: bool) -> R<Ready> {
     // a link from a code works as well as the text in it
     let shared = share::decode(text_of_link(text).unwrap_or(text))?;
     let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) if over && crate::domain::profile::built_in_key(n).is_some() => crate::domain::profile::built_in_key(n).unwrap_or_default().to_string(),
         Some(n) => {
             crate::domain::profile::check_new_name(n)?;
             n.to_string()
         }
         None => shared.name.clone().ok_or_else(|| msg!("share-needs-name"))?,
     };
-    if store.load_profile(&name)?.is_some() {
+    if !(over && crate::domain::profile::built_in_key(&name).is_some()) && store.load_profile(&name)?.is_some() {
         return Err(msg!("share-name-taken", name = name.as_str()).into());
     }
     Ok(Ready { name, sound: shared.sound })
@@ -157,6 +164,13 @@ pub fn finish(store: &dyn Store, ready: Ready, room: Room) -> R<String> {
 pub fn import_with(store: &dyn Store, text: &str, name: Option<&str>, look: impl FnOnce() -> Room) -> R<String> {
     let ready = prepare(store, text, name)?;
     finish(store, ready, look())
+}
+
+/// Take a shared text in as the person's own version of one of the four built-in profiles (`name` is that profile). The window asks
+/// first; this is what runs on a yes. A name that is not one of the four is [import]'s.
+pub fn import_over(sp: Option<&dyn Speaker>, store: &dyn Store, text: &str, name: &str) -> R<String> {
+    let ready = prepare_with(store, text, Some(name), true)?;
+    finish(store, ready, sp.and_then(|sp| sp.read().ok()).map_or(Room::Unchecked, |st| Room::Seen(Box::new(st))))
 }
 
 /// The same with a room that is already connected (the window).

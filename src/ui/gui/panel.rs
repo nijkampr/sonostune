@@ -158,6 +158,8 @@ enum Cmd {
     Remove(String),
     /// A shared profile text, and the name to save it under if the person typed one.
     Import(String, String),
+    /// A shared profile text that becomes the own version of one of the four built-in profiles, after the person said yes.
+    ImportOver(String, String),
     Undo,
     /// Try a suggestion from a measurement: the dials are read again first, and an undo step is kept.
     #[cfg(feature = "measure")]
@@ -972,6 +974,12 @@ pub struct Session {
     synced: bool,
 
     saved: Vec<String>,
+    /// The built-in profiles that have your own version, as the window last read them.
+    changed: Vec<String>,
+    /// The question before one of the four is changed to a sound (`save:`, `import:`) or put back to the original (`back:`), with the name after the colon.
+    builtin_asking: super::profile_remove::Remove,
+    /// The shared text that waits for the answer to the `import:` question.
+    import_waiting: String,
     /// The question before a saved profile is removed.
     removing: super::profile_remove::Remove,
     /// The question about removing a clock rule on the phone.
@@ -1547,9 +1555,10 @@ impl Session {
                                 })
                             })
                         }
-                        Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
+                        Cmd::Save(n) => control::save_profile_in_window(&*sp, &*store, &n),
                         Cmd::Remove(n) => control::remove_profile(&*store, &n),
                         Cmd::Import(text, name) => share::import(Some(&*sp), &*store, &text, Some(&name)),
+                        Cmd::ImportOver(text, name) => share::import_over(Some(&*sp), &*store, &text, &name),
                         Cmd::BackUp(_) | Cmd::PlanRestore(_) if crate::adapters::demo::active() => Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into()),
                         Cmd::BackUp(folder) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
@@ -1720,6 +1729,9 @@ impl Session {
             last_edit: Instant::now() - Duration::from_secs(10),
             synced: false,
             saved: saved_profiles(),
+            changed: changed_built_ins(),
+            builtin_asking: Default::default(),
+            import_waiting: String::new(),
             removing: Default::default(),
             rule_asking: Default::default(),
             check_page: None,
@@ -2100,6 +2112,30 @@ impl Session {
         self.looks = looks.iter().map(|l| l.to_string()).collect();
     }
 
+    /// The text in the name box of Save this sound (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_name(&mut self, text: &str) {
+        self.new_name = text.to_string();
+    }
+
+    /// The built-in profiles that have your own sound, as the window last read them (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_changed(&mut self, names: &[&str]) {
+        self.changed = names.iter().map(|n| n.to_string()).collect();
+    }
+
+    /// Put up the question about putting the original of one of the four back, as a tap on its row does (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_asking_to_put_back(&mut self, key: &str) {
+        self.ask_to_change(key, "back", egui::Id::NULL);
+    }
+
+    /// The question about changing one of the four, or putting its original back, is up (tests).
+    #[cfg(test)]
+    pub(super) fn builtin_asked(&self) -> bool {
+        self.builtin_asking.is_open()
+    }
+
     /// The profiles you saved, as the window last read them (tests): the window is told by a change of the folder only after a command.
     #[cfg(test)]
     pub(super) fn pretend_saved(&mut self, names: &[&str]) {
@@ -2376,7 +2412,7 @@ impl Session {
     /// Is a question or a menu open that Back should close first? The questions the window asks (replace the queue, interrupt another app's
     /// session, close anyway, the restore preview) and a menu that is open (join, move, line-in).
     pub(super) fn question_open(&self, ctx: &egui::Context) -> bool {
-        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || self.rule_asking.is_open() || self.alarms.question_open() || self.favourites.question_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
+        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || self.builtin_asking.is_open() || self.rule_asking.is_open() || self.alarms.question_open() || self.favourites.question_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
     }
 
     /// What Back does with an open question: the answer is no, and the person stays on the page. A menu is closed.
@@ -2391,6 +2427,11 @@ impl Session {
         // the question about removing a profile: the answer is Keep
         if self.removing.is_open() {
             self.removing.close();
+            return;
+        }
+        if self.builtin_asking.is_open() {
+            self.builtin_asking.close();
+            self.import_waiting.clear();
             return;
         }
         // the questions of the pages under More: the answer is no
@@ -2728,6 +2769,20 @@ impl Session {
         if self.looks.iter().any(|l| l == "ceiling") && self.auto_ceiling.is_empty() {
             self.auto_ceiling = "30".to_string();
         }
+        // `changed`: music has your own sound (Sound shows it, with Put the original back); with `changeask` the question about changing it,
+        // with `backask` the question about putting the original back
+        if self.looks.iter().any(|l| l == "changed" || l == "changeask" || l == "backask") {
+            self.changed = vec!["music".to_string()];
+            if !self.picture_asked && !self.builtin_asking.is_open() {
+                if self.looks.iter().any(|l| l == "changeask") {
+                    self.picture_asked = true;
+                    self.ask_to_change("late", "save", egui::Id::NULL);
+                } else if self.looks.iter().any(|l| l == "backask") {
+                    self.picture_asked = true;
+                    self.ask_to_change("music", "back", egui::Id::NULL);
+                }
+            }
+        }
         if self.looks.iter().any(|l| l == "own") {
             self.saved = super::phone_playing::OWN_FOR_PICTURE.map(String::from).to_vec();
             if self.looks.iter().any(|l| l == "longname") {
@@ -2975,6 +3030,7 @@ impl Session {
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
+            self.changed = changed_built_ins();
         }
         // the rules' loop reported: when it saved an undo step (a switch) that one is newer than the notice's, and the notice goes. A report
         // that saved none (a volume ceiling, other news) leaves the notice, and its Undo still works. A notice with no step has no Undo, and keeps
@@ -2987,6 +3043,7 @@ impl Session {
         }
         while let Ok((name, said, made, step)) = self.profile_rx.try_recv() {
             self.saved = saved_profiles();
+            self.changed = changed_built_ins();
             if made == self.changes {
                 self.status = Some(Status::profile_applied(said));
                 self.notice = Some(super::phone_playing::Notice::new(name, Instant::now()).with_step(step));
@@ -3071,6 +3128,9 @@ impl Session {
         self.replace_dialog(&ctx);
         if let Some(name) = self.removing.dialog(&ctx) {
             self.send(Cmd::Remove(name));
+        }
+        if let Some(answer) = self.builtin_asking.dialog(&ctx) {
+            self.builtin_answered(&answer);
         }
         while let Ok(ask) = self.session_rx.try_recv() {
             self.offer_session(ask);
@@ -4406,8 +4466,13 @@ impl Session {
         if save && !self.new_name.trim().is_empty() {
             let name = self.new_name.trim().to_string();
             self.new_name.clear();
-            self.send(Cmd::Save(name));
+            // one of the four, in any capitals: the same question as the buttons under it, not a refusal
+            match profile::built_in_key(&name) {
+                Some(key) => self.ask_to_change(key, "save", egui::Id::NULL.with("sound-profile-name")),
+                None => self.send(Cmd::Save(name)),
+            }
         }
+        self.built_in_rows(ui);
         self.phone_remove_rows(ui);
         if desk.is_none() {
             self.hold(ui);
@@ -4476,6 +4541,57 @@ impl Session {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
         if end {
             self.end_hold(&ui.ctx().clone());
+        }
+    }
+
+    /// The question about one of the four built-in profiles. `kind` is `save` (the sound you have now), `import` (the sound you were sent) or `back` (the
+    /// original again). The safe answer, Keep, is the one that has focus.
+    fn ask_to_change(&mut self, key: &str, kind: &str, back_to: egui::Id) {
+        // the names of the buttons start with a capital: so do the questions
+        let shown = key.chars().next().map(|c| c.to_uppercase().chain(key.chars().skip(1)).collect::<String>()).unwrap_or_default();
+        let key_shown = shown.as_str();
+        let answers = if kind == "back" { (msg!("window-builtin-put-back"), msg!("window-profile-keep-it")) } else { (msg!("window-builtin-change-it"), msg!("window-profile-keep-it")) };
+        let (title, question): (String, fn(&str) -> String) = match kind {
+            "back" => (msg!("window-builtin-back-title", name = key_shown), |_| msg!("window-builtin-back-question")),
+            "import" => (msg!("window-builtin-save-title", name = key_shown), |n| msg!("window-builtin-import-question", name = n)),
+            _ => (msg!("window-builtin-save-title", name = key_shown), |n| msg!("window-builtin-save-question", name = n)),
+        };
+        self.builtin_asking.ask_about_with(&format!("{kind}:{key}"), title, key_shown, question, back_to, answers);
+    }
+
+    /// The answer was yes to a question of [Self::ask_to_change]: `kind:name`.
+    fn builtin_answered(&mut self, answer: &str) {
+        let Some((kind, key)) = answer.split_once(':') else { return };
+        match kind {
+            "save" => self.send(Cmd::Save(key.to_string())),
+            "back" => self.send(Cmd::Remove(key.to_string())),
+            "import" => {
+                let text = std::mem::take(&mut self.import_waiting);
+                self.send(Cmd::ImportOver(text, key.to_string()));
+            }
+            _ => {}
+        }
+    }
+
+    /// On Sound, under Save this sound: the four names to change to the sound you have now, and a row for each of the four that you changed, with
+    /// its Put the original back. Playing keeps its four buttons clean: nothing there says a profile was changed.
+    fn built_in_rows(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(10.0);
+        ui.label(prose_sized(msg!("window-builtin-save-heading"), 13.0).color(MUTED));
+        ui.add_space(4.0);
+        let names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        let ctx = ui.ctx().clone();
+        let compact = super::phone_playing::compact(ctx.zoom_factor(), ctx.content_rect().width());
+        let per = super::phone_playing::per_row_for(ui, &names, compact, ui.available_width());
+        if let Some(i) = phone_widgets::profile_buttons(ui, &names, per) {
+            self.ask_to_change(&names[i], "save", egui::Id::NULL.with("builtin-save").with(i));
+        }
+        for key in self.changed.clone() {
+            ui.add_space(4.0);
+            let r = phone_widgets::name_detail_action(ui, &key, &msg!("window-builtin-changed"), &msg!("window-builtin-original-back"), &msg!("window-builtin-original-back-tip", name = key.as_str()));
+            if r.clicked() {
+                self.ask_to_change(&key, "back", r.id);
+            }
         }
     }
 
@@ -4648,7 +4764,14 @@ impl Session {
             super::theme::hinted_edit(ui, &mut self.import_name, &name, 0.0, row);
             if toggle(ui, &msg!("window-share-import"), false).clicked() && !self.import_text.trim().is_empty() {
                 let (text, name) = (std::mem::take(&mut self.import_text), std::mem::take(&mut self.import_name));
-                self.send(Cmd::Import(text, name));
+                // one of the four as the name: the same question, and the text waits for the answer
+                match profile::built_in_key(name.trim()) {
+                    Some(key) => {
+                        self.import_waiting = text;
+                        self.ask_to_change(key, "import", egui::Id::NULL.with("import-name"));
+                    }
+                    None => self.send(Cmd::Import(text, name)),
+                }
             }
         });
     }
@@ -5547,6 +5670,10 @@ fn launch_autopilot(sp: &Arc<dyn Device>, live: &Live, say: &Sender<Result<Strin
         }),
         after,
     )
+}
+
+fn changed_built_ins() -> Vec<String> {
+    control::changed_built_ins(&*store())
 }
 
 fn saved_profiles() -> Vec<String> {

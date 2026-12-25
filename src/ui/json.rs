@@ -1003,6 +1003,8 @@ struct Profile {
     name: String,
     saved: bool,
     about: Option<String>,
+    /// true for one of the four built-in profiles that has your own version. Always false for a profile you saved.
+    changed: bool,
 }
 
 #[derive(Serialize)]
@@ -1010,11 +1012,11 @@ struct Profiles {
     profiles: Vec<Profile>,
 }
 
-/// `profiles`: the built-in ones and the ones you saved.
-pub fn profiles(list: &[(String, bool)]) -> String {
+/// `profiles`: the built-in ones and the ones you saved. `changed` names the built-in ones that have your own version.
+pub fn profiles(list: &[(String, bool)], changed: &[String]) -> String {
     let profiles = list
         .iter()
-        .map(|(name, saved)| Profile { name: name.clone(), saved: *saved, about: if *saved { None } else { crate::domain::profile::about(name) } })
+        .map(|(name, saved)| Profile { name: name.clone(), saved: *saved, about: if *saved { None } else { crate::domain::profile::about(name) }, changed: !*saved && changed.contains(name) })
         .collect();
     line(Profiles { profiles })
 }
@@ -2167,12 +2169,12 @@ mod tests {
         let sp = FakeSpeaker::new();
         let store = MemStore::default();
         control::save_profile(&sp, &store, "mine").unwrap();
-        let v: serde_json::Value = serde_json::from_str(&profiles(&control::profiles(&store))).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&profiles(&control::profiles(&store), &[])).unwrap();
         let list = v["profiles"].as_array().unwrap();
         assert_eq!(v["version"], 1);
         assert!(list.iter().any(|p| p["name"] == "film" && p["saved"] == false && p["about"] == "more sub and height for films"));
         assert!(list.iter().any(|p| p["name"] == "mine" && p["saved"] == true && p["about"].is_null()));
-        assert_eq!(profiles(&[("mine".into(), true)]), r#"{"version":1,"profiles":[{"name":"mine","saved":true,"about":null}]}"#);
+        assert_eq!(profiles(&[("mine".into(), true)], &[]), r#"{"version":1,"profiles":[{"name":"mine","saved":true,"about":null,"changed":false}]}"#);
     }
 
     #[test]

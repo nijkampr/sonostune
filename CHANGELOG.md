@@ -4,6 +4,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Your own sound in the four profiles
+
+- **Film, Music, Late and Party can hold your own sound.** `sonostune save music` (or the row of four names under **Save this sound**, or the name typed in the box) asks nothing on the command line and asks first in the window. The four stay where they are with the same names. Only the sound behind the name changes, for all rooms, in the buttons on Playing, automatic rules, `--for`, the small remote, the app icon, backups and shared profiles.
+- **The original comes back.** `sonostune remove music` or **Put the original back** on Sound (it asks first). The list and `--json` (`changed`) say which of the four are yours.
+- **A damaged file is said, never swapped.** If the file with your own sound can't be read, the profile stops with a message that says what to do. It does not play the original in its place.
+- **A shared profile or an NFC tag never replaces one of the four without the question.**
+- **An older sonostune** reads a backup that has your own sound for the four, and leaves it out. It never looks in the new `own-profiles` folder.
+
 ### Alarms
 
 - **You can change an alarm without removing it.** `sonostune alarm edit 14 07:45` takes the options of `alarm add` (`--days`, `--volume`, `--play`, `--chime`, `--soft`, `--no-soft`, `--with`, `--no-with`) and `--length` (how long it plays) and `--in` (the room). Only what you name changes. Everything else goes back to the speaker as it was, also what sonostune has no word for: an alarm made in the Sonos app on a streaming service keeps its service when you change its time. `--json` works too.
