@@ -133,6 +133,38 @@ fn house_of(text: &str) -> Vec<Player> {
 }
 
 impl FileStore {
+    /// `append_history` with the way to write given, so a write that fails halfway can be tested. Whatever a failed write
+    /// left in the file is cut away again, so the next entry does not start in the middle of a line.
+    fn append_history_via(&self, entry: &Played, write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>) -> R<()> {
+        let path = self.file("history.txt")?;
+        self.mark_root();
+        let cant = |why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = path.parent().unwrap_or(&path).display().to_string());
+        let line = history::to_text(std::slice::from_ref(entry));
+        let add = || -> std::io::Result<u64> {
+            if let Some(parent) = path.parent() {
+                make_private_dir(parent)?;
+            }
+            let mut f = private(fs::OpenOptions::new().create(true).append(true)).open(&path)?;
+            let whole = f.metadata()?.len();
+            if let Err(e) = write(&mut f, line.as_bytes()) {
+                // a second handle: a file opened to append only may not be shortened on Windows. When the cut fails the file is
+                // left as it is: the error is the one of the write
+                let _ = fs::OpenOptions::new().write(true).open(&path).and_then(|h| h.set_len(whole));
+                return Err(e);
+            }
+            Ok(f.metadata()?.len())
+        };
+        crate::app::ports::locked_change(self, "history", || {
+            let size = add().map_err(|e| cant(e.to_string()))?;
+            if size > history::MAX_FILE {
+                // cut it back to the newest; a file that can't be read is left as it is, not overwritten
+                let all = self.load_history()?;
+                self.write(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn open() -> FileStore {
         let dir = config_dir();
         if let Some(d) = &dir {
@@ -1101,27 +1133,7 @@ impl Store for FileStore {
     // separate programs: each takes the history's lock for its whole step (as the list of what was left does), so a cut back never
     // writes over an entry added meanwhile, and an emptying is not undone by a cut back that read the file before it
     fn append_history(&self, entry: &Played) -> R<()> {
-        let path = self.file("history.txt")?;
-        self.mark_root();
-        let cant = |why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = path.parent().unwrap_or(&path).display().to_string());
-        let line = history::to_text(std::slice::from_ref(entry));
-        let add = || -> std::io::Result<u64> {
-            if let Some(parent) = path.parent() {
-                make_private_dir(parent)?;
-            }
-            let mut f = private(fs::OpenOptions::new().create(true).append(true)).open(&path)?;
-            std::io::Write::write_all(&mut f, line.as_bytes())?;
-            Ok(f.metadata()?.len())
-        };
-        crate::app::ports::locked_change(self, "history", || {
-            let size = add().map_err(|e| cant(e.to_string()))?;
-            if size > history::MAX_FILE {
-                // cut it back to the newest; a file that can't be read is left as it is, not overwritten
-                let all = self.load_history()?;
-                self.write(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
-            }
-            Ok(())
-        })
+        self.append_history_via(entry, std::io::Write::write_all)
     }
 
     fn clear_history(&self) -> R<usize> {
@@ -2005,6 +2017,20 @@ mod tests {
 
     fn played(at: u64, title: &str) -> Played {
         Played { at, room: "Den".into(), source: "queue".into(), title: title.into(), artist: "Band".into(), album: String::new() }
+    }
+
+    #[test]
+    fn a_history_write_that_fails_halfway_leaves_no_half_line_in_front_of_the_next_entry() {
+        let store = temp_store("history-half-write");
+        store.append_history(&played(1, "One")).unwrap();
+        let e = store.append_history_via(&played(2, "Two"), |f, bytes| {
+            std::io::Write::write_all(f, &bytes[..bytes.len() / 2])?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(e.is_err());
+        store.append_history(&played(3, "Three")).unwrap();
+        assert_eq!(store.load_history().unwrap(), vec![played(1, "One"), played(3, "Three")]);
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]
