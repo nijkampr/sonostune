@@ -8,7 +8,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **A restore that stops after it added an alarm the speaker gave no number for** no longer asks the speaker to remove "nothing". It looks in the alarm list for the one new alarm that is exactly what it wrote and removes that one. When it can't be sure which one it is, it leaves it and says so: which alarm, and that you remove it in the Sonos app or with `sonostune alarm remove <number>`.
 - **A scene you delete after the preview is not brought back by the yes.** The restore stops and says the scene was deleted, as it already does for a scene you saved or changed.
-- **On the phone, a long list of changes scrolls in its own box**, so the cancel and put-it-back buttons stay on the screen.
+- **A long list of changes scrolls in its own box on the phone**, so the cancel and put-it-back buttons stay near. When the list is longer than the box, a line under it says so until you have scrolled to the end. The window on the computer says the same.
 - **A number that holds a hidden character** is no longer used for the alarm that rings (snooze).
 
 ### Your own sound in the four profiles

@@ -5833,7 +5833,7 @@ impl Session {
         let Some(ask) = &self.restoring else { return };
         let mut answer = None;
         egui::Window::new(msg!("window-restore-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            egui::ScrollArea::vertical().max_height(320.0).max_width(520.0).show(ui, |ui| {
+            super::phone_backup::long_list(ui, egui::ScrollArea::vertical().max_height(320.0).max_width(520.0), ask.text.as_str(), |ui| {
                 ui.add(egui::Label::new(ask.text.as_str()).wrap());
             });
             ui.add_space(8.0);

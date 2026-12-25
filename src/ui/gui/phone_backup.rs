@@ -64,8 +64,8 @@ pub fn page(ui: &mut egui::Ui, view: &View) -> Option<Press> {
             egui::Frame::new().fill(INK).stroke(egui::Stroke::new(1.0, LINE)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 // a long list scrolls in its own box: the answers stay near, not at the end of a very long page
-                let most = (ui.ctx().content_rect().height() * 0.4).max(120.0);
-                egui::ScrollArea::vertical().id_salt("backup-ask-list").max_height(most).auto_shrink([false, true]).show(ui, |ui| {
+                let most = (ui.ctx().content_rect().height() * 0.3).max(100.0);
+                long_list(ui, egui::ScrollArea::vertical().id_salt("backup-ask-list").max_height(most).auto_shrink([false, true]), text, |ui| {
                     ui.add(egui::Label::new(egui::RichText::new(*text).monospace().size(12.0).color(PAPER)).wrap().selectable(false));
                 });
             });
@@ -84,6 +84,26 @@ pub fn page(ui: &mut egui::Ui, view: &View) -> Option<Press> {
         }
     }
     pressed
+}
+
+/// A list in a box that scrolls (the phone's page and the computer's window ask the same question the same way). When the content is
+/// taller than the box, one line under it says so, until the end of the list has been in view. `key` is the list's text: a new list
+/// is a new question, and has not been seen to its end. Nothing is said when it all fits.
+pub(super) fn long_list(ui: &mut egui::Ui, area: egui::ScrollArea, key: &str, add: impl FnOnce(&mut egui::Ui)) {
+    use std::hash::{Hash, Hasher};
+    let out = area.show(ui, add);
+    if out.content_size.y <= out.inner_rect.height() + 1.0 {
+        return;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let seen = out.id.with(("end-seen", hasher.finish()));
+    if out.state.clamped_offset().y + out.inner_rect.height() >= out.content_size.y - 1.0 {
+        ui.data_mut(|d| d.insert_temp(seen, true));
+    }
+    if !ui.data(|d| d.get_temp::<bool>(seen)).unwrap_or(false) {
+        reason(ui, &msg!("window-backup-list-longer"));
+    }
 }
 
 /// Why a button is dimmed, in words, under the buttons.
@@ -195,6 +215,81 @@ mod tests {
                 assert_eq!(answers.len(), 2, "{:?}", frame.pressable);
                 assert!(answers.iter().all(|r| r.bottom() <= height), "both answers are on the screen of {height}: {answers:?}");
             }
+        });
+    }
+
+    const HINT: &str = "The list is longer than this box";
+
+    fn long_text() -> String {
+        (1..=50).map(|i| format!("Scenes: replace Scene number {i}: Living room at 100 and Kitchen at 100 play together.\n")).collect()
+    }
+
+    #[test]
+    fn the_phone_says_the_list_goes_on_only_when_it_does_and_the_buttons_stay_on_the_screen_at_every_text_size() {
+        in_language("en", || {
+            let (many, few) = (long_text(), "Living room: volume from 20 to 33".to_string());
+            for (zoom, width, height) in [(1.0, 360.0, 640.0), (2.0, 240.0, 640.0 / 1.5)] {
+                let window = narrow::Window::sized(zoom);
+                for (text, says) in [(&many, true), (&few, false)] {
+                    let view = View::Ask { text, can_apply: true, why: None };
+                    let mut frame = None;
+                    for _ in 0..3 {
+                        frame = Some(window.frame_in(width, height, vec![], &mut |ui| {
+                            egui::Frame::new().inner_margin(egui::Margin::symmetric(narrow::PAGE_MARGIN as i8, 0)).show(ui, |ui| {
+                                page(ui, &view);
+                            });
+                        }));
+                    }
+                    let frame = frame.unwrap();
+                    assert_eq!(frame.text.contains(HINT), says, "zoom {zoom}: {:?}", frame.text);
+                    let answers: Vec<_> = frame.pressable.iter().filter(|r| r.width() > 100.0 && r.height() >= 48.0).collect();
+                    assert_eq!(answers.len(), 2, "zoom {zoom}: {:?}", frame.pressable);
+                    // at the largest text the question above and the line take much of the screen: the page is dragged a little (from the page, not the box)
+                    let reach = if zoom > 1.5 { height * 1.25 } else { height };
+                    assert!(answers.iter().all(|r| r.bottom() <= reach), "zoom {zoom}: both answers are within {reach} of a screen of {height}: {answers:?}");
+                    if says {
+                        // the box is still big enough to read in, and the page above it can be dragged
+                        let list = frame.words.iter().find(|(_, t)| t.starts_with("Scenes: replace Scene number 1:")).map(|(r, _)| *r).unwrap();
+                        assert!(list.top() > 20.0, "there is page above the box to start a drag on: {list:?}");
+                        let boxed = frame.pressable.iter().find(|r| r.height() > 100.0 && r.width() < 20.0).map(|r| r.height());
+                        assert!(boxed.is_none_or(|h| h >= 100.0), "{boxed:?}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_line_about_a_longer_list_goes_away_once_the_end_has_been_seen_and_the_window_says_it_the_same_way() {
+        in_language("en", || {
+            let window = narrow::Window::new();
+            let many = long_text();
+            let draw = |events: Vec<egui::Event>| {
+                // the computer's window: a box 320 high and 520 wide, the same helper
+                window.frame_in(600.0, 900.0, events, &mut |ui| {
+                    long_list(ui, egui::ScrollArea::vertical().max_height(320.0).max_width(520.0), &many, |ui| {
+                        ui.add(egui::Label::new(many.as_str()).wrap());
+                    });
+                })
+            };
+            for _ in 0..3 {
+                draw(vec![]);
+            }
+            assert!(draw(vec![]).text.contains(HINT));
+            // scrolled to the end, in the box
+            let at = egui::pos2(100.0, 100.0);
+            for _ in 0..3 {
+                draw(vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE }]);
+            }
+            assert!(!draw(vec![]).text.contains(HINT), "seen to the end: no line any more");
+            // a short list in the same box says nothing
+            let few = "Living room: volume from 20 to 33";
+            let frame = window.frame_in(600.0, 900.0, vec![], &mut |ui| {
+                long_list(ui, egui::ScrollArea::vertical().max_height(320.0).max_width(520.0), few, |ui| {
+                    ui.add(egui::Label::new(few).wrap());
+                });
+            });
+            assert!(!frame.text.contains(HINT));
         });
     }
 

@@ -6028,6 +6028,8 @@ window-phone-backup-working = Putting the backup back. Please wait and keep the 
 
 # Over the list of what putting the backup back would change.
 window-phone-backup-ask = This is what putting the backup back would change. Nothing has changed yet.
+# Under the box with what putting the backup back would change, when the list is longer than the box (phone and computer).
+window-backup-list-longer = The list is longer than this box. Scroll in it to see every change.
 
 # The answer yes under that list. Short: it is a label.
 window-phone-backup-yes = put it back

@@ -6102,6 +6102,8 @@ window-phone-backup-working = De back-up wordt teruggezet. Even geduld en laat d
 
 # Over the list of what putting the backup back would change.
 window-phone-backup-ask = Dit verandert er als je de back-up terugzet. Er is nog niets veranderd.
+# Under the box with what putting the backup back would change, when the list is longer than the box (phone and computer).
+window-backup-list-longer = De lijst is langer dan dit vak. Scrol erin om elke wijziging te zien.
 
 # The answer yes under that list. Short: it is a label.
 window-phone-backup-yes = zet terug
