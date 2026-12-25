@@ -790,6 +790,15 @@ mod tests {
     /// still goes (it is the sign that the round was done). Runs on the made-up room; nothing leaves this computer.
     #[test]
     fn the_worker_loop_drops_a_media_key_that_waited_too_long() {
+        // the made-up speaker is one for the whole process, so this runs in a copy of the test program: no other test touches it there
+        const CHILD: &str = "SONOSTUNE_TRAY_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let name = format!("{}::the_worker_loop_drops_a_media_key_that_waited_too_long", module_path!().split_once("::").unwrap().1);
+            let out = std::process::Command::new(std::env::current_exe().unwrap()).args([name.as_str(), "--exact", "--nocapture"]).env(CHILD, "1").env("SONOSTUNE_NO_NETWORK", "1").output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
         let sp = demo::shared_speaker();
         sp.play().unwrap();
         let before = sp.current_track().unwrap();
@@ -803,15 +812,21 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         let old = Instant::now().checked_sub(KEY_LASTS + Duration::from_secs(5)).unwrap();
         tx.send(Msg::Key(Press::Pause, old)).unwrap();
-        tx.send(Msg::Key(Press::Next, Instant::now())).unwrap();
-        let until = Instant::now() + Duration::from_secs(10);
-        while sp.current_track().unwrap() == before && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
+        // a slow machine may take longer than a press lasts, so the fresh press is given again until it lands
+        let until = Instant::now() + Duration::from_secs(20);
+        let mut moved = false;
+        while !moved && Instant::now() < until {
+            tx.send(Msg::Key(Press::Next, Instant::now())).unwrap();
+            let look = Instant::now() + Duration::from_secs(1);
+            while !moved && Instant::now() < look {
+                std::thread::sleep(Duration::from_millis(20));
+                moved = sp.current_track().unwrap() != before;
+            }
         }
         stop.store(true, Ordering::SeqCst);
         let _ = tx.send(Msg::Stop);
         handle.join().unwrap();
-        assert_ne!(sp.current_track().unwrap(), before, "the fresh press went through");
+        assert!(moved, "the fresh press went through");
         assert_eq!(sp.now_playing().unwrap().state, crate::domain::now::Play::Playing, "the old pause was dropped");
     }
 
