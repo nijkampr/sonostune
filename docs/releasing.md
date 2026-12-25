@@ -6,6 +6,10 @@ How a release is made. `AGENTS.md` keeps the changelog rule; read this when you 
 
 Pushing a tag `vX.Y.Z` (matching `version` in `Cargo.toml`) makes `.github/workflows/release.yml` build a universal Mac app, a Windows zip and a Linux tarball and publish the release. The notes are the `## X.Y.Z` section of `CHANGELOG.md`; the workflow fails if the tag and `Cargo.toml` disagree or the section is empty. The Mac app is ad-hoc signed only; the README tells users how to open it.
 
+## The Android APK
+
+A release also makes a signed Android APK once `android/signing-certificate.txt` holds a certificate fingerprint. While it says `not set yet`, the release is the three downloads as before and the log says there is no APK. The key, the GitHub environment and the order of the jobs are in [android-release.md](android-release.md).
+
 ## Steps
 
 To release:
