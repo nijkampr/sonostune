@@ -1557,6 +1557,14 @@ move-timed-out = De verplaatsing lukte niet op tijd, dus sonostune heeft de kame
 move-quiet = { $room } is stil en speelt nu alleen.
 move-quiet-maybe = { $room } hoort stil te zijn en speelt nu alleen. Speelt hij nog, druk daar dan op pauze.
 move-done-with = { $rooms } speelt nog samen met { $other }.
+# { $room } is a room name. Said when the person stopped the move before anything was changed.
+move-stopped-nothing = Je stopte de verplaatsing voordat er iets veranderde. De muziek speelt nog in { $room }.
+# { $room } and { $other } are room names. Said when the person stopped the move and both rooms were put back.
+move-stopped-back = Je stopte de verplaatsing. De muziek speelt nog in { $room } en { $other } staat weer zoals hij stond.
+# Used as the reason in a sentence like "Couldn't move the music to Kitchen (you stopped it)".
+move-stop-why = je hebt het gestopt
+# Said after a move that finished although the person pressed stop: the music was already on its way.
+move-stop-too-late = Je stopte het toen de muziek al onderweg was, dus de verplaatsing is afgemaakt.
 
 # Putting a group back after a measurement (src/app/regroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 regroup-cant-say = Kon niet nagaan hoe { $room } is gegroepeerd, dus we kunnen de groep daarna niet terugzetten. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
@@ -4226,6 +4234,16 @@ cli-announce-stopping = Stoppen en alles terugzetten. Een moment.
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-announce-quitting = Meteen stoppen. Staat de speaker niet zoals hij was, voer dan uit: { $command }
+
+cli-move-stopping = Stoppen. Is de muziek al onderweg, dan wordt de verplaatsing eerst afgemaakt. Een moment.
+
+# Ctrl-C is a key combination: keep it.
+cli-move-waiting = De kamers worden nog teruggezet. Druk nog een keer op Ctrl-C om te stoppen zonder terugzetten.
+
+cli-move-quitting = Meteen stoppen. De verplaatsing kan half af zijn, dus controleer beide kamers in de Sonos-app.
+
+# { $why } is the reason from the computer.
+cli-move-no-ctrlc = Kon Ctrl-C niet instellen, dus de verplaatsing kon niet beloven de kamers terug te zetten en is niet gestart ({ $why }). Probeer het opnieuw, of gebruik het venster.
 
 cli-announce-stopped = Eerder gestopt. Alles is teruggezet.
 

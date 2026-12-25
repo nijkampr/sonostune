@@ -129,7 +129,22 @@ pub(super) fn move_music_to(room: Option<&str>, to: &str, anyway: bool, json: bo
         return Ok(msg!("cli-nothing-changed"));
     }
     let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address).map_err(|_| msg!("cli-cant-see-rooms"))?;
-    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to, &FileStore::open(), anyway || !found.is_empty())
+    // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): the move stops between its steps and puts both rooms back, or
+    // finishes when the hand-over is already sent. Without a handler they would end the program halfway. A later press quits at once.
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping => eprintln!("\n{}", msg!("cli-move-stopping")),
+        Signal::Waiting => eprintln!("\n{}", msg!("cli-move-waiting")),
+        Signal::Quit => {
+            eprintln!("\n{}", msg!("cli-move-quitting"));
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("cli-move-no-ctrlc", why = e.to_string()).into());
+    }
+    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to, &FileStore::open(), anyway || !found.is_empty(), &stop)
 }
 
 /// The speaker of another room, for what a room that plays together with it shows and does.

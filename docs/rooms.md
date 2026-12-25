@@ -86,6 +86,16 @@ We say no, and change nothing, when:
 - Kitchen gets its old volume back only when it is out of the group again, and two layout readings in a row say so. Until then it stays turned down, and the message says "Kitchen was turned down so it can't be louder than" this room.
 - Rooms that played together with this room keep playing, now with Kitchen.
 
+**Ctrl-C, a closed terminal or a closed window.** `sonostune move` stops between its steps. Ctrl-C (and a closed terminal or a stop from the system) is read like this:
+
+- **Before anything changed:** nothing is changed, and the message says so.
+- **After Kitchen was turned down or joined, before the hand-over is sent:** both rooms are put back (Kitchen's volume, its group, and the shuffle, repeat and crossfade of the queue) and the message says "You stopped the move." If the put-back fails, the message says to look at Kitchen first, then this room.
+- **After the hand-over is sent:** it is too late to take back, so the move is finished. It takes a moment, and the message says what happened as usual, plus that you stopped it too late. Either way you end with the music in one room, never half in each.
+
+The first press does this. The put-back is never cut short. A second press says it is still putting back. A third quits at once, and then the rooms may be half done: look at both in the Sonos app. In the window, closing it in the middle of a move works the same way: the window waits until the move is stopped and put back, or finished, and then closes (Cmd-Q waits up to 40 seconds). On a phone, leaving the app does the same.
+
+If the shuffle, repeat or crossfade of the room that got the music can't be written back after a move, the message says so (the same message as when the speaker says no).
+
 Not tested on a real speaker yet: the speaker's own hand-over of the lead.
 
 ## The line-in

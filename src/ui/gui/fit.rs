@@ -5685,6 +5685,24 @@ mod desk {
         });
     }
 
+    /// A window closed in the middle of a move of the music waits for it: the move is told to stop (put back, or finished once the
+    /// hand-over is sent) and the window closes when it is over, not before.
+    #[test]
+    fn closing_the_window_in_the_middle_of_a_move_stops_it_and_waits_for_it() {
+        in_a_copy_of_the_program("desk::closing_the_window_in_the_middle_of_a_move_stops_it_and_waits_for_it", || {
+            let ctx = egui::Context::default();
+            let mut app = super::super::App::for_test(super::super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+            let s = session_of(&mut app);
+            assert!(!s.close_requested(&ctx), "nothing moves: the window just closes");
+            let move_running = s.pretend_move();
+            assert!(s.close_requested(&ctx), "a move runs: the window stays open");
+            assert!(s.move_stop_raised() && s.waiting_to_close(), "the move was told to stop");
+            assert!(s.close_requested(&ctx), "asked again while it is not over: still waiting (and the question about closing anyway)");
+            drop(move_running);
+            assert!(!s.close_requested(&ctx), "the move is over: the window can close");
+        });
+    }
+
     /// The room menu's Pause everywhere and Resume send the worker their command (a speaker that is not the demo).
     #[test]
     fn the_room_menu_pauses_and_resumes_everywhere() {
