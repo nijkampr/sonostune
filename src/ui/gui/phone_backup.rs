@@ -200,7 +200,10 @@ mod tests {
     #[test]
     fn every_look_fits_every_phone_in_english_and_dutch_at_the_largest_text() {
         let long = "x ".repeat(300);
+        // what a scene from a file does is a long line: wrapped, never cut off
+        let scenes = "  Scenes: add 1, replace 1\n      New here: Evening with a long name of forty characters.: Living room at 100, Kitchen at 100, Bedroom at 100 and Study at 100 play together. Sound profile: a profile with a long name. Favourite: A favourite whose title is very long indeed.\n      You have now: Dinner: Living room at 20.\n      Replaced by the one in the backup: Dinner: Living room at 100 and Kitchen at 100 play together. Favourite: Loud Radio.\n      Left as they are: Quiet, Garden";
         let looks: Vec<(&str, View)> = vec![
+            ("ask scenes", View::Ask { text: scenes, can_apply: true, why: None }),
             ("idle", idle()),
             ("idle held", View::Idle { save: false, open: false, why: Some("Nothing was put back. Automatic profiles are on, or still putting the sound back.") }),
             ("working", View::Working("Putting the backup back. Please wait, it takes a few seconds.")),

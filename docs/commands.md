@@ -73,7 +73,7 @@ sonostune remove evening      remove a profile you saved (asks first; --yes for 
 sonostune export evening      the profile as a short text to send to someone (--qr also draws a code for a phone)
 sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change (or the last scene)
-sonostune backup              save every room, profile, alarm, pin and rule in one file (see Safety)
+sonostune backup              save every room, profile, alarm, pin, rule and scene in one file (see Safety)
 sonostune restore             put that file back, after showing what would change
 ```
 

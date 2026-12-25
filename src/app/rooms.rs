@@ -1,13 +1,16 @@
 //! Pinning rooms, and the order they are shown in (the list, the window's picker).
 
 use super::coded::{Code, Coded};
-use super::ports::{Speaker, Store};
+use super::ports::{locked_change, Speaker, Store};
 use super::connect::several_called;
 use crate::domain::player::{find_room, Found};
 use crate::domain::battery::Reading;
 use crate::domain::{rooms, Player};
 use crate::i18n::{list_comma, msg};
 use crate::R;
+
+/// The name of the lock that keeps two programs from changing the pinned rooms at the same moment (also taken by a restore).
+pub(crate) const PINS: &str = "pins";
 
 /// A room as it is listed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,14 +70,16 @@ pub fn pin(store: &dyn Store, found: &[Player], wanted: &str) -> R<String> {
     if !rooms::can_pin(&room.room) {
         return Err(msg!("rooms-cant-pin-address", address = room.address.as_str()).into());
     }
-    let pins = store.load_pins()?;
-    match rooms::with_pin(&pins, &room.room) {
-        None => Ok(msg!("rooms-already-pinned", room = room.room.as_str())),
-        Some(list) => {
-            store.save_pins(&list)?;
-            Ok(msg!("rooms-pinned", room = room.room.as_str()))
+    locked_change(store, PINS, || {
+        let pins = store.load_pins()?;
+        match rooms::with_pin(&pins, &room.room) {
+            None => Ok(msg!("rooms-already-pinned", room = room.room.as_str())),
+            Some(list) => {
+                store.save_pins(&list)?;
+                Ok(msg!("rooms-pinned", room = room.room.as_str()))
+            }
         }
-    }
+    })
 }
 
 /// Take a room off the pinned list. It works for a room that is switched off too, so only the name is needed.
@@ -83,33 +88,37 @@ pub fn unpin(store: &dyn Store, wanted: &str) -> R<String> {
     if w.is_empty() {
         return Err(msg!("rooms-unpin-which").into());
     }
-    let pins = store.load_pins()?;
-    let Some(list) = rooms::without_pin(&pins, w) else {
-        return Err(if pins.is_empty() {
-            msg!("rooms-not-pinned-none", wanted = w)
-        } else {
-            msg!("rooms-not-pinned", wanted = w, pins = list_comma(&pins))
-        }
-        .into());
-    };
-    let name = pins.iter().find(|p| rooms::is_pinned(std::slice::from_ref(*p), w)).cloned().unwrap_or_else(|| w.to_string());
-    store.save_pins(&list)?;
-    Ok(msg!("rooms-unpinned", room = name))
+    locked_change(store, PINS, || {
+        let pins = store.load_pins()?;
+        let Some(list) = rooms::without_pin(&pins, w) else {
+            return Err(if pins.is_empty() {
+                msg!("rooms-not-pinned-none", wanted = w)
+            } else {
+                msg!("rooms-not-pinned", wanted = w, pins = list_comma(&pins))
+            }
+            .into());
+        };
+        let name = pins.iter().find(|p| rooms::is_pinned(std::slice::from_ref(*p), w)).cloned().unwrap_or_else(|| w.to_string());
+        store.save_pins(&list)?;
+        Ok(msg!("rooms-unpinned", room = name))
+    })
 }
 
 /// The window's pin button: pin the room, or unpin it when it was pinned. Says whether it is pinned now.
 pub fn toggle(store: &dyn Store, room: &Player) -> R<bool> {
-    let pins = store.load_pins()?;
-    match rooms::without_pin(&pins, &room.room) {
-        Some(list) => store.save_pins(&list).map(|_| false),
-        None => {
-            if !rooms::can_pin(&room.room) {
-                return Err(msg!("rooms-cant-pin").into());
+    locked_change(store, PINS, || {
+        let pins = store.load_pins()?;
+        match rooms::without_pin(&pins, &room.room) {
+            Some(list) => store.save_pins(&list).map(|_| false),
+            None => {
+                if !rooms::can_pin(&room.room) {
+                    return Err(msg!("rooms-cant-pin").into());
+                }
+                store.save_pins(&rooms::with_pin(&pins, &room.room).unwrap_or(pins))?;
+                Ok(true)
             }
-            store.save_pins(&rooms::with_pin(&pins, &room.room).unwrap_or(pins))?;
-            Ok(true)
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -128,6 +137,50 @@ mod tests {
 
     fn names(v: &[Listed]) -> Vec<(&str, bool)> {
         v.iter().map(|l| (l.player.room.as_str(), l.pinned)).collect()
+    }
+
+    /// Runs `change` while another program holds the pins lock and makes its own change (saves `theirs`) under it:
+    /// a change that does not wait for the lock reads the old list and writes over that change.
+    fn changed_while_another_program_works(store: &MemStore, theirs: &[&str], change: impl FnOnce() + Send) {
+        let held = match store.lock_raw(PINS).unwrap() {
+            crate::app::ports::LockOutcome::Got(lock) => lock,
+            _ => panic!("the lock should be free"),
+        };
+        std::thread::scope(|s| {
+            let ours = s.spawn(change);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            store.save_pins(&theirs.iter().map(|t| t.to_string()).collect::<Vec<_>>()).unwrap();
+            drop(held);
+            ours.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn a_pin_changed_by_another_program_between_the_read_and_the_write_is_not_lost() {
+        let all = house();
+        let (store, den) = (MemStore::default(), p("Den", "RINCON_D"));
+        changed_while_another_program_works(&store, &["Kitchen"], || {
+            assert!(pin(&store, &all, "Den").unwrap().contains("Den"));
+        });
+        assert_eq!(store.load_pins().unwrap(), ["Kitchen", "Den"]);
+        changed_while_another_program_works(&store, &["Kitchen", "Den", "Bedroom"], || {
+            unpin(&store, "Den").unwrap();
+        });
+        assert_eq!(store.load_pins().unwrap(), ["Kitchen", "Bedroom"]);
+        changed_while_another_program_works(&store, &["Kitchen"], || {
+            assert!(toggle(&store, &den).unwrap());
+        });
+        assert_eq!(store.load_pins().unwrap(), ["Kitchen", "Den"]);
+    }
+
+    #[test]
+    fn a_pin_that_cannot_get_the_lock_changes_nothing_and_says_so() {
+        let store = MemStore::default();
+        store.fail_locks.store(true, Ordering::SeqCst);
+        assert!(pin(&store, &house(), "Den").is_err());
+        assert!(unpin(&store, "Den").is_err());
+        assert!(toggle(&store, &p("Den", "RINCON_D")).is_err());
+        assert!(store.load_pins().unwrap().is_empty());
     }
 
     #[test]

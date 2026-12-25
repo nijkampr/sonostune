@@ -134,7 +134,7 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Profile(ProfileCmd::Blind { setting, values, rounds, keep }) => {
             blind_cmd(room, &store, &setting, &values, rounds, keep, false)?;
         }
-        Cmd::Profile(ProfileCmd::Backup { file }) => println!("{}", back_up(room, file, &store)?),
+        Cmd::Profile(ProfileCmd::Backup { file }) => println!("{}", back_up(room, file)?),
         Cmd::Profile(ProfileCmd::Restore { file, yes }) => println!("{}", restore(room, file, yes, false)?),
 
         #[cfg(feature = "measure")]

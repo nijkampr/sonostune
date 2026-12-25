@@ -177,7 +177,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     // the other room gets this room's volume, but never more than its own ceiling: a ceiling only lowers
     let level = ceiling::capped(volume, ceiling::of(&ceilings, &to.uuid));
 
-    let mut undo = Undo { sp, me, to: &to, was_with_us, restore_volume: None, wait, joined: false, handed: false, armed: true, modes: None, modes_lost: false };
+    let mut undo = Undo { sp, store, seen: ceiling::of(&ceilings, &to.uuid), me, to: &to, was_with_us, restore_volume: None, wait, joined: false, handed: false, armed: true, modes: None, modes_lost: false };
     let fail = |undo: &mut Undo, why: String| -> Box<dyn std::error::Error + Send + Sync> {
         if undo.put_back() {
             let said = msg!("move-failed-back", other = theirs.as_str(), why = why);
@@ -317,6 +317,9 @@ fn leads_others(sp: &dyn Speaker, rooms: &[Player], to: &Player, not: &str) -> R
 /// (a panic is a way out as well).
 struct Undo<'a> {
     sp: &'a dyn Speaker,
+    /// Where the ceilings are kept, and the ceiling of the other room as it was when the move began.
+    store: &'a dyn Store,
+    seen: Option<i64>,
     me: &'a Player,
     to: &'a Player,
     was_with_us: bool,
@@ -356,6 +359,8 @@ impl Undo<'_> {
             out = left.is_ok();
         }
         if let Some(v) = self.restore_volume {
+            // never above the ceiling as it stands now (a file that can't be read keeps the one seen at the start)
+            let v = ceiling::capped(v, super::ceiling::standing_or(self.store, &self.to.uuid, self.seen));
             // only when the leave or hand-back worked and the layout shows it: a room that plays the music keeps the lower volume
             if out && self.shows_alone() && self.sp.set_room_volume(self.to, v).is_ok() {
                 self.restore_volume = None;
@@ -439,7 +444,9 @@ mod tests {
 
     /// An undo for the other room (Kitchen) that was lowered from `restore`, in the state a test puts it in.
     fn undo_for<'a>(sp: &'a FakeSpeaker, me: &'a Player, to: &'a Player, restore: Option<i64>, joined: bool, handed: bool) -> Undo<'a> {
-        Undo { sp, me, to, was_with_us: false, restore_volume: restore, wait: fast(3), joined, handed, armed: true, modes: None, modes_lost: false }
+        // tests that look at ceilings build their own Undo
+        let store: &'static MemStore = Box::leak(Box::new(MemStore::default()));
+        Undo { sp, store, seen: None, me, to, was_with_us: false, restore_volume: restore, wait: fast(3), joined, handed, armed: true, modes: None, modes_lost: false }
     }
 
     fn go(sp: &FakeSpeaker, to: &str) -> R<String> {
@@ -1195,12 +1202,36 @@ mod tests {
             let (me, k) = (sp.player().clone(), kitchen());
             sp.join_room(&k, ME).unwrap();
             sp.hand_over(&me, "RINCON_K").unwrap();
-            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, restore_volume: (!was_with_us).then_some(10), wait: fast(3), joined: true, handed: true, armed: true, modes: None, modes_lost: false };
+            let mut undo = Undo { sp: &sp, store: &MemStore::default(), seen: None, me: &me, to: &k, was_with_us, restore_volume: (!was_with_us).then_some(10), wait: fast(3), joined: true, handed: true, armed: true, modes: None, modes_lost: false };
             assert!(undo.put_back());
             assert_eq!(lead_of(&sp, ME), ME);
             assert_eq!(lead_of(&sp, "RINCON_K"), if was_with_us { ME.to_string() } else { "RINCON_K".to_string() });
             assert_eq!(sp.volume_of("RINCON_K"), 10);
         }
+    }
+
+    #[test]
+    fn a_room_turned_down_for_a_move_is_put_back_under_a_ceiling_set_since() {
+        // Kitchen was at 10 and is turned down for the move; a ceiling of 6 is set while the move runs
+        let back = |store: &MemStore, seen: Option<i64>| {
+            let sp = house(Source::Queue);
+            let (me, k) = (sp.player().clone(), kitchen());
+            sp.join_room(&k, ME).unwrap();
+            sp.hand_over(&me, "RINCON_K").unwrap();
+            let mut undo = Undo { sp: &sp, store, seen, me: &me, to: &k, was_with_us: false, restore_volume: Some(10), wait: fast(3), joined: true, handed: true, armed: true, modes: None, modes_lost: false };
+            assert!(undo.put_back());
+            sp.volume_of("RINCON_K")
+        };
+        let store = MemStore::default();
+        store.save_ceilings(&[Ceiling { uuid: "RINCON_K".into(), room: "Kitchen".into(), level: 6 }]).unwrap();
+        assert_eq!(back(&store, None), 6);
+        // a ceiling above the old volume changes nothing
+        store.save_ceilings(&[Ceiling { uuid: "RINCON_K".into(), room: "Kitchen".into(), level: 40 }]).unwrap();
+        assert_eq!(back(&store, None), 10);
+        // the file can't be read: it is put back anyway, under the ceiling seen at the start
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(back(&store, Some(8)), 8);
+        assert_eq!(back(&store, None), 10);
     }
 
     #[test]

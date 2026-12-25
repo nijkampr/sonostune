@@ -180,9 +180,9 @@ Where it meets other things:
 
 - **Rules.** A profile that sets a volume is held under the ceiling when it is written, and the volume from before comes back under it too. A rule can set a ceiling of its own, see [Switching profiles by itself](#switching-profiles-by-itself). The lower of the two counts.
 - **New alarms.** An alarm made in a room with a ceiling gets at most that volume, and we say so. Alarms made in the Sonos app are not changed: if one rings above the ceiling it is turned down within a moment while sonostune runs.
-- **Moving the music.** The room that gets the music gets this room's volume, but never more than its own ceiling.
-- **Measuring.** A measurement plays at 5 to 40 and would raise a quiet room, so a room whose ceiling is under that is refused before any noise, with the command to turn the ceiling off.
-- **`say` and `play`** play at the volume the room has, which the ceiling already holds down. They don't change the volume.
+- **Moving the music.** The room that gets the music gets this room's volume, but never more than its own ceiling. If the move fails and the other room's volume is put back, that holds under the ceiling too.
+- **Measuring.** A measurement plays at 5 to 40 and would raise a quiet room, so a room whose ceiling is under that is refused before any noise, with the command to turn the ceiling off. A ceiling you lower while a measurement runs holds the volume that is put back at the end.
+- **`say` and `play`** play at the volume the room has, which the ceiling already holds down. They don't change the volume, and an announcement that raised or lowered it puts it back under the ceiling as it is at the end.
 
 `--json` gives `{"ceilings": [{"room": "Kids", "volume": 25}]}` for `sonostune ceiling`, and refuses `ceiling watch`.
 
@@ -210,7 +210,7 @@ sonostune fade in 10m            start quiet and get louder over 10 minutes, up 
 sonostune fade in 10m --to 25    the same, up to volume 25
 ```
 
-The length is written like the sleep timer: 10m, 1h, 1h30m, or 90 for minutes, from 1 minute to 3 hours. A fade in is for starting quietly: it sets the volume to 0, starts the music if it is stopped, and climbs to the volume you asked for, never past it. If music is already playing, a fade in climbs from the volume it has now, and only when you ask for a louder one with `--to`. Music that plays at that volume or louder is refused, with what to do. A fade never goes above the room's volume ceiling (see `sonostune ceiling`), also when it puts the volume back. A speaker that holds the volume below the one you asked for (a volume limit) ends the fade where it can.
+The length is written like the sleep timer: 10m, 1h, 1h30m, or 90 for minutes, from 1 minute to 3 hours. A fade in is for starting quietly: it sets the volume to 0, starts the music if it is stopped, and climbs to the volume you asked for, never past it. If music is already playing, a fade in climbs from the volume it has now, and only when you ask for a louder one with `--to`. Music that plays at that volume or louder is refused, with what to do. A fade never goes above the room's volume ceiling (see `sonostune ceiling`), also when it puts the volume back. A ceiling you set or lower while the fade runs counts from the next step. A speaker that holds the volume below the one you asked for (a volume limit) ends the fade where it can.
 
 The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **fade...** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
 

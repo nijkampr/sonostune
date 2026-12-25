@@ -408,7 +408,7 @@ pub(super) enum ProfileCmd {
         #[arg(long)]
         keep: bool,
     },
-    /// Save what sonostune can read of every room (sound settings, groups), your profiles, alarms, pinned rooms and automatic rules in one text file. Trueplay tuning can't be written back, so it is not in it
+    /// Save what sonostune can read of every room (sound settings, groups), your profiles, alarms, pinned rooms, automatic rules and scenes in one text file. Trueplay tuning can't be written back, so it is not in it
     Backup {
         /// Where to save it. Nothing is replaced: a name that is taken is refused (default: sonostune-backup.txt)
         file: Option<PathBuf>,

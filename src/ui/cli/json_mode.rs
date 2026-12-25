@@ -202,7 +202,7 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Profile(ProfileCmd::Undo) => json::ok(&undo_cmd(room, &store)?),
         // asks its questions on stderr and reads the answers from stdin, so the one line on stdout is the result
         Cmd::Profile(ProfileCmd::Blind { setting, values, rounds, keep }) => json::blind(&blind_cmd(room, &store, &setting, &values, rounds, keep, true)?),
-        Cmd::Profile(ProfileCmd::Backup { file }) => json::ok(&back_up(room, file, &store)?),
+        Cmd::Profile(ProfileCmd::Backup { file }) => json::ok(&back_up(room, file)?),
         Cmd::Profile(ProfileCmd::Restore { file, yes }) => json::ok(&restore(room, file, yes, true)?),
 
         #[cfg(feature = "measure")]
