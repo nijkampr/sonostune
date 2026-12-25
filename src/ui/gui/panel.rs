@@ -1216,6 +1216,9 @@ static LEFT_RUNS: std::sync::Mutex<Vec<Ending>> = std::sync::Mutex::new(Vec::new
 /// before it is over.
 static LEFT_MOVES: std::sync::Mutex<Vec<Busy>> = std::sync::Mutex::new(Vec::new());
 
+/// The work of scenes of rooms we left that is not over (their count of work). Ended ones are forgotten.
+static LEFT_SCENES: std::sync::Mutex<Vec<Arc<AtomicUsize>>> = std::sync::Mutex::new(Vec::new());
+
 /// What a command on other rooms said when it failed after its window was gone (the person chose another room): the next room shows it in its
 /// status line. It is the failure's own text, never a notice from the speaker.
 static LEFT_SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -1223,6 +1226,11 @@ static LEFT_SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new
 /// The failures nobody was there to hear, taken for the next room's status line.
 pub fn take_left_said() -> Vec<String> {
     std::mem::take(&mut *LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Keep a sentence for the next room's status line: something that failed after its room was left.
+pub(super) fn keep_left_said(text: String) {
+    LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()).push(text);
 }
 
 /// The same, to show without taking (the window that waits to close has no room to put them in).
@@ -1236,7 +1244,7 @@ pub fn left_said() -> Vec<String> {
 fn say_to_window(tx: &Sender<Result<String, String>>, said: Result<String, String>, rooms_work: Option<&str>) {
     if let Err(std::sync::mpsc::SendError(Err(failed))) = tx.send(said) {
         if let Some(room) = rooms_work {
-            LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()).push(msg!("window-left-said", room = clean_text(room), said = failed));
+            keep_left_said(msg!("window-left-said", room = clean_text(room), said = failed));
         }
     }
 }
@@ -1256,13 +1264,21 @@ fn waiting_for(measuring: bool, restoring: bool, rooms: bool) -> Waiting {
 
 /// What to check by hand when a room we left still runs something.
 pub fn left_waiting() -> Waiting {
-    waiting_for(false, false, left_moves_pending())
+    waiting_for(false, false, left_moves_pending() || left_scenes_pending())
 }
 
 /// Is a move of a room we left still running? Ended ones are forgotten.
 fn left_moves_pending() -> bool {
     LEFT_MOVES.lock().is_ok_and(|mut l| {
         l.retain(|b| b.moving());
+        !l.is_empty()
+    })
+}
+
+/// Is a scene of a room we left still changing rooms?
+fn left_scenes_pending() -> bool {
+    LEFT_SCENES.lock().is_ok_and(|mut l| {
+        l.retain(|n| n.load(Ordering::SeqCst) > 0);
         !l.is_empty()
     })
 }
@@ -1356,6 +1372,9 @@ impl Drop for Session {
         // a scene that runs is let finish too, and the way out of the program waits for it
         if let Some(scene) = self.scenes.hand_over() {
             finish_in_background(scene);
+            if let Ok(mut left) = LEFT_SCENES.lock() {
+                left.push(self.scenes.busy_count());
+            }
         }
         if let (true, Ok(mut moves)) = (self.busy.moving(), LEFT_MOVES.lock()) {
             moves.push(self.busy.clone());
@@ -7341,6 +7360,21 @@ mod tests {
         assert!(worker.join().unwrap(), "and the move was told to stop");
     }
 
+    /// A grouping is not a move of the music, and closing the window still waits for it.
+    #[test]
+    fn closing_the_window_while_a_grouping_runs_waits_for_it() {
+        let _turn = endings_turn();
+        let (mut session, _rx, _idle) = session_without_a_worker();
+        let ctx = egui::Context::default();
+        assert!(!session.close_requested(&ctx), "nothing runs: the window just closes");
+        assert!(session.dispatch(Cmd::Group("RINCON_K".into())).is_none());
+        assert!(session.close_requested(&ctx), "a grouping runs: the window stays open");
+        assert!(session.close_requested(&ctx), "asked again while it is not over: still waiting");
+        assert_eq!(session.waits_for(), Waiting::Rooms);
+        drop(session.busy.move_done());
+        assert!(!session.close_requested(&ctx), "the grouping is over: the window can close");
+    }
+
     #[test]
     fn a_worker_that_ends_leaves_no_move_to_wait_for() {
         let _turn = endings_turn();
@@ -7373,8 +7407,10 @@ mod tests {
         let running = session.scenes.pretend_work();
         drop(session);
         assert!(last_loop_pending(), "the window still knows that a scene is changing rooms");
+        assert_eq!(left_waiting(), Waiting::Rooms, "and the question about closing anyway says to check the rooms, not the sound");
         drop(running);
         assert!(all_back_within(Duration::from_secs(10)), "over: nothing to wait for");
+        assert_eq!(left_waiting(), Waiting::Sound);
     }
 
     /// Takes a command of a room we left out of the process-wide list again, also when the test that put it there panics halfway.
@@ -7495,7 +7531,7 @@ mod tests {
         say_to_window(&tx, Err("not ours".into()), None);
         assert!(left_said().is_empty(), "a success says nothing to nobody, and a failure of something else is not kept");
         say_to_window(&tx, Err("Look at these rooms".into()), Some("Kitchen"));
-        assert_eq!(left_said(), ["About Kitchen, the room you left: Look at these rooms"], "seen without being taken");
+        assert_eq!(left_said(), ["Earlier in Kitchen: Look at these rooms"], "seen without being taken");
         assert_eq!(take_left_said().len(), 1);
         assert!(take_left_said().is_empty(), "said once");
     }
@@ -7545,7 +7581,7 @@ mod tests {
         assert!(over_within(&busy.0, Duration::from_secs(20)));
         let said = take_left_said();
         assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].starts_with(&format!("About {room}, the room you left: ")) && said[0].len() > 60, "{said:?}");
+        assert!(said[0].starts_with(&format!("Earlier in {room}: ")) && said[0].len() > 60, "{said:?}");
     }
 
     #[test]

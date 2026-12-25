@@ -7,6 +7,7 @@
 
 use super::control;
 use super::ports::{Speaker, Store};
+use super::favourites::Agreed;
 use super::scene::{self, Keep, Open, Report, Voice};
 use crate::i18n::{list_and, msg};
 
@@ -69,9 +70,14 @@ impl Question {
         !self.tv_rooms.is_empty() || self.tv_lead.is_some()
     }
 
-    /// The run may replace the queue.
+    /// The run may replace the queue, and this many songs were named.
     fn agreed(&self) -> bool {
         self.replaces.is_some()
+    }
+
+    /// The yes to the queue, with the number of songs it was given for.
+    fn songs(&self) -> Agreed {
+        self.replaces.as_ref().map_or(Agreed::No, |(_, _, n)| Agreed::Songs(*n))
     }
 
     /// Is everything `now` asks about in this question? A yes is for the rooms, the music and the queue that were named, and for nothing else.
@@ -131,7 +137,7 @@ pub fn run(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, answer: 
             Err(text) => return Went::Stopped(text),
         }
     }
-    let (anyway, agreed) = answer.map_or((false, false), |q| (q.anyway(), q.agreed()));
+    let (anyway, agreed) = answer.map_or((false, Agreed::No), |q| (q.anyway(), q.songs()));
     let still_yes = |plan: &scene::Plan| match (question_of(plan), answer) {
         (Some(now), Some(said)) => said.covers(&now),
         // without an answer the run itself stops at the TV and leaves the queue alone
@@ -391,6 +397,34 @@ mod tests {
         let d = done(h.run(Some(&q)));
         assert!(d.ok, "{}", d.text);
         assert_ne!(h.sp.queue_size().unwrap(), 3, "the queue was replaced after the yes");
+    }
+
+    /// Songs come into the queue after the yes, while the rooms are set: the queue is counted again before it is emptied, and left alone. The
+    /// rooms stay as the scene made them, the answer says what was and was not done, and Undo takes the rooms back.
+    #[test]
+    fn songs_added_after_the_yes_leave_the_queue_alone_and_say_what_was_done() {
+        let h = House::new();
+        h.dinner(Some("Playlist"));
+        h.sp.put_library(crate::app::favourites::FAVOURITES, vec![playlist()]);
+        h.sp.add_item_to_queue(&crate::domain::Media { uri: "x-file-cifs://a".into(), meta: String::new() }).unwrap();
+        let q = h.check().unwrap().expect("a question");
+        let (sp, added) = (Arc::downgrade(&h.sp), std::sync::atomic::AtomicBool::new(false));
+        h.sp.after_step(move |step| {
+            if step == "volume" && !added.swap(true, Ordering::SeqCst) {
+                for _ in 0..2 {
+                    sp.upgrade().unwrap().add_item_to_queue(&crate::domain::Media { uri: "x-file-cifs://b".into(), meta: String::new() }).unwrap();
+                }
+            }
+        });
+        let d = done(h.run(Some(&q)));
+        assert!(!d.ok, "{}", d.text);
+        assert_eq!(h.sp.queue_size().unwrap(), 3, "the queue was not emptied");
+        assert_eq!(h.volumes(), (20, 25), "the rest of the scene was done");
+        assert!(d.text.contains("Playlist") && d.text.contains("3 songs") && d.text.contains("Kitchen"), "{}", d.text);
+        assert!(!d.text.contains("sonostune "), "no command to type: {}", d.text);
+        assert!(d.undoable, "Undo still works");
+        assert!(h.undo().ok);
+        assert_eq!(h.volumes(), (10, 15));
     }
 
     #[test]

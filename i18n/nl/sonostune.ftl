@@ -171,7 +171,9 @@ window-check-sound = Controleer het volume, de bas, de hoge tonen en de andere g
 window-check-restoring = Controleer de geluidsinstellingen, groepen en wekkers van je kamers in de Sonos-app, want er werd een back-up teruggezet.
 window-check-rooms = Controleer in de Sonos-app welke kamers samen spelen en wat elke kamer speelt. Controleer ook het volume.
 # A command on other rooms failed after the person chose another room. { $room } is the room it was given in. { $said } is whole sentences saying what went wrong.
-window-left-said = Over { $room }, de kamer die je verliet: { $said }
+window-left-said = Eerder in { $room }: { $said }
+# Window: the same for a scene. { $room } is a room name. { $scene } is the name of a scene. { $said } is what it said.
+window-left-said-scene = Eerder in { $room }, scene { $scene }: { $said }
 window-quit-title = de speaker is nog niet terug
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = Toch sluiten? { $check }
@@ -6901,6 +6903,15 @@ window-scene-changed = De scene veranderde terwijl hij zich klaarmaakte. Er is n
 # Window: the favourite was not started because it would replace the queue. { $title } is the title of a favourite. { $room } is a room name.
 window-scene-queue-asks = { $title } is niet gestart. Het zou de nummers in de wachtrij van { $room } vervangen. Voer de scene opnieuw uit en zeg ja om dat toe te staan.
 
+# Window: the favourite was not started because the queue changed after the yes. { $title } is the title of a favourite. { $room } is a room name. { $count } is how many songs the queue holds now. The rest of the scene was done.
+window-scene-queue-changed = { $count ->
+    [one] { $title } is niet gestart. De wachtrij van { $room } is veranderd nadat je ja zei en bevat nu { $count } nummer, dus er is niets weggehaald. De rest van de scene is klaar. Voer de scene opnieuw uit om er opnieuw naar te worden gevraagd.
+   *[other] { $title } is niet gestart. De wachtrij van { $room } is veranderd nadat je ja zei en bevat nu { $count } nummers, dus er is niets weggehaald. De rest van de scene is klaar. Voer de scene opnieuw uit om er opnieuw naar te worden gevraagd.
+  }
+
+# Window: said to the next room when a scene, or a save that would replace one, needed a yes and the page was gone. Nothing was changed.
+window-scene-not-run = Het is niet uitgevoerd. Er was eerst een ja nodig en niemand kon dat geven. Er is niets veranderd.
+
 # Window: taking a scene back, a volume could not be put back. { $room } is a room name. { $level } is the volume it should have. { $why } is the reason.
 window-scene-undo-failed-volume = Het volume van { $room } kon niet worden teruggezet ({ $why }). Gebruik Ongedaan maken om deze kamer opnieuw te proberen, of zet het volume zelf op { $level }.
 
@@ -6914,7 +6925,7 @@ window-scene-undo-failed-group = { $room } kon niet terug in zijn groep worden g
 window-scenes-newer = Je scenes zijn bewaard door een nieuwere versie van deze app, dus ze blijven zoals ze zijn. Werk de app bij om ze te gebruiken.
 
 # Window: the list of scenes can't be read.
-window-scenes-damaged = Je scenes kunnen niet worden gelezen, dus er worden er geen getoond en er wordt niets overheen bewaard. De pagina Scenes in de handleiding zegt hoe je de lijst herstelt of verwijdert.
+window-scenes-damaged = Je scenes kunnen niet worden gelezen, dus er worden er geen getoond en er wordt niets overheen bewaard. Hoe je de lijst herstelt of verwijdert, staat op https://github.com/nijkampr/sonostune/blob/main/docs/scenes.md#your-files
 
 # Window: part of the question before a scene runs. { $count } is how many rooms. { $rooms } is a list of room names.
 window-scene-ask-tv = { $count ->

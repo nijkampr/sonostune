@@ -172,7 +172,9 @@ window-check-sound = xx: Check the volume, bass, treble and the other sound sett
 window-check-restoring = xx: Check the sound settings, groups and alarms of your rooms in the Sonos app, because a backup was being put back.
 window-check-rooms = xx: Check in the Sonos app which rooms play together and what each room plays. Check the volume too.
 # A command on other rooms failed after the person chose another room. { $room } is the room it was given in. { $said } is whole sentences saying what went wrong.
-window-left-said = xx: About { $room }, the room you left: { $said }
+window-left-said = xx: Earlier in { $room }: { $said }
+# Window: the same for a scene. { $room } is a room name. { $scene } is the name of a scene. { $said } is what it said.
+window-left-said-scene = xx: Earlier in { $room }, scene { $scene }: { $said }
 window-quit-title = xx: the speaker isn't back yet
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = xx: Close anyway? { $check }
@@ -6822,6 +6824,15 @@ window-scene-changed = xx: The scene changed while it was getting ready. Nothing
 # Window: the favourite was not started because it would replace the queue. { $title } is the title of a favourite. { $room } is a room name.
 window-scene-queue-asks = xx: { $title } was not started. It would replace the songs in the queue of { $room }. Run the scene again and say yes to allow that.
 
+# Window: the favourite was not started because the queue changed after the yes. { $title } is the title of a favourite. { $room } is a room name. { $count } is how many songs the queue holds now. The rest of the scene was done.
+window-scene-queue-changed = { $count ->
+    [one] xx: { $title } was not started. The queue of { $room } changed after you said yes and holds { $count } song now, so nothing was removed. The rest of the scene is done. Run the scene again to be asked about it.
+   *[other] xx: { $title } was not started. The queue of { $room } changed after you said yes and holds { $count } songs now, so nothing was removed. The rest of the scene is done. Run the scene again to be asked about it.
+  }
+
+# Window: said to the next room when a scene, or a save that would replace one, needed a yes and the page was gone. Nothing was changed.
+window-scene-not-run = xx: It was not done. A yes was needed first and nobody was there to give it. Nothing was changed.
+
 # Window: taking a scene back, a volume could not be put back. { $room } is a room name. { $level } is the volume it should have. { $why } is the reason.
 window-scene-undo-failed-volume = xx: Couldn't put the volume of { $room } back ({ $why }). Use Undo to try this room again, or set the volume to { $level } yourself.
 
@@ -6835,7 +6846,7 @@ window-scene-undo-failed-group = xx: Couldn't put { $room } back in its group ({
 window-scenes-newer = xx: Your scenes were saved by a newer version of this app, so they are left as they are. Update the app to use them.
 
 # Window: the list of scenes can't be read.
-window-scenes-damaged = xx: Your scenes can't be read, so none are shown and nothing is saved over them. The Scenes page of the manual says how to fix or remove the list.
+window-scenes-damaged = xx: Your scenes can't be read, so none are shown and nothing is saved over them. How to fix or remove the list is on https://github.com/nijkampr/sonostune/blob/main/docs/scenes.md#your-files
 
 # Window: part of the question before a scene runs. { $count } is how many rooms. { $rooms } is a list of room names.
 window-scene-ask-tv = { $count ->

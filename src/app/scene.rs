@@ -18,7 +18,7 @@
 
 use super::coded::{code_of, Code, Coded, Worded};
 use super::control;
-use super::favourites::{self, Started};
+use super::favourites::{self, Agreed, Started};
 use super::grouping::names;
 use super::ports::{locked_change, LockOutcome, QueueSpeaker, Speaker, Store};
 use super::retry::retry;
@@ -854,7 +854,7 @@ fn hold(store: &dyn Store, rooms: &[(String, String)]) -> R<Vec<Box<dyn Send>>> 
 }
 
 /// Make the plan happen. `agreed` says the person allows a favourite that replaces the queue. The rooms are held by the caller.
-fn execute(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Report {
+fn execute(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: Agreed) -> Report {
     let mut r = Report { name: plan.scene.name.clone(), ..Report::default() };
     // the way back is kept first: when it can't be kept, nothing is changed
     let kept = locked_change(store, UNDO, || {
@@ -911,7 +911,7 @@ fn execute(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
 }
 
 /// The steps of a run, in order. `did` and `changed` say what really happened.
-fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, back: &str, r: &mut Report, did: &mut Step, changed: &mut bool) {
+fn apply(sp: &dyn Speaker, plan: &Plan, agreed: Agreed, back: &str, r: &mut Report, did: &mut Step, changed: &mut bool) {
     let lead = plan.lead().player.clone();
     let at = |did: &mut Step, uuid: &str| did.rooms.iter().position(|b| b.uuid == uuid);
     // 1. the volumes, before anything can play
@@ -1083,21 +1083,25 @@ fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, back: &str, r: &mut Report
             r.not_done.push(not_tried(&["music"], format!("{} {}", msg!("scene-why-group"), way_back(*changed, back, plan.voice))));
         } else {
             let lead_room = clean_text(&lead.room);
-            match favourites::start(&*plan.members[0].sp, entry, agreed) {
-                Ok(Started::Playing) => {
+            match favourites::start_if(&*plan.members[0].sp, entry, agreed) {
+                Ok(Ok(Started::Playing)) => {
                     r.done.push(msg!("scene-did-started", title = title.as_str(), room = lead_room.as_str()));
                     r.started = Some(title.clone());
                     did.started = Some(title);
                     *changed = true;
                 }
-                Ok(Started::Replaces(_)) => r.asks = Some(if plan.voice == Voice::Window { msg!("window-scene-queue-asks", title = title.as_str(), room = lead_room.as_str()) } else { msg!("scene-queue-asks", title = title.as_str(), room = lead_room.as_str(), flag = "--yes") }),
+                // songs came into the queue after the yes: it is left alone. The rest of the run is done and stays, and Undo takes it back
+                Ok(Err(now)) => r.asks = Some(msg!("window-scene-queue-changed", title = title.as_str(), room = lead_room.as_str(), count = (now.tracks as i64))),
+                Ok(Ok(Started::Replaces(_))) => r.asks = Some(if plan.voice == Voice::Window { msg!("window-scene-queue-asks", title = title.as_str(), room = lead_room.as_str()) } else { msg!("scene-queue-asks", title = title.as_str(), room = lead_room.as_str(), flag = "--yes") }),
                 Err(e) => r.failed.push(msg!("scene-failed-start", title = title.as_str(), room = lead_room.as_str(), why = e.to_string())),
             }
         }
     }
 }
 
-/// Run a scene: hold the rooms, the plan, then the steps. An error is a plan that does not hold (nothing changed); a report that is not
+/// Run a scene: hold the rooms, the plan, then the steps. `agreed` is a yes typed with the command (`--yes`): it is a yes to replacing
+/// the queue whatever it holds, since no number was shown with it and nothing here can know what the person had in mind. The window
+/// asks with the number and says yes to that number only (`run_if`). An error is a plan that does not hold (nothing changed); a report that is not
 /// `ok` says what was done and what was not.
 pub fn run_named(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyway: bool, agreed: bool) -> R<Report> {
     run_as(sp, open, store, name, anyway, agreed, Voice::Command)
@@ -1105,7 +1109,7 @@ pub fn run_named(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, an
 
 /// The same, with the words of `voice`.
 pub fn run_as(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyway: bool, agreed: bool, voice: Voice) -> R<Report> {
-    match run_if(sp, open, store, name, (anyway, agreed), voice, &|_| true)? {
+    match run_if(sp, open, store, name, (anyway, agreed.into()), voice, &|_| true)? {
         Ok(report) => Ok(report),
         Err(_) => Err(failed(msg!("scene-changed"))),
     }
@@ -1113,7 +1117,7 @@ pub fn run_as(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anywa
 
 /// The same, when `may` says yes to the plan. It is asked with the rooms held and nothing changed yet, so what it sees is what is done.
 /// When it says no the plan comes back and nothing was changed.
-pub fn run_if(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, (anyway, agreed): (bool, bool), voice: Voice, may: &dyn Fn(&Plan) -> bool) -> R<Result<Report, Box<Plan>>> {
+pub fn run_if(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, (anyway, agreed): (bool, Agreed), voice: Voice, may: &dyn Fn(&Plan) -> bool) -> R<Result<Report, Box<Plan>>> {
     let rooms: Vec<(String, String)> = get(store, name)?.rooms.iter().map(|r| (r.uuid.clone(), clean_text(&r.room))).collect();
     let _held = hold(store, &rooms)?;
     // the plan is read with the rooms held: what it sees is what the steps act on, and no undo can use up a step in between
@@ -1955,6 +1959,22 @@ mod tests {
         assert!(!said.contains("Nothing needed to change"), "{said}");
         assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
         assert_eq!(h.lead_of(&h.l), "RINCON_L");
+    }
+
+    /// `--yes` names no number, so it is a yes to the queue as it is when the favourite starts (the window's yes is to a number).
+    #[test]
+    fn a_yes_typed_with_the_command_replaces_the_queue_whatever_it_holds_by_then() {
+        let h = House::new();
+        h.dinner(None, Some("Playlist"));
+        playlist(&h);
+        let sp = Arc::downgrade(&h.sp);
+        h.sp.after_step(move |step| {
+            if step == "volume" {
+                sp.upgrade().unwrap().add_item_to_queue(&crate::domain::Media { uri: "x-file-cifs://b".into(), meta: String::new() }).unwrap();
+            }
+        });
+        let r = run_named(&h.sp, &h.open(), &h.store, "Dinner", false, true).unwrap();
+        assert!(r.ok() && r.started.is_some(), "{}", r.text());
     }
 
     #[test]
