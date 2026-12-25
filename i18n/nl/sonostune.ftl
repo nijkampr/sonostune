@@ -3482,6 +3482,60 @@ playback-seeked = gesprongen naar { $time } op { $room }
 # { $said } is a short answer without a full stop. { $room } is a room name.
 playback-with-leader = { $said }. { $room } speelt er samen mee.
 
+# { $room } is a room name.
+playmode-shuffle-on = shuffle staat aan in { $room }
+
+# { $room } is a room name.
+playmode-shuffle-off = shuffle staat uit in { $room }
+
+# { $repeat } is a key the program picks: off, all or one. Keep the keys and translate only the text after them. { $room } is a room name.
+playmode-repeat = { $repeat ->
+    [off] herhalen staat uit
+    [all] herhalen staat aan voor de hele wachtrij
+   *[one] herhalen staat aan voor hetzelfde nummer
+  } in { $room }
+
+# { $room } is a room name.
+playmode-crossfade-on = crossfade staat aan in { $room }
+
+# { $room } is a room name.
+playmode-crossfade-off = crossfade staat uit in { $room }
+
+# { $source } is a key the program picks: tv, line-in, radio, file, stream or spotify. Keep the keys and translate only the text after them.
+playmode-not-here = { $source ->
+    [tv] De tv-ingang
+    [line-in] De line-in
+    [radio] Radio
+    [file] Een bestand van deze computer
+    [stream] Een internetstream
+   *[spotify] Spotify
+  } heeft geen wachtrij, dus ook geen shuffle, herhalen of crossfade. Start iets uit de wachtrij (een afspeellijst of een album) en probeer het dan opnieuw.
+
+# { $command } is a command to type. Keep it exactly as it is.
+playmode-no-queue = Er staat niets in de wachtrij om te shufflen of te herhalen. Zet eerst nummers in de wachtrij (met { $command } zie je die) en probeer het dan opnieuw.
+
+playmode-following = Deze kamer speelt wat een andere kamer speelt, en die kamer antwoordt niet. Kijk of die aanstaat en op je netwerk zit, en probeer het dan opnieuw.
+
+# { $word } is the speaker's own name for its play mode. Keep it exactly as it is.
+playmode-odd = De speaker staat in een afspeelstand die sonostune niet kent ({ $word }), dus shuffle en herhalen blijven zoals ze zijn. Verander ze in de Sonos-app.
+
+playmode-refused = De speaker zei nee. Shuffle, herhalen en crossfade werken alleen terwijl de eigen wachtrij van de speaker speelt. Start een afspeellijst of een album uit de wachtrij en probeer het dan opnieuw.
+
+playmode-stuck = De speaker zei ja, maar er veranderde niets. Kijk in de Sonos-app en probeer het dan opnieuw.
+
+# { $word } is wat na het commando is getypt, { $command } is het commando om opnieuw te typen. Laat { $command } zoals het is.
+playmode-bad-switch = "{ $word }" is niet te lezen. Typ on of off, bijvoorbeeld: { $command } on
+# { $word } is wat na het commando is getypt, { $command } is het commando om opnieuw te typen. Laat { $command } zoals het is.
+playmode-bad-repeat = "{ $word }" is niet te lezen. Typ off, all of one, bijvoorbeeld: { $command } all
+
+# { $room } is een kamernaam.
+playmode-not-back = { $room } speelt weer de wachtrij, maar shuffle, herhalen of crossfade staan misschien niet meer zoals ze waren. Controleer ze en zet ze opnieuw.
+
+# Said after a move that failed or was not confirmed, when the play modes could not be put back or checked.
+playmode-move-check = Shuffle, herhalen of crossfade is tijdens het verplaatsen misschien veranderd. Kijk ze na zodra je weet welke kamer de muziek heeft en de kamers goed staan, en zet terug wat niet klopt.
+
+playmode-recover-check = Shuffle, herhalen en crossfade staan misschien anders dan voorheen. Controleer ze en zet ze opnieuw.
+
 events-closed = gesloten tijdens het aanmelden
 
 events-no-id = de speaker gaf geen aanmeldings-id
@@ -5876,6 +5930,37 @@ mute-failed-off = Het geluid weer aanzetten lukte niet ({ $why }). Controleer of
 window-unmute-name = Zet het geluid weer aan
 # The same, for a room that plays in a group: the button turns the sound on in every room of the group.
 window-unmute-name-group = Zet het geluid weer aan in alle kamers van de groep
+
+# --- shuffle, repeat, crossfade and mute in the player
+# The name of the shuffle button in the player.
+window-shuffle = shuffle
+# The tip on the shuffle button, which a screen reader also says. { $state } is a key the program picks: is-on or is-off. Keep the keys.
+window-shuffle-tip = { $state ->
+    [is-on] Shuffle staat aan. Druk om het uit te zetten.
+   *[is-off] Shuffle staat uit. Druk om het aan te zetten.
+  }
+# The name of the repeat button in the player.
+window-repeat = herhalen
+# The tip on the repeat button, which a screen reader also says. { $repeat } is a key the program picks: off, all or one. Keep the keys.
+window-repeat-tip = { $repeat ->
+    [off] Herhalen staat uit. Druk om de hele wachtrij te herhalen.
+    [all] Herhalen staat aan voor de hele wachtrij. Druk om dit nummer te herhalen.
+   *[one] Herhalen staat aan voor dit nummer. Druk om herhalen uit te zetten.
+  }
+# The tip on a shuffle or repeat button that can't be pressed, because the speaker is in a play mode sonostune does not know.
+window-modes-odd = De speaker staat in een afspeelstand die sonostune met rust laat. Verander shuffle en herhalen in de Sonos-app.
+# The name of the crossfade switch above the queue.
+window-crossfade = crossfade
+# The tip on the crossfade switch.
+window-crossfade-tip = Laat een nummer overlopen in het volgende.
+# The name a screen reader says for the button next to the volume that turns the sound off.
+window-mute-name = Zet het geluid uit
+# The same, for a room that plays in a group: the button turns the sound off in every room of the group.
+window-mute-name-group = Zet het geluid uit in alle kamers van de groep
+# The name a screen reader says for the same button while the room is muted: it says where things are and what a press does.
+window-mute-button-on = Het geluid staat uit. Druk om het aan te zetten.
+# The same, for a room that plays in a group.
+window-mute-button-on-group = Het geluid staat uit in alle kamers van de groep. Druk om het aan te zetten.
 
 # --- the menu after a long press in a text box on a phone
 window-text-cut = Knippen

@@ -232,6 +232,9 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Playback(PlaybackCmd::Resume { .. }) => json::ok(&act(room, Action::Resume)?),
         Cmd::Playback(PlaybackCmd::Next) => json::ok(&act(room, Action::Next)?),
         Cmd::Playback(PlaybackCmd::Previous) => json::ok(&act(room, Action::Previous)?),
+        Cmd::Playback(PlaybackCmd::Shuffle { value }) => json::playmode(&playmode_cmd(room, Mode3::Shuffle, value.as_deref())?),
+        Cmd::Playback(PlaybackCmd::Repeat { value }) => json::playmode(&playmode_cmd(room, Mode3::Repeat, value.as_deref())?),
+        Cmd::Playback(PlaybackCmd::Crossfade { value }) => json::playmode(&playmode_cmd(room, Mode3::Crossfade, value.as_deref())?),
         Cmd::Playback(PlaybackCmd::Seek { time }) => json::ok(&act(room, Action::Seek(seek_time(&time)?))?),
 
         Cmd::Playback(PlaybackCmd::Group { other_room }) => {

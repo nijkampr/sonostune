@@ -30,6 +30,7 @@ pub mod hold;
 pub mod now;
 pub mod paused;
 pub mod player;
+pub mod playmode;
 pub mod playqueue;
 pub mod profile;
 pub mod qr;

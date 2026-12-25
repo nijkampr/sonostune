@@ -278,6 +278,8 @@ pub struct DemoSpeaker {
     scene: Arc<Mutex<Option<Scene>>>,
     sleep: Arc<Mutex<Option<Duration>>>,
     alarms: Arc<Mutex<Vec<Alarm>>>,
+    /// Shuffle, repeat and crossfade of its queue.
+    modes: Arc<Mutex<crate::domain::playmode::Modes>>,
 }
 
 impl Default for DemoSpeaker {
@@ -288,7 +290,7 @@ impl Default for DemoSpeaker {
 
 impl DemoSpeaker {
     pub fn new() -> Self {
-        DemoSpeaker { player: player(), state: Arc::new(Mutex::new(start_state())), playing: Arc::new(Mutex::new(Playing::new())), scene: Arc::new(Mutex::new(None)), sleep: Arc::new(Mutex::new(None)), alarms: Arc::new(Mutex::new(Vec::new())) }
+        DemoSpeaker { player: player(), state: Arc::new(Mutex::new(start_state())), playing: Arc::new(Mutex::new(Playing::new())), scene: Arc::new(Mutex::new(None)), sleep: Arc::new(Mutex::new(None)), alarms: Arc::new(Mutex::new(Vec::new())), modes: Arc::new(Mutex::new(start_modes())) }
     }
 
     /// The demo, already in `scene`.
@@ -336,6 +338,12 @@ impl DemoSpeaker {
             *s -= Duration::from_secs(seconds);
         }
     }
+}
+
+/// The demo's queue goes round again and fades one song into the next, so the player has something to show.
+fn start_modes() -> crate::domain::playmode::Modes {
+    use crate::domain::playmode::{Mode, Modes, Repeat};
+    Modes { mode: Mode::Known { shuffle: false, repeat: Repeat::All }, crossfade: true }
 }
 
 fn no(text: String) -> Box<dyn std::error::Error + Send + Sync> {
@@ -524,6 +532,22 @@ impl Speaker for DemoSpeaker {
         Err(no(msg!("demo-one-room")))
     }
     fn leave(&self) -> R<()> {
+        Ok(())
+    }
+    fn play_modes(&self) -> R<crate::domain::playmode::Modes> {
+        if self.playing().tv || self.scene.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            return Err(no(crate::i18n::msg!("playmode-refused")));
+        }
+        Ok(self.modes.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+    fn set_play_mode(&self, mode: &crate::domain::playmode::Mode) -> R<()> {
+        self.play_modes()?;
+        self.modes.lock().unwrap_or_else(|e| e.into_inner()).mode = mode.clone();
+        Ok(())
+    }
+    fn set_crossfade(&self, on: bool) -> R<()> {
+        self.play_modes()?;
+        self.modes.lock().unwrap_or_else(|e| e.into_inner()).crossfade = on;
         Ok(())
     }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> {
@@ -956,6 +980,20 @@ mod tests {
     fn the_dutch_demo_room_is_called_demokamer() {
         crate::i18n::tests::in_language("nl", || assert_eq!(player().room, "Demokamer"));
         crate::i18n::tests::in_language("en", || assert_eq!(player().room, "Demo room"));
+    }
+
+    #[test]
+    fn the_demo_queue_has_modes_that_change_one_at_a_time_and_the_tv_has_none() {
+        use crate::domain::playmode::{Mode, Repeat};
+        let sp = DemoSpeaker::new();
+        let was = sp.play_modes().unwrap();
+        assert_eq!((was.mode.shuffle(), was.mode.repeat(), was.crossfade), (Some(false), Some(Repeat::All), true));
+        sp.set_play_mode(&Mode::Known { shuffle: true, repeat: Repeat::All }).unwrap();
+        sp.set_crossfade(false).unwrap();
+        let now = sp.play_modes().unwrap();
+        assert_eq!((now.mode.shuffle(), now.crossfade), (Some(true), false));
+        assert!(DemoSpeaker::showing(Scene::TvOn).play_modes().is_err());
+        assert!(DemoSpeaker::showing(Scene::RadioAlone).set_crossfade(true).is_err());
     }
 
     use super::*;

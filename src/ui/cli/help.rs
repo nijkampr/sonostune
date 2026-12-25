@@ -11,7 +11,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
     ("Sound", &["volume", "mute", "unmute", "bass", "treble", "sub", "surround", "height", "surrounds", "music-mode", "music-surround", "delay", "crossover", "loudness", "night", "speech", "light", "lock", "trueplay", "tv-volume"]),
     ("Profiles", &["film", "music", "late", "party", "profile", "save", "profiles", "remove", "export", "import", "undo", "backup", "restore"]),
     ("Measure", &["measure", "seats", "sub-helper", "compare", "suggest", "blind", "spectrum"]),
-    ("Play", &["now", "pause", "resume", "next", "previous", "seek", "play", "tv", "line-in", "say", "announce", "serve", "queue", "favourites", "playlists", "library", "history"]),
+    ("Play", &["now", "pause", "resume", "next", "previous", "seek", "shuffle", "repeat", "crossfade", "play", "tv", "line-in", "say", "announce", "serve", "queue", "favourites", "playlists", "library", "history"]),
     ("Rooms", &["status", "rooms", "use", "pin", "unpin", "group", "ungroup", "scene", "move", "tuning", "watch", "events"]),
     ("Rules and timers", &["auto", "alarm", "sleep", "fade", "ceiling", "service"]),
     ("Help", &["check", "recover", "paths", "window", "tray", "completions", "version", "help"]),

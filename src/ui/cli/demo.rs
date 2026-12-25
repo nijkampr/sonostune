@@ -217,6 +217,20 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!("{said}");
             }
         }
+        Cmd::Playback(PlaybackCmd::Shuffle { ref value }) | Cmd::Playback(PlaybackCmd::Repeat { ref value }) | Cmd::Playback(PlaybackCmd::Crossfade { ref value }) => {
+            let which = match &cmd {
+                Cmd::Playback(PlaybackCmd::Shuffle { .. }) => Mode3::Shuffle,
+                Cmd::Playback(PlaybackCmd::Repeat { .. }) => Mode3::Repeat,
+                _ => Mode3::Crossfade,
+            };
+            let change = value.as_deref().map(|v| playmode_change(which, Some(v))).transpose()?;
+            let done = playmode_on(sp, which, change, &Vec::new, &|_| Box::new(DemoSpeaker::new()))?;
+            if json {
+                say_line(&mark_json(&json::playmode(&done)));
+            } else {
+                println!("{}", done.said);
+            }
+        }
         #[cfg(feature = "measure")]
         Cmd::Measure(MeasureCmd::Measure { setting, values, .. }) => {
             use crate::domain::Change;
