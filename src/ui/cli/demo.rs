@@ -15,8 +15,7 @@ impl World {
     pub fn new() -> World {
         let w = World { sp: DemoSpeaker::new(), store: MemoryStore::new() };
         // one scene to try: every run of the demo starts again from this
-        let me = crate::adapters::demo::player();
-        let evening = crate::domain::scene::Scene { name: "Evening".into(), rooms: vec![crate::domain::scene::SceneRoom { uuid: me.uuid, room: me.room, volume: Some(20) }], profile: Some("Music".into()), favourite: None };
+        let evening = crate::adapters::demo::evening();
         let _ = w.store.save_scenes(&[evening]);
         w
     }

@@ -43,6 +43,12 @@ pub struct Question {
 }
 
 impl Question {
+    /// A question with what it is about: the rooms that show the TV, the room and favourite when the favourite replaces the TV, and the
+    /// room, favourite and number of songs when the favourite replaces the queue. Only `check` makes the ones a run needs.
+    pub fn new(tv_rooms: Vec<String>, tv_lead: Option<(String, String)>, replaces: Option<(String, String, usize)>) -> Question {
+        Question { tv_rooms, tv_lead, replaces }
+    }
+
     /// What would happen, in whole sentences.
     pub fn text(&self) -> String {
         let mut parts = Vec::new();
@@ -106,8 +112,16 @@ fn done_of(r: Report) -> Done {
 }
 
 /// Run the scene. With `answer` (the question the person said yes to) the rooms that show the TV may be taken and the queue may
-/// be replaced; without it neither is. A run that finds out only now that a yes is needed asks and changes nothing.
+/// be replaced; without it neither is. Without `answer` the scene is looked at first: when a yes is needed, nothing is done and the question comes back.
 pub fn run(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, answer: Option<&Question>) -> Went {
+    // without a yes to go on: look first, so that nothing is done before a question that is needed
+    if answer.is_none() {
+        match check(sp, open, store, name) {
+            Ok(Some(q)) => return Went::Ask(q),
+            Ok(None) => {}
+            Err(text) => return Went::Stopped(text),
+        }
+    }
     let (anyway, agreed) = answer.map_or((false, false), |q| (q.anyway(), q.agreed()));
     match scene::run_as(sp, open, store, name, anyway, agreed, Voice::Window) {
         Ok(report) => Went::Done(done_of(report)),
@@ -154,6 +168,21 @@ pub fn save(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, keep: &
     match scene::save_in(sp, open, store, name, keep, Voice::Window) {
         Ok(said) => Saved::Said(said),
         Err(e) => Saved::Stopped(control::window_text(&*e)),
+    }
+}
+
+/// What the form that saves a scene can offer: the profiles there are, and the speaker's favourites by title (their place in the
+/// list is the number `Keep.favourite` takes). A list that can't be read is a sentence, and the form offers no favourite.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    pub profiles: Vec<String>,
+    pub favourites: Result<Vec<String>, String>,
+}
+
+pub fn options(sp: &dyn Speaker, store: &dyn Store) -> Options {
+    Options {
+        profiles: super::complete::profile_names(store),
+        favourites: super::favourites::favourites(sp).map(|all| all.iter().map(|e| crate::domain::now::clean_text(&e.title)).collect()).map_err(|_| msg!("window-scene-favourites-unread")),
     }
 }
 
@@ -500,6 +529,33 @@ mod tests {
         assert!(h.sp.changes().is_empty());
         let text = remove(&h.store, "Dinner").unwrap_err();
         assert!(text.contains("Dinner") && !text.contains("sonostune "), "{text}");
+    }
+
+    #[test]
+    fn the_form_offers_the_profiles_and_the_favourites_by_title() {
+        let h = House::new();
+        h.sp.put_library(crate::app::favourites::FAVOURITES, vec![jazz(), playlist()]);
+        let o = options(&h.sp, &h.store);
+        assert!(o.profiles.iter().any(|p| p == "music"), "{:?}", o.profiles);
+        assert_eq!(o.favourites, Ok(vec!["Jazz".to_string(), "Playlist".to_string()]));
+    }
+
+    #[test]
+    fn favourites_that_cant_be_read_are_a_sentence_and_no_choice() {
+        let h = House::new();
+        h.sp.refuse_library(true);
+        let o = options(&h.sp, &h.store);
+        let Err(text) = o.favourites else { panic!("a sentence expected") };
+        assert!(!text.is_empty() && !text.contains("sonostune "), "{text}");
+    }
+
+    #[test]
+    fn a_favourite_chosen_by_its_number_is_saved_by_its_title() {
+        let h = House::new();
+        h.sp.put_library(crate::app::favourites::FAVOURITES, vec![jazz(), playlist()]);
+        let keep = Keep { favourite: Some("2".into()), ..Keep::default() };
+        assert!(matches!(save(&h.sp, &h.open(), &h.store, "Evening", &keep, false), Saved::Said(_)));
+        assert_eq!(h.store.load_scenes().unwrap()[0].favourite.as_deref(), Some("Playlist"));
     }
 
     // the words

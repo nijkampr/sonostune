@@ -6840,8 +6840,8 @@ window-scene-remove-about = xx: Remove the scene { $name }
 # Window: said while a scene runs. { $name } is the scene's name.
 window-scene-running = xx: Running { $name }
 
-# Window: said while a scene is taken back. { $name } is the scene's name.
-window-scene-undoing = xx: Taking back { $name }
+# Window: said while the last scene is taken back.
+window-scene-undoing = xx: Putting back what the last scene changed
 
 # Window: said while a scene is saved. { $name } is the scene's name.
 window-scene-saving = xx: Saving { $name }
@@ -6849,8 +6849,8 @@ window-scene-saving = xx: Saving { $name }
 # Window: said while a scene is removed. { $name } is the scene's name.
 window-scene-removing = xx: Removing { $name }
 
-# Window: what a screen reader says for the Undo button after a scene. { $name } is the scene's name.
-window-scene-undo-about = xx: Undo the scene { $name }
+# Window: what a screen reader says for the Undo button after a scene.
+window-scene-undo-about = xx: Undo the last scene
 
 # Window: the hover text of Undo after a scene.
 window-scene-undo-tip = xx: Put back the volumes, the sound and the groups from before the scene.
@@ -6923,3 +6923,9 @@ window-scene-save = xx: Save scene
 
 # Window: said when Save scene is pressed with no name.
 window-scene-save-no-name = xx: Give the scene a name first.
+
+# Window: the action that removes a scene from the list.
+window-scene-remove = xx: Remove
+
+# Window: while the favourites for the form are read.
+window-scene-reading-options = xx: reading the favourites

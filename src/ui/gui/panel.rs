@@ -27,6 +27,7 @@ use super::announce::{Announcer, Wait};
 use super::back;
 use super::expert::Extra;
 use super::favourites::Favourites;
+use super::scenes::Scenes;
 use super::history::History;
 use super::music::Music;
 use super::queue::QueuePanel;
@@ -977,6 +978,8 @@ pub struct Session {
     strip: Strip,
     alarms: Alarms,
     favourites: Favourites,
+    /// The scenes on the Rooms page.
+    scenes: Scenes,
     announcer: Announcer,
     history: History,
     music: Music,
@@ -1324,6 +1327,8 @@ impl Session {
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
         let favourites = Favourites::start(ctx, sp.clone());
+        let demo_now = crate::adapters::demo::active();
+        let scenes = Scenes::start(ctx, sp.clone(), store(), if demo_now { Arc::new(|_| Box::new((*crate::adapters::demo::shared_speaker()).clone())) } else { Arc::new(|p| Box::new(UpnpSpeaker::new(p))) }, demo_now);
         let announcer = Announcer::start(ctx, sp.clone());
         let history = History::start(ctx);
         let music = Music::start(ctx, sp.clone());
@@ -1758,6 +1763,7 @@ impl Session {
             strip,
             alarms,
             favourites,
+            scenes,
             announcer,
             history,
             music,
@@ -2156,6 +2162,25 @@ impl Session {
         self.looks = looks.iter().map(|l| l.to_string()).collect();
     }
 
+    /// The scenes on the Rooms page as a look of a picture gives them (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_scenes(&mut self, looks: &[&str]) {
+        let looks: Vec<String> = looks.iter().map(|l| l.to_string()).collect();
+        self.scenes.for_a_picture(&looks);
+    }
+
+    /// Is the list of scenes still being read (tests)?
+    #[cfg(test)]
+    pub(super) fn scenes_reading(&self) -> bool {
+        self.scenes.busy()
+    }
+
+    /// Work on a scene that is not over until the answer is dropped (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_scene_work(&self) -> super::scenes::Ticket {
+        self.scenes.pretend_work()
+    }
+
     /// The text in the name box of Save this sound (tests).
     #[cfg(test)]
     pub(super) fn pretend_name(&mut self, text: &str) {
@@ -2477,7 +2502,7 @@ impl Session {
     /// Is a question or a menu open that Back should close first? The questions the window asks (replace the queue, interrupt another app's
     /// session, close anyway, the restore preview) and a menu that is open (join, move, line-in).
     pub(super) fn question_open(&self, ctx: &egui::Context) -> bool {
-        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || self.builtin_asking.is_open() || self.rule_asking.is_open() || self.alarms.question_open() || self.favourites.question_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
+        self.asking.is_some() || self.session_asking.is_some() || self.restoring.is_some() || self.removing.is_open() || self.builtin_asking.is_open() || self.rule_asking.is_open() || self.alarms.question_open() || self.favourites.question_open() || self.scenes.question_open() || (self.nav.screen() == phone::Screen::Queue && self.queue_panel.row_open()) || (self.quit_asked && (self.closing || self.measuring())) || egui::Popup::is_any_open(ctx)
     }
 
     /// What Back does with an open question: the answer is no, and the person stays on the page. A menu is closed.
@@ -2512,6 +2537,10 @@ impl Session {
             self.favourites.close_question();
             return;
         }
+        if self.scenes.question_open() {
+            self.scenes.close_question();
+            return;
+        }
         // a row of the queue that is open on the phone
         self.queue_panel.close_row();
         self.quit_asked = false;
@@ -2534,7 +2563,7 @@ impl Session {
 
     /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
     fn sound_pending(&self) -> bool {
-        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done()) || self.announcer.running()
+        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done()) || self.announcer.running() || self.scenes.busy()
     }
 
     /// A measurement was told to stop and has not finished putting things back.
@@ -2637,6 +2666,8 @@ impl Session {
         // a soft alarm that is climbing stops too (it stays where it got to)
         self.alarms.end_climb();
         self.announcer.stop_and_wait(auto::PUT_BACK_WAIT);
+        // a scene that runs is let finish: it puts nothing back by itself, and Undo works after it
+        self.scenes.stop_and_wait(auto::PUT_BACK_WAIT);
         #[cfg(feature = "measure")]
         {
             self.room.stop_and_wait(auto::PUT_BACK_WAIT);
@@ -2869,6 +2900,7 @@ impl Session {
         self.queue_panel.for_a_picture(&self.looks);
         self.alarms.for_a_picture(&self.looks);
         self.favourites.for_a_picture(&self.looks);
+        self.scenes.for_a_picture(&self.looks);
         self.music.for_a_picture(&self.looks);
         // a running announcement holds the room's reads, so it starts only once the first read is in
         if self.state.is_some() {
@@ -3202,6 +3234,7 @@ impl Session {
         for m in self.favourites.drain() {
             self.status = Some(Status::action(m));
         }
+        self.scenes.drain();
         for m in self.announcer.drain() {
             self.status = Some(Status::action(m));
         }
@@ -4058,6 +4091,7 @@ impl Session {
             working: rooms_waiting(&self.rooms_working, Instant::now()),
         };
         let reply = pr::show(ui, &model, &mut self.rooms_page.open);
+        self.scenes.ui(ui);
         let to_do = rooms_do(&reply);
         if to_do.look_now {
             self.rooms_page.poll(&ctx, &self.sp, true);

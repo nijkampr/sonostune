@@ -1,0 +1,862 @@
+//! Scenes on the Rooms page (the phone's and the computer's): a list with a Run button each, the question before a run that
+//! needs a yes, Undo after a run, a form that saves the rooms as they play now, and Remove.
+//!
+//! All of it is drawn here and nothing is decided here: `app::scene_window` says what a run needs, what it came to and what a
+//! sentence is. Every call to a speaker and every read or write of the list is on a worker thread of its own, so the window never
+//! waits on it. The window does not close in the middle of a run: `busy` is true from the press until the work is over (however
+//! it ends), and the close waits for it, so no room stays half changed.
+
+use crate::app::ports::{Device, QueueSpeaker, Store};
+use crate::app::scene::Keep;
+use crate::app::scene_window::{self as work, Done, Options, Page, Question, Saved, Went};
+use crate::domain::now::clean_text;
+use crate::domain::Player;
+use crate::i18n::msg;
+use eframe::egui;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::phone_widgets as w;
+use super::profile_remove::Remove;
+use super::theme::{capitalised, line_edit, prose_sized, MUTED, PAPER, WARN};
+
+/// How other rooms are opened: the real speaker of that room, or the made-up one of the demo.
+pub type Opener = Arc<dyn Fn(Player) -> Box<dyn QueueSpeaker> + Send + Sync>;
+
+/// One piece of work that is not over: counted from the press, and over when this is dropped, however the work ends (a panic too).
+pub(super) struct Ticket(Arc<AtomicUsize>);
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+enum Job {
+    Reload,
+    Options,
+    Run(String, Option<Question>),
+    Undo,
+    Save(String, Keep, bool),
+    Remove(String),
+}
+
+enum Said {
+    Page(Page),
+    Options(Options),
+    Went(Went),
+    Undone(Done),
+    Saved(Saved),
+    Removed(Result<String, String>),
+}
+
+/// What the page says it is doing while the worker works.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Work {
+    Run(String),
+    Undo,
+    Save(String),
+    Remove(String),
+}
+
+/// What is asked, while a question is up.
+enum Pending {
+    Run(String, Question),
+    Remove(String),
+    Replace(String, Keep),
+}
+
+/// What the last press came to: lines of words, and whether Undo is offered.
+struct Shown {
+    text: String,
+    ok: bool,
+    undoable: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sound {
+    AsItIs,
+    ThisRoom,
+    Profile,
+}
+
+struct Form {
+    name: String,
+    sound: Sound,
+    profile: usize,
+    /// 0 is no music, then the favourites in the speaker's order.
+    favourite: usize,
+}
+
+pub struct Scenes {
+    job_tx: Sender<(Job, Ticket)>,
+    said_rx: Receiver<Said>,
+    busy: Arc<AtomicUsize>,
+    demo: bool,
+    page: Option<Page>,
+    options: Option<Options>,
+    options_asked: bool,
+    working: Option<Work>,
+    shown: Option<Shown>,
+    form: Form,
+    asking: Remove,
+    pending: Option<Pending>,
+    /// The name and the keep of the Save that is in flight or waits for a yes to replacing.
+    saving: Option<(String, Keep)>,
+    /// The worker is gone and this was said.
+    ended: bool,
+    /// A picture's own list is shown: what the worker reads does not replace it.
+    pictured: bool,
+}
+
+impl Scenes {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>, store: Arc<dyn Store>, open: Opener, demo: bool) -> Scenes {
+        let (job_tx, job_rx) = channel::<(Job, Ticket)>();
+        let (said_tx, said_rx) = channel::<Said>();
+        let busy = Arc::new(AtomicUsize::new(0));
+        let ctx = ctx.clone();
+        if demo && store.load_scenes().map(|l| l.is_empty()).unwrap_or(false) {
+            // the one made-up scene to try; the demo keeps nothing of what a person saves
+            let _ = store.save_scenes(&[crate::adapters::demo::evening()]);
+        }
+        thread::spawn(move || {
+            let open_room = |p: Player| open(p);
+            while let Ok((job, _ticket)) = job_rx.recv() {
+                // a page that is gone does not stop work that was asked for: the loop ends when nobody can ask any more
+                let send = |said: Said| {
+                    let _ = said_tx.send(said);
+                };
+                match job {
+                    Job::Reload => send(Said::Page(work::page(&*store))),
+                    Job::Options => send(Said::Options(work::options(&*sp, &*store))),
+                    Job::Run(name, answer) => send(Said::Went(work::run(&*sp, &open_room, &*store, &name, answer.as_ref()))),
+                    Job::Undo => send(Said::Undone(work::undo(&*sp, &open_room, &*store))),
+                    Job::Save(name, keep, replace) => {
+                        let saved = work::save(&*sp, &open_room, &*store, &name, &keep, replace);
+                        let again = matches!(saved, Saved::Said(_));
+                        send(Said::Saved(saved));
+                        if again {
+                            send(Said::Page(work::page(&*store)));
+                        }
+                    }
+                    Job::Remove(name) => {
+                        let removed = work::remove(&*store, &name);
+                        let again = removed.is_ok();
+                        send(Said::Removed(removed));
+                        if again {
+                            send(Said::Page(work::page(&*store)));
+                        }
+                    }
+                }
+                ctx.request_repaint();
+            }
+        });
+        let scenes = Scenes {
+            job_tx,
+            said_rx,
+            busy,
+            demo,
+            page: None,
+            options: None,
+            options_asked: false,
+            working: None,
+            shown: None,
+            form: Form { name: String::new(), sound: Sound::AsItIs, profile: 0, favourite: 0 },
+            asking: Remove::default(),
+            pending: None,
+            saving: None,
+            ended: false,
+            pictured: false,
+        };
+        scenes.send_quietly(Job::Reload);
+        scenes
+    }
+
+    /// A job that is not something the person pressed: it counts as work, and the page says nothing about it.
+    fn send_quietly(&self, job: Job) {
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        let _ = self.job_tx.send((job, Ticket(self.busy.clone())));
+    }
+
+    fn send(&mut self, job: Job, doing: Work) {
+        self.working = Some(doing);
+        self.shown = None;
+        self.send_quietly(job);
+    }
+
+    /// Work that is not over until the answer is dropped (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_work(&self) -> Ticket {
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        Ticket(self.busy.clone())
+    }
+
+    /// Is something being done to a speaker or to the list? The window does not close until it is over.
+    pub fn busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst) > 0
+    }
+
+    /// Wait until the work is over, or `limit` has passed.
+    pub fn stop_and_wait(&self, limit: Duration) {
+        let until = Instant::now() + limit;
+        while self.busy() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Is the question up? Back closes it (the answer is no).
+    pub fn question_open(&self) -> bool {
+        self.asking.is_open()
+    }
+
+    pub fn close_question(&mut self) {
+        self.asking.close();
+        self.pending = None;
+    }
+
+    /// Take what the worker found.
+    pub fn drain(&mut self) {
+        let (said, gone) = super::take_all(&self.said_rx);
+        for s in said {
+            self.took(s);
+        }
+        if gone && !std::mem::replace(&mut self.ended, true) {
+            self.working = None;
+            self.shown = Some(Shown { text: super::worker_gone(), ok: false, undoable: false });
+        }
+    }
+
+    fn took(&mut self, said: Said) {
+        match said {
+            Said::Page(_) if self.pictured => {}
+            Said::Page(p) => self.page = Some(p),
+            Said::Options(o) => {
+                // the favourite that was picked stays picked only while the list is the same length
+                if self.form.favourite > o.favourites.as_ref().map_or(0, Vec::len) {
+                    self.form.favourite = 0;
+                }
+                self.form.profile = self.form.profile.min(o.profiles.len().saturating_sub(1));
+                self.options = Some(o);
+            }
+            Said::Went(Went::Ask(q)) => {
+                if let Some(Work::Run(name)) = self.working.take() {
+                    let said = q.text();
+                    self.asking.ask_about_with("run", msg!("window-scene-run-title"), &name, move |n| msg!("window-scene-run-question", said = said.as_str(), name = n), egui::Id::NULL.with("scenes-run"), (msg!("window-scene-run-yes"), msg!("window-scene-run-no")));
+                    self.pending = Some(Pending::Run(name, q));
+                }
+            }
+            Said::Went(Went::Done(d)) => {
+                self.working = None;
+                self.shown = Some(Shown { text: d.text, ok: d.ok, undoable: d.undoable });
+            }
+            Said::Went(Went::Stopped(text)) => {
+                self.working = None;
+                self.shown = Some(Shown { text, ok: false, undoable: false });
+            }
+            Said::Undone(d) => {
+                self.working = None;
+                self.shown = Some(Shown { text: d.text, ok: d.ok, undoable: d.undoable });
+            }
+            Said::Saved(Saved::Said(text)) => {
+                self.working = None;
+                self.form.name.clear();
+                self.shown = Some(Shown { text, ok: true, undoable: false });
+            }
+            Said::Saved(Saved::Exists(name)) => {
+                self.working = None;
+                if let Some((_, keep)) = self.saving.clone() {
+                    self.pending = Some(Pending::Replace(name.clone(), keep));
+                }
+                self.asking.ask_about_with("replace", msg!("window-scene-replace-title"), &name, |n| msg!("window-scene-replace-question", name = n), egui::Id::NULL.with("scenes-replace"), (msg!("window-scene-replace-yes"), msg!("window-scene-replace-no")));
+            }
+            Said::Saved(Saved::Stopped(text)) | Said::Removed(Err(text)) => {
+                self.working = None;
+                self.shown = Some(Shown { text, ok: false, undoable: false });
+            }
+            Said::Removed(Ok(text)) => {
+                self.working = None;
+                self.shown = Some(Shown { text, ok: true, undoable: false });
+            }
+        }
+    }
+}
+
+impl Scenes {
+    fn keep_of(&self) -> Keep {
+        let mut keep = Keep::default();
+        match self.form.sound {
+            Sound::AsItIs => {}
+            Sound::ThisRoom => keep.sound = true,
+            Sound::Profile => keep.profile = self.options.as_ref().and_then(|o| o.profiles.get(self.form.profile)).cloned(),
+        }
+        if self.form.favourite > 0 {
+            keep.favourite = Some(self.form.favourite.to_string());
+        }
+        keep
+    }
+
+    /// The demo keeps nothing: a save or a remove says so and goes nowhere.
+    fn refuse_in_demo(&mut self) -> bool {
+        if self.demo {
+            self.shown = Some(Shown { text: msg!("window-scene-demo-no-save"), ok: false, undoable: false });
+        }
+        self.demo
+    }
+
+    /// Run: a press on a scene.
+    pub(super) fn press_run(&mut self, name: &str) {
+        if self.working.is_some() || self.asking.is_open() {
+            return;
+        }
+        self.send(Job::Run(name.to_string(), None), Work::Run(name.to_string()));
+    }
+
+    pub(super) fn press_undo(&mut self) {
+        if self.working.is_some() || self.asking.is_open() {
+            return;
+        }
+        self.send(Job::Undo, Work::Undo);
+    }
+
+    /// Remove asks first.
+    pub(super) fn press_remove(&mut self, name: &str) {
+        if self.working.is_some() || self.asking.is_open() || self.refuse_in_demo() {
+            return;
+        }
+        self.pending = Some(Pending::Remove(name.to_string()));
+        self.asking.ask_about("remove", msg!("window-scene-remove-title"), name, |n| msg!("window-scene-remove-question", name = n), egui::Id::NULL.with("scenes-remove"));
+    }
+
+    pub(super) fn press_save(&mut self) {
+        if self.working.is_some() || self.asking.is_open() || self.refuse_in_demo() {
+            return;
+        }
+        let name = self.form.name.trim().to_string();
+        if name.is_empty() {
+            self.shown = Some(Shown { text: msg!("window-scene-save-no-name"), ok: false, undoable: false });
+            return;
+        }
+        let keep = self.keep_of();
+        self.saving = Some((name.clone(), keep.clone()));
+        self.send(Job::Save(name.clone(), keep, false), Work::Save(name));
+    }
+
+    /// The answer to the question that is up: yes does it, anything else leaves everything as it is.
+    fn answered(&mut self, yes: bool) {
+        match (self.pending.take(), yes) {
+            (Some(Pending::Run(name, q)), true) => self.send(Job::Run(name.clone(), Some(q)), Work::Run(name)),
+            (Some(Pending::Remove(name)), true) => self.send(Job::Remove(name.clone()), Work::Remove(name)),
+            (Some(Pending::Replace(name, keep)), true) => self.send(Job::Save(name.clone(), keep, true), Work::Save(name)),
+            _ => {}
+        }
+    }
+
+    /// The scenes under their heading, on the Rooms page.
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        if !self.options_asked && !self.demo {
+            self.options_asked = true;
+            self.send_quietly(Job::Options);
+        }
+        w::group_label(ui, &msg!("window-scenes-title"));
+        w::note(ui, &msg!("window-scenes-intro"));
+        ui.add_space(6.0);
+        if let Some(doing) = &self.working {
+            let said = match doing {
+                Work::Run(n) => msg!("window-scene-running", name = clean_text(n)),
+                Work::Undo => msg!("window-scene-undoing"),
+                Work::Save(n) => msg!("window-scene-saving", name = clean_text(n)),
+                Work::Remove(n) => msg!("window-scene-removing", name = clean_text(n)),
+            };
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(18.0).color(MUTED));
+                ui.add(egui::Label::new(prose_sized(said, 14.0)).wrap());
+            });
+            ui.add_space(6.0);
+        }
+        let idle = self.working.is_none() && !self.asking.is_open();
+        let mut run = None;
+        let mut remove = None;
+        match &self.page {
+            None => {
+                ui.add(egui::Label::new(prose_sized(msg!("window-scenes-reading"), 12.0).color(MUTED)).wrap());
+            }
+            Some(Page::Damaged(text)) => {
+                ui.add(egui::Label::new(prose_sized(text, 14.0).color(WARN)).wrap());
+            }
+            Some(Page::Scenes(rows)) if rows.is_empty() => {
+                ui.add(egui::Label::new(prose_sized(msg!("window-scenes-none"), 14.0).color(PAPER)).wrap());
+            }
+            Some(Page::Scenes(rows)) => {
+                ui.add_enabled_ui(idle, |ui| {
+                    for row in rows {
+                        let name = clean_text(&row.name);
+                        let about = msg!("window-scene-run-about", name = name.as_str());
+                        if w::name_detail_action(ui, &name, &row.holds, &msg!("window-scene-run"), &about).clicked() {
+                            run = Some(row.name.clone());
+                        }
+                        let about = msg!("window-scene-remove-about", name = name.as_str());
+                        if w::text_action_about(ui, &msg!("window-scene-remove"), &about).clicked() {
+                            remove = Some(row.name.clone());
+                        }
+                    }
+                });
+            }
+        }
+        let mut undo = false;
+        if let Some(shown) = &self.shown {
+            ui.add_space(8.0);
+            for (i, line) in shown.text.lines().enumerate() {
+                let colour = if i == 0 && !shown.ok { WARN } else if i == 0 { PAPER } else { MUTED };
+                ui.add(egui::Label::new(prose_sized(line, if i == 0 { 14.0 } else { 12.0 }).color(colour)).wrap());
+            }
+            if shown.undoable {
+                ui.add_enabled_ui(idle, |ui| {
+                    if w::text_action_about(ui, &capitalised(&msg!("window-undo")), &msg!("window-scene-undo-about")).on_hover_text(msg!("window-scene-undo-tip")).clicked() {
+                        undo = true;
+                    }
+                });
+            }
+        }
+        if !matches!(self.page, Some(Page::Damaged(_))) {
+            self.form_ui(ui, idle);
+        }
+        // the question over the page, one at a time
+        let was_open = self.asking.is_open();
+        match self.asking.dialog(ui.ctx()) {
+            Some(_) => self.answered(true),
+            None if was_open && !self.asking.is_open() => self.answered(false),
+            None => {}
+        }
+        if let Some(name) = run {
+            self.press_run(&name);
+        }
+        if let Some(name) = remove {
+            self.press_remove(&name);
+        }
+        if undo {
+            self.press_undo();
+        }
+    }
+
+    /// The form that saves the rooms as they play now.
+    fn form_ui(&mut self, ui: &mut egui::Ui, idle: bool) {
+        w::group_label(ui, &msg!("window-scene-save-heading"));
+        w::note(ui, &msg!("window-scene-save-note"));
+        ui.add_space(6.0);
+        let mut save = false;
+        ui.add_enabled_ui(idle, |ui| {
+            let hint = msg!("window-scene-name-hint");
+            let width = ui.available_width();
+            let edit = ui.add(line_edit(&mut self.form.name).id_salt("scene-name").hint_text(hint.as_str()).desired_width(width));
+            let name = hint.clone();
+            let enabled = ui.is_enabled();
+            edit.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::TextInput, enabled, &name));
+            let sounds = [msg!("window-scene-sound-as-is"), msg!("window-scene-sound-this-room"), msg!("window-scene-sound-profile")];
+            let at = match self.form.sound {
+                Sound::AsItIs => 0,
+                Sound::ThisRoom => 1,
+                Sound::Profile => 2,
+            };
+            if let Some(i) = w::choices(ui, &msg!("window-scene-sound-label"), &sounds, at) {
+                self.form.sound = [Sound::AsItIs, Sound::ThisRoom, Sound::Profile][i];
+            }
+            if self.form.sound == Sound::Profile {
+                let profiles: Vec<String> = self.options.as_ref().map(|o| o.profiles.iter().map(|p| capitalised(p)).collect()).unwrap_or_default();
+                if let Some(i) = w::choices(ui, &msg!("window-scene-profile-label"), &profiles, self.form.profile) {
+                    self.form.profile = i;
+                }
+            }
+            match self.options.as_ref().map(|o| &o.favourites) {
+                Some(Ok(list)) if !list.is_empty() => {
+                    let mut all = vec![msg!("window-scene-favourite-none")];
+                    all.extend(list.iter().map(|t| clean_text(t)));
+                    if let Some(i) = w::choices(ui, &msg!("window-scene-favourite-label"), &all, self.form.favourite) {
+                        self.form.favourite = i;
+                    }
+                }
+                Some(Err(text)) => w::note(ui, text),
+                _ => {}
+            }
+            ui.add_space(6.0);
+            save = w::button_filled(ui, &msg!("window-scene-save")).clicked();
+        });
+        if save {
+            self.press_save();
+        }
+    }
+}
+
+impl Scenes {
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `scenes` gives the page three scenes (one with a long name and sixteen rooms),
+    /// and with `ran` what a run said (with Undo), `partly` a run that did not finish, `ask` the question before a run, `none` no scene at all
+    /// and `damaged` a list that can't be read.
+    pub fn for_a_picture(&mut self, looks: &[String]) {
+        use crate::domain::scene::{Scene, SceneRoom};
+        let has = |k: &str| looks.iter().any(|l| l == k);
+        if !has("scenes") {
+            return;
+        }
+        let rooms = |n: usize| (1..=n).map(|i| SceneRoom { uuid: format!("RINCON_{i}"), room: format!("Room number {i}"), volume: Some(10 + i as i64) }).collect::<Vec<_>>();
+        let scenes = [
+            Scene { name: "Evening".into(), rooms: rooms(2), profile: Some("Music".into()), favourite: None },
+            Scene { name: "Sunday morning slow songs and long walks".into(), rooms: rooms(16), profile: None, favourite: Some("Jazz".into()) },
+            Scene { name: "Dinner".into(), rooms: rooms(1), profile: None, favourite: None },
+        ];
+        let rows = if has("none") { Vec::new() } else { scenes.iter().map(|s| work::Row { name: s.name.clone(), holds: crate::app::scene::holds(s) }).collect() };
+        self.pictured = true;
+        self.page = Some(if has("damaged") { Page::Damaged(msg!("window-scenes-damaged")) } else { Page::Scenes(rows) });
+        self.options = Some(Options { profiles: vec!["film".into(), "late".into(), "music".into(), "party".into()], favourites: Ok(vec!["Radio 2".into(), "Jazz".into()]) });
+        self.options_asked = true;
+        if has("ran") {
+            self.shown = Some(Shown { text: format!("{}\n  {}\n  {}\n{}", msg!("scene-on", name = "Evening"), msg!("scene-plan-volume", room = "Room number 1", level = 20), msg!("scene-plan-together", lead = "Room number 1"), msg!("window-scene-undo-hint")), ok: true, undoable: true });
+        }
+        if has("partly") {
+            self.shown = Some(Shown { text: format!("{}\n  {}\n  {}", msg!("scene-partly-on", name = "Evening"), msg!("scene-plan-volume", room = "Room number 1", level = 20), msg!("scene-undo-failed-group", room = "Room number 2", why = "no answer", command = "undo")), ok: false, undoable: true });
+        }
+        if has("ask") && !self.asking.is_open() {
+            let q = Question::new(vec!["Room number 1".into(), "Room number 2".into()], None, Some(("Room number 1".into(), "Jazz".into(), 12)));
+            let said = q.text();
+            self.asking.ask_about_with("run", msg!("window-scene-run-title"), "Evening", move |n| msg!("window-scene-run-question", said = said.as_str(), name = n), egui::Id::NULL.with("scenes-run"), (msg!("window-scene-run-yes"), msg!("window-scene-run-no")));
+            self.pending = Some(Pending::Run("Evening".into(), q));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::{FakeSpeaker, MemStore};
+    use crate::app::ports::{Speaker, Store};
+    use crate::domain::scene::{Scene, SceneRoom};
+
+    fn player(room: &str, uuid: &str, n: u8) -> Player {
+        Player { address: format!("192.0.2.{n}"), uuid: uuid.into(), room: room.into() }
+    }
+
+    /// Kitchen (the page's room), Living Room and Office, each alone, at 10, 15 and 30, and a scene "Dinner" for the first two at 20 and 25.
+    struct House {
+        sp: Arc<FakeSpeaker>,
+        living: Arc<FakeSpeaker>,
+        store: Arc<MemStore>,
+        scenes: Scenes,
+    }
+
+    fn house_with(demo: bool, seed: bool) -> House {
+        let (k, l, o) = (player("Kitchen", "RINCON_K", 1), player("Living Room", "RINCON_L", 2), player("Office", "RINCON_O", 3));
+        let sp = Arc::new(FakeSpeaker::with_player(k.clone()));
+        let living = Arc::new(FakeSpeaker::with_player(l.clone()));
+        let office = Arc::new(FakeSpeaker::with_player(o.clone()));
+        sp.plays_session("x-rincon-queue:RINCON_K#0");
+        living.plays_session("x-rincon-queue:RINCON_L#0");
+        office.plays_session("x-rincon-queue:RINCON_O#0");
+        sp.set_layout_rooms(vec![k.clone(), l.clone(), o.clone()]);
+        for (p, v) in [(&k, 10), (&l, 15), (&o, 30)] {
+            sp.set_room_volume(p, v).unwrap();
+        }
+        let store = Arc::new(MemStore::default());
+        if seed {
+            let rooms = vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }, SceneRoom { uuid: "RINCON_L".into(), room: "Living Room".into(), volume: Some(25) }];
+            store.save_scenes(&[Scene { name: "Dinner".into(), rooms, profile: None, favourite: None }]).unwrap();
+        }
+        let (a, b, c) = (sp.clone(), living.clone(), office.clone());
+        let open: Opener = Arc::new(move |p: Player| match p.uuid.as_str() {
+            "RINCON_L" => Box::new(b.clone()) as Box<dyn QueueSpeaker>,
+            "RINCON_O" => Box::new(c.clone()),
+            _ => Box::new(a.clone()),
+        });
+        let scenes = Scenes::start(&egui::Context::default(), sp.clone(), store.clone(), open, demo);
+        House { sp, living, store, scenes }
+    }
+
+    fn house() -> House {
+        house_with(false, true)
+    }
+
+    impl House {
+        /// Take in what the worker says until `until` holds (a failure after five seconds).
+        fn wait(&mut self, what: &str, until: impl Fn(&Scenes) -> bool) {
+            let limit = Instant::now() + Duration::from_secs(5);
+            loop {
+                self.scenes.drain();
+                if until(&self.scenes) {
+                    return;
+                }
+                assert!(Instant::now() < limit, "gave up waiting for {what}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        fn settle(&mut self) {
+            self.wait("the worker to be idle", |s| !s.busy() && s.working.is_none());
+        }
+        fn volumes(&self) -> (i64, i64) {
+            (self.sp.volume_of("RINCON_K"), self.sp.volume_of("RINCON_L"))
+        }
+        fn said(&self) -> String {
+            self.scenes.shown.as_ref().map(|s| s.text.clone()).unwrap_or_default()
+        }
+    }
+
+    // the list
+
+    #[test]
+    fn the_page_reads_the_list_on_the_worker() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        let Some(Page::Scenes(rows)) = &h.scenes.page else { panic!("scenes expected") };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Dinner");
+    }
+
+    #[test]
+    fn a_damaged_list_shows_what_to_do_and_a_save_never_writes_over_it() {
+        let h0 = house_with(false, true);
+        h0.store.fail_scene_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut h = h0;
+        h.scenes.send_quietly(Job::Reload);
+        h.wait("the damaged list", |s| matches!(s.page, Some(Page::Damaged(_))));
+        let Some(Page::Damaged(text)) = &h.scenes.page else { unreachable!() };
+        assert!(!text.contains(".txt") && !text.contains("sonostune "), "{text}");
+        // a save is stopped, and the damaged list is as it was
+        h.scenes.form.name = "Late".into();
+        h.scenes.press_save();
+        h.settle();
+        assert!(!h.scenes.shown.as_ref().unwrap().ok, "{}", h.said());
+        h.store.fail_scene_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(h.store.load_scenes().unwrap().len(), 1, "nothing was written over it");
+    }
+
+    // running
+
+    #[test]
+    fn one_tap_runs_a_scene_and_says_what_was_done_with_undo_offered() {
+        let mut h = house();
+        h.scenes.press_run("Dinner");
+        assert!(h.scenes.busy() && h.scenes.working == Some(Work::Run("Dinner".into())), "the page says it works from the press");
+        h.settle();
+        assert_eq!(h.volumes(), (20, 25));
+        let shown = h.scenes.shown.as_ref().unwrap();
+        assert!(shown.ok && shown.undoable, "{}", shown.text);
+        assert!(!shown.text.contains("sonostune "), "{}", shown.text);
+    }
+
+    #[test]
+    fn while_a_scene_runs_a_second_press_starts_nothing() {
+        let mut h = house();
+        h.scenes.press_run("Dinner");
+        h.scenes.press_run("Dinner");
+        h.scenes.press_undo();
+        h.scenes.press_save();
+        h.settle();
+        assert_eq!(h.volumes(), (20, 25));
+        // one run, so one undo step, and Undo was never sent: the volumes are still the scene's
+        assert!(h.scenes.shown.as_ref().unwrap().undoable);
+    }
+
+    #[test]
+    fn a_scene_that_needs_a_yes_asks_first_and_the_answer_decides() {
+        let mut h = house();
+        h.living.plays_session(&player("Living Room", "RINCON_L", 2).tv_uri());
+        h.scenes.press_run("Dinner");
+        h.wait("the question", |s| s.question_open());
+        assert_eq!(h.volumes(), (10, 15), "nothing changed before the answer");
+        assert!(h.scenes.working.is_none(), "the page waits for the person, not for the worker");
+        // no
+        h.scenes.close_question();
+        h.settle();
+        assert!(!h.scenes.question_open());
+        assert_eq!(h.volumes(), (10, 15));
+        // again, and yes
+        h.scenes.press_run("Dinner");
+        h.wait("the question", |s| s.question_open());
+        h.scenes.asking.close();
+        h.scenes.answered(true);
+        h.settle();
+        assert_eq!(h.volumes(), (20, 25), "after the yes it ran");
+    }
+
+    #[test]
+    fn a_run_that_stops_says_so_and_offers_no_undo() {
+        let mut h = house();
+        h.sp.group_at(&player("Living Room", "RINCON_L", 2), &[(&player("Living Room", "RINCON_L", 2), 15), (&player("Office", "RINCON_O", 3), 30)]);
+        h.sp.set_layout_rooms(vec![player("Kitchen", "RINCON_K", 1), player("Living Room", "RINCON_L", 2), player("Office", "RINCON_O", 3)]);
+        h.scenes.press_run("Dinner");
+        h.settle();
+        let shown = h.scenes.shown.as_ref().unwrap();
+        assert!(!shown.ok && !shown.undoable && shown.text.contains("Office"), "{}", shown.text);
+        assert_eq!(h.volumes(), (10, 15));
+    }
+
+    #[test]
+    fn undo_puts_back_and_then_is_gone() {
+        let mut h = house();
+        h.scenes.press_run("Dinner");
+        h.settle();
+        h.scenes.press_undo();
+        h.settle();
+        assert_eq!(h.volumes(), (10, 15));
+        let shown = h.scenes.shown.as_ref().unwrap();
+        assert!(shown.ok && !shown.undoable, "{}", shown.text);
+    }
+
+    // saving and removing
+
+    #[test]
+    fn save_keeps_the_group_clears_the_name_and_shows_the_scene() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        h.scenes.form.name = "  Late  ".into();
+        h.scenes.press_save();
+        h.settle();
+        assert!(h.scenes.shown.as_ref().unwrap().ok, "{}", h.said());
+        assert!(h.scenes.form.name.is_empty());
+        let names: Vec<String> = h.store.load_scenes().unwrap().into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["Dinner", "Late"]);
+        let Some(Page::Scenes(rows)) = &h.scenes.page else { panic!("scenes expected") };
+        assert_eq!(rows.len(), 2, "the list on the page is read again");
+    }
+
+    #[test]
+    fn a_name_is_needed_and_nothing_is_sent_without_one() {
+        let mut h = house();
+        h.scenes.form.name = "   ".into();
+        h.scenes.press_save();
+        assert!(h.scenes.working.is_none());
+        let shown = h.scenes.shown.as_ref().unwrap();
+        assert!(!shown.ok && !shown.text.is_empty());
+        h.settle();
+        assert_eq!(h.store.load_scenes().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_name_that_is_taken_asks_before_replacing() {
+        let mut h = house();
+        h.scenes.form.name = "dinner".into();
+        h.scenes.press_save();
+        h.wait("the question", |s| s.question_open());
+        assert_eq!(h.store.load_scenes().unwrap()[0].rooms.len(), 2, "the old scene is kept while the question is up");
+        // no: nothing changes
+        h.scenes.close_question();
+        h.settle();
+        assert_eq!(h.store.load_scenes().unwrap()[0].name, "Dinner");
+        // yes: it is replaced by the rooms as they are
+        h.scenes.form.name = "dinner".into();
+        h.scenes.press_save();
+        h.wait("the question", |s| s.question_open());
+        h.scenes.asking.close();
+        h.scenes.answered(true);
+        h.settle();
+        let all = h.store.load_scenes().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].rooms.len(), 1, "Kitchen plays alone now, so the new scene has one room");
+    }
+
+    #[test]
+    fn remove_asks_and_only_a_yes_removes() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        h.scenes.press_remove("Dinner");
+        assert!(h.scenes.question_open());
+        h.scenes.close_question();
+        h.settle();
+        assert_eq!(h.store.load_scenes().unwrap().len(), 1);
+        h.scenes.press_remove("Dinner");
+        h.scenes.asking.close();
+        h.scenes.answered(true);
+        h.settle();
+        assert!(h.store.load_scenes().unwrap().is_empty());
+        let Some(Page::Scenes(rows)) = &h.scenes.page else { panic!("scenes expected") };
+        assert!(rows.is_empty());
+        assert!(h.sp.changes().is_empty(), "no speaker was touched");
+    }
+
+    #[test]
+    fn the_form_keeps_what_it_is_asked_to() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        h.scenes.send_quietly(Job::Options);
+        h.wait("the options", |s| s.options.is_some());
+        h.scenes.form.sound = Sound::ThisRoom;
+        assert!(h.scenes.keep_of().sound);
+        h.scenes.form.sound = Sound::Profile;
+        h.scenes.form.profile = 2;
+        assert_eq!(h.scenes.keep_of().profile.as_deref(), Some("music"));
+        h.scenes.form.sound = Sound::AsItIs;
+        assert!(h.scenes.keep_of().profile.is_none() && !h.scenes.keep_of().sound);
+    }
+
+    // the demo
+
+    #[test]
+    fn the_demo_shows_its_made_up_scene_and_saves_and_removes_nothing() {
+        let store = Arc::new(MemStore::default());
+        let (sp, house) = (Arc::new(FakeSpeaker::new()), ());
+        let _ = house;
+        let open: Opener = Arc::new({
+            let sp = sp.clone();
+            move |_| Box::new(sp.clone())
+        });
+        let mut scenes = Scenes::start(&egui::Context::default(), sp, store.clone(), open, true);
+        let limit = Instant::now() + Duration::from_secs(5);
+        while scenes.page.is_none() && Instant::now() < limit {
+            scenes.drain();
+            thread::sleep(Duration::from_millis(5));
+        }
+        let Some(Page::Scenes(rows)) = &scenes.page else { panic!("scenes expected") };
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Evening"]);
+        scenes.form.name = "Mine".into();
+        scenes.press_save();
+        assert!(!scenes.shown.as_ref().unwrap().ok && scenes.working.is_none(), "refused, and nothing was sent");
+        scenes.press_remove("Evening");
+        assert!(!scenes.question_open(), "no question about something that is not done");
+        assert!(!scenes.shown.as_ref().unwrap().text.contains("sonostune "));
+        assert_eq!(store.load_scenes().unwrap().len(), 1);
+        assert_eq!(store.load_scenes().unwrap()[0].name, "Evening");
+    }
+
+    // closing the window
+
+    #[test]
+    fn a_ticket_ends_the_work_even_when_the_work_panics() {
+        let busy = Arc::new(AtomicUsize::new(1));
+        let ticket = Ticket(busy.clone());
+        let result = thread::spawn(move || {
+            let _t = ticket;
+            panic!("the work went wrong");
+        })
+        .join();
+        assert!(result.is_err());
+        assert_eq!(busy.load(Ordering::SeqCst), 0, "a panic does not leave the window waiting for ever");
+    }
+
+    #[test]
+    fn closing_in_the_middle_of_a_run_waits_for_it_and_leaves_no_room_half_changed() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        h.scenes.press_run("Dinner");
+        // the window is told to close right now: it must wait, and the wait ends with the run over
+        assert!(h.scenes.busy(), "busy from the press, before the worker has begun");
+        h.scenes.stop_and_wait(Duration::from_secs(5));
+        assert!(!h.scenes.busy());
+        assert_eq!(h.volumes(), (20, 25), "all of the rooms, not some");
+        assert!(h.store.load_scene_undo().unwrap().is_some(), "and the way back was kept");
+    }
+
+    #[test]
+    fn a_run_goes_on_when_the_page_is_gone() {
+        let h = house();
+        let busy = h.scenes.busy.clone();
+        let mut scenes = h.scenes;
+        scenes.press_run("Dinner");
+        drop(scenes);
+        let limit = Instant::now() + Duration::from_secs(5);
+        while busy.load(Ordering::SeqCst) > 0 && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(busy.load(Ordering::SeqCst), 0);
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (20, 25));
+        assert!(h.store.load_scene_undo().unwrap().is_some());
+    }
+}

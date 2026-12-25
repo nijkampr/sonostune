@@ -6919,8 +6919,8 @@ window-scene-remove-about = Verwijder de scene { $name }
 # Window: said while a scene runs. { $name } is the scene's name.
 window-scene-running = { $name } wordt uitgevoerd
 
-# Window: said while a scene is taken back. { $name } is the scene's name.
-window-scene-undoing = { $name } wordt teruggedraaid
+# Window: said while the last scene is taken back.
+window-scene-undoing = Wat de laatste scene veranderde wordt teruggezet
 
 # Window: said while a scene is saved. { $name } is the scene's name.
 window-scene-saving = { $name } wordt bewaard
@@ -6928,8 +6928,8 @@ window-scene-saving = { $name } wordt bewaard
 # Window: said while a scene is removed. { $name } is the scene's name.
 window-scene-removing = { $name } wordt verwijderd
 
-# Window: what a screen reader says for the Undo button after a scene. { $name } is the scene's name.
-window-scene-undo-about = Maak de scene { $name } ongedaan
+# Window: what a screen reader says for the Undo button after a scene.
+window-scene-undo-about = Maak de laatste scene ongedaan
 
 # Window: the hover text of Undo after a scene.
 window-scene-undo-tip = Zet de volumes, het geluid en de groepen van vóór de scene terug.
@@ -7002,3 +7002,9 @@ window-scene-save = Scene bewaren
 
 # Window: said when Save scene is pressed with no name.
 window-scene-save-no-name = Geef de scene eerst een naam.
+
+# Window: the action that removes a scene from the list.
+window-scene-remove = Verwijderen
+
+# Window: while the favourites for the form are read.
+window-scene-reading-options = de favorieten worden gelezen
