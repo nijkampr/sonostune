@@ -2700,6 +2700,9 @@ json-refused = --json werkt niet met { $command }.
 # { $command } is the name of a command. Keep it exactly as it is. The commands listed at the end are command names: keep them as they are.
 json-refused-advice = { $command } blijft draaien, stelt vragen of verandert de wachtrij, dus voer het uit zonder --json. Deze commando's werken wel met --json: rooms, status, now, volume en de andere instellingen, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare.
 
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-once-advice = { $command } toont zijn antwoord als tekst en heeft geen JSON-vorm, dus voer het uit zonder --json.
+
 # Said in --json output when the speaker does not report a setting.
 json-speaker-no-say = De speaker zegt het niet.
 
@@ -5900,6 +5903,9 @@ tray-louder = Harder
 # The menu item that lowers the volume a little.
 tray-softer = Zachter
 
+# The volume list in the icon's menu: the level the room is at now, shown but not clickable. { $level } is a number from 0 to 100.
+tray-level-current = { $level } (nu)
+
 # The menu part that lists the profiles to apply.
 tray-profiles = Profielen
 
@@ -5928,7 +5934,7 @@ tray-pick = Kies een kamer om te bedienen
 tray-silent = { $room } antwoordt niet.
 
 # Menu line under a room that does not answer, and under "no speaker found": what to check.
-tray-check = Controleer of de speaker aanstaat en op dit netwerk zit.
+tray-check = Controleer of hij aanstaat en op dit netwerk zit.
 
 # Menu line under a room that does not answer: that it is tried again without a click.
 tray-tries-again = Dit probeert het vanzelf opnieuw.
@@ -5957,6 +5963,39 @@ tray-no-tray = Je bureaublad toont geen icoontjes in het systeemvak. Installeer 
 # Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-cant-show = Het icoon kon niet worden getoond ({ $why }). Controleer of je bent aangemeld op een bureaublad, en typ dan { $command } opnieuw.
 
+# Said after the small remote was set to start at sign-in. { $command } is a command to type: keep it exactly as it is.
+tray-login-on-done = De kleine afstandsbediening start voortaan elke keer dat je je aanmeldt. Nu start hij niet. Typ dit om hem nu te starten: { $command }
+
+# Said when the small remote was set to start at sign-in already.
+tray-login-on-already = De kleine afstandsbediening start al als je je aanmeldt, dus er is niets veranderd.
+
+# Said when the sign-in item of the small remote pointed to another copy of sonostune and now points to this one.
+tray-login-on-moved = Het aanmeld-item van de kleine afstandsbediening wees naar een andere kopie van sonostune (de app is misschien verplaatst). Het start nu deze.
+
+# Said when the sign-in item of the small remote was there but switched off in the desktop's list of startup programs (Linux only), and is switched on again.
+tray-login-on-repaired = Het aanmeld-item van de kleine afstandsbediening was er, maar je desktop had het uitgezet in de lijst met opstartprogramma's. Het staat weer aan.
+
+# Said after the small remote was set not to start at sign-in. { $command } is a command to type: keep it exactly as it is.
+tray-login-off-done = De kleine afstandsbediening start niet meer bij het aanmelden. Een icoon dat nu aan staat, blijft staan tot je het sluit. Typ dit om het weer aan te zetten: { $command }
+
+# Said when the small remote did not start at sign-in already.
+tray-login-off-none = De kleine afstandsbediening startte niet bij het aanmelden, dus er is niets veranderd.
+
+# Added when sonostune is in a place that can go away. { $command } is a command to type: keep it exactly as it is.
+tray-login-unsteady = Let op: sonostune staat op een plek die kan verdwijnen (een schijfkopie, de map Downloads of de map waarin het gebouwd is). Zet het ergens blijvend neer, bijvoorbeeld in de map Programma's, en typ dan { $command } opnieuw.
+
+# What `tray login` says when the small remote does not start at sign-in. { $command } is a command to type: keep it exactly as it is.
+tray-login-status-off = De kleine afstandsbediening start niet als je je aanmeldt. Typ dit om dat wel te laten gebeuren: { $command }
+
+# What `tray login` says when the small remote starts at sign-in. { $command } is a command to type: keep it exactly as it is.
+tray-login-status-on = De kleine afstandsbediening start als je je aanmeldt. Typ dit om dat te stoppen: { $command }
+
+# What `tray login` says when the sign-in item starts another copy of sonostune. { $command } is a command to type: keep it exactly as it is.
+tray-login-status-moved = De kleine afstandsbediening start bij het aanmelden, maar vanuit een andere kopie van sonostune (de app is misschien verplaatst). Typ dit om deze kopie te laten starten: { $command }
+
+# What `tray login` says when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only). { $command } is a command to type: keep it exactly as it is.
+tray-login-status-idle = Het aanmeld-item van de kleine afstandsbediening is er, maar je desktop heeft het uitgezet in de lijst met opstartprogramma's. Typ dit om het aan te zetten: { $command }
+
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster niet zolang alleen het icoon draait.
 
@@ -5971,6 +6010,9 @@ window-more-remote-start = Start de kleine afstandsbediening
 
 # Said in the window after the button was pressed.
 window-more-remote-started = De kleine afstandsbediening staat aan. Zoek het icoon in de menubalk of het systeemvak.
+
+# Window, More tab, on Windows only: said when the icon shows. Windows may put it behind the little arrow in the tray.
+window-more-remote-started-windows = De kleine afstandsbediening staat aan. Op Windows kan het icoon achter het pijltje in het systeemvak zitten. Sleep het naar de balk om het in beeld te houden.
 
 # Said in the window when the small remote was on already.
 window-more-remote-already = De kleine afstandsbediening staat al aan. Zoek het icoon in de menubalk of het systeemvak.
@@ -5989,6 +6031,30 @@ window-more-remote-ended = De kleine afstandsbediening sloot weer af voordat het
 
 # Window, More tab: said when the icon program runs but its icon did not show in a few seconds.
 window-more-remote-slow = De kleine afstandsbediening draait, maar het icoon is nog niet verschenen. Wacht even en kijk in de menubalk of het systeemvak. Blijft het weg, druk dan opnieuw op de knop.
+
+# Window, More tab: the switch that makes the small remote start when the person signs in.
+window-more-login = Start de kleine afstandsbediening als ik me aanmeld
+
+# Window, More tab: under the switch when the sign-in item starts another copy of sonostune.
+window-more-login-moved = Het aanmeld-item start sonostune vanaf een andere plek. De app is misschien verplaatst. Druk op Herstel om deze kopie te laten starten.
+
+# Window, More tab: under the switch when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only).
+window-more-login-idle = Het aanmeld-item is er, maar je desktop heeft het uitgezet in de lijst met opstartprogramma's. Druk op Herstel om het aan te zetten.
+
+# Window, More tab: the button that makes a sign-in item that is not right work again.
+window-more-login-repair = Herstel
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned on. { $button } is the name of the button that starts it: keep it as the window shows it.
+window-more-login-on-done = De kleine afstandsbediening start voortaan elke keer dat je je aanmeldt. Nu start hij niet. Druk op { $button } om hem nu te starten.
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned off.
+window-more-login-off-done = De kleine afstandsbediening start niet meer bij het aanmelden. Een icoon dat nu aan staat, blijft staan tot je het sluit.
+
+# Window, More tab: added when sonostune is in a place that can go away.
+window-more-login-unsteady = Let op: sonostune staat op een plek die kan verdwijnen (een schijfkopie, de map Downloads of de map waarin het gebouwd is). Zet het ergens blijvend neer, bijvoorbeeld in de map Programma's, en zet deze schakelaar dan uit en weer aan.
+
+# Window, More tab: under the switch when the window could not look at the sign-in item. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+window-more-login-unknown = Het venster kon niet nagaan of de kleine afstandsbediening bij het aanmelden start ({ $why }). Typ dit om het zelf te controleren: { $command }
 
 # Said when sonostune cannot start another copy of itself. { $why } is the reason.
 launch-cant-find-program = sonostune kon zijn eigen programmabestand niet vinden ({ $why }). Start het zelf vanuit een terminal.
