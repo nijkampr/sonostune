@@ -6,7 +6,7 @@
 //! pointed at directly. Something with many songs (a playlist, an album)
 //! goes into the speaker's queue, which it empties first.
 
-use super::ports::{QueueSpeaker, Speaker};
+use super::ports::{NoSound, QueueSpeaker, Speaker};
 use super::queue::{self, Mode, Replacing};
 use crate::domain::library::{Entry, How};
 use crate::domain::now::clean_text;
@@ -78,8 +78,13 @@ pub fn start(sp: &dyn QueueSpeaker, entry: &Entry, agreed: bool) -> R<Started> {
             let name = clean_text(&entry.title);
             sp.clear_queue()?;
             // from here the old queue is gone: whatever fails, say so and what to do
-            sp.add_item_to_queue(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() })
-                .map_err(|e| msg!("favourite-queue-emptied", room = room.as_str(), title = name.as_str(), why = sentence(&*e)))?;
+            sp.add_item_to_queue(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() }).map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
+                // the demo refuses and plays nothing: its own words, not "the queue was emptied"
+                if e.downcast_ref::<NoSound>().is_some() {
+                    return e;
+                }
+                msg!("favourite-queue-emptied", room = room.as_str(), title = name.as_str(), why = sentence(&*e)).into()
+            })?;
             sp.play_queue().map_err(|e| {
                 msg!("favourite-wont-start", title = name.as_str(), room = room.as_str(), why = sentence(&*e))
             })?;

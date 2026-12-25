@@ -79,7 +79,7 @@ sonostune queue save Friday night  # keep the queue as a Sonos playlist
 
 ### Shuffle, repeat and crossfade
 
-These work on the speaker's own queue, so they work while it plays a queue and not for radio, the TV input or a line-in.
+These only do something for music that plays from the speaker's own queue. Radio, the TV input, a line-in, a file played straight from this computer (`play` without `--queue`), an internet stream and Spotify have no queue, so there is nothing to shuffle or repeat.
 
 ```bash
 sonostune shuffle            shows if shuffle is on
@@ -88,7 +88,7 @@ sonostune repeat all         go round again at the end (off stops at the end, on
 sonostune crossfade on       fade one track into the next
 ```
 
-Each one changes only itself: turning shuffle on leaves repeat and crossfade as they were. In a group the speaker that leads holds them, so the command goes there and says so. For radio, the TV input and a line-in, and when the queue is empty, the command says it can't be done here and what to do. If the speaker is in a play mode sonostune doesn't know, it leaves shuffle and repeat alone and says so, so nothing is overwritten by accident. `--json` is in [Scripts](scripts.md).
+Each one changes only itself: turning shuffle on leaves repeat and crossfade as they were. In a group the speaker that leads holds them, so the command goes there and says so. For any of those and when the queue is empty, the command says it can't be done here and what to do. If the speaker is in a play mode sonostune doesn't know, it leaves shuffle and repeat alone and says so, so nothing is overwritten by accident. `--json` is in [Scripts](scripts.md).
 
 A measurement, an announcement (`say`, `announce`) and moving the music to another room write the queue's modes down first and put them back when they are done. A `line-in` that did not start puts the source back, and the modes with it. When you switch to the line-in or the TV on purpose and it works, the modes are not put back, because you asked for the switch. `sonostune tv` does not put the source back when it fails, so it does not touch the modes either. If a speaker can't be put back, you are told which. A move that can't put the rooms back does not write them either, because the queue may be with the other room, and it says to check them yourself. The same goes for a move where the speakers don't say who has the music: nothing is put back, the modes are left alone, and the message says to check them. `recover` after a crash can't know them, so it says to check them. `play` with a file list replaces the queue's play, so it does not keep them.
 

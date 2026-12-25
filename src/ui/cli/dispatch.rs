@@ -29,10 +29,10 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 println!("  {:width$}  {}{}{}", p.room, paint.dim(&p.address), mark, battery);
             }
             if listed.len() > 1 && last.is_none() {
-                println!("\n  {}", msg!("cli-rooms-pick", command = format!("sonostune use \"{}\"", listed[0].player.room)));
+                println!("\n  {}", msg!("cli-rooms-pick", command = crate::app::regroup::line("sonostune use", &listed[0].player.room, "", crate::app::regroup::quoted)));
             }
             if listed.len() > 1 && !unreadable && !listed.iter().any(|l| l.pinned) {
-                println!("  {}", msg!("cli-rooms-pin", command = format!("sonostune pin \"{}\"", listed[0].player.room)));
+                println!("  {}", msg!("cli-rooms-pin", command = crate::app::regroup::line("sonostune pin", &listed[0].player.room, "", crate::app::regroup::quoted)));
             }
         }
         Cmd::Room(RoomCmd::Pin { room }) => println!("{}", rooms::pin(&store, &found_rooms()?, &room)?),

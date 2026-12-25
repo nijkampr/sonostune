@@ -20,6 +20,7 @@ use super::coded::{code_of, Code, Coded};
 use super::control;
 use super::favourites::{self, Started};
 use super::grouping::names;
+use super::regroup::{self, quoted};
 use super::ports::{locked_change, LockOutcome, QueueSpeaker, Speaker, Store};
 use super::retry::retry;
 use crate::domain::ceiling;
@@ -187,12 +188,7 @@ pub fn save(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, keep: &
         Ok(replaced)
     })?;
     let said = describe(&made);
-    Ok(if replaced { msg!("scene-replaced", description = said) } else { msg!("scene-saved", description = said, command = format!("sonostune scene run {}", quoted(&made.name))) })
-}
-
-/// A name as it is typed in a command: in quotes when it holds a space.
-pub fn quoted(name: &str) -> String {
-    if name.contains(' ') { format!("\"{name}\"") } else { name.to_string() }
+    Ok(if replaced { msg!("scene-replaced", description = said) } else { msg!("scene-saved", description = said, command = regroup::line("sonostune scene run", &made.name, "", quoted)) })
 }
 
 /// How a room's volume is made by the scene.
@@ -364,14 +360,14 @@ pub fn plan(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyway:
             }
         }
         if !outside.is_empty() {
-            let command = outside.iter().map(|y| format!("sonostune --room {} ungroup", quoted(&clean_text(&y.room)))).collect::<Vec<_>>().join(" and ");
+            let command = outside.iter().map(|y| format!("sonostune {} ungroup", regroup::option("--room", &clean_text(&y.room)))).collect::<Vec<_>>().join(" and ");
             return Err(failed(msg!("scene-lead-has-others", room = clean_text(&members[0].player.room), others = say_rooms(&outside), command = command)));
         }
     }
     // a favourite replaces what the first room plays, and that can be the TV
     if let Some(title) = &made.favourite {
         if !anyway && members[0].sp.media().is_ok_and(|m| is_tv(&m.uri)) {
-            return Err(failed(msg!("scene-tv-lead", room = clean_text(&members[0].player.room), title = title.as_str(), command = format!("sonostune scene run {} --anyway", quoted(&made.name)))));
+            return Err(failed(msg!("scene-tv-lead", room = clean_text(&members[0].player.room), title = title.as_str(), command = regroup::line("sonostune scene run", &made.name, "--anyway", quoted))));
         }
     }
     // the group: the first room leads, the others join it
@@ -393,7 +389,7 @@ pub fn plan(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyway:
                 }
             }
             if !others.is_empty() {
-                return Err(failed(msg!("scene-room-leads", room = clean_text(&m.player.room), others = say_rooms(&others), command = format!("sonostune --room {} ungroup", quoted(&clean_text(&m.player.room))))));
+                return Err(failed(msg!("scene-room-leads", room = clean_text(&m.player.room), others = say_rooms(&others), command = format!("sonostune {} ungroup", regroup::option("--room", &clean_text(&m.player.room))))));
             }
             m.joins = true;
             if m.sp.media().is_ok_and(|m| is_tv(&m.uri)) {
@@ -401,7 +397,7 @@ pub fn plan(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyway:
             }
         }
         if !moved_tv.is_empty() && !anyway {
-            return Err(failed(msg!("scene-tv", count = (moved_tv.len() as i64), rooms = say_rooms(&moved_tv), command = format!("sonostune scene run {} --anyway", quoted(&made.name)))));
+            return Err(failed(msg!("scene-tv", count = (moved_tv.len() as i64), rooms = say_rooms(&moved_tv), command = regroup::line("sonostune scene run", &made.name, "--anyway", quoted))));
         }
     }
     let favourite = match &made.favourite {
@@ -618,7 +614,7 @@ fn way_back_failed(r: &mut Report, e: Box<dyn std::error::Error>) {
 
 /// What to type to take back the saved scene step from a room. `undo` looks at the room it is asked for, so the room is named.
 fn undo_command_for(room: &str) -> String {
-    format!("sonostune --room {} undo", super::regroup::shell_word(&clean_text(room)))
+    format!("sonostune {} undo", regroup::option("--room", &clean_text(room)))
 }
 
 /// The room that `undo` takes the saved scene step back from: the room we talk to when it counts, else the first room of the

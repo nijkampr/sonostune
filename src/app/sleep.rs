@@ -84,7 +84,7 @@ pub fn set_fading(sp: &dyn Speaker, store: &dyn Store, after: Duration, length: 
     let began = std::time::SystemTime::now();
     if !pace.wait(after - length) {
         return Ok(Faded {
-            said: msg!("sleep-fade-stopped-waiting", room = room.as_str(), command = format!("sonostune sleep off --room {}", super::regroup::shell_word(&room))),
+            said: msg!("sleep-fade-stopped-waiting", room = room.as_str(), command = format!("sonostune sleep off {}", super::regroup::option("--room", &room))),
             trouble: false,
             stopped_waiting: true,
         });

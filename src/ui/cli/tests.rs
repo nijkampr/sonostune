@@ -249,8 +249,8 @@ fn rooms_with_one_name_are_offered_by_address() {
     let b = Player { address: "192.0.2.6".into(), uuid: "B".into(), room: "kitchen".into() };
     let den = Player { address: "192.0.2.7".into(), uuid: "C".into(), room: "Den".into() };
     let said = pick_message(&[a, b, den]);
-    assert!(said.contains("sonostune use 192.0.2.5") && said.contains("sonostune use 192.0.2.6") && said.contains("sonostune use \"Den\""), "{said}");
-    assert!(!said.contains("use \"Kitchen\"") && !said.contains("use \"kitchen\""), "{said}");
+    assert!(said.contains("sonostune use 192.0.2.5") && said.contains("sonostune use 192.0.2.6") && said.contains("sonostune use Den"), "{said}");
+    assert!(!said.contains("use Kitchen") && !said.contains("use kitchen"), "{said}");
 }
 
 #[test]
@@ -708,7 +708,7 @@ fn several_rooms_say_how_to_pick() {
         Player { address: "192.0.2.11".into(), uuid: "B".into(), room: "Kitchen".into() },
     ];
     let m = pick_message(&list);
-    assert!(m.contains("sonostune use \"Den\"") && m.contains("sonostune use \"Kitchen\"") && m.contains("--room"), "{m}");
+    assert!(m.contains("sonostune use Den") && m.contains("sonostune use Kitchen") && m.contains("--room"), "{m}");
 }
 
 #[test]
@@ -755,11 +755,11 @@ fn rooms_with_quotes_or_hidden_characters_are_named_by_address() {
         Player { address: "192.0.2.7".into(), uuid: "C".into(), room: "Kit\x1b[2Jchen".into() },
     ];
     let m = pick_message(&list);
-    assert!(m.contains("sonostune use \"Den\"") && m.contains("sonostune use 192.0.2.6\n") && m.contains("sonostune use 192.0.2.7\n"), "{m}");
+    assert!(m.contains("sonostune use Den") && m.contains("sonostune use 192.0.2.6\n") && m.contains("sonostune use 192.0.2.7\n"), "{m}");
     assert!(!m.contains("Big") && !m.chars().any(|c| c == '\x1b'), "{m:?}");
     let odd_first = pick_message(&list[1..]);
     assert!(odd_first.contains("--room 192.0.2.6 status"), "{odd_first}");
-    assert!(pick_message(&list).contains("--room \"Den\" status"));
+    assert!(pick_message(&list).contains("--room Den status"));
 }
 
 #[test]
@@ -1627,6 +1627,46 @@ fn a_word_in_a_printed_command_survives_a_shell_whatever_is_in_it() {
     for name in ["Living room", "Dad's NAS", "Say \"hi\"", "a&b", "$HOME", "x;y", "`id`", "", "a\\b"] {
         assert_eq!(shell_split(&crate::app::regroup::quoted(name)), [name], "{name:?} comes back as one word");
     }
+}
+
+#[test]
+fn a_printed_command_with_a_name_that_starts_with_a_dash_is_read_back_by_clap() {
+    use crate::app::regroup::{line, option, quoted, shell_word};
+    let parse = |printed: &str| Cli::try_parse_from(shell_split(printed)).unwrap_or_else(|e| panic!("`{printed}` does not parse: {e}"));
+    for name in ["-Den", "--Den", "-5", "Den", "Tom's Den", "$HOME", "-a b"] {
+        // a room as an option, before and after the command word
+        let cli = parse(&format!("sonostune {} status", option("--room", name)));
+        assert_eq!(cli.room.as_deref(), Some(name), "--room {name:?}");
+        let cli = parse(&format!("sonostune recover {}", option("--room", name)));
+        assert_eq!(cli.room.as_deref(), Some(name), "recover --room {name:?}");
+        // a room as the last word
+        let cli = parse(&line(&format!("sonostune {} group", option("--room", "Kitchen")), name, "", shell_word));
+        assert!(matches!(cli.command, Some(Cmd::Playback(PlaybackCmd::Group { other_room })) if other_room == name), "group {name:?}");
+        let cli = parse(&line("sonostune use", name, "", quoted));
+        assert!(matches!(cli.command, Some(Cmd::Room(RoomCmd::Use { room })) if room == name), "use {name:?}");
+        // a scene, with its flag before the name when the name starts with a dash
+        let cli = parse(&line("sonostune scene run", name, "--anyway", quoted));
+        assert!(matches!(cli.command, Some(Cmd::More(MoreCmd::Scene { cmd: Some(SceneCmd::Run { name: n, anyway: true, .. }) })) if n == name), "scene run {name:?}");
+    }
+}
+
+#[test]
+fn the_messages_that_print_commands_give_lines_clap_reads_for_a_room_with_a_dash() {
+    use crate::app::regroup::join_hint;
+    use crate::domain::Player;
+    let p = |room: &str| Player { address: "192.0.2.9".into(), uuid: "U".into(), room: room.into() };
+    // the room that was followed is named after a dash, and so is this one
+    let hint = join_hint("-Office", &crate::app::regroup::Layout::Follows(p("-Kitchen")));
+    let printed = hint.split("run: ").nth(1).unwrap();
+    let cli = Cli::try_parse_from(shell_split(printed)).unwrap_or_else(|e| panic!("`{printed}` does not parse: {e}"));
+    assert_eq!(cli.room.as_deref(), Some("-Office"));
+    assert!(matches!(cli.command, Some(Cmd::Playback(PlaybackCmd::Group { other_room })) if other_room == "-Kitchen"), "{printed}");
+    // the list of rooms to pick from
+    let said = pick_message(&[p("-Den"), Player { address: "192.0.2.8".into(), uuid: "V".into(), room: "Kitchen".into() }]);
+    for printed in said.lines().filter(|l| l.trim_start().starts_with("sonostune ")) {
+        Cli::try_parse_from(shell_split(printed)).unwrap_or_else(|e| panic!("`{printed}` does not parse: {e}"));
+    }
+    assert!(said.contains("sonostune use -- -Den") && said.contains("--room=-Den status"), "{said}");
 }
 
 #[test]

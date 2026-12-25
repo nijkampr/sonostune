@@ -1061,6 +1061,16 @@ mod tests {
     }
 
     #[test]
+    fn a_favourite_that_goes_through_the_queue_says_the_demo_plays_nothing() {
+        use crate::domain::library::{Entry, Kind};
+        let sp = DemoSpeaker::new();
+        let playlist = Entry { id: "SQ:1".into(), title: "Focus".into(), uri: "file:///jffs/settings/savedqueues.rsq#1".into(), kind: Kind::Playlist, ..Default::default() };
+        let e = crate::app::favourites::start(&sp, &playlist, true).unwrap_err();
+        assert!(e.downcast_ref::<NoSound>().is_some(), "{e}");
+        assert!(!e.to_string().contains("was emptied"), "{e}");
+    }
+
+    #[test]
     fn it_starts_playing_a_song_with_a_position_that_moves() {
         let sp = DemoSpeaker::new();
         let n = sp.now_playing().unwrap();

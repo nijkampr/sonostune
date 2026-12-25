@@ -154,10 +154,10 @@ pub(super) fn pick_message(list: &[Player]) -> String {
     let arg = |p: &Player| if matches!(find_room(list, &p.room), Found::Several(_)) { clean_text(&p.address) } else { p.room_arg() };
     let mut s = msg!("cli-pick-head");
     for p in list {
-        s += &format!("\n  sonostune use {}", arg(p));
+        s += &format!("\n  {}", crate::app::regroup::line("sonostune use", &arg(p), "", crate::app::regroup::quoted));
     }
-    let first = list.first().map(arg).unwrap_or_else(|| "\"Kitchen\"".into());
-    s += &format!("\n{}", msg!("cli-pick-tail", command = format!("sonostune --room {first} status")));
+    let first = list.first().map(arg).unwrap_or_else(|| "Kitchen".into());
+    s += &format!("\n{}", msg!("cli-pick-tail", command = format!("sonostune {} status", crate::app::regroup::option_plain("--room", &first))));
     s
 }
 
