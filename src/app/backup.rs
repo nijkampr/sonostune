@@ -237,8 +237,8 @@ enum Step {
     Pins { to: Vec<String>, old: Vec<String> },
     Rules { to: AutoFile, old: AutoFile },
     /// The scenes of the backup go into the list: new names are added, the same name is replaced, the others stay. Worked out again under
-    /// the list's lock when it is written.
-    Scenes { from: Vec<Scene>, merge: SceneMerge },
+    /// the list's lock when it is written; `here` is the list the preview was made from.
+    Scenes { from: Vec<Scene>, here: Vec<Scene>, merge: SceneMerge },
     Join { room: usize, name: String, lead_room: usize, lead_name: String },
     Leave { room: usize, name: String },
 }
@@ -616,7 +616,9 @@ fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) 
     if let Some(scenes) = &b.scenes {
         match store.load_scenes() {
             Ok(here) => match merge_scenes(&here, scenes) {
-                Ok(merge) if !merge.added.is_empty() || !merge.changed.is_empty() => plan.steps.push(Step::Scenes { from: scenes.clone(), merge }),
+                Ok(merge) if !merge.added.is_empty() || !merge.changed.is_empty() => {
+                    plan.steps.push(Step::Scenes { from: scenes.clone(), here, merge })
+                }
                 Ok(_) => {}
                 Err(_) => plan.warnings.push(msg!("backup-scenes-full", max = (scene::MAX_SCENES as i64))),
             },
@@ -994,10 +996,14 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     })?;
                     Ok(Some(Undo::Rules(now)))
                 }
-                Step::Scenes { from, .. } => {
-                    // read again, under the list's lock: a scene saved since the preview is kept, and a list that can't be read is not written over
+                Step::Scenes { from, here, .. } => {
+                    // read again, under the list's lock: a scene saved since the preview is kept, and a list that can't be read is not written over.
+                    // The yes was for the scenes the preview named as they were then: one of those that is different now is not replaced unasked
                     let done = locked_change(store, super::scene::LIST, || {
                         let now = store.load_scenes()?;
+                        if let Some(s) = from.iter().find(|s| scene::find(&now, &s.name).is_some_and(|n| scene::find(here, &s.name) != Some(n) && backup::scene_kept(n) != **s)) {
+                            return Err(msg!("backup-scene-changed-since", name = s.name.as_str()).into());
+                        }
                         let merge = merge_scenes(&now, from)?;
                         if merge.to == now {
                             return Ok(None);
@@ -2240,6 +2246,35 @@ mod tests {
         assert_eq!(store.load_scenes().unwrap(), other, "a scene saved since stays");
         assert_eq!(report.stuck, ["Scenes"]);
         drop(p);
+    }
+
+    #[test]
+    fn a_scene_saved_or_changed_after_the_preview_is_not_replaced_unasked() {
+        let b = made_with_scenes();
+        // (at the preview, after it, does the restore go on)
+        for (before, after, goes_on) in [
+            (vec![], vec![scene("dinner", 40)], false),
+            (vec![scene("Dinner", 40)], vec![scene("Dinner", 41)], false),
+            (vec![scene("Dinner", 40)], vec![scene("Dinner", 40), scene("Mine", 1)], true),
+            (vec![scene("Dinner", 40)], vec![scene("Dinner", 25)], true),
+            (vec![scene("Dinner", 40)], vec![], true),
+        ] {
+            let (l, k, store) = wrecked();
+            store.save_scenes(&before).unwrap();
+            let rooms: [&dyn Speaker; 2] = [&l, &k];
+            let p = plan(&b, &rooms, &l, &store);
+            store.save_scenes(&after).unwrap();
+            let report = apply_now(&p, &rooms, &l, &store);
+            assert_eq!(report.is_ok(), goes_on, "{after:?}: {}", report.text());
+            let now = store.load_scenes().unwrap();
+            if goes_on {
+                assert!(now.contains(&scene("Dinner", 25)) && now.contains(&scene("Quiet", 5)), "{now:?}");
+                assert_eq!(now.contains(&scene("Mine", 1)), after.contains(&scene("Mine", 1)));
+            } else {
+                assert_eq!(now, after);
+                assert!(report.text().contains("'Dinner' was saved or changed"), "{}", report.text());
+            }
+        }
     }
 
     #[test]

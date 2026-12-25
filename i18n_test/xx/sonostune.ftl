@@ -4411,6 +4411,8 @@ backup-scenes-unread = xx: The scenes could not be read, so they are not in the 
 backup-scenes-unchecked = xx: The scenes you have now could not be checked, so they are left alone. { $why }
 # { $max } is a number, the most scenes there can be.
 backup-scenes-full = xx: With the scenes from the backup you would have more than { $max } scenes. They are left alone. Remove scenes you don't need and put the backup back again.
+# { $name } is the name of a scene.
+backup-scene-changed-since = xx: The scene '{ $name }' was saved or changed after the list of changes was made, so it is not replaced. Put the backup back again to see the new list.
 # { $added } and { $changed } are numbers of scenes. The names are listed under this line.
 backup-line-scenes = xx: Scenes: add { $added }, replace { $changed }
 # { $names } is a list of scene names, which are not here now.
