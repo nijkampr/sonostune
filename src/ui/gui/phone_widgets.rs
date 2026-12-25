@@ -96,7 +96,7 @@ const BUBBLE_RISE: f32 = 52.0;
 const SWITCH: Vec2 = egui::vec2(44.0, 28.0);
 const SIDE: f32 = 12.0;
 /// Between the button that mutes and the minus.
-const MUTE_GAP: f32 = 12.0;
+const MUTE_GAP: f32 = 8.0;
 /// The value in the header of a slider, and above the finger: mono 16, over the 14 the design asks for at the least.
 const VALUE_SIZE: f32 = 16.0;
 /// The room above a slider's name, and below it before its row: the name sits with its own row, not with the one above.
