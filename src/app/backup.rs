@@ -1500,6 +1500,33 @@ mod tests {
     }
 
     #[test]
+    fn an_alarm_with_no_number_is_taken_away_only_after_two_whole_lists_and_never_when_it_was_there_before() {
+        let (b, _) = made();
+        // (the list before the create can't be read whole, the list after it can't, what happens)
+        for (unreadable_before, unreadable_after) in [(1, 0), (0, 1), (1, 1)] {
+            let (l, k, store) = wrecked();
+            let rooms: [&dyn Speaker; 2] = [&l, &k];
+            let p = plan(&b, &rooms, &l, &store);
+            l.hide_new_alarm_number(true);
+            k.fail_join(true);
+            l.set_unreadable(unreadable_before);
+            let racing = crate::app::fakes::Racing::after_create(&l, || l.set_unreadable(unreadable_after));
+            let report = apply_now(&p, &rooms, &racing, &store);
+            assert!(!report.is_ok());
+            assert!(!l.alarm_calls().iter().any(|c| c.starts_with("destroy")), "{unreadable_before}/{unreadable_after}: {:?}", l.alarm_calls());
+            assert_eq!(l.stored_alarms().len(), 1, "the alarm stays");
+            assert!(report.stuck.iter().any(|s| s.contains("Sonos app") && s.contains("07:30")), "{unreadable_before}/{unreadable_after}: {report:?}");
+        }
+        // an alarm that was there before and looks exactly like what we wrote is never the one that is taken away, even when it is the only match
+        let l = living();
+        let made_alarm = Alarm { id: String::new(), ..alarm_at(7, 30, "RINCON_L", 25) };
+        l.put_alarm(Alarm { id: "5".into(), ..made_alarm.clone() });
+        assert_eq!(alarm_number(String::new(), &made_alarm, Some(vec!["5".into()]), &l), None);
+        assert_eq!(alarm_number(String::new(), &made_alarm, Some(vec![]), &l), Some("5".into()), "the same list, not there before: that is the one");
+        assert_eq!(alarm_number("9".into(), &made_alarm, None, &l), Some("9".into()), "a number the speaker said is used as it is");
+    }
+
+    #[test]
     fn an_alarm_refused_by_the_speaker_stops_the_restore_and_puts_the_settings_back() {
         let (b, _) = made();
         let (l, k, store) = wrecked();

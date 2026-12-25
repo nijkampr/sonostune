@@ -88,16 +88,26 @@ pub fn page(ui: &mut egui::Ui, view: &View) -> Option<Press> {
 
 /// A list in a box that scrolls (the phone's page and the computer's window ask the same question the same way). When the content is
 /// taller than the box, one line under it says so, until the end of the list has been in view. `key` is the list's text: a new list
-/// is a new question, and has not been seen to its end. Nothing is said when it all fits.
+/// is a new question. So is the same list shown again (it was not drawn in the pass before: the question was closed and opened) and the
+/// same list in a window of another size (the phone turned): each starts at the top and has not been seen to its end. Nothing is said
+/// when it all fits.
 pub(super) fn long_list(ui: &mut egui::Ui, area: egui::ScrollArea, key: &str, add: impl FnOnce(&mut egui::Ui)) {
     use std::hash::{Hash, Hasher};
-    let out = area.show(ui, add);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let (pass, screen) = (ui.ctx().cumulative_pass_nr(), ui.ctx().content_rect().size());
+    let (width, height) = (ui.available_width().round() as i32, screen.y.round() as i32);
+    let gate = ui.scope_id().with("long-list-showing");
+    let (mut showing, last) = ui.data(|d| d.get_temp::<(u64, u64)>(gate)).unwrap_or((0, 0));
+    if pass > last + 1 {
+        showing += 1;
+    }
+    ui.data_mut(|d| d.insert_temp(gate, (showing, pass)));
+    let out = area.id_salt((hasher.finish(), showing, width, height)).show(ui, add);
     if out.content_size.y <= out.inner_rect.height() + 1.0 {
         return;
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    key.hash(&mut hasher);
-    let seen = out.id.with(("end-seen", hasher.finish()));
+    let seen = out.id.with("end-seen");
     if out.state.clamped_offset().y + out.inner_rect.height() >= out.content_size.y - 1.0 {
         ui.data_mut(|d| d.insert_temp(seen, true));
     }
@@ -290,6 +300,50 @@ mod tests {
                 });
             });
             assert!(!frame.text.contains(HINT));
+        });
+    }
+
+    #[test]
+    fn the_line_comes_back_for_another_list_for_the_same_list_shown_again_and_for_a_box_of_another_size() {
+        in_language("en", || {
+            let window = narrow::Window::new();
+            let (one, two) = (long_text(), long_text().replace("Scene number", "Another scene"));
+            let draw = |text: &str, width: f32, height: f32, events: Vec<egui::Event>| {
+                window.frame_in(width, height, events, &mut |ui| {
+                    long_list(ui, egui::ScrollArea::vertical().max_height(320.0), text, |ui| {
+                        ui.add(egui::Label::new(text).wrap());
+                    });
+                })
+            };
+            // a few frames, so a scroll area that is new has had its first look at the content
+            let shown = |text: &str, width: f32, height: f32| {
+                for _ in 0..3 {
+                    draw(text, width, height, vec![]);
+                }
+                draw(text, width, height, vec![]).text.contains(HINT)
+            };
+            let to_end = |text: &str, width: f32, height: f32| {
+                for _ in 0..4 {
+                    draw(text, width, height, vec![egui::Event::PointerMoved(egui::pos2(100.0, 100.0)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -9000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE }]);
+                }
+                // the scrolling of the wheel dies down before the next list is drawn
+                for _ in 0..30 {
+                    draw(text, width, height, vec![egui::Event::PointerGone]);
+                }
+                assert!(!draw(text, width, height, vec![]).text.contains(HINT), "seen to the end");
+            };
+            to_end(&one, 600.0, 900.0);
+            // another list in the same place
+            assert!(shown(&two, 600.0, 900.0), "a new list has not been seen");
+            to_end(&two, 600.0, 900.0);
+            // the same list in a smaller window (the phone turned)
+            assert!(shown(&two, 500.0, 700.0), "a box of another size has not been seen to its end");
+            to_end(&two, 500.0, 700.0);
+            // the same list again after the question was closed (nothing drawn for a few passes)
+            for _ in 0..3 {
+                window.frame_in(500.0, 700.0, vec![], &mut |_| {});
+            }
+            assert!(shown(&two, 500.0, 700.0), "opened again: part of it is hidden again");
         });
     }
 
