@@ -24,6 +24,7 @@ mod keys;
 mod modes;
 mod music;
 mod panel;
+mod scenes;
 mod phone;
 mod motion;
 mod transitions;

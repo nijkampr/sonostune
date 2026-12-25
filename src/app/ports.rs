@@ -437,6 +437,32 @@ impl std::fmt::Display for OwnDamaged {
 
 impl std::error::Error for OwnDamaged {}
 
+/// Why the list of scenes can't be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScenesTrouble {
+    /// Written by a newer sonostune: update to use it.
+    Newer,
+    /// Damaged, too big or not readable.
+    Unreadable,
+}
+
+/// The list of scenes is there but can't be used, so it is left as it is and never written over. Found by type: the command line says
+/// it with the file and what to do (`Display`), the window and the phone with words that name no file (`control::window_text`).
+#[derive(Debug)]
+pub struct ScenesDamaged {
+    pub trouble: ScenesTrouble,
+    /// The whole sentence for the command line, with the file's name.
+    pub text: String,
+}
+
+impl std::fmt::Display for ScenesDamaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for ScenesDamaged {}
+
 /// Nothing answered at the address: the connection was refused or timed out. Found by type, never by its text,
 /// so a translation can't change what the program does with it.
 #[derive(Debug)]

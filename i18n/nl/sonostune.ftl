@@ -6586,6 +6586,12 @@ scene-sound-exists = Er is al een profiel met de naam '{ $name }', en { $sound }
 # { $why } is the reason from the speaker.
 scene-cant-read-favourites = Kon de favorieten niet lezen ({ $why }). Controleer of de kamer aanstaat en op hetzelfde wifi zit en probeer het opnieuw.
 
+# A scene's favourite was removed from the speaker's list. { $title } is its title. { $name } is the scene's name.
+scene-favourite-gone = De favoriet '{ $title }' staat niet meer in je Sonos-favorieten, dus de scene '{ $name }' kan die niet starten. Er is niets veranderd. Voeg hem weer toe in de Sonos-app, of bewaar de scene opnieuw met andere muziek.
+
+# Two favourites have the title a scene keeps. { $title } is that title. { $name } is the scene's name.
+scene-favourite-twice = Meer dan een van je Sonos-favorieten heet '{ $title }', dus de scene '{ $name }' weet niet welke moet starten. Er is niets veranderd. Geef er een een andere naam in de Sonos-app en probeer het opnieuw.
+
 # { $description } is what the scene holds, as one or two sentences. { $command } is a command to type: keep it exactly as it is.
 scene-saved = Opgeslagen. { $description } Om hem uit te voeren, typ je { $command }.
 
@@ -6840,3 +6846,204 @@ cli-backup-scenes = { $count ->
     [one] Je scene zit niet in de back-up. Hij blijft in de instellingenmap van sonostune. Typ { $command } om te zien waar die staat.
    *[other] Je scenes zitten niet in de back-up. Ze blijven in de instellingenmap van sonostune. Typ { $command } om te zien waar die staat.
   }
+
+# What a scene holds, without its name. { $count } is how many rooms it has. { $rooms } is a list of rooms with their volumes.
+scene-holds = { $count ->
+    [one] { $rooms }.
+   *[other] { $rooms } spelen samen.
+  }
+
+# Window: a scene that was picked is not in the list any more. { $name } is its name.
+window-scene-gone = De scene '{ $name }' bestaat niet meer. Kijk nog eens in de lijst met scenes.
+
+# Window: the favourite picked for a scene was removed from the speaker's list before Save.
+window-scene-save-favourite-gone = De muziek die je koos staat niet meer in je Sonos-favorieten. De scene is niet bewaard. Kies iets anders en bewaar opnieuw.
+
+# Window: saving this room's sound for a scene can't use the name of the scene. { $name } is the scene's name.
+window-scene-sound-name = Het geluid van deze kamer kan niet onder de naam '{ $name }' worden bewaard, want die naam kan niet voor een profiel worden gebruikt. Kies een andere naam voor de scene, of kies een profiel dat je hebt.
+
+# Window: a profile with the scene's name is already there. { $name } is the scene's name.
+window-scene-sound-exists = Er is al een profiel met de naam '{ $name }', en het geluid van deze kamer bewaren zou het vervangen. Kies een andere naam voor de scene, of kies dat profiel.
+
+# Window: the list of scenes is full. { $most } is how many scenes can be kept.
+window-scene-too-many = Er zijn al { $most } scenes. Verwijder eerst een scene die je niet gebruikt.
+
+# Window: said when a scene would take rooms that show the TV into a group and nothing was asked first. { $count } is how many rooms. { $rooms } is a list of room names. Nothing was changed.
+window-scene-stop-tv = { $count ->
+    [one] { $rooms } toont de tv. Meedoen met een groep zet het tv-geluid in die kamer uit. Er is niets veranderd. Voer de scene opnieuw uit en zeg ja om toch door te gaan.
+   *[other] { $rooms } tonen de tv. Meedoen met een groep zet het tv-geluid in die kamers uit. Er is niets veranderd. Voer de scene opnieuw uit en zeg ja om toch door te gaan.
+  }
+
+# Window: the first room shows the TV and the scene's favourite would replace it. { $room } is a room name. { $title } is the title of a favourite. Nothing was changed.
+window-scene-stop-tv-lead = { $room } toont de tv, en { $title } zou dat vervangen. Er is niets veranderd. Voer de scene opnieuw uit en zeg ja om toch door te gaan.
+
+# Window: a room of the scene leads other rooms that are not in it. { $room } is a room name. { $others } is a list of room names. Nothing was changed.
+window-scene-stop-room-leads = { $room } leidt een groep met { $others }, en de scene zou die groep uit elkaar halen. Er is niets veranderd. Om { $room } eerst uit die groep te halen, haal je de kamer op de pagina Kamers uit de groep. Voer de scene daarna opnieuw uit.
+
+# Window: the first room of the scene leads other rooms that are not in it. { $room } is a room name. { $others } is a list of room names. Nothing was changed.
+window-scene-stop-lead-has-others = { $room } leidt { $others }, die niet in de scene zitten, en de muziek van de scene zou daar ook spelen. Er is niets veranderd. Om ze eerst uit de groep te halen, haal je elk van die kamers op de pagina Kamers uit de groep. Voer de scene daarna opnieuw uit.
+
+# Window: the last line after a scene ran, when Undo is offered.
+window-scene-undo-hint = Ongedaan maken zet de volumes, het geluid en de groepen terug. Het kan muziek die gestart is niet stoppen en brengt niet terug wat eerder speelde.
+
+# Window: said when a scene stopped halfway and changed something. Whole sentence.
+window-scene-why-undo = Gebruik Ongedaan maken om terug te zetten wat veranderd is.
+
+# Window: nothing was changed. Another program holds the lock on the way back of a scene.
+window-scene-no-undo-busy = Er is niets veranderd. Een ander programma is nu met een scene bezig. Probeer het over een moment opnieuw.
+
+# Window: the scene or its way back changed while the app got ready. Nothing was changed.
+window-scene-changed = De scene veranderde terwijl hij zich klaarmaakte. Er is niets veranderd. Probeer het opnieuw.
+
+# Window: the favourite was not started because it would replace the queue. { $title } is the title of a favourite. { $room } is a room name.
+window-scene-queue-asks = { $title } is niet gestart. Het zou de nummers in de wachtrij van { $room } vervangen. Voer de scene opnieuw uit en zeg ja om dat toe te staan.
+
+# Window: taking a scene back, a volume could not be put back. { $room } is a room name. { $level } is the volume it should have. { $why } is the reason.
+window-scene-undo-failed-volume = Het volume van { $room } kon niet worden teruggezet ({ $why }). Gebruik Ongedaan maken om deze kamer opnieuw te proberen, of zet het volume zelf op { $level }.
+
+# Window: taking a scene back, the sound could not be put back. { $room } is a room name. { $why } is the reason.
+window-scene-undo-failed-sound = Het geluid van { $room } kon niet worden teruggezet ({ $why }). Gebruik Ongedaan maken om deze kamer opnieuw te proberen, of verander het geluid zelf.
+
+# Window: taking a scene back, a room could not be put back in its group. { $room } is a room name. { $why } is the reason.
+window-scene-undo-failed-group = { $room } kon niet terug in zijn groep worden gezet ({ $why }). Gebruik Ongedaan maken om deze kamer opnieuw te proberen, of zet de kamer zelf terug in de groep.
+
+# Window: the list of scenes was written by a newer version of the app.
+window-scenes-newer = Je scenes zijn bewaard door een nieuwere versie van deze app, dus ze blijven zoals ze zijn. Werk de app bij om ze te gebruiken.
+
+# Window: the list of scenes can't be read.
+window-scenes-damaged = Je scenes kunnen niet worden gelezen, dus er worden er geen getoond en er wordt niets overheen bewaard. De pagina Scenes in de handleiding zegt hoe je de lijst herstelt of verwijdert.
+
+# Window: part of the question before a scene runs. { $count } is how many rooms. { $rooms } is a list of room names.
+window-scene-ask-tv = { $count ->
+    [one] { $rooms } toont de tv. Meedoen met een groep zet het tv-geluid in die kamer uit.
+   *[other] { $rooms } tonen de tv. Meedoen met een groep zet het tv-geluid in die kamers uit.
+  }
+
+# Window: part of the question before a scene runs. { $room } is a room name. { $title } is the title of a favourite.
+window-scene-ask-tv-lead = { $room } toont de tv, en { $title } zou dat vervangen.
+
+# Window: part of the question before a scene runs. { $title } is the title of a favourite. { $room } is a room name. { $count } is how many songs are in its queue.
+window-scene-ask-queue = { $count ->
+    [one] { $title } zou het nummer in de wachtrij van { $room } vervangen. Dat krijg je niet terug.
+   *[other] { $title } zou de { $count } nummers in de wachtrij van { $room } vervangen. Die krijg je niet terug.
+  }
+
+# Window: the demo does not keep scenes.
+window-scene-demo-no-save = De demo bewaart of verwijdert geen scenes. Op je eigen speakers kan dat wel.
+
+# Window: said after a scene was saved. { $description } is what the scene holds, as one or two sentences.
+window-scene-saved = Opgeslagen. { $description } Gebruik Uitvoeren om hem te starten.
+
+# Window: the heading over the scenes on the Rooms page.
+window-scenes-title = Scenes
+
+# Window: under the heading of the scenes.
+window-scenes-intro = Een scene zet kamers samen op de volumes die je kiest, met een geluid en muziek als je wilt. Eén tik voert hem uit.
+
+# Window: there are no scenes yet.
+window-scenes-none = Je hebt nog geen scenes. Bewaar de kamers zoals ze nu spelen met het formulier hieronder.
+
+# Window: while the list of scenes is read.
+window-scenes-reading = je scenes worden gelezen
+
+# Window: the button that runs a scene.
+window-scene-run = Uitvoeren
+
+# Window: what a screen reader says for the Run button of a scene. { $name } is the scene's name.
+window-scene-run-about = Voer de scene { $name } uit
+
+# Window: what a screen reader says for the Remove button of a scene. { $name } is the scene's name.
+window-scene-remove-about = Verwijder de scene { $name }
+
+# Window: said while a scene runs. { $name } is the scene's name.
+window-scene-running = { $name } wordt uitgevoerd
+
+# Window: said while the last scene is taken back.
+window-scene-undoing = Wat de laatste scene veranderde wordt teruggezet
+
+# Window: said while a scene is saved. { $name } is the scene's name.
+window-scene-saving = { $name } wordt bewaard
+
+# Window: said while a scene is removed. { $name } is the scene's name.
+window-scene-removing = { $name } wordt verwijderd
+
+# Window: what a screen reader says for the Undo button after a scene.
+window-scene-undo-about = Maak de laatste scene ongedaan
+
+# Window: the hover text of Undo after a scene.
+window-scene-undo-tip = Zet de volumes, het geluid en de groepen van vóór de scene terug.
+
+# Window: the title of the question before a scene runs.
+window-scene-run-title = Deze scene uitvoeren?
+
+# Window: the question before a scene runs. { $said } is one or two sentences about what would happen. { $name } is the scene's name.
+window-scene-run-question = { $said } '{ $name }' toch uitvoeren?
+
+# Window: the answer that runs the scene.
+window-scene-run-yes = Uitvoeren
+
+# Window: the answer that leaves everything as it is.
+window-scene-run-no = Niet uitvoeren
+
+# Window: the title of the question before a scene is removed.
+window-scene-remove-title = Deze scene verwijderen?
+
+# Window: the question before a scene is removed. { $name } is the scene's name.
+window-scene-remove-question = De scene '{ $name }' verwijderen? Dit kun je niet terugdraaien. Er verandert niets op je speakers.
+
+# Window: the title of the question before a scene is replaced.
+window-scene-replace-title = Deze scene vervangen?
+
+# Window: the question before a scene is replaced by the rooms as they are now. { $name } is the scene's name.
+window-scene-replace-question = Er is al een scene met de naam '{ $name }'. Vervang je hem door deze kamers? De oude krijg je niet terug.
+
+# Window: the answer that replaces the scene.
+window-scene-replace-yes = Vervangen
+
+# Window: the answer that keeps the old scene.
+window-scene-replace-no = Oude houden
+
+# Window: the heading of the form that saves a scene.
+window-scene-save-heading = Deze kamers als scene bewaren
+
+# Window: under the heading of the form that saves a scene.
+window-scene-save-note = Dit bewaart de groep waarin deze kamer speelt en hoe luid elke kamer nu is. Een kamer die alleen speelt, wordt een scene met één kamer.
+
+# Window: the hint in the box for the name of a scene.
+window-scene-name-hint = Naam
+
+# Window: the name of the choice of what a scene does with the sound.
+window-scene-sound-label = Geluid
+
+# Window: a choice: the scene leaves the sound as it is.
+window-scene-sound-as-is = Zoals het is
+
+# Window: a choice: the scene keeps the sound of this room.
+window-scene-sound-this-room = Geluid van deze kamer
+
+# Window: a choice: the scene uses a sound profile.
+window-scene-sound-profile = Een profiel
+
+# Window: the name of the choice of a sound profile for a scene.
+window-scene-profile-label = Profiel
+
+# Window: the name of the choice of a favourite that a scene starts.
+window-scene-favourite-label = Muziek om te starten
+
+# Window: the choice of no music.
+window-scene-favourite-none = Geen
+
+# Window: the favourites could not be read.
+window-scene-favourites-unread = De favorieten konden niet worden gelezen, dus een scene kan er nu geen starten.
+
+# Window: the button that saves a scene.
+window-scene-save = Scene bewaren
+
+# Window: said when Save scene is pressed with no name.
+window-scene-save-no-name = Geef de scene eerst een naam.
+
+# Window: the action that removes a scene from the list.
+window-scene-remove = Verwijderen
+
+# Window: while the favourites for the form are read.
+window-scene-reading-options = de favorieten worden gelezen

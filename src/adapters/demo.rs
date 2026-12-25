@@ -928,6 +928,12 @@ pub fn shared_speaker() -> Arc<DemoSpeaker> {
     SPEAKER.get_or_init(|| Arc::new(DemoSpeaker::new())).clone()
 }
 
+/// The one scene the demo has to try: the made-up room at a volume of 20 with the Music sound.
+pub fn evening() -> crate::domain::scene::Scene {
+    let me = player();
+    crate::domain::scene::Scene { name: "Evening".into(), rooms: vec![crate::domain::scene::SceneRoom { uuid: me.uuid, room: me.room, volume: Some(20) }], profile: Some("Music".into()), favourite: None }
+}
+
 /// The demo's memory for undo steps and profiles, shared the same way.
 pub fn shared_store() -> Arc<MemoryStore> {
     static STORE: OnceLock<Arc<MemoryStore>> = OnceLock::new();
