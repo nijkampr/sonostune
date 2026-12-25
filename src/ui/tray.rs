@@ -52,7 +52,8 @@ enum Ev {
 enum Msg {
     Act(Action),
     /// A media key was pressed (from whichever thread the system calls us on).
-    Key(Press),
+    /// A media key, and when it was pressed.
+    Key(Press, Instant),
     /// The system gave us the media keys (None), or refused, and why.
     KeysStatus(Option<String>),
     /// The speaker said something changed.
@@ -189,7 +190,7 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
     let mut window: Option<launch::Started> = None;
     let mut last: Option<Vec<Entry>> = None;
     let mut clicks: Vec<Action> = Vec::new();
-    let mut presses: Vec<Press> = Vec::new();
+    let mut presses: Vec<(Press, Instant)> = Vec::new();
     let mut shown_last: Option<media_keys::Display> = None;
     // the icon is there at once with "looking", then the read (which may include a search of several seconds) follows
     worker.start(Instant::now(), |entries| show(&mut last, &tell, entries));
@@ -227,8 +228,11 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
                 worker.click(&action, now);
             }
         }
-        for press in presses.drain(..) {
-            worker.key(press, now);
+        for (press, at) in presses.drain(..) {
+            // the clock is read again for each one: a press before it may have waited for a speaker that doesn't answer
+            if still_meant(at, Instant::now()) {
+                worker.key(press, now);
+            }
         }
         show(&mut last, &tell, worker.refresh(now));
         if let Some(d) = worker.display().filter(|d| shown_last.as_ref() != Some(d)) {
@@ -239,13 +243,21 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
 }
 
 /// Take in one message of a round.
-fn collect(m: Msg, clicks: &mut Vec<Action>, presses: &mut Vec<Press>, worker: &mut Worker) {
+fn collect(m: Msg, clicks: &mut Vec<Action>, presses: &mut Vec<(Press, Instant)>, worker: &mut Worker) {
     match m {
         Msg::Act(a) => clicks.push(a),
-        Msg::Key(p) => presses.push(p),
+        Msg::Key(p, at) => presses.push((p, at)),
         Msg::KeysStatus(why) => worker.set_keys_refused(why),
         Msg::Poke | Msg::Stop => {}
     }
+}
+
+/// How long after the press a media key still does something. A speaker that does not answer keeps the icon busy for seconds;
+/// the presses that wait meanwhile are dropped, so the music does not start or skip long after somebody gave up pressing.
+const KEY_LASTS: Duration = Duration::from_secs(3);
+
+fn still_meant(pressed: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(pressed) <= KEY_LASTS
 }
 
 /// How often the settings folder is looked at for the media keys switch. A change from the window or the command line is picked up
@@ -481,7 +493,7 @@ impl Face {
         let keys = Keys::new(Box::new(now_playing::System::default()), Arc::new({
             let to_worker = to_worker.clone();
             move |p| {
-                let _ = to_worker.send(Msg::Key(p));
+                let _ = to_worker.send(Msg::Key(p, Instant::now()));
             }
         }));
         Face::with(Box::new(Library { tray: None, retired: Retired::new() }), keys, to_worker, store)
@@ -714,6 +726,16 @@ mod tests {
     use super::*;
     use crate::app::fakes::MemStore;
     use tray_icon::menu::MenuId;
+
+    #[test]
+    fn a_media_key_that_waited_too_long_for_a_speaker_does_nothing() {
+        let pressed = Instant::now();
+        assert!(still_meant(pressed, pressed));
+        assert!(still_meant(pressed, pressed + KEY_LASTS));
+        assert!(!still_meant(pressed, pressed + KEY_LASTS + Duration::from_millis(1)));
+        // a clock that reads a moment earlier is no reason to drop a key
+        assert!(still_meant(pressed + Duration::from_millis(5), pressed));
+    }
 
     /// Keys whose place does nothing at all.
     fn still_keys() -> Keys {

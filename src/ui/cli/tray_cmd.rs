@@ -34,7 +34,7 @@ pub(super) fn tray_keys_cmd(cmd: KeysCmd) -> R<()> {
             KeysCmd::On => {
                 let said = media_keys::keys_on(store)?;
                 // the person should know the keys do nothing until the icon runs
-                if crate::app::tray::running(store) { said } else { format!("{said} {}", msg!("media-keys-icon-off", command = crate::app::tray::RUN)) }
+                if crate::app::tray::running(store) { said } else { format!("{said}\n{}", msg!("media-keys-icon-off", command = crate::app::tray::RUN)) }
             }
             KeysCmd::Off => media_keys::keys_off(store)?,
             KeysCmd::Status => media_keys::keys_status(store, crate::app::tray::running(store)),

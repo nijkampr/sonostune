@@ -6028,7 +6028,7 @@ media-keys-on-done = De mediatoetsen staan aan. Zolang de kleine afstandsbedieni
 media-keys-on-already = De mediatoetsen stonden al aan, dus er is niets veranderd.
 
 # Said after `sonostune tray keys off` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
-media-keys-off-done = De mediatoetsen staan uit. Een kleine afstandsbediening die draait geeft de plek zo meteen terug, en de toetsen gaan weer naar Spotify of Muziek. Om ze weer aan te zetten, typ je: { $command }
+media-keys-off-done = De mediatoetsen staan uit. Een kleine afstandsbediening die draait geeft de plek zo meteen terug, zodat een andere speler de toetsen weer kan gebruiken. Om ze weer aan te zetten, typ je: { $command }
 
 # Said after `sonostune tray keys off` when it was off already.
 media-keys-off-none = De mediatoetsen stonden al uit, dus er is niets veranderd.

@@ -5949,7 +5949,7 @@ media-keys-on-done = xx: The media keys are on. While the small remote runs, the
 media-keys-on-already = xx: The media keys were on already, so nothing was changed.
 
 # Said after `sonostune tray keys off` and by the window's switch. { $command } is a command to type: keep it exactly as it is.
-media-keys-off-done = xx: The media keys are off. A small remote that runs gives the place back in a moment, and the keys go to Spotify or Music again. To switch them on again, type: { $command }
+media-keys-off-done = xx: The media keys are off. A small remote that runs gives the place back in a moment, so another player can use the keys again. To switch them on again, type: { $command }
 
 # Said after `sonostune tray keys off` when it was off already.
 media-keys-off-none = xx: The media keys were off already, so nothing was changed.

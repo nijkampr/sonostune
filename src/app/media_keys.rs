@@ -197,7 +197,7 @@ pub fn keys_status(store: &dyn Store, icon_runs: bool) -> String {
     if icon_runs {
         on
     } else {
-        format!("{on} {}", msg!("media-keys-icon-off", command = super::tray::RUN))
+        format!("{on}\n{}", msg!("media-keys-icon-off", command = super::tray::RUN))
     }
 }
 

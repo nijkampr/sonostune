@@ -79,6 +79,9 @@ impl Place for System {
     }
 
     fn give_back(&mut self) {
+        // the Mac keeps the last title and state when the handlers go, so say first that nothing plays here and show no title: a
+        // place that says "stopped" is what lets another player have the keys
+        let _ = self.show(&Display { title: String::new(), artist: String::new(), album: String::new(), shown: Shown::Stopped });
         // dropping detaches the handlers and, on Linux, ends the player on the bus
         self.controls = None;
     }
