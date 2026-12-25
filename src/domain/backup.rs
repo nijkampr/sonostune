@@ -23,6 +23,12 @@
 //! ...
 //! [pins]
 //! pin = Living room
+//! [scenes]
+//! scene = Dinner
+//! room = RINCON_000E58FE3AEA01400 25 Living room
+//! room = RINCON_000E58FE3AEB01400 - Kitchen
+//! profile = music
+//! favourite = Jazz
 //! [rules]
 //! switch = on
 //! rule = tv 22:00-07:00 late
@@ -32,7 +38,10 @@
 //! The first line says the version, the last line is "end" so a file that was cut short is noticed. A key this
 //! version doesn't know is ignored, so a later version can add keys without breaking this one. The same goes for a section:
 //! `[changed]` holds the person's own version of one of the four built-in profiles, and a version from before it skips it
-//! (the original sound of that profile stays there). Nothing from the
+//! (the original sound of that profile stays there). `[scenes]` is the same: a version from before skips it, and every
+//! value in it is as short as a text value may be, so that version does not refuse the line. The section is there when
+//! the scenes could be read, also with none in it (a backup of a house with no scenes), and left out when they could not
+//! be: a file without it knows nothing about scenes. Nothing from the
 //! speaker's account goes in: no alarm descriptors, no service ids, no tokens. Trueplay tuning is not in it either,
 //! because it can't be written back.
 
@@ -41,6 +50,7 @@ use super::auto::AutoFile;
 use super::channels::{Job, Seat};
 use super::now::clean_text;
 use super::profile::{built_in_key, check_stored_name, Sound};
+use super::scene::{self, Scene, SceneRoom};
 use super::setting::{Setting, Value};
 use crate::i18n::msg;
 
@@ -57,6 +67,8 @@ const MAX_ALARMS: usize = 500;
 const MAX_PROFILES: usize = 200;
 const MAX_PINS: usize = 100;
 pub const MAX_RULES: usize = 500;
+/// A room's name inside a scene is only for messages, so it is cut here to keep the line short.
+const MAX_SCENE_ROOM_NAME: usize = 40;
 const MAX_TEXT: usize = 120;
 /// A rule can name several rooms, so it gets more room than a name does.
 pub const MAX_RULE_LINE: usize = 1000;
@@ -165,6 +177,9 @@ pub struct Backup {
     /// None when they could not be read: a restore leaves the pinned rooms alone then.
     pub pins: Option<Vec<String>>,
     pub rules: Option<RulesEntry>,
+    /// None when they could not be read, or in a file from before scenes were kept: a restore leaves the scenes alone then.
+    /// Some(empty) is a house that had none.
+    pub scenes: Option<Vec<Scene>>,
 }
 
 /// A line value with nothing in it that could break a line or a file: no control characters, bounded.
@@ -195,6 +210,25 @@ pub fn alarm_ok(a: &AlarmEntry) -> bool {
 /// Can this rule line be kept whole?
 pub fn rule_fits(line: &str) -> bool {
     plain_rule(line).chars().count() <= MAX_RULE_LINE
+}
+
+/// A scene as the file keeps it: the names of its rooms cut short (they are for messages only). The same cut on both sides
+/// of a comparison makes a scene with a long room name equal to its own copy in a backup.
+pub fn scene_kept(s: &Scene) -> Scene {
+    let rooms = s.rooms.iter().map(|r| SceneRoom { uuid: r.uuid.clone(), room: clean_text(&r.room).chars().take(MAX_SCENE_ROOM_NAME).collect::<String>().trim().to_string(), volume: r.volume }).collect();
+    Scene { rooms, ..s.clone() }
+}
+
+/// Can this scene be written to a backup and read back whole? The same limits as `scenes.txt` has, and every line short enough
+/// for a version that does not know scenes. A scene that does not is left out and said, never cut.
+pub fn scene_fits(s: &Scene) -> bool {
+    let text = |v: &str| !v.is_empty() && v.chars().count() <= MAX_TEXT && clean_text(v) == v;
+    scene::check_name(&s.name).is_ok_and(|n| n == s.name)
+        && !s.rooms.is_empty()
+        && s.rooms.len() <= scene::MAX_ROOMS
+        && s.rooms.iter().enumerate().all(|(i, r)| r.uuid.len() <= 64 && text(&r.uuid) && !r.uuid.contains(char::is_whitespace) && r.volume.is_none_or(|v| (0..=100).contains(&v)) && !s.rooms[..i].iter().any(|o| o.uuid == r.uuid))
+        && s.profile.as_deref().is_none_or(text)
+        && s.favourite.as_deref().is_none_or(text)
 }
 
 /// The text of the file.
@@ -240,6 +274,21 @@ pub fn encode(b: &Backup) -> String {
             t.push_str(&format!("pin = {}\n", plain(p)));
         }
     }
+    if let Some(list) = &b.scenes {
+        t.push_str("\n[scenes]\n");
+        for s in list.iter().map(scene_kept) {
+            t.push_str(&format!("scene = {}\n", plain(&s.name)));
+            for r in &s.rooms {
+                t.push_str(&format!("room = {} {} {}\n", plain(&r.uuid), r.volume.map_or("-".to_string(), |v| v.to_string()), plain(&r.room)));
+            }
+            if let Some(p) = &s.profile {
+                t.push_str(&format!("profile = {}\n", plain(p)));
+            }
+            if let Some(f) = &s.favourite {
+                t.push_str(&format!("favourite = {}\n", plain(f)));
+            }
+        }
+    }
     if let Some(r) = &b.rules {
         t.push_str(&format!("\n[rules]\nswitch = {}\n", if r.on { "on" } else { "off" }));
         for l in &r.lines {
@@ -259,6 +308,7 @@ enum Section {
     Alarm(AlarmEntry),
     Pins,
     Rules,
+    Scenes,
     /// A section this version doesn't know: skipped.
     Other,
 }
@@ -323,6 +373,12 @@ pub fn decode(text: &str) -> Result<Backup, String> {
                     b.rules = Some(RulesEntry::default());
                     Section::Rules
                 }
+                // one list of scenes: a second section would be two lists
+                "scenes" if b.scenes.is_none() => {
+                    b.scenes = Some(Vec::new());
+                    Section::Scenes
+                }
+                "scenes" => return Err(bad()),
                 _ => Section::Other,
             };
             continue;
@@ -403,6 +459,7 @@ pub fn decode(text: &str) -> Result<Backup, String> {
                     _ => {}
                 }
             }
+            Section::Scenes => scene_line(b.scenes.get_or_insert_with(Vec::new), key, value).map_err(|_| bad())?,
             Section::Other => {}
         }
     }
@@ -410,6 +467,43 @@ pub fn decode(text: &str) -> Result<Backup, String> {
         return Err(msg!("backup-cut-short"));
     }
     Ok(b)
+}
+
+/// One line of the scenes: the same checks `scenes.txt` makes (a name, volumes 0 to 100, no room twice, the counts), and a
+/// value with a control character is refused. A key we don't know is skipped, as in the other sections.
+fn scene_line(list: &mut Vec<Scene>, key: &str, value: &str) -> Result<(), ()> {
+    let clean = |v: &str| !v.is_empty() && clean_text(v) == v;
+    if key == "scene" {
+        let name = scene::check_name(value).ok().filter(|n| n == value).ok_or(())?;
+        if scene::find(list, &name).is_some() || list.len() >= scene::MAX_SCENES {
+            return Err(());
+        }
+        list.push(Scene { name, rooms: Vec::new(), profile: None, favourite: None });
+        return Ok(());
+    }
+    if !matches!(key, "room" | "profile" | "favourite") {
+        return Ok(());
+    }
+    let s = list.last_mut().ok_or(())?;
+    match key {
+        "room" => {
+            let mut f = value.splitn(3, ' ');
+            let (Some(uuid), Some(volume), name) = (f.next(), f.next(), f.next().unwrap_or("")) else { return Err(()) };
+            let volume = match volume {
+                "-" => None,
+                n => Some(n.parse::<i64>().ok().filter(|n| (0..=100).contains(n)).ok_or(())?),
+            };
+            if !clean(uuid) || uuid.len() > 64 || s.rooms.iter().any(|r| r.uuid == uuid) || s.rooms.len() >= scene::MAX_ROOMS {
+                return Err(());
+            }
+            let room = clean_text(name).chars().take(MAX_SCENE_ROOM_NAME).collect::<String>().trim().to_string();
+            s.rooms.push(SceneRoom { uuid: uuid.to_string(), room, volume });
+        }
+        "profile" if s.profile.is_none() && clean(value) => s.profile = Some(value.to_string()),
+        "favourite" if s.favourite.is_none() && clean(value) => s.favourite = Some(value.to_string()),
+        _ => return Err(()),
+    }
+    Ok(())
 }
 
 /// A "set key = value" line. A setting this version doesn't know is skipped; a value that makes no sense is an error.
@@ -456,6 +550,8 @@ fn close(b: &mut Backup, section: Section) -> Result<(), ()> {
             }
             b.alarms.push(a);
         }
+        // a scene with no room is one that was cut short or never had one: `scenes.txt` refuses it too
+        Section::Scenes if b.scenes.iter().flatten().any(|s| s.rooms.is_empty()) => return Err(()),
         _ => {}
     }
     Ok(())
@@ -497,6 +593,128 @@ mod tests {
         assert!(seen.built_ins.is_empty());
     }
 
+    fn dinner() -> Scene {
+        Scene {
+            name: "Dinner".into(),
+            rooms: vec![SceneRoom { uuid: "RINCON_L".into(), room: "Living room".into(), volume: Some(25) }, SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: None }],
+            profile: Some("music".into()),
+            favourite: Some("Jazz".into()),
+        }
+    }
+
+    #[test]
+    fn scenes_survive_the_text_and_a_house_with_none_is_told_apart_from_a_file_that_knows_nothing_about_them() {
+        let mut b = small();
+        b.scenes = Some(vec![dinner(), Scene { name: "Quiet".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: String::new(), volume: Some(0) }], profile: None, favourite: None }]);
+        let text = encode(&b);
+        assert!(text.contains("[scenes]\nscene = Dinner\nroom = RINCON_L 25 Living room\nroom = RINCON_K - Kitchen\nprofile = music\nfavourite = Jazz\nscene = Quiet\nroom = RINCON_K 0 \n"), "{text}");
+        assert_eq!(decode(&text).unwrap(), b);
+        // no scenes: the section is there and empty
+        b.scenes = Some(Vec::new());
+        let none = encode(&b);
+        assert!(none.contains("[scenes]\n"), "{none}");
+        assert_eq!(decode(&none).unwrap().scenes, Some(Vec::new()));
+        // scenes that could not be read: no section, and the file reads back as "knows nothing"
+        b.scenes = None;
+        let unknown = encode(&b);
+        assert!(!unknown.contains("[scenes]"));
+        assert_eq!(decode(&unknown).unwrap().scenes, None);
+        // a file from before scenes (the version is still 1)
+        assert_eq!(decode(SNAPSHOT).unwrap().scenes, None);
+        assert!(text.starts_with("sonostune-backup 1\n"));
+    }
+
+    #[test]
+    fn a_version_from_before_skips_the_scenes_and_every_line_of_them_is_one_it_accepts() {
+        let mut b = small();
+        let mut long = dinner();
+        long.rooms[0].room = "R".repeat(300);
+        b.scenes = Some(vec![long]);
+        let text = encode(&b);
+        // what 0.5.1 does: a section it does not know is skipped, but each line still needs a "=" and a value of at most MAX_TEXT
+        for line in text.split("[scenes]").nth(1).unwrap().split("\n[rules]").next().unwrap().lines().filter(|l| !l.is_empty()) {
+            let (_, value) = line.split_once('=').expect(line);
+            assert!(value.trim().chars().count() <= MAX_TEXT, "{line}");
+        }
+        let old = text.replace("[scenes]", "[some-section-from-the-future]");
+        let seen = decode(&old).unwrap();
+        assert_eq!((seen.scenes, seen.pins, seen.profiles), (None, b.pins, b.profiles));
+    }
+
+    #[test]
+    fn a_scene_that_cannot_be_kept_whole_is_said_not_cut() {
+        assert!(scene_fits(&dinner()));
+        let with = |f: &dyn Fn(&mut Scene)| {
+            let mut s = dinner();
+            f(&mut s);
+            s
+        };
+        for bad in [
+            with(&|s| s.favourite = Some("x".repeat(121))),
+            with(&|s| s.profile = Some("x".repeat(121))),
+            with(&|s| s.favourite = Some("a\u{7}b".into())),
+            with(&|s| s.name = "x".repeat(41)),
+            with(&|s| s.rooms.clear()),
+            with(&|s| s.rooms[0].uuid = "RINCON A".into()),
+            with(&|s| s.rooms[0].uuid = "R".repeat(65)),
+            with(&|s| s.rooms[0].volume = Some(101)),
+            with(&|s| s.rooms[1].uuid = "RINCON_L".into()),
+        ] {
+            assert!(!scene_fits(&bad), "{bad:?}");
+        }
+        // a favourite of exactly the longest value is kept
+        assert!(scene_fits(&with(&|s| s.favourite = Some("x".repeat(120)))));
+    }
+
+    #[test]
+    fn a_hostile_scenes_section_is_refused_by_the_same_rules_as_the_scenes_file() {
+        let mut b = small();
+        b.scenes = Some(vec![dinner()]);
+        let good = encode(&b);
+        let ok = |text: &str| decode(text).is_ok();
+        assert!(ok(&good));
+        let swap = |from: &str, to: &str| {
+            assert!(good.contains(from), "{from}");
+            good.replacen(from, to, 1)
+        };
+        for (name, bad) in [
+            ("a volume over 100", swap("RINCON_L 25", "RINCON_L 101")),
+            ("a volume below 0", swap("RINCON_L 25", "RINCON_L -1")),
+            ("a volume that is a word", swap("RINCON_L 25", "RINCON_L loud")),
+            ("a room with no volume", swap("room = RINCON_L 25 Living room", "room = RINCON_L")),
+            ("a name with a tab", swap("scene = Dinner", "scene = Din\tner")),
+            ("a name of 41 characters", swap("scene = Dinner", &format!("scene = {}", "x".repeat(41)))),
+            ("an empty name", swap("scene = Dinner", "scene = ")),
+            ("a room before any scene", swap("scene = Dinner\n", "")),
+            ("the same room twice", swap("room = RINCON_K - Kitchen", "room = RINCON_L 3 Again")),
+            ("a scene with no room", swap("room = RINCON_L 25 Living room\nroom = RINCON_K - Kitchen\n", "")),
+            ("two profiles", swap("profile = music", "profile = music\nprofile = late")),
+            ("an empty favourite", swap("favourite = Jazz", "favourite = ")),
+            ("a control character", swap("favourite = Jazz", "favourite = Ja\u{7}zz")),
+            ("a hidden direction mark", swap("favourite = Jazz", "favourite = Ja\u{202e}zz")),
+            ("the name twice in other capitals", swap("room = RINCON_L 25", "scene = DINNER\nroom = RINCON_Z 5 x\nroom = RINCON_L 25")),
+            ("a second scenes section", swap("\n[rules]", "\n[scenes]\n[rules]")),
+            ("a value longer than a line may hold", swap("favourite = Jazz", &format!("favourite = {}", "x".repeat(121)))),
+            ("a line with no equals sign", swap("favourite = Jazz", "favourite")),
+        ] {
+            assert!(!ok(&bad), "{name}:\n{bad}");
+        }
+        // too many scenes, and too many rooms in one
+        let many: String = (0..=scene::MAX_SCENES).map(|i| format!("scene = S{i}\nroom = R{i} 1 x\n")).collect();
+        assert!(decode(&format!("sonostune-backup 1\n[scenes]\n{many}end\n")).is_err());
+        let fifty: String = (0..scene::MAX_SCENES).map(|i| format!("scene = S{i}\nroom = R{i} 1 x\n")).collect();
+        assert_eq!(decode(&format!("sonostune-backup 1\n[scenes]\n{fifty}end\n")).unwrap().scenes.unwrap().len(), scene::MAX_SCENES);
+        let rooms = |n: usize| (0..n).map(|i| format!("room = R{i} 1 x\n")).collect::<String>();
+        assert!(decode(&format!("sonostune-backup 1\n[scenes]\nscene = A\n{}end\n", rooms(scene::MAX_ROOMS + 1))).is_err());
+        assert!(decode(&format!("sonostune-backup 1\n[scenes]\nscene = A\n{}end\n", rooms(scene::MAX_ROOMS))).is_ok());
+        // a key we do not know is skipped; a long room name is cut, and the cut is the same on both sides of a comparison
+        let odd = swap("profile = music", "profile = music\nnote = hello");
+        assert_eq!(decode(&odd).unwrap().scenes, b.scenes);
+        let long = decode(&swap("RINCON_L 25 Living room", &format!("RINCON_L 25 {}", "L".repeat(100)))).unwrap().scenes.unwrap();
+        assert_eq!(long[0].rooms[0].room.chars().count(), MAX_SCENE_ROOM_NAME);
+        assert_eq!(scene_kept(&long[0]), long[0]);
+    }
+
     #[test]
     fn only_text_that_starts_like_a_backup_is_ours() {
         assert!(is_ours("sonostune-backup 1\nend\n"));
@@ -526,6 +744,7 @@ mod tests {
             alarms: vec![AlarmEntry { room: "RINCON_L".into(), start: "07:30:00".into(), duration: "01:00:00".into(), recurrence: "WEEKDAYS".into(), enabled: true, play_mode: "NORMAL".into(), volume: "25".into(), include_linked: "0".into(), chime: true, plays: String::new() }],
             pins: Some(vec!["Kitchen".into()]),
             rules: Some(RulesEntry { on: true, lines: vec!["tv 22:00-07:00 late".into()] }),
+            scenes: None,
         }
     }
 
@@ -730,7 +949,7 @@ end
 
     #[test]
     fn what_a_later_version_may_add_is_ignored() {
-        let text = SNAPSHOT.replacen("[pins]", "[scenes]\nname = movie\n\n[pins]", 1).replacen("group = alone", "group = alone\nfavourite colour = red\nset sparkle = 9", 1);
+        let text = SNAPSHOT.replacen("[pins]", "[macros]\nname = movie\n\n[pins]", 1).replacen("group = alone", "group = alone\nfavourite colour = red\nset sparkle = 9", 1);
         assert_eq!(decode(&text).unwrap(), small());
     }
 

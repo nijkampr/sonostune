@@ -527,6 +527,9 @@ struct QueueAsk {
 struct Busy {
     measuring: Arc<AtomicBool>,
     restoring: Arc<AtomicBool>,
+    /// How many restores are over, done or not: what a page read before the last one is old. A count and not the end of `restoring`, which can
+    /// come and go between two frames.
+    restores_over: Arc<AtomicUsize>,
     /// Set when the person leaves the app (the phone's stop callback, see `app/leave.rs`) while a restore runs: it stops and puts back.
     left: Arc<AtomicBool>,
     /// A restore that runs is told to the registry of `leave.rs`, so `Bridge.windowStopped` reaches it even while the loop is not turning.
@@ -564,12 +567,13 @@ impl Drop for MoveDone {
 }
 
 /// Clears the restoring flag when dropped, so a worker that panics can't leave it set. A restore that is over is no longer for `leave` to wait for.
-struct RestoreDone(Arc<AtomicBool>, Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>);
+struct RestoreDone(Arc<AtomicBool>, Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>, Arc<AtomicUsize>);
 
 impl Drop for RestoreDone {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
         self.1.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.2.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -641,7 +645,7 @@ impl Busy {
     }
 
     fn restore_done(&self) -> RestoreDone {
-        RestoreDone(self.restoring.clone(), self.registered.clone())
+        RestoreDone(self.restoring.clone(), self.registered.clone(), self.restores_over.clone())
     }
 }
 
@@ -1054,6 +1058,8 @@ pub struct Session {
     favourites: Favourites,
     /// The scenes on the Rooms page.
     scenes: Scenes,
+    /// The restores that were over when the scenes were read last (`Busy::restores_over`).
+    scenes_read_at: usize,
     announcer: Announcer,
     history: History,
     music: Music,
@@ -1927,6 +1933,7 @@ impl Session {
             alarms,
             favourites,
             scenes,
+            scenes_read_at: 0,
             announcer,
             history,
             music,
@@ -2336,6 +2343,17 @@ impl Session {
     #[cfg(test)]
     pub(super) fn scenes_reading(&self) -> bool {
         self.scenes.busy()
+    }
+
+    /// A restore from start to end that adds this scene (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_restore_that_adds(&mut self, scene: crate::domain::scene::Scene) {
+        self.busy.begin_restore();
+        let done = self.busy.restore_done();
+        let mut all = store().load_scenes().unwrap();
+        all.push(scene);
+        store().save_scenes(&all).unwrap();
+        drop(done);
     }
 
     /// Work on a scene that is not over until the answer is dropped (tests).
@@ -3442,6 +3460,11 @@ impl Session {
             self.status = Some(Status::action(m));
         }
         self.scenes.drain();
+        // a restore can add and replace scenes, and profiles the form offers
+        let over = self.busy.restores_over.load(Ordering::SeqCst);
+        if std::mem::replace(&mut self.scenes_read_at, over) != over {
+            self.scenes.read_again();
+        }
         for m in self.announcer.drain() {
             self.status = Some(Status::action(m));
         }
