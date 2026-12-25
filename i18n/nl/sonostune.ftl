@@ -4419,14 +4419,18 @@ backup-scenes-unread = De scenes konden niet worden gelezen, dus ze zitten niet 
 backup-scenes-unchecked = De scenes die je nu hebt konden niet worden gecontroleerd, dus ze blijven met rust. { $why }
 # { $max } is a number, the most scenes there can be.
 backup-scenes-full = Met de scenes uit de back-up zou je meer dan { $max } scenes hebben. Ze blijven met rust. Haal scenes weg die je niet nodig hebt en zet de back-up dan opnieuw terug.
+# { $kb } is a number, the most kilobytes the list of scenes can take.
+backup-scenes-big = Met de scenes uit de back-up zou de lijst met scenes groter zijn dan { $kb } KB, en zo groot kan hij niet worden. Ze blijven met rust. Haal scenes weg die je niet nodig hebt en zet de back-up dan opnieuw terug.
 # { $name } is the name of a scene.
-backup-scene-changed-since = De scene '{ $name }' is bewaard of veranderd nadat de lijst met wijzigingen was gemaakt, dus hij is niet vervangen. Zet de back-up opnieuw terug om de nieuwe lijst te zien.
+backup-scene-changed-since = De scene '{ $name }' is bewaard of veranderd nadat je de wijzigingen had bekeken, dus hij is niet vervangen. Zet de back-up opnieuw terug om de nieuwe lijst te zien.
 # { $added } and { $changed } are numbers of scenes. The names are listed under this line.
 backup-line-scenes = Scenes: { $added } erbij, { $changed } vervangen
-# { $names } is a list of scene names, which are not here now.
-backup-detail-scenes-added = Nieuw: { $names }
-# { $names } is a list of scene names that are here with something else. The one from the backup replaces it.
-backup-detail-scenes-changed = Vervangen door die uit de back-up: { $names }
+# { $scene } is what a scene from the backup does: its name, its rooms with their volumes, and its sound profile and favourite. There is no scene with this name here now.
+backup-detail-scene-added = Nieuw: { $scene }
+# { $scene } is what the scene you have now does, with its name. The one from the backup replaces it.
+backup-detail-scene-now = Je hebt nu: { $scene }
+# { $scene } is what the scene from the backup does, with its name. It replaces the one you have now.
+backup-detail-scene-changed = Vervangen door die uit de back-up: { $scene }
 # { $names } is a list of scene names. A restore never removes a scene.
 backup-detail-scenes-stay = Blijven zoals ze zijn: { $names }
 backup-groups-unchecked = { $room }: zijn groep kon niet worden gecontroleerd, dus die blijft met rust.

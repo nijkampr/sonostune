@@ -4413,14 +4413,18 @@ backup-scenes-unread = xx: The scenes could not be read, so they are not in the 
 backup-scenes-unchecked = xx: The scenes you have now could not be checked, so they are left alone. { $why }
 # { $max } is a number, the most scenes there can be.
 backup-scenes-full = xx: With the scenes from the backup you would have more than { $max } scenes. They are left alone. Remove scenes you don't need and put the backup back again.
+# { $kb } is a number, the most kilobytes the list of scenes can take.
+backup-scenes-big = xx: With the scenes from the backup the list of scenes would be bigger than { $kb } KB, which is the most it can be. They are left alone. Remove scenes you don't need and put the backup back again.
 # { $name } is the name of a scene.
-backup-scene-changed-since = xx: The scene '{ $name }' was saved or changed after the list of changes was made, so it is not replaced. Put the backup back again to see the new list.
+backup-scene-changed-since = xx: The scene '{ $name }' was saved or changed after you looked at the changes, so it is not replaced. Put the backup back again to see the new list.
 # { $added } and { $changed } are numbers of scenes. The names are listed under this line.
 backup-line-scenes = xx: Scenes: add { $added }, replace { $changed }
-# { $names } is a list of scene names, which are not here now.
-backup-detail-scenes-added = xx: New here: { $names }
-# { $names } is a list of scene names that are here with something else. The one from the backup replaces it.
-backup-detail-scenes-changed = xx: Replaced by the one in the backup: { $names }
+# { $scene } is what a scene from the backup does: its name, its rooms with their volumes, and its sound profile and favourite. There is no scene with this name here now.
+backup-detail-scene-added = xx: New here: { $scene }
+# { $scene } is what the scene you have now does, with its name. The one from the backup replaces it.
+backup-detail-scene-now = xx: You have now: { $scene }
+# { $scene } is what the scene from the backup does, with its name. It replaces the one you have now.
+backup-detail-scene-changed = xx: Replaced by the one in the backup: { $scene }
 # { $names } is a list of scene names. A restore never removes a scene.
 backup-detail-scenes-stay = xx: Left as they are: { $names }
 backup-groups-unchecked = xx: { $room }: its group could not be checked, so it is left alone.

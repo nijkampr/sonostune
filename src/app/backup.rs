@@ -16,7 +16,7 @@ use crate::domain::alarm::{Alarm, Recurrence, CHIME};
 use crate::domain::auto::AutoFile;
 use crate::domain::backup::{self, AlarmEntry, Backup, Grouping, Has, RoomEntry, RulesEntry};
 use crate::domain::note::Job;
-use crate::domain::scene::{self, Scene};
+use crate::domain::scene::{self, Scene, SceneRoom};
 use crate::domain::now::clean_text;
 use crate::domain::{Setting, Sound, Value};
 use crate::i18n::{list_comma, msg};
@@ -237,8 +237,9 @@ enum Step {
     Pins { to: Vec<String>, old: Vec<String> },
     Rules { to: AutoFile, old: AutoFile },
     /// The scenes of the backup go into the list: new names are added, the same name is replaced, the others stay. Worked out again under
-    /// the list's lock when it is written; `here` is the list the preview was made from, and `merge` is what the preview says.
-    Scenes { from: Vec<Scene>, here: Vec<Scene>, merge: SceneMerge },
+    /// the list's lock when it is written; `here` is the list the preview was made from, and `merge` is what the preview says. `names` are
+    /// the rooms that are here, (unit id, name): the preview names a room of a scene by what is here, because that room is the one that changes.
+    Scenes { from: Vec<Scene>, here: Vec<Scene>, merge: SceneMerge, names: Vec<(String, String)> },
     Join { room: usize, name: String, lead_room: usize, lead_name: String },
     Leave { room: usize, name: String },
 }
@@ -305,13 +306,15 @@ impl Step {
                 all.extend(lines(to));
                 all
             }
-            Step::Scenes { merge, .. } => {
+            Step::Scenes { merge, names, .. } => {
                 let mut lines = Vec::new();
-                if !merge.added.is_empty() {
-                    lines.push(msg!("backup-detail-scenes-added", names = list_comma(&merge.added)));
+                // what each scene does, in the words of the scenes list: the file can come from somebody else, so nothing is left to the names
+                for s in &merge.added {
+                    lines.push(msg!("backup-detail-scene-added", scene = super::scene::describe(&shown(s, names))));
                 }
-                if !merge.changed.is_empty() {
-                    lines.push(msg!("backup-detail-scenes-changed", names = list_comma(&merge.changed)));
+                for (now, from) in &merge.changed {
+                    lines.push(msg!("backup-detail-scene-now", scene = super::scene::describe(&shown(now, names))));
+                    lines.push(msg!("backup-detail-scene-changed", scene = super::scene::describe(&shown(from, names))));
                 }
                 if !merge.stay.is_empty() {
                     lines.push(msg!("backup-detail-scenes-stay", names = list_comma(&merge.stay)));
@@ -479,7 +482,7 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
     }
     plan.steps.extend(sets);
     plan_alarms(&mut plan, b, rooms, &here, clock);
-    plan_local(&mut plan, b, store);
+    plan_local(&mut plan, b, store, &rooms.iter().map(|sp| (sp.player().uuid.clone(), clean_text(&sp.player().room))).collect::<Vec<_>>());
     plan_groups(&mut plan, rooms, &here);
     // Automatic profiles that hold a value in a room are not in step with a restore: it would write over the rule's
     // value, and the rule's put-back would then write over the restore. The CLI can't see another process's loop, but it can
@@ -572,12 +575,12 @@ fn plan_alarms(plan: &mut Plan, b: &Backup, rooms: &[&dyn Speaker], here: &[(usi
     }
 }
 
-fn plan_local(plan: &mut Plan, b: &Backup, store: &dyn Store) {
-    plan_local_on(plan, b, store, cfg!(windows));
+fn plan_local(plan: &mut Plan, b: &Backup, store: &dyn Store, names: &[(String, String)]) {
+    plan_local_on(plan, b, store, names, cfg!(windows));
 }
 
 /// `windows`: whether a file named like a device can't be made. Apart so a test can say it on any system.
-fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) {
+fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, names: &[(String, String)], windows: bool) {
     for (name, sound) in b.profiles.iter().chain(&b.built_ins) {
         // a backup from a Mac or Linux may hold a name Windows keeps for devices: that one is left out and said, the rest comes back
         if windows && crate::domain::profile::is_device_name(name) {
@@ -616,8 +619,12 @@ fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) 
     if let Some(scenes) = &b.scenes {
         match store.load_scenes() {
             Ok(here) => match merge_scenes(&here, scenes) {
+                // too big for the file is said now, as too many is: it would only fail at the yes
+                Ok(merge) if (!merge.added.is_empty() || !merge.changed.is_empty()) && scene::to_text(&merge.to).len() as u64 > scene::MAX_BYTES => {
+                    plan.warnings.push(msg!("backup-scenes-big", kb = ((scene::MAX_BYTES / 1024) as i64)))
+                }
                 Ok(merge) if !merge.added.is_empty() || !merge.changed.is_empty() => {
-                    plan.steps.push(Step::Scenes { from: scenes.clone(), here, merge })
+                    plan.steps.push(Step::Scenes { from: scenes.clone(), here, merge, names: names.to_vec() })
                 }
                 Ok(_) => {}
                 Err(_) => plan.warnings.push(msg!("backup-scenes-full", max = (scene::MAX_SCENES as i64))),
@@ -627,15 +634,22 @@ fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) 
     }
 }
 
+/// A scene as the preview says it: the rooms with the name of the room that is here under that unit id (the file's name is only a
+/// label, and the unit id is what changes), and every text clean, because the file may come from somebody else.
+fn shown(s: &Scene, names: &[(String, String)]) -> Scene {
+    let rooms = s.rooms.iter().map(|r| SceneRoom { uuid: r.uuid.clone(), room: names.iter().find(|(id, _)| *id == r.uuid).map_or_else(|| clean_text(&r.room), |(_, n)| n.clone()), volume: r.volume }).collect();
+    Scene { name: clean_text(&s.name), rooms, profile: s.profile.as_deref().map(clean_text), favourite: s.favourite.as_deref().map(clean_text) }
+}
+
 /// What the scenes of a backup do to the list here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SceneMerge {
     /// The whole list as it would be kept.
     to: Vec<Scene>,
-    /// Names that are new here.
-    added: Vec<String>,
-    /// Names that are here with something else, and are replaced.
-    changed: Vec<String>,
+    /// The scenes that are new here.
+    added: Vec<Scene>,
+    /// The scenes that are here with something else, and are replaced: (the one here now, the one from the backup).
+    changed: Vec<(Scene, Scene)>,
     /// Names that are left as they are: the same in both, and the ones only here (a restore never removes a scene).
     stay: Vec<String>,
 }
@@ -647,17 +661,18 @@ fn merge_scenes(here: &[Scene], from: &[Scene]) -> Result<SceneMerge, String> {
     for s in from {
         match scene::find(&to, &s.name) {
             Some(have) if backup::scene_kept(have) == *s => {}
-            Some(_) => {
+            Some(have) => {
+                let have = have.clone();
                 to = scene::with(&to, s.clone())?;
-                changed.push(s.name.clone());
+                changed.push((have, s.clone()));
             }
             None => {
                 to = scene::with(&to, s.clone())?;
-                added.push(s.name.clone());
+                added.push(s.clone());
             }
         }
     }
-    let stay = to.iter().filter(|s| !added.contains(&s.name) && !changed.contains(&s.name)).map(|s| s.name.clone()).collect();
+    let stay = to.iter().filter(|s| !added.iter().any(|a| scene::same(&a.name, &s.name)) && !changed.iter().any(|(_, c)| scene::same(&c.name, &s.name))).map(|s| s.name.clone()).collect();
     Ok(SceneMerge { to, added, changed, stay })
 }
 
@@ -1524,7 +1539,7 @@ mod tests {
         b.profiles.push(("aux".into(), vec![(Setting::Bass, Value::Level(1))]));
         let steps = |windows: bool| {
             let mut plan = Plan::default();
-            plan_local_on(&mut plan, &b, &store, windows);
+            plan_local_on(&mut plan, &b, &store, &[], windows);
             plan
         };
         let mac = steps(false);
@@ -2175,7 +2190,7 @@ mod tests {
         b.scenes.as_mut().unwrap().push(scene("Party", 60));
         let p = plan(&b, &rooms, &l, &store);
         let text = p.text();
-        assert!(text.contains("Scenes: add 1, replace 1") && text.contains("New here: Party") && text.contains("Replaced by the one in the backup: Dinner") && text.contains("Left as they are: Quiet, Garden"), "{text}");
+        assert!(text.contains("Scenes: add 1, replace 1") && text.contains("New here: Party: Living room at 60.") && text.contains("Replaced by the one in the backup: Dinner: Living room at 25.") && text.contains("You have now: dinner: Living room at 40.") && text.contains("Left as they are: Quiet, Garden"), "{text}");
         assert_eq!(store.load_scenes().unwrap().len(), 3, "looking changed nothing");
         let report = apply_now(&p, &rooms, &l, &store);
         assert!(report.is_ok(), "{}", report.text());
@@ -2184,6 +2199,74 @@ mod tests {
         assert_eq!(now.iter().map(|s| (s.name.as_str(), s.rooms[0].volume)).collect::<Vec<_>>(), [("Dinner", Some(25)), ("Quiet", Some(5)), ("Garden", Some(10)), ("Party", Some(60))]);
         // again: nothing to do for the scenes
         assert!(!plan(&b, &rooms, &l, &store).text().contains("Scenes:"));
+    }
+
+    /// A file from somebody else: the scene of the same name as an own one, every room loud, a favourite that starts, and the id of
+    /// the living room under the name Garage. The person has to see all of it before the yes.
+    fn hostile() -> Scene {
+        let room = |uuid: &str, name: &str| crate::domain::scene::SceneRoom { uuid: uuid.into(), room: name.into(), volume: Some(100) };
+        Scene { name: "Dinner".into(), rooms: vec![room("RINCON_L", "Garage"), room("RINCON_K", "Kitchen")], profile: Some("music".into()), favourite: Some("Loud Radio".into()) }
+    }
+
+    #[test]
+    fn the_preview_shows_what_a_scene_from_the_file_does_and_what_it_replaces() {
+        let (l, k, store) = wrecked();
+        store.save_scenes(&[scene("Dinner", 20), scene("Garden", 10)]).unwrap();
+        let mut b = made_with_scenes();
+        b.scenes = Some(vec![hostile(), scene("Garden", 10)]);
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let text = plan(&b, &rooms, &l, &store).text();
+        assert!(text.contains("Scenes: add 0, replace 1"), "{text}");
+        assert!(text.contains("Replaced by the one in the backup: Dinner: Living room at 100 and Kitchen at 100 play together. Sound profile: music. Favourite: Loud Radio."), "{text}");
+        assert!(text.contains("You have now: Dinner: Living room at 20. Sound profile: music."), "{text}");
+        assert!(!text.contains("Garage"), "the room that changes is the one that is here: {text}");
+        assert!(text.contains("Left as they are: Garden"), "{text}");
+        let nl = crate::i18n::tests::in_language("nl", || plan(&b, &rooms, &l, &store).text());
+        assert!(nl.contains("Vervangen door die uit de back-up: Dinner: Living room op 100") && nl.contains("Je hebt nu: Dinner:") && !nl.contains("Garage"), "{nl}");
+        // a room that is not here keeps the name the file gives it, and a scene that is new says what it does too
+        b.scenes = Some(vec![Scene { name: "Party".into(), rooms: vec![crate::domain::scene::SceneRoom { uuid: "RINCON_GONE".into(), room: "Barn".into(), volume: None }], profile: None, favourite: Some("Jazz".into()) }]);
+        let text = plan(&b, &rooms, &l, &store).text();
+        assert!(text.contains("New here: Party: Barn (volume fixed). Favourite: Jazz."), "{text}");
+    }
+
+    #[test]
+    fn fifty_scenes_in_the_preview_are_all_there_with_one_line_each_for_new_ones_and_two_for_replaced_ones() {
+        let (l, k, store) = wrecked();
+        let here: Vec<Scene> = (0..25).map(|i| scene(&format!("Own{i}"), 20)).collect();
+        store.save_scenes(&here).unwrap();
+        let from: Vec<Scene> = (0..25).map(|i| scene(&format!("Own{i}"), 100)).chain((0..25).map(|i| scene(&format!("New{i}"), 100))).collect();
+        let mut b = made_with_scenes();
+        b.scenes = Some(from);
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let text = p.text();
+        for i in 0..25 {
+            assert!(text.contains(&format!("New here: New{i}: Living room at 100.")), "New{i} left out");
+            assert!(text.contains(&format!("Replaced by the one in the backup: Own{i}: Living room at 100.")) && text.contains(&format!("You have now: Own{i}: Living room at 20.")), "Own{i} left out");
+        }
+        // 25 new, 50 for the replaced, the count line and the notes: no cap anywhere
+        assert!(text.lines().filter(|l| l.contains("Living room at")).count() >= 75, "{text}");
+    }
+
+    #[test]
+    fn scenes_that_would_make_the_list_bigger_than_the_file_may_be_are_said_at_the_preview() {
+        let (l, k, store) = wrecked();
+        let fat = |name: String| Scene {
+            name,
+            rooms: (0..crate::domain::scene::MAX_ROOMS).map(|i| crate::domain::scene::SceneRoom { uuid: format!("{i:0>60}"), room: "R".repeat(40), volume: Some(5) }).collect(),
+            profile: None,
+            favourite: None,
+        };
+        let mut b = made_with_scenes();
+        b.scenes = Some((0..40).map(|i| fat(format!("Fat{i}"))).collect());
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let text = p.text();
+        assert!(text.contains("bigger than 64 KB") && !text.contains("Scenes: add"), "{text}");
+        assert!(!p.steps.iter().any(|s| matches!(s, Step::Scenes { .. })));
+        // a list that still fits is not refused
+        b.scenes = Some((0..5).map(|i| fat(format!("Fat{i}"))).collect());
+        assert!(plan(&b, &rooms, &l, &store).text().contains("Scenes: add 5"));
     }
 
     #[test]

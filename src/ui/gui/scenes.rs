@@ -302,7 +302,17 @@ impl Scenes {
                 self.form.favourite = picked.and_then(|t| o.favourites.as_ref().ok()?.iter().position(|n| *n == t)).map_or(0, |i| i + 1);
                 // so does the profile: a new one can come before it in the list
                 let profile = self.options.as_ref().and_then(|old| old.profiles.get(self.form.profile));
-                self.form.profile = profile.and_then(|p| o.profiles.iter().position(|n| n == p)).unwrap_or(self.form.profile.min(o.profiles.len().saturating_sub(1)));
+                match profile.map(|p| o.profiles.iter().position(|n| n == p)) {
+                    Some(Some(i)) => self.form.profile = i,
+                    // the one that was picked is gone: a profile by the same place in the list would be a sound nobody picked, so none is
+                    Some(None) => {
+                        self.form.profile = 0;
+                        if self.form.sound == Sound::Profile {
+                            self.form.sound = Sound::AsItIs;
+                        }
+                    }
+                    None => self.form.profile = self.form.profile.min(o.profiles.len().saturating_sub(1)),
+                }
                 self.options = Some(o);
             }
             Said::Went(Went::Ask(q)) => {
@@ -957,6 +967,16 @@ mod tests {
         h.scenes.form.profile = 0;
         h.scenes.took(Said::Options(Options { profiles: vec!["evening".into(), "music".into()], ..options(&["News"]) }));
         assert_eq!(h.scenes.form.profile, 1, "music is still picked");
+        // the one that was picked is gone from the list (a restore can change it): nothing is picked, and the scene would keep no sound
+        h.scenes.form.sound = Sound::Profile;
+        h.scenes.took(Said::Options(Options { profiles: vec!["evening".into(), "quiet".into()], ..options(&["News"]) }));
+        assert_eq!(h.scenes.form.sound, Sound::AsItIs, "the sound is not another profile by its place in the list");
+        assert_eq!(h.scenes.keep_of().profile, None);
+        // one that is still there stays picked as a profile
+        h.scenes.form.sound = Sound::Profile;
+        h.scenes.form.profile = 1;
+        h.scenes.took(Said::Options(Options { profiles: vec!["evening".into(), "quiet".into()], ..options(&["News"]) }));
+        assert_eq!((h.scenes.form.sound, h.scenes.keep_of().profile.as_deref()), (Sound::Profile, Some("quiet")));
         assert_eq!(h.scenes.form.favourite, 0, "gone: nothing is picked");
     }
 
