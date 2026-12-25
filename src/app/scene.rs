@@ -16,7 +16,7 @@
 //! each room is still as the scene left it. What played before, and what the scene started, can't be put back.
 //! A scene only ever changes grouping. Which speakers form one set (a stereo pair, a sub, surrounds) is never touched.
 
-use super::coded::{Code, Coded};
+use super::coded::{code_of, Code, Coded};
 use super::control;
 use super::favourites::{self, Started};
 use super::grouping::names;
@@ -431,14 +431,19 @@ pub struct Report {
     pub started: Option<String>,
     /// A sentence for the favourite that was not started because it would replace the queue.
     pub asks: Option<String>,
-    /// There is something to undo.
-    pub undoable: bool,
+    /// The command that takes this run back, when there is one: it names a room that `undo` works for.
+    pub undo_command: Option<String>,
 }
 
 impl Report {
     /// Everything that was asked was done.
     pub fn ok(&self) -> bool {
         self.failed.is_empty() && self.not_done.is_empty() && self.asks.is_none()
+    }
+
+    /// There is something to undo.
+    pub fn undoable(&self) -> bool {
+        self.undo_command.is_some()
     }
 
     /// The report in words.
@@ -448,8 +453,8 @@ impl Report {
             lines.push(format!("  {line}"));
         }
         let mut out = lines.join("\n");
-        if self.undoable {
-            out += &format!("\n{}", msg!("scene-undo-hint", command = "sonostune undo"));
+        if let Some(command) = &self.undo_command {
+            out += &format!("\n{}", msg!("scene-undo-hint", command = command.as_str()));
         }
         out
     }
@@ -597,13 +602,49 @@ fn carry(old: Option<&Step>, mut new: Step, plan: &Plan) -> (Step, Vec<String>) 
 }
 
 /// What a run that stopped says about undo: the command only when this run changed something. Otherwise `undo` would take back
-/// an earlier scene.
-fn way_back(changed: bool) -> String {
-    if changed { msg!("scene-why-undo", command = "sonostune undo") } else { msg!("scene-why-unchanged") }
+/// an earlier scene. `back` is the command for a room of this run.
+fn way_back(changed: bool, back: &str) -> String {
+    if changed { msg!("scene-why-undo", command = back) } else { msg!("scene-why-unchanged") }
 }
 
-fn way_back_failed(r: &mut Report, e: impl std::fmt::Display) {
-    r.failed.push(msg!("scene-no-undo", why = e.to_string()));
+fn way_back_failed(r: &mut Report, e: Box<dyn std::error::Error>) {
+    // a busy lock is another copy at work, not a folder that can't be written to
+    if e.downcast_ref::<super::ports::ListBusy>().is_some() {
+        r.failed.push(msg!("scene-no-undo-busy"));
+    } else {
+        r.failed.push(msg!("scene-no-undo", why = e.to_string()));
+    }
+}
+
+/// What to type to take back the saved scene step from a room. `undo` looks at the room it is asked for, so the room is named.
+fn undo_command_for(room: &str) -> String {
+    format!("sonostune --room {} undo", super::regroup::shell_word(&clean_text(room)))
+}
+
+/// The room that `undo` takes the saved scene step back from: the room we talk to when it counts, else the first room of the
+/// step that is still there and has no newer step of its own. None when there is no such room.
+fn undo_room(sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
+    let step = store.load_scene_undo().ok()??;
+    let own = sp.player();
+    if step.rooms.iter().any(|b| b.uuid == own.uuid) && can_undo(store, &own.uuid) {
+        return Some(own.room.clone());
+    }
+    let house = sp.layout_rooms().ok()?;
+    step.rooms.iter().find_map(|b| house.iter().find(|p| p.uuid == b.uuid && can_undo(store, &p.uuid))).map(|p| p.room.clone())
+}
+
+/// `undo`: the scene's step when the room is in it and has no newer step of its own, else the room's own step. A room with
+/// nothing of its own, while a scene step waits for other rooms, is told so and given the command; the scene is not undone by it.
+pub fn undo_or_own(sp: &dyn Speaker, open: Open, store: &dyn Store) -> R<String> {
+    if can_undo(store, &sp.player().uuid) {
+        return undo(sp, open, store);
+    }
+    let e = match control::undo(sp, store) {
+        Err(e) if code_of(&*e) == Code::NothingToUndo => e,
+        other => return other,
+    };
+    let (Some(room), Ok(Some(step))) = (undo_room(sp, store), store.load_scene_undo()) else { return Err(e) };
+    Err(Coded::boxed(Code::NothingToUndo, msg!("scene-undo-elsewhere", room = clean_text(&sp.player().room), name = step.name.as_str(), command = undo_command_for(&room))))
 }
 
 /// The rooms of a scene and, for as long as the guard lives, the grouping lock: what every command that changes a room takes
@@ -648,7 +689,9 @@ fn execute(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
     };
     let mut did = nothing_done(&plan);
     let mut changed = false;
-    apply(sp, &plan, agreed, &mut r, &mut did, &mut changed);
+    // every room of the plan is in the step that is saved, and a run that changed something clears their own steps
+    let back = undo_command_for(&plan.members.iter().find(|m| m.player.uuid == sp.player().uuid).unwrap_or(&plan.members[0]).player.room);
+    apply(sp, &plan, agreed, &back, &mut r, &mut did, &mut changed);
     // what was really done replaces what was meant; a run that changed nothing leaves the step it found
     let mut lost: Vec<String> = Vec::new();
     let saved = locked_change(store, UNDO, || {
@@ -663,12 +706,20 @@ fn execute(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
             Ok(())
         }
     });
+    if let (Err(e), false) = (&saved, changed) {
+        // the step of this run stays, though nothing was done
+        r.left.push(msg!("scene-undo-maybe-more", why = e.to_string()));
+    }
     if changed {
-        r.undoable = saved.is_ok();
         // the scene is now the latest change of these rooms: an older step of a room would undo something else
         for m in &plan.members {
             store.clear_undo(&m.player.uuid);
             store.clear_group_undo(&m.player.uuid);
+        }
+        // the step that is really saved decides what is offered: with a failed second save it is the one made before the run
+        r.undo_command = undo_room(sp, store).map(|room| undo_command_for(&room));
+        if let Err(e) = &saved {
+            r.left.push(msg!("scene-undo-maybe-more", why = e.to_string()));
         }
         if !lost.is_empty() {
             r.left.push(msg!("scene-undo-lost-group", count = (lost.len() as i64), rooms = names(&lost)));
@@ -678,7 +729,7 @@ fn execute(sp: &dyn Speaker, store: &dyn Store, plan: Plan, agreed: bool) -> Rep
 }
 
 /// The steps of a run, in order. `did` and `changed` say what really happened.
-fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, r: &mut Report, did: &mut Step, changed: &mut bool) {
+fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, back: &str, r: &mut Report, did: &mut Step, changed: &mut bool) {
     let lead = plan.lead().player.clone();
     let at = |did: &mut Step, uuid: &str| did.rooms.iter().position(|b| b.uuid == uuid);
     // 1. the volumes, before anything can play
@@ -739,7 +790,7 @@ fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, r: &mut Report, did: &mut 
             steps.push("music");
         }
         if !steps.is_empty() {
-            r.not_done.push(not_tried(&steps, format!("{} {}", msg!("scene-why-volumes"), way_back(*changed))));
+            r.not_done.push(not_tried(&steps, format!("{} {}", msg!("scene-why-volumes"), way_back(*changed, back))));
         }
         return;
     }
@@ -847,7 +898,7 @@ fn apply(sp: &dyn Speaker, plan: &Plan, agreed: bool, r: &mut Report, did: &mut 
     if let Some(entry) = &plan.favourite {
         let title = clean_text(&entry.title);
         if !group_ok {
-            r.not_done.push(not_tried(&["music"], format!("{} {}", msg!("scene-why-group"), way_back(*changed))));
+            r.not_done.push(not_tried(&["music"], format!("{} {}", msg!("scene-why-group"), way_back(*changed, back))));
         } else {
             let lead_room = clean_text(&lead.room);
             match favourites::start(&*plan.members[0].sp, entry, agreed) {
@@ -916,7 +967,7 @@ pub fn undo(sp: &dyn Speaker, open: Open, store: &dyn Store) -> R<String> {
     let mut keep_group: Vec<String> = Vec::new();
     let mut keep_lead = false;
     // `undo` looks at the room it is asked for: name this one, so that it finds the step from anywhere
-    let command = format!("sonostune --room {} undo", super::regroup::shell_word(&clean_text(&sp.player().room)));
+    let command = undo_command_for(&sp.player().room);
     let command = command.as_str();
     // volumes and sound
     for b in &step.rooms {
@@ -1361,7 +1412,7 @@ mod tests {
         assert_eq!(h.lead_of(&h.o), "RINCON_O", "the Office is not in the scene");
         assert_eq!(r.started.as_deref(), Some("Jazz"));
         assert_eq!(h.living.read().unwrap().sub, 3, "the Music profile is on each room");
-        assert!(r.undoable);
+        assert!(r.undoable());
         assert!(h.store.load_scene_undo().unwrap().is_some());
         // the volumes were set before the Living Room joined
         assert_eq!(h.sp.volume_at_join("RINCON_L"), [25]);
@@ -1418,7 +1469,7 @@ mod tests {
         assert!(r.failed.iter().any(|f| f.contains("Living Room")), "{}", r.text());
         assert_eq!(r.started, None);
         assert_eq!(h.sp.volume_of("RINCON_L"), 25, "the volumes were set first");
-        assert!(r.not_done.iter().any(|n| n.contains("sonostune undo")), "{}", r.text());
+        assert!(r.not_done.iter().any(|n| n.contains(" undo")), "{}", r.text());
     }
 
     #[test]
@@ -1455,7 +1506,7 @@ mod tests {
         h.store.fail_scene_undo_saves.store(true, Ordering::SeqCst);
         let r = h.run();
         assert!(!r.ok(), "{}", r.text());
-        assert!(!r.undoable);
+        assert!(!r.undoable());
         assert!(r.failed.iter().any(|f| f.contains("Nothing was changed")), "{}", r.text());
         assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
         assert_eq!(h.lead_of(&h.l), "RINCON_L");
@@ -1620,7 +1671,7 @@ mod tests {
         all.push(Scene { name: "Same".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }], profile: None, favourite: None });
         h.store.save_scenes(&all).unwrap();
         let r = run_named(&h.sp, &h.open(), &h.store, "Same", false, false).unwrap();
-        assert!(!r.undoable, "{}", r.text());
+        assert!(!r.undoable(), "{}", r.text());
         assert_eq!(h.store.load_scene_undo().unwrap().unwrap().name, "Dinner");
         h.undo().unwrap();
         assert_eq!(h.sp.volume_of("RINCON_K"), 10);
@@ -1726,7 +1777,7 @@ mod tests {
         h.sp.answer_again();
         assert!(!r.ok());
         assert_eq!(h.sp.volume_of("RINCON_K"), 20, "it did land");
-        assert!(r.undoable, "{}", r.text());
+        assert!(r.undoable(), "{}", r.text());
         h.undo().unwrap();
         assert_eq!(h.sp.volume_of("RINCON_K"), 10);
     }
@@ -1792,8 +1843,8 @@ mod tests {
         let earlier = Step { name: "Earlier".into(), lead: None, lead_followed: None, started: None, rooms: vec![Before { uuid: "RINCON_O".into(), room: "Office".into(), volume: Some((5, 30)), sound: Vec::new(), wrote: Vec::new(), followed: None }] };
         h.store.save_scene_undo(&earlier).unwrap();
         let r = h.run();
-        assert!(!r.ok() && !r.undoable, "{}", r.text());
-        assert!(!r.text().contains("sonostune undo"), "{}", r.text());
+        assert!(!r.ok() && !r.undoable(), "{}", r.text());
+        assert!(!r.text().contains(" undo"), "{}", r.text());
         assert!(r.not_done.iter().any(|n| n.contains("Nothing was changed")), "{}", r.text());
         assert_eq!(h.store.load_scene_undo().unwrap().unwrap().name, "Earlier");
     }
@@ -1804,12 +1855,12 @@ mod tests {
         h.dinner(Some("Music"), None);
         h.sp.fail_volume_of("RINCON_K");
         let r = h.run();
-        assert!(!r.ok() && !r.undoable);
-        assert!(!r.text().contains("sonostune undo") && r.text().contains("Nothing was changed"), "{}", r.text());
+        assert!(!r.ok() && !r.undoable());
+        assert!(!r.text().contains(" undo") && r.text().contains("Nothing was changed"), "{}", r.text());
         h.sp.heal_volume_of("RINCON_K");
         h.sp.fail_volume_of("RINCON_L");
         let r = h.run();
-        assert!(r.undoable && r.text().contains("sonostune undo"), "{}", r.text());
+        assert!(r.undoable() && r.text().contains(" undo"), "{}", r.text());
     }
 
     #[test]
@@ -1927,5 +1978,163 @@ mod tests {
         h.sp.set_room_volume(&h.l, 30).unwrap();
         assert!(h.run().ok());
         assert_eq!(h.sp.volume_of("RINCON_L"), 10);
+    }
+
+    // review round 4: the command that is offered works for the room it names
+
+    /// The command a text tells a person to type: the words after "type" up to the full stop that ends the sentence.
+    fn typed(text: &str) -> String {
+        let at = text.to_lowercase().find("type ").unwrap_or_else(|| panic!("no command in: {text}"));
+        text[at + 5..].split(". ").next().unwrap().trim_end_matches('.').to_string()
+    }
+
+    /// Run the command a text names against the house, the way `main` does: the room it names, resolved by name, then `undo`.
+    fn do_typed(h: &House, command: &str) -> R<String> {
+        let room = crate::ui::cli::room_of_undo_command(command).unwrap_or_else(|| panic!("not an undo command: {command}")).expect("it names a room");
+        let sp = match room.as_str() {
+            "Kitchen" => h.sp.clone(),
+            "Living Room" => h.living.clone(),
+            "Office" => h.office.clone(),
+            other => panic!("no such room {other}"),
+        };
+        undo_or_own(&sp, &h.open(), &h.store)
+    }
+
+    /// The speakers of the fake house don't share state: after a run from the Office, the other two see what it did.
+    fn mirror(h: &House) {
+        for sp in [&h.sp, &h.living] {
+            for p in [&h.k, &h.l, &h.o] {
+                sp.set_room_volume(p, h.office.volume_of(&p.uuid)).unwrap();
+            }
+        }
+    }
+
+    fn lay_out(h: &House) {
+        for sp in [&h.living, &h.office] {
+            sp.set_layout_rooms(vec![h.k.clone(), h.l.clone(), h.o.clone()]);
+        }
+        for p in [&h.k, &h.l, &h.o] {
+            h.office.set_room_volume(p, h.sp.volume_of(&p.uuid)).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_command_a_run_from_a_room_outside_the_scene_offers_undoes_it() {
+        let h = House::new();
+        lay_out(&h);
+        h.dinner(None, None);
+        // the person's usual room is the Office, which the scene does not touch
+        let r = run_named(&h.office, &h.open(), &h.store, "Dinner", false, false).unwrap();
+        assert!(r.ok() && r.undoable(), "{}", r.text());
+        mirror(&h);
+        let command = typed(&r.text());
+        assert!(command.contains("--room") && command.ends_with(" undo"), "{command}");
+        // the bare command the old text offered finds nothing from the Office
+        assert_eq!(code_of(&*undo_or_own(&h.office, &h.open(), &h.store).unwrap_err()), Code::NothingToUndo);
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (20, 25));
+        do_typed(&h, &command).unwrap();
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
+    }
+
+    #[test]
+    fn a_stopped_run_names_a_room_that_works_too() {
+        let h = House::new();
+        lay_out(&h);
+        h.dinner(Some("Music"), None);
+        h.office.fail_volume_of("RINCON_L");
+        let r = run_named(&h.office, &h.open(), &h.store, "Dinner", false, false).unwrap();
+        let why = r.not_done.iter().find(|n| n.contains("--room")).unwrap_or_else(|| panic!("{}", r.text()));
+        mirror(&h);
+        do_typed(&h, &typed(why)).unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10);
+    }
+
+    #[test]
+    fn a_bare_undo_in_a_room_with_nothing_of_its_own_says_the_scene_can_be_undone_and_does_not_undo_it() {
+        let h = House::new();
+        lay_out(&h);
+        h.dinner(None, None);
+        assert!(run_named(&h.office, &h.open(), &h.store, "Dinner", false, false).unwrap().ok());
+        mirror(&h);
+        let e = undo_or_own(&h.office, &h.open(), &h.store).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NothingToUndo);
+        let said = e.to_string();
+        assert!(said.contains("Dinner") && said.contains("Office"), "{said}");
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (20, 25), "nothing was undone");
+        assert!(h.store.load_scene_undo().unwrap().is_some());
+        do_typed(&h, &typed(&said)).unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10);
+        // with no scene step, it is the plain answer
+        let plain = undo_or_own(&h.office, &h.open(), &h.store).unwrap_err().to_string();
+        assert!(!plain.contains("Dinner") && !plain.contains("--room"), "{plain}");
+    }
+
+    #[test]
+    fn a_room_with_a_newer_step_of_its_own_or_one_that_is_gone_is_not_the_room_to_name() {
+        let h = House::new();
+        lay_out(&h);
+        h.dinner(None, None);
+        assert!(run_named(&h.office, &h.open(), &h.store, "Dinner", false, false).unwrap().ok());
+        mirror(&h);
+        assert_eq!(undo_room(&h.office, &h.store).as_deref(), Some("Kitchen"));
+        // the Kitchen was changed after the scene: its own step comes first, so `undo` there is not the scene
+        h.store.save_undo_marked("RINCON_K", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        assert_eq!(undo_room(&h.office, &h.store).as_deref(), Some("Living Room"));
+        let said = undo_or_own(&h.office, &h.open(), &h.store).unwrap_err().to_string();
+        assert!(said.contains("Living Room") && !said.contains("'Kitchen'"), "{said}");
+        do_typed(&h, &typed(&said)).unwrap();
+        assert_eq!(h.living.volume_of("RINCON_L"), 15);
+        // the Living Room is gone and the Kitchen has a step of its own: no room is left
+        h.dinner(None, None);
+        assert!(run_named(&h.office, &h.open(), &h.store, "Dinner", false, false).unwrap().ok());
+        h.store.save_undo_marked("RINCON_K", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        h.office.set_layout_rooms(vec![h.k.clone(), h.o.clone()]);
+        assert_eq!(undo_room(&h.office, &h.store), None);
+        let plain = undo_or_own(&h.office, &h.open(), &h.store).unwrap_err().to_string();
+        assert!(!plain.contains("Dinner"), "no way to undo is offered: {plain}");
+    }
+
+    #[test]
+    fn a_run_whose_rooms_all_have_newer_steps_offers_no_undo() {
+        let h = House::new();
+        h.dinner(None, None);
+        // the room we talk to has a step of its own saved while the run was going: the run clears it, then the other room is named
+        let r = h.run();
+        assert_eq!(typed(&r.text()), "sonostune --room 'Kitchen' undo");
+        assert_eq!(undo_room(&h.sp, &h.store).as_deref(), Some("Kitchen"));
+        h.store.save_undo_marked("RINCON_K", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        h.store.save_undo_marked("RINCON_L", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        assert_eq!(undo_room(&h.sp, &h.store), None);
+    }
+
+    #[test]
+    fn a_second_save_that_fails_says_that_undo_may_say_more_than_was_done() {
+        let h = House::new();
+        h.dinner(None, None);
+        h.store.fail_scene_undo_saves_from.store(2, Ordering::SeqCst);
+        let r = h.run();
+        assert!(r.ok(), "the run itself was done: {}", r.text());
+        assert!(r.left.iter().any(|l| l.contains("Undo may list changes that never happened")), "{}", r.text());
+        assert_eq!(h.sp.volume_of("RINCON_K"), 20);
+        // the step from before the run is there, so undo still works
+        assert!(r.undoable());
+        do_typed(&h, &typed(&r.text())).unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10);
+    }
+
+    #[test]
+    fn a_busy_undo_lock_says_another_copy_is_busy_not_that_the_folder_is_wrong() {
+        let h = House::new();
+        h.dinner(None, None);
+        let _held = match h.store.lock_raw(UNDO).unwrap() {
+            LockOutcome::Got(lock) => lock,
+            _ => panic!("the lock should be free"),
+        };
+        let r = h.run();
+        assert!(!r.ok());
+        let said = r.failed.join(" ");
+        assert!(said.contains("Another copy of sonostune is busy") && !said.contains("settings folder"), "{said}");
+        assert!(said.contains("Nothing was changed"), "{said}");
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10);
     }
 }

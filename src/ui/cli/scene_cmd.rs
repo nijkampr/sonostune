@@ -55,9 +55,5 @@ pub(super) fn scene_run(room: Option<&str>, store: &dyn Store, name: &str, dry_r
 
 /// `undo`: a scene's step first when the room has no newer step of its own.
 pub(super) fn undo_cmd(room: Option<&str>, store: &dyn Store) -> R<String> {
-    let sp = speaker(room)?;
-    if scene::can_undo(store, &sp.player().uuid) {
-        return scene::undo(&sp, &open_room, store);
-    }
-    control::undo(&sp, store)
+    scene::undo_or_own(&speaker(room)?, &open_room, store)
 }

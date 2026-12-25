@@ -6208,6 +6208,15 @@ scene-undo-hint = To take it back, type { $command }. That puts back the volumes
 # { $why } is the reason.
 scene-no-undo = Nothing was changed, because the scene could not keep a way back ({ $why }). Check that the settings folder can be written to, then try again.
 
+# Nothing was changed. Another copy of the program holds the lock on the way back of a scene.
+scene-no-undo-busy = Nothing was changed. Another copy of sonostune is busy with a scene right now. Try again in a moment.
+
+# { $why } is the reason. The run itself was done.
+scene-undo-maybe-more = The way back of this scene could not be updated after the run ({ $why }). Undo may list changes that never happened. That is safe: it only puts back what is still as the scene left it.
+
+# { $room } is a room name. { $name } is the name of a scene. { $command } is a command to type: keep it exactly as it is.
+scene-undo-elsewhere = There is nothing to undo for { $room }, but the scene { $name } can be taken back from another room. Type { $command }.
+
 # { $room } is a room name. Nothing was changed.
 scene-room-busy = { $room } is busy with something else, such as a measurement, an alarm that fades in or a profile that is held. Nothing was changed. Try again when it is done.
 

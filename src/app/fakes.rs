@@ -1900,6 +1900,9 @@ pub struct MemStore {
     pub fail_scene_saves: AtomicBool,
     /// Keeping the step that undoes a scene fails while this is set.
     pub fail_scene_undo_saves: AtomicBool,
+    /// Keeping the step that undoes a scene fails from this save on (1 is the first save), and 0 never.
+    pub fail_scene_undo_saves_from: std::sync::atomic::AtomicUsize,
+    scene_undo_saves: std::sync::atomic::AtomicUsize,
     ceilings: Mutex<Vec<crate::domain::ceiling::Ceiling>>,
     /// Reading the ceilings fails while this is set.
     pub fail_ceiling_loads: AtomicBool,
@@ -2355,7 +2358,9 @@ impl Store for MemStore {
         Ok(self.scene_undo.lock().unwrap().clone())
     }
     fn save_scene_undo(&self, step: &crate::domain::scene::Step) -> R<()> {
-        if self.fail_scene_undo_saves.load(Ordering::SeqCst) {
+        let nth = self.scene_undo_saves.fetch_add(1, Ordering::SeqCst) + 1;
+        let from = self.fail_scene_undo_saves_from.load(Ordering::SeqCst);
+        if self.fail_scene_undo_saves.load(Ordering::SeqCst) || (from > 0 && nth >= from) {
             return Err("can't save scene-undo".into());
         }
         *self.scene_undo.lock().unwrap() = Some(step.clone());

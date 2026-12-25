@@ -224,5 +224,33 @@ mod stack_guard {
     }
 }
 
+/// For tests of what a message tells a person to type: parse the command with the real parser. None when it is not the
+/// `undo` command, else the `--room` it names.
+#[cfg(test)]
+pub(crate) fn room_of_undo_command(text: &str) -> Option<Option<String>> {
+    use clap::Parser;
+    let mut words: Vec<String> = Vec::new();
+    let (mut word, mut quote, mut open) = (String::new(), None::<char>, false);
+    for c in text.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => word.push(c),
+            (None, '\'' | '"') => (quote, open) = (Some(c), true),
+            (None, ' ') => {
+                if open || !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+                open = false;
+            }
+            (None, c) => word.push(c),
+        }
+    }
+    if open || !word.is_empty() {
+        words.push(word);
+    }
+    let cli = Cli::try_parse_from(words).ok()?;
+    matches!(cli.command, Some(args::Cmd::Profile(args::ProfileCmd::Undo))).then_some(cli.room)
+}
+
 #[cfg(test)]
 mod tests;

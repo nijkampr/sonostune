@@ -181,7 +181,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
         }
         Cmd::Profile(ProfileCmd::Undo) => {
             let open = |_: Player| -> Box<dyn QueueSpeaker> { Box::new(sp.clone()) };
-            let said = if crate::app::scene::can_undo(store, &sp.player().uuid) { crate::app::scene::undo(sp, &open, store)? } else { control::undo(sp, store)? };
+            let said = crate::app::scene::undo_or_own(sp, &open, store)?;
             if json {
                 say_line(&mark_json(&json::ok(&said)));
             } else {
@@ -259,7 +259,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                     } else {
                         let mut report = sc::run_named(sp, &open, store, &name, anyway, yes)?;
                         // every run of the demo starts again from the made-up room: a later `undo` has nothing to take back, so none is offered
-                        report.undoable = false;
+                        report.undo_command = None;
                         if json {
                             let line = json::scene_run(&report);
                             if !report.ok() {

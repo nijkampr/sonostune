@@ -49,7 +49,11 @@ Then it changes, in this order:
 3. **The group.** The first room leads. A room that fails to join is named, and the others carry on.
 4. **The favourite.** Only when the volumes were set and every room joined. A favourite that would replace the speaker's queue waits for `--yes`, and the answer says so.
 
-A run that stops early says how to put back what changed (`sonostune undo`) only when it changed something. When it changed nothing, it says that, and `undoable` in `--json` is false: `undo` would take back an earlier scene.
+A run that stops early says how to put back what changed only when it changed something. When it changed nothing, it says that, and `undoable` in `--json` is false: `undo` would take back an earlier scene.
+
+`undo` looks at the room it is asked for, so every command a run offers names a room: `sonostune --room 'Kitchen' undo`. The room is one of the scene's rooms that is still there and has no newer step of its own. If you run a scene from a room that is not in it, or with `--room`, the command still works. When no such room is left, no undo is offered and `undoable` is false. A plain `sonostune undo` in a room with nothing of its own to undo, while a scene step waits for other rooms, says so and gives the command with the room. It does not undo the scene by itself.
+
+If the run's way back could not be updated after the run, the answer says that undo may list changes that never happened. It only puts back what is still as the scene left it.
 
 The answer lists, room by room, what was done, what was left alone and what was not tried. A run that did not do everything ends with a failing exit code (`partly_done` in `--json`).
 

@@ -6282,6 +6282,15 @@ scene-undo-hint = Om het terug te draaien, typ je { $command }. Dat zet de volum
 # { $why } is the reason.
 scene-no-undo = Er is niets veranderd, omdat de scene geen manier terug kon bewaren ({ $why }). Controleer of er in de instellingenmap geschreven kan worden en probeer het opnieuw.
 
+# Nothing was changed. Another copy of the program holds the lock on the way back of a scene.
+scene-no-undo-busy = Er is niets veranderd. Een ander exemplaar van sonostune is nu met een scene bezig. Probeer het over een moment opnieuw.
+
+# { $why } is the reason. The run itself was done.
+scene-undo-maybe-more = De weg terug van deze scene kon na de run niet worden bijgewerkt ({ $why }). Ongedaan maken kan dingen noemen die nooit zijn gebeurd. Dat is veilig: het zet alleen terug wat nog zo staat als de scene het liet.
+
+# { $room } is a room name. { $name } is the name of a scene. { $command } is a command to type: keep it exactly as it is.
+scene-undo-elsewhere = Voor { $room } valt niets ongedaan te maken, maar de scene { $name } kun je terugdraaien vanuit een andere kamer. Typ { $command }.
+
 # { $room } is a room name. Nothing was changed.
 scene-room-busy = { $room } is bezig met iets anders, zoals een meting, een wekker die zacht aanzwelt of een vastgehouden profiel. Er is niets veranderd. Probeer het opnieuw als het klaar is.
 

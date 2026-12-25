@@ -461,7 +461,7 @@ pub fn scene_run(r: &crate::app::scene::Report) -> String {
         not_done: all(&r.not_done),
         started: r.started.as_deref().and_then(some),
         asks: r.asks.as_deref().and_then(some),
-        undoable: r.undoable,
+        undoable: r.undoable(),
     })
 }
 
@@ -2431,7 +2431,7 @@ mod tests {
         let empty: serde_json::Value = serde_json::from_str(&scenes(&[])).unwrap();
         assert_eq!(empty, serde_json::json!({"version": 1, "scenes": []}));
 
-        let ok = Report { name: "Dinner".into(), done: vec!["Kitchen is now at volume 20.".into()], left: vec!["Den has a fixed volume.".into()], started: Some("Jazz".into()), undoable: true, ..Report::default() };
+        let ok = Report { name: "Dinner".into(), done: vec!["Kitchen is now at volume 20.".into()], left: vec!["Den has a fixed volume.".into()], started: Some("Jazz".into()), undo_command: Some("sonostune undo".into()), ..Report::default() };
         let v: serde_json::Value = serde_json::from_str(&scene_run(&ok)).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
         for key in ["version", "ok", "message", "done", "left", "failed", "not_done", "started", "asks", "undoable"] {
