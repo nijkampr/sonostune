@@ -447,7 +447,8 @@ impl Speaker for DemoSpeaker {
             let n = if p.current == 0 { first } else { p.current };
             p.start(n);
         } else {
-            return Err(no(msg!("demo-no-sound")));
+            // not an answer of no from a speaker (the library would word it as the speaker refusing a song): the demo says what it is
+            return Err(msg!("demo-no-sound").into());
         }
         Ok(())
     }

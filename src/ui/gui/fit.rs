@@ -7045,9 +7045,9 @@ mod desk {
         in_a_copy_of_the_program("desk::with_the_switch_off_no_text_names_a_part_that_is_not_there", || {
             let banned = |language: &str| -> Vec<&'static str> {
                 if language == "en" {
-                    vec!["measure", "music server", "play from this computer", "nfc", "share a profile", "status light", "button lock", "blind test", "seats"]
+                    vec!["measure", "music library", "play from this computer", "nfc", "share a profile", "status light", "button lock", "blind test", "seats"]
                 } else {
-                    vec!["meten", "muziekserver", "afspelen vanaf deze computer", "nfc", "profiel delen", "statuslampje", "aanraakslot", "blinde test", "zitplekken"]
+                    vec!["meten", "muziekbibliotheek", "afspelen vanaf deze computer", "nfc", "profiel delen", "statuslampje", "aanraakslot", "blinde test", "zitplekken"]
                 }
             };
             let mut problems = Vec::new();
@@ -7226,7 +7226,7 @@ mod desk {
                         let parts: Vec<(&str, bool, bool)> = vec![
                             ("measure", claims(msg!("window-expert-item-measure")), cfg!(feature = "measure") && drawn_only_on(&Screen::Measure.title(), 0)),
                             ("play a file or a link", claims(msg!("window-expert-item-play-files")) || claims(msg!("window-expert-item-play-link")), drawn_only_on(&msg!("window-play-link"), 0)),
-                            ("the music server", claims(msg!("window-expert-item-music")), drawn_only_on(&msg!("window-section-music"), 0)),
+                            ("the music library", claims(msg!("window-expert-item-music")), drawn_only_on(&msg!("window-section-music"), 0)),
                             ("share a profile", claims(msg!("window-expert-item-share")), drawn_only_on(&if is_phone(layout) { msg!("window-phone-share-title") } else { msg!("window-share-title") }, 1)),
                             ("the status light", claims(msg!("window-expert-item-light")), drawn_only_on(&msg!("window-auto-light"), 2)),
                             ("the button lock", claims(msg!("window-expert-item-lock")), drawn_only_on(&msg!("window-auto-lock"), 2)),

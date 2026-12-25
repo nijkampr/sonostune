@@ -475,3 +475,142 @@ fn changing_and_snoozing_an_alarm_with_no_speaker_is_an_error_object() {
     assert_eq!(o.status.code(), Some(2));
     assert!(stdout(&o).contains("\"code\":\"usage\""), "{}", stdout(&o));
 }
+
+// ---------------------------------------------------------------- the library of the speaker, in the demo
+
+/// The words of a command a hint prints, as the shell would split them: single quotes (Mac, Linux) or double quotes
+/// (Windows) group, and `'\''` is a quote inside single quotes.
+fn words_of(command: &str) -> Vec<String> {
+    let (mut out, mut word, mut any) = (Vec::new(), String::new(), false);
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                any = true;
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '"' => {
+                any = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' if chars.peek() == Some(&'"') => word.push(chars.next().unwrap()),
+                        q => word.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                any = true;
+                word.extend(chars.next());
+            }
+            ' ' => {
+                if any {
+                    out.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => {
+                any = true;
+                word.push(c);
+            }
+        }
+    }
+    if any {
+        out.push(word);
+    }
+    out
+}
+
+/// The command after `label` on the line of `text` that has it, without the leading `sonostune`.
+fn hint(text: &str, label: &str) -> Vec<String> {
+    let line = text.lines().find(|l| l.contains(label)).unwrap_or_else(|| panic!("no line with {label:?} in {text}"));
+    let command = line.split_once(label).unwrap().1.trim();
+    let mut w = words_of(command);
+    assert_eq!(w.remove(0), "sonostune");
+    w
+}
+
+fn strs(w: &[String]) -> Vec<&str> {
+    w.iter().map(String::as_str).collect()
+}
+
+fn demo(home: &Home, args: &[&str]) -> Output {
+    let mut all = vec!["--demo"];
+    all.extend_from_slice(args);
+    home.run(&all)
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn the_hints_after_a_search_in_the_demo_library_do_what_they_say() {
+    let home = Home::new("hints");
+    let found = demo(&home, &["library", "1", "Songs", "--search", "paper"]);
+    assert!(found.status.success(), "{}", stderr(&found));
+    let text = stdout(&found);
+    let (open, play) = (hint(&text, "Open one by its id:"), hint(&text, "Play the first one with:"));
+    assert!(open.iter().any(|w| w.starts_with("S://")) && play.last().map(String::as_str) == Some("--play"), "{open:?} {play:?}");
+    let opened = demo(&home, &strs(&open));
+    assert!(opened.status.success(), "opening the printed id: {}", stderr(&opened));
+    let shown = stdout(&opened);
+    assert!(shown.contains("Paper Boats") && shown.contains("--id S://demo-nas/music/2.flac --play"), "a song says how to play it, not a broken list: {shown}");
+    // playing it by the printed id ends where playing it by its path ends: the demo makes no sound
+    let by_id = demo(&home, &strs(&play));
+    let by_path = demo(&home, &["library", "1", "Songs/2", "--play"]);
+    assert_eq!((by_id.status.code(), stderr(&by_id)), (by_path.status.code(), stderr(&by_path)));
+    assert!(!stderr(&by_id).contains("isn't something in the music library") && stderr(&by_id).contains("The demo plays no sound"), "{}", stderr(&by_id));
+    let added = demo(&home, &["library", "1", "--id", "S://demo-nas/music/2.flac", "--add"]);
+    assert!(!stderr(&added).contains("isn't something") && !stderr(&added).contains("isn't a song"), "{}", stderr(&added));
+}
+
+#[test]
+fn playing_one_song_in_the_demo_says_what_playing_an_album_says() {
+    let home = Home::new("nosound");
+    let album = stderr(&demo(&home, &["library", "1", "Albums/1", "--play", "--yes"]));
+    let song = stderr(&demo(&home, &["library", "1", "Songs/2", "--play"]));
+    assert!(album.contains("The demo plays no sound"), "{album}");
+    assert!(song.contains("The demo plays no sound") && !song.contains("wouldn't play"), "{song}");
+}
+
+#[test]
+fn the_song_ids_of_a_plain_list_and_of_a_search_open_in_json() {
+    let home = Home::new("songids");
+    for args in [&["--json", "library", "1", "Songs"][..], &["--json", "library", "1", "Songs", "--search", "paper"]] {
+        let list = one_line(&demo(&home, args));
+        let items = list["items"].as_array().unwrap();
+        assert!(!items.is_empty());
+        for item in items {
+            let id = item["id"].as_str().unwrap();
+            assert!(id.starts_with("S://"), "{id}");
+            let again = one_line(&demo(&home, &["--json", "library", "1", "--id", id]));
+            assert_eq!((again["items"][0]["id"].as_str(), again["items"][0]["title"].as_str(), again["items"][0]["kind"].as_str()), (Some(id), item["title"].as_str(), Some("song")), "{again}");
+            assert_eq!(again["items"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn ids_that_are_not_the_librarys_stay_refused_and_a_song_that_is_not_there_says_so() {
+    let home = Home::new("refused");
+    let long = format!("S://{}", "a".repeat(300));
+    for id in ["R:0/0/1", "Q:0", "SQ:1", "FV:2", "S:", "S:/x", "S:x/y", "S://", "S://nas/a\u{7}b", "S://demo-nas/music/99.flac", long.as_str()] {
+        // --play and --add are not for --json (main refuses them there), so they are tried as text
+        let o = demo(&home, &["--json", "library", "1", "--id", id]);
+        assert_eq!(o.status.code(), Some(1), "{id:?}: {}", stdout(&o));
+        let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        assert_eq!(v["error"]["code"], "speaker_said_no", "{id:?}: {v}");
+        assert!(!v["error"]["message"].as_str().unwrap().contains(id) && !v["error"]["what_to_do"].as_str().unwrap().contains(id), "the id is not shown: {v}");
+        for flag in ["--play", "--add"] {
+            let o = demo(&home, &["library", "1", "--id", id, flag, "--yes"]);
+            assert_eq!(o.status.code(), Some(1), "{id:?} {flag}: {}", stderr(&o));
+            assert!(!stderr(&o).contains(id), "the id is not shown: {}", stderr(&o));
+        }
+    }
+}

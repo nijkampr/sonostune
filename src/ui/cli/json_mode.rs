@@ -311,12 +311,21 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::More(MoreCmd::Queue { action: None | Some(QueueCmd::List) }) => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
         Cmd::More(MoreCmd::Queue { .. }) => return Err(msg!("cli-json-not-that").into()),
         Cmd::More(MoreCmd::Library { play: true, .. }) | Cmd::More(MoreCmd::Library { add: true, .. }) => return Err(msg!("cli-json-not-that").into()),
-        Cmd::More(MoreCmd::Library { server: None, .. }) => json::music_servers(&music::servers(&UpnpServers)?),
-        Cmd::More(MoreCmd::Library { server: Some(q), path, id, .. }) => {
-            let list = music::servers(&UpnpServers)?;
+        Cmd::More(MoreCmd::Library { server: None, .. }) => {
+            let (src, _) = library_sources(room);
+            let list = library_servers(&src)?;
+            json::music_servers(&list, src.note().as_deref())
+        }
+        Cmd::More(MoreCmd::Library { server: Some(q), path, id, search, .. }) => {
+            let (src, _) = library_sources(room);
+            let list = library_servers(&src)?;
             let server = music::pick_server(&list, &q)?;
-            let view = music::look(&*UpnpServers.open(server), path.as_deref(), id.as_deref())?;
-            json::music_listing(server, &view)
+            let ms = src.open(server);
+            let view = match &search {
+                Some(words) => music::look_for(&*ms, path.as_deref(), id.as_deref(), words)?,
+                None => music::look(&*ms, path.as_deref(), id.as_deref())?,
+            };
+            json::music_listing(server, &view, search.as_deref())
         }
         Cmd::More(MoreCmd::Say { text, all, volume, anyway }) => {
             let words = text.join(" ");

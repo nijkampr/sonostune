@@ -122,7 +122,7 @@ This needs the Android test build. A link to a profile can come from a scan or f
 
 ## Expert settings
 
-The switch on More, right after This app, hides the rare parts, and it is off at first. What it turns on appears under it, so it does not move when you press it. The choice is kept on the phone, and it works at once. **Version 0.5.1 showed these by default, so if you used them there, turn the switch on to get them back:** Measure the room (with Seats and Blind test), share a profile, writing a profile to an NFC tag, the music server and playing from a computer (on a tablet), and the status light and button lock in a rule. Say something stays, and so does the box to paste a profile somebody sent you. A running measurement keeps its page and its Stop with the switch off, and a link, a file or an NFC tag from outside works either way. See [The window](window.md#expert-settings).
+The switch on More, right after This app, hides the rare parts, and it is off at first. What it turns on appears under it, so it does not move when you press it. The choice is kept on the phone, and it works at once. **Version 0.5.1 showed these by default, so if you used them there, turn the switch on to get them back:** Measure the room (with Seats and Blind test), share a profile, writing a profile to an NFC tag, the music library and playing from a computer (on a tablet), and the status light and button lock in a rule. Say something stays, and so does the box to paste a profile somebody sent you. A running measurement keeps its page and its Stop with the switch off, and a link, a file or an NFC tag from outside works either way. See [The window](window.md#expert-settings).
 
 ## Profiles from the app icon and from an NFC tag (Android test build)
 

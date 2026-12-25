@@ -32,6 +32,7 @@ pub mod find;
 pub mod leader;
 pub mod leave;
 pub mod library;
+pub mod speakerlib;
 pub mod line_in;
 pub mod live;
 pub mod grouping;

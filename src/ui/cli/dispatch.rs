@@ -276,7 +276,7 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
         }
 
-        Cmd::More(MoreCmd::Library { server, path, id, play, add, yes }) => library_command(room, server, path, id, play, add, yes)?,
+        Cmd::More(MoreCmd::Library { server, path, id, search, play, add, yes }) => library_command(room, server, path, id, search, play, add, yes)?,
         Cmd::More(MoreCmd::Favourites) => {
             let sp = speaker(room)?;
             print!("{}", library_table(&favourites::favourites(&sp)?, true));
