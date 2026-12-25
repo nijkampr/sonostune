@@ -122,6 +122,7 @@ All of it is in [Troubleshooting](docs/troubleshooting.md).
 - [The window](docs/window.md) and [Try it without a speaker](docs/demo.md)
 - [The command line](docs/commands.md)
 - [Playing music](docs/music.md) and [Rooms, groups and sources](docs/rooms.md)
+- [Scenes](docs/scenes.md): one name for rooms, volumes, a profile and a favourite
 - [Rules, timers and alarms](docs/rules-and-timers.md) and [The background service](docs/service.md)
 - [The small remote](docs/tray.md) in the menu bar or the tray
 - [Measuring](docs/measuring.md)

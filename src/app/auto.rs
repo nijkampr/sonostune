@@ -53,7 +53,7 @@ const GROUPING: &str = "grouping";
 const GROUPING_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
 
 /// The grouping lock; None when another rule still has it after the wait.
-fn grouping_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
+pub(super) fn grouping_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
     let until = Instant::now() + GROUPING_WAIT;
     loop {
         if let LockOutcome::Got(lock) = store.lock_raw(GROUPING)? {

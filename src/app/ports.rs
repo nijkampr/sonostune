@@ -990,6 +990,23 @@ pub trait Store: Send + Sync {
     fn save_ceilings(&self, _list: &[Ceiling]) -> R<()> {
         Err(msg!("store-no-folder").into())
     }
+    /// The scenes. Nothing kept reads as empty; a file that can't be read (damaged, too big, from a newer sonostune) is an
+    /// error that says what to do, so it is never read as "no scenes" and then written over.
+    fn load_scenes(&self) -> R<Vec<crate::domain::scene::Scene>> {
+        Ok(Vec::new())
+    }
+    /// Keep them (replacing the list). Fails when there is nowhere to keep them, with a sentence that says what to do.
+    fn save_scenes(&self, _list: &[crate::domain::scene::Scene]) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
+    /// What the last scene changed, to put back in one step. None when there is none (or none we can read).
+    fn load_scene_undo(&self) -> R<Option<crate::domain::scene::Step>> {
+        Ok(None)
+    }
+    fn save_scene_undo(&self, _step: &crate::domain::scene::Step) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
+    fn clear_scene_undo(&self) {}
     /// The rooms "pause everywhere" paused and has not resumed. Nothing kept reads as empty; a file that can't be
     /// read is an error that says what to do.
     fn load_paused(&self) -> R<Vec<Paused>> {

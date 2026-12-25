@@ -49,6 +49,7 @@ fn values(arg: &clap::Arg) -> Values {
         "ROOM" => Values::Rooms,
         "PROFILE" => Values::Profiles,
         "SAVED_PROFILE" => Values::SavedProfiles,
+        "SCENE" => Values::Scenes,
         _ => Values::Free,
     }
 }
@@ -164,6 +165,8 @@ mod tests {
         assert_eq!(sub("export").positionals[0].values, Values::Profiles);
         // a built-in profile can't be removed, so only the saved ones are offered for it
         assert_eq!(sub("remove").positionals[0].values, Values::SavedProfiles);
+        let scene = |n: &str| sub("scene").subs.iter().find(|c| c.name == n).unwrap().positionals[0].values.clone();
+        assert_eq!((scene("run"), scene("show"), scene("remove")), (Values::Scenes, Values::Scenes, Values::Scenes));
         // a switch takes nothing; an alias is kept
         assert_eq!(t.options.iter().find(|o| o.names.contains(&"--json".to_string())).unwrap().takes, None);
         assert!(sub("profiles").aliases.contains(&"ls".to_string()));

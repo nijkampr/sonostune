@@ -199,10 +199,10 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Profile(ProfileCmd::Profiles) => json::profiles(&control::profiles(&store), &control::changed_built_ins(&store)),
         Cmd::Profile(ProfileCmd::Export { name, .. }) => json::ok(&share::export(&store, &name)?),
         Cmd::Profile(ProfileCmd::Import { text, name }) => json::ok(&share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
-        Cmd::Profile(ProfileCmd::Undo) => json::ok(&control::undo(&speaker(room)?, &store)?),
+        Cmd::Profile(ProfileCmd::Undo) => json::ok(&undo_cmd(room, &store)?),
         // asks its questions on stderr and reads the answers from stdin, so the one line on stdout is the result
         Cmd::Profile(ProfileCmd::Blind { setting, values, rounds, keep }) => json::blind(&blind_cmd(room, &store, &setting, &values, rounds, keep, true)?),
-        Cmd::Profile(ProfileCmd::Backup { file }) => json::ok(&back_up(room, file)?),
+        Cmd::Profile(ProfileCmd::Backup { file }) => json::ok(&back_up(room, file, &store)?),
         Cmd::Profile(ProfileCmd::Restore { file, yes }) => json::ok(&restore(room, file, yes, true)?),
 
         #[cfg(feature = "measure")]
@@ -265,6 +265,22 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             HistoryCmd::Export { file } => json::ok(&history_export(&store, &file)?),
             // refused by not_for_json before this runs
             HistoryCmd::Record => return Err(msg!("cli-json-not-that").into()),
+        },
+        Cmd::More(MoreCmd::Scene { cmd }) => match cmd.unwrap_or(SceneCmd::List) {
+            SceneCmd::Save { name, profile, sound, favourite } => json::ok(&scene_save(room, &store, &name, &crate::app::scene::Keep { profile, sound, favourite })?),
+            SceneCmd::List => json::scenes(&crate::app::scene::list(&store)?),
+            SceneCmd::Show { name } => json::scenes(&[crate::app::scene::get(&store, &name)?]),
+            SceneCmd::Run { name, dry_run, anyway, yes } => match scene_run(room, &store, &name, dry_run, anyway, yes)? {
+                crate::app::scene::Outcome::Plan(text) => json::ok(&text),
+                crate::app::scene::Outcome::Ran(report) => {
+                    let line = json::scene_run(&report);
+                    if !report.ok() {
+                        return Err(Box::new(json::Structured(line)));
+                    }
+                    line
+                }
+            },
+            SceneCmd::Remove { name, yes } => json::ok(&remove_scene_from(&store, &name, yes, true, false, &mut std::io::empty())?),
         },
         Cmd::More(MoreCmd::Auto { cmd }) => match cmd {
             Some(AutoCmd::Add { rule }) => json::ok(&auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
