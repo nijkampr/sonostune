@@ -67,7 +67,6 @@ What changed in each version of sonostune, in plain words. The newest version is
 ### Fixes
 
 - **The window no longer closes in the middle of grouping, leaving a group, a line-in, or pause and play everywhere.** Closing it (also with Cmd-Q, or after you chose another room) waits for the command to finish, up to 40 seconds. If you close anyway, the question now says to check which rooms play together. A command that fails after you chose another room is said in the next room's status line, with the name of the room it was for.
-
 - **A name that starts with a dash works in the commands we print.** A room, scene or profile called `-Den` gives a command that can be pasted (`--room='-Den'`, or `--` before the name), and scene names are quoted the same way as room names everywhere.
 - **In the demo, a favourite that goes through the queue says it plays nothing,** instead of saying the queue was emptied.
 - **`sonostune move` now stops cleanly on Ctrl-C, a closed terminal or a closed window.** Before, it could end half way, with the other room turned down and still joined, or the music half moved and its shuffle, repeat and crossfade dropped. Now a stop before the hand-over puts both rooms back and says so, and a stop after it finishes the move. The window waits for that when you close it. If the play modes of the other room can't be written back after a move, that is said too, also when it was a crash that stopped it.
