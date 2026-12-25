@@ -6831,7 +6831,7 @@ window-scene-queue-changed = { $count ->
   }
 
 # Window: said to the next room when a scene, or a save that would replace one, needed a yes and the page was gone. Nothing was changed.
-window-scene-not-run = xx: It was not done. A yes was needed first and nobody was there to give it. Nothing was changed.
+window-scene-not-run = xx: This was not done: it needed a yes first, and you had already chosen another room. Nothing was changed. Do it again if you still want it.
 
 # Window: taking a scene back, a volume could not be put back. { $room } is a room name. { $level } is the volume it should have. { $why } is the reason.
 window-scene-undo-failed-volume = xx: Couldn't put the volume of { $room } back ({ $why }). Use Undo to try this room again, or set the volume to { $level } yourself.

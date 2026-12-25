@@ -6905,12 +6905,12 @@ window-scene-queue-asks = { $title } is niet gestart. Het zou de nummers in de w
 
 # Window: the favourite was not started because the queue changed after the yes. { $title } is the title of a favourite. { $room } is a room name. { $count } is how many songs the queue holds now. The rest of the scene was done.
 window-scene-queue-changed = { $count ->
-    [one] { $title } is niet gestart. De wachtrij van { $room } is veranderd nadat je ja zei en bevat nu { $count } nummer, dus er is niets weggehaald. De rest van de scene is klaar. Voer de scene opnieuw uit om er opnieuw naar te worden gevraagd.
-   *[other] { $title } is niet gestart. De wachtrij van { $room } is veranderd nadat je ja zei en bevat nu { $count } nummers, dus er is niets weggehaald. De rest van de scene is klaar. Voer de scene opnieuw uit om er opnieuw naar te worden gevraagd.
+    [one] { $title } is niet gestart. De wachtrij van { $room } is veranderd nadat je ja zei en bevat nu { $count } nummer, dus er is niets weggehaald. De rest van de scene is klaar. Start de scene opnieuw, dan krijg je de vraag nog een keer.
+   *[other] { $title } is niet gestart. De wachtrij van { $room } is veranderd nadat je ja zei en bevat nu { $count } nummers, dus er is niets weggehaald. De rest van de scene is klaar. Start de scene opnieuw, dan krijg je de vraag nog een keer.
   }
 
 # Window: said to the next room when a scene, or a save that would replace one, needed a yes and the page was gone. Nothing was changed.
-window-scene-not-run = Het is niet uitgevoerd. Er was eerst een ja nodig en niemand kon dat geven. Er is niets veranderd.
+window-scene-not-run = Dit is niet gedaan: het had eerst een ja nodig en je had al een andere kamer gekozen. Er is niets veranderd. Doe het nog een keer als je het nog wilt.
 
 # Window: taking a scene back, a volume could not be put back. { $room } is a room name. { $level } is the volume it should have. { $why } is the reason.
 window-scene-undo-failed-volume = Het volume van { $room } kon niet worden teruggezet ({ $why }). Gebruik Ongedaan maken om deze kamer opnieuw te proberen, of zet het volume zelf op { $level }.
