@@ -879,7 +879,8 @@ fn the_list_and_json_say_which_of_the_four_have_your_own_sound() {
     assert_eq!((flag("music"), flag("film"), flag("mine")), (true.into(), false.into(), false.into()));
     // the fields that were there stay
     let music = list.iter().find(|p| p["name"] == "music").unwrap();
-    assert!(music["saved"] == false && music["about"].is_string());
+    assert!(music["saved"] == false && music["about"].is_null(), "your own sound has no description of the original");
+    assert!(list.iter().find(|p| p["name"] == "film").unwrap()["about"].is_string());
     assert_eq!(v["version"], 1);
 }
 

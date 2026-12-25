@@ -9,6 +9,8 @@ pub mod fileserver;
 #[cfg(feature = "tray")]
 pub mod launch;
 pub mod lock;
+#[cfg(feature = "tray")]
+pub mod now_playing;
 pub mod login_item;
 pub mod releases;
 pub mod speakerlib;

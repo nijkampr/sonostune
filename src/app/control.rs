@@ -150,6 +150,15 @@ pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<
     Ok((said, step))
 }
 
+/// What an error says in the window and on the phone: the same as the command line's, except where the command line names commands or
+/// files and the window has a button for it (an own version that can't be read).
+pub fn window_text(e: &(dyn std::error::Error + 'static)) -> String {
+    match e.downcast_ref::<super::ports::OwnDamaged>() {
+        Some(d) => msg!("store-own-damaged-window", name = d.name.as_str(), button = msg!("window-builtin-original-back")),
+        None => e.to_string(),
+    }
+}
+
 /// What a profile name means, in one place: for one of the four built-in names (in any capitals) the person's own version
 /// when there is one, else the built-in sound; for any other name the saved profile. Everything that applies, holds, shares,
 /// checks or lists a profile asks here. An own version that is damaged is an error that says what to do: it never quietly
@@ -189,11 +198,13 @@ fn save_profile_for(sp: &dyn Speaker, store: &dyn Store, name: &str, window: boo
         }
     }
     let st = sp.read()?;
+    // an own version that is there already (one that can't be read too) is replaced: the answer says so
+    let was = if profile::built_in_key(name).is_some_and(|key| store.changed_built_ins().iter().any(|c| c == key)) { "replaced" } else { "first" };
     // a profile says "speech off", not the level somebody left in the speaker
     store.save_profile(name, &st.sound().into_iter().map(|(s, v)| (s, v.plain())).collect())?;
     Ok(match profile::built_in_key(name) {
-        Some(key) if window => msg!("control-saved-built-in-window", name = key, button = msg!("window-builtin-original-back")),
-        Some(key) => msg!("control-saved-built-in", name = key, command = format!("sonostune remove {key}")),
+        Some(key) if window => msg!("control-saved-built-in-window", was = was, name = key, button = msg!("window-builtin-original-back")),
+        Some(key) => msg!("control-saved-built-in", was = was, name = key, command = format!("sonostune remove {key}")),
         None => msg!("control-saved", name = name),
     })
 }

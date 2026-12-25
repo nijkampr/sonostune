@@ -60,9 +60,32 @@ On a Mac the item can also be switched off in System Settings, General, Login It
 
 Installing the item moves nothing on the speaker, so it takes no room back and puts nothing back.
 
+## The media keys
+
+The play, pause, next and previous keys on your keyboard can control the room through the icon. It is off until you turn it on. Three ways, all the same switch:
+
+```bash
+sonostune tray keys on        switch them on
+sonostune tray keys off       switch them off
+sonostune tray keys           what is set now
+```
+
+Or tick **Media keys** in the icon's menu, or use the switch **Use the media keys with the small remote** on More, under the remote's button. The switch is a small file in the settings folder (`media_keys.txt`). A running icon looks at it twice a second, so a change needs no restart. Switching it on starts no icon: the keys work while the icon runs, and `tray keys` says when none does.
+
+**What this costs.** Keys are not grabbed. The system sends them to whoever holds its "now playing" place, and the icon takes that place while the keys are on. So the keys may stop reaching the music player you used before (Spotify or Music, for example) meanwhile. Switching off gives the place back, and so does closing the icon, however it ends. Whether the system then hands the keys back to that player at once, nobody has tried yet.
+
+- **Which key does what.** Play, pause and the play-pause key press play and pause. Stop is a pause. Next and previous skip tracks. Each key reads the room first, so a key never goes by what the menu showed seconds ago, and a pause on a room that is paused does nothing.
+- **What the TV and a line-in get.** They have no buttons, so no key does anything there. Next and previous only work where the source has them (a queue, a streaming service), and nothing is said when a key means nothing. A key the speaker refuses shows as a note at the top of the menu, like a click.
+- **No volume keys.** And no keys that work from any program: only the system's own media keys.
+- **What the system shows.** The title, the artist, and the album with the room (or "Playing in" the room when there is no album), and whether it plays or is paused. No cover picture: the system would have to fetch it from the speaker, and sonostune hands it no address of a speaker. The system's own seek bar, volume and next or previous buttons may show on some desktops all the same. They do nothing: the icon ignores seeking and volume, and next and previous follow the rule above.
+- **When the system refuses.** The icon goes on, the **Media keys** line stays ticked, and the menu says why the keys don't work. Switch the keys off and on to try again. On Linux this happens in two ways. Before it takes the place, sonostune looks for a session bus (the address in `DBUS_SESSION_BUS_ADDRESS`, or the `bus` socket in `XDG_RUNTIME_DIR`), and with none it refuses at once. When the bus is there but the player's name is taken, or the connection breaks later, the library gives no answer when the place is taken: its own thread stops and prints a panic message on the terminal. sonostune finds out at the next write to the place, which is the next time what plays changes, so the menu may say so a little late. A failed write on a Mac or Windows is not taken as a lost place: the keys stay on. **Linux has not been tried at all.**
+- **A key can be dropped.** A key waits in line while the icon reads the room. When the speaker does not answer, that read can take several seconds, and a key that is older than 3 seconds by then is dropped without a word, so the music does not start or skip long after you pressed. If you did mean that key, press it again.
+
+How it is built: the logic (which key means which click, what to show, taking and giving back the place) is in `src/app/media_keys.rs` and tested with fakes. The system's side is the `souvlaki` library (MIT, 0.9.3, maintained) behind a small trait in `src/adapters/now_playing.rs`: Now Playing on the Mac, MPRIS on Linux (its zbus build, which is pure Rust and needs no libdbus), the system media transport controls on Windows (with the icon's own window as the handle it needs). On the Mac and Linux it needs no window and no event loop of its own, and on Windows the icon's own loop is the one the system calls.
+
 ## What it does not do yet
 
-No media keys and no keyboard shortcuts. Those come in a later part of [issue 144](https://github.com/nijkampr/sonostune/issues/144).
+No keyboard shortcuts that work from any program, and no volume keys.
 
 ## On each system
 
@@ -90,6 +113,9 @@ This is how it is tried by hand. It runs nothing in the tests.
 11. `sonostune tray login on`, then look in `~/Library/LaunchAgents`: the `.tray.plist` is there, the service's file (if you have the service) is unchanged, and no icon started. Sign out and in: one icon. Open the window from the icon, then close the icon from its menu: the window stays. Kill the icon from Activity Monitor: it does not come back. Close it from its menu and sign in again: it is back.
 12. With the item on, repeat step 9. Then `sonostune tray login off`: the file is gone and a running icon stays.
 13. Switch on **Start the small remote when I sign in** in the window. Remove the file by hand: the switch is off after a moment. Move the app and look again: the window says it points elsewhere, and **Repair** fixes it.
+14. Media keys: in the demo (`sonostune --demo tray`) or with a speaker, tick **Media keys** in the menu. Open Control Centre: the title, artist and "album in room" show under Now Playing, with no picture. Press play-pause on the keyboard: the room pauses or plays (a real speaker only; ask first, it makes sound). Press next and previous on a queue. Play something in Spotify or Music: the keys may go there, which is what the switch says. Untick it, and see whether the keys go back to Spotify or Music, and how fast. Tick it, then **Close this icon**: the same. Nobody has tried this, so write down what you saw.
+15. `sonostune tray keys on` while the icon runs: the tick shows within a moment, with no restart. `tray keys off`: the place is given back. With the icon closed, `tray keys on` says the keys do nothing yet.
+16. On the TV source, press play-pause, next and previous: nothing happens and the menu shows no error.
 
 **Windows**
 1. `sonostune tray` in a normal terminal. Expect an icon in the tray (maybe behind the arrow), no extra console window when it is started from the window's button.
@@ -97,6 +123,7 @@ This is how it is tried by hand. It runs nothing in the tests.
 3. Check the icon on a light and a dark taskbar.
 4. `sonostune tray login on`: the `sonostune-tray` task is in Task Scheduler, and the `sonostune` one (if you have the service) is unchanged. Sign out and in: one icon and no console window. Open the window from the icon, then close the icon: the window stays. End the icon from the Task Manager: no restart. `login off` removes the task and leaves a running icon. The message after the window's button says the icon may be behind the little arrow.
 5. Open the icon's menu and leave it open while the song or the volume changes (from the phone or the window). When a change comes, the menu must not close or break under the mouse, and a click on it must still do what its line says. The library destroys a replaced menu's handle on Windows; sonostune keeps replaced menus for five minutes so an open one is not destroyed. The source does not settle what the system does otherwise, so this is the thing to watch.
+6. Media keys: tick **Media keys**. Press the keyboard's play-pause, next and previous (and look at the volume flyout, which shows the title and artist). The room follows, and the flyout shows no cover picture. Untick, or close the icon, and see whether the keys go back to the player they were with before (nobody has tried this, so write down what you saw). A track with no artist must not show the artist of the track before. The icon needs its own window as the handle, which only exists once the icon shows: tick it before and after the icon first shows (the switch is read at the start too) and see that both work.
 
 **Linux**
 1. On KDE or a GNOME with the extension: `sonostune tray` shows an icon. The same tries as on the Mac, steps 2 to 7.
@@ -105,8 +132,9 @@ This is how it is tried by hand. It runs nothing in the tests.
 4. The window's **Start the small remote** on a GNOME without the extension: the window says there is no tray and what to install, and does not say the remote is on.
 5. `sonostune tray login on`: `~/.config/autostart/sonostune-tray.desktop` is there, the service's unit (if you have the service) is unchanged, and nothing started. The desktop's list of startup programs (GNOME Tweaks, KDE System Settings, `xfce4-session-settings`) shows "sonostune small remote". Sign out and in: one icon. Slow desktops (KDE after a cold boot): the icon waits and then shows, with no error. **Open the window** from the icon, then **Close this icon**: the window stays. On a desktop with systemd 246 to 249 that starts autostart entries through systemd (see `systemctl --user --version`, and `systemctl --user status app-sonostune-tray@autostart.service` while the icon runs), the window is expected to close with the icon, and from 250 it must stay: write down which you saw. Kill the icon: it stays gone. Switch the entry off in the desktop's list: the window's switch and `sonostune tray login` say it is switched off. `login off` deletes the file and leaves a running icon.
 6. Open the menu and leave it open while the song changes. The tray service numbers lines by position: when the number of lines changes, a click on an old line is refused, and when only the text changes the click goes to the line at that place now. Check that nothing wrong is done, for example when Play and Pause swap.
+7. Media keys: on a desktop that shows MPRIS players (KDE, GNOME, XFCE with a panel plugin), tick **Media keys**: "sonostune" shows as a player with the title, artist and "album in room". Press the keyboard's play-pause, next and previous: the room follows. Run `playerctl -l` and `playerctl --player=sonostune status` to see it from a terminal. With no session bus (a plain SSH login), the tick stays and the menu says why the keys don't work, and the icon goes on. Start the icon twice as two different users on one bus, or run a second `sonostune` player by hand first, to see what the menu says when the name is taken (the library gives no answer then, so the line may come a little late, at the next change of song). Untick: `playerctl -l` no longer lists sonostune. Another player (Spotify, a browser) is still there, and the keys may go to whichever played last.
 
-Not tried on a real system yet: Windows and Linux (including the sign-in item on both), how the icon looks on a dark taskbar, and whether the check for a missing tray service (it asks `busctl`) is right on every desktop.
+Not tried on a real system yet: the media keys with a real keyboard press on every system (the Mac was tried only up to taking the place and showing a title, with no key pressed), Windows and Linux (including the sign-in item on both), how the icon looks on a dark taskbar, and whether the check for a missing tray service (it asks `busctl`) is right on every desktop.
 
 ## Take it away
 

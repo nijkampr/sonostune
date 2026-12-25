@@ -1863,6 +1863,7 @@ pub struct MemStore {
     /// Keeping the paused rooms fails while this is set (no settings folder).
     pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
+    media_keys: AtomicBool,
     soft: Mutex<Vec<crate::domain::soft::Soft>>,
     /// Reading the soft alarms fails while this is set.
     pub fail_soft_loads: AtomicBool,
@@ -2163,7 +2164,7 @@ impl Store for MemStore {
     fn load_profile(&self, name: &str) -> R<Option<Sound>> {
         if let Some(key) = crate::domain::profile::built_in_key(name) {
             if self.damaged_own.lock().unwrap().iter().any(|d| d == key) {
-                return Err(crate::i18n::msg!("store-own-damaged", name = key, file = "own-profiles", remove = format!("sonostune remove {key}"), save = format!("sonostune save {key}")).into());
+                return Err(Box::new(crate::app::ports::OwnDamaged { name: key.to_string(), file: "own-profiles".to_string() }));
             }
         }
         Ok(self.profiles.lock().unwrap().get(&profile_key(name)).cloned())
@@ -2475,6 +2476,13 @@ impl Store for MemStore {
     }
     fn save_key_limit(&self, limit: Option<i64>) -> R<()> {
         *self.key_limit.lock().unwrap() = limit;
+        Ok(())
+    }
+    fn load_media_keys(&self) -> bool {
+        self.media_keys.load(Ordering::SeqCst)
+    }
+    fn save_media_keys(&self, on: bool) -> R<()> {
+        self.media_keys.store(on, Ordering::SeqCst);
         Ok(())
     }
     fn save_pins(&self, pinned: &[String]) -> R<()> {

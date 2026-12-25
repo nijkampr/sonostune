@@ -21,7 +21,7 @@ pub fn is_shared(s: Setting) -> bool {
 /// A profile read from a shared text.
 #[derive(Debug, PartialEq)]
 pub struct Shared {
-    /// The name it was shared under, when that is a name this program accepts.
+    /// The name it was shared under, when that is a name this program accepts (one of the four built-in names too: the window asks before it takes it).
     pub name: Option<String>,
     pub sound: Sound,
 }
@@ -56,7 +56,7 @@ pub fn decode(text: &str) -> Result<Shared, String> {
     }
     let body = String::from_utf8(body).map_err(|_| damaged())?;
     let mut lines = body.lines();
-    let name = lines.next().map(str::trim).filter(|n| check_new_name(n).is_ok()).map(str::to_string);
+    let name = lines.next().map(str::trim).filter(|n| check_new_name(n).is_ok() || crate::domain::profile::built_in_key(n).is_some()).map(str::to_string);
     let mut sound: Sound = Vec::new();
     for line in lines {
         // a key this version doesn't know, or a setting that is not shared, is left out
@@ -184,9 +184,11 @@ mod tests {
 
     #[test]
     fn a_name_this_program_refuses_is_dropped_not_trusted() {
-        for name in ["film", "../evil", ""] {
+        for name in ["../evil", "", "nul"] {
             assert_eq!(decode(&encode(name, &sample())).unwrap().name, None, "{name:?}");
         }
+        // one of the four is kept: the window asks before it takes the sound as the person's own version, and `import` asks for another name
+        assert_eq!(decode(&encode("film", &sample())).unwrap().name.as_deref(), Some("film"));
     }
 
     #[test]
