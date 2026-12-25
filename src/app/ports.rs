@@ -322,6 +322,15 @@ pub trait AlarmClock: Send + Sync {
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
         Ok(None)
     }
+    /// The number of the alarm that rings in this room now, asked of the speaker. None when none rings (or the speaker
+    /// can't say).
+    fn running_alarm(&self) -> R<Option<String>> {
+        Ok(None)
+    }
+    /// Silence the alarm that rings now and ring again after `minutes`.
+    fn snooze(&self, _minutes: u16) -> R<()> {
+        Err(Box::new(SaidNo(crate::i18n::msg!("alarm-snooze-cant"))))
+    }
 }
 
 /// A note that is there but can't be used: too big, not text, garbled, for another room or with values that make

@@ -2915,7 +2915,6 @@ cli-events-group-none = plays on its own
 # { $format } is the name of an audio format.
 cli-events-format = TV audio format: { $format }
 
-
 # { $what } says how one thing is when it starts, for example "volume 20".
 cli-events-initial = now: { $what }
 
@@ -5336,7 +5335,6 @@ window-sleep-fade-now = fading out now
 # Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
 window-soft-climb-stopped = A soft alarm stopped climbing because of a problem inside sonostune. Close and open the window again to start it. Until then a soft alarm rings at its quiet start volume.
 
-
 # The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
 version-newer = A newer version of sonostune is out: { $latest }. You have { $current }.
 # Said when this is the newest version. { $current } is the version, like 0.4.0.
@@ -6028,3 +6026,129 @@ window-battery-low = battery low: { $words }
 
 # What the pointer rests on when the battery is low and the speaker is not charging.
 window-battery-low-tip = The battery is low and the speaker is not charging. Charge it soon.
+
+# { $text } is what was typed after --length.
+alarm-length-unreadable = Couldn't read "{ $text }" as a length. Use something like 30m, 1h or 1h30m.
+
+# Said for a length of zero after --length.
+alarm-length-zero = An alarm has to ring for at least a minute. Use something like 30m or 1h.
+
+# Said for a length of a whole day or more after --length.
+alarm-length-long = An alarm can ring for less than a day. Use something like 30m or 1h.
+
+# { $text } is what was typed after alarm snooze.
+alarm-snooze-unreadable = Couldn't read "{ $text }" as a snooze time. Use something like 10m, from 1 minute to 1 hour.
+
+# Said for a snooze that is zero or longer than an hour.
+alarm-snooze-range = A snooze can last from 1 minute to 1 hour. Use something like 10m.
+
+# Said when alarm edit names nothing to change. The example is a command: keep it as it is.
+alarm-edit-nothing = Say what to change: a new time, or --days, --volume, --play, --chime, --length, --soft or --with. For example: sonostune alarm edit 14 07:45
+
+# Said when an alarm was removed while a person was changing it.
+alarm-edit-gone = This alarm is gone: it was removed while you were changing it. Nothing was written. Look at the list, and add it again if you still want it.
+
+# Said when an alarm was changed somewhere else (in the Sonos app, say) while a person was changing it.
+alarm-edit-changed = This alarm was changed somewhere else, in the Sonos app for example, while you were changing it. Nothing was written, so that change is not lost. Look at the alarm as it is now, then make your change again.
+
+# { $id } is the number of an alarm. { $summary } says when and what it plays now.
+alarm-edit-edited = Changed alarm { $id }: { $summary }.
+
+# { $id } is the number of an alarm.
+alarm-edit-same = Alarm { $id } is already like that. Nothing was changed.
+
+# Said after a change to an alarm that is switched off. { $command } is a command, shown as it is.
+alarm-edit-is-off = The alarm is off, so it will not ring. Turn it on with: { $command }
+
+# The same, said in the window.
+alarm-edit-is-off-window = The alarm is off, so it will not ring. Switch it on in the list.
+
+# { $level } is the volume the alarm rings at now.
+alarm-edit-not-soft = The alarm no longer starts soft. It rings at volume { $level }.
+
+# { $room } is the room the alarm is in. { $command } is a command, shown as it is.
+alarm-edit-from-its-room = A soft start and other rooms belong to the room the alarm is in, { $room }. Make this change for that room: { $command }
+
+# { $id } is the number of an alarm.
+alarm-edit-move-linked = Alarm { $id } starts soft or rings in other rooms, and that belongs to the room it is in, so it can't be moved. Remove it and add it again in the other room.
+
+# { $id } is the number of an alarm. { $rooms } are the rooms that ring with it. --no-with is an option: keep it as it is.
+alarm-edit-with-once = Alarm { $id } also rings in { $rooms }, and an alarm that rings once, or on days we can't read, can't bring other rooms in. Pick days that repeat, or add --no-with so it rings in this room only.
+
+# Said when a soft start is asked for on an alarm whose volume can't be read. --volume is an option: keep it as it is.
+alarm-edit-soft-needs-volume = The volume of this alarm can't be read, so sonostune can't tell where a soft start should climb to. Add --volume, for example --volume 30.
+
+# { $why } is the reason from the computer.
+alarm-edit-soft-unreadable = Couldn't read the soft alarms ({ $why }), so nothing was changed. Make sure sonostune may read its settings folder, then try again.
+
+# { $why } is the reason from the computer.
+alarm-edit-rules-unreadable = Couldn't read the rules ({ $why }), so nothing was changed: this alarm may ring in other rooms, and their grouping would be left at the old time. Make sure sonostune may read its settings folder, then try again.
+
+# { $why } is the reason from the computer.
+alarm-edit-not-kept = Nothing was changed, because sonostune couldn't keep the soft start or the grouping ({ $why }). Make sure sonostune may write to its settings folder, then try again.
+
+# Said when another sonostune held a list for too long.
+alarm-edit-busy = Nothing was changed, because another copy of sonostune was changing the same list just then. Wait a moment and try again.
+
+# { $id } is the number of an alarm. { $command } is a command, shown as it is.
+alarm-edit-unsure = The speaker did not answer, so we can't tell if it took the change to alarm { $id }. Look with: { $command } Then make the same change again: it also puts the soft start and the other rooms right.
+
+# { $id } is the number of an alarm. { $why } is the reason from the computer. { $command } is a command, shown as it is.
+alarm-edit-out-of-step = The soft start or the grouping of alarm { $id } could not be put back as it was ({ $why }), so they may not match the alarm. Make the same change again when the speaker answers, which puts them right, or look with: { $command }
+
+# Said when the speaker answers no to a snooze.
+alarm-snooze-cant = The speaker said no to the snooze. To quiet the alarm, pause the speaker or run sonostune pause.
+
+# { $room } is the room that was asked.
+alarm-snooze-nothing = No alarm is ringing in { $room } right now, so there is nothing to snooze.
+
+# { $id } is the number of an alarm. { $time } is when it rings. { $length } is how long the snooze lasts, like 10 min.
+alarm-snooze-done = Snoozed alarm { $id } ({ $time }) for { $length }.
+
+# { $length } is how long the snooze lasts, like 10 min.
+alarm-snooze-done-unknown = Snoozed the alarm that was ringing for { $length }.
+
+# { $at } is a time on the speaker's own clock, like 07:19.
+alarm-snooze-again = It rings again at about { $at }, by the speaker's own clock.
+
+# { $start } is the volume a soft alarm starts at.
+alarm-snooze-soft = This is a soft alarm: it may come back at its start volume, { $start }, and it does not climb again, because the climb only follows the first ring. Turn it up by hand if you need to.
+
+# { $rooms } are the rooms that ring with the alarm.
+alarm-snooze-with = { $rooms } joined for this alarm. They stay with it until the time the alarm is set to ring for is over. A snooze that ends after that rings in this room only.
+
+# Window, Alarms: the button that opens the form to change an alarm.
+window-alarm-edit = edit
+
+# Window, Alarms: what the edit button of an alarm does.
+window-alarm-edit-tip = Change the time, days, music or rooms of this alarm.
+
+# Window, Alarms: the heading of the form while an alarm is being changed. { $alarm } is its time and days.
+window-alarm-editing = change the alarm of { $alarm }
+
+# Window, Alarms: the button that writes the changes to the alarm.
+window-alarm-save = save changes
+
+# Window, Alarms: what the save button does.
+window-alarm-save-tip = Changes this alarm on the speaker. It keeps everything you did not change.
+
+# Window, Alarms: the button that closes the form without changing the alarm.
+window-alarm-cancel = cancel
+
+# Window, Alarms: a choice that keeps what the alarm has now, in a menu of days or music. { $what } says what that is.
+window-alarm-keep = as it is now: { $what }
+
+# Window, Alarms: said under the form when the alarm plays something that is not the chime or one of the favourites.
+window-alarm-keep-note = This alarm plays something that is not one of your favourites. It stays as it is unless you pick something else.
+
+# Window, Alarms: the button for the alarm that rings now. { $time } is how long, like 10 min.
+window-alarm-snooze = snooze { $time }
+
+# Window, Alarms: what the snooze button does.
+window-alarm-snooze-tip = Quiets the alarm that is ringing and rings again after a while.
+
+# Window, Alarms: said for the alarm that rings now.
+window-alarm-ringing = ringing now
+
+# Window, Alarms: what a screen reader says for the edit button of an alarm. { $time } is the alarm's time.
+window-alarm-edit-about = Change the alarm at { $time }

@@ -2173,7 +2173,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         let mut l = alarms::list(&sp, sp.player()).unwrap();
         let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Weekdays, &sp.player().uuid, 20).with_linked(true);
-        l.rows.push(alarms::Row { alarm: a, room: None, with: vec!["Kitchen".into(), "Office".into()] });
+        l.rows.push(alarms::Row { alarm: a, room: None, with: vec!["Kitchen".into(), "Office".into()], soft: None });
         let out = alarms(&l, sp.player());
         assert!(out.contains(r#""include_grouped":true,"also_in":["Kitchen","Office"]"#), "{out}");
     }

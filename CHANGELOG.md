@@ -4,6 +4,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Alarms
+
+- **You can change an alarm without removing it.** `sonostune alarm edit 14 07:45` takes the options of `alarm add` (`--days`, `--volume`, `--play`, `--chime`, `--soft`, `--no-soft`, `--with`, `--no-with`) and `--length` (how long it plays) and `--in` (the room). Only what you name changes. Everything else goes back to the speaker as it was, also what sonostune has no word for: an alarm made in the Sonos app on a streaming service keeps its service when you change its time. `--json` works too.
+- **In the window and on the phone, each alarm has Edit.** It opens the form for a new alarm, filled in with what the alarm has. Music or days it can't name show as **as it is now** and stay. If the alarm changed elsewhere while the form was open, or is gone, nothing is written and the window says so.
+- **An alarm with more rooms or a soft start is changed together with them.** If the speaker says no, the rule and the soft list go back as they were. If something can't be put back, the answer says what is out of step and how to fix it.
+- **`alarm snooze` snoozes the alarm that rings now,** for 10 minutes or as long as you say (`alarm snooze 5m`). The window shows **Snooze 10 min** on the alarm that rings. Nothing ringing is a plain answer. The answer says what a snooze means for a soft alarm and for rooms that ring with it.
+- **Not tried on a real speaker yet.** A room change through `UpdateAlarm`, the snooze, and what the speaker answers when nothing rings are tested on a fake speaker only.
+
 ### The library in Sonos
 
 - **The music library you set up in the Sonos app shows up in `library`,** first in the list, as **Sonos library on** your room, and in the music section of the window. Browse artists, album artists, albums, genres, composers, songs and playlists, in pages, and play an album, an artist or a song now or add it to the queue. Groups, the volume ceiling, Undo and the question before a queue is replaced work as for any other music. More in [Playing music](docs/music.md#the-music-library-you-set-up-in-sonos).
