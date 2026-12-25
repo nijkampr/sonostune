@@ -1556,6 +1556,14 @@ move-timed-out = The move didn't go through in time, so sonostune put the rooms 
 move-quiet = { $room } is quiet and plays on its own now.
 move-quiet-maybe = { $room } should be quiet and plays on its own now. If it still plays, press pause there.
 move-done-with = { $rooms } still plays together with { $other }.
+# { $room } is a room name. Said when the person stopped the move before anything was changed.
+move-stopped-nothing = You stopped the move before anything changed. The music is still in { $room }.
+# { $room } and { $other } are room names. Said when the person stopped the move and both rooms were put back.
+move-stopped-back = You stopped the move. The music is still in { $room }, and { $other } is as it was.
+# Used as the reason in a sentence like "Couldn't move the music to Kitchen (you stopped it)".
+move-stop-why = you stopped it
+# Said after a move that finished although the person pressed stop: the music was already on its way.
+move-stop-too-late = You stopped it when the music was already on its way, so the move was finished.
 
 # Putting a group back after a measurement (src/app/regroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 regroup-cant-say = Couldn't work out how { $room } is grouped, so we can't put the group back afterwards. Check that it is on and on the same Wi-Fi, then try again.
@@ -4222,6 +4230,16 @@ cli-announce-stopping = Stopping, and putting everything back. One moment.
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-announce-quitting = Quitting at once. If the speaker is not as it was, run: { $command }
+
+cli-move-stopping = Stopping. If the music is already on its way, the move is finished first. One moment.
+
+# Ctrl-C is a key combination: keep it.
+cli-move-waiting = Still putting the rooms back. Press Ctrl-C once more to quit without that.
+
+cli-move-quitting = Quitting at once. The move may be half done, so check both rooms in the Sonos app.
+
+# { $why } is the reason from the computer.
+cli-move-no-ctrlc = Couldn't set up Ctrl-C, so the move couldn't promise to put the rooms back, and didn't start ({ $why }). Try again, or use the window.
 
 cli-announce-stopped = Stopped early. Everything was put back.
 

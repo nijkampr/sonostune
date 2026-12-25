@@ -303,18 +303,19 @@ enum RoomsWork<'a> {
 
 /// A command of the Rooms page that works on other rooms, as the worker runs it: the rooms are read when it is needed, and a command that stops at a
 /// session from another app asks the window about it (`ask`) and says nothing. Anything else is not for this function.
-fn rooms_command(sp: &dyn crate::app::ports::QueueSpeaker, rooms: &dyn Fn() -> crate::R<Vec<Player>>, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, open: crate::app::playback::Open, ours: crate::app::playback::Ours, cmd: Cmd) -> crate::R<String> {
+#[allow(clippy::too_many_arguments)]
+fn rooms_command(sp: &dyn crate::app::ports::QueueSpeaker, rooms: &dyn Fn() -> crate::R<Vec<Player>>, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, open: crate::app::playback::Open, ours: crate::app::playback::Ours, stop: &AtomicBool, cmd: Cmd) -> crate::R<String> {
     match cmd {
-        Cmd::Group(to) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Group(&to))),
+        Cmd::Group(to) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Group(&to), stop)),
         Cmd::Move(to, anyway) => rooms()
-            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Move(&to, anyway)))
+            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::Move(&to, anyway), stop))
             .or_else(|e| ask_instead(ask, e, Then::Move(to.clone()))),
         Cmd::MoveHere(from, anyway) => rooms()
-            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::MoveHere(&from, anyway)))
+            .and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::MoveHere(&from, anyway), stop))
             .or_else(|e| ask_instead(ask, e, Then::MoveHere(from.clone()))),
         Cmd::LineIn(from, anyway) => match &from {
-            None => rooms_work_with(sp, &[], store, open, ours, RoomsWork::LineIn(None, anyway)),
-            Some(other) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::LineIn(Some(other), anyway))),
+            None => rooms_work_with(sp, &[], store, open, ours, RoomsWork::LineIn(None, anyway), stop),
+            Some(other) => rooms().and_then(|list| rooms_work_with(sp, &list, store, open, ours, RoomsWork::LineIn(Some(other), anyway), stop)),
         }
         .or_else(|e| ask_instead(ask, e, Then::LineIn(from.clone()))),
         _ => Err("not a command for other rooms".into()),
@@ -322,9 +323,9 @@ fn rooms_command(sp: &dyn crate::app::ports::QueueSpeaker, rooms: &dyn Fn() -> c
 }
 
 /// `rooms_command` on the real house.
-fn rooms_command_for_real(sp: &dyn crate::app::ports::QueueSpeaker, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, cmd: Cmd) -> crate::R<String> {
+fn rooms_command_for_real(sp: &dyn crate::app::ports::QueueSpeaker, store: &dyn crate::app::ports::Store, ask: &Sender<SessionAsk>, stop: &AtomicBool, cmd: Cmd) -> crate::R<String> {
     let rooms = || rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms").into());
-    rooms_command(sp, &rooms, store, ask, &|p| Box::new(UpnpSpeaker::new(p)), &|s| LocalServer.url_prefix(&s.player().address), cmd)
+    rooms_command(sp, &rooms, store, ask, &|p| Box::new(UpnpSpeaker::new(p)), &|s| LocalServer.url_prefix(&s.player().address), stop, cmd)
 }
 
 /// Lets the Rooms page's button go when the work ends, however it ends: a panic in the work is an answer too (a failed one).
@@ -373,20 +374,21 @@ fn rooms_working_said(key: &super::phone_rooms::Key) -> String {
     }
 }
 
-fn rooms_work_with(sp: &dyn crate::app::ports::QueueSpeaker, list: &[Player], store: &dyn crate::app::ports::Store, open: crate::app::playback::Open, ours: crate::app::playback::Ours, work: RoomsWork) -> crate::R<String> {
+fn rooms_work_with(sp: &dyn crate::app::ports::QueueSpeaker, list: &[Player], store: &dyn crate::app::ports::Store, open: crate::app::playback::Open, ours: crate::app::playback::Ours, work: RoomsWork, stop: &AtomicBool) -> crate::R<String> {
     match work {
         RoomsWork::Group(to) => grouping::group(sp, list, to),
-        RoomsWork::Move(to, anyway) => move_music(sp, list, ours, open, to, store, anyway),
-        RoomsWork::MoveHere(from, anyway) => move_here(&sp.player().uuid, list, from, open, ours, store, anyway),
+        RoomsWork::Move(to, anyway) => move_music(sp, list, ours, open, to, store, anyway, stop),
+        RoomsWork::MoveHere(from, anyway) => move_here(&sp.player().uuid, list, from, open, ours, store, anyway, stop),
         RoomsWork::LineIn(from, anyway) => line_in::select_line_in_with(sp, list, open, from, anyway),
     }
 }
 
 /// The music of the room `from` (named by its unit id, or a name) moves to the room `here`. A name that two rooms share is refused, not guessed.
-fn move_here(here: &str, list: &[Player], from: &str, open: crate::app::playback::Open, ours: crate::app::playback::Ours, store: &dyn crate::app::ports::Store, anyway: bool) -> crate::R<String> {
+#[allow(clippy::too_many_arguments)]
+fn move_here(here: &str, list: &[Player], from: &str, open: crate::app::playback::Open, ours: crate::app::playback::Ours, store: &dyn crate::app::ports::Store, anyway: bool, stop: &AtomicBool) -> crate::R<String> {
     use crate::domain::player::{find_room, Found};
     match find_room(list, from) {
-        Found::One(source) => move_music(&*open(source.clone()), list, ours, open, here, store, anyway),
+        Found::One(source) => move_music(&*open(source.clone()), list, ours, open, here, store, anyway, stop),
         Found::Several(same) => Err(crate::app::connect::several_called(from, &same)),
         Found::Nobody => {
             let (rooms, twins) = crate::app::connect::pick_list(list, &Player { address: String::new(), uuid: here.into(), room: String::new() });
@@ -528,6 +530,21 @@ struct Busy {
     left: Arc<AtomicBool>,
     /// A restore that runs is told to the registry of `leave.rs`, so `Bridge.windowStopped` reaches it even while the loop is not turning.
     registered: Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>,
+    /// A move of the music is sent to the worker, or running: a window that closes (or an app that is left) must not end the program in the middle of it.
+    moving: Arc<AtomicBool>,
+    /// Raised to stop it: before the hand-over it puts both rooms back, after it the move is finished. Told to the registry of `leave.rs` too.
+    move_stop: Arc<AtomicBool>,
+    move_registered: Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>,
+}
+
+/// Clears the moving flag when dropped (the move is over, or the worker panicked), and lets `leave` go.
+pub(super) struct MoveDone(Arc<AtomicBool>, Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>);
+
+impl Drop for MoveDone {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
 }
 
 /// Clears the restoring flag when dropped, so a worker that panics can't leave it set. A restore that is over is no longer for `leave` to wait for.
@@ -561,6 +578,37 @@ impl Busy {
         // before the worker starts: a leave that comes straight after the press still finds it
         *self.registered.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::app::leave::global().register(&self.left));
         Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring.clone()).left_by(self.left.clone()))
+    }
+
+    /// Is a move of the music sent or running?
+    fn moving(&self) -> bool {
+        self.moving.load(Ordering::SeqCst)
+    }
+
+    /// A move is sent to the worker. Before the worker starts: a close or a leave that comes straight after the press still finds it.
+    fn begin_move(&self) {
+        self.moving.store(true, Ordering::SeqCst);
+        self.move_stop.store(false, Ordering::SeqCst);
+        *self.move_registered.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::app::leave::global().register(&self.move_stop));
+    }
+
+    /// The worker has the move: this ends it for the window when it is dropped, whichever way the move ends.
+    fn move_done(&self) -> MoveDone {
+        MoveDone(self.moving.clone(), self.move_registered.clone())
+    }
+
+    /// Stop a move: before the hand-over it is put back, after it the move is finished.
+    fn stop_move(&self) {
+        self.move_stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Stop a move and wait, for a while at most, until it is over (the program is on its way out).
+    fn finish_move(&self, wait: Duration) {
+        self.stop_move();
+        let until = Instant::now() + wait;
+        while self.moving() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn restore_ended(&self) {
@@ -1613,7 +1661,11 @@ impl Session {
                         Cmd::UndoStep(step) => {
                             settle.once_settled(VOLUME_WAIT, || control::undo_step(&*sp, &*store, step.as_deref()))
                         }
-                        cmd @ (Cmd::Group(_) | Cmd::Move(..) | Cmd::MoveHere(..) | Cmd::LineIn(..)) => answer_rooms(&rooms_done_tx, rooms_key.clone(), || rooms_command_for_real(&*sp, &*store, &session_tx, cmd)),
+                        cmd @ (Cmd::Group(_) | Cmd::Move(..) | Cmd::MoveHere(..) | Cmd::LineIn(..)) => {
+                            // a move counts as running until it is over, so the window waits for it instead of ending the program in the middle
+                            let _moved = matches!(cmd, Cmd::Move(..) | Cmd::MoveHere(..)).then(|| busy.move_done());
+                            answer_rooms(&rooms_done_tx, rooms_key.clone(), || rooms_command_for_real(&*sp, &*store, &session_tx, &busy.move_stop, cmd))
+                        }
                         Cmd::Ungroup => answer_rooms(&rooms_done_tx, rooms_key.clone(), || grouping::ungroup(&*sp)),
                         Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, if cfg!(target_os = "android") { ceiling::Via::Phone } else { ceiling::Via::Window }),
                         Cmd::PauseAll | Cmd::ResumeAll => answer_rooms(&rooms_done_tx, rooms_key.clone(), || {
@@ -2380,6 +2432,25 @@ impl Session {
         self.held.as_ref().map(|h| (h.profile.clone(), h.ends.saturating_duration_since(Instant::now())))
     }
 
+    /// A move of the music is sent, as the press of a button sends it (tests). Dropping the answer is the move being over.
+    #[cfg(test)]
+    pub(super) fn pretend_move(&self) -> MoveDone {
+        self.busy.begin_move();
+        self.busy.move_done()
+    }
+
+    /// Was a move told to stop (tests)?
+    #[cfg(test)]
+    pub(super) fn move_stop_raised(&self) -> bool {
+        self.busy.move_stop.load(Ordering::SeqCst)
+    }
+
+    /// Is the window waiting for something before it closes (tests)?
+    #[cfg(test)]
+    pub(super) fn waiting_to_close(&self) -> bool {
+        self.closing
+    }
+
     /// Some rooms wait to be started again, or none (tests).
     #[cfg(test)]
     pub(super) fn pretend_paused_any(&mut self, on: bool) {
@@ -2532,9 +2603,9 @@ impl Session {
         self.busy.restoring()
     }
 
-    /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
+    /// Is some loop still changing or putting back the sound, or is the music moving between rooms? A loop that crashed counts as finished.
     fn sound_pending(&self) -> bool {
-        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done()) || self.announcer.running()
+        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done()) || self.announcer.running() || self.busy.moving()
     }
 
     /// A measurement was told to stop and has not finished putting things back.
@@ -2574,6 +2645,8 @@ impl Session {
                 self.closing = true;
                 // an announcement in the middle of playing ends, and the room is put back, before the window closes
                 self.announcer.stop();
+                // a move of the music: before the hand-over both rooms are put back, after it the move is finished
+                self.busy.stop_move();
                 self.close_order.begin(Close::WaitForSound, &Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
                 ctx.request_repaint_after(Duration::from_millis(200));
                 true
@@ -2637,6 +2710,7 @@ impl Session {
         // a soft alarm that is climbing stops too (it stays where it got to)
         self.alarms.end_climb();
         self.announcer.stop_and_wait(auto::PUT_BACK_WAIT);
+        self.busy.finish_move(auto::PUT_BACK_WAIT);
         #[cfg(feature = "measure")]
         {
             self.room.stop_and_wait(auto::PUT_BACK_WAIT);
@@ -3077,10 +3151,14 @@ impl Session {
         #[cfg(test)]
         self.sent_keys.push(rooms_key_of(&cmd));
         let made = self.stamp();
+        if matches!(cmd, Cmd::Move(..) | Cmd::MoveHere(..)) {
+            self.busy.begin_move();
+        }
         match self.cmd_tx.send((made, cmd)) {
             Ok(()) => None,
             Err(std::sync::mpsc::SendError((_, cmd))) => {
                 self.broken = true;
+                self.busy.moving.store(false, Ordering::SeqCst);
                 Some(cmd)
             }
         }
@@ -6188,7 +6266,7 @@ mod tests {
             }
         };
         let here = crate::app::fakes::FakeSpeaker::with_player(me.clone());
-        let said = rooms_work_with(&here, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::MoveHere("RINCON_K2", false));
+        let said = rooms_work_with(&here, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::MoveHere("RINCON_K2", false), &AtomicBool::new(false));
         assert!(said.is_ok(), "{:?}", said.err().map(|e| e.to_string()));
         assert_eq!(source.coordinator_of("RINCON_ME").unwrap(), "RINCON_ME", "the music went toward this room, which leads now");
         assert!(seen.lock().unwrap().iter().all(|u| u != "RINCON_K1"), "the other Kitchen was never touched: {:?}", seen.lock().unwrap());
@@ -6198,7 +6276,7 @@ mod tests {
     fn a_name_two_rooms_share_is_refused_for_a_move_here() {
         let (list, _source, me) = two_kitchens(None);
         let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) };
-        let e = move_here(&me.uuid, &list, "Kitchen", &open, &|_| None, &crate::app::fakes::MemStore::default(), false).unwrap_err();
+        let e = move_here(&me.uuid, &list, "Kitchen", &open, &|_| None, &crate::app::fakes::MemStore::default(), false, &AtomicBool::new(false)).unwrap_err();
         assert!(e.to_string().contains("Kitchen"), "{e}");
     }
 
@@ -6228,8 +6306,55 @@ mod tests {
         let (sp, list) = with_twins();
         let opened = std::sync::Mutex::new(Vec::new());
         let open = quiet_rooms(&opened);
-        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Group("RINCON_K2")).unwrap();
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Group("RINCON_K2"), &AtomicBool::new(false)).unwrap();
         assert_eq!(sp.changes(), ["join RINCON_K2"], "this room joined the second Kitchen");
+    }
+
+    #[test]
+    fn a_stop_reaches_a_move_started_from_the_window_or_the_phone() {
+        let (sp, list) = with_twins();
+        let opened = std::sync::Mutex::new(Vec::new());
+        let open = quiet_rooms(&opened);
+        let up = AtomicBool::new(true);
+        let e = rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Move("RINCON_K2", false), &up).unwrap_err().to_string();
+        assert_eq!(e, msg!("move-stopped-nothing", room = "Fake Room"), "{e}");
+        assert!(sp.changes().is_empty(), "nothing changed: {:?}", sp.changes());
+    }
+
+    #[test]
+    fn a_move_that_runs_is_stopped_and_waited_for_and_the_wait_has_an_end() {
+        let busy = Busy::default();
+        assert!(!busy.moving());
+        busy.begin_move();
+        assert!(busy.moving() && !busy.move_stop.load(Ordering::SeqCst));
+        busy.stop_move();
+        assert!(busy.move_stop.load(Ordering::SeqCst));
+        // the next move starts with the stop down again
+        busy.begin_move();
+        assert!(!busy.move_stop.load(Ordering::SeqCst));
+        drop(busy.move_done());
+        assert!(!busy.moving(), "the move is over, however it ended");
+        // closing stops it and waits until the worker has put things right
+        let busy = Busy::default();
+        busy.begin_move();
+        let (done, seen) = (busy.move_done(), busy.move_stop.clone());
+        let worker = thread::spawn(move || {
+            while !seen.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(100));
+            drop(done);
+        });
+        busy.finish_move(Duration::from_secs(10));
+        assert!(!busy.moving(), "it waited for the move to be over");
+        worker.join().unwrap();
+        // a move that never ends is not waited for forever
+        let busy = Busy::default();
+        busy.begin_move();
+        let _stuck = busy.move_done();
+        let t0 = Instant::now();
+        busy.finish_move(Duration::from_millis(150));
+        assert!(busy.moving() && busy.move_stop.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
@@ -6237,7 +6362,7 @@ mod tests {
         let (sp, list) = with_twins();
         let opened = std::sync::Mutex::new(Vec::new());
         let open = quiet_rooms(&opened);
-        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Move("RINCON_K2", false)).unwrap();
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::Move("RINCON_K2", false), &AtomicBool::new(false)).unwrap();
         assert_eq!(sp.coordinator_of("RINCON_K2").unwrap(), "RINCON_K2", "the second Kitchen leads now");
         assert!(opened.lock().unwrap().iter().all(|u| u != "RINCON_K1"), "the first Kitchen was never opened: {:?}", opened.lock().unwrap());
         assert!(sp.changes().iter().all(|c| !c.contains("RINCON_K1")), "{:?}", sp.changes());
@@ -6248,10 +6373,10 @@ mod tests {
         let (sp, list) = with_twins();
         let opened = std::sync::Mutex::new(Vec::new());
         let open = quiet_rooms(&opened);
-        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::LineIn(Some("RINCON_K2"), false)).unwrap();
+        rooms_work_with(&sp, &list, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::LineIn(Some("RINCON_K2"), false), &AtomicBool::new(false)).unwrap();
         assert_eq!(sp.media().unwrap().uri, "x-rincon-stream:RINCON_K2", "the line-in of the second Kitchen");
         let own = with_twins();
-        rooms_work_with(&own.0, &own.1, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::LineIn(None, false)).unwrap();
+        rooms_work_with(&own.0, &own.1, &crate::app::fakes::MemStore::default(), &open, &|_| None, RoomsWork::LineIn(None, false), &AtomicBool::new(false)).unwrap();
         assert_eq!(own.0.media().unwrap().uri, "x-rincon-stream:RINCON_ME", "its own line-in");
     }
 
@@ -6309,7 +6434,7 @@ mod tests {
             if p.uuid == "RINCON_K2" { Box::new(source.clone()) } else { Box::new(crate::app::fakes::FakeSpeaker::with_player(p)) }
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        let ran = move_here(&me.uuid, &list, "RINCON_K2", &open, &|_| None, &crate::app::fakes::MemStore::default(), false)
+        let ran = move_here(&me.uuid, &list, "RINCON_K2", &open, &|_| None, &crate::app::fakes::MemStore::default(), false, &AtomicBool::new(false))
             .or_else(|e| ask_instead(&tx, e, Then::MoveHere("RINCON_K2".into())));
         assert_eq!(ran.unwrap(), "", "the failure became a question, nothing said");
         let ask = rx.try_recv().expect("the window is asked");
@@ -6348,7 +6473,7 @@ mod tests {
             let (ask_tx, ask_rx) = std::sync::mpsc::channel();
             let (done_tx, done_rx) = std::sync::mpsc::channel();
             let sp: &dyn crate::app::ports::QueueSpeaker = &*mine;
-            let said = answer_rooms(&done_tx, rooms_key_of(&cmd), || rooms_command(sp, &rooms, &store, &ask_tx, &open, &|_| None, cmd));
+            let said = answer_rooms(&done_tx, rooms_key_of(&cmd), || rooms_command(sp, &rooms, &store, &ask_tx, &open, &|_| None, &AtomicBool::new(false), cmd));
             assert_eq!(said.unwrap_or_else(|e| panic!("{name}: {e}")), "", "{name}: the failure became a question, nothing said");
             let ask = ask_rx.try_recv().unwrap_or_else(|_| panic!("{name}: the window is asked"));
             assert!(!ask.question.is_empty());
@@ -6362,7 +6487,7 @@ mod tests {
         let (ask_tx, _ask_rx) = std::sync::mpsc::channel();
         let sp = crate::app::fakes::FakeSpeaker::new();
         let rooms = || -> crate::R<Vec<Player>> { Ok(Vec::new()) };
-        let said = rooms_command(&sp, &rooms, &crate::app::fakes::MemStore::default(), &ask_tx, &|p| Box::new(crate::app::fakes::FakeSpeaker::with_player(p)), &|_| None, Cmd::PauseAll);
+        let said = rooms_command(&sp, &rooms, &crate::app::fakes::MemStore::default(), &ask_tx, &|p| Box::new(crate::app::fakes::FakeSpeaker::with_player(p)), &|_| None, &AtomicBool::new(false), Cmd::PauseAll);
         assert!(said.is_err());
     }
 
