@@ -1598,6 +1598,7 @@ fn the_small_remote_menu_says_everything_in_the_language() {
             is_playing: false,
             volume: Some(30),
             volume_fixed: false,
+            key_limit: None,
             profiles: vec!["film".into()],
             rooms: vec![room("Living room", "A"), room("Kitchen", "B")],
         };
@@ -1617,5 +1618,44 @@ fn the_small_remote_menu_says_everything_in_the_language() {
         }
         let open = menu(&View::Looking, Some(&crate::app::tray::Note::WindowOpen));
         assert!(matches!(&open[0], Entry::Item { text, .. } if marked(text)), "{open:?}");
+    });
+}
+
+#[test]
+fn the_small_remote_sign_in_item_says_everything_in_the_language() {
+    use crate::app::service::{Installed, LoginItem};
+    use crate::app::tray_login::{self, Voice};
+    use crate::R;
+    use std::path::Path;
+    struct Item(Installed);
+    impl LoginItem for Item {
+        fn check(&self, _: &Path) -> R<Installed> {
+            Ok(self.0)
+        }
+        fn install(&self, _: &Path) -> R<()> {
+            Ok(())
+        }
+        fn remove(&self) -> R<()> {
+            Ok(())
+        }
+    }
+    in_language("xx", || {
+        let exe = Path::new("/a/sonostune");
+        for was in [Installed::No, Installed::Yes, Installed::Unloaded, Installed::Stale] {
+            let item = Item(was);
+            assert!(marked(&tray_login::login_on(&item, exe, Voice::Terminal).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_off(&item, exe, Voice::Terminal).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_status(&item, exe).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_on(&item, exe, Voice::Window).unwrap()), "{was:?}");
+            assert!(marked(&tray_login::login_off(&item, exe, Voice::Window).unwrap()), "{was:?}");
+        }
+        assert!(marked(&tray_login::login_on(&Item(Installed::No), Path::new("/Volumes/x/sonostune"), Voice::Window).unwrap()));
+        let unsteady = tray_login::login_on(&Item(Installed::No), Path::new("/Volumes/x/sonostune"), Voice::Terminal).unwrap();
+        assert!(marked(&unsteady) && unsteady.matches("xx: ").count() == 2, "{unsteady}");
+        assert!(marked(&tray_login::login_on(&Item(Installed::No), Path::new("/a/b\nc"), Voice::Terminal).unwrap_err().to_string()));
+        use crate::i18n::msg;
+        for said in [msg!("window-more-login"), msg!("window-more-login-moved"), msg!("window-more-login-idle"), msg!("window-more-login-repair"), msg!("window-more-remote-started-windows"), msg!("window-more-login-unknown", why = "x", command = "y"), msg!("tray-level-current", level = 5)] {
+            assert!(marked(&said), "{said}");
+        }
     });
 }

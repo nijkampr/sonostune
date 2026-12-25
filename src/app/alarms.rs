@@ -16,11 +16,10 @@ use crate::domain::Player;
 use crate::i18n::{list_and, list_comma, msg, sentence};
 use crate::R;
 
+use super::ports::change_auto;
+
 mod edit;
 pub use edit::{edit_under, snooze, Change};
-
-/// The name of the lock that whoever adds a rule for an alarm works under, between reading the rules file and writing it.
-pub(crate) const AUTO_LIST: &str = "auto-list";
 
 /// What a person is told when the speaker answers no to the list.
 pub fn cant_list() -> String {
@@ -271,12 +270,11 @@ fn add_grouped(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOf
     // the file is read again right before it is written: another sonostune may have changed it while the speaker made the alarm,
     // and only this rule is ours to add
     let window = rule.window;
-    let kept = super::ports::locked_change(store, AUTO_LIST, || {
-        let mut file = store.load_auto()?;
+    let kept = change_auto(store, |file| {
         // the first rule that fits wins: an earlier rule for the same time hides this one
         let hidden = file.rules.iter().any(|r| r.trigger == Trigger::Any && window.zip(r.window).is_none_or(|(a, b)| a.overlaps(b)));
         file.rules.push(rule);
-        store.save_auto(&file).map(|()| hidden)
+        Ok((hidden, true))
     });
     let hidden = match kept {
         Ok(hidden) => hidden,
@@ -326,15 +324,17 @@ pub fn remove_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &st
     }
     let stays = |said: String| Ok(format!("{said} {}", msg!("alarm-with-rule-stays", command = "sonostune auto list")));
     // an alarm that never rang with other rooms has no rule to look for: an unreadable file is only said for one that did
-    let Ok(mut file) = store.load_auto() else { return if a.linked() { stays(said) } else { Ok(said) } };
-    let before = file.rules.len();
-    file.rules.retain(|r| !a.owns(r));
-    if file.rules.len() == before {
-        return Ok(said);
-    }
-    match store.save_auto(&file) {
-        Ok(()) => Ok(format!("{said} {}", msg!("alarm-with-rule-removed"))),
-        Err(_) => stays(said),
+    let removed = change_auto(store, |file| {
+        let before = file.rules.len();
+        file.rules.retain(|r| !a.owns(r));
+        let changed = file.rules.len() != before;
+        Ok((changed, changed))
+    });
+    match removed {
+        Ok(true) => Ok(format!("{said} {}", msg!("alarm-with-rule-removed"))),
+        Ok(false) => Ok(said),
+        Err(_) if a.linked() => stays(said),
+        Err(_) => Ok(said),
     }
 }
 
@@ -350,18 +350,19 @@ pub fn set_enabled_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id
     }
     let key = if on { "is-on" } else { "is-off" };
     let stuck = |said: String| Ok(format!("{said} {}", msg!("alarm-with-rule-not-switched", on = key, command = "sonostune auto list")));
-    let Ok(mut file) = store.load_auto() else { return if a.linked() { stuck(said) } else { Ok(said) } };
-    let mut changed = false;
-    for r in file.rules.iter_mut().filter(|r| a.owns(r) && r.off == on) {
-        *r = Alarm::switched(r, on);
-        changed = true;
-    }
-    if !changed {
-        return Ok(said);
-    }
-    match store.save_auto(&file) {
-        Ok(()) => Ok(format!("{said} {}", msg!("alarm-with-rule-switched", on = key))),
-        Err(_) => stuck(said),
+    let switched = change_auto(store, |file| {
+        let mut changed = false;
+        for r in file.rules.iter_mut().filter(|r| a.owns(r) && r.off == on) {
+            *r = Alarm::switched(r, on);
+            changed = true;
+        }
+        Ok((changed, changed))
+    });
+    match switched {
+        Ok(true) => Ok(format!("{said} {}", msg!("alarm-with-rule-switched", on = key))),
+        Ok(false) => Ok(said),
+        Err(_) if a.linked() => stuck(said),
+        Err(_) => Ok(said),
     }
 }
 
@@ -392,7 +393,7 @@ fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
 mod tests {
     use super::*;
     use crate::app::fakes::FakeSpeaker;
-    use crate::app::ports::Speaker;
+    use crate::app::ports::{Speaker, AUTO_LIST};
     use crate::domain::library::Kind;
 
     fn at(h: u8, m: u8) -> TimeOfDay {
@@ -828,6 +829,20 @@ mod tests {
         let e = add_under(&sp, &store, sp.player(), at(8, 0), &Recurrence::Weekdays, 25, None, &with(&["Office"])).unwrap_err().to_string();
         assert!(e.contains("another copy of sonostune"), "{e}");
         assert_eq!(sp.stored_alarms().iter().map(|a| a.id.clone()).collect::<Vec<_>>(), ["1"]);
+        assert_eq!(rules_of(&store), rules);
+    }
+
+    #[test]
+    fn removing_or_switching_an_alarm_leaves_its_rule_alone_while_the_rules_file_is_in_use() {
+        let (sp, store) = house();
+        weekday_alarm(&sp, &store, &["Kitchen"]);
+        let rules = rules_of(&store);
+        store.foreign.lock().unwrap().push(AUTO_LIST.to_string());
+        let said = set_enabled_under(&sp, &store, sp.player(), "1", false).unwrap();
+        assert!(said.contains("auto list"), "the rule is not switched, and the person is told what to do: {said}");
+        assert_eq!(rules_of(&store), rules);
+        let said = remove_under(&sp, &store, sp.player(), "1").unwrap();
+        assert!(said.contains("auto list"), "{said}");
         assert_eq!(rules_of(&store), rules);
     }
 

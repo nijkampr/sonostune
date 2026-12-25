@@ -60,6 +60,8 @@ mod find_speaker;
 mod dispatch;
 mod json_mode;
 mod service_cmd;
+#[cfg(feature = "tray")]
+mod tray_cmd;
 mod library_cmd;
 mod alarm_cmd;
 mod queue_cmd;
@@ -88,6 +90,8 @@ use self::house::*;
 use self::settings_cmd::*;
 use self::rules::*;
 use self::service_cmd::*;
+#[cfg(feature = "tray")]
+use self::tray_cmd::*;
 use self::event_cmd::*;
 use self::tuning_cmd::*;
 use self::history_log::*;

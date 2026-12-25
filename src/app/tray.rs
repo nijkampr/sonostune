@@ -29,6 +29,10 @@ pub const RUN: &str = "sonostune tray";
 /// The same steps and the same limit as the phone's volume keys.
 pub const PRESSES: i64 = 2;
 
+/// How far apart the levels in the volume list are, and how far from the present level the list goes, each way.
+const LEVEL_STEP: i64 = 5;
+const LEVEL_REACH: i64 = 20;
+
 /// How long a title may be in the menu before it is cut short.
 const MOST_CHARS: usize = 48;
 
@@ -39,6 +43,8 @@ pub enum Action {
     Pause,
     Louder,
     Softer,
+    /// Go to this level (0 to 100), picked from the list on the volume line.
+    Level(i64),
     /// A profile, by name.
     Profile(String),
     /// Control another room, by unit id.
@@ -56,6 +62,7 @@ impl Action {
             Action::Pause => "pause".into(),
             Action::Louder => "louder".into(),
             Action::Softer => "softer".into(),
+            Action::Level(v) => format!("level:{v}"),
             Action::Profile(name) => format!("profile:{name}"),
             Action::Room(uuid) => format!("room:{uuid}"),
             Action::OpenWindow => "window".into(),
@@ -73,6 +80,7 @@ impl Action {
             ("softer", None) => Action::Softer,
             ("window", None) => Action::OpenWindow,
             ("quit", None) => Action::Quit,
+            ("level", Some(v)) => Action::Level(v.parse().ok()?),
             ("profile", Some(name)) => Action::Profile(name.to_string()),
             ("room", Some(uuid)) => Action::Room(uuid.to_string()),
             _ => return None,
@@ -105,6 +113,8 @@ pub struct Facts {
     pub is_playing: bool,
     pub volume: Option<i64>,
     pub volume_fixed: bool,
+    /// The most the keys' Louder goes up to (None: no limit). The list of levels stops there too.
+    pub key_limit: Option<i64>,
     pub profiles: Vec<String>,
     /// Every room we know, this one included.
     pub rooms: Vec<Player>,
@@ -164,6 +174,18 @@ fn short(text: &str) -> String {
     }
     let cut: String = text.chars().take(MOST_CHARS - 3).collect();
     format!("{}...", cut.trim_end())
+}
+
+/// The levels the volume list offers, loudest first: the present level and the ones `LEVEL_STEP` apart up to `LEVEL_REACH` away on
+/// each side. Never below 0, and never above 100 or the limit of the keys (the present level stays in the list, shown, even when
+/// it is above the limit).
+fn levels_near(present: i64, limit: Option<i64>) -> Vec<i64> {
+    let top = limit.map_or(100, |l| l.min(100));
+    (-LEVEL_REACH / LEVEL_STEP..=LEVEL_REACH / LEVEL_STEP)
+        .rev()
+        .map(|k| present + k * LEVEL_STEP)
+        .filter(|&v| v == present || (0..=top).contains(&v))
+        .collect()
 }
 
 /// What plays, as lines of their own: a title and an artist together can be twice as long as a menu line should be.
@@ -236,8 +258,17 @@ pub fn menu(view: &View, note: Option<&Note>) -> Vec<Entry> {
                 m.push(if f.is_playing { button(msg!("tray-pause"), Action::Pause) } else { button(msg!("tray-play"), Action::Play) });
             }
             m.push(Entry::Rule);
-            if let Some(v) = f.volume {
-                m.push(say(msg!("tray-volume", volume = v)));
+            // the volume line opens a list of levels near this one: one click, and the menu does not have to be opened nine times
+            match (f.volume, f.volume_fixed) {
+                (Some(v), false) => {
+                    let items = levels_near(v, f.key_limit)
+                        .into_iter()
+                        .map(|l| if l == v { say(msg!("tray-level-current", level = l)) } else { button(l.to_string(), Action::Level(l)) })
+                        .collect();
+                    m.push(Entry::Sub { text: msg!("tray-volume", volume = v), items });
+                }
+                (Some(v), true) => m.push(say(msg!("tray-volume", volume = v))),
+                (None, _) => {}
             }
             if f.volume_fixed {
                 m.push(say(msg!("tray-volume-fixed")));
@@ -315,6 +346,7 @@ pub fn look(sp: &dyn Speaker, store: &dyn Store, around: &Around) -> View {
         is_playing: matches!(n.state, Play::Playing | Play::Busy),
         volume,
         volume_fixed,
+        key_limit: store.load_key_limit(),
         profiles: control::profiles(store).into_iter().map(|(name, _)| name).collect(),
         rooms: all(),
     })
@@ -356,6 +388,8 @@ pub fn perform(sp: &dyn Speaker, store: &dyn Store, around: &Around, action: &Ac
         }
         Action::Louder => fast_volume::keys(sp, store, PRESSES, store.load_key_limit()),
         Action::Softer => fast_volume::keys(sp, store, -PRESSES, store.load_key_limit()),
+        // the limit is read now, at the click: a menu that was open when the limit changed never goes above the new one
+        Action::Level(to) => fast_volume::level(sp, store, *to, store.load_key_limit()),
         Action::Profile(name) => control::apply_profile(sp, store, name),
         // not the speaker's: the icon's own
         Action::Room(_) | Action::OpenWindow | Action::Quit => Ok(String::new()),
@@ -531,9 +565,43 @@ pub fn shown(store: &dyn Store) -> bool {
     held(store, SHOWN_LOCK)
 }
 
-/// Take the lock that says the icon shows, for as long as it is kept. None when it can't be taken: the icon shows all the same.
+/// How long the icon tries for its shown lock when another program has it for a moment. The window that started the icon looks
+/// at the lock by taking it and letting go at once, which can fall at the same moment.
+const SHOWN_WAIT: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(1) };
+
+/// Take the lock that says the icon shows, for as long as it is kept. It tries again for a moment when the lock is held (the
+/// window's own look at it). None when it can't be taken: the icon shows all the same.
 pub fn hold_shown(store: &dyn Store) -> Option<Box<dyn Send>> {
-    store.lock_raw(SHOWN_LOCK).ok().and_then(LockOutcome::got)
+    let until = Instant::now() + SHOWN_WAIT;
+    loop {
+        match store.lock_raw(SHOWN_LOCK) {
+            Ok(LockOutcome::Got(lock)) => return Some(lock),
+            Ok(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+            _ => return None,
+        }
+    }
+}
+
+/// How long the icon that a sign-in started waits for the desktop's tray to appear, and how often it looks. A desktop starts its
+/// tray service some seconds after the sign-in item runs.
+pub const SIGN_IN_WAIT: Duration = Duration::from_secs(120);
+const SIGN_IN_LOOK: Duration = Duration::from_secs(2);
+
+/// Is there a tray to show the icon in? `there` looks. Started by hand, it looks once and says so: the person is at the computer.
+/// Started at sign-in, it looks again every `SIGN_IN_LOOK` for up to `SIGN_IN_WAIT` before it gives up (`sleep` waits).
+pub fn tray_ready(at_sign_in: bool, mut there: impl FnMut() -> bool, mut sleep: impl FnMut(Duration)) -> bool {
+    if there() {
+        return true;
+    }
+    let mut waited = Duration::ZERO;
+    while at_sign_in && waited < SIGN_IN_WAIT {
+        sleep(SIGN_IN_LOOK);
+        waited += SIGN_IN_LOOK;
+        if there() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Run `f` (the window) while holding the window's lock. The window opens whether or not the lock could be taken.
@@ -620,6 +688,7 @@ mod tests {
             is_playing: true,
             volume: Some(33),
             volume_fixed: false,
+            key_limit: None,
             profiles: vec!["film".into(), "music".into()],
             rooms: vec![room("Living room", "RINCON_A")],
         }
@@ -669,6 +738,115 @@ mod tests {
         assert!(texts(&m).contains(&msg!("tray-volume", volume = 33)));
         assert_eq!(action_of(&m, &msg!("tray-louder")), Some(Action::Louder));
         assert_eq!(action_of(&m, &msg!("tray-softer")), Some(Action::Softer));
+    }
+
+    fn level_items(m: &[Entry]) -> Vec<(String, Option<Action>)> {
+        match find_item(m, &msg!("tray-volume", volume = facts().volume.unwrap())) {
+            Some(Entry::Sub { items, .. }) => items.iter().map(|e| match e { Entry::Item { text, action } => (text.clone(), action.clone()), other => panic!("{other:?}") }).collect(),
+            other => panic!("no volume list: {other:?}"),
+        }
+    }
+
+    fn picks(m: &[Entry]) -> Vec<i64> {
+        level_items(m).into_iter().filter_map(|(_, a)| match a { Some(Action::Level(v)) => Some(v), _ => None }).collect()
+    }
+
+    #[test]
+    fn the_volume_line_opens_levels_near_the_present_one_loudest_first_and_the_present_one_cannot_be_picked() {
+        let m = menu(&View::Ready(facts()), None);
+        let items = level_items(&m);
+        let shown: Vec<&str> = items.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(shown[..4], ["53", "48", "43", "38"]);
+        assert_eq!(shown[4], msg!("tray-level-current", level = 33));
+        assert_eq!(shown[5..], ["28", "23", "18", "13"]);
+        assert_eq!(items[4].1, None, "the level it is at is shown and does nothing");
+        assert_eq!(picks(&m), [53, 48, 43, 38, 28, 23, 18, 13]);
+        // Louder and Softer are still there, after the list
+        assert_eq!(action_of(&m, &msg!("tray-louder")), Some(Action::Louder));
+        assert_eq!(action_of(&m, &msg!("tray-softer")), Some(Action::Softer));
+    }
+
+    #[test]
+    fn the_levels_never_go_below_0_or_above_100_and_a_level_off_the_grid_still_shows() {
+        let list = |v, limit| {
+            let mut f = facts();
+            f.volume = Some(v);
+            f.key_limit = limit;
+            let m = menu(&View::Ready(f), None);
+            match m.iter().find(|e| matches!(e, Entry::Sub { text, .. } if *text == msg!("tray-volume", volume = v))) {
+                Some(Entry::Sub { items, .. }) => items.iter().filter_map(|e| match e { Entry::Item { action: Some(Action::Level(l)), .. } => Some(*l), _ => None }).collect::<Vec<i64>>(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(list(3, None), [23, 18, 13, 8], "no level below 0");
+        assert_eq!(list(0, None), [20, 15, 10, 5]);
+        assert_eq!(list(98, None), [93, 88, 83, 78], "no level above 100");
+        assert_eq!(list(100, None), [95, 90, 85, 80]);
+        assert!(list(33, None).iter().all(|l| l % 5 == 3), "steps of 5 from where it is");
+    }
+
+    #[test]
+    fn the_levels_stop_at_the_limit_the_keys_keep_and_a_present_level_above_it_is_only_shown() {
+        let with = |limit: Option<i64>, v: i64| {
+            let mut f = facts();
+            f.volume = Some(v);
+            f.key_limit = limit;
+            let m = menu(&View::Ready(f), None);
+            match m.iter().find(|e| matches!(e, Entry::Sub { text, .. } if *text == msg!("tray-volume", volume = v))) {
+                Some(Entry::Sub { items, .. }) => items.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let picks_of = |items: &[Entry]| items.iter().filter_map(|e| match e { Entry::Item { action: Some(Action::Level(l)), .. } => Some(*l), _ => None }).collect::<Vec<i64>>();
+        assert_eq!(picks_of(&with(Some(40), 33)), [38, 28, 23, 18, 13], "43 and up are above the limit of 40");
+        assert_eq!(picks_of(&with(Some(38), 33)), [38, 28, 23, 18, 13], "the limit itself may be picked");
+        // someone set it above the limit from another app: the list only brings it down
+        let above = with(Some(30), 33);
+        assert_eq!(picks_of(&above), [28, 23, 18, 13]);
+        assert!(above.iter().any(|e| matches!(e, Entry::Item { action: None, text } if *text == msg!("tray-level-current", level = 33))));
+    }
+
+    #[test]
+    fn a_fixed_volume_or_an_unread_one_has_no_list() {
+        let mut f = facts();
+        f.volume_fixed = true;
+        let m = menu(&View::Ready(f), None);
+        assert!(matches!(find_item(&m, &msg!("tray-volume", volume = 33)), Some(Entry::Item { action: None, .. })), "the text stays, with no levels");
+        assert!(!m.iter().any(|e| matches!(e, Entry::Sub { text, .. } if text.starts_with("Volume"))));
+        let mut f = facts();
+        f.volume = None;
+        let m = menu(&View::Ready(f), None);
+        assert!(!texts(&m).iter().any(|t| t.starts_with("Volume")));
+        assert_eq!(action_of(&m, &msg!("tray-louder")), Some(Action::Louder), "the buttons stay");
+    }
+
+    #[test]
+    fn a_level_carries_itself_in_its_id() {
+        for v in [0, 5, 33, 100] {
+            assert_eq!(Action::from_key(&Action::Level(v).key()), Some(Action::Level(v)));
+        }
+        assert_eq!(Action::from_key("level:x"), None);
+        assert_eq!(Action::from_key("level"), None);
+        assert!(Action::Level(40).on_speaker());
+    }
+
+    #[test]
+    fn a_level_goes_through_the_volume_use_case_and_holds_to_the_limit_of_the_click() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let me = sp.player().uuid.clone();
+        sp.edit(|s| s.volume = 33);
+        with_around(|a| {
+            perform(&sp, &store, a, &Action::Level(48)).unwrap();
+            assert_eq!(sp.volume_of(&me), 48);
+            perform(&sp, &store, a, &Action::Level(13)).unwrap();
+            assert_eq!(sp.volume_of(&me), 13);
+        });
+        // the list was made when there was no limit; the limit is 20 when the click comes
+        store.save_key_limit(Some(20)).unwrap();
+        with_around(|a| perform(&sp, &store, a, &Action::Level(48)).unwrap());
+        assert_eq!(sp.volume_of(&me), 20, "not above the limit that holds now");
+        assert!(with_around(|a| perform(&sp, &store, a, &Action::Level(25))).is_err());
+        assert_eq!(sp.volume_of(&me), 20);
     }
 
     #[test]
@@ -745,6 +923,56 @@ mod tests {
         assert!(fixed.contains(&msg!("tray-volume-fixed")) && fixed.contains(&msg!("tray-volume-fixed-why")));
         for line in m.iter().chain(&nobody).chain(&fixed) {
             assert!(line.chars().count() <= LINE, "too long for a menu: {line}");
+        }
+    }
+
+    /// Every line of a menu, the lines inside the lists too.
+    fn all_lines(m: &[Entry], out: &mut Vec<String>) {
+        for e in m {
+            match e {
+                Entry::Item { text, .. } => out.push(text.clone()),
+                Entry::Sub { text, items } => {
+                    out.push(text.clone());
+                    all_lines(items, out);
+                }
+                Entry::Rule => {}
+            }
+        }
+    }
+
+    #[test]
+    fn no_line_the_program_writes_is_too_long_for_a_menu_in_any_language() {
+        for language in ["en", "nl", "xx"] {
+            crate::i18n::tests::in_language(language, || {
+                // the made-up language puts four characters in front of every message
+                let room_for = if language == "xx" { LINE + 4 } else { LINE };
+                let mut f = facts();
+                f.rooms.push(room("Kitchen", "RINCON_B"));
+                let mut fixed = facts();
+                fixed.volume_fixed = true;
+                fixed.playing = Playing::Source(Source::Tv);
+                let mut paused = facts();
+                paused.is_playing = false;
+                paused.playing = Playing::Track { title: "Song".into(), artist: String::new(), paused: true };
+                let views = [
+                    View::Looking,
+                    View::Pick(vec![room("Den", "A")]),
+                    View::Out { room: None, rooms: vec![room("Den", "A"), room("Kitchen", "B")] },
+                    View::Out { room: Some(room("Den", "A")), rooms: vec![room("Den", "A"), room("Kitchen", "B")] },
+                    View::Ready(f),
+                    View::Ready(fixed),
+                    View::Ready(paused),
+                ];
+                for view in views {
+                    for note in [None, Some(Note::WindowOpen), Some(Note::Failed("it broke".into()))] {
+                        let mut lines = Vec::new();
+                        all_lines(&menu(&view, note.as_ref()), &mut lines);
+                        for line in lines {
+                            assert!(line.chars().count() <= room_for, "{language}: {} characters, too long for a menu: {line}", line.chars().count());
+                        }
+                    }
+                }
+            });
         }
     }
 
@@ -1131,6 +1359,56 @@ mod tests {
         assert!(!running(&store), "shown is not the icon's start lock");
         drop(lock);
         assert!(!shown(&store));
+    }
+
+    #[test]
+    fn the_shown_lock_is_tried_again_when_the_windows_own_look_has_it_for_a_moment() {
+        let store = Arc::new(MemStore::default());
+        // the window's look at the lock: it has it, and lets go a moment later
+        store.foreign.lock().unwrap().push(SHOWN_LOCK.to_string());
+        let letting_go = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(60));
+                store.foreign.lock().unwrap().clear();
+            })
+        };
+        let lock = hold_shown(&*store);
+        letting_go.join().unwrap();
+        assert!(lock.is_some(), "it tried again until the lock was free");
+        assert!(shown(&*store));
+    }
+
+    #[test]
+    fn a_shown_lock_that_stays_taken_or_cannot_be_read_gives_up_without_a_fuss() {
+        let store = MemStore::default();
+        store.foreign.lock().unwrap().push(SHOWN_LOCK.to_string());
+        let t = Instant::now();
+        assert!(hold_shown(&store).is_none());
+        assert!(t.elapsed() >= Duration::from_millis(400), "it did try for a while: {:?}", t.elapsed());
+        let broken = MemStore::default();
+        broken.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
+        let t = Instant::now();
+        assert!(hold_shown(&broken).is_none());
+        assert!(t.elapsed() < Duration::from_millis(300), "a lock that can't be read is not waited for");
+    }
+
+    #[test]
+    fn by_hand_the_tray_is_looked_for_once_and_at_sign_in_for_a_while() {
+        let (mut looks, mut slept) = (0, Duration::ZERO);
+        assert!(!tray_ready(false, || { looks += 1; false }, |d| slept += d));
+        assert_eq!((looks, slept), (1, Duration::ZERO), "by hand: one look, no waiting");
+        // the desktop's tray comes up after a few seconds
+        let (mut looks, mut slept) = (0, Duration::ZERO);
+        assert!(tray_ready(true, || { looks += 1; looks > 3 }, |d| slept += d));
+        assert_eq!((looks, slept), (4, SIGN_IN_LOOK * 3));
+        // there at once: no waiting at all
+        assert!(tray_ready(true, || true, |_| panic!("no need to wait")));
+        // it never comes: given up after the wait, and not before
+        let (mut looks, mut slept) = (0, Duration::ZERO);
+        assert!(!tray_ready(true, || { looks += 1; false }, |d| slept += d));
+        assert_eq!(slept, SIGN_IN_WAIT);
+        assert_eq!(looks, 1 + (SIGN_IN_WAIT.as_secs() / SIGN_IN_LOOK.as_secs()) as usize);
     }
 
     #[test]

@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// A refused command that does its one job and ends (`tray login`), so it is not told that it keeps running.
+fn prints_once(cmd: &Cmd) -> bool {
+    #[cfg(feature = "tray")]
+    {
+        matches!(cmd, Cmd::More(MoreCmd::Tray { cmd: Some(_), .. }))
+    }
+    #[cfg(not(feature = "tray"))]
+    {
+        let _ = cmd;
+        false
+    }
+}
+
 /// The commands that keep running or ask questions have no one-line answer, so --json refuses them by name.
 /// A new command goes on one side here or in `json_answer` below (both name every command), and in the
 /// test `every_command_is_answered_in_json_or_refused_by_name`.
@@ -24,7 +37,7 @@ pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Record), .. }) => Some("history record"),
         Cmd::More(MoreCmd::Window) => Some("window"),
         #[cfg(feature = "tray")]
-        Cmd::More(MoreCmd::Tray) => Some("tray"),
+        Cmd::More(MoreCmd::Tray { .. }) => Some("tray"),
         Cmd::More(MoreCmd::Service { .. }) => Some("service"),
         // a profile for a while keeps running until the time is up
         Cmd::Profile(ProfileCmd::Film(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Music(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Late(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Party(Hold { for_a_while: Some(_) })) => Some("--for"),
@@ -78,6 +91,7 @@ pub(super) fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
     let out = match cmd {
         None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
+            Some(name) if prints_once(&cmd) => Err(json::not_for_json_once(name)),
             Some(name) => Err(json::not_for_json(name)),
             None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
                 // already an answer of its own, with the fields of what happened
@@ -313,7 +327,7 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
         Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Play { .. }) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) | Cmd::More(MoreCmd::Service { .. }) | Cmd::More(MoreCmd::Completions { .. }) | Cmd::More(MoreCmd::Complete { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "tray")]
-        Cmd::More(MoreCmd::Tray) => return Err(msg!("cli-json-not-that").into()),
+        Cmd::More(MoreCmd::Tray { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
         Cmd::Measure(MeasureCmd::Measure { .. }) | Cmd::Measure(MeasureCmd::SubHelper { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
