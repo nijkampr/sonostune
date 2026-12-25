@@ -268,14 +268,16 @@ impl Scene {
 }
 
 /// A made-up speaker. Every call is answered from memory.
+/// A copy is the same speaker: the made-up room is shared (a scene opens the speaker of each room by itself).
+#[derive(Clone)]
 pub struct DemoSpeaker {
     player: Player,
-    state: Mutex<State>,
-    playing: Mutex<Playing>,
+    state: Arc<Mutex<State>>,
+    playing: Arc<Mutex<Playing>>,
     /// What it is showing besides its queue and the TV, until one of those is loaded.
-    scene: Mutex<Option<Scene>>,
-    sleep: Mutex<Option<Duration>>,
-    alarms: Mutex<Vec<Alarm>>,
+    scene: Arc<Mutex<Option<Scene>>>,
+    sleep: Arc<Mutex<Option<Duration>>>,
+    alarms: Arc<Mutex<Vec<Alarm>>>,
 }
 
 impl Default for DemoSpeaker {
@@ -286,7 +288,7 @@ impl Default for DemoSpeaker {
 
 impl DemoSpeaker {
     pub fn new() -> Self {
-        DemoSpeaker { player: player(), state: Mutex::new(start_state()), playing: Mutex::new(Playing::new()), scene: Mutex::new(None), sleep: Mutex::new(None), alarms: Mutex::new(Vec::new()) }
+        DemoSpeaker { player: player(), state: Arc::new(Mutex::new(start_state())), playing: Arc::new(Mutex::new(Playing::new())), scene: Arc::new(Mutex::new(None)), sleep: Arc::new(Mutex::new(None)), alarms: Arc::new(Mutex::new(Vec::new())) }
     }
 
     /// The demo, already in `scene`.
@@ -390,6 +392,20 @@ impl Speaker for DemoSpeaker {
         let mut st = self.state();
         st.volume = (st.volume + delta).clamp(0, 100);
         Ok(st.volume)
+    }
+    // a scene reads and sets the volume of its rooms one by one: the demo has the one room
+    fn room_volume(&self, room: &Player) -> R<i64> {
+        if room.uuid != self.player.uuid {
+            return Err(msg!("speaker-cant-change-rooms").into());
+        }
+        Ok(self.state().volume)
+    }
+    fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        if room.uuid != self.player.uuid {
+            return Err(msg!("speaker-cant-change-rooms").into());
+        }
+        self.state().volume = volume;
+        Ok(())
     }
     // the demo room can be muted and unmuted, as the window's MUTED text asks
     fn set_room_mute(&self, room: &Player, muted: bool) -> R<()> {
@@ -543,6 +559,8 @@ struct Kept {
     key_limit: Option<i64>,
     media_keys: bool,
     ceilings: Vec<crate::domain::ceiling::Ceiling>,
+    scenes: Vec<crate::domain::scene::Scene>,
+    scene_undo: Option<crate::domain::scene::Step>,
     notes: BTreeMap<String, Note>,
     clock: ClockFile,
 }
@@ -649,6 +667,23 @@ impl Store for MemoryStore {
     fn save_pins(&self, pinned: &[String]) -> R<()> {
         self.kept().pins = pinned.to_vec();
         Ok(())
+    }
+    fn load_scenes(&self) -> R<Vec<crate::domain::scene::Scene>> {
+        Ok(self.kept().scenes.clone())
+    }
+    fn save_scenes(&self, list: &[crate::domain::scene::Scene]) -> R<()> {
+        self.kept().scenes = list.to_vec();
+        Ok(())
+    }
+    fn load_scene_undo(&self) -> R<Option<crate::domain::scene::Step>> {
+        Ok(self.kept().scene_undo.clone())
+    }
+    fn save_scene_undo(&self, step: &crate::domain::scene::Step) -> R<()> {
+        self.kept().scene_undo = Some(step.clone());
+        Ok(())
+    }
+    fn clear_scene_undo(&self) {
+        self.kept().scene_undo = None;
     }
     fn load_ceilings(&self) -> R<Vec<crate::domain::ceiling::Ceiling>> {
         Ok(self.kept().ceilings.clone())

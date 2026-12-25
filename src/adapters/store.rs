@@ -1223,6 +1223,51 @@ impl Store for FileStore {
         })
     }
 
+    fn load_scenes(&self) -> R<Vec<crate::domain::scene::Scene>> {
+        use crate::domain::scene::{self, Damaged};
+        let Ok(path) = self.file("scenes.txt") else { return Ok(Vec::new()) };
+        let file = path.display().to_string();
+        // the size first, so a huge file is never read into memory
+        if fs::metadata(&path).is_ok_and(|m| m.len() > scene::MAX_BYTES) {
+            return Err(msg!("store-scenes-cant-read", file = file, why = msg!("store-reason-too-big")).into());
+        }
+        match fs::read_to_string(&path) {
+            Ok(t) => scene::from_text(&t).map_err(|d| match d {
+                Damaged::Line(number) => msg!("store-scenes-bad-line", file = file, number = (number as i64)).into(),
+                Damaged::Newer(_) => msg!("store-scenes-newer", file = file).into(),
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(msg!("store-scenes-cant-read", file = file, why = e.to_string()).into()),
+        }
+    }
+
+    fn save_scenes(&self, list: &[crate::domain::scene::Scene]) -> R<()> {
+        let text = crate::domain::scene::to_text(list);
+        if text.len() as u64 > crate::domain::scene::MAX_BYTES {
+            return Err(msg!("scene-too-big").into());
+        }
+        self.write(self.file("scenes.txt")?, &text)
+    }
+
+    fn load_scene_undo(&self) -> R<Option<crate::domain::scene::Step>> {
+        let Ok(path) = self.file("scene-undo.txt") else { return Ok(None) };
+        if fs::metadata(&path).is_ok_and(|m| m.len() > crate::domain::scene::MAX_BYTES) {
+            return Ok(None);
+        }
+        // a step we can't read is no step: undo then says there is nothing to undo
+        Ok(fs::read_to_string(&path).ok().and_then(|t| crate::domain::scene::step_from_text(&t)))
+    }
+
+    fn save_scene_undo(&self, step: &crate::domain::scene::Step) -> R<()> {
+        self.write(self.file("scene-undo.txt")?, &crate::domain::scene::step_to_text(step))
+    }
+
+    fn clear_scene_undo(&self) {
+        if let Ok(path) = self.file("scene-undo.txt") {
+            let _ = fs::remove_file(path);
+        }
+    }
+
     fn load_ceilings(&self) -> R<Vec<Ceiling>> {
         let Ok(path) = self.file("ceilings.txt") else { return Ok(Vec::new()) };
         let cant = |why: &str| msg!("store-ceilings-cant-read", file = path.display().to_string(), why = why);
@@ -2498,6 +2543,53 @@ mod tests {
             let e = store.load_ceilings().unwrap_err().to_string();
             assert!(e.contains("Line 2") && e.contains("ceilings.txt") && e.contains("delete the file"), "{bad:?}: {e}");
         }
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn scenes_are_private_capped_and_a_damaged_file_is_never_written_over() {
+        use crate::domain::scene::{Scene, SceneRoom};
+        let store = temp_store("scenes");
+        assert!(store.load_scenes().unwrap().is_empty(), "nothing saved yet is an empty list, not an error");
+        assert!(store.load_scene_undo().unwrap().is_none());
+        let made = Scene { name: "Dinner".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }, SceneRoom { uuid: "RINCON_L".into(), room: "Living Room".into(), volume: None }], profile: Some("Music".into()), favourite: Some("Jazz".into()) };
+        store.save_scenes(std::slice::from_ref(&made)).unwrap();
+        assert_eq!(store.load_scenes().unwrap(), std::slice::from_ref(&made));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(store.dir().unwrap().join("scenes.txt")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // a file that is too big is named and not read
+        let path = store.dir().unwrap().join("scenes.txt");
+        fs::write(&path, vec![b'x'; 70 * 1024]).unwrap();
+        let e = store.load_scenes().unwrap_err().to_string();
+        assert!(e.contains("scenes.txt") && e.contains("too big"), "{e}");
+        // a damaged line is named, and a change (a remove, a save) stops without touching the file
+        let damaged = format!("{}garbage\n", crate::domain::scene::to_text(std::slice::from_ref(&made)));
+        fs::write(&path, &damaged).unwrap();
+        let e = store.load_scenes().unwrap_err().to_string();
+        assert!(e.contains("scenes.txt") && e.contains("Line"), "{e}");
+        assert!(crate::app::scene::remove(&store, "Dinner").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), damaged, "a damaged file is never written over");
+        // a file from a newer sonostune is left alone and says to update
+        fs::write(&path, "sonostune-scenes 99\n").unwrap();
+        let e = store.load_scenes().unwrap_err().to_string();
+        assert!(e.contains("newer"), "{e}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "sonostune-scenes 99\n");
+        // the undo step: kept, read back, and taken away; an unreadable one is none
+        let step = crate::domain::scene::Step { name: "Dinner".into(), lead: Some("RINCON_K".into()), lead_followed: None, started: Some("Jazz".into()), rooms: vec![crate::domain::scene::Before { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some((10, 20)), sound: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(3))], followed: None }] };
+        store.save_scene_undo(&step).unwrap();
+        assert_eq!(store.load_scene_undo().unwrap(), Some(step));
+        fs::write(store.dir().unwrap().join("scene-undo.txt"), "junk").unwrap();
+        assert!(store.load_scene_undo().unwrap().is_none());
+        store.clear_scene_undo();
+        assert!(!store.dir().unwrap().join("scene-undo.txt").exists());
+        // no settings folder: nothing can be kept, and that is said
+        let nowhere = FileStore { dir: None, recorded: Default::default() };
+        assert!(nowhere.load_scenes().unwrap().is_empty());
+        assert!(nowhere.save_scenes(&[made]).is_err());
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
