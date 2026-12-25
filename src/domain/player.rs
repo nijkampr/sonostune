@@ -26,9 +26,10 @@ impl Player {
     }
 
     /// How to name this room on the command line, before quoting: its name, or its address
-    /// when the name has a quote mark or hidden characters in it, which a typed command couldn't carry.
+    /// when the name has a quote mark or hidden characters in it, which a typed command couldn't carry
+    /// (on Windows also a $ and a few others, see `shell::can_be_pasted`).
     pub fn room_arg(&self) -> String {
-        if self.room.contains('"') || clean_text(&self.room) != self.room {
+        if self.room.contains('"') || clean_text(&self.room) != self.room || !super::shell::can_be_pasted(&self.room) {
             clean_text(&self.address)
         } else {
             self.room.clone()
