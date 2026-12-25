@@ -7,6 +7,7 @@
 
 use super::ports::{MediaServer, NoSound, QueueSpeaker, SaidNo, Servers};
 use super::queue::{self, Mode, Replacing};
+use super::regroup::quoted;
 use crate::domain::library::pick_by;
 use crate::domain::musicserver::{self, elsewhere_note, Node, Server, Track, Whole};
 use crate::domain::now::clean_text;
@@ -18,6 +19,25 @@ use std::time::{Duration, Instant};
 /// What to say when no server answers.
 pub fn no_server() -> String {
     msg!("library-no-server")
+}
+
+/// A printed `sonostune library` command. `name` and `path` are the plain words (quoted here), `id` an id from a list, and
+/// `flags` such as `--play`. A word that starts with a dash would be read as an option when pasted, and quotes don't help
+/// (the shell takes them away): such a name or path goes after `--`, so the flags come before it, and such an id is
+/// joined to its option (`--id=-5`).
+pub fn library_line(name: &str, path: Option<&str>, id: Option<&str>, flags: &str) -> String {
+    let raw: Vec<&str> = std::iter::once(name).chain(path.filter(|p| !p.is_empty())).collect();
+    let dashed = raw.iter().any(|w| w.starts_with('-'));
+    let words = raw.iter().map(|w| quoted(w));
+    let id = id.map(|id| if id.starts_with('-') { format!("--id={}", quoted(id)) } else { format!("--id {}", quoted(id)) });
+    let flags = Some(flags.to_string()).filter(|f| !f.is_empty());
+    let mut parts = vec!["sonostune library".to_string()];
+    if dashed {
+        parts.extend(id.into_iter().chain(flags).chain(std::iter::once("--".to_string())).chain(words));
+    } else {
+        parts.extend(words.chain(id).chain(flags));
+    }
+    parts.join(" ")
 }
 
 /// How many things to ask for at a time.
@@ -219,7 +239,7 @@ pub fn look(ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>) -> R<Vie
 /// server that can search (a speaker's own library). The answer is a folder of its own: the results, in the server's order.
 pub fn look_for(ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>, words: &str) -> R<View> {
     let name = clean_text(&ms.server().name);
-    let example = |what: &str| format!("sonostune library {} Albums --search {what}", if name.contains(' ') { format!("\"{name}\"") } else { name.clone() });
+    let example = |what: &str| library_line(&name, Some("Albums"), None, &format!("--search {what}"));
     let (folder, title) = match id {
         Some(id) => (id.to_string(), title_of_id(id)),
         None => match resolve(ms, path.unwrap_or(""))? {

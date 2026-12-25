@@ -1,32 +1,9 @@
 //! Music servers, the library and favourites on the command line.
 
 use super::*;
+use crate::app::library::library_line;
 use crate::app::ports::MediaServer;
-
-/// A word for a command line a person pastes: as it is when a shell reads it as one plain word, else quoted the way
-/// `shell_word` does for this system (names and ids can hold quotes, `$`, `&` and spaces).
-pub(super) fn quoted(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "-_./:%+=@,".contains(c)) { s.to_string() } else { crate::app::regroup::shell_word(s) }
-}
-
-/// A printed `sonostune library` command. `name` and `path` are the plain words (quoted here), `id` an id from a list, and
-/// `flags` such as `--play`. A word that starts with a dash would be read as an option when pasted, and quotes don't help
-/// (the shell takes them away): such a name or path goes after `--`, so the flags come before it, and such an id is
-/// joined to its option (`--id=-5`).
-fn library_line(name: &str, path: Option<&str>, id: Option<&str>, flags: &str) -> String {
-    let raw: Vec<&str> = std::iter::once(name).chain(path.filter(|p| !p.is_empty())).collect();
-    let dashed = raw.iter().any(|w| w.starts_with('-'));
-    let words = raw.iter().map(|w| quoted(w));
-    let id = id.map(|id| if id.starts_with('-') { format!("--id={}", quoted(id)) } else { format!("--id {}", quoted(id)) });
-    let flags = Some(flags.to_string()).filter(|f| !f.is_empty());
-    let mut parts = vec!["sonostune library".to_string()];
-    if dashed {
-        parts.extend(id.into_iter().chain(flags).chain(std::iter::once("--".to_string())).chain(words));
-    } else {
-        parts.extend(words.chain(id).chain(flags));
-    }
-    parts.join(" ")
-}
+use crate::app::regroup::quoted;
 
 /// The servers, numbered, with how to look inside one.
 pub(super) fn servers_table(list: &[Server]) -> String {
@@ -36,7 +13,7 @@ pub(super) fn servers_table(list: &[Server]) -> String {
     for (i, s) in list.iter().enumerate() {
         out += &format!("  {:>n_w$}  {:name_w$}  {}\n", i + 1, clean_text(&s.name), s.address);
     }
-    out += &format!("\n  {}\n", msg!("cli-servers-hint", one = "sonostune library 1", two = format!("sonostune library {}", quoted(&clean_text(&list[0].name)))));
+    out += &format!("\n  {}\n", msg!("cli-servers-hint", one = "sonostune library 1", two = library_line(&clean_text(&list[0].name), None, None, "")));
     out
 }
 

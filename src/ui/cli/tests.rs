@@ -1120,6 +1120,47 @@ fn the_play_hint_for_a_favourite_parses_back_to_that_favourite_whatever_its_name
     }
 }
 
+/// A speaker's library that finds nothing: enough to reach the messages that print a command.
+struct Unsearchable(crate::domain::musicserver::Server);
+
+impl crate::app::ports::MediaServer for Unsearchable {
+    fn server(&self) -> &crate::domain::musicserver::Server {
+        &self.0
+    }
+    fn browse(&self, _: &str, _: usize, _: usize) -> crate::R<crate::domain::musicserver::Listing> {
+        Ok(Default::default())
+    }
+    fn search_id(&self, id: &str, words: &str) -> Option<Result<String, crate::domain::speakerlib::Cant>> {
+        Some(crate::domain::speakerlib::search_id(id, words))
+    }
+}
+
+#[test]
+fn every_library_command_in_a_message_or_the_server_list_parses_back_to_that_server() {
+    use crate::app::speakerlib::{guarded, too_much};
+    for name in ["-Music", "--play", "Dad's NAS", r#"The "$HOME" & co"#, "Sonos library on Living Room", "NAS"] {
+        let server = crate::domain::musicserver::Server { name: name.into(), address: "192.0.2.50:8200".into(), id: "sonos-library:RINCON_1".into(), control: "/c".into(), service: "urn:schemas-upnp-org:service:ContentDirectory:1".into() };
+        let lib = || Unsearchable(server.clone());
+        // what is printed, and the path and the search its command must come back with
+        let said = [
+            (too_much(&server, "0").to_string(), Some("3"), Some("abbey")),
+            (too_much(&server, "A:TRACKS").to_string(), Some("6"), Some("abbey")),
+            (too_much(&server, "A:ALBUM:abbey").to_string(), None, None),
+            (music::look_for(&lib(), None, Some("A:ALBUM"), " ").err().unwrap().to_string(), Some("Albums"), Some("abbey")),
+            (music::look_for(&lib(), None, None, "x").err().unwrap().to_string(), Some("Albums"), Some("abbey")),
+            (music::look_for(&lib(), None, Some("A:ALBUM:x"), "y").err().unwrap().to_string(), Some("Albums"), Some("abbey")),
+            (guarded(Box::new(lib())).browse("R:0/0/1", 0, 1).err().unwrap().to_string(), None, None),
+            (servers_table(std::slice::from_ref(&server)), None, None),
+        ];
+        for (text, path, search) in said {
+            let line = commands_in(&text).pop().unwrap_or_else(|| panic!("no command in: {text}"));
+            let cli = Cli::try_parse_from(shell_split(&line)).unwrap_or_else(|e| panic!("`{line}` does not parse: {e}"));
+            let Some(Cmd::More(MoreCmd::Library { server: Some(s), path: p, search: w, play: false, add: false, .. })) = cli.command else { panic!("`{line}` is not a plain library command") };
+            assert_eq!((s.as_str(), p.as_deref(), w.as_deref()), (name, path, search), "{line}");
+        }
+    }
+}
+
 #[test]
 fn a_printed_library_command_with_a_name_or_id_that_starts_with_a_dash_is_not_read_as_an_option() {
     use crate::domain::musicserver::{Folder, FolderKind, Track};
@@ -1581,10 +1622,10 @@ fn every_command_the_library_listings_print_is_one_the_program_takes_and_does_no
 #[test]
 fn a_word_in_a_printed_command_survives_a_shell_whatever_is_in_it() {
     for name in ["Albums", "Albums/3", "S://nas/m/1.mp3", "A:ALBUM/Abbey%20Road"] {
-        assert_eq!(quoted(name), name, "a plain word stays plain");
+        assert_eq!(crate::app::regroup::quoted(name), name, "a plain word stays plain");
     }
     for name in ["Living room", "Dad's NAS", "Say \"hi\"", "a&b", "$HOME", "x;y", "`id`", "", "a\\b"] {
-        assert_eq!(shell_split(&quoted(name)), [name], "{name:?} comes back as one word");
+        assert_eq!(shell_split(&crate::app::regroup::quoted(name)), [name], "{name:?} comes back as one word");
     }
 }
 

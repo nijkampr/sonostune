@@ -5,7 +5,7 @@
 //! work the same. What differs is told by the library itself (see `MediaServer::whole`, `share` and `search_id`):
 //! it queues an album or an artist as one thing, it can be searched, and it can be still reading or not set up.
 
-use super::regroup::shell_word;
+use super::library::library_line;
 use super::ports::{MediaServer, SaidNo, Servers};
 use crate::domain::musicserver::{Server, Share};
 use crate::domain::now::clean_text;
@@ -102,7 +102,7 @@ impl OnlyLibrary {
             return Ok(());
         }
         let name = clean_text(&self.0.server().name);
-        let command = format!("sonostune library {}", shell_word(&name));
+        let command = library_line(&name, None, None, "");
         Err(Box::new(SaidNo(msg!("speakerlib-not-library", server = name.as_str(), command = command))))
     }
 }
@@ -154,10 +154,10 @@ pub fn refuses_whole(server: &Server, id: &str) -> bool {
 /// search words, never the id.
 pub fn too_much(server: &Server, id: &str) -> Box<dyn std::error::Error + Send + Sync> {
     let name = clean_text(&server.name);
-    let command = format!("sonostune library {}", shell_word(&name));
+    let command = library_line(&name, None, None, "");
     // a search is the way to a smaller list: a group is named by its number in the top list, which holds in every language
     let at = |c: Category| Category::ALL.iter().position(|x| *x == c).map_or(1, |n| n + 1);
-    let search = |c: Category| format!("{command} {} --search abbey", at(c));
+    let search = |c: Category| library_line(&name, Some(&at(c).to_string()), None, "--search abbey");
     match (Category::of(id), search_words(id)) {
         (Some(c), _) => msg!("speakerlib-too-much", title = c.shown(), command = search(c)),
         (None, Some(words)) => msg!("speakerlib-too-much-search", folder = name_of_id(id), words = clean_text(&words), command = command),
@@ -169,6 +169,7 @@ pub fn too_much(server: &Server, id: &str) -> Box<dyn std::error::Error + Send +
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::regroup::shell_word;
     use crate::app::fakes::{FakeMediaServer, FakeServers};
     use crate::domain::musicserver::{Listing, Whole};
     use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
