@@ -1093,6 +1093,7 @@ auto-set-by-hand = Zet { $list } zelf terug, of voer sonostune undo uit.
 # { $name } is the name of a setting, { $value } the value it had.
 setting-set-to = { $name } op { $value }
 auto-put-back-done = Het geluid is teruggezet zoals het was voor de automatische wissel.
+auto-put-back-nothing = De automatische wissel is voorbij. Er was geen notitie van een wijziging, dus er is niets teruggezet en het geluid is zoals het nu is.
 
 # Rules that group rooms (src/app/rulegroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 # { $rule } is the rule in a sentence. { $why } is a whole sentence that says what is wrong.
@@ -4078,6 +4079,8 @@ ceiling-set-above = Het staat nu op { $volume } en gaat naar { $level } zodra so
 # { $room } is a room name.
 ceiling-off = De grens voor { $room } staat uit. De speaker blijft zoals hij is.
 ceiling-none-here = { $room } had geen grens, dus er is niets veranderd.
+# { $room } is a room name. { $max } is how many rooms at most. { $list_command } and { $command } are commands to type: keep them exactly as they are.
+ceiling-too-many = Er is geen grens ingesteld voor { $room }: { $max } kamers hebben er al een, en meer houdt sonostune niet bij. Typ { $list_command } om te zien welke kamers er een hebben. Haal er in een van die kamers een weg (typ daar { $command }) en probeer het dan opnieuw.
 # { $command } is a command to type: keep it exactly as it is.
 ceiling-none-set = Geen enkele kamer heeft een grens. Typ { $command } om er een in te stellen.
 # One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.
@@ -4568,6 +4571,8 @@ ceiling-set-window = Het volume in { $room } blijft niet boven { $level } staan 
 ceiling-set-phone = Het volume in { $room } blijft niet boven { $level } staan zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Regel { $number } van { $file } is geen grens. Het hoort een volume van 1 tot 100 te zijn, het id van de kamer en zijn naam. Herstel die regel, of verwijder het bestand en stel de grenzen opnieuw in.
+# { $file } is a path. { $max } is how many rooms at most.
+store-ceilings-too-many = { $file } bevat meer dan { $max } grenzen, en zoveel houdt sonostune niet bij. Verwijder uit dat bestand de grenzen van kamers die je niet meer gebruikt, of verwijder het bestand en stel de grenzen opnieuw in.
 # { $why } is the reason the ceilings could not be read, with what to do.
 auto-volume-kept = Het volume blijft zoals het is, omdat de volumegrenzen niet gelezen kunnen worden. { $why }
 # { $room } is a room name.
@@ -5684,6 +5689,8 @@ window-phone-replace-question = { $notice } { $title } nu afspelen?
 
 # Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
 auto-rule-changed = Die regel staat niet meer in de lijst, of hij is veranderd, dus er is niets verwijderd. Kijk in de lijst en probeer het opnieuw.
+# Said when a rule could not be added or removed, or the rules not switched on or off: another copy held the file.
+auto-rules-busy = Er is niets veranderd, omdat een andere kopie van sonostune op dat moment de regels aanpaste. Wacht even en probeer het opnieuw.
 
 # The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
 check-file-server-phone = Een bestand van deze telefoon afspelen is niet geprobeerd, want dat maakt geluid op de speaker.

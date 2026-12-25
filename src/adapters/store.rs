@@ -168,6 +168,16 @@ impl FileStore {
         }
     }
 
+    /// The list of what the service left: empty when there is none, `None` when there is one and it can't be read (not
+    /// text, too big, no access). A writer must not take that for empty: it would write over the records, or delete them.
+    fn read_left(&self) -> Option<Vec<crate::domain::left::Left>> {
+        let Ok(path) = self.file("service-left") else { return Some(Vec::new()) };
+        match read_capped(&path, MAX_SMALL_FILE) {
+            Ok(text) => Some(text.map(|t| crate::domain::left::from_text(&t)).unwrap_or_default()),
+            Err(_) => None,
+        }
+    }
+
     /// The language the person chose in the window, `None` when they never did (or the file is unreadable): then the
     /// computer's language decides. Whether it is a language we have is for `i18n::pick` to tell. Read once at start.
     pub fn saved_language(&self) -> Option<String> {
@@ -1035,8 +1045,7 @@ impl Store for FileStore {
     }
 
     fn load_left(&self) -> Vec<crate::domain::left::Left> {
-        let text = self.file("service-left").ok().and_then(|p| read_capped(&p, MAX_SMALL_FILE).ok().flatten());
-        text.map(|t| crate::domain::left::from_text(&t)).unwrap_or_default()
+        self.read_left().unwrap_or_default()
     }
 
     // read, change and write again under a lock file: the service and the window are separate programs, and the rooms of the
@@ -1047,7 +1056,9 @@ impl Store for FileStore {
             return Ok(());
         }
         let kept = crate::app::ports::locked(self, "service-left", || {
-            let list = crate::domain::left::add(self.load_left(), left.clone(), left.at);
+            // a list that can't be read is not an empty one: writing now would lose the records in it
+            let Some(kept) = self.read_left() else { return false };
+            let list = crate::domain::left::add(kept, left.clone(), left.at);
             self.file("service-left").and_then(|p| self.write(p, &crate::domain::left::to_text(&list))).is_ok()
         });
         match kept {
@@ -1067,7 +1078,8 @@ impl Store for FileStore {
     fn clear_left(&self, seen: &[crate::domain::left::Left]) -> bool {
         crate::app::ports::locked(self, "service-left", || {
             let Ok(path) = self.file("service-left") else { return false };
-            let list = crate::domain::left::without(self.load_left(), seen);
+            let Some(kept) = self.read_left() else { return false };
+            let list = crate::domain::left::without(kept, seen);
             if list.is_empty() {
                 !path.exists() || fs::remove_file(&path).is_ok()
             } else {
@@ -1169,7 +1181,10 @@ impl Store for FileStore {
             return Err(cant(&msg!("store-reason-too-big")).into());
         }
         match fs::read_to_string(&path) {
-            Ok(t) => ceiling::from_text(&t).map_err(|line| msg!("store-ceilings-bad-line", file = path.display().to_string(), number = (line as i64)).into()),
+            Ok(t) => ceiling::from_text(&t).map_err(|bad| match bad {
+                ceiling::Bad::Line(line) => msg!("store-ceilings-bad-line", file = path.display().to_string(), number = (line as i64)).into(),
+                ceiling::Bad::TooMany => msg!("store-ceilings-too-many", file = path.display().to_string(), max = (ceiling::MAX_KEPT as i64)).into(),
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(cant(&crate::i18n::io_reason(&e)).into()),
         }
@@ -1953,6 +1968,27 @@ mod tests {
         let blocked = temp_store("left-add-blocked");
         fs::create_dir_all(blocked.dir().unwrap().join("service-left")).unwrap();
         assert_eq!(blocked.add_left(&one_entry(3)), Err(NotKept::CantWrite));
+    }
+
+    #[test]
+    fn a_list_of_what_was_left_that_cannot_be_read_is_never_written_over_or_deleted() {
+        use crate::app::ports::NotKept;
+        let store = temp_store("left-unreadable");
+        let dir = store.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        // not text: the records may be fine on a disk that reads again, so they stay as they are
+        let bytes = [0xff, 0xfe, 0x00, 0xc3, 0x28];
+        fs::write(dir.join("service-left"), bytes).unwrap();
+        assert_eq!(store.add_left(&one_entry(1)), Err(NotKept::CantWrite));
+        assert_eq!(fs::read(dir.join("service-left")).unwrap(), bytes);
+        assert!(!store.clear_left(&[one_entry(1)]), "nothing is cleared that was not read");
+        assert_eq!(fs::read(dir.join("service-left")).unwrap(), bytes);
+        // an unreadable list shows as empty (it is only for showing), and a new one is not started beside it
+        assert!(store.load_left().is_empty());
+        // a file that does not exist is an empty list, as before
+        let fresh = temp_store("left-missing");
+        fresh.add_left(&one_entry(2)).unwrap();
+        assert_eq!(fresh.load_left().len(), 1);
     }
 
     fn some_tuning(at: u64) -> Tuning {

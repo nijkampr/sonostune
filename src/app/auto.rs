@@ -14,7 +14,7 @@ use super::ceiling;
 use super::control;
 use super::live::{Clock, Pace, SystemClock, Watcher};
 use super::lease::{Lease, Lent};
-use super::ports::{LockOutcome, Speaker, Store};
+use super::ports::{change_auto, LockOutcome, Speaker, Store};
 use super::recover::{self, Recovery, Told};
 use super::rulegroup::{self, Seen, Undone};
 use super::ruleplay::{self, Found, Paused};
@@ -37,8 +37,16 @@ const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
 /// speaker is tried three times, so a slow speaker needs this long.
 pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
-/// A music start that waited for its group (another rule was moving rooms) still runs this many minutes after the rule began.
+/// A music start that came late still runs when it is at most this many minutes after the rule began (07:05 at the latest for
+/// a start at 07:00, the whole minute counts): one that waited for its group (another rule was moving rooms), one that waited
+/// for a speaker that did not answer or a note that could not be kept, and one whose start minute passed inside a slow look
+/// (`start_unseen`). Later than this, the day has no music: morning radio at ten is worse than none. A start whose minute a
+/// jump of the wall clock skipped (the hour that is lost in spring) never counts.
 const DEFERRED_MUSIC_MINUTES: u16 = 5;
+
+/// The longest time between two looks of a loop that is running (it looks every minute at least, and a slow speaker can
+/// hold one up). Longer means the computer slept or the clock was set.
+const LONGEST_GAP: Duration = Duration::from_secs(3 * 60);
 /// The lock that a rule takes while it looks at other rooms and moves them (next to the rooms' locks, and not a room's unit id).
 const GROUPING: &str = "grouping";
 /// How long a rule waits for another rule that is moving rooms at this moment (a few calls to the speakers).
@@ -206,6 +214,19 @@ pub struct Auto {
     group_busy: bool,
     /// A rule that starts music begins while its group waits for the lock: the music starts when the group is made.
     music_due: Option<Rule>,
+    /// The last look that could read the speaker. A rule whose start lies between that look and this one began while we
+    /// could not see it (see `start_unseen`).
+    looked: Option<Look>,
+    /// The loop's own time of the last look, also one the speaker did not answer. After a long gap (the computer slept)
+    /// `looked` says nothing about the starts in between.
+    tried: Option<Duration>,
+}
+
+/// What a look saw: the minute on the wall, the loop's own time and the rules as they were then.
+struct Look {
+    minute: u16,
+    at: Duration,
+    rules: Vec<Rule>,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -214,6 +235,12 @@ pub const NOTE_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// How long to wait before trying again to put back what could not be put back.
 pub const RETRY: Duration = Duration::from_secs(5);
+
+/// Why a note could not be kept (`Keep`) or taken away (`Clear`), as the store said it.
+enum Unkept {
+    Keep(String),
+    Clear(String),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Way {
@@ -274,10 +301,15 @@ impl Auto {
     /// `now` only has to grow; the grace period is measured on it. An error means we
     /// couldn't tell, and nothing was touched.
     pub fn tick(&mut self, sp: &dyn Speaker, store: &dyn Store, rules: &[Rule], minute: u16, now: Duration) -> R<Option<String>> {
+        // a loop that did not look for a while was not waiting for a speaker: it slept, and a start it slept through makes no noise
+        if self.tried.replace(now).is_some_and(|t| now.saturating_sub(t) > LONGEST_GAP) {
+            self.looked = None;
+        }
         let (st, playing) = match (sp.read(), sp.now_playing()) {
             (Ok(st), Ok(p)) => (st, p),
             _ => return Err(unreachable().into()),
         };
+        let prev = self.looked.replace(Look { minute, at: now, rules: rules.to_vec() });
         // something could not be put back last time: try again, and never start over with a new snapshot
         if self.active.is_none() && self.switched() && self.retry_at.is_none_or(|t| now >= t) {
             if let Some(m) = self.put_back(sp, store, false, Some(&st), Way::Quick, now) {
@@ -332,6 +364,17 @@ impl Auto {
         match (chosen, in_charge) {
             (Some(rule), Some(cur)) if cur == *rule => {
                 self.quiet_since = None;
+                // a start that was turned away because its note could not be kept is tried again, as far as the limit allows
+                if let Some(due) = self.music_due.take_if(|d| d == rule) {
+                    if rule.window.is_some_and(|w| (minute + 1440 - w.from) % 1440 <= DEFERRED_MUSIC_MINUTES) {
+                        let said = self.start_music(sp, store, &due);
+                        // the same refusal again is said once, like any other trouble
+                        return match said {
+                            Some(m) if self.music_due.is_some() => Err(m.into()),
+                            said => Ok(said),
+                        };
+                    }
+                }
                 // a layout that could not be read says nothing: it is not a group the person changed
                 let group_changed = !st.layout_unread && self.grouped.as_ref().is_some_and(|g| plan_group(g, &st.grouped_with) != GroupPlan::Undo);
                 if let Some(a) = self.active.as_mut().filter(|a| !a.held) {
@@ -346,7 +389,7 @@ impl Auto {
                 // a rule that grouped rooms is over: its group goes back before the next rule starts. If it can't be put
                 // back yet, nothing new starts (it would take this group for the room's own and bury the old one);
                 // the undo is tried again every few seconds.
-                let begins = rule.window.is_some_and(|w| w.from == minute);
+                let begins = rule.window.is_some_and(|w| w.from == minute || start_unseen(rule, w.from, prev.as_ref(), minute, now));
                 let mut gone = None;
                 // the music of a rule that is over stops first, and only when it is still what that rule started
                 if self.played.is_some() {
@@ -375,14 +418,19 @@ impl Auto {
                 // the music starts once, in the minute the rule begins: starting the loop later, or turning the rules on
                 // inside the time, makes no noise. A group that had to wait for another rule's move starts it when it is made
                 // (and not before: music with no group would be paused at the next look as the music of a rule that is over).
-                // The deferred start runs only within DEFERRED_MUSIC_MINUTES of the rule's start. Taking it here also drops it when
-                // the switch fails after a busy start: on purpose, no music is the safe outcome.
+                // The deferred start runs only within DEFERRED_MUSIC_MINUTES of the rule's start. A start whose minute passed
+                // between two looks (the speaker did not answer, so one look took long) counts as the start, once, within the same limit.
                 let late_ok = rule.window.is_some_and(|w| (minute + 1440 - w.from) % 1440 <= DEFERRED_MUSIC_MINUTES);
                 let deferred = self.music_due.take().is_some() && late_ok;
                 if std::mem::take(&mut self.group_busy) {
                     if rule.play.is_some() && (begins || deferred) {
                         self.music_due = Some(rule.clone());
                     }
+                } else if rule.play.is_some() && (begins || deferred) && switched.is_err() && self.active.as_ref().is_none_or(|a| a.rule != *rule) {
+                    // the speaker did not answer, or the note could not be kept: the start is tried again at the next
+                    // look, as far as DEFERRED_MUSIC_MINUTES allow. A switch that was held (nothing written) is not tried
+                    // again, and so has no music.
+                    self.music_due = Some(rule.clone());
                 } else if rule.play.is_some() && (begins || deferred) && switched.is_ok() {
                     let music = self.start_music(sp, store, rule);
                     switched = Ok(match (switched.unwrap_or(None), music) {
@@ -507,7 +555,11 @@ impl Auto {
             }
         };
         self.grouped = Some(plan.job.clone());
-        let warned = self.sync_note(sp, store);
+        // the note comes before the first move; without it nothing is moved, and the next look tries again
+        if let Err(why) = self.sync_note_strict(sp, store) {
+            self.grouped = None;
+            return Err(recover::refuse_no_note(&why).into());
+        }
         let ran = match rulegroup::run(sp, rule, plan) {
             Ok(r) => r,
             Err(e) => {
@@ -518,7 +570,7 @@ impl Auto {
             }
         };
         self.grouped = ran.job;
-        let warned = self.sync_note(sp, store).or(warned);
+        let warned = self.sync_note(sp, store);
         self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: false, since: now });
         let rooms = self.grouped.as_ref().map(|g| g.ours.clone()).unwrap_or_default();
         let mut said = msg!("auto-grouped", room = room.as_str(), rooms = list_and(&rooms), because = rule.because());
@@ -576,7 +628,8 @@ impl Auto {
         let snapshot = st.sound();
         let _ = store.save_undo(&sp.player().uuid, &snapshot);
         // the note comes before the first write: if we are killed from here on, the next start knows what to put back
-        let warned = self.note_before_switch(sp, store, &snapshot, &profile);
+        // a note that can't be kept means no write: a change nobody could put back after a crash is not made, and it is tried again at the next look
+        self.note_before_switch(sp, store, &snapshot, &profile).map_err(|why| recover::refuse_no_note(&why))?;
         let (mut written, mut failed): (Sound, Vec<String>) = (Vec::new(), Vec::new());
         for &(s, v) in &profile {
             match sp.write(s, v) {
@@ -613,7 +666,7 @@ impl Auto {
         let done: Vec<String> = left.iter().filter_map(|&(s, v)| Rule::did(s, v)).collect();
         self.active = Some(Active { rule: rule.clone(), left, held: false, since: now });
         // what we really left in each setting is what the next start compares with
-        let warned = self.sync_note(sp, store).or(warned);
+        let warned = self.sync_note(sp, store);
         let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
         let no_note = if volume_fixed { format!("{no_note} {}", msg!("auto-volume-fixed")) } else { no_note };
@@ -628,10 +681,27 @@ impl Auto {
     /// Keep the note for what the switches have changed, or take it away when nothing is left to put back.
     /// Says once if it can't be kept.
     fn sync_note(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
+        match self.sync_note_try(sp, store) {
+            Ok(()) => None,
+            Err(Unkept::Clear(why)) => Some(msg!("auto-note-clear-failed", why = why)),
+            Err(Unkept::Keep(why)) => self.warn_once(&why),
+        }
+    }
+
+    /// Like `sync_note`, for a change that is not made when its note can't be kept: Err is the reason.
+    fn sync_note_strict(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Result<(), String> {
+        self.sync_note_try(sp, store).map_err(|e| match e {
+            Unkept::Keep(why) | Unkept::Clear(why) => why,
+        })
+    }
+
+    fn sync_note_try(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Result<(), Unkept> {
         let uuid = sp.player().uuid.clone();
         let leftover = self.leftover.take();
-        let group = self.grouped.clone().or_else(|| self.leftover_group.take());
-        let played = self.played.clone().or_else(|| self.leftover_played.take());
+        let from_group = if self.grouped.is_none() { self.leftover_group.take() } else { None };
+        let from_played = if self.played.is_none() { self.leftover_played.take() } else { None };
+        let group = self.grouped.clone().or_else(|| from_group.clone());
+        let played = self.played.clone().or_else(|| from_played.clone());
         let (before, mut wrote): (Sound, Sound) = match (&leftover, &self.before) {
             (Some((before, wrote)), _) => (before.clone(), wrote.clone()),
             (None, Some(b)) => (b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), b.wrote.clone()),
@@ -639,7 +709,7 @@ impl Auto {
             (None, None) if group.is_some() || played.is_some() => (Vec::new(), Vec::new()),
             (None, None) => {
                 self.wrote_all.clear();
-                return store.clear_note(&uuid).err().map(|e| msg!("auto-note-clear-failed", why = e.to_string()));
+                return store.clear_note(&uuid).map_err(|e| Unkept::Clear(e.to_string()));
             }
         };
         // every value we ever left in a setting stays in the note: a kill between two switches may find any of them
@@ -651,13 +721,21 @@ impl Auto {
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| before.iter().any(|(b, _)| b == s)).copied().collect();
         // the age counts from this write: a loop that held a profile for days and is killed is still put back
         let since = recover::unix_now();
-        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group, played } })
+        let saved = store.save_note(&Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group, played } });
+        saved.map_err(|e| {
+            // what a final put back could not do stays to be kept at the next try
+            self.leftover = leftover;
+            self.leftover_group = from_group;
+            self.leftover_played = from_played;
+            Unkept::Keep(e.to_string())
+        })
     }
 
     /// The note as it must be before a switch writes: the settings it is about to write join the ones
     /// already touched, and the value we plan to leave in each joins the values left before (a kill between the
     /// note and the write finds the speaker with the older one).
-    fn note_before_switch(&mut self, sp: &dyn Speaker, store: &dyn Store, snapshot: &Sound, profile: &Sound) -> Option<String> {
+    fn note_before_switch(&mut self, sp: &dyn Speaker, store: &dyn Store, snapshot: &Sound, profile: &Sound) -> Result<(), String> {
+        let kept_all = self.wrote_all.clone();
         if self.before.is_none() {
             self.wrote_all.clear();
         }
@@ -683,14 +761,17 @@ impl Auto {
         let before: Sound = base.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let since = recover::unix_now();
-        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group: self.grouped.clone(), played: self.played.clone() } })
+        let note = Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group: self.grouped.clone(), played: self.played.clone() } };
+        store.save_note(&note).map_err(|e| {
+            // nothing is written: the values we planned to leave are not ones we left
+            self.wrote_all = kept_all;
+            e.to_string()
+        })
     }
 
-    fn keep(&mut self, store: &dyn Store, note: Note) -> Option<String> {
-        match store.save_note(&note) {
-            Ok(()) => None,
-            Err(e) => (!std::mem::replace(&mut self.note_warned, true)).then(|| recover::no_note(&e.to_string())),
-        }
+    /// Said once: the note can't be kept, so a crash would leave the sound as it is.
+    fn warn_once(&mut self, why: &str) -> Option<String> {
+        (!std::mem::replace(&mut self.note_warned, true)).then(|| recover::no_note(why))
     }
 
     /// Put back what the automatic switches changed. `undo`: also keep the sound from just
@@ -774,7 +855,7 @@ impl Auto {
         }
         let snapshot = st.sound();
         let _ = store.save_undo(&sp.player().uuid, &snapshot);
-        let warned = self.note_before_switch(sp, store, &snapshot, &want);
+        self.note_before_switch(sp, store, &snapshot, &want).map_err(|why| recover::refuse_no_note(&why))?;
         if sp.write(setting, value).is_err() {
             self.sync_note(sp, store);
             return Err(msg!("auto-couldnt-set", list = setting.name()));
@@ -786,8 +867,7 @@ impl Auto {
         let left = sp.read().ok().and_then(|after| after.value(setting)).unwrap_or(value);
         before.wrote.retain(|(w, _)| *w != setting);
         before.wrote.push((setting, left));
-        let warned = self.sync_note(sp, store).or(warned);
-        Ok((Some(used), warned))
+        Ok((Some(used), self.sync_note(sp, store)))
     }
 
     /// Start the favourite a clock rule names, once, when its time begins. Says what happened, in every case. A room
@@ -809,10 +889,14 @@ impl Auto {
             Ok(Found::Missing) => return Some(msg!("auto-play-missing", name = name, command = "sonostune favourites")),
             Err(e) => return Some(msg!("auto-play-list-failed", why = crate::i18n::sentence(&e.to_string()))),
         };
-        let (volume, mut warned) = match start.volume {
+        let (volume, warned) = match start.volume {
             Some(level) => match self.set_start_volume(sp, store, st, rule, level) {
                 Ok(done) => done,
-                Err(e) => return Some(e),
+                Err(e) => {
+                    // nothing started: tried again at the next look, as far as the limit allows
+                    self.music_due = Some(rule.clone());
+                    return Some(e);
+                }
             },
             None => (None, None),
         };
@@ -820,7 +904,13 @@ impl Auto {
         let name = clean_text(&entry.title);
         let name = name.as_str();
         self.played = Some(music_digest(&entry.uri));
-        warned = self.sync_note(sp, store).or(warned);
+        // the note comes before the music: without it nothing is started
+        if let Err(why) = self.sync_note_strict(sp, store) {
+            self.played = None;
+            // tried again at the next look
+            self.music_due = Some(rule.clone());
+            return Some(recover::refuse_no_note(&why));
+        }
         if let Err(e) = sp.play_media(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() }) {
             self.played = None;
             self.sync_note(sp, store);
@@ -1000,6 +1090,8 @@ impl Auto {
 
     /// The switch was turned off: put the sound back at once.
     pub fn stand_down(&mut self, sp: &dyn Speaker, store: &dyn Store, now: Duration) -> Option<String> {
+        // switching the rules on again inside the time of a rule makes no noise, however soon it is
+        self.looked = None;
         if self.retry_at.is_some_and(|t| now < t) {
             return None;
         }
@@ -1175,6 +1267,23 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
         notice = wake.wait(env.tick);
     }
     Ok(())
+}
+
+/// Did the start minute `from` of `rule` pass between the last look that could read the speaker (`prev`) and this one, no
+/// more than DEFERRED_MUSIC_MINUTES ago? Only when all of this holds:
+/// * the rule was in the list, switched on and the same (window, days and action) at the look before: a rule that was added,
+///   edited, imported or switched on since has not "begun" for a start that already passed;
+/// * the wall clock and the loop's own time moved by the same amount, give or take two minutes: a clock that jumped (time
+///   zone, set by hand, summer time) never makes a start that it jumped over. So a start in the hour that is lost in
+///   spring starts nothing, and a clock set back does not start it again;
+/// * the loop did not sleep (`prev` is none then, like at the start of the loop or when the rules were switched off and on).
+fn start_unseen(rule: &Rule, from: u16, prev: Option<&Look>, minute: u16, now: Duration) -> bool {
+    let Some(prev) = prev.filter(|p| p.rules.contains(rule)) else { return false };
+    let since = |m: u16| (minute + 1440 - m) % 1440;
+    let moved = since(prev.minute);
+    let real = now.saturating_sub(prev.at).as_secs() / 60;
+    let agree = u64::from(moved).abs_diff(real) <= 2;
+    agree && since(from) < moved && since(from) <= DEFERRED_MUSIC_MINUTES
 }
 
 /// Say `text` unless it is what was said last.
@@ -1480,19 +1589,25 @@ impl Drop for Handle {
 
 // ------------------------------------------------------------ the rules themselves
 
+/// `change_auto` for a change a person asks for: when another copy holds the file, a sentence that says what to do.
+fn change_rules<T>(store: &dyn Store, change: impl FnMut(&mut AutoFile) -> R<(T, bool)>) -> R<T> {
+    change_auto(store, change).map_err(|e| if e.is::<super::ports::ListBusy>() { msg!("auto-rules-busy").into() } else { e })
+}
+
 /// Add a rule from words (`tv 22:00-07:00 Late`) and say what it does.
 pub fn add(store: &dyn Store, words: &[&str]) -> R<String> {
     let rule = Rule::parse(words)?;
     if let Action::Profile(name) = &rule.action {
         control::profile_sound(store, name)?;
     }
-    let mut file = store.load_auto()?;
-    if file.rules.contains(&rule) {
-        return Err(msg!("auto-rule-exists", rule = rule.says()).into());
-    }
-    file.rules.push(rule.clone());
-    store.save_auto(&file)?;
-    Ok(msg!("auto-rule-added", number = (file.rules.len() as i64), rule = rule.says()))
+    let number = change_rules(store, |file| {
+        if file.rules.contains(&rule) {
+            return Err(msg!("auto-rule-exists", rule = rule.says()).into());
+        }
+        file.rules.push(rule.clone());
+        Ok((file.rules.len() as i64, true))
+    })?;
+    Ok(msg!("auto-rule-added", number = number, rule = rule.says()))
 }
 
 /// The status light and the button lock a new rule sets: None leaves one alone.
@@ -1584,24 +1699,25 @@ pub fn add_rule_from_form_with_music(store: &dyn Store, trigger: Trigger, from: 
 
 /// The switch in the window.
 pub fn set_switch(store: &dyn Store, on: bool) -> R<String> {
-    let mut file = store.load_auto()?;
-    file.on = on;
-    store.save_auto(&file)?;
+    change_rules(store, |file| {
+        file.on = on;
+        Ok(((), true))
+    })?;
     Ok(if on { msg!("auto-switch-on", service = super::service::INSTALL) } else { msg!("auto-switch-off") })
 }
 
 /// Remove rule number `n` (counting from 1, as `list` shows them).
 pub fn remove(store: &dyn Store, n: &str) -> R<String> {
-    let mut file = store.load_auto()?;
-    let nth = n.trim().parse::<usize>().ok().filter(|i| (1..=file.rules.len()).contains(i)).ok_or_else(|| {
-        if file.rules.is_empty() {
-            msg!("auto-no-rules")
-        } else {
-            msg!("auto-bad-number", text = n, count = (file.rules.len() as i64))
-        }
+    let (nth, gone) = change_rules(store, |file| {
+        let nth = n.trim().parse::<usize>().ok().filter(|i| (1..=file.rules.len()).contains(i)).ok_or_else(|| {
+            if file.rules.is_empty() {
+                msg!("auto-no-rules")
+            } else {
+                msg!("auto-bad-number", text = n, count = (file.rules.len() as i64))
+            }
+        })?;
+        Ok(((nth, file.rules.remove(nth - 1)), true))
     })?;
-    let gone = file.rules.remove(nth - 1);
-    store.save_auto(&file)?;
     Ok(msg!("auto-rule-removed", number = (nth as i64), rule = gone.says()))
 }
 
@@ -1609,12 +1725,12 @@ pub fn remove(store: &dyn Store, n: &str) -> R<String> {
 /// list, which another copy of sonostune, the service or the command line may have moved since: it is looked for in the file as it is now.
 /// When the rule is gone or changed, nothing is removed. Of two rules that are exactly the same, one goes.
 pub fn remove_rule(store: &dyn Store, line: &str) -> R<String> {
-    let mut file = store.load_auto()?;
-    let Some(at) = file.rules.iter().position(|r| r.to_line() == line) else {
-        return Err(msg!("auto-rule-changed").into());
-    };
-    let gone = file.rules.remove(at);
-    store.save_auto(&file)?;
+    let (at, gone) = change_rules(store, |file| {
+        let Some(at) = file.rules.iter().position(|r| r.to_line() == line) else {
+            return Err(msg!("auto-rule-changed").into());
+        };
+        Ok(((at, file.rules.remove(at)), true))
+    })?;
     Ok(msg!("auto-rule-removed", number = ((at + 1) as i64), rule = gone.says()))
 }
 
@@ -2767,6 +2883,44 @@ mod tests {
         assert_eq!(f.rules.len(), 1);
     }
 
+    /// The rules file is in use by another sonostune (its lock is held): the change is turned away and the file is as it was.
+    fn busy_store(rules: &[&str]) -> MemStore {
+        let store = MemStore::default();
+        store.save_auto(&AutoFile { on: true, rules: rules.iter().map(|l| Rule::parse_line(l).unwrap()).collect(), unread: Vec::new() }).unwrap();
+        store.foreign.lock().unwrap().push(crate::app::ports::AUTO_LIST.to_string());
+        store
+    }
+
+    #[test]
+    fn switching_the_rules_off_or_adding_a_rule_waits_for_the_lock_and_changes_nothing_while_it_is_held() {
+        let store = busy_store(&["tv late"]);
+        let before = store.load_auto().unwrap().to_text();
+        let e = set_switch(&store, false).unwrap_err();
+        assert!(e.to_string().ends_with("Wait a moment and try again."), "{e}");
+        let e = add(&store, &["music", "late"]).unwrap_err();
+        assert!(e.to_string().ends_with("Wait a moment and try again."), "{e}");
+        assert_eq!(store.load_auto().unwrap().to_text(), before);
+    }
+
+    #[test]
+    fn removing_a_rule_waits_for_the_lock_and_changes_nothing_while_it_is_held() {
+        let store = busy_store(&["tv late", "music night"]);
+        let before = store.load_auto().unwrap().to_text();
+        assert!(remove(&store, "1").unwrap_err().to_string().ends_with("Wait a moment and try again."));
+        assert!(remove_rule(&store, "music night").unwrap_err().to_string().ends_with("Wait a moment and try again."));
+        assert_eq!(store.load_auto().unwrap().to_text(), before);
+    }
+
+    #[test]
+    fn a_change_to_the_rules_gets_the_lock_and_gives_it_back() {
+        let store = MemStore::default();
+        add(&store, &["tv", "late"]).unwrap();
+        set_switch(&store, true).unwrap();
+        remove(&store, "1").unwrap();
+        assert!(store.foreign.lock().unwrap().is_empty());
+        assert!(store.load_auto().unwrap().rules.is_empty() && store.load_auto().unwrap().on);
+    }
+
     #[test]
     fn bad_rules_and_numbers_say_what_to_do() {
         let store = MemStore::default();
@@ -2905,6 +3059,45 @@ mod tests {
         sp.fail_all_writes(true);
         assert!(Auto::default().tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).is_err());
         assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_switch_whose_note_cannot_be_kept_writes_nothing_and_is_tried_again_at_the_next_look() {
+        let (sp, store) = rig();
+        store.fail_note_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut auto = Auto::default();
+        let e = auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap_err().to_string();
+        assert!(e.contains("we didn't start, and nothing was changed") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty(), "{:?}", sp.writes());
+        assert!(!auto.switched() && store.note_count() == 0);
+        // the folder can be written again: the next look switches
+        store.fail_note_saves.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(2)).unwrap().is_some());
+        assert!(!sp.writes().is_empty() && store.note_count() == 1);
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_saved_keeps_what_a_final_put_back_left_over() {
+        use crate::domain::setting::Value;
+        use std::sync::atomic::Ordering;
+        let (sp, store) = rig();
+        let mut auto = Auto { leftover: Some((vec![(Setting::Volume, Value::Level(20))], vec![(Setting::Volume, Value::Level(30))])), leftover_played: Some("abc".into()), ..Auto::default() };
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        assert!(auto.sync_note_try(&sp, &store).is_err());
+        assert!(auto.leftover.is_some() && auto.leftover_played.as_deref() == Some("abc"), "still there for the next try");
+        store.fail_note_saves.store(false, Ordering::SeqCst);
+        assert!(auto.sync_note_try(&sp, &store).is_ok());
+        assert_eq!(store.note_count(), 1, "the next try keeps it");
+    }
+
+    #[test]
+    fn a_hold_whose_note_cannot_be_kept_does_not_start() {
+        let (sp, store) = rig();
+        store.fail_note_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut auto = Auto::default();
+        let e = auto.hold_profile(&sp, &store, "late").unwrap_err().to_string();
+        assert!(e.contains("nothing was changed"), "{e}");
+        assert!(sp.writes().is_empty() && !auto.switched());
     }
 
     #[test]
@@ -3072,7 +3265,7 @@ mod tests {
         // the next switch (late: sub 0) saves its note first, and the process dies before it writes
         let late = crate::domain::profile::built_in("late").unwrap();
         let snapshot = sp.state().sound();
-        auto.note_before_switch(&sp, &store, &snapshot, &late);
+        auto.note_before_switch(&sp, &store, &snapshot, &late).unwrap();
         drop(auto);
         assert_eq!(sp.state().sub, 5, "the speaker still has film's value");
         match store.load_note(ME).unwrap().unwrap().job {
