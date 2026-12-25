@@ -15,7 +15,7 @@ use crate::i18n::msg;
 use eframe::egui;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -104,7 +104,12 @@ struct Form {
 
 pub struct Scenes {
     job_tx: Sender<(Job, Ticket)>,
-    said_rx: Receiver<Said>,
+    said_rx: Receiver<(Said, Option<String>)>,
+    /// Set (under the lock the worker sends with) when the page is gone: what the worker says after that is kept for the next room, and what
+    /// it said before and nobody read is kept when the page goes.
+    gone: Arc<Mutex<bool>>,
+    /// The room the page is for.
+    room: String,
     busy: Arc<AtomicUsize>,
     /// Reads of the list or of what the form offers that are not over. They change nothing, so a closing window does not wait for them.
     reads: Arc<AtomicUsize>,
@@ -129,39 +134,49 @@ pub struct Scenes {
 impl Scenes {
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>, store: Arc<dyn Store>, open: Opener, demo: bool) -> Scenes {
         let (job_tx, job_rx) = channel::<(Job, Ticket)>();
-        let (said_tx, said_rx) = channel::<Said>();
+        let (said_tx, said_rx) = channel::<(Said, Option<String>)>();
+        let gone = Arc::new(Mutex::new(false));
+        let room = sp.player().room.clone();
         let busy = Arc::new(AtomicUsize::new(0));
         let ctx = ctx.clone();
         if demo && store.load_scenes().map(|l| l.is_empty()).unwrap_or(false) {
             // the one made-up scene to try; the demo keeps nothing of what a person saves
             let _ = store.save_scenes(&[crate::adapters::demo::evening()]);
         }
+        let (gone_in, room_in) = (gone.clone(), room.clone());
         thread::spawn(move || {
             let open_room = |p: Player| open(p);
             while let Ok((job, _ticket)) = job_rx.recv() {
-                // a page that is gone does not stop work that was asked for: the loop ends when nobody can ask any more
-                let send = |said: Said| {
-                    let _ = said_tx.send(said);
+                // a page that is gone does not stop work that was asked for: the loop ends when nobody can ask any more.
+                // What nobody is there to hear is kept for the next room (`unheard`), with the name of the scene it was about.
+                let send = |said: Said, scene: Option<&str>| {
+                    let gone = gone_in.lock().unwrap_or_else(|e| e.into_inner());
+                    let said = (said, scene.map(str::to_string));
+                    if *gone {
+                        keep_unheard(&said, &room_in);
+                    } else if let Err(std::sync::mpsc::SendError(said)) = said_tx.send(said) {
+                        keep_unheard(&said, &room_in);
+                    }
                 };
                 match job {
-                    Job::Reload => send(Said::Page(work::page(&*store))),
-                    Job::Options => send(Said::Options(work::options(&*sp, &*store))),
-                    Job::Run(name, answer) => send(Said::Went(work::run(&*sp, &open_room, &*store, &name, answer.as_ref()))),
-                    Job::Undo => send(Said::Undone(work::undo(&*sp, &open_room, &*store))),
+                    Job::Reload => send(Said::Page(work::page(&*store)), None),
+                    Job::Options => send(Said::Options(work::options(&*sp, &*store)), None),
+                    Job::Run(name, answer) => send(Said::Went(work::run(&*sp, &open_room, &*store, &name, answer.as_ref())), Some(&name)),
+                    Job::Undo => send(Said::Undone(work::undo(&*sp, &open_room, &*store)), None),
                     Job::Save(name, keep, replace) => {
                         let saved = work::save(&*sp, &open_room, &*store, &name, &keep, replace);
                         let again = matches!(saved, Saved::Said(_));
-                        send(Said::Saved(saved));
+                        send(Said::Saved(saved), Some(&name));
                         if again {
-                            send(Said::Page(work::page(&*store)));
+                            send(Said::Page(work::page(&*store)), None);
                         }
                     }
                     Job::Remove(name) => {
                         let removed = work::remove(&*store, &name);
                         let again = removed.is_ok();
-                        send(Said::Removed(removed));
+                        send(Said::Removed(removed), Some(&name));
                         if again {
-                            send(Said::Page(work::page(&*store)));
+                            send(Said::Page(work::page(&*store)), None);
                         }
                     }
                 }
@@ -171,6 +186,8 @@ impl Scenes {
         let scenes = Scenes {
             job_tx,
             said_rx,
+            gone,
+            room,
             busy,
             reads: Arc::new(AtomicUsize::new(0)),
             demo,
@@ -257,7 +274,7 @@ impl Scenes {
     /// Take what the worker found.
     pub fn drain(&mut self) {
         let (said, gone) = super::take_all(&self.said_rx);
-        for s in said {
+        for (s, _) in said {
             self.took(s);
         }
         if gone && !std::mem::replace(&mut self.ended, true) {
@@ -327,7 +344,44 @@ impl Scenes {
     }
 }
 
+/// What a worker answer says that a person who has left the page still has to hear: a failure, a run that was only partly done, and a
+/// question that nobody can answer any more (it counts as not run). A success and a read say nothing.
+fn unheard(said: &Said) -> Option<String> {
+    match said {
+        Said::Went(Went::Ask(_)) | Said::Saved(Saved::Exists(_)) => Some(msg!("window-scene-not-run")),
+        Said::Went(Went::Done(d)) | Said::Undone(d) if !d.ok => Some(d.text.clone()),
+        Said::Went(Went::Stopped(text)) | Said::Saved(Saved::Stopped(text)) | Said::Removed(Err(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// Keep what `unheard` finds for the next room's status line, with the room it was given in and the scene it was about.
+fn keep_unheard((said, scene): &(Said, Option<String>), room: &str) {
+    let Some(said) = unheard(said) else { return };
+    let room = clean_text(room);
+    super::panel::keep_left_said(match scene {
+        Some(scene) => msg!("window-left-said-scene", room = room, scene = clean_text(scene), said = said),
+        None => msg!("window-left-said", room = room, said = said),
+    });
+}
+
+impl Drop for Scenes {
+    fn drop(&mut self) {
+        // under the worker's lock: an answer it sent before is read here, and one it sends after is kept by the worker
+        let mut gone = self.gone.lock().unwrap_or_else(|e| e.into_inner());
+        *gone = true;
+        for said in super::take_all(&self.said_rx).0 {
+            keep_unheard(&said, &self.room);
+        }
+    }
+}
+
 impl Scenes {
+    /// The count of work that is not over, to ask after the page is gone.
+    pub(super) fn busy_count(&self) -> Arc<AtomicUsize> {
+        self.busy.clone()
+    }
+
     fn keep_of(&self) -> Keep {
         let mut keep = Keep::default();
         match self.form.sound {
@@ -884,6 +938,7 @@ mod tests {
         assert_eq!(keeps(&mut h, 2).as_deref(), Some("Jazz"));
         assert_eq!(keeps(&mut h, 3).as_deref(), Some("3"), "a title that reads as a number goes by its number");
         assert_eq!(keeps(&mut h, 5).as_deref(), Some("5"), "and so do two with the same title");
+        assert_eq!(keeps(&mut h, 4).as_deref(), Some("4"), "also when only the capitals tell them apart, whichever of the two is picked");
         h.scenes.form.favourite = 2;
         h.scenes.took(Said::Options(options(&["News", "Radio 2", "Jazz"])));
         assert_eq!(h.scenes.form.favourite, 3, "the pick follows its title");
@@ -1019,5 +1074,140 @@ mod tests {
         assert_eq!(busy.load(Ordering::SeqCst), 0);
         assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (20, 25));
         assert!(h.store.load_scene_undo().unwrap().is_some());
+    }
+
+    // what nobody is there to hear
+
+    use crate::ui::gui::panel::{endings_turn, left_said, take_left_said};
+
+    /// What was kept for the next room about this scene (other tests may leave things there too).
+    fn kept_about(scene: &str) -> Vec<String> {
+        left_said().into_iter().filter(|s| s.contains(&format!("scene {scene}:"))).collect()
+    }
+
+    fn playlist() -> crate::domain::library::Entry {
+        crate::domain::library::Entry { id: "SQ:1".into(), title: "Playlist".into(), uri: "file:///jukebox/1.m3u".into(), meta: "<DIDL-Lite/>".into(), kind: crate::domain::library::Kind::Playlist, ..Default::default() }
+    }
+
+    /// A run that is partly done after the page was left: the worker keeps what it comes to, with the room and the scene.
+    #[test]
+    fn a_run_that_fails_after_the_page_is_gone_is_kept_for_the_next_room() {
+        let _turn = endings_turn();
+        take_left_said();
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        let (go, gate) = channel::<()>();
+        let (started_tx, started) = channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        h.sp.after_step(move |step| {
+            if step == "volume" {
+                let _ = started_tx.send(());
+                let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(20));
+            }
+        });
+        h.sp.fail_volume_of("RINCON_L");
+        let busy = h.scenes.busy.clone();
+        h.scenes.press_run("Dinner");
+        started.recv_timeout(Duration::from_secs(20)).expect("the run is under way");
+        drop(h.scenes);
+        assert!(kept_about("Dinner").is_empty(), "nothing to say yet");
+        go.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while busy.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let kept = kept_about("Dinner");
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].starts_with("Earlier in Kitchen, scene Dinner: ") && kept[0].contains("Living Room"), "{kept:?}");
+        assert!(!kept[0].contains("sonostune "), "no command to type: {kept:?}");
+    }
+
+    /// What the worker said and nobody read is kept when the page goes: a stop, and a question that nobody can answer (not run).
+    #[test]
+    fn an_answer_nobody_read_is_kept_when_the_page_goes_and_a_question_counts_as_not_run() {
+        let _turn = endings_turn();
+        take_left_said();
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        // a scene that needs a yes: its favourite would replace the songs in the queue
+        let rooms = vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }];
+        h.store.save_scenes(&[Scene { name: "Mix".into(), rooms, profile: None, favourite: Some("Playlist".into()) }]).unwrap();
+        h.sp.put_library(crate::app::favourites::FAVOURITES, vec![playlist()]);
+        h.sp.add_item_to_queue(&crate::domain::Media { uri: "x-file-cifs://a".into(), meta: String::new() }).unwrap();
+        h.scenes.press_run("Mix");
+        let until = Instant::now() + Duration::from_secs(5);
+        while h.scenes.busy() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!h.scenes.busy(), "the worker has answered");
+        h.scenes.working = None;
+        h.scenes.press_run("Gone");
+        while h.scenes.busy() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(kept_about("Mix").is_empty() && kept_about("Gone").is_empty(), "the page is still here to hear it");
+        let sp = h.sp.clone();
+        drop(h);
+        let ask = kept_about("Mix");
+        assert_eq!(ask.len(), 1, "{ask:?}");
+        assert!(ask[0].starts_with("Earlier in Kitchen, scene Mix: ") && ask[0].contains("was not done"), "{ask:?}");
+        assert_eq!(sp.queue_size().unwrap(), 1, "nothing was changed");
+        assert_eq!(kept_about("Gone").len(), 1, "a scene that is not there is said too: {:?}", left_said());
+    }
+
+    /// A success, and a read, say nothing to nobody.
+    #[test]
+    fn a_success_after_the_page_is_gone_says_nothing() {
+        let _turn = endings_turn();
+        take_left_said();
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        let busy = h.scenes.busy.clone();
+        h.scenes.press_run("Dinner");
+        let until = Instant::now() + Duration::from_secs(5);
+        while busy.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let volumes = h.volumes();
+        drop(h.scenes);
+        assert!(kept_about("Dinner").is_empty() && !left_said().iter().any(|s| s.contains("Kitchen") && s.contains("Dinner")), "{:?}", left_said());
+        assert_eq!(volumes, (20, 25));
+    }
+
+    /// Undo and Remove are kept too, a remove with its scene's name and an undo without one.
+    #[test]
+    fn an_undo_and_a_remove_that_fail_after_the_page_is_gone_are_kept() {
+        let _turn = endings_turn();
+        take_left_said();
+        keep_unheard(&(Said::Undone(work::Done { text: "Couldn't put it back".into(), ok: false, undoable: true }), None), "Kitchen");
+        keep_unheard(&(Said::Removed(Err("Couldn't remove it".into())), Some("Dinner".into())), "Kitchen");
+        keep_unheard(&(Said::Removed(Ok("Removed".into())), Some("Dinner".into())), "Kitchen");
+        keep_unheard(&(Said::Undone(work::Done { text: "Back".into(), ok: true, undoable: false }), None), "Kitchen");
+        let kept = left_said();
+        assert!(kept.contains(&"Earlier in Kitchen: Couldn't put it back".to_string()), "{kept:?}");
+        assert!(kept.contains(&"Earlier in Kitchen, scene Dinner: Couldn't remove it".to_string()), "{kept:?}");
+        assert!(!kept.iter().any(|s| s.contains("Removed") || s.contains("Back")), "a success says nothing: {kept:?}");
+        take_left_said();
+    }
+
+    /// The scene an Undo was for may be removed while it ran: its answer is still drawn, above the list.
+    #[test]
+    fn the_undo_of_a_scene_that_was_removed_meanwhile_is_still_shown() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        h.scenes.press_run("Dinner");
+        h.settle();
+        h.store.save_scenes(&[]).unwrap();
+        h.scenes.read(Job::Reload);
+        h.wait("the list without it", |s| matches!(&s.page, Some(Page::Scenes(rows)) if rows.is_empty()));
+        h.scenes.press_undo();
+        h.settle();
+        assert_eq!(h.scenes.place, Place::Row("Dinner".into()), "Undo is said where the scene was");
+        let first = h.said().lines().next().unwrap().to_string();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| h.scenes.ui(ui));
+        out.textures_delta.clear();
+        let count = out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == first)).count();
+        assert_eq!(count, 1, "{first}");
     }
 }

@@ -57,6 +57,22 @@ pub enum Started {
     Replaces(Replacing),
 }
 
+/// What the person said yes to, for a favourite that replaces the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agreed {
+    No,
+    /// Yes to replacing whatever the queue holds when it is done (a flag typed with the command: no number was ever shown with it).
+    Any,
+    /// Yes to losing this many songs: when the queue holds another number right before it is emptied, it is left alone.
+    Songs(usize),
+}
+
+impl From<bool> for Agreed {
+    fn from(yes: bool) -> Agreed {
+        if yes { Agreed::Any } else { Agreed::No }
+    }
+}
+
 /// An error as a sentence that ends in a full stop.
 fn sentence<E: std::fmt::Display + ?Sized>(e: &E) -> String {
     let t = e.to_string();
@@ -68,13 +84,27 @@ fn sentence<E: std::fmt::Display + ?Sized>(e: &E) -> String {
 /// holds songs nothing is changed and the answer says so. The room checks of
 /// the queue (it must lead its group) run first, as for `play --queue`.
 pub fn start(sp: &dyn QueueSpeaker, entry: &Entry, agreed: bool) -> R<Started> {
+    // a yes to a number is the only one that can come back as "changed", and a bool is not one
+    Ok(start_if(sp, entry, agreed.into())?.unwrap_or_else(Started::Replaces))
+}
+
+/// The same, with a yes that may be to a number of songs: the queue is counted again right before it is emptied, and it is left
+/// alone when songs came or went since (an empty queue loses nothing, so it is never in the way).
+/// `Err` is the queue as it is now when its number is not the one said yes to: nothing was changed.
+pub fn start_if(sp: &dyn QueueSpeaker, entry: &Entry, agreed: Agreed) -> R<Result<Started, Replacing>> {
     match entry.how() {
         How::Direct => sp.play_media(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() })?,
         How::Queue => {
-            if let Some(replacing) = queue::prepare(sp, Mode::Replace, agreed)? {
-                return Ok(Started::Replaces(replacing));
+            if let Some(replacing) = queue::prepare(sp, Mode::Replace, agreed != Agreed::No)? {
+                return Ok(Ok(Started::Replaces(replacing)));
             }
             let room = &sp.player().room;
+            if let Agreed::Songs(said) = agreed {
+                let now = sp.queue_size().map_err(|e| msg!("load-cant-see", room = room.as_str(), why = e.to_string()))?;
+                if now != 0 && now != said {
+                    return Ok(Err(Replacing { room: room.clone(), tracks: now }));
+                }
+            }
             let name = clean_text(&entry.title);
             sp.clear_queue()?;
             // from here the old queue is gone: whatever fails, say so and what to do
@@ -90,7 +120,7 @@ pub fn start(sp: &dyn QueueSpeaker, entry: &Entry, agreed: bool) -> R<Started> {
             })?;
         }
     }
-    Ok(Started::Playing)
+    Ok(Ok(Started::Playing))
 }
 
 #[cfg(test)]
@@ -203,6 +233,46 @@ mod tests {
         assert_eq!(sp.queue().len(), 3, "the queue is as it was");
         assert!(sp.queue_log().is_empty() && sp.actions().is_empty());
         assert!(sp.media().unwrap().uri.starts_with("x-sonos-htastream:"), "still on the TV");
+    }
+
+    /// A yes is for the number of songs that was named: songs that came (or went) after it leave the queue alone, with nothing changed.
+    #[test]
+    fn a_yes_to_a_number_of_songs_is_not_a_yes_to_another_number() {
+        for (held, said) in [(5, 3), (2, 3)] {
+            let sp = FakeSpeaker::new();
+            sp.fill_queue(held);
+            let Err(now) = start_if(&sp, &playlist(), Agreed::Songs(said)).unwrap() else { panic!("{held} songs, said yes to {said}: it must stop") };
+            assert_eq!((now.room.as_str(), now.tracks), ("Fake Room", held));
+            assert_eq!(sp.queue().len(), held, "the queue is as it was");
+            assert!(sp.queue_log().is_empty(), "nothing was emptied or added");
+        }
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(3);
+        assert_eq!(start_if(&sp, &playlist(), Agreed::Songs(3)).unwrap(), Ok(Started::Playing));
+        assert_eq!(sp.queue().len(), 1, "the number that was named: replaced");
+    }
+
+    #[test]
+    fn a_yes_to_a_number_never_stops_an_empty_queue_and_a_yes_to_anything_is_taken_as_it_is() {
+        let sp = FakeSpeaker::new();
+        assert_eq!(start_if(&sp, &playlist(), Agreed::Songs(4)).unwrap(), Ok(Started::Playing), "nothing is thrown away");
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(9);
+        assert_eq!(start_if(&sp, &playlist(), Agreed::Any).unwrap(), Ok(Started::Playing), "a yes typed with the command names no number");
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(2);
+        let Ok(Started::Replaces(r)) = start_if(&sp, &playlist(), Agreed::No).unwrap() else { panic!("no yes: ask") };
+        assert_eq!(r.tracks, 2);
+    }
+
+    #[test]
+    fn a_queue_that_cannot_be_counted_again_is_left_alone() {
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(3);
+        sp.fail_queue_size(true);
+        assert!(start_if(&sp, &playlist(), Agreed::Songs(3)).is_err());
+        assert_eq!(sp.queue().len(), 3);
+        assert!(sp.queue_log().is_empty());
     }
 
     #[test]
